@@ -6,9 +6,11 @@ import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import { queryClient } from '@/daemon/queryClient';
 import { createSavedState } from '@/daemon/savedState';
 import { savedStateFiles } from '@/daemon/savedStateFiles';
+import { chatDrafts } from '@/features/chatTab/chatDraftFiles';
 import { DEMO_PROFILE, resetDemoHost } from '@/features/demo/demoHost';
 import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
 import { useOpenSessions } from '@/features/panes/useOpenSessions';
+import { forgetChatsAhead } from '@/features/chatTab/chatsAhead';
 import { forgetKeptScreens } from '@/features/terminal/keptScreens';
 
 import { addHost, addHosts, EMPTY_HOSTS, loadHosts, removeHost, saveHosts, type SavedHosts } from './hosts';
@@ -36,16 +38,20 @@ export const useHostsStore = create<HostsState>((set, get) => {
   // A change still waiting to be written goes to disk before the app can be killed in the background.
   AppState.addEventListener('change', status => {
     if (status === 'background') savedState.flush();
+    // Swiping the app away may end it from the app switcher, before it counts as in the background.
+    if (status !== 'active') chatDrafts.flush();
   });
   const commit = async (next: SavedHosts) => {
     const { profiles, activeId } = get();
-    // A computer removed, signed out or paired again under a new id leaves no saved lists, open Sessions, opened Panes or terminal screens behind.
+    // A computer removed, signed out or paired again under a new id leaves no saved lists, open Sessions, opened Panes, terminal screens or unsent chat messages behind.
     for (const profile of profiles) {
       if (next.profiles.some(kept => kept.id === profile.id)) continue;
       savedState.forget(profile.id);
       useOpenSessions.getState().forget(profile.id);
       useOpenedOnPhone.getState().forget(profile.id);
       forgetKeptScreens(profile.id);
+      chatDrafts.forget(profile.id);
+      forgetChatsAhead(profile.id);
     }
     // Pairing or picking a real computer ends the demo.
     set({ ...next, demo: false });
@@ -79,6 +85,8 @@ export const useHostsStore = create<HostsState>((set, get) => {
       resetDemoHost();
       useOpenSessions.getState().forget(DEMO_PROFILE.id);
       useOpenedOnPhone.getState().forget(DEMO_PROFILE.id);
+      chatDrafts.forget(DEMO_PROFILE.id);
+      forgetChatsAhead(DEMO_PROFILE.id);
       queryClient.removeQueries({ queryKey: [DEMO_PROFILE.id] });
       set({ demo: true });
     },

@@ -685,50 +685,56 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
-// Pins line up: each row reads, right to left, machine mark, pin column, then its other indicators.
-for (const profilesOn of [true, false]) {
-  test(`with Profiles ${profilesOn ? 'on' : 'off'}, every Session and nested Pane row puts its pin in one column, whatever indicators it shows`, async ({ page }) => {
-    const pinned = (id: string, name: string, paneIds: string[]) => ({ ...session(id, name, paneIds), isPinned: true });
-    const local = {
-      ...lists(
-        [project(1, 'acme-web', [{ ...pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), isFavorite: true }, pane('a2', 'add-dark-mode', 1, '2026-10-30T09:00:00Z')])],
-        [pinned('s1', 'Spring sale launch', ['a1', 'a2']), pinned('s2', 'Quiet notes', []), pinned('s3', 'Waiting on you', []), session('s4', 'Loose ends', [])],
-      ),
-      'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's2', state: 'working', workingPanes: 0 }] },
-    };
-    const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
-      { id: 'q-pin', ui: 'approve' as const, title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session: { id: 's3', name: 'Waiting on you' } }, state: 'waiting' as const, createdAt: Date.now() },
-    ] };
-    // build-box is read-only: its row shows a Read only pill, which sits left of the pin.
-    const build = { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [pinned('s1', 'Backup rotation', ['b2'])] } } };
-    const watched = machines.map(machine => machine.id === 'build' ? { ...machine, access: 'read' as const } : machine);
-    const extra: Parameters<typeof openAllMachines>[2]['extra'] = { machineConnections: { machines: watched, reads: { ...reads, local, build } }, notifySnapshot };
-    if (profilesOn) extra.initialConfig = PROFILES_ON;
-    await openAllMachines(page, 'light', { extra });
-    const row = (name: string) => sessionRows(page).filter({ hasText: name });
-    await expect(row('Spring sale launch').getByText('2', { exact: true })).toBeVisible();
-    await expect(row('Quiet notes').getByTestId('session-activity-icon')).toHaveAttribute('data-state', 'working');
-    await expect(row('Waiting on you').getByTestId('session-approvals-count')).toHaveText('1');
-    await expect(row('Backup rotation')).toContainText('Read only');
-    await row('Spring sale launch').hover();
-    await page.getByRole('button', { name: 'Expand Spring sale launch', exact: true }).click();
-    await page.mouse.move(900, 600);
-    const nested = page.locator('[data-row-key]').filter({ has: row('Spring sale launch') }).getByTestId('all-machines-pane-row');
-    await expect(nested).toHaveCount(2);
+// Pinned Sessions sit in their own Pinned section above Sessions, so no Session row shows a pin (D-641). A pinned
+// Pane, which has no section of its own, keeps its pin. Rows are 36px with 14.5px names, 3px apart (D-640).
+test('pinned Sessions sit under Pinned above Sessions with no pin on their rows; a pinned Pane keeps its pin (D-640, D-641)', async ({ page }) => {
+  const pinned = (id: string, name: string, paneIds: string[]) => ({ ...session(id, name, paneIds), isPinned: true });
+  const local = lists(
+    [project(1, 'acme-web', [{ ...pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), isFavorite: true }, pane('a2', 'add-dark-mode', 1, '2026-10-30T09:00:00Z')])],
+    [pinned('s1', 'Spring sale launch', ['a1', 'a2']), pinned('s3', 'Waiting on you', []), session('s4', 'Loose ends', [])],
+  );
+  const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
+    { id: 'q-pin', ui: 'approve' as const, title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session: { id: 's3', name: 'Waiting on you' } }, state: 'waiting' as const, createdAt: Date.now() },
+  ] };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: { ...reads, local } }, notifySnapshot, initialConfig: PROFILES_ON } });
+  const row = (name: string) => sessionRows(page).filter({ hasText: name });
+  const header = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect(row('Waiting on you').getByTestId('session-approvals-count')).toHaveText('1');
 
-    const pinX = async (target: Locator) => (await layoutBox(target.getByRole('img', { name: 'Pinned' }))).x;
-    const pinnedRows = [row('Spring sale launch'), row('Quiet notes'), row('Waiting on you'), row('Backup rotation'), nested.filter({ hasText: 'fix-checkout-race' })];
-    const xs = await Promise.all(pinnedRows.map(pinX));
-    expect(new Set(xs).size, `pin x on each row: ${xs.join(', ')}`).toBe(1);
-    if (!profilesOn) return;
-    // An unpinned row keeps the column empty, so its machine mark lines up with the pinned rows' marks.
-    const markX = async (target: Locator) => (await layoutBox(target.getByTestId('all-machines-machine-label'))).x;
-    const marks = await Promise.all([...pinnedRows, row('Loose ends'), nested.filter({ hasText: 'add-dark-mode' })].map(markX));
-    expect(new Set(marks).size, `mark x on each row: ${marks.join(', ')}`).toBe(1);
-    // The mark is 14px, a quarter smaller than the 18px it was.
-    expect((await layoutBox(row('Loose ends').getByTestId('machine-mark'))).width).toBe(14);
-  });
-}
+  // The offline machine's line takes focus on load, which scrolls the list; measure from its top.
+  await page.locator('.pane-sidebar-list').evaluate((el) => { el.scrollTop = 0; });
+  const pinnedTop = (await layoutBox(header('Pinned'))).y;
+  const sessionsTop = (await layoutBox(header('Sessions'))).y;
+  for (const name of ['Spring sale launch', 'Waiting on you']) {
+    const y = (await layoutBox(row(name))).y;
+    expect(y).toBeGreaterThan(pinnedTop);
+    expect(y).toBeLessThan(sessionsTop);
+  }
+  expect((await layoutBox(row('Loose ends'))).y).toBeGreaterThan(sessionsTop);
+  await expect(sessionRows(page).getByRole('img', { name: 'Pinned' })).toHaveCount(0);
+  // The machine mark follows the badge with only the row's gap; the mark is the 18px row mark.
+  const badgeBox = await layoutBox(row('Waiting on you').getByTestId('session-approvals-count'));
+  const labelBox = await layoutBox(row('Waiting on you').getByTestId('all-machines-machine-label'));
+  expect(labelBox.x - (badgeBox.x + badgeBox.width)).toBeLessThan(10);
+  expect((await layoutBox(row('Loose ends').getByTestId('machine-mark'))).width).toBe(18);
+  // Claude's proportions: 36px rows 3px apart, 14.5px names.
+  const first = await layoutBox(row('Spring sale launch'));
+  const second = await layoutBox(row('Waiting on you'));
+  expect(first.height).toBe(36);
+  expect(second.y - (first.y + first.height)).toBe(3);
+  await expect(row('Loose ends').getByText('Loose ends')).toHaveCSS('font-size', '14.5px');
+
+  // Pinning stays in the row's menu; the pinned Session offers Unpin.
+  await row('Waiting on you').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Unpin' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await row('Spring sale launch').hover();
+  await page.getByRole('button', { name: 'Expand Spring sale launch', exact: true }).click();
+  const nested = page.locator('[data-row-key]').filter({ has: row('Spring sale launch') }).getByTestId('all-machines-pane-row');
+  await expect(nested.filter({ hasText: 'fix-checkout-race' }).getByRole('img', { name: 'Pinned' })).toBeVisible();
+  await expect(nested.filter({ hasText: 'add-dark-mode' }).getByRole('img', { name: 'Pinned' })).toHaveCount(0);
+});
 
 test('with Profiles off, Session and Pane rows show their machine\'s bar, with no machine mark (T-63, D-526, D-122)', async ({ page }) => {
   await openAllMachines(page);
@@ -1018,7 +1024,7 @@ test('Move to machine… is offered on a Pane\'s menu never, and on an offline m
   await sessionRows(page).filter({ hasText: 'Trip planning' }).click({ button: 'right' });
   const item = page.getByRole('menuitem', { name: 'Move to machine…' });
   await expect(item).toHaveAttribute('aria-disabled', 'true');
-  await expect(item).toHaveAttribute('title', 'travel-laptop is offline, so its Session\'s agent can\'t be asked to hand off. Use Retry on travel-laptop, then try again once it is back.');
+  await expect(item).toHaveText('Move to machine…travel-laptop is offline.');
   await item.click({ force: true });
   await expect(page.getByRole('dialog', { name: 'Move Session to another machine' })).toHaveCount(0);
   expect((await (await mock(page)).evaluate(api => api.getMachineRuns())).filter(run => run.command.type === 'submit-to-agent')).toEqual([]);
@@ -1077,6 +1083,230 @@ test('a Session on the machine the app is on reads like the Sessions sidebar: th
   await page.keyboard.press('Enter');
   await expect(page.getByRole('menuitem', { name: 'Turn on chat tabs' })).toHaveCount(0);
   await expect(actions).toBeFocused();
+});
+
+const farmProfile = (ref: string, harness: string, hidden = false) => ({ ref, plugin: ref.split('/')[0], version: '1.0.0', harness, hidden });
+const onOrchestrator = { agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true };
+/** This computer's and build-box's Session both run a profile that changed; each machine has its own list. */
+const profileReads = {
+  ...reads,
+  local: {
+    ...lists([], [{ ...session('s1', 'Spring sale launch', []), ...onOrchestrator }]),
+    'chat-tab:profiles': { profiles: [farmProfile('pane/claude', 'claude', true), farmProfile('greenfield/orchestrator', 'claude'), farmProfile('greenfield/planner', 'claude'), farmProfile('greenfield/reviewer', 'codex')] },
+  },
+  build: {
+    ...reads.build, ...lists([project(1, 'acme-web', []), project(2, 'infra', [])], [{ ...session('s1', 'Backup rotation', []), ...onOrchestrator }]),
+    'chat-tab:profiles': { profiles: [farmProfile('pane/claude', 'claude', true), farmProfile('greenfield/orchestrator', 'claude'), farmProfile('infra/operator', 'claude'), farmProfile('infra/auditor', 'codex')] },
+  },
+};
+const switchedTo = (ref: string, agent: string, effect: string) => ({
+  success: true, data: { session: { ...session('s1', 'Spring sale launch', []), agent, agentProfile: { ref, hash: 'n' } }, previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect, applied: 'now' },
+});
+const openWithProfiles = (page: Page, answer: JsonValue, config: JsonObject = PROFILES_ON, scheme: 'light' | 'dark' = 'light', build: { profileChanges?: boolean; profileChangesLoginOff?: boolean; answers?: Record<string, JsonValue> } = {}) => openAllMachines(page, scheme, { extra: {
+  machineConnections: { machines: machines.map(machine => machine.id === 'build' ? { ...machine, profileChanges: build.profileChanges, profileChangesLoginOff: build.profileChangesLoginOff } : machine), reads: profileReads }, machineRunAnswers: {
+    local: { 'switch-profile': answer, 'reload-profile': { success: true, data: {} } },
+    build: { 'preview-switch-to-chat': { sessionId: 's1', items: [{ panelId: 's1-c', paneName: 'Session', title: 'Claude' }] }, ...build.answers },
+  }, initialConfig: config,
+} });
+const profileRuns = async (page: Page) => (await (await mock(page)).evaluate(api => api.getMachineRuns())).filter(run => /profile/.test(run.command.type));
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`a Session on this computer switches its profile from a right-click, with Undo, and reloads it from the ⋯ button (T-218, ${scheme})`, async ({ page }, testInfo) => {
+    await openWithProfiles(page, switchedTo('greenfield/planner', 'claude', 'kept'), PROFILES_ON, scheme);
+    const row = sessionRows(page).filter({ hasText: 'Spring sale launch' });
+    await row.click({ button: 'right' });
+    await expect(page.getByTestId('session-profile-blocked')).toHaveCount(0);
+    await page.getByTestId('session-switch-profile').click();
+    const submenu = page.getByTestId('session-switch-profile-menu');
+    await expect(submenu.getByTestId('session-switch-choice-profile:greenfield/orchestrator')).toHaveAttribute('aria-checked', 'true');
+    await expect(submenu.getByTestId('session-switch-choice-profile:greenfield/reviewer')).toContainText('new conversation');
+    await page.screenshot({ path: testInfo.outputPath(`all-machines-profile-local-${scheme}.png`) });
+    await submenu.getByTestId('session-switch-choice-profile:greenfield/planner').click();
+
+    const toast = page.getByRole('status').filter({ hasText: 'Spring sale launch now runs Greenfield planner · conversation kept' });
+    await expect(toast).toBeVisible();
+    await toast.getByRole('button', { name: 'Undo' }).click();
+    await expect(toast).toHaveCount(0);
+    await expect.poll(() => profileRuns(page)).toEqual([
+      { machineId: 'local', command: { type: 'switch-profile', sessionId: 's1', request: { ref: 'greenfield/planner', agent: 'claude', expect: { agent: 'claude', ref: 'greenfield/orchestrator', effect: 'kept' } } } },
+      { machineId: 'local', command: { type: 'switch-profile', sessionId: 's1', request: { ref: 'greenfield/orchestrator', agent: 'claude', expect: { agent: 'claude', ref: 'greenfield/planner', effect: 'kept' } } } },
+    ]);
+
+    await row.hover();
+    await page.getByRole('button', { name: 'Actions for Spring sale launch' }).click();
+    const reload = page.getByTestId('session-reload-profile');
+    await expect(reload).toHaveAttribute('aria-disabled', 'false');
+    await reload.click();
+    await expect.poll(async () => (await profileRuns(page)).at(-1)).toEqual({ machineId: 'local', command: { type: 'reload-profile', sessionId: 's1', request: { expect: { agent: 'claude', ref: 'greenfield/orchestrator' } } } });
+  });
+
+  test(`a Session on another computer with an older Pane shows both profile items disabled, with why and what to do (T-218, ${scheme})`, async ({ page }, testInfo) => {
+    await openWithProfiles(page, { success: true }, PROFILES_ON, scheme);
+    const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
+    await row.hover();
+    await page.getByRole('button', { name: 'Actions for Backup rotation' }).click();
+    const reason = 'This Session runs on build-box, and its profile changes only there. Open Pane on build-box and right-click the Session.';
+    for (const id of ['session-switch-profile', 'session-reload-profile']) {
+      const item = page.getByTestId(id);
+      await expect(item).toHaveAttribute('aria-disabled', 'true');
+      await expect(item).toHaveAccessibleDescription(reason);
+      await item.click({ force: true });
+    }
+    await expect(page.getByTestId('session-profile-blocked')).toHaveText(reason);
+    await expect(page.getByTestId('session-switch-profile-menu')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`all-machines-profile-remote-${scheme}.png`) });
+    expect(await profileRuns(page)).toEqual([]);
+  });
+}
+
+const menuOfBackupRotation = (page: Page) => sessionRows(page).filter({ hasText: 'Backup rotation' }).click({ button: 'right' });
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`a Session on the owner's other computer lists that computer's profiles, and switches, undoes and reloads there (T-220, ${scheme})`, async ({ page }, testInfo) => {
+    await openWithProfiles(page, { success: true }, PROFILES_ON, scheme, { profileChanges: true, answers: {
+      'switch-profile': switchedTo('infra/operator', 'claude', 'kept'), 'reload-profile': { success: true, data: {} },
+    } });
+    await menuOfBackupRotation(page);
+    await expect(page.getByTestId('session-profile-blocked')).toHaveCount(0);
+    await page.getByTestId('session-switch-profile').click();
+    const submenu = page.getByTestId('session-switch-profile-menu');
+    await expect(submenu.getByText('Profiles on build-box')).toBeVisible();
+    // build-box's own list: this computer's planner is not on it.
+    await expect(submenu.getByTestId('session-switch-choice-profile:infra/operator')).toBeVisible();
+    await expect(submenu.getByTestId('session-switch-choice-profile:greenfield/planner')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`all-machines-profile-other-${scheme}.png`) });
+    await submenu.getByTestId('session-switch-choice-profile:infra/operator').click();
+    await page.getByRole('status').filter({ hasText: 'Backup rotation now runs' }).getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(async () => (await profileRuns(page)).length).toBe(2);
+    await menuOfBackupRotation(page);
+    await page.getByTestId('session-reload-profile').click();
+    await expect.poll(() => profileRuns(page)).toEqual([
+      { machineId: 'build', command: { type: 'switch-profile', sessionId: 's1', request: { ref: 'infra/operator', agent: 'claude', expect: { agent: 'claude', ref: 'greenfield/orchestrator', effect: 'kept' } } } },
+      { machineId: 'build', command: { type: 'switch-profile', sessionId: 's1', request: { ref: 'greenfield/orchestrator', agent: 'claude', expect: { agent: 'claude', ref: 'infra/operator', effect: 'kept' } } } },
+      { machineId: 'build', command: { type: 'reload-profile', sessionId: 's1', request: { expect: { agent: 'claude', ref: 'greenfield/orchestrator' } } } },
+    ]);
+  });
+
+  test(`a new conversation on the owner's other computer always asks first, naming the computer and the provider (T-220, ${scheme})`, async ({ page }, testInfo) => {
+    await openWithProfiles(page, { success: true }, PROFILES_ON, scheme, { profileChanges: true, answers: {
+      'switch-profile': { success: false, error: 'Backup rotation changed since you chose Infra auditor. The Session was not switched.' },
+    } });
+    const sheet = page.getByRole('dialog', { name: 'Start a new Codex conversation?' });
+    for (const choice of ['profile:infra/auditor', 'agent:codex']) {
+      await menuOfBackupRotation(page);
+      await page.getByTestId('session-switch-profile').click();
+      await page.getByTestId(`session-switch-choice-${choice}`).click();
+      await expect(sheet).toContainText('so a new one starts on build-box and is given this transcript to read first.This Session runs on build-box. Codex (OpenAI) on build-box gets the transcript.');
+      await page.screenshot({ path: testInfo.outputPath(`all-machines-profile-confirm-${scheme}.png`) });
+      await sheet.getByRole('button', { name: 'Cancel' }).click();
+      await expect(sheet).toHaveCount(0);
+    }
+    expect(await profileRuns(page)).toEqual([]);
+
+    await menuOfBackupRotation(page);
+    await page.getByTestId('session-switch-profile').click();
+    await page.getByTestId('session-switch-choice-profile:infra/auditor').click();
+    await sheet.getByRole('button', { name: 'Switch', exact: true }).click();
+    await expect(page.getByText(/Backup rotation did not switch to .*changed since you chose Infra auditor/)).toBeVisible();
+    expect(await profileRuns(page)).toEqual([
+      { machineId: 'build', command: { type: 'switch-profile', sessionId: 's1', request: { ref: 'infra/auditor', agent: 'codex', expect: { agent: 'claude', ref: 'greenfield/orchestrator', effect: 'new-conversation' } } } },
+    ]);
+  });
+}
+
+test('an open Switch profile list closes, and the reason shows, when the computer stops taking changes (T-220)', async ({ page }) => {
+  await openWithProfiles(page, { success: true }, PROFILES_ON, 'light', { profileChanges: true });
+  const allow = async (profileChanges: boolean | undefined) => (await mock(page)).evaluate((api, states) => api.emitMachineEvent({ type: 'machines', machines: states }),
+    machines.map(machine => machine.id === 'build' ? { ...machine, profileChanges } : machine));
+  const item = page.getByTestId('session-switch-profile');
+  const submenu = page.getByTestId('session-switch-profile-menu');
+  await menuOfBackupRotation(page);
+  for (const answer of [false, undefined]) {
+    await item.click();
+    await expect(submenu).toBeVisible();
+    await allow(answer);
+    await expect(submenu).toHaveCount(0);
+    await expect(page.getByTestId('session-profile-blocked')).toBeVisible();
+    await expect(item).toBeFocused();
+    await allow(true);
+    // It doesn't open again by itself.
+    await expect(page.getByTestId('session-profile-blocked')).toHaveCount(0);
+    await expect(submenu).toHaveCount(0);
+  }
+  expect(await profileRuns(page)).toEqual([]);
+});
+
+test('a computer that doesn\'t know this one as its owner\'s keeps both items disabled, and says how to change that (T-220)', async ({ page }) => {
+  await openWithProfiles(page, { success: true }, PROFILES_ON, 'light', { profileChanges: false });
+  await menuOfBackupRotation(page);
+  for (const id of ['session-switch-profile', 'session-reload-profile']) {
+    await expect(page.getByTestId(id)).toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId(id).click({ force: true });
+  }
+  await expect(page.getByTestId('session-profile-blocked')).toHaveText('build-box doesn\'t know this computer as yours, so this Session\'s profile changes only there. If both are yours: on build-box, open Settings › Remote Access › Computers, expand the computer you\'re using now and choose This is my computer. Then restart Pane here.');
+  await expect(page.getByTestId('session-switch-profile-menu')).toHaveCount(0);
+  expect(await profileRuns(page)).toEqual([]);
+});
+
+test('a refused Tailscale login says a computer there is turned off, and to mark this one (T-220)', async ({ page }) => {
+  await openWithProfiles(page, { success: true }, PROFILES_ON, 'light', { profileChanges: false, profileChangesLoginOff: true });
+  await menuOfBackupRotation(page);
+  for (const id of ['session-switch-profile', 'session-reload-profile']) await expect(page.getByTestId(id)).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByTestId('session-profile-blocked')).toContainText('build-box has This is my computer turned off for one of its computers, so your Tailscale login alone can\'t change profiles there. If both are yours: on build-box, open Settings');
+});
+
+// Both computers have a Session s1: a call sent to the computer the window shows would change the wrong one.
+test('with the window on another computer, this computer\'s Session still lists, switches, undoes and reloads here (T-218)', async ({ page }) => {
+  await openWithProfiles(page, switchedTo('greenfield/planner', 'claude', 'kept'));
+  await page.getByRole('button', { name: 'Session Backup rotation on build-box' }).click();
+  await expect.poll(() => page.evaluate(async () => (await window.electronAPI.config.get()).data?.remoteDaemon?.client)).toMatchObject({ mode: 'remote', activeProfileId: 'build' });
+
+  const row = sessionRows(page).filter({ hasText: 'Spring sale launch' });
+  await row.click({ button: 'right' });
+  await page.getByTestId('session-switch-profile').click();
+  await page.getByTestId('session-switch-choice-profile:greenfield/planner').click();
+  const profileReadsFrom = (await (await mock(page)).evaluate(api => api.getMachineReads())).filter(read => read.channel === 'chat-tab:profiles').map(read => read.machineId);
+  expect([...new Set(profileReadsFrom)]).toEqual(['local']);
+
+  await page.getByRole('status').filter({ hasText: 'Spring sale launch now runs Greenfield planner' }).getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await profileRuns(page)).length).toBe(2);
+  await row.hover();
+  await page.getByRole('button', { name: 'Actions for Spring sale launch' }).click();
+  await page.getByTestId('session-reload-profile').click();
+  await expect.poll(async () => (await profileRuns(page)).map(run => [run.machineId, run.command.type])).toEqual([
+    ['local', 'switch-profile'], ['local', 'switch-profile'], ['local', 'reload-profile'],
+  ]);
+});
+
+test('a switch that starts a new conversation asks first in All machines, and a refusal says why (T-218)', async ({ page }) => {
+  await openWithProfiles(page, { success: false, error: 'Claude is still replying. The Session was not switched.' });
+  const choose = async () => {
+    await sessionRows(page).filter({ hasText: 'Spring sale launch' }).click({ button: 'right' });
+    await page.getByTestId('session-switch-profile').click();
+    await page.getByTestId('session-switch-choice-profile:greenfield/reviewer').click();
+  };
+  const dialog = page.getByRole('dialog', { name: 'Start a new Codex conversation?' });
+  await choose();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await profileRuns(page)).toEqual([]);
+
+  await choose();
+  await dialog.getByRole('button', { name: 'Switch', exact: true }).click();
+  await expect(page.getByText('Spring sale launch did not switch to Greenfield reviewer. Claude is still replying. The Session was not switched.')).toBeVisible();
+  expect((await profileRuns(page)).map(run => run.machineId)).toEqual(['local']);
+});
+
+test('with Profiles off, a Session\'s menu in All machines has no profile items (T-218)', async ({ page }) => {
+  await openWithProfiles(page, { success: true }, { appearanceMode: 'system' });
+  for (const name of ['Spring sale launch', 'Backup rotation']) {
+    await sessionRows(page).filter({ hasText: name }).click({ button: 'right' });
+    await expect(page.getByRole('menuitem', { name: 'Rename Session…' })).toBeVisible();
+    await expect(page.getByTestId('session-switch-profile')).toHaveCount(0);
+    await expect(page.getByTestId('session-reload-profile')).toHaveCount(0);
+    await expect(page.getByTestId('session-profile-blocked')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  }
 });
 
 test('allowing a permission from the row menu shows what the agent will run on that machine first', async ({ page }, testInfo) => {
@@ -1164,20 +1394,12 @@ for (const scheme of ['light', 'dark'] as const) test(`the machine menu marks Al
   await page.screenshot({ path: testInfo.outputPath(`all-machines-menu-${scheme}.png`) });
 });
 
-// D-198: All machines has the same top list as one machine: Loops, Autopilot, then Approvals (D-117).
-const autopilotSnapshot: JsonObject = {
-  enabled: true, chatTabsEnabled: true, entitlement: { entitled: true }, run: null, panelId: null, ownerPaneId: null,
-  state: 'stopped', sentinel: false, stack: { entries: [], shownId: null }, walk: { sessions: [] },
-};
-for (const scheme of ['light', 'dark'] as const) test(`All machines shows the Autopilot row between Loops and Approvals, and it opens Autopilot (${scheme})`, async ({ page }, testInfo) => {
-  await openAllMachines(page, scheme, { extra: { autopilotSnapshot, notifySnapshot: notifyFixture() } });
+// D-770: Autopilot was removed, so All machines has no Autopilot row.
+for (const scheme of ['light', 'dark'] as const) test(`All machines has Approvals and no Autopilot row (${scheme})`, async ({ page }) => {
+  await openAllMachines(page, scheme, { extra: { notifySnapshot: notifyFixture() } });
   const sidebar = page.getByTestId('all-machines-sidebar');
-  await expect(sidebar.locator('[data-testid="loops-nav"] + [data-testid="autopilot-nav"] + [data-testid="approvals-nav"]')).toHaveCount(1);
-  await expect(sidebar.getByTestId('autopilot-nav-state')).toHaveText('Start');
-  await page.screenshot({ path: testInfo.outputPath(`all-machines-autopilot-row-${scheme}.png`) });
-  await sidebar.getByTestId('autopilot-nav').click();
-  await expect(sidebar.getByTestId('autopilot-nav')).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('all-machines-sidebar')).toBeVisible();
+  await expect(sidebar.getByTestId('approvals-nav')).toBeVisible();
+  await expect(sidebar.getByTestId('autopilot-nav')).toHaveCount(0);
 });
 
 // P6, journey 10, D-41/D-42, D-122: in All machines a row shows its machine as a faint bar, with no mark taking its width.

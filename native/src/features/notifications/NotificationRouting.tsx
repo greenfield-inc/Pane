@@ -24,7 +24,8 @@ export function NotificationTapRouter() {
     if (id === handledResponseId) return;
     handledResponseId = id;
     const target = parsePushTarget(response.notification.request);
-    if (target) router.push(openHref(target) as never);
+    // `from=alert`: an alert on a Session's chat opens the Session, even though it names the chat's tab.
+    if (target) router.push(`${openHref(target)}&from=alert` as never);
   }, [ready, response]);
 
   return null;

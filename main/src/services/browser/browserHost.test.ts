@@ -34,7 +34,13 @@ class FakeWindow extends EventEmitter {
     FakeWindow.made.push(this);
   }
   loadURL = async () => undefined;
-  setContentSize = () => undefined;
+  /** Every size it was given; one it already has does nothing, as in Electron. */
+  readonly sizes: Array<[number, number]> = [];
+  setContentSize = (width: number, height: number) => {
+    const [hasWidth, hasHeight] = this.getContentSize();
+    if (hasWidth !== width || hasHeight !== height) this.sizes.push([width, height]);
+  };
+  getContentSize = () => this.sizes.at(-1) ?? [this.options.width ?? 0, this.options.height ?? 0];
   isDestroyed(): boolean { return this.gone; }
   destroy(): void {
     if (this.gone) return;
@@ -115,6 +121,18 @@ describe('the pages main hosts for browser tabs (#1961)', () => {
     expect(host.mount(tab)).toBeUndefined();
     resumeHostingPages();
     expect(host.mount(tab)).toBeDefined();
+  });
+
+  it('resizes the window again when asked for the size it has, as its page may have missed it', () => {
+    const { host } = hostBesideWindow();
+    host.mount(tab);
+    const size = { width: 394, height: 799, mobile: false };
+    host.sizeHidden('mine', size);
+    expect(FakeWindow.made[0].sizes).toEqual([[394, 799]]);
+    host.sizeHidden('mine', size);
+    expect(FakeWindow.made[0].sizes).toEqual([[394, 799], [394, 800], [394, 799]]);
+    host.sizeHidden('mine', undefined);
+    expect(FakeWindow.made[0].sizes.at(-1)).toEqual([1280, 800]);
   });
 
   it('replaces a hosted page whose process died on the next call', () => {

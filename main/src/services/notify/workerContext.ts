@@ -18,13 +18,14 @@ const TRUNCATION_MARKER = '[summary truncated]';
 const MAX_STATUS_FILE = 256 * 1024;
 const RECOMMENDED = /\s*\((recommended)\)\s*$/iu;
 
-/** An option written as an object, which can carry its button word and whether it needs the person's words. */
+/** An option written as an object, which can carry its button word, whether it needs the person's words, and its picture. */
 const optionObjectSchema = boundary.object({
   label: boundary.string,
   short: boundary.optional(boundary.string),
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
   needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
 });
 /** One needs_you option, as Pane reads it. */
 interface NeedsYouOption {
@@ -33,6 +34,7 @@ interface NeedsYouOption {
   detail?: string;
   recommended?: boolean;
   needsText?: boolean;
+  image?: string;
 }
 /** An option: its label (with "(recommended)" on the one to pick), read as `{ label }`, or the object form. */
 const optionSchema: BoundarySchema<NeedsYouOption> = {
@@ -163,6 +165,7 @@ function choicesOf(options: NeedsYouOption[]): NotifyChoice[] | undefined {
     if (option.detail?.trim()) choice.detail = option.detail.trim();
     if (option.short !== undefined) choice.short = option.short;
     if (option.needsText) choice.needsText = true;
+    if (option.image !== undefined) choice.image = option.image;
     choices.push(choice);
   }
   return choices.length > 0 && choices.length <= MAX_CHOICES ? choices : undefined;

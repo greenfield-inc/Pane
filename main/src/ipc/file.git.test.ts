@@ -188,8 +188,9 @@ describe('file IPC symlink containment and git project execution', () => {
       });
     }
 
-    const marker = path.join(worktree, 'pwned-clone');
-    const maliciousDest = path.join(worktree, `$(touch ${marker})`);
+    // A relative name, so the folder is also a valid one on Windows.
+    const maliciousDest = path.join(worktree, '$(touch pwned-clone)');
+    const marker = path.join(maliciousDest, 'pwned-clone');
     fs.mkdirSync(maliciousDest, { recursive: true });
     const execFileSpy = vi.spyOn(CommandRunner.prototype, 'execFile').mockResolvedValue({
       stdout: '',

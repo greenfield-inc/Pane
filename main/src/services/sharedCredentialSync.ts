@@ -2,8 +2,11 @@ import type { ConfigManager } from './configManager';
 import type { MachineConnections } from './machineConnections';
 import { getPaneEventSink } from '../core/runtime';
 import {
+  applyExperimentalSwitches,
   applyNotifySwitch,
   applySharedCredentials,
+  experimentalSwitchesSchema,
+  readExperimentalSwitches,
   readNotifySwitch,
   readSharedCredentials,
   sharedCredentialsSchema,
@@ -18,12 +21,13 @@ import {
   type SharedCredentialHost,
   type SharedNotifySwitchHost,
 } from '../../../shared/types/sharedCredentials';
+import { syncExperimentalSwitches, type ExperimentalSwitchHost } from '../../../shared/types/experimentalSwitches';
 
 const SYNC_DEBOUNCE_MS = 500;
 
 /**
- * Shares integration keys and the Approvals on/off switch between this host and
- * every host the desktop has saved, over the desktop's one connection to each.
+ * Shares integration keys, the Approvals on/off switch and the synced Experimental
+ * switches between this host and every host the desktop has saved, over the desktop's one connection to each.
  * Syncs on start, when either changes here, when a saved host (re)connects, and
  * when it reports a settings change. No timer.
  */
@@ -110,7 +114,21 @@ export class SharedCredentialSync {
         read: async () => decodeBoundary(await peer.invoke('notify:switch:get', []), sharedNotifySwitchSchema),
         apply: async notifySwitch => { await peer.invoke('notify:switch:apply', [notifySwitch]); },
       }));
-      if (peers.length > 0) await Promise.all([syncSharedCredentials([local, ...peers]), syncSharedNotifySwitch([localSwitch, ...switchPeers])]);
+      const localExperimental: ExperimentalSwitchHost = {
+        read: async () => readExperimentalSwitches(this.configManager.getConfig()),
+        apply: async switches => { await applyExperimentalSwitches(this.configManager, switches); },
+      };
+      const experimentalPeers = this.machines.remotes().map((peer): ExperimentalSwitchHost => ({
+        read: async () => decodeBoundary(await peer.invoke('experimental:switches:get', []), experimentalSwitchesSchema),
+        apply: async switches => { await peer.invoke('experimental:switches:apply', [switches]); },
+      }));
+      if (peers.length > 0) {
+        await Promise.all([
+          syncSharedCredentials([local, ...peers]),
+          syncSharedNotifySwitch([localSwitch, ...switchPeers]),
+          syncExperimentalSwitches([localExperimental, ...experimentalPeers]),
+        ]);
+      }
     } catch (error) {
       console.warn('[SharedCredentials] Sync failed:', error instanceof Error ? error.message : String(error));
     } finally {
@@ -130,6 +148,7 @@ export class SharedCredentialSync {
   }
 
   private switchFingerprint(): string {
-    return JSON.stringify(readNotifySwitch(this.configManager.getConfig()));
+    const config = this.configManager.getConfig();
+    return JSON.stringify([readNotifySwitch(config), readExperimentalSwitches(config)]);
   }
 }

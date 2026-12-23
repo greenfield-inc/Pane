@@ -2,7 +2,7 @@
 
 Pane can follow the operating system or stay on a fixed palette. **System** remembers one light palette and one dark palette and selects between them as the OS appearance changes. **Fixed** uses a third, independent palette. Switching modes never replaces any remembered selection.
 
-New installations default to System with Folio for the light slot and Dusk (OLED) for the dark slot; the remembered Fixed palette is Folio. A saved appearance keeps whatever it holds, including the earlier defaults (Light (rounded) and Dark (sharp)); only missing or invalid fields take the new defaults. Existing configurations that only contain `theme` migrate to Fixed so their current palette remains exact. The legacy palette also seeds the matching System slot, while the opposite slot keeps its default.
+New installations default to System with Folio for the light slot and Dusk (OLED) for the dark slot; the remembered Fixed palette is Folio. The phone app starts with Graphite for dark instead. A saved appearance keeps whatever it holds, including the earlier defaults (Light (rounded) and Dark (sharp)); only missing or invalid fields take the new defaults. Existing configurations that only contain `theme` migrate to Fixed so their current palette remains exact. The legacy palette also seeds the matching System slot, while the opposite slot keeps its default.
 
 Either System slot accepts any palette: each picker lists every theme, so a dark palette can follow a light OS and the reverse. Slots are named for the OS appearance they follow, not for the palette's own base. Palettes are validated at load, renderer, IPC, and persistence boundaries; invalid stored fields are repaired independently and reported by the main process.
 
@@ -25,10 +25,10 @@ The surfaces inside the frame follow the base, and none of them draws a dividing
 
 - **Approvals**: the sidebar and the open approval are platforms, and the list column between them has none of its own. On Layers its rows sit on the window base and its wash, between two rounded platforms; on the Hybrid it is a flat block in the base's tone. On black themes the open approval is told apart by its edge.
 - **Settings** takes the whole window: on Layers its list and its page are two rounded platforms; on the Hybrid the list is a side column.
-- **Side columns** (a Pane's details, a to-do's details) are a tone step from the content beside them. A Pane's details tabs are chips, with no line under the row.
+- **Side columns** (a Pane's details) are a tone step from the content beside them. A Pane's details tabs are chips, with no line under the row.
 - **Text fields** are filled with a tint instead of outlined; focus draws their focus border, an error its red border.
 
-Four more colour tokens, derived from each theme's own colours: `--color-column` (a side column), `--color-field` (a field's tint), and `--color-text-secondary-on-base` and `--color-text-tertiary-on-base` (text straight on the window base, moved toward the main text colour so it keeps 4.5:1 over the wash). `windowBase.test.ts` checks the regions inside the window differ by a tone step, `themeContrast.test.ts` checks text on platforms, side columns and both ends of the wash, and `tests/glass-inside.spec.ts` finds any dividing line left in Approvals, Home, Settings, to-dos, a chat tab and a diff, in a sharp and a rounded theme, light and dark.
+Four more colour tokens, derived from each theme's own colours: `--color-column` (a side column), `--color-field` (a field's tint), and `--color-text-secondary-on-base` and `--color-text-tertiary-on-base` (text straight on the window base, moved toward the main text colour so it keeps 4.5:1 over the wash). `windowBase.test.ts` checks the regions inside the window differ by a tone step, `themeContrast.test.ts` checks text on platforms, side columns and both ends of the wash, and `tests/glass-inside.spec.ts` finds any dividing line left in Approvals, Home, Settings, a chat tab and a diff, in a sharp and a rounded theme, light and dark.
 
 ## Floating glass
 
@@ -38,7 +38,9 @@ The command palette, menus, dropdowns, context menus, popovers, dialogs and toas
 
 ## Motion
 
-Floating glass fades in and out with its blur, 160 ms in and 110 ms out (`--duration-glass-in`, `--duration-glass-out`). The fade starts one frame in, so the palette already shows on the frame after its shortcut, and its input has focus at once. A dialog its caller unmounts while open fades out as an inert copy (`components/ui/glassExit.ts`); `Modal`'s `instant` (the controller's sheets) skips the fade. A menu built on `Dropdown` fades out when dismissed, and goes at once when an item is chosen or Tab moves on; a closing dialog or menu is no longer a dialog to shortcuts or focus, which go back where they were as it starts to fade. Hand-built menus and popovers (Autopilot's, the snooze menu, the machine switcher and others not on `Dropdown`) fade in and close at once. The sidebar docks: opening, it slides in from the window's edge over 0.22 s and the content moves over beside it; closing takes 0.17 s. It never covers content. The content keeps its wide width while it moves and changes width once, so a terminal beside it refits once behind its loading overlay: at the end of an open, at the start of a close (`hooks/useSidebarDock.ts`). With Reduce Motion the fades take 120 ms (`--duration-crossfade`) and the sidebar crossfades the whole window in 120 ms instead of sliding. `tests/motion.spec.ts` checks the timings and that no frame of the dock puts the sidebar over the content.
+Floating glass fades in and out with its blur, 160 ms in and 110 ms out (`--duration-glass-in`, `--duration-glass-out`). The fade starts one frame in, so the palette already shows on the frame after its shortcut, and its input has focus at once. A dialog its caller unmounts while open fades out as an inert copy (`components/ui/glassExit.ts`); `Modal`'s `instant` (the controller's sheets) skips the fade. A menu built on `Dropdown` fades out when dismissed, and goes at once when an item is chosen or Tab moves on; a closing dialog or menu is no longer a dialog to shortcuts or focus, which go back where they were as it starts to fade. Hand-built menus and popovers (the snooze menu, the machine switcher and others not on `Dropdown`) fade in and close at once. The sidebar docks: opening, it slides in from the window's edge over 0.22 s and the content moves over beside it; closing takes 0.17 s. It never covers content. The content keeps its wide width while it moves and changes width once, so a terminal beside it refits once behind its loading overlay: at the end of an open, at the start of a close (`hooks/useSidebarDock.ts`). With Reduce Motion the fades take 120 ms (`--duration-crossfade`) and the sidebar crossfades the whole window in 120 ms instead of sliding. `tests/motion.spec.ts` checks the timings and that no frame of the dock puts the sidebar over the content.
+
+Chat, the remote terminal input, approval replies and New Session share composer motion tokens in `styles/tokens/agentChat.css`. A press takes 90 ms and a tooltip appears over 110 ms. Menus open from the edge nearest their trigger in 140 ms, in step with the chevron. The card border and focus ring ease together over 200 ms. New attachment and mode chips unfold over 220 ms with a slight spring. Reduce Motion makes these changes instant, including the menus.
 
 ## First paint
 
@@ -60,7 +62,7 @@ An agent can restyle Pane when the person asks ("Tone down Pane's borders"). It 
 }
 ```
 
-- `base` is one of the 27 shipped themes. The Custom theme takes its light or dark family and fills every token it doesn't set.
+- `base` is one of the 28 shipped themes. The Custom theme takes its light or dark family and fills every token it doesn't set.
 - `colors` sets `--color-*` tokens to hex, `rgb()` or `rgba()` values. `runpane theme read` lists every token with its current value.
 - `css` is up to 20,000 characters (the file up to 32 KB), applied after Pane's own styles.
 - `name` is optional and shows in Settings.

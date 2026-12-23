@@ -95,13 +95,13 @@ test('⌘0 puts the cursor on the open Pane, and the arrows walk up into the top
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('button', { name: 'Collapse project Nav fixture', exact: true })).toBeFocused();
 
-  // Up past the projects into the top buttons: Loops, Pane Chat, New, Search.
+  // Up past the projects into the top buttons: Pane Chat, New, Search.
   const seen: string[] = [];
   for (let step = 0; step < 8; step += 1) {
     await page.keyboard.press('ArrowUp');
     seen.push((await focusPlace(page)).label ?? '');
   }
-  expect(seen).toEqual(expect.arrayContaining(['Loops', 'Pane Chat', 'New', 'Search']));
+  expect(seen).toEqual(expect.arrayContaining(['Pane Chat', 'New', 'Search']));
   await page.keyboard.press('End');
   await expect.poll(() => focusPlace(page)).toMatchObject({ region: 'sidebar' });
 });

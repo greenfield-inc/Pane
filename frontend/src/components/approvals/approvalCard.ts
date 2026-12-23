@@ -24,10 +24,8 @@ export interface CardQuestion {
 }
 
 interface CardChoice extends NotifyChoice {
-  /** NEW: added in this version. REWORDED: its label or detail changed (the old one struck through). */
-  mark?: 'new' | 'reworded';
-  /** What it said before, for a reworded choice. */
-  before?: { label: string; detail?: string };
+  /** Added in this version. */
+  mark?: 'new';
 }
 
 /** The version before this one, if the asker updated it. */
@@ -37,7 +35,7 @@ export function previousVersion(item: NotifyItem): NotifyVersion | undefined {
 
 /**
  * The current questions, each choice marked against the version before (D-246): NEW where it was
- * added, REWORDED where its label (named by `was`) or its detail changed, and the dropped ones.
+ * added (a reworded one, named by `was`, isn't), and the dropped ones.
  */
 export function markedQuestions(item: NotifyItem): CardQuestion[] {
   const current = questionsOf(item);
@@ -52,11 +50,6 @@ export function markedQuestions(item: NotifyItem): CardQuestion[] {
       const match = old.find(candidate => candidate.label === (choice.was ?? choice.label));
       if (!match) return { ...choice, mark: 'new' };
       used.add(match.label);
-      if (match.label !== choice.label || (match.detail ?? '') !== (choice.detail ?? '')) {
-        const before: NonNullable<CardChoice['before']> = { label: match.label };
-        if (match.detail) before.detail = match.detail;
-        return { ...choice, mark: 'reworded', before };
-      }
       return { ...choice };
     });
     const removed: string[] = [];
@@ -65,11 +58,10 @@ export function markedQuestions(item: NotifyItem): CardQuestion[] {
   });
 }
 
-/** How the person's reply stands, as one quiet line with its tone and its fix. */
+/** How the person's reply stands, as one quiet line with its tone. */
 export interface ReplyLine {
   tone: 'muted' | 'success' | 'warning' | 'info';
   text: string;
-  fix?: { as: 'answer' | 'question'; label: string };
 }
 
 /** What the approval says about the person's last reply, or nothing when there's none. */
@@ -80,17 +72,11 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
   switch (reply.state) {
     case 'reading':
       return { tone: 'muted', text: `${status?.text ?? `${sentenceStart(replyReader(item))} is reading your reply`}…` };
-    case 'answer': {
-      const line: ReplyLine = { tone: 'success', text: `Taken as your answer${reply.picks?.some(Boolean) ? `: ${reply.picks.map(pick => pick || '—').join(' · ')}, with your note “${reply.text}”` : `: “${reply.text}”`}` };
-      // A fix is one click, once.
-      if (!reply.fixed) line.fix = { as: 'question', label: 'It was a question' };
-      return line;
-    }
-    case 'question': {
-      const line: ReplyLine = { tone: 'warning', text: `Taken as a question: ${status?.text ?? `${sentenceStart(replyReader(item))} is getting more context`}${status?.text.includes(':') ? '' : '…'}` };
-      if (!reply.fixed) line.fix = { as: 'answer', label: 'It was my answer' };
-      return line;
-    }
+    case 'answer':
+      return { tone: 'success', text: `Taken as your answer${reply.picks?.some(Boolean) ? `: ${reply.picks.map(pick => pick || '—').join(' · ')}, with your note “${reply.text}”` : `: “${reply.text}”`}` };
+    // Only a reply an older Pane took as a question.
+    case 'question':
+      return { tone: 'warning', text: `Taken as a question: ${status?.text ?? `${sentenceStart(replyReader(item))} is getting more context`}${status?.text.includes(':') ? '' : '…'}` };
     case 'sent':
       return { tone: 'success', text: `Sent to ${reply.reader?.name ?? item.source.agent}` };
     case 'unread':
@@ -123,21 +109,6 @@ export function dotTone(item: NotifyItem | undefined, current: boolean): 'curren
   if (item.readyAgain !== undefined && item.state === 'waiting') return 'info';
   if (isBeingRead(item)) return 'warning';
   return 'muted';
-}
-
-/**
- * What ⇧↩ does on a waiting card (T-88): with nothing picked or typed, it picks each
- * question's recommended option; ↩ or Send then sends them (D-13). Nothing starts picked (D-385), so
- * this is the person's own key press. `missing`: the questions (by index) with no recommendation, so nothing is picked. Null: the
- * person has started an answer of their own, which ⌘↩ sends.
- */
-export function recommendedAnswer(item: NotifyItem, picks: readonly string[], text: string): { picks: string[] } | { missing: number[] } | null {
-  if (item.state !== 'waiting' || text.trim() || picks.some(Boolean)) return null;
-  const questions = questionsOf(item);
-  if (questions.length === 0) return null;
-  const recommended = questions.map((question) => question.choices.find((choice) => choice.recommended && !choice.needsText)?.label ?? '');
-  const missing = recommended.flatMap((label, at) => (label ? [] : [at]));
-  return missing.length ? { missing } : { picks: recommended };
 }
 
 /** The column's tabs, in order (D-224): Decide, Explainer, each reference, the chat where it was asked. */
@@ -189,7 +160,7 @@ export function askedBy(item: NotifyItem): string[] {
 }
 
 /**
- * Items open for a Session (its own, its workers', Autopilot's about it; not dismissed), newest first (T-88): from
+ * Items open for a Session (its own, its workers', an old Autopilot item about it; not dismissed), newest first (T-88): from
  * the machine it is on (`todos.machineId`, T-51), and not from a machine gone offline, whose cards wait in
  * Approvals until it is back. With `held`, an answer that can still be undone counts too: the board's list.
  */

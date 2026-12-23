@@ -223,13 +223,18 @@ export class PermissionIpcServer {
 
   stop(): Promise<void> {
     return new Promise((resolve) => {
-      // Close all client connections
+      // Destroy all client connections immediately so half-open peers cannot stall server.close().
       for (const client of this.clients.values()) {
-        client.end();
+        client.destroy();
       }
       this.clients.clear();
 
-      const cleanup = () => {
+      let settled = false;
+      let graceTimer: NodeJS.Timeout | undefined;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (graceTimer !== undefined) clearTimeout(graceTimer);
         if (this.usesFilesystemSocket) {
           try {
             safeUnlinkSocket(this.socketPath);
@@ -245,9 +250,11 @@ export class PermissionIpcServer {
       };
 
       if (this.server) {
-        this.server.close(cleanup);
+        graceTimer = setTimeout(finish, 2_000);
+        graceTimer.unref?.();
+        this.server.close(finish);
       } else {
-        cleanup();
+        finish();
       }
     });
   }

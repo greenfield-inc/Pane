@@ -34,7 +34,7 @@ const doneWhenSchema = boundary.array(boundary.object({ text: boundary.string, m
 const attachmentRowSchema = boundary.object({
   id: boundary.number, todo_id: boundary.number, kind: boundary.string, target: boundary.string, machine: str, label: boundary.string,
   note: str, added_by: boundary.string, added_by_tab: str, source: boundary.enumeration('attached', 'pr', 'approval', 'opened'),
-  added_at: boundary.number, removed_at: num,
+  added_at: boundary.number, removed_at: num, elsewhere: num,
 });
 
 const activityRowSchema = boundary.object({
@@ -147,6 +147,7 @@ function toAttachment(row: ReturnType<typeof attachmentRowSchema.decode>): TodoA
     label: row.label, addedBy: row.added_by, source: row.source, addedAt: row.added_at,
   };
   if (row.machine) attachment.machine = row.machine;
+  if (row.elsewhere) attachment.elsewhere = true;
   if (row.note) attachment.note = row.note;
   if (row.added_by_tab) attachment.addedByTab = row.added_by_tab;
   if (row.removed_at !== null) attachment.removedAt = row.removed_at;
@@ -246,6 +247,7 @@ export interface NewAttachment {
   kind: TodoAttachmentKind;
   target: string;
   machine?: string;
+  elsewhere?: boolean;
   label: string;
   note?: string;
   addedBy: string;
@@ -413,10 +415,10 @@ export class TodoStore {
   // ── Attachments ─────────────────────────────────────────────────────────
 
   attach(input: NewAttachment): TodoAttachment {
-    const result = this.db.prepare(`INSERT INTO todo_attachments (todo_id, kind, target, machine, label, note, added_by, added_by_tab, source, added_at)
-      VALUES (@todo_id, @kind, @target, @machine, @label, @note, @added_by, @added_by_tab, @source, @added_at)`).run({
+    const result = this.db.prepare(`INSERT INTO todo_attachments (todo_id, kind, target, machine, label, note, added_by, added_by_tab, source, added_at, elsewhere)
+      VALUES (@todo_id, @kind, @target, @machine, @label, @note, @added_by, @added_by_tab, @source, @added_at, @elsewhere)`).run({
       todo_id: input.todoNumber, kind: input.kind, target: input.target, machine: input.machine ?? null, label: input.label, note: input.note ?? null,
-      added_by: input.addedBy, added_by_tab: input.addedByTab ?? null, source: input.source, added_at: input.now,
+      added_by: input.addedBy, added_by_tab: input.addedByTab ?? null, source: input.source, added_at: input.now, elsewhere: input.elsewhere ? 1 : null,
     });
     const row = decodeBoundary(this.db.prepare('SELECT * FROM todo_attachments WHERE id = ?').get(Number(result.lastInsertRowid)), attachmentRowSchema);
     return toAttachment(row);
@@ -437,9 +439,9 @@ export class TodoStore {
     return decodeBoundary(this.db.prepare('SELECT * FROM todo_attachments WHERE todo_id = ? AND removed_at IS NULL ORDER BY id').all(todoNumber), boundary.array(attachmentRowSchema)).map(toAttachment);
   }
 
-  /** Every file currently attached to a to-do on this machine (URLs left out). */
+  /** Every file on this machine currently attached to a to-do (URLs left out). */
   attachedFiles(): string[] {
-    return decodeBoundary(this.db.prepare("SELECT DISTINCT target FROM todo_attachments WHERE removed_at IS NULL AND machine IS NOT NULL").all(), boundary.array(boundary.object({ target: boundary.string }))).map(row => row.target);
+    return decodeBoundary(this.db.prepare("SELECT DISTINCT target FROM todo_attachments WHERE removed_at IS NULL AND machine IS NOT NULL AND elsewhere IS NULL").all(), boundary.array(boundary.object({ target: boundary.string }))).map(row => row.target);
   }
 
   /** Current attachments per to-do, in one read. */
@@ -450,8 +452,8 @@ export class TodoStore {
   }
 
   /** Whether an attachment with this target is already on the to-do (automatic attaching skips repeats). */
-  hasTarget(todoNumber: number, target: string): boolean {
-    return this.db.prepare('SELECT 1 FROM todo_attachments WHERE todo_id = ? AND target = ? AND removed_at IS NULL').get(todoNumber, target) !== undefined;
+  hasTarget(todoNumber: number, target: string, elsewhere = false): boolean {
+    return this.db.prepare('SELECT 1 FROM todo_attachments WHERE todo_id = ? AND target = ? AND removed_at IS NULL AND elsewhere IS ?').get(todoNumber, target, elsewhere ? 1 : null) !== undefined;
   }
 
   // ── Activity (the to-do's chat) ─────────────────────────────────────────

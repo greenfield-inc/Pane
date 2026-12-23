@@ -9,10 +9,18 @@ import { cursorFollowEnabled, dropSessionCursor, settleOnSession } from '../serv
 import { isMachineDimmed, useAllMachinesStore } from '../stores/allMachinesStore';
 import { LOCAL_MACHINE_ID, type MachineCommand } from '../../../shared/types/machineConnections';
 import type { HostNavigationMemory } from '../../../shared/types/hostNavigation';
-import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 
 /** A host command that answered `{ success: false }`: it ran and refused. */
 const refusedSchema = boundary.object({ success: boundary.literal(false), error: boundary.optional(boundary.string) });
+
+/** Runs one command on a machine and decodes its answer; throws what the machine or the connection said when it fails. */
+export async function answerFromMachine<Value>(machineId: string, command: MachineCommand, schema: BoundarySchema<Value>): Promise<Value> {
+  const { data } = await window.electronAPI.machines.run(machineId, command);
+  const refused = decodeOptionalBoundary(data, refusedSchema);
+  if (refused) throw new Error(refused.error ?? 'The machine refused it and did not say why.');
+  return decodeBoundary(data, schema);
+}
 
 /** Runs one command on a machine; throws what the machine or the connection said when it fails. */
 export async function commandOnMachine(machineId: string, command: MachineCommand): Promise<void> {

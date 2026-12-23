@@ -40,6 +40,7 @@ import { useOuterPanelResize } from '../../hooks/useOuterPanelResize';
 import { OuterResizeSeparator } from '../ui/OuterResizeSeparator';
 import { FindBar } from '../find/FindBar';
 import { APPROVALS_SCREEN_FIND_ID, useSurfaceFind } from '../find/surfaceFind';
+import { approvalExpandId, useExpandedTabStore } from '../../stores/expandedTabStore';
 import { OUTER_PANEL_CONFIGS } from '../../utils/outerPanelSizing';
 import { APPROVALS_BESIDE_COLUMN, APPROVALS_BESIDE_ID, APPROVALS_ROW, APPROVALS_ROW_ID, APPROVALS_SORT_ID, OPEN_MENU_OR_DIALOG } from './approvalDom';
 
@@ -281,6 +282,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
   const setInboxBox = inboxBox.ref;
   const screenRef = useCallback((element: HTMLDivElement | null) => { setInboxBox(element); findRoot.current = element; }, [setInboxBox]);
   useSurfaceFind(APPROVALS_SCREEN_FIND_ID, findRoot);
+
   const sideBySide = useSideBySide();
   const listResize = useOuterPanelResize({ config: OUTER_PANEL_CONFIGS.approvalsList, containerPx: inboxBox.width, enabled: sideBySide });
   const listSized = listResize.separatorVisible;
@@ -379,7 +381,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
   // or for a fallback item the Session's current orchestrator tab), not the last tab opened there.
   const orchestratorPanelId = useOrchestrationSessionStore((state) => {
     if (beside.kind !== 'session' || !selected) return undefined;
-    // Autopilot's item about a Session asks from Autopilot's own tab, not one of the Session's.
+    // An old Autopilot item about a Session was asked from Autopilot's own tab, not one of the Session's.
     if (!selected.relay && !selected.source.autopilot && selected.source.panelId) return selected.source.panelId;
     const record = state.sessions.find((session) => session.id === beside.sessionId);
     return record ? record.panelIds[record.agent] : undefined;
@@ -403,21 +405,16 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
     usePanelStore.getState().requestActivation({ sessionId: sessionPaneId, panelId: orchestratorPanelId });
   }, [sessionPaneId, orchestratorPanelId, shownItemId]);
 
-  const navigateToAutopilot = useNavigationStore((state) => state.navigateToAutopilot);
   const openConnected = (item: NotifyItem) => {
     const connected = connectedOf(item);
     const machineId = item.machineId ?? activeMachineId;
     if (connected.kind === 'session' || connected.kind === 'pane') {
       void openOnMachine(machineId, { kind: connected.kind, id: connected.id, name: connected.name });
-    } else if (connected.kind === 'autopilot') {
-      if (machineId === activeMachineId) navigateToAutopilot();
-      else void switchToMachine(machineId, item.machine ?? 'that machine').then((ok) => { if (ok) navigateToAutopilot(); });
     } else if (machineId !== activeMachineId) {
       void switchToMachine(machineId, item.machine ?? 'that machine');
     }
   };
   const openInPane = (item: NotifyItem, target: Beside) => {
-    if (target.kind === 'autopilot') { navigateToAutopilot(); return; }
     const machineId = item.machineId ?? activeMachineId;
     if (target.kind === 'session') void openOnMachine(machineId, { kind: 'session', id: target.sessionId, name: target.name });
     else if (target.kind === 'pane') void openOnMachine(machineId, { kind: 'pane', id: target.paneId, name: target.name });
@@ -569,6 +566,8 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
     event.preventDefault();
     event.stopPropagation();
   };
+  // A page of the open card expanded to fill the window (its expand ids all start with this).
+  const columnExpanded = useExpandedTabStore((state) => !!selected && !!state.expandedId?.startsWith(approvalExpandId('approvals', selected.id, '')));
   const origin = (
     <div className="absolute inset-0 flex flex-col" data-testid="approvals-origin">
       <BesideHeader
@@ -602,7 +601,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
         style={listSized ? { width: listResize.renderedPx } : undefined}
         data-testid="approvals-queue"
       >
-        {/* On the list's right edge, as Autopilot's chat does: the open approval beside it clips
+        {/* On the list's right edge: the open approval beside it clips
             on Layers (a rounded platform), so the handle and its focus ring live on this side. */}
         {listSized && (
           <OuterResizeSeparator label="Resize approvals list" orientation="vertical" value={listResize.effectivePx}
@@ -697,7 +696,8 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
 
       <section aria-label="Beside the approval" className={cn('pane-approvals-beside relative min-h-0 min-w-0 flex-1 flex-col', !besideShown ? 'hidden min-[1100px]:flex' : 'flex')} data-testid={APPROVALS_BESIDE_ID}>
         {/* Below the approval's header and tabs, as in a Session's column. */}
-        <FindBar panelId={APPROVALS_SCREEN_FIND_ID} className={selected ? 'top-[5.5rem]' : undefined} />
+        {/* An expanded page of the column shows this bar inside itself (ApprovalColumn). */}
+        {!columnExpanded && <FindBar panelId={APPROVALS_SCREEN_FIND_ID} className={selected ? 'top-[5.5rem]' : undefined} />}
         {selected && (
           <ApprovalColumn
             surface="approvals"

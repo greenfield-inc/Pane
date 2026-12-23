@@ -18,6 +18,11 @@ interface SameNetwork {
 /** Per computer id, shared by every client of that computer (each screen builds its own). */
 const state = new Map<string, SameNetwork>();
 
+/** The same-network address a computer's requests go to now, or null while they take another route. */
+export function sameNetworkBase(computerId: string): string | null {
+  return state.get(computerId)?.base ?? null;
+}
+
 /**
  * The computer's same-network addresses a request may go to: `https://l<a>-<b>-<c>-<d>.<id>.<domain>[:port]`
  * only. That name is covered by the computer's own certificate, so TLS checks the computer's key as

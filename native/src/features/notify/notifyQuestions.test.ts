@@ -4,68 +4,15 @@ import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 
 import { approvalStatus } from '@shared/approvalStatus';
 
-import { isReply, leaseLengthText, notifySheetState, replyStateLine, replyStatus, revisionNote, waitingQuestions } from './notifyQuestions';
+import { inTerminalMessage, isReply, leaseLengthText, replyStateLine, replyStatus, revisionNote, waitingQuestions } from './notifyQuestions';
 
 const question: NotifyItem = {
   id: 'q1', ui: 'approve', title: 'Run the migration?', source: { paneId: 's1', name: 'api-fix', agent: 'Claude' }, state: 'waiting', createdAt: 2_000,
 };
 
-describe('notifySheetState', () => {
-  const at = (revision: number, ...items: NotifyItem[]): NotifySharedState => ({ machine: 'Work Mac', epoch: 'e1', revision, enabled: true, queue: [], hidden: [], items });
-  const sent: NotifyItem = { ...question, state: 'sent', answerSummary: 'Approved', answeredOn: 'Parsa’s iPhone' };
-  const thisPhone = { epoch: 'e1', revision: 4 };
-
-  it('shows a waiting question', () => {
-    expect(notifySheetState(at(4, question), 'q1', null)).toEqual({ kind: 'question', item: question });
-  });
-
-  it('holds this phone\'s answer for Undo as soon as the host accepts it, before the snapshot catches up', () => {
-    expect(notifySheetState(at(4, question), 'q1', thisPhone)).toEqual({ kind: 'held', title: 'Sent to Claude' });
-    expect(notifySheetState(at(5, sent), 'q1', thisPhone)).toEqual({ kind: 'held', title: 'Sent to Claude', summary: 'Approved' });
-  });
-
-  it('closes on a secret as soon as the host accepts it, with no Undo, and says where it was saved', () => {
-    const secret: NotifyItem = { ...question, ui: 'secret', title: 'Stripe key', secret: { project: 'stripe', name: 'STRIPE_KEY' } };
-    expect(notifySheetState(at(4, secret), 'q1', thisPhone)).toEqual({ kind: 'done', title: 'Answered' });
-    expect(notifySheetState(at(5, { ...secret, state: 'answered', answerSummary: 'Saved as stripe/STRIPE_KEY' }), 'q1', thisPhone))
-      .toEqual({ kind: 'done', title: 'Answered', summary: 'Saved as stripe/STRIPE_KEY' });
-  });
-
-  it('holds another screen\'s answer for Undo too, naming that screen', () => {
-    expect(notifySheetState(at(5, { ...sent, answeredOn: 'Parsa’s MacBook' }), 'q1', null))
-      .toEqual({ kind: 'held', title: 'Answered on Parsa’s MacBook', summary: 'Approved' });
-  });
-
-  it('asks again once a newer snapshot shows the answer undone, here or elsewhere', () => {
-    expect(notifySheetState(at(6, question), 'q1', thisPhone)).toEqual({ kind: 'question', item: question });
-    expect(notifySheetState({ ...at(2, question), epoch: 'e2' }, 'q1', thisPhone)).toEqual({ kind: 'question', item: question });
-  });
-
-  it('closes after this phone\'s answer reaches the agent, and says who answered otherwise', () => {
-    const answered: NotifyItem = { ...sent, state: 'answered', answeredOn: 'Parsa’s MacBook' };
-    expect(notifySheetState(at(6, answered), 'q1', thisPhone)).toEqual({ kind: 'done', title: 'Sent to Claude', summary: 'Approved' });
-    expect(notifySheetState(at(6, answered), 'q1', null)).toEqual({ kind: 'closed', message: 'Already answered on Parsa’s MacBook' });
-    expect(notifySheetState(at(6, { ...question, state: 'answered' }), 'q1', null)).toEqual({ kind: 'closed', message: 'Already answered on another screen' });
-  });
-
-  it("sends an agent's terminal prompt to its terminal once the agent stopped waiting on Pane", () => {
-    const prompt: NotifyItem = { ...question, ui: 'options', choices: [{ label: 'Yes' }, { label: 'No' }], agentPrompt: { yes: 'Yes', no: 'No', inTerminal: true } };
-    expect(notifySheetState(at(4, prompt), 'q1', null)).toEqual({ kind: 'closed', message: 'Claude is asking in the terminal now. Open the Pane to answer.' });
-  });
-
-  it('says when the agent stopped waiting', () => {
-    expect(notifySheetState(at(4, { ...question, state: 'expired' }), 'q1', null)).toEqual({ kind: 'closed', message: 'Claude stopped waiting' });
-  });
-
-  it('shows the receipt once one says who answered or why it closed', () => {
-    const byAutopilot: NotifyItem = { ...question, state: 'answered', answeredBy: { by: 'autopilot', because: 'D-22' } };
-    expect(notifySheetState(at(6, byAutopilot), 'q1', null)).toEqual({ kind: 'closed', message: 'Answered by Autopilot · because D-22' });
-    const closed: NotifyItem = { ...question, state: 'expired', closed: { by: 'pane', reason: 'Session archived', at: 1 } };
-    expect(notifySheetState(at(6, closed), 'q1', null)).toEqual({ kind: 'closed', message: 'Closed: Session archived' });
-  });
-
-  it('explains a question the host no longer holds', () => {
-    expect(notifySheetState(at(4), 'q1', null)).toEqual({ kind: 'closed', message: 'This question is no longer waiting.' });
+describe('inTerminalMessage', () => {
+  it("sends an agent's prompt to its terminal once the agent stopped waiting on Pane", () => {
+    expect(inTerminalMessage(question)).toBe('Claude is asking in the terminal now. Open the Pane to answer.');
   });
 });
 
@@ -99,10 +46,10 @@ describe('the reply states (P7, J19)', () => {
     expect(replyStateLine({ ...options, source: { ...options.source, name: 'Api-fix' }, reply: reply({ reader: undefined }) })?.text).toBe('Api-fix is reading your reply');
   });
 
-  it('says how a reply was taken, with the one-tap fix until the person makes one', () => {
+  it('says how a reply was taken, with no fix (D-653)', () => {
     const okta = { kind: 'asker' as const, name: 'Okta' };
-    expect(replyStatus({ ...options, state: 'answered', answerSummary: 'Yes, turn it on', reply: reply({ state: 'answer', reader: okta }) })).toMatchObject({ text: 'Taken as your answer: “Only if it can be undone”', tone: 'success', fix: { as: 'question', label: 'It was a question' } });
-    expect(replyStatus({ ...options, reply: reply({ state: 'question', reader: okta }) })).toEqual({ text: 'Okta is getting more context', tone: 'warning', detail: 'You wrote: “Only if it can be undone”', fix: { as: 'answer', label: 'It was my answer' } });
+    expect(replyStatus({ ...options, state: 'answered', answerSummary: 'Yes, turn it on', reply: reply({ state: 'answer', reader: okta }) })).toMatchObject({ text: 'Taken as your answer: “Only if it can be undone”', tone: 'success' });
+    expect(replyStatus({ ...options, reply: reply({ state: 'question', reader: okta }) })).toEqual({ text: 'Okta is getting more context', tone: 'warning', detail: 'You wrote: “Only if it can be undone”' });
     expect(replyStatus({ ...options, reply: reply({ state: 'question', status: 'Getting more context…', reader: okta }) })?.text).toBe('Okta is getting more context');
     expect(replyStatus({ ...options, reply: reply({ state: 'question', status: 'Checking the rollback path', fixed: 'question', reader: okta }) })).toEqual({ text: 'Okta is getting more context: Checking the rollback path', tone: 'warning', detail: 'You wrote: “Only if it can be undone”' });
   });

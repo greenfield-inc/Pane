@@ -29,8 +29,8 @@ function typographyAt(scale: number): Typography {
 export function useTheme() {
   const system = useColorScheme() === 'light' ? 'light' : 'dark';
   const appearance = useAppearancePreferences(state => state.appearance);
-  const { theme, scheme, colors, terminal, chat, machine, syntax } = phoneTheme(activeTheme(appearance, system));
+  const { theme, scheme, colors, terminal, chat, machine, avatar, syntax } = phoneTheme(activeTheme(appearance, system));
   /** Settings › Display › UI scale: text and icons draw at this multiple. */
   const uiScale = useDisplayPreferences(state => state.uiScale);
-  return { theme, scheme, chat, colors, machine, terminal, syntax, spacing, radius, typography: typographyAt(uiScale), uiScale } as const;
+  return { theme, scheme, chat, colors, machine, avatar, terminal, syntax, spacing, radius, typography: typographyAt(uiScale), uiScale } as const;
 }

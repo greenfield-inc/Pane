@@ -35,29 +35,23 @@ describe('buildShortcutSheet', () => {
       'Decide, Explainer and reference tabs',
       'Move between options',
       'Pick the focused option',
-      'Highlight the next / previous option (stops at the ends)',
-      'Pick the highlighted option, then send',
       'Next / previous question',
       'Send your answer',
-      'Pick the recommended options (nothing picked)',
       'Approvals list: move, open, back',
       'Approvals list: archive the focused row (Undo on its toast)',
       'Approvals list: Group by… (set your own key)',
       'Approvals list: Waiting / Done today (your tab keys)',
       'Back to where you were',
-      'Answer all, from any app',
+      'Next approval, from any app',
     ]);
     expect(caps(groups, 'approvals', 'Open or close Approvals')).toEqual(['⌘⇧A']);
-    expect(caps(groups, 'approvals', 'Highlight the next / previous option (stops at the ends)')).toEqual(['J', 'K']);
-    expect(caps(groups, 'approvals', 'Pick the highlighted option, then send')).toEqual(['↩']);
     expect(caps(groups, 'approvals', 'Open this Session’s approval (from its chat)')).toEqual(['⌘⌥A']);
     expect(caps(groups, 'approvals', 'Next / previous approval (from anywhere; set your own key)')).toEqual([]);
     expect(caps(groups, 'approvals', 'Next / previous question')).toEqual(['tab', '⇧tab']);
     expect(caps(groups, 'approvals', 'Send your answer')).toEqual(['⌘↩']);
-    expect(caps(groups, 'approvals', 'Pick the recommended options (nothing picked)')).toEqual(['⇧↩']);
     expect(caps(groups, 'approvals', 'Approvals list: archive the focused row (Undo on its toast)')).toEqual(['⌫']);
-    expect(caps(groups, 'approvals', 'Answer all, from any app')).toEqual(['⌃⇧Space']);
-    expect(row(groups, 'approvals', 'Answer all, from any app')?.link).toBe('answer-all');
+    expect(caps(groups, 'approvals', 'Next approval, from any app')).toEqual(['⌃⇧Space']);
+    expect(row(groups, 'approvals', 'Next approval, from any app')?.link).toBe('answer-all');
   });
 
   it('shows the person\'s own keys with the changed dot, including rows that follow the tab keys', () => {
@@ -93,7 +87,7 @@ describe('buildShortcutSheet', () => {
     expect(caps(groups, 'terminal', 'Copy Selection')).toEqual(['Ctrl+Shift+C']);
     expect(caps(groups, 'terminal', 'Paste')).toEqual(['Ctrl+V', 'Ctrl+Shift+V']);
     expect(caps(groups, 'terminal', 'New Line in an Agent Prompt')).toEqual(['Shift+Enter']);
-    expect(caps(groups, 'approvals', 'Answer all, from any app')).toEqual(['Ctrl+Shift+Space']);
+    expect(caps(groups, 'approvals', 'Next approval, from any app')).toEqual(['Ctrl+Shift+Space']);
   });
 
   it('keeps bare letters lower case', () => {

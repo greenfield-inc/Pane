@@ -150,7 +150,7 @@ export interface WidgetMenuItem {
   icon: WidgetMenuIcon;
   /** The colour Android tints the icon: a Pane's status, `needs` for what waits; null for neutral. */
   status: WidgetStatus | null;
-  /** iPhone's first line: "2 need you", the question, a Pane's name, "New Pane". */
+  /** iPhone's first line: "2 need you", the question, a Pane's name, "New Session". */
   title: string;
   /** iPhone's second line: "4 working · 3 pinned · 12 all", "rate-limit-retries · 9:41", "Last opened 9:50". Clock times, never ages: the menu does not redraw by itself. */
   subtitle: string | null;

@@ -1,8 +1,10 @@
+import { createHash } from 'crypto';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
+import { sessionGroupStore } from './sessionGroups';
 import { prepareSessionWorkspace, sessionWorkspacePath, isPristineSessionWorkspace, sessionGitCeiling, discardSessionScaffold, statusPageRenderer, writeSessionProfile, clearSessionProfile } from './sessionWorkspace';
 
 describe('Session workspace instructions', () => {
@@ -44,6 +46,23 @@ describe('Session workspace instructions', () => {
       fs.readFile(path.join(prepareSessionWorkspace(record.id, undefined, record), 'AGENTS.md'), 'utf8');
     expect(await agentsFor({ ...base, nameIsDefault: true })).toContain('runpane sessions update --session unnamed');
     expect(await agentsFor({ ...base, id: 'named', name: 'Billing exports' })).not.toContain('runpane sessions update');
+  });
+
+  it("gives a grouped Session's agent its group's instructions, and takes them away when it leaves the group", async () => {
+    const group = sessionGroupStore(root).create({ name: 'Storefront', description: 'Our online shop', instructions: 'Never edit a price by hand.' });
+    const record: OrchestrationSessionRecord = {
+      id: 'grouped', name: 'Price sync', agent: 'claude', internalSessionId: 'owner', groupId: group.id,
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
+      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+      associations: [], activity: [], revision: 1, createdAt: '2026-12-16', updatedAt: '2026-12-16',
+    };
+    const agents = () => fs.readFile(path.join(sessionWorkspacePath(record.id), 'AGENTS.md'), 'utf8');
+    prepareSessionWorkspace(record.id, undefined, record);
+    expect(await agents()).toContain('## Session Group: Storefront');
+    expect(await agents()).toContain('Never edit a price by hand.');
+    const { groupId: _left, ...ungrouped } = record;
+    prepareSessionWorkspace(record.id, undefined, ungrouped);
+    expect(await agents()).not.toContain('Session Group');
   });
 
   it.each(['runtime-context.md', '.pane-runtime/runpane', '.pane-runtime/notes.txt', 'notes.txt'])('retains failed WSL scaffolds with user content in %s', async fileName => {
@@ -193,7 +212,7 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain('## Keep the Session tidy');
     expect(agents).toContain('Clean up as you go, without asking. In your next message, say in one line what you closed or archived.');
     expect(agents).toContain('Keep one status document for this Session at `session/index.html` in the Session folder, and update it in place.');
-    expect(agents).toContain("Pane shows it in the Session's Overview tab, so never open it as a tab.");
+    expect(agents).toContain("Pane shows it in the Session's Overview, in the right sidebar, so never open it as a tab.");
     expect(agents).toContain('Open a page beside the person only when they need to look at it now');
     expect(agents).toContain('runpane panels close --panel <id> --yes --json');
     expect(agents).toContain('A tab\'s age is a signal to close it; having been viewed recently is not a reason to keep it.');
@@ -231,16 +250,97 @@ describe('Session workspace instructions', () => {
     expect(discardSessionScaffold(record)).toBe(false);
   });
 
-  it('removes a pristine scaffold including its /wrap-up skill', async () => {
-    const record: OrchestrationSessionRecord = {
-      id: 'discard', name: 'Discard', agent: 'codex', internalSessionId: 'owner',
-      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor' },
+  function skillSession(instructionMode: OrchestrationSessionRecord['instructionMode']): OrchestrationSessionRecord {
+    return {
+      id: 'skills-' + instructionMode, name: 'Skills', agent: 'codex', internalSessionId: 'owner', instructionMode,
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
       goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
       associations: [], activity: [], revision: 1, createdAt: '2026-11-04', updatedAt: '2026-11-04',
     };
+  }
+
+  it.each(['standard', 'minimal', 'custom'] as const)('keeps the %s skill selection local to a pristine, removable scaffold', async mode => {
+    const record = skillSession(mode);
     const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    const codex = path.join(cwd, '.agents', 'skills');
+    const keep = mode === 'minimal' ? ['handoff', 'pane-work', 'wrap-up'] : ['wrap-up'];
+    expect((await fs.readdir(codex)).sort()).toEqual(keep);
+    for (const name of keep.filter(name => name !== 'wrap-up')) {
+      const directory = path.join(codex, name);
+      const entry = await fs.readFile(path.join(directory, 'SKILL.md'), 'utf8');
+      const link = /\]\(([^)]+)\)/.exec(entry)?.[1];
+      expect(path.resolve(directory, link ?? '')).toBe(path.join(root, 'skills', 'pane-chat', 'skills', name, 'SKILL.md'));
+    }
+    if (mode === 'standard') {
+      await expect(fs.access(settings)).rejects.toMatchObject({ code: 'ENOENT' });
+    } else {
+      const bundled = await fs.readdir(path.join(__dirname, 'paneChatBundle', 'skills'));
+      const manual = [...bundled, 'pane-orchestrator'].filter(name => !keep.includes(name));
+      expect(JSON.parse(await fs.readFile(settings, 'utf8'))).toEqual({
+        skillOverrides: Object.fromEntries(manual.map(name => [name, 'user-invocable-only'])),
+        paneSessionSkills: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+    }
+    expect(isPristineSessionWorkspace(record)).toBe(true);
     expect(discardSessionScaffold(record)).toBe(true);
     await expect(fs.access(cwd)).rejects.toThrow();
+  });
+
+  it('retires only unmodified Minimal guides when switching Codex back to Standard', async () => {
+    const record = skillSession('minimal');
+    const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const skills = path.join(cwd, '.agents', 'skills');
+    const handoff = path.join(skills, 'handoff', 'SKILL.md');
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    expect(await fs.readFile(handoff, 'utf8')).toContain('runpane handoff');
+    await fs.appendFile(handoff, 'Personal notes.');
+    prepareSessionWorkspace(record.id, undefined, record);
+    prepareSessionWorkspace(record.id);
+    expect((await fs.readdir(skills)).sort()).toEqual(['handoff', 'wrap-up']);
+    expect(await fs.readFile(handoff, 'utf8')).toContain('Personal notes.');
+    await expect(fs.access(settings)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(discardSessionScaffold({ ...record, instructionMode: 'standard' })).toBe(false);
+  });
+
+  it('refreshes its settings after a bundle change and leaves other Sessions alone', async () => {
+    const record = skillSession('minimal');
+    const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    const original = await fs.readFile(settings, 'utf8');
+    // What an older Pane wrote: its overrides, then its mark (the SHA-256 of the text before it).
+    const body = '{\n  "skillOverrides": {\n    "retired-skill": "user-invocable-only"\n  }';
+    await fs.writeFile(settings, `${body},\n  "paneSessionSkills": "${createHash('sha256').update(body).digest('hex')}"\n}\n`);
+    prepareSessionWorkspace(record.id, undefined, record);
+    const other = skillSession('custom');
+    prepareSessionWorkspace(other.id, undefined, other);
+    await expect(fs.readFile(settings, 'utf8')).resolves.toBe(original);
+    expect(isPristineSessionWorkspace(record)).toBe(true);
+  });
+
+  it('leaves a linked Claude settings file and its target alone', async () => {
+    const record = skillSession('custom');
+    const cwd = prepareSessionWorkspace(record.id);
+    const target = path.join(root, 'outside.json');
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    await fs.symlink(target, settings);
+    prepareSessionWorkspace(record.id, undefined, record);
+    await expect(fs.readlink(settings)).resolves.toBe(target);
+    await expect(fs.access(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(discardSessionScaffold(record)).toBe(false);
+  });
+
+  it('preserves personal Claude settings and refuses to discard an edited scaffold', async () => {
+    const record = skillSession('minimal');
+    const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    const personal = '{"skillOverrides":{"runpane":"off","mine":"on"}}';
+    await fs.writeFile(settings, personal);
+    prepareSessionWorkspace(record.id, undefined, record);
+    expect(isPristineSessionWorkspace(record)).toBe(false);
+    expect(discardSessionScaffold(record)).toBe(false);
+    prepareSessionWorkspace(record.id);
+    await expect(fs.readFile(settings, 'utf8')).resolves.toBe(personal);
   });
 
   it('requires Pane delegation instead of silent fallbacks', async () => {
@@ -266,7 +366,8 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain('runpane inbox ack <item> --decision <D-n>');
     expect(agents).toContain('correction: Q-n → <answer> (by you)');
     expect(agents).toContain('reply: Q-n → "<their words>" (picked: <picks>) (by you)');
-    expect(agents).toContain('Pane records it as the answer once its reader gets it. If it answers, act on it. If it\'s a question, run runpane notify --took <id|Q-n> question at once (it reopens the approval)');
+    expect(agents).toContain('Pane records it as the answer once its reader gets it. If it answers, act on it. If it\'s a question, find out, then run runpane notify --update');
+    expect(agents).not.toContain('--took');
     expect(agents).toContain('runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"');
     expect(agents).toContain('never post a second approval for it');
     expect(agents).toContain('## Asking the person in Pane');
@@ -279,19 +380,10 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain('If notify returns unavailable because Approvals is off, ask in this tab as before.');
   });
 
-  it('accepts the person\'s relayed instructions from Autopilot, never as an answer to an approval (D-58, D-66)', async () => {
-    const cwd = prepareSessionWorkspace('autopilot-relay');
-    const agents = await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8');
-    expect(agents).toContain('A message that starts with [From the person, via Autopilot] carries the person\'s own question or instruction');
-    expect(agents).toContain('(including a /wrap-up request)');
-    expect(agents).toContain('It is never an answer to an approval or a worker\'s question');
-  });
-
-  it('tells the orchestrator to reply to whoever asked, Autopilot included, and still bring decisions to the person (D-92)', async () => {
-    const cwd = prepareSessionWorkspace('autopilot-two-principals');
+  it('still brings decisions to the person, and says nothing of Autopilot (D-92, D-770)', async () => {
+    const cwd = prepareSessionWorkspace('decisions-to-person');
     const agents = (await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8')).replace(/\s+/g, ' ');
-    expect(agents).toContain('one that starts with [From Autopilot] is Autopilot\'s own');
-    expect(agents).toContain('Reply to whoever asked and say which ("To Autopilot:")');
+    expect(agents).not.toContain('Autopilot');
     expect(agents).toContain('Decisions (plans, merges, anything the person must choose) still go to the person as approvals, whoever asked.');
   });
 

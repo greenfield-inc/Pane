@@ -2,8 +2,11 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { getPaneEventSink } from '../core/runtime';
 import {
+  applyExperimentalSwitches,
   applyNotifySwitch,
   applySharedCredentials,
+  experimentalSwitchesSchema,
+  readExperimentalSwitches,
   readNotifySwitch,
   readSharedCredentials,
   sharedCredentialsSchema,
@@ -64,5 +67,16 @@ export function registerSharedCredentialHandlers(
     const { notifySwitch, changed } = await applyNotifySwitch(configManager, decodeBoundary(input, sharedNotifySwitchSchema));
     if (changed) getPaneEventSink().send('remote:settings-changed');
     return notifySwitch;
+  });
+  // The synced Experimental switches, with the same callers and their own commands for the same reason.
+  commandRegistry.register('experimental:switches:get', (_input: PaneCommandValue, trusted: PaneCommandValue) => {
+    decodeBoundary(trusted, trustedSchema);
+    return readExperimentalSwitches(configManager.getConfig());
+  });
+  commandRegistry.register('experimental:switches:apply', async (input: PaneCommandValue, trusted: PaneCommandValue) => {
+    decodeBoundary(trusted, trustedSchema);
+    const { switches, changed } = await applyExperimentalSwitches(configManager, decodeBoundary(input, experimentalSwitchesSchema));
+    if (changed) getPaneEventSink().send('remote:settings-changed');
+    return switches;
   });
 }

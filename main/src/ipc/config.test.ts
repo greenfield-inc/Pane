@@ -155,6 +155,26 @@ describe('config IPC handlers', () => {
     }
   });
 
+  it.each([
+    { platform: 'darwin', on: true, offered: true },
+    { platform: 'darwin', on: false, offered: false },
+    { platform: 'win32', on: true, offered: false },
+  ])('offers phones the screen on $platform only with the setting on ($on)', async ({ platform, on, offered }) => {
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+    try {
+      const registry = new PaneCommandRegistry();
+      const services = createServicesStub([]);
+      await services.configManager.updateConfig({ remoteScreenEnabled: on });
+      // SAFETY: The stub implements the IpcMain handle surface exercised by registerConfigHandlers.
+      registerConfigHandlers(createIpcMainStub() as IpcMain, services, registry);
+      // SAFETY: remote:pwa-affordances returns RemotePwaAffordances.
+      const affordances = await registry.invoke('remote:pwa-affordances') as RemotePwaAffordances;
+      expect(affordances.remoteScreen === true).toBe(offered);
+    } finally {
+      platformSpy.mockRestore();
+    }
+  });
+
   afterEach(async () => {
     vi.unstubAllEnvs();
     while (tempDirs.length > 0) {

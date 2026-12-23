@@ -12,7 +12,15 @@ interface ConfigStore {
   updateConfig: (updates: UpdateConfigRequest) => Promise<AppConfig>;
   /** Follow `config:updated` from main; returns the unsubscribe. */
   subscribeToUpdates: () => () => void;
+  /**
+   * A host restore names the machine before its config is read: that machine's config as this
+   * window last read it is shown now, and the read replaces it. False when there is none (D-658).
+   */
+  showKeptConfig: (machineId: string) => boolean;
 }
+
+/** Each machine's config as this window last read it, by machine id (LOCAL_MACHINE_ID for this computer). */
+const keptConfigs = new Map<string, AppConfig>();
 
 let configUpdateUnsubscribe: (() => void) | null = null;
 
@@ -42,14 +50,19 @@ export function isNotesEnabled(config: AppConfig | null): boolean {
   return config?.notesEnabled === true;
 }
 
-/** To-dos is experimental (T-39): every screen, shortcut and palette entry waits for this opt-in. */
-export function isTodosEnabled(config: AppConfig | null): boolean {
-  return config?.todosEnabled === true;
+/** Session Groups is an experiment, off unless turned on (D-673); Snooze and the clock don't depend on it. */
+export function isSessionGroupsEnabled(config: AppConfig | null): boolean {
+  return config?.sessionGroupsEnabled === true;
+}
+
+/** To-dos is removed: off for everyone, whatever a saved config still says. Its unused screens go next. */
+export function isTodosEnabled(_config: AppConfig | null): boolean {
+  return false;
 }
 
 /**
  * Profiles is experimental (T-63): Pane's own Agent Farm everywhere, its telemetry switch, and the
- * Profiles screens later PRs add wait for this opt-in. Saved as `sessionProfilesEnabled`; the
+ * Profiles screens wait for this switch, turned on once for every install. Saved as `sessionProfilesEnabled`; the
  * removed Profiles engine's `profilesEnabled`, still saved on some computers, never turns it on.
  */
 export function isProfilesEnabled(config: AppConfig | null): boolean {
@@ -127,4 +140,15 @@ export const useConfigStore = create<ConfigStore>((set, get) => ({
       throw new Error('Failed to update config');
     }
   },
+
+  showKeptConfig: (machineId) => {
+    const kept = keptConfigs.get(machineId);
+    if (!kept) return false;
+    if (get().config !== kept) set({ config: kept });
+    return true;
+  },
 }));
+
+useConfigStore.subscribe((state, previous) => {
+  if (state.config && state.config !== previous.config) keptConfigs.set(getActiveRemoteHostId(state.config.remoteDaemon) ?? LOCAL_MACHINE_ID, state.config);
+});

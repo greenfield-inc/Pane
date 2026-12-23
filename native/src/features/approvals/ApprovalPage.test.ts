@@ -1,0 +1,65 @@
+import { createElement } from 'react';
+import { expect, it, vi } from 'vitest';
+
+import type { NotifyItem } from '@shared/types/notify';
+
+import { draw } from '@/testing/miniReact';
+
+const phone = vi.hoisted(() => ({ undoing: false, undone: 0, offers: [] as unknown[], sent: [] as unknown[] }));
+
+vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
+vi.mock('react-native', () => ({ AccessibilityInfo: { isScreenReaderEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove: () => undefined }) }, ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
+vi.mock('expo-haptics', () => ({}));
+vi.mock('expo-router', () => ({ router: {} }));
+vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
+vi.mock('@/theme', () => ({ useTheme: () => ({ radius: {}, colors: {}, machine: ['blue'] }) }));
+vi.mock('@/ui', () => ({ Icon: 'Icon', Segments: 'Segments', Text: 'Text', pressedOpacity: () => 1 }));
+vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
+vi.mock('@/features/controller/Focusable', () => ({ Focusable: 'Focusable' }));
+vi.mock('@/features/controller/FocusScope', () => ({ ACTIVATE_GUARD_MS: 0 }));
+vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActions: () => undefined }));
+vi.mock('@/features/home/HomeNotes', () => ({ useClock: () => 1 }));
+vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
+vi.mock('@/features/machines/useMachines', () => ({ useMachines: () => [] }));
+vi.mock('@/features/notify/hooks', () => ({ useNotifyCommand: () => ({ isPending: false, isError: false, mutateAsync: ([command]: [unknown]) => { phone.sent.push(command); return Promise.resolve(); } }) }));
+vi.mock('@/features/notify/QuestionForm', () => ({ accepted: () => Promise.resolve(true), QuestionForm: 'QuestionForm' }));
+vi.mock('@/features/notify/replyDrafts', () => ({ useApprovalReply: () => ({ card: 'c', picks: [], words: [], text: '' }) }));
+vi.mock('@/features/panes/PaneKit', () => ({ Notice: 'Notice' }));
+vi.mock('@/features/perf/perfMarks', () => ({ perfMark: () => undefined }));
+vi.mock('./ActivityPart', () => ({}));
+vi.mock('./ApprovalActions', () => ({ ApprovalActions: 'ApprovalActions' }));
+vi.mock('./ApprovalNav', () => ({ CornerClose: () => null }));
+vi.mock('./approvalLinks', () => ({}));
+vi.mock('./AnswerComposer', () => ({}));
+vi.mock('./Answering', () => ({ useAnswering: () => null, useAnsweringState: () => ({ setTarget: () => undefined }), useRetitled: () => undefined }));
+vi.mock('./FilesPart', () => ({}));
+vi.mock('./QuestionsPart', () => ({ dictatesReply: () => false, pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));
+vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ copying: [] }) }));
+vi.mock('./ReplyVoice', () => ({ useFooterBar: () => undefined, usePicksWithWords: (_card: string, send: (picks: string[], text: string) => void) => (picks: string[]) => send(picks, ''), useWordsFirst: () => (_card: string, then: (words: string) => void) => then(''), useApprovalVoice: () => ({ finish: () => undefined }), useHeldVoice: () => undefined, useLiveBox: () => null, useRecordingQuestion: () => null, useReplyOpening: () => undefined }));
+vi.mock('./SummaryTab', () => ({}));
+vi.mock('./CloseWithMessage', () => ({ CloseWithMessage: () => null, TrashButton: () => null, useClosing: () => false, showTrashMenu: () => undefined }));
+vi.mock('./useFocusedBoxInView', () => ({ useFocusedBoxInView: () => ({}) }));
+vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing: phone.undoing, undo: () => { phone.undone += 1; } }) }));
+
+const { ApprovalPage } = await import('./ApprovalPage');
+
+const { answerTaken, answerUndone } = await import('./undoTime');
+
+const item: NotifyItem = { id: 'q1', ui: 'options', title: 'Ship it?', state: 'sent', answerSummary: 'Ship', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Ship' }, { label: 'Wait' }] };
+const draws = (shown: NotifyItem) => draw(createElement(ApprovalPage, {
+  item: shown, shared: { items: [] } as never, walk: { position: null, previous: null, next: null, onward: null }, beside: false, part: 'questions', onPart: () => undefined,
+  onStep: () => undefined, onLeave: () => undefined, leaveTitle: 'Done', onRefresh: () => Promise.resolve(),
+}));
+const page = (state: NotifyItem['state']) => draws({ ...item, state }).find(element => element.props.testID === 'notify-undo');
+
+it('shows a sent answer with no Undo of its own: the toast has it (D-653)', () => {
+  expect(draws({ ...item, state: 'sent' }).some(element => element.props.testID === 'notify-sent')).toBe(true);
+  expect(page('sent')).toBeUndefined();
+});
+
+it('says which version of a secret’s request was on screen', () => {
+  const form = draws({ ...item, ui: 'secret', state: 'waiting', choices: undefined, secret: { project: 'web', name: 'API_KEY' }, version: 2 }).find(element => element.type === 'QuestionForm' as never);
+  // SAFETY: the form hands its answer to this prop.
+  (form?.props.answer as (answer: object) => void)({ approved: false });
+  expect(phone.sent).toEqual([{ type: 'answer', id: 'q1', answer: { approved: false }, version: 2 }]);
+});

@@ -43,6 +43,7 @@ import {
 } from "./panelBufferMigration";
 import { ensureApprovalsSchema } from "./approvalsSchema";
 import { ensureTodosSchema } from "./todosSchema";
+import { ensureFileVersionsSchema } from "./fileVersions";
 import { ensureAgentMessagesSchema } from "./agentMessagesSchema";
 
 /**
@@ -350,6 +351,7 @@ export class DatabaseService {
   private runMigrations(): void {
     ensureApprovalsSchema(this.db);
     ensureTodosSchema(this.db);
+    ensureFileVersionsSchema(this.db);
     ensureAgentMessagesSchema(this.db);
 
     // Check if archived column exists
@@ -3656,6 +3658,7 @@ export class DatabaseService {
     this.db.prepare("DELETE FROM conversation_messages WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM session_outputs WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM session_git_status_cache WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM file_versions WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM tool_panels WHERE session_id = ?").run(sessionId);
   }
 

@@ -1,3 +1,4 @@
+import { paneDeletedForGood } from './chatTab/useKeptDraft';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { ChevronDown, ChevronRight, Archive, ArchiveRestore, Trash2 } from 'lucide-react';
 import { useSessionStore } from '../stores/sessionStore';
@@ -11,8 +12,6 @@ import type { Project } from '../types/project';
 import { MovedSessionRow } from './MovedSessionRow';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { restoreArchivedPanes } from './orchestrationSessionActions';
-import { useTodoSessionIds } from '../stores/todosStore';
-import { isTodoSession } from './orchestrationSessionVisibility';
 
 type ArchivedProject = Project & { sessions: Session[] };
 
@@ -34,16 +33,14 @@ export function useArchivedSessions() {
   const activeSessionId = useSessionStore(s => s.activeSessionId);
   const navigateToSessions = useNavigationStore(s => s.navigateToSessions);
   const orchestrationSessions = useOrchestrationSessionStore(s => s.sessions);
-  const todoSessionIds = useTodoSessionIds();
   const refreshOrchestrationSessions = useOrchestrationSessionStore(s => s.refresh);
   const updateOrchestrationSession = useOrchestrationSessionStore(s => s.update);
   const archivedOrchestrationSessions = useMemo(
     () => orchestrationSessions
-      // A to-do's own Session archives with its to-do and stays under To-dos (D-409, T-7).
-      .filter(session => isArchivedOrchestrationSession(session) && !isTodoSession(session, todoSessionIds))
+      .filter(session => isArchivedOrchestrationSession(session))
       .slice()
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [orchestrationSessions, todoSessionIds],
+    [orchestrationSessions],
   );
   const archivedPaneCount = useMemo(
     () => archivedProjects.reduce((sum, project) => sum + project.sessions.length, 0),
@@ -129,6 +126,7 @@ export function useArchivedSessions() {
         showActionError('Could not delete the Pane', response.error);
         return;
       }
+      paneDeletedForGood(session.id);
       if (activeSessionId === session.id) {
         await setActiveSession(null);
         navigateToSessions();
@@ -154,6 +152,7 @@ export function useArchivedSessions() {
         showActionError('Could not delete the archived Panes', response.error);
         return;
       }
+      for (const project of archivedProjects) for (const session of project.sessions) paneDeletedForGood(session.id);
       const deletedActiveSession = archivedProjects.some(project =>
         project.sessions.some(session => session.id === activeSessionId),
       );

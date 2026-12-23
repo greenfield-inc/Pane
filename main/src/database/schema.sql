@@ -120,7 +120,8 @@ CREATE TABLE IF NOT EXISTS usage_rate_limits (
   PRIMARY KEY (provider, limit_id, scope)
 );
 
--- Loops (scheduled tasks): a cron plus what each run does.
+-- Loops (scheduled tasks, now Session triggers): kept only so each one moves to a
+-- Session trigger once (main/src/services/loops/loopMove.ts adds moved_to_session).
 -- NOTE this file is split on the statement separator at startup, so a comment
 -- must never contain one.
 -- schedule_from_ms: only slots after this count. Set on create, resume and a

@@ -151,6 +151,8 @@ export function routeWebviewPopups(
             nodeIntegration: false,
             webviewTag: false,
             webSecurity: true,
+            // The session's preload runs in the popup's frames too (hardenWebviewPreferences).
+            nodeIntegrationInSubFrames: true,
           },
         },
       };

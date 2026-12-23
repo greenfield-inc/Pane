@@ -85,7 +85,7 @@ def get_pane_daemon_endpoint(app_directory: str, platform: str = sys.platform) -
 
 
 def daemon_caller(env=None):
-    """The Pane and tab this runpane runs in; Pane uses it only to refuse (Autopilot answering), never to grant."""
+    """The Pane and tab this runpane runs in; Pane uses it to know which tab called (a message's sender, say), never to grant."""
     env = os.environ if env is None else env
     caller = {}
     pane_id = (env.get("PANE_SESSION_ID") or "").strip()

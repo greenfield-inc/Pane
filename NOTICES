@@ -1498,6 +1498,11 @@ Package: client-only
 Version: 0.0.1
 Homepage: https://reactjs.org/
 
+Package: combined-stream
+Version: 1.0.8
+Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
+Homepage: https://github.com/felixge/node-combined-stream
+
 Package: compare-version
 Version: 0.1.2
 Author: Kevin Mårtensson
@@ -1511,6 +1516,11 @@ Package: cssesc
 Version: 3.0.0
 Author: Mathias Bynens
 Homepage: https://mths.be/cssesc
+
+Package: delayed-stream
+Version: 1.0.0
+Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
+Homepage: https://github.com/felixge/node-delayed-stream
 
 Package: dlv
 Version: 1.1.3
@@ -1561,6 +1571,11 @@ Package: fastdom
 Version: 1.0.12
 Author: Wilson Page
 Homepage: https://github.com/wilsonpage/fastdom
+
+Package: form-data
+Version: 4.0.6
+Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
+Repository: git://github.com/form-data/form-data.git
 
 Package: hermes-compiler
 Version: 250829098.0.17
@@ -1754,6 +1769,11 @@ Version: 0.8.0
 Author: Benjamin Tan
 Homepage: https://github.com/bnjmnt4n/regjsgen
 
+Package: retry
+Version: 0.12.0
+Author: Tim Koschützki <tim@debuggable.com> (http://debuggable.com/)
+Homepage: https://github.com/tim-kos/node-retry
+
 Package: server-only
 Version: 0.0.1
 Homepage: https://reactjs.org/
@@ -1816,6 +1836,36 @@ Homepage: https://github.com/mathiasbynens/unicode-property-aliases-ecmascript
 Package: use-composed-ref
 Version: 1.4.0
 Homepage: https://github.com/Andarist/use-composed-ref#readme
+
+Package: vscode-jsonrpc
+Version: 8.2.0
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
+
+Package: vscode-jsonrpc
+Version: 9.0.3
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
+
+Package: vscode-languageserver
+Version: 9.0.1
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
+
+Package: vscode-languageserver-protocol
+Version: 3.17.5
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
+
+Package: vscode-languageserver-textdocument
+Version: 1.0.12
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
+
+Package: vscode-languageserver-types
+Version: 3.17.5
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
 
 Package: yoga-layout
 Version: 3.2.1
@@ -1888,6 +1938,34 @@ MIT License
 
 Copyright (c) 2017 Braintree
 
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: @bsky.app/react-native-uitextview
+Version: 2.7.3
+Author: Hailey <hailey@blueskyweb.xyz> (https://github.com/haileyok)
+Homepage: https://github.com/bluesky-social/react-native-uitextview#readme
+
+MIT License
+
+Copyright (c) 2024-25 Bluesky PBC
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
@@ -2449,6 +2527,11 @@ Package: expo-image-loader
 Version: 57.0.1
 Author: 650 Industries, Inc.
 Homepage: https://github.com/expo/expo/tree/main/packages/expo-image-loader
+
+Package: expo-image-manipulator
+Version: 57.0.23
+Author: 650 Industries, Inc.
+Homepage: https://docs.expo.dev/versions/latest/sdk/imagemanipulator/
 
 Package: expo-image-picker
 Version: 57.0.20
@@ -7938,6 +8021,146 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: @tiptap/core
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-blockquote
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-bold
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-bubble-menu
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-bullet-list
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-code
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-code-block
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-document
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-dropcursor
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-floating-menu
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-gapcursor
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-hard-break
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-heading
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-horizontal-rule
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-italic
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-link
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-list
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-list-item
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-list-keymap
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-ordered-list
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-paragraph
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-strike
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-text
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-underline
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extensions
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/markdown
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/pm
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/react
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/starter-kit
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+MIT License
+
+Copyright (c) 2025, Tiptap GmbH
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: @upsetjs/venn.js
 Version: 2.0.0
 Author: Ben Frederickson
@@ -9689,6 +9912,23 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: buffer-image-size
+Version: 0.6.4
+Author: netroy <aditya@netroy.in> (http://netroy.in/)
+Repository: evidentpoint/buffer-image-size
+
+The MIT License (MIT)
+
+Copyright © 2017 Aditya Yadav, http://netroy.in
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: builder-util
 Version: 26.4.1
 Author: Vladimir Krivosheev
@@ -10394,38 +10634,6 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
---------------------------------------------------------------------------------
-
-Package: combined-stream
-Version: 1.0.8
-Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
-Homepage: https://github.com/felixge/node-combined-stream
-
-Package: delayed-stream
-Version: 1.0.0
-Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
-Homepage: https://github.com/felixge/node-delayed-stream
-
-Copyright (c) 2011 Debuggable Limited <felix@debuggable.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -13158,6 +13366,35 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: fast-equals
+Version: 5.4.8
+Author: Tony Quetano
+Homepage: https://github.com/planttheidea/fast-equals#readme
+
+MIT License
+
+Copyright (c) 2025 Tony Quetano
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: fast-json-stable-stringify
 Version: 2.1.0
 Author: James Halliday
@@ -13467,33 +13704,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
 WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
---------------------------------------------------------------------------------
-
-Package: form-data
-Version: 4.0.6
-Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
-Repository: git://github.com/form-data/form-data.git
-
-Copyright (c) 2012 Felix Geisendörfer (felix@debuggable.com) and contributors
-
- Permission is hereby granted, free of charge, to any person obtaining a copy
- of this software and associated documentation files (the "Software"), to deal
- in the Software without restriction, including without limitation the rights
- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- copies of the Software, and to permit persons to whom the Software is
- furnished to do so, subject to the following conditions:
-
- The above copyright notice and this permission notice shall be included in
- all copies or substantial portions of the Software.
-
- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -13994,6 +14204,35 @@ Homepage: https://github.com/pshihn/hachure-fill#readme
 MIT License
 
 Copyright (c) 2023 Preet Shihn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: happy-dom
+Version: 21.0.4
+Author: David Ortner
+Homepage: https://github.com/capricorn86/happy-dom
+
+MIT License
+
+Copyright (c) 2019 David Ortner (capricorn86)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -15267,6 +15506,33 @@ THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: linkifyjs
+Version: 4.4.0
+Author: Nick Frasser (https://nfrasser.com)
+Homepage: https://linkify.js.org
+
+Copyright (c) 2024 Nick Frasser
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: lodash
 Version: 4.18.1
 Author: John-David Dalton <john.david.dalton@gmail.com>
@@ -15592,6 +15858,11 @@ SOFTWARE.
 
 Package: marked
 Version: 16.4.2
+Author: Christopher Jeffrey
+Homepage: https://marked.js.org
+
+Package: marked
+Version: 17.0.6
 Author: Christopher Jeffrey
 Homepage: https://marked.js.org
 
@@ -16734,6 +17005,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: orderedmap
+Version: 2.1.1
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Homepage: https://github.com/marijnh/orderedmap#readme
+
+Package: w3c-keyname
+Version: 2.2.8
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Homepage: https://github.com/marijnh/w3c-keyname#readme
+
+Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -17915,6 +18218,124 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: prosemirror-changeset
+Version: 2.4.7
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-changeset.git
+
+Copyright (C) 2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: prosemirror-commands
+Version: 1.7.2
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-commands.git
+
+Package: prosemirror-dropcursor
+Version: 1.8.4
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-dropcursor.git
+
+Package: prosemirror-gapcursor
+Version: 1.4.1
+Repository: git://github.com/prosemirror/prosemirror-gapcursor.git
+
+Package: prosemirror-history
+Version: 1.5.3
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-history.git
+
+Package: prosemirror-inputrules
+Version: 1.7.0
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-inputrules.git
+
+Package: prosemirror-keymap
+Version: 1.2.3
+Repository: git://github.com/prosemirror/prosemirror-keymap.git
+
+Package: prosemirror-model
+Version: 1.25.13
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-model.git
+
+Package: prosemirror-schema-list
+Version: 1.6.1
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-schema-list.git
+
+Package: prosemirror-state
+Version: 1.4.4
+Repository: git://github.com/prosemirror/prosemirror-state.git
+
+Package: prosemirror-transform
+Version: 1.12.8
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-transform.git
+
+Package: prosemirror-view
+Version: 1.44.3
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-view.git
+
+Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: prosemirror-tables
+Version: 1.8.5
+Repository: https://github.com/ProseMirror/prosemirror-tables.git
+
+Copyright (C) 2015-2016 by Marijn Haverbeke <marijnh@gmail.com> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: proxy-from-env
 Version: 2.1.0
 Author: Rob Wu <rob@robwu.nl> (https://robwu.nl/)
@@ -19083,35 +19504,6 @@ THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-Package: retry
-Version: 0.12.0
-Author: Tim Koschützki <tim@debuggable.com> (http://debuggable.com/)
-Homepage: https://github.com/tim-kos/node-retry
-
-Copyright (c) 2011:
-Tim Koschützki (tim@debuggable.com)
-Felix Geisendörfer (felix@debuggable.com)
-
- Permission is hereby granted, free of charge, to any person obtaining a copy
- of this software and associated documentation files (the "Software"), to deal
- in the Software without restriction, including without limitation the rights
- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- copies of the Software, and to permit persons to whom the Software is
- furnished to do so, subject to the following conditions:
-
- The above copyright notice and this permission notice shall be included in
- all copies or substantial portions of the Software.
-
- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- THE SOFTWARE.
-
---------------------------------------------------------------------------------
-
 Package: reusify
 Version: 1.1.0
 Author: Matteo Collina <hello@matteocollina.com>
@@ -19170,6 +19562,33 @@ SOFTWARE.
 end of terms and conditions
 
 The licenses of externally maintained libraries from which parts of the Software is derived are listed [here](https://github.com/rolldown/rolldown/blob/main/THIRD-PARTY-LICENSE).
+
+--------------------------------------------------------------------------------
+
+Package: rope-sequence
+Version: 1.3.4
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Repository: git+https://github.com/marijnh/rope-sequence.git
+
+Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -22641,50 +23060,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 --------------------------------------------------------------------------------
 
-Package: vscode-jsonrpc
-Version: 8.2.0
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Package: vscode-jsonrpc
-Version: 9.0.3
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Package: vscode-languageserver
-Version: 9.0.1
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Package: vscode-languageserver-protocol
-Version: 3.17.5
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Package: vscode-languageserver-textdocument
-Version: 1.0.12
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Package: vscode-languageserver-types
-Version: 3.17.5
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Copyright (c) Microsoft Corporation
-
-All rights reserved.
-
-MIT License
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED *AS IS*, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
---------------------------------------------------------------------------------
-
 Package: vscode-uri
 Version: 3.0.8
 Author: Microsoft
@@ -22821,6 +23196,21 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: whatwg-mimetype
+Version: 3.0.0
+Author: Domenic Denicola <d@domenic.me> (https://domenic.me/)
+Repository: jsdom/whatwg-mimetype
+
+Copyright © Domenic Denicola <d@domenic.me>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -24699,6 +25089,11 @@ Version: 0.100.0
 Author: Zed Industries
 Homepage: https://github.com/agentclientprotocol/claude-agent-acp#readme
 
+Package: @agentclientprotocol/claude-agent-acp
+Version: 0.119.2
+Author: Zed Industries
+Homepage: https://github.com/agentclientprotocol/claude-agent-acp#readme
+
 Package: @agentclientprotocol/sdk
 Version: 2.0.1
 Author: Zed Industries
@@ -24706,6 +25101,16 @@ Homepage: https://github.com/agentclientprotocol/typescript-sdk#readme
 
 Package: @agentclientprotocol/sdk
 Version: 2.1.0
+Author: Zed Industries
+Homepage: https://github.com/agentclientprotocol/typescript-sdk#readme
+
+Package: @agentclientprotocol/sdk
+Version: 2.15.0
+Author: Zed Industries
+Homepage: https://github.com/agentclientprotocol/typescript-sdk#readme
+
+Package: @agentclientprotocol/sdk
+Version: 2.16.0
 Author: Zed Industries
 Homepage: https://github.com/agentclientprotocol/typescript-sdk#readme
 
@@ -24906,6 +25311,11 @@ Apache License
    limitations under the License.
 
 --------------------------------------------------------------------------------
+
+Package: @agentclientprotocol/codex-acp
+Version: 2.17.0
+Author: Agent Client Protocol
+Homepage: https://github.com/agentclientprotocol/codex-acp#readme
 
 Package: @agentclientprotocol/codex-acp
 Version: 2.5.0
@@ -25940,6 +26350,10 @@ the full license text.
 
 Package: @openai/codex
 Version: 0.165.0
+Repository: git+https://github.com/openai/codex.git
+
+Package: @openai/codex
+Version: 0.179.0
 Repository: git+https://github.com/openai/codex.git
 
 Package: bser
@@ -29279,6 +29693,11 @@ Version: 4.5.0
 Author: Felix Boehm <me@feedic.com>
 Repository: git://github.com/fb55/entities.git
 
+Package: entities
+Version: 7.0.1
+Author: Felix Boehm <me@feedic.com>
+Repository: https://github.com/fb55/entities.git
+
 Package: nth-check
 Version: 2.1.1
 Author: Felix Boehm <me@feedic.com>
@@ -30957,15 +31376,8 @@ Version: 5.10.0
 Author: Sindre Sorhus
 Repository: sindresorhus/type-fest
 
-MIT License
-
-Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+License: (MIT OR CC0-1.0)
+Package license text unavailable; no standard fallback is bundled for this declaration.
 
 --------------------------------------------------------------------------------
 
@@ -31617,6 +32029,24 @@ founders@million.dev.
 2. Selling the Software, or offering it to third parties as a paid, hosted, or
    managed product or service (including any commercial API or SaaS offering)
    whose value derives entirely or substantially from the Software.
+
+--------------------------------------------------------------------------------
+
+================================================================================
+## SEE LICENSE IN README.md LICENSE
+================================================================================
+
+Package: @anthropic-ai/claude-agent-sdk
+Version: 0.3.316
+Author: Anthropic <support@anthropic.com>
+Homepage: https://github.com/anthropics/claude-agent-sdk-typescript
+
+Package: @anthropic-ai/claude-agent-sdk
+Version: 0.3.355
+Author: Anthropic <support@anthropic.com>
+Homepage: https://github.com/anthropics/claude-agent-sdk-typescript
+
+© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance.
 
 --------------------------------------------------------------------------------
 
@@ -33009,19 +33439,6 @@ OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 --------------------------------------------------------------------------------
 
 ================================================================================
-## SEE LICENSE IN README.md LICENSE
-================================================================================
-
-Package: @anthropic-ai/claude-agent-sdk
-Version: 0.3.316
-Author: Anthropic <support@anthropic.com>
-Homepage: https://github.com/anthropics/claude-agent-sdk-typescript
-
-© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance.
-
---------------------------------------------------------------------------------
-
-================================================================================
 ## UNLICENSED LICENSE
 ================================================================================
 
@@ -33123,7 +33540,7 @@ SOFTWARE.
 ================================================================================
 
 Package: Pane
-Version: 2.4.281
+Version: 2.4.290
 Author: Dcouple Inc
 License: AGPL-3.0
 

@@ -1,4 +1,3 @@
-import { receiptLine } from '@shared/approvalReceipts';
 import { approvalStatus } from '@shared/approvalStatus';
 import type { NotifyAnswer, NotifyItem, NotifyRevision, NotifySharedState, NotifyUi } from '@shared/types/notify';
 
@@ -10,51 +9,6 @@ export const NOTIFY_KIND_LABEL = {
   secret: 'Asking for a secret',
   info: 'Update',
 } satisfies Record<NotifyUi, string>;
-
-/** This phone's answer, from the moment the host accepted it: the snapshot it was answered over. */
-export interface AnsweredHere {
-  epoch: string;
-  revision: number;
-}
-
-export type NotifySheetState =
-  | { kind: 'question'; item: NotifyItem }
-  /** An answer every screen holds for Undo; `title` says who answered. */
-  | { kind: 'held'; title: string; summary?: string }
-  /** This phone's answer reached the agent, so the sheet closes. */
-  | { kind: 'done'; title: string; summary?: string }
-  /** Nothing left to answer here; `message` says why. */
-  | { kind: 'closed'; message: string };
-
-/**
- * What the sheet shows for a question, from the host's snapshot. Until a snapshot newer than
- * `answeredHere` arrives, this phone's answer reads as sent; after that the host's state decides.
- */
-export function notifySheetState(shared: NotifySharedState, notifyId: string, answeredHere: AnsweredHere | null): NotifySheetState {
-  const item = shared.items.find(candidate => candidate.id === notifyId);
-  if (!item) return { kind: 'closed', message: 'This question is no longer waiting.' };
-  // A secret's answer goes to the host's store, not to the agent; its summary says where.
-  const sentTo = item.ui === 'secret' ? 'Answered' : `Sent to ${item.source.agent}`;
-  switch (item.state) {
-    case 'waiting': {
-      if (item.agentPrompt?.inTerminal) return { kind: 'closed', message: inTerminalMessage(item) };
-      const olderThanAnswer = answeredHere !== null && shared.epoch === answeredHere.epoch && shared.revision <= answeredHere.revision;
-      if (!olderThanAnswer) return { kind: 'question', item };
-      // The host saves a secret and delivers at once, with no Undo to hold for.
-      return item.ui === 'secret' ? { kind: 'done', title: sentTo } : { kind: 'held', title: sentTo };
-    }
-    case 'sent':
-      return { kind: 'held', title: answeredHere ? sentTo : `Answered on ${item.answeredOn ?? 'another screen'}`, summary: item.answerSummary };
-    case 'answered':
-      return answeredHere
-        ? { kind: 'done', title: sentTo, summary: item.answerSummary }
-        : { kind: 'closed', message: receiptLine(item) ?? `Already answered on ${item.answeredOn ?? 'another screen'}` };
-    case 'expired':
-      return { kind: 'closed', message: receiptLine(item) ?? `${item.source.agent} stopped waiting` };
-    case 'info':
-      return { kind: 'closed', message: 'This is an update. There is nothing to answer.' };
-  }
-}
 
 /** Questions still waiting for an answer, oldest first. */
 export function waitingQuestions(state: NotifySharedState | undefined): NotifyItem[] {
@@ -78,8 +32,6 @@ export interface ReplyStatus {
   tone: ReplyTone;
   /** A second line: what the reader is doing, or the reply as typed. */
   detail?: string;
-  /** "It was a question" sends `question`; "It was my answer" sends `answer`. */
-  fix?: { as: 'answer' | 'question'; label: string };
 }
 
 /**
@@ -96,14 +48,7 @@ export function replyStatus(item: NotifyItem): ReplyStatus | null {
   const reply = item.reply;
   if (!line || !reply || (item.state === 'waiting' && item.readyAgain !== undefined)) return line;
   const quote = `You wrote: “${reply.text}”${reply.picks?.some(Boolean) ? ` (picked: ${reply.picks.filter(Boolean).join(' · ')})` : ''}`;
-  switch (reply.state) {
-    case 'answer':
-      return { ...line, detail: quote, ...(reply.fixed ? {} : { fix: { as: 'question' as const, label: 'It was a question' } }) };
-    case 'question':
-      return { ...line, detail: quote, ...(reply.fixed ? {} : { fix: { as: 'answer' as const, label: 'It was my answer' } }) };
-    default:
-      return { ...line, detail: quote };
-  }
+  return { ...line, detail: quote };
 }
 
 /** The detail screen's What changed: the version, the person's question, and the asker's lines. */

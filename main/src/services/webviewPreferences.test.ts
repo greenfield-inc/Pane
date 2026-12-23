@@ -53,7 +53,7 @@ describe('hardenWebviewPreferences', () => {
   it('attaches every guest opaque and sandboxed, overriding what the renderer asked for', () => {
     const webPreferences = { preload: '/tmp/preload.js', nodeIntegration: true, contextIsolation: false, sandbox: false, transparent: true };
     hardenWebviewPreferences(webPreferences);
-    expect(webPreferences).toEqual({ nodeIntegration: false, contextIsolation: true, sandbox: true, transparent: false });
+    expect(webPreferences).toEqual({ nodeIntegration: false, nodeIntegrationInSubFrames: true, contextIsolation: true, sandbox: true, transparent: false });
   });
 });
 

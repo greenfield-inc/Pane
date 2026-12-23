@@ -13,7 +13,7 @@ describe('theme shape', () => {
     expect(sharp).toEqual([
       'acid', 'dark', 'dot-matrix', 'folio', 'forge', 'light', 'newsprint', 'night-owl', 'night-owl-oled', 'oled', 'terracotta',
     ]);
-    expect(ALL_THEME_OPTIONS.filter((option) => option.corners === 'rounded')).toHaveLength(16);
+    expect(ALL_THEME_OPTIONS.filter((option) => option.corners === 'rounded')).toHaveLength(17);
   });
 
   it("agrees with every theme's card corners in effects.css", () => {

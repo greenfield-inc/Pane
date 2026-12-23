@@ -8,16 +8,16 @@ import { Icon, pressedOpacity } from '@/ui';
 import { Focusable } from '../controller/Focusable';
 
 /** While a box records, in the mic's place: ✕ throws the words away, ✓ puts them in the box. Send sends them. */
-export function DictationKeys({ onCancel, onKeep, testID }: { onCancel: () => void; onKeep: () => void; testID: string }) {
+export function DictationKeys({ onCancel, onKeep, testID, color }: { onCancel: () => void; onKeep: () => void; testID: string; /** The keys' ink, on a surface of the screen's own (the file viewer's dark). */ color?: string }) {
   return (
     <View style={styles.row}>
-      <Key testID={`${testID}-cancel`} label="Throw the dictation away" ios="xmark" android="close" onPress={onCancel} />
-      <Key testID={`${testID}-keep`} label="Put the words in the box" ios="checkmark" android="check" onPress={onKeep} />
+      <Key testID={`${testID}-cancel`} label="Throw the dictation away" ios="xmark" android="close" color={color} onPress={onCancel} />
+      <Key testID={`${testID}-keep`} label="Put the words in the box" ios="checkmark" android="check" color={color} onPress={onKeep} />
     </View>
   );
 }
 
-function Key({ testID, label, ios, android, onPress }: { testID: string; label: string; ios: SFSymbol; android: AndroidSymbol; onPress: () => void }) {
+function Key({ testID, label, ios, android, color, onPress }: { testID: string; label: string; ios: SFSymbol; android: AndroidSymbol; color?: string; onPress: () => void }) {
   const theme = useTheme();
   return (
     <Focusable onActivate={onPress}>
@@ -25,7 +25,7 @@ function Key({ testID, label, ios, android, onPress }: { testID: string; label: 
         onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onPress(); }}
         android_ripple={{ color: theme.colors.border, borderless: true, radius: 22 }}
         style={({ pressed }) => [styles.target, { opacity: pressedOpacity(pressed) }]}>
-        <Icon ios={ios} android={android} size={18} color={theme.colors.text} />
+        <Icon ios={ios} android={android} size={18} color={color ?? theme.colors.text} />
       </Pressable>
     </Focusable>
   );

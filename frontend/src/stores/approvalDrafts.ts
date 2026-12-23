@@ -2,8 +2,8 @@ import { create } from 'zustand';
 import { isEmptyDraft, parseStoredDraft, sameDraft, storedDraft, withBoxText, withBoxWords, type ApprovalDraft, type ReplyBoxName } from '../../../shared/approvalReply';
 
 /**
- * Every approval's unsent reply, by the approval's id: what's picked, what's typed in a picked
- * option's own box, and the reply box. Kept until its Send is accepted, through a reload, a new
+ * Every approval's unsent reply, by the approval's id: what's picked and what's typed in
+ * the reply box. Kept until its Send is accepted, through a reload, a new
  * version of the card and any window of Pane (each is a localStorage entry of its own). A secret
  * or password field never uses this.
  */
