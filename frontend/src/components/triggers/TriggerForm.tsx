@@ -19,7 +19,7 @@ import { Checkbox, Input } from '../ui/Input';
 import { ModalBody } from '../ui/Modal';
 import { Textarea } from '../ui/Textarea';
 import { SetByAgent, TriggerHeader } from './TriggerParts';
-import { RUN_CLASS, deleteTrigger, didNotRunText, formatRunTime, runTrigger, saveTrigger, triggerWhenText, useNow, useSchedulePreview, zoneNote, type TriggerPlace } from './triggerView';
+import { RUN_CLASS, deleteTrigger, didNotRunText, formatRunTime, runTrigger, saveTrigger, triggerWhenText, useNow, usePlaceReadOnly, useSchedulePreview, zoneNote, type TriggerPlace } from './triggerView';
 
 /** The message box grows with the text up to this, then scrolls. */
 const MESSAGE_MAX_HEIGHT = 240;
@@ -66,7 +66,8 @@ export function TriggerForm({ session, place, trigger, zone, onBack, onDone, onC
   const when = useWhen(trigger, zone, now);
   const preview = useSchedulePreview(place, when.reading?.cron ?? null);
   const canCompact = agentCompacts(session.agent);
-  const blocked = busy || !prompt.trim() || !when.reading || zone === null || preview?.ok === false;
+  const readOnly = usePlaceReadOnly(place);
+  const blocked = readOnly || busy || !prompt.trim() || !when.reading || zone === null || preview?.ok === false;
 
   const whenRef = useRef<HTMLInputElement>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);

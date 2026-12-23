@@ -9,6 +9,7 @@ import { DEFAULT_MORNING_MINUTES, readSessionWhen, weekdayOf, type SessionWhenOp
  *   mon, wed and fri at 5pm, weekends at 10, 1st of the month. "Monday" alone is once, "mondays" repeats.
  * - No time given: the morning time, as Snooze.
  * - An hour with no am or pm has two readings, the likelier first: 7 to 11 is morning, 12 to 6 is afternoon.
+ * - "Friday night" at a time before 5 AM is Saturday's.
  * - Every word has to be understood. Anything left over is a problem, never a guess.
  */
 
@@ -29,12 +30,15 @@ type Part = typeof PARTS[number];
 type Days = Partial<LoopSchedule> & Pick<LoopSchedule, 'repeat'>;
 
 const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const HOUR_MS = 60 * 60_000;
+/** Before this, a time at "night" is after midnight. */
+const SMALL_HOURS_END = 5 * 60;
 const HOUR_STEPS = [2, 3, 4, 6, 8, 12];
 const CLOCK = /(?:\bat )?\b(\d{1,2})(?::(\d{2}))? ?(am|pm|a|p)\b|(?:\bat )?\b(\d{1,2}):(\d{2})\b|\bat (\d{1,2})\b/;
 
 function normalize(typed: string): string {
-  return typed.toLowerCase().replace(/[’]/g, "'").replace(/\b([ap])\.m\.?/g, '$1m').replace(/\([^)]*\)/g, ' ')
-    .replace(/[,&/]/g, ' ').replace(/\band\b/g, ' ').replace(/[–—]/g, '-').replace(/@ ?/g, ' at ').replace(/o'clock/g, ' ')
+  return typed.toLowerCase().replace(/[’]/g, "'").replace(/\b([ap])\.m\.?/g, '$1m')
+    .replace(/[,&/()]/g, ' ').replace(/\band\b/g, ' ').replace(/[–—]/g, '-').replace(/@ ?/g, ' at ').replace(/o'clock/g, ' ')
     .replace(/\b(?:noon|midday)\b/g, '12pm').replace(/\bmidnight\b/g, '12am')
     .replace(new RegExp(`\\b(${NUMBER_WORDS.join('|')})\\b`, 'g'), word => String(NUMBER_WORDS.indexOf(word) + 1))
     .replace(/\bhalf (?:an )?hour\b/g, '30 minutes').replace(/\bin an? /g, 'in 1 ').replace(/\bfirst\b/g, '1st')
@@ -61,15 +65,18 @@ export function readTriggerWhen(typed: string, options: SessionWhenOptions): Tri
   const times = clock ? clockTimes(clock, part) : part === 'morning' ? [options.morningMinutes ?? DEFAULT_MORNING_MINUTES] : null;
   if (times?.length === 0) return { problem: 'unread' };
 
-  const days = readDays(rest, clock !== null);
-  if (days && 'problem' in days) return days;
+  const smallHours = part === 'night' && times !== null && times[0] < SMALL_HOURS_END;
+  const read = readDays(rest, clock !== null);
+  if (read && 'problem' in read) return read;
+  const days = read && smallHours ? dayAfterEach(read) : read;
+  if (days === undefined) return { problem: 'unread' };
   if (days) {
     if (!times && part) return { problem: 'time' };
     return found((times ?? [options.morningMinutes ?? DEFAULT_MORNING_MINUTES]).map(minutes => ({
       cron: cronFromSchedule({ weekdays: [1], dayOfMonth: 1, cron: '', ...days, hour: Math.floor(minutes / 60), minute: minutes % 60 }),
     })));
   }
-  return readOnce(rest, times, part, options);
+  return readOnce(rest, times, part, smallHours, options);
 }
 
 function found(readings: TriggerWhen[]): TriggerWhenResult {
@@ -106,7 +113,7 @@ function clockTimes(match: RegExpExecArray, part: Part | undefined): number[] {
   if (hour > 23 || minute > 59) return [];
   const am = (hour % 12) * 60 + minute;
   const pm = am + 12 * 60;
-  const fromPart = part && (part === 'morning' || (part === 'night' && (hour === 12 || hour < 5)) ? am : pm);
+  const fromPart = part && (part === 'morning' || (part === 'night' && (hour === 12 || hour * 60 < SMALL_HOURS_END)) ? am : pm);
   if (match[3]) {
     const minutes = match[3].startsWith('a') ? am : pm;
     return hour < 1 || hour > 12 || (fromPart !== undefined && fromPart !== minutes) ? [] : [minutes];
@@ -163,7 +170,14 @@ function readDays(text: string, timed: boolean): Days | { problem: TriggerWhenPr
   return chosen.join() === '1,2,3,4,5' ? { repeat: 'weekdays' } : { repeat: 'weekly', weekdays: chosen };
 }
 
-function readOnce(words: string, times: number[] | null, part: Part | undefined, options: SessionWhenOptions): TriggerWhenResult {
+/** The same days, each one later: Friday night's 1 AM is Saturday's. None for a day of the month, which may be its last. */
+function dayAfterEach(days: Days): Days | undefined {
+  if (days.repeat === 'daily') return days;
+  if (days.repeat === 'monthly') return undefined;
+  return { repeat: 'weekly', weekdays: (days.weekdays ?? [1, 2, 3, 4, 5]).map(day => (day + 1) % 7).sort((first, second) => first - second) };
+}
+
+function readOnce(words: string, times: number[] | null, part: Part | undefined, smallHours: boolean, options: SessionWhenOptions): TriggerWhenResult {
   let day = words.replace(/^(?:on|this) /, '').replace(/^this$/, 'today');
   if (!times && (part || /^today$/.test(day))) return { problem: 'time' };
   // "Friday december 25": the date is read, and has to be that weekday.
@@ -177,14 +191,20 @@ function readOnce(words: string, times: number[] | null, part: Part | undefined,
   }
   const readings = (times ?? [null]).flatMap(minutes => {
     if (minutes === null) return readSessionWhen(day, options);
-    // Midnight and the small hours of tonight are tomorrow's.
-    const date = day !== 'tonight' ? day : minutes < 5 * 60 ? 'tomorrow' : 'today';
-    return readSessionWhen(`${date} ${clockWords(minutes)}`, options);
-  }).filter(reading => weekday === null || inZone(reading.at, options.zone, { weekday: 'long' }).toLowerCase().startsWith(named![1].slice(0, 3)));
+    const date = day === 'tonight' ? 'today' : day;
+    return readSessionWhen(`${smallHours ? dayAfter(date, options) : date} ${clockWords(minutes)}`, options);
+  }).filter(reading => weekday === null || inZone(reading.at - (smallHours ? 12 * HOUR_MS : 0), options.zone, { weekday: 'long' }).toLowerCase().startsWith(named![1].slice(0, 3)));
   if (readings.length === 0) return { problem: times && /^(?:today|tonight)$/.test(day) ? 'past' : 'unread' };
   // A time with no day is the next one to come.
   if (!day) readings.sort((first, second) => first.at - second.at);
   return found(readings.map(({ at }) => ({ at })));
+}
+
+/** The date after the evening `day` names, as words to read: "friday" is "dec 19". No day, or none Pane can read, stays as it is. */
+function dayAfter(day: string, options: SessionWhenOptions): string {
+  if (day === 'today') return 'tomorrow';
+  const [evening] = day ? readSessionWhen(`${day} 11:59pm`, options) : [];
+  return evening ? inZone(evening.at + 12 * HOUR_MS, options.zone, { month: 'short', day: 'numeric' }).toLowerCase() : day;
 }
 
 function inZone(at: number, zone: string | undefined, format: Intl.DateTimeFormatOptions): string {

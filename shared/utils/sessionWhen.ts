@@ -108,7 +108,7 @@ function readClock(text: string): { minutes: number; meridiem: boolean } | null 
   return { minutes: hour * 60 + minute, meridiem: Boolean(meridiem) };
 }
 
-const WEEKDAY_ALIASES = new Map([['tues', 2], ['thur', 4], ['thurs', 4]]);
+const WEEKDAY_ALIASES = new Map([['tues', 2], ['weds', 3], ['thur', 4], ['thurs', 4]]);
 
 /** The day a word such as `fri` or `tuesday` names, 0 for Sunday, or null. */
 export function weekdayOf(word: string): number | null {

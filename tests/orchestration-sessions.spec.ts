@@ -3769,6 +3769,25 @@ test('a Session with no triggers opens on a new one, and When says what it under
   expect(await calls()).toEqual([['save', { name: 'Post the numbers', prompt: 'Post the numbers.', cron: '0 21 * * 1-5', enabled: true, compact: false }]]);
 });
 
+test('on a computer shown read-only, Enter in When sends nothing', async ({ page }) => {
+  await installSessionsFixture(page, [{ ...sessionFixture('bravo', 'Bravo', '', '', '2026-09-16T12:00:00.000Z'), triggers: [triggerFixture('t1', 'weekly-notes')] }]);
+  const calls = await recordTriggerCalls(page);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.evaluate(() => {
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { setConnectionState: (state: { mode: 'remote'; status: 'connected'; access: 'read' }) => void } };
+    mockWindow.__paneTestElectronMock.setConnectionState({ mode: 'remote', status: 'connected', access: 'read' });
+  });
+  await page.getByTestId('session-trigger').click();
+  await page.getByRole('dialog').getByRole('button', { name: /^weekly-notes/ }).click();
+  const when = page.getByRole('dialog').getByLabel('When');
+  await when.fill('jan 5 at 9am');
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Save' })).toBeHidden();
+  await when.press('Enter');
+  expect((await calls()).filter(([name]) => name === 'save')).toEqual([]);
+});
+
 test('Move to machine… lists only machines that can take the Session, and Hand off with a note asks its agent', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   const session = { ...sessionFixture('alpha', 'Alpha', 'Goal.', 'Context.', '2026-09-16T12:00:00.000Z'), agent: 'codex' as const };

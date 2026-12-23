@@ -1189,7 +1189,8 @@ under the box says what Pane understood and the next runs:
 | `1st of the month at 9am` | Every month on that day |
 
 With no time, it is the morning time (**Settings › AI Agents**). An hour with no
-am or pm shows the likelier one and offers the other. Words Pane can't read,
+am or pm shows the likelier one and offers the other. "Friday night" at a time
+before 5 AM is Saturday's. Words Pane can't read,
 "every other Monday" and anything more often than once an hour are refused with
 something to try instead. Times are in the time zone of the computer that runs
 the Session; the dialog says so when it isn't yours. There is no cron in the

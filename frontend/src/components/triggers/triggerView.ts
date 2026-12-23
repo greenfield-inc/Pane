@@ -9,6 +9,7 @@ import type { OrchestrationSessionSummary } from '../../../../shared/types/orche
 import { LOCAL_MACHINE_ID, type SessionTimerCall } from '../../../../shared/types/machineConnections';
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
+import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { API } from '../../utils/api';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { commandOnMachine } from '../../utils/machineRowActions';
@@ -53,6 +54,13 @@ export function usePlacedSession(place: TriggerPlace | null): OrchestrationSessi
   const mirrored = useAllMachinesStore(state => place ? state.snapshots[isHere(place) ? LOCAL_MACHINE_ID : place.machineId!]?.sessions.find(item => item.id === place.sessionId) : undefined);
   if (!here || !mirrored) return here ?? mirrored;
   return mirrored.revision > here.revision ? mirrored : here;
+}
+
+/** Whether the Session's computer gives read-only access: the one this window shows, or a linked one. */
+export function usePlaceReadOnly(place: TriggerPlace | null): boolean {
+  const shown = useReadOnlyHost();
+  const linked = useAllMachinesStore(state => place !== null && !isHere(place) && state.machines.find(machine => machine.id === place.machineId)?.access === 'read');
+  return shown || linked;
 }
 
 /**
@@ -145,22 +153,22 @@ export function useNow(): number {
   return now;
 }
 
-/** A cron's next runs, and the time zone they are in, from the computer that runs the Session. */
-async function previewSchedule(place: TriggerPlace, cron: string): Promise<LoopSchedulePreview> {
+/** A cron's next runs, and the time zone they are in, from the computer that runs the Session. Null when it can't be asked: an older Pane, or offline. */
+async function previewSchedule(place: TriggerPlace, cron: string): Promise<LoopSchedulePreview | null> {
   try {
     const response = isHere(place) ? await API.orchestrationSessions.previewSchedule(cron)
       : (await window.electronAPI.machines.read(place.machineId!, 'orchestration-sessions:preview-schedule', [cron])).data;
-    return response.success && response.data ? response.data : { ok: false, error: response.error ?? 'Could not read this schedule.' };
-  } catch (cause) {
-    return { ok: false, error: ipcErrorMessage(cause, 'Could not read this schedule.') };
+    return response.success ? response.data ?? null : null;
+  } catch {
+    return null;
   }
 }
 
 const PREVIEW_DEBOUNCE_MS = 250;
 
-/** What the Session's computer says of a schedule, asked a moment after it changes; null until it answers, and for none. */
+/** What the Session's computer says of a schedule, asked a moment after it changes; null until it answers, when it can't, and for none. */
 export function useSchedulePreview({ sessionId, machineId }: TriggerPlace, cron: string | null): LoopSchedulePreview | null {
-  const [answer, setAnswer] = useState<{ cron: string; preview: LoopSchedulePreview } | null>(null);
+  const [answer, setAnswer] = useState<{ cron: string; preview: LoopSchedulePreview | null } | null>(null);
   useEffect(() => {
     if (cron === null) return;
     let cancelled = false;
@@ -181,7 +189,7 @@ export function useHostZone({ sessionId, machineId }: TriggerPlace): string | nu
   const [zone, setZone] = useState<string | null | undefined>(null);
   useEffect(() => {
     let cancelled = false;
-    void previewSchedule({ sessionId, machineId }, '0 9 * * *').then(preview => { if (!cancelled) setZone(preview.zone); });
+    void previewSchedule({ sessionId, machineId }, '0 9 * * *').then(preview => { if (!cancelled) setZone(preview?.zone); });
     return () => { cancelled = true; };
   }, [sessionId, machineId]);
   return zone;

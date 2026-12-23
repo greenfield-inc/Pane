@@ -10,7 +10,7 @@ import { Toggle } from '../ui/Toggle';
 import { TriggerForm } from './TriggerForm';
 import { SetByAgent, TriggerHeader } from './TriggerParts';
 import {
-  CUSTOM_SCHEDULE, NEW_TRIGGER, didNotRunText, runTrigger, seeTrigger, setTriggerOn, triggerCount, triggerWhenText, useHostZone, useNow, usePlacedSession, useTriggerSheet, waitingText, zoneNote,
+  CUSTOM_SCHEDULE, NEW_TRIGGER, didNotRunText, runTrigger, seeTrigger, setTriggerOn, triggerCount, triggerWhenText, useHostZone, useNow, usePlaceReadOnly, usePlacedSession, useTriggerSheet, waitingText, zoneNote,
   type TriggerPlace,
 } from './triggerView';
 
@@ -19,13 +19,14 @@ export function TriggerSheet() {
   const request = useTriggerSheet(state => state.request);
   const { open, close } = useTriggerSheet.getState();
   const session = usePlacedSession(request);
+  const readOnly = usePlaceReadOnly(request);
   // Archived or deleted, here or on another device, while open.
   const gone = request !== null && !session;
   useEffect(() => { if (gone) close(); }, [gone, close]);
   return (
     <Modal isOpen={request !== null && !gone} onClose={close} showCloseButton={false} onEscapeKeyDown={preventComposerMenuEscape}>
-      {request && session && <Triggers key={`${request.machineId ?? ''} ${request.sessionId}`} session={session} place={{ sessionId: request.sessionId, machineId: request.machineId }}
-        shown={request.triggerId} onShow={triggerId => open({ ...request, triggerId })} onClose={close} />}
+      {request && session && <div className="contents" data-host-access={readOnly ? 'read' : undefined}><Triggers key={`${request.machineId ?? ''} ${request.sessionId}`} session={session} place={{ sessionId: request.sessionId, machineId: request.machineId }}
+        shown={request.triggerId} onShow={triggerId => open({ ...request, triggerId })} onClose={close} /></div>}
     </Modal>
   );
 }

@@ -48,6 +48,14 @@ describe('readTriggerWhen: what repeats', () => {
     ['daily at 12am', ['0 0 * * *']],
     ['daily at 00:30', ['30 0 * * *']],
     ['every night at 12', ['0 0 * * *']],
+    // Friday night's small hours are Saturday's.
+    ['every friday night at 12', ['0 0 * * 6']],
+    ['saturday nights at 1am', ['0 1 * * 0']],
+    ['weekday nights at midnight', ['0 0 * * 2,3,4,5,6']],
+    ['every friday night at 8', ['0 20 * * 5']],
+    ['weds and fridays at 3pm', ['0 15 * * 3,5']],
+    // Brackets read like the same words without them.
+    ['weekdays at 9 (pm)', ['0 21 * * 1-5']],
     // No am or pm: both, the likelier first.
     ['weekdays at 9', ['0 9 * * 1-5', '0 21 * * 1-5']],
     ['mondays at 5', ['0 17 * * 1', '0 5 * * 1']],
@@ -73,12 +81,21 @@ describe('readTriggerWhen: once, on Wednesday at 4:12 PM', () => {
     ['midnight', ['2026-12-17 00:00']],
     ['tonight at 8', ['2026-12-16 20:00']],
     ['tonight at midnight', ['2026-12-17 00:00']],
+    ['tonight at 1am', ['2026-12-17 01:00']],
+    ['tomorrow night at 1am', ['2026-12-18 01:00']],
+    ['friday night at midnight', ['2026-12-19 00:00']],
+    ['friday night at 12', ['2026-12-19 00:00']],
+    ['wednesday night at 1am', ['2026-12-17 01:00']],
+    ['friday december 25 at night at 1am', ['2026-12-26 01:00']],
+    ['dec 31 at night at 1am', ['2027-01-01 01:00']],
+    ['friday night at 8', ['2026-12-18 20:00']],
     ['at 5', ['2026-12-16 17:00', '2026-12-17 05:00']],
     ['4h', ['2026-12-16 20:15']],
     ['in an hour', ['2026-12-16 17:15']],
     ['in 2 days at 3pm', ['2026-12-18 15:00']],
     // One weekday is once; its plural repeats.
     ['monday', ['2026-12-21 09:00']],
+    ['weds at 3pm', ['2026-12-23 15:00']],
     ['on friday at 2pm', ['2026-12-18 14:00']],
     ['dec 24 at 10am', ['2026-12-24 10:00']],
     ['friday, december 25 at 9am', ['2026-12-25 09:00']],
@@ -100,6 +117,8 @@ describe('readTriggerWhen: what it refuses, and why', () => {
     ['weekdays except friday at 9am', 'unread'], ['weekdays at 9am and 5pm', 'unread'], ['first monday of the month', 'unread'], ['last day of the month', 'unread'],
     ['hourly on weekdays', 'unread'], ['hourly at 9am', 'unread'], ['every 6 hours at 9am', 'unread'], ['every day at 9am EST', 'unread'], ['mondays until march', 'unread'],
     ['daily at 25:00', 'unread'], ['daily at 13pm', 'unread'], ['8pm in the morning', 'unread'], ['32nd of the month', 'unread'], ['feb 30', 'unread'],
+    ['mondays at 9am (every other week)', 'skips'], ['weekdays at 9 (except friday)', 'unread'], ['every day at 9am (EST)', 'unread'], ['tomorrow at 9am (maybe)', 'unread'],
+    ['1st of the month at night at 1am', 'unread'],
     ['weekdays 9', 'unread'], ['friday december 24 at 9am', 'unread'], ['every december 24', 'unread'],
   ])('%s: %s', (typed, problem) => {
     expect(read(typed)).toBe(problem);
