@@ -32,7 +32,7 @@ import { useAttentionInboxStore } from '../stores/attentionInboxStore';
 import { paneHasWaitingQuestion, useNotifyStore } from '../stores/notifyStore';
 import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
-import { confirmPaneArchive } from './archiveConfirm';
+import { DELETE_PROJECT_EFFECT, confirmPaneArchive, deleteProject } from './archiveConfirm';
 import { useSshHostsStore } from '../stores/sshHostsStore';
 import { useApprovalsNav } from './approvals/useApprovalsNav';
 import { toggleApprovals } from './approvals/approvalsNavigation';
@@ -276,11 +276,7 @@ export function ProjectSessionList({
   // Project operations
   const handleDeleteProject = async (projectId: number) => {
     try {
-      const response = await API.projects.delete(String(projectId));
-      if (!response.success) {
-        showActionError('Could not delete the project', response.error);
-        return;
-      }
+      await deleteProject(projectId);
       onProjectsRefresh();
       window.dispatchEvent(new Event('project-changed'));
     } catch (e) {
@@ -385,6 +381,7 @@ export function ProjectSessionList({
     }
   }, [handleSessionClick, selectOrchestrationSession]);
 
+  const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
   const renderManagedPane = useCallback((paneId: string, parentSessionId: string) => {
     const pane = paneById.get(paneId);
     if (!pane || pane.archived || pane.isHidden) return null;
@@ -398,6 +395,7 @@ export function ProjectSessionList({
         globalIndex={globalSessionIndex.get(pane.id) ?? -1}
         onClick={() => void handleManagedPaneClick(pane.id, parentSessionId)}
         onTogglePinned={() => void handleTogglePinnedSession(pane.id)}
+        onMenu={setRowMenu}
         onDismiss={inboxActive ? () => dismissInboxPane(pane.id) : undefined}
         repositoryName={getRepositoryName(pane.projectId != null ? projectById.get(pane.projectId)?.name : undefined)}
         rowLayout={sidebarPaneRowLayout}
@@ -417,6 +415,7 @@ export function ProjectSessionList({
           repositoryName={repositoryName}
           onClick={() => handleSessionClick(session.id, 'pinned')}
           onTogglePinned={() => handleTogglePinnedSession(session.id)}
+          onMenu={setRowMenu}
           rowLayout={sidebarPaneRowLayout}
         />
       ))}
@@ -532,6 +531,7 @@ export function ProjectSessionList({
                 globalIndex={globalSessionIndex.get(session.id) ?? -1}
                 onClick={() => handleSessionClick(session.id, 'repositories')}
                 onTogglePinned={() => handleTogglePinnedSession(session.id)}
+                onMenu={setRowMenu}
                 onDismiss={() => dismissInboxPane(session.id)}
                 rowLayout={sidebarPaneRowLayout}
               />
@@ -574,7 +574,7 @@ export function ProjectSessionList({
               icon: Trash2,
               variant: 'danger' as const,
               onClick: () => {
-                if (confirm(`Delete project "${project.name}"? Panes will be archived.`)) {
+                if (confirm(`Delete project "${project.name}"?\n\n${DELETE_PROJECT_EFFECT}`)) {
                   handleDeleteProject(project.id);
                 }
               },
@@ -664,6 +664,7 @@ export function ProjectSessionList({
                       globalIndex={globalSessionIndex.get(session.id) ?? -1}
                       onClick={() => handleSessionClick(session.id, 'repositories')}
                       onTogglePinned={() => handleTogglePinnedSession(session.id)}
+                      onMenu={setRowMenu}
                       rowLayout={sidebarPaneRowLayout}
                       nested
                     />
@@ -675,6 +676,11 @@ export function ProjectSessionList({
           );
         })}
       </div>
+
+      {/* One for every row: it holds the Rename and Move dialogs, which outlast the menu and can outlast the row. */}
+      <CompactSessionMenu menu={rowMenu} onClose={() => setRowMenu(null)}
+        onArchive={() => { setRowMenu(null); rowMenu?.archive(); }}
+        onTogglePinned={() => { setRowMenu(null); rowMenu?.togglePinned(); }} />
 
       {/* Create Session Dialog */}
       {showCreateDialog && createForProject && (
@@ -985,12 +991,16 @@ export const SessionRowContent = memo(function SessionRowContent({
 
 // --- Session row sub-component ---
 
+/** A row's right-click menu, with what the row does for two of its items. */
+type RowMenu = CompactSessionMenuState & { archive: () => void; togglePinned: () => void };
+
 interface SessionRowProps {
   session: Session;
   isActive: boolean;
   globalIndex: number;
   onClick: () => void;
   onTogglePinned: () => void;
+  onMenu: (menu: RowMenu) => void;
   /** Attention inbox only: hide the row until the agent works again. */
   onDismiss?: () => void;
   displayName?: string;
@@ -1010,9 +1020,8 @@ interface GitStatusIPCResponse {
 
 const SessionRow = memo(function SessionRow({
   session, isActive, globalIndex, onClick,
-  onTogglePinned, onDismiss, displayName, repositoryName, rowLayout, nested = false, reorder,
+  onTogglePinned, onMenu, onDismiss, displayName, repositoryName, rowLayout, nested = false, reorder,
 }: SessionRowProps) {
-  const [contextMenu, setContextMenu] = useState<CompactSessionMenuState | null>(null);
   const initialGitStatusRequestRef = useRef<string | null>(null);
 
   const hasUnviewedCompletedActivity = usePanelStore(s => Boolean(s.unviewedCompletedActivity[session.id]));
@@ -1064,13 +1073,13 @@ const SessionRow = memo(function SessionRow({
       : 'group-hover/session:bg-[linear-gradient(var(--color-surface-hover),var(--color-surface-hover))]'
   );
 
-  return (<>
+  return (
     <div
       data-pane-part="sidebar-pane"
       data-row-key={reorder ? session.id : undefined}
       {...reorder?.drag}
       onKeyDown={reorder?.onKeyDown}
-      onContextMenu={event => { event.preventDefault(); setContextMenu({ session, x: event.clientX, y: event.clientY }); }}
+      onContextMenu={event => { event.preventDefault(); onMenu({ session, x: event.clientX, y: event.clientY, archive, togglePinned: onTogglePinned }); }}
       className={cn(
         'group/session relative mx-2 flex w-[calc(100%-1rem)] items-center gap-1 rounded-md text-left transition-colors',
         nested ? 'pl-6' : 'pl-2',
@@ -1158,12 +1167,7 @@ const SessionRow = memo(function SessionRow({
         </div>
       </div>
     </div>
-    {contextMenu && (
-      <CompactSessionMenu menu={contextMenu} onClose={() => setContextMenu(null)}
-        onArchive={() => { setContextMenu(null); archive(); }}
-        onTogglePinned={() => { setContextMenu(null); onTogglePinned(); }} />
-    )}
-  </>);
+  );
 }, (prev, next) => (
   prev.session === next.session
   && prev.isActive === next.isActive

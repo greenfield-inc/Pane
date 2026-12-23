@@ -66,6 +66,6 @@ export function promptTyping(commandRegistry: PaneCommandRegistry, tabs: Pick<Ag
     typeIntoTab: async (panelId, text, wanted) => await terminalPanelManager.typeUndisturbed(panelId, async () =>
       panelManager.getPanel(panelId)?.type !== 'chat' && composerFor(panelId, text) === 'other'
         ? undefined
-        : typeIntoLocalTab(commandRegistry, panelId, text, { withBackgroundWork: true, wanted })) ?? 'typing',
+        : typeIntoLocalTab(commandRegistry, panelId, text, { wanted })) ?? 'typing',
   };
 }

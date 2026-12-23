@@ -44,7 +44,7 @@ import { ipcErrorMessage } from '../utils/ipcErrorMessage';
 import { MoveSessionToHostDialog } from './MoveSessionToHostDialog';
 import { SessionSwitchMenuItem, SessionSwitchToChatDialog, useSessionSwitchPreview } from './SessionSwitchToChat';
 import type { SessionChatSwitchPreview } from '../../../shared/types/chatTab';
-import { archiveOrchestrationSession, clearArchivedToast, restoreArchivedPanes, setArchivedToast, setOrchestrationSessionPinned, useArchivedSessionToastStore } from './orchestrationSessionActions';
+import { archiveOrchestrationSession, clearArchivedToast, restoreArchivedPanes, resumeArchivedTriggers, setArchivedToast, setOrchestrationSessionPinned, useArchivedSessionToastStore } from './orchestrationSessionActions';
 import { useMoveToHostBlockedReason } from '../hooks/useMoveToHostBlockedReason';
 import { PausedGlyph } from './ui/AgentStatusDot';
 import { PausedTooltipLines } from './SessionDetailTooltip';
@@ -429,7 +429,7 @@ export function OrchestrationSessionNav({
 
   const undoArchive = useCallback(async () => {
     if (!archivedToast) return;
-    const { sessionId, wasOpen, hostRevision } = archivedToast;
+    const { sessionId, wasOpen, pausedTriggerIds, hostRevision } = archivedToast;
     // Every await can outlive the host; nothing may act on a host that never archived this Session.
     const hostChanged = () => useOrchestrationSessionStore.getState().hostRevision !== hostRevision;
     setArchivedToast(null);
@@ -438,6 +438,8 @@ export function OrchestrationSessionNav({
       let paneRestore: Error | null = null;
       const restored = await update({ sessionId }, { archived: false } satisfies OrchestrationSessionUpdateInput);
       const stopped: PauseTarget = { kind: 'panel', id: restored.panelIds[restored.agent] };
+      if (hostChanged()) return;
+      const triggerResume = await resumeArchivedTriggers(sessionId, (restored.triggers ?? []).filter(trigger => pausedTriggerIds.includes(trigger.id))).then(() => null, asError);
       if (hostChanged()) return;
       // The Session is back either way; a Pane that fails to restore is reported after the refresh.
       paneRestore = await restoreArchivedPanes(archivedToast.panes.archivedPaneIds).then(() => null, asError);
@@ -449,7 +451,8 @@ export function OrchestrationSessionNav({
       // Reopen only if the person is still on Home where the archive left them.
       const stillHome = useNavigationStore.getState().activeView === 'sessions' && !useSessionStore.getState().activeSessionId;
       if (wasOpen && stillHome && !hostChanged()) await openSession(sessionId);
-      if (paneRestore || agentStart) throw paneRestore ?? agentStart;
+      const failures = [paneRestore ?? agentStart, triggerResume].flatMap(failure => failure ? [failure.message] : []);
+      if (failures.length > 0) throw new Error(failures.join(' '));
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : 'Failed to restore Session');
     }

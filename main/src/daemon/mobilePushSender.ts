@@ -88,6 +88,8 @@ export const PROGRAM_ALERT_COOLDOWN_MS = 60_000;
  */
 export const WIDGET_NUDGE_MS = 20 * 60_000;
 const PROVIDER_TIMEOUT_MS = 15_000;
+/** Apple refuses a key that signs new tokens more than once per 20 minutes, and any token over an hour old. */
+const APNS_JWT_TTL_MS = 50 * 60_000;
 const senderByConfigManager = new WeakMap<MobilePushConfigManager, MobilePushSender>();
 
 type AttentionKind = 'needs-input' | 'completed';
@@ -139,6 +141,8 @@ export class MobilePushSender {
   private readonly questionRounds = new Map<string, { round: number; open: boolean }>();
   /** The relay refused an alert's "who asked" line once (an older relay): later alerts go without it until Pane restarts. */
   private relayRefusesSubtitle = false;
+  /** The APNs token in use, and the credentials it was signed with. */
+  private apnsJwt: { value: string; signedAt: number; credentials: string } | null = null;
   /** When each registration may next ask the relay for a grant, by `<registration id> <token>`. */
   private readonly grantRetryAt = new Map<string, number>();
   /** When each phone was last woken (a silent push was tried, or an alert reached it), by registration id. */
@@ -596,6 +600,14 @@ export class MobilePushSender {
     if (!isSuccess(response.status)) throw new ProviderDeliveryError(response.status, response.body, 'FCM rejected notification');
   }
 
+  private apnsJwtFor(credentials: ApnsCredentials): string {
+    const signer = JSON.stringify([credentials.teamId, credentials.keyId, credentials.privateKey]);
+    if (this.apnsJwt?.credentials !== signer || Date.now() - this.apnsJwt.signedAt >= APNS_JWT_TTL_MS) {
+      this.apnsJwt = { value: createApnsJwt(credentials), signedAt: Date.now(), credentials: signer };
+    }
+    return this.apnsJwt.value;
+  }
+
   /**
    * The phone's build picks its APNs endpoint (a dev client sandbox, TestFlight and the App Store
    * production), not the key. Start where this phone last worked, else at the key's environment;
@@ -607,8 +619,9 @@ export class MobilePushSender {
     request: { collapseId: string; payload: JsonObject; pushType?: 'alert' | 'background' },
   ): Promise<void> {
     const first = registration.apnsEnvironment ?? credentials.environment;
+    const jwt = this.apnsJwtFor(credentials);
     const send = (environment: ApnsEnvironment) => this.transport.apns({
-      ...request, token: registration.token, jwt: createApnsJwt(credentials), topic: credentials.topic, environment,
+      ...request, token: registration.token, jwt, topic: credentials.topic, environment,
     });
     let response = await send(first);
     if (response.status === 400 && /BadDeviceToken/.test(response.body)) {

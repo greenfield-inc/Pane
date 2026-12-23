@@ -15,7 +15,7 @@ import { withArchiveRepositoryKey } from './archiveRepositoryLock';
 import { ArchiveProcessTracker, type ArchiveProcessIdentity } from './archiveProcessTracker';
 import { preserveAgentLogs } from './archiveRetention';
 import { PANE_SCRATCH_FOLDER } from '../../../shared/constants/paneFolders';
-import { PaneError, reasonOf } from '../../../shared/paneError';
+import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 
 /** The fields a cleanup job persists for each process; the job schema names every one. */
 const jobProcesses = (identities: readonly ArchiveProcessIdentity[]): NonNullable<ArchiveCleanupJob['processes']> =>
@@ -281,7 +281,7 @@ export class ArchiveCleanupManager {
     this.purgeCursors.delete(job.id);
     job.status = 'failed';
     job.errorCode = archiveErrorCode(cause);
-    const reason = cause instanceof Error ? cause.message : String(cause);
+    const reason = cause instanceof PaneError ? paneErrorText(cause) : cause instanceof Error ? cause.message : String(cause);
     const remaining = remainingFolder(job);
     job.error = (RETRYABLE_CLEANUP_CODES.has(job.errorCode ?? '') && remaining
       ? `Something still has a file open in ${remaining}, so the folder is still on disk (${reason}). Close what is using it, then choose Retry cleanup; Pane also retries when it next starts.`
@@ -401,10 +401,16 @@ export class ArchiveCleanupManager {
             if (archiveErrorCode(cause) === 'ENOENT') return [];
             throw cause;
           });
-          for (const entry of entries.filter(name => name.startsWith(`${job.sessionId}_`))) {
-            await archiveFs.unlink(path.join(directory, entry));
+          // Sorted, so a folder whose purge yielded is the first entry left when the job resumes with its cursor.
+          for (const entry of entries.filter(name => name.startsWith(`${job.sessionId}_`)).sort()) {
+            if (!await this.removeArtifactEntry(directory, entry, cursor)) {
+              job.status = 'queued';
+              this.save(job);
+              return;
+            }
           }
         }
+        this.purgeCursors.delete(job.id);
         job.status = 'completed';
         job.endTime = new Date().toISOString();
         job.error = undefined;
@@ -419,6 +425,33 @@ export class ArchiveCleanupManager {
         job.error = error instanceof Error ? error.message : String(error);
         this.save(job);
       } else this.fail(job, error);
+    }
+  }
+
+  /**
+   * Removes one `<sessionId>_*` entry of the images or files folder. Files and links are unlinked
+   * (a link is never followed); a real folder goes through the same guarded batch purge as the
+   * worktree. False when the purge yielded and the job must resume with the same cursor.
+   */
+  private async removeArtifactEntry(directory: string, entry: string, cursor: ArchivePurgeCursor): Promise<boolean> {
+    const target = path.join(directory, entry);
+    try {
+      if (path.basename(entry) !== entry || path.dirname(target) !== directory) throw new Error(`Entry name ${entry} leaves ${directory}`);
+      const stat = await archiveFs.lstat(target).catch((cause: unknown) => {
+        if (archiveErrorCode(cause) === 'ENOENT') return undefined;
+        throw cause;
+      });
+      if (!stat) return true;
+      if (!stat.isDirectory() || stat.isSymbolicLink()) {
+        await archiveFs.unlink(target);
+        return true;
+      }
+      const identity = await directoryIdentity(target);
+      return identity === undefined || await purgeArchiveBatch(target, identity, cursor);
+    } catch (error) {
+      // A file held open keeps its code, so the job retries as it does for the worktree.
+      if (RETRYABLE_CLEANUP_CODES.has(archiveErrorCode(error) ?? '')) throw error;
+      throw new PaneError('ERR_ARCHIVE_ARTIFACT_NOT_REMOVED', `Could not remove ${target}: ${reasonOf(error)}. The worktree is already gone; this Pane's other pasted images and files may remain.`, 'Check that path, then choose Retry cleanup.');
     }
   }
 

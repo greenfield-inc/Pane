@@ -1,4 +1,4 @@
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -305,6 +305,21 @@ describe('Session workspace instructions', () => {
       associations: [], activity: [], revision: 1, createdAt: '2026-11-04', updatedAt: '2026-11-04',
     };
   }
+
+  it.each(['minimal', 'custom'] as const)('gives each %s Session a stable, distinct watch name', async mode => {
+    const watchName = async (id: string) => {
+      const cwd = prepareSessionWorkspace(id, undefined, { ...skillSession(mode), id });
+      const agents = await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8');
+      const name = /runpane watch --session \S+ --as (\S+) --until-event/.exec(agents)?.[1];
+      expect(name).toMatch(/^[A-Za-z0-9._-]{1,64}$/);
+      return name;
+    };
+    const first = `__orchestration_session_${randomUUID()}__`;
+    const second = `__orchestration_session_${randomUUID()}__`;
+    const name = await watchName(first);
+    expect(await watchName(second)).not.toBe(name);
+    expect(await watchName(first)).toBe(name);
+  });
 
   it.each(['standard', 'minimal', 'custom'] as const)('keeps the %s skill selection local to a pristine, removable scaffold', async mode => {
     const record = skillSession(mode);

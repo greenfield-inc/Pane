@@ -64,12 +64,13 @@ import {
   formatSize,
   isAttachableImage,
   readImageAttachment,
+  rememberDraft,
   rememberMode,
   rememberTo,
+  rememberedDraft,
   rememberedMode,
   rememberedTo,
   type CreateNewMode,
-  type ImageAttachment,
 } from './createNewMemory';
 import { SessionModelMenu } from './SessionModelMenu';
 import { ToField } from './ToField';
@@ -294,8 +295,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const sessionList = useOrchestrationSessionStore(state => state.sessions);
   const recents = useMemo(() => recentSessions(sessionList), [sessionList]);
   const [name, setName] = useState('');
-  const [message, setMessage] = useState('');
-  const [images, setImages] = useState<ImageAttachment[]>([]);
+  const [message, setMessage] = useState(() => rememberedDraft().message);
+  const [images, setImages] = useState(() => rememberedDraft().images);
+  // Kept until it is sent, so leaving the page loses nothing.
+  useEffect(() => { if (!creating.current) rememberDraft(message, images); }, [message, images]);
   const [readingImages, setReadingImages] = useState(0);
   const [dragging, setDragging] = useState(false);
 
@@ -399,6 +402,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     setBusy(true);
     creating.current = true;
     setError(null);
+    // On its way: New opened again meanwhile starts empty.
+    rememberDraft('', []);
     const typedName = name.trim();
     const sendImages = images.length > 0;
     const input = sessionCreateInput({
@@ -465,8 +470,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : 'Pane could not create the Session and gave no reason. Try again.';
       creating.current = false;
+      const waiting = rememberedDraft();
+      if (!waiting.message && waiting.images.length === 0) rememberDraft(message, images);
       // The page is gone, so its error line is too: say it where you are.
-      if (!mounted.current) { useErrorStore.getState().showError({ title: 'Session not created', error: reason }); return; }
+      if (!mounted.current) { useErrorStore.getState().showError({ title: 'Session not created', error: text ? `${reason} Your message was: ${text}` : reason }); return; }
       setError(reason);
       setBusy(false);
     }

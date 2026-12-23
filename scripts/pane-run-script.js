@@ -423,17 +423,15 @@ async function main() {
 
   const isWindows = process.platform === 'win32';
   const children = [];
+  // On macOS and Linux each child leads its own process group, so killProcessUnix also
+  // stops what it started (its shell, pnpm, then Vite or tsc).
+  const childOptions = { cwd: projectRoot, env, shell: true, detached: !isWindows };
 
   // 1. Start TypeScript watcher for main process
   // stdout is piped (and mirrored) so we can tell when tsc's initial emit has
   // landed: it overwrites the bundled preload.js, and Electron must not load
   // the window until that emit has been re-bundled.
-  const tscWatch = spawn('pnpm', ['run', '--filter', 'main', 'dev'], {
-    cwd: projectRoot,
-    env,
-    stdio: ['ignore', 'pipe', 'inherit'],
-    shell: true
-  });
+  const tscWatch = spawn('pnpm', ['run', '--filter', 'main', 'dev'], { ...childOptions, stdio: ['ignore', 'pipe', 'inherit'] });
   children.push(tscWatch);
   console.log('[tsc] TypeScript watch started');
 
@@ -455,23 +453,13 @@ async function main() {
   });
 
   // 2. Start Vite dev server with the correct port
-  const vite = spawn('pnpm', ['run', '--filter', 'frontend', 'dev', '--', '--port', port.toString()], {
-    cwd: projectRoot,
-    env,
-    stdio: ['ignore', 'inherit', 'inherit'],
-    shell: true
-  });
+  const vite = spawn('pnpm', ['run', '--filter', 'frontend', 'dev', '--', '--port', port.toString()], { ...childOptions, stdio: ['ignore', 'inherit', 'inherit'] });
   children.push(vite);
   console.log(`[vite] Frontend dev server starting on port ${port}`);
 
   // 3. Wait for Vite and tsc's initial emit, re-bundle the preload that emit
   //    just clobbered, then launch Electron.
-  const waitOn = spawn('npx', ['wait-on', `http-get://localhost:${port}`], {
-    cwd: projectRoot,
-    env,
-    stdio: ['ignore', 'inherit', 'inherit'],
-    shell: true
-  });
+  const waitOn = spawn('npx', ['wait-on', `http-get://localhost:${port}`], { ...childOptions, stdio: ['ignore', 'inherit', 'inherit'] });
   children.push(waitOn);
   console.log(`[electron] Waiting for http-get://localhost:${port} and the main-process build, then launching Electron`);
 
@@ -486,12 +474,7 @@ async function main() {
       if (!preloadIsBundled(projectRoot)) {
         bundlePreload(projectRoot);
       }
-      electron = spawn('npx', ['electron', '.'], {
-        cwd: projectRoot,
-        env,
-        stdio: ['ignore', 'inherit', 'inherit'],
-        shell: true
-      });
+      electron = spawn('npx', ['electron', '.'], { ...childOptions, stdio: ['ignore', 'inherit', 'inherit'] });
       children.push(electron);
       electron.on('exit', (code) => {
         console.log(`\n📋 Electron exited with code ${code}`);
@@ -527,6 +510,7 @@ async function main() {
   // Register cleanup handlers
   process.on('SIGINT', cleanup);  // Ctrl+C
   process.on('SIGTERM', cleanup); // Kill command
+  process.on('SIGHUP', cleanup);  // Closed terminal
 
   // If any critical process exits, shut everything down
   vite.on('exit', (code) => {
