@@ -51,16 +51,13 @@ importers:
     dependencies:
       '@agentclientprotocol/claude-agent-acp':
         specifier: 0.119.2
-        version: 0.119.2(@anthropic-ai/sdk@0.60.0)(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)
+        version: 0.119.2(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/codex-acp':
         specifier: 2.17.0
         version: 2.17.0(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/sdk':
         specifier: 2.16.0
         version: 2.16.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
-      '@anthropic-ai/sdk':
-        specifier: ^0.60.0
-        version: 0.60.0
       '@greenfieldco/agent-farm':
         specifier: 0.3.5
         version: 0.3.5
@@ -372,16 +369,13 @@ importers:
     dependencies:
       '@agentclientprotocol/claude-agent-acp':
         specifier: 0.119.2
-        version: 0.119.2(@anthropic-ai/sdk@0.60.0)(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)
+        version: 0.119.2(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/codex-acp':
         specifier: 2.17.0
         version: 2.17.0(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/sdk':
         specifier: 2.16.0
         version: 2.16.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
-      '@anthropic-ai/sdk':
-        specifier: ^0.60.0
-        version: 0.60.0
       '@greenfieldco/agent-farm':
         specifier: 0.3.5
         version: 0.3.5
@@ -690,10 +684,6 @@ packages:
       '@anthropic-ai/sdk': '>=0.93.0'
       '@modelcontextprotocol/sdk': ^1.29.0
       zod: ^4.0.0
-
-  '@anthropic-ai/sdk@0.60.0':
-    resolution: {integrity: sha512-9zu/TXaUy8BZhXedDtt1wT3H4LOlpKDO1/ftiFpeR3N1PCr3KJFKkxxlQWWt1NNp08xSwUNJ3JNY8yhl8av6eQ==}
-    hasBin: true
 
   '@assistant-ui/core@0.3.31':
     resolution: {integrity: sha512-NrTSgdUTM0SVmos3YMAAvPqDDNlxFmwVTjnA06T+4A7DcXswsKrBw65BsfSEn4m1DFSwaD3rfMlIFTEK3ei4uQ==}
@@ -10428,10 +10418,10 @@ snapshots:
 
   7zip-bin@5.2.0: {}
 
-  '@agentclientprotocol/claude-agent-acp@0.119.2(@anthropic-ai/sdk@0.60.0)(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)':
+  '@agentclientprotocol/claude-agent-acp@0.119.2(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)':
     dependencies:
       '@agentclientprotocol/sdk': 2.15.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
-      '@anthropic-ai/claude-agent-sdk': 0.3.355(@anthropic-ai/sdk@0.60.0)(@modelcontextprotocol/sdk@1.32.2)(zod@4.6.7)
+      '@anthropic-ai/claude-agent-sdk': 0.3.355(@modelcontextprotocol/sdk@1.32.2)(zod@4.6.7)
       diff: 9.0.0
       zod: 4.6.7
     transitivePeerDependencies:
@@ -10477,13 +10467,10 @@ snapshots:
 
   '@antfu/utils@9.2.0': {}
 
-  '@anthropic-ai/claude-agent-sdk@0.3.355(@anthropic-ai/sdk@0.60.0)(@modelcontextprotocol/sdk@1.32.2)(zod@4.6.7)':
+  '@anthropic-ai/claude-agent-sdk@0.3.355(@modelcontextprotocol/sdk@1.32.2)(zod@4.6.7)':
     dependencies:
-      '@anthropic-ai/sdk': 0.60.0
       '@modelcontextprotocol/sdk': 1.32.2
       zod: 4.6.7
-
-  '@anthropic-ai/sdk@0.60.0': {}
 
   '@assistant-ui/core@0.3.31(@assistant-ui/store@0.3.22(@assistant-ui/tap@0.9.24(@types/react@19.2.18)(react@19.1.0))(@types/react@19.2.18)(react@19.1.0))(@assistant-ui/tap@0.9.24(@types/react@19.2.18)(react@19.1.0))(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.10.0(@opentelemetry/api@1.9.1))(@types/react@19.2.18)(react@19.1.0)':
     dependencies:

@@ -222,6 +222,27 @@ const CONTRACT_SECTION_9 = {
           "format": "json-logged-in"
         }
       },
+      "naming": {
+        "model": "haiku",
+        "args": [
+          "-p",
+          "--output-format",
+          "json",
+          "--permission-mode",
+          "dontAsk",
+          "--strict-mcp-config",
+          "--tools=",
+          "--disable-slash-commands",
+          "--no-session-persistence"
+        ],
+        "output": "result-json",
+        "settings": {
+          "flag": "--settings",
+          "value": {
+            "disableAllHooks": true
+          }
+        }
+      },
       "ask": {
         "args": [
           "-p",
@@ -307,6 +328,30 @@ const CONTRACT_SECTION_9 = {
           ],
           "format": "text"
         }
+      },
+      "naming": {
+        "model": "gpt-6-luna",
+        "args": [
+          "exec",
+          "--ephemeral",
+          "--skip-git-repo-check",
+          "-s",
+          "read-only",
+          "--config",
+          "model_reasoning_effort=low",
+          "--config",
+          "features.hooks=false",
+          "--config",
+          "features.plugins=false",
+          "--config",
+          "features.apps=false"
+        ],
+        "output": "last-message-file",
+        "mcpList": [
+          "mcp",
+          "list",
+          "--json"
+        ]
       },
       "ask": {
         "args": [
@@ -28974,7 +29019,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--model",
           "value": "<model>",
           "required": false,
-          "description": "Model for the receiving agent, such as opus, sonnet, gpt-5, or claude-opus-5-5; overrides the text."
+          "description": "Model for the receiving agent, such as opus, sonnet, gpt-5, or claude-opus-5-6; overrides the text."
         },
         {
           "name": "--effort",
