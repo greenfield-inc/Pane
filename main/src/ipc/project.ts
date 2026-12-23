@@ -1,11 +1,14 @@
 import type { IpcMain } from 'electron';
+import { existsSync } from 'fs';
 import { mkdir, access } from 'fs/promises';
 import path from 'path';
 import type { PaneCommandRegistry } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import type { CreateProjectRequest, UpdateProjectRequest } from '../../../frontend/src/types/project';
 import { scriptExecutionTracker } from '../services/scriptExecutionTracker';
+import { getChatTabManager } from '../services/chatTabs';
 import { panelManager } from '../services/panelManager';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import { validateWSLAvailable } from '../utils/wslUtils';
 import { PathResolver } from '../utils/pathResolver';
 import { resolveProjectRegistration } from '../services/projectRegistration';
@@ -15,6 +18,7 @@ import { detectProjectConfig } from '../services/projectConfigDetector';
 import { ensureProjectAgentContext } from '../services/agentContextManager';
 import { syncPaneHomeSkill } from '../services/paneHomeSkill';
 import type { ConfigManager } from '../services/configManager';
+import type { CommandRunner } from '../utils/commandRunner';
 import type { Project } from '../database/models';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { createRequire } from 'node:module';
@@ -37,6 +41,12 @@ const projectScriptRuntime: ProjectScriptRuntime = {
     await logsManager.stopScript(panelId);
   },
 };
+
+/** Whether `folder` is there with uncommitted or untracked files. One git can't read counts too. */
+async function mayHaveChanges(commandRunner: CommandRunner, folder: string, pathResolver: PathResolver): Promise<boolean> {
+  if (!existsSync(pathResolver.toFileSystem(folder))) return false;
+  return commandRunner.execFile('git', ['status', '--porcelain'], folder, { silent: true }).then(({ stdout }) => stdout.trim() !== '', () => true);
+}
 
 // Helper function to stop a running project script
 async function stopProjectScriptInternal(projectId?: number): Promise<{ success: boolean; error?: string }> {
@@ -182,7 +192,7 @@ export function registerProjectHandlers(
   scriptRuntime: ProjectScriptRuntime = projectScriptRuntime,
   projectEnv: ProjectEnvService = new ProjectEnvService(services.databaseService),
 ): void {
-  const { databaseService, sessionManager, worktreeManager, analyticsManager, configManager } = services;
+  const { databaseService, sessionManager, worktreeManager, analyticsManager, configManager, gitStatusManager } = services;
 
   // Values of keychain and Pane secret variables never leave main: both channels
   // return only references.
@@ -418,7 +428,7 @@ export function registerProjectHandlers(
     }
   });
 
-  commandRegistry.register('projects:delete', async (projectId: string) => {
+  const deleteProject = async (projectId: string) => {
     try {
       const projectIdNum = parseInt(projectId);
       
@@ -451,21 +461,37 @@ export function registerProjectHandlers(
         }
       }
 
-      // Close all terminal sessions for this project
-      for (const session of projectSessions) {
-        if (sessionManager.hasTerminalSession(session.id)) {
-          console.log(`[Main] Closing terminal session ${session.id} before deleting project`);
-          await sessionManager.closeTerminalSession(session.id);
-        }
-      }
-      
+      // Stop every open Pane as Archive does, before its worktree goes: hidden ones and the one on main run agents too.
+      const mainRepoPane = databaseService.getMainRepoSession(projectIdNum);
+      const openPanes = databaseService.getAllSessions(projectIdNum, { includeHidden: true }).concat(mainRepoPane ?? []);
+      await Promise.all(openPanes.map(async ({ id }) => {
+        await sessionManager.archiveSession(id);
+        await terminalPanelManager.terminateSessionTerminals(id);
+        await getChatTabManager().stopSession(id, () => panelManager.cleanupSessionPanelsInMemory(id));
+        gitStatusManager.clearSessionCache(id);
+      }));
+
       // Clean up all worktrees for this project (including archived sessions)
       let worktreeCleanupCount = 0;
+      const keptFolders: Array<{ path: string; reason: string }> = [];
       const ctx = sessionManager.getProjectContextByProjectId(projectIdNum);
       if (ctx) {
         for (const session of allProjectSessions) {
           // Skip sessions that are main repo or don't have worktrees
           if (session.is_main_repo || !session.worktree_name || session.worktree_ownership === 'external') {
+            continue;
+          }
+
+          const worktreePath = worktreeManager.getWorktreePath(project.path, session.worktree_name, project.worktree_folder || undefined, ctx.pathResolver);
+          const savedPath = session.worktree_path || worktreePath;
+          // The project's worktree folder was changed since: whatever has this name in the new one is not this Pane's.
+          // An archived Pane's worktree went when it was archived: a folder with changes there now is one the cleanup
+          // left, or one somebody else made.
+          const keepBecause = savedPath !== worktreePath ? 'it is not in the worktree folder set for the project now'
+            : session.archived && await mayHaveChanges(ctx.commandRunner, worktreePath, ctx.pathResolver) ? 'its Pane was archived earlier and it may have uncommitted changes'
+              : null;
+          if (keepBecause) {
+            if (existsSync(ctx.pathResolver.toFileSystem(savedPath))) keptFolders.push({ path: savedPath, reason: keepBecause });
             continue;
           }
 
@@ -482,6 +508,7 @@ export function registerProjectHandlers(
           } catch (error) {
             // Log error but continue with other worktrees
             console.error(`[Main] Failed to remove worktree '${session.worktree_name}' for session ${session.id}:`, error);
+            keptFolders.push({ path: worktreePath, reason: reasonOf(error) });
           }
         }
       } else {
@@ -516,11 +543,19 @@ export function registerProjectHandlers(
         }
       }
       sessionManager.emit('project:list-changed');
-      return { success: true, data: success };
+      return { success: true, data: { keptFolders } };
     } catch (error) {
       console.error('Failed to delete project:', error);
       return { success: false, error: 'Failed to delete project' };
     }
+  };
+  // Pressed again while agents are still stopping, it joins the delete under way: a second one
+  // would find every Pane already archived and remove their worktrees at once.
+  const deletions = new Map<string, ReturnType<typeof deleteProject>>();
+  commandRegistry.register('projects:delete', (projectId: string) => {
+    const deletion = deletions.get(projectId) ?? deleteProject(projectId).finally(() => deletions.delete(projectId));
+    deletions.set(projectId, deletion);
+    return deletion;
   });
 
   commandRegistry.register('projects:reorder', async (projectOrders: Array<{ id: number; displayOrder: number }>) => {

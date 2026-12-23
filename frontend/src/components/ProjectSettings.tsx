@@ -15,6 +15,7 @@ import { Toggle } from './ui/Toggle';
 import { useConfigStore } from '../stores/configStore';
 import { BUILT_IN_IDES, nextDefaultIdeCommand } from '../../../shared/utils/ideCommands';
 import { ProjectEnvVarsSection } from './ProjectEnvVarsSection';
+import { DELETE_PROJECT_EFFECT, deleteProject } from './archiveConfirm';
 import { projectEnvInputsFrom, projectEnvRowProblem, projectEnvRowsFrom, secretProjectFor, type ProjectEnvRow } from './projectEnvRows';
 
 /** The editable fields, as the form holds them: an unset setting is ''. */
@@ -70,6 +71,7 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [envRows, setEnvRows] = useState<ProjectEnvRow[]>([]);
   // Null until loaded, so a failed load never saves an empty list over the stored one.
   const [loadedEnvRows, setLoadedEnvRows] = useState<ProjectEnvRow[] | null>(null);
@@ -228,18 +230,16 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
   };
 
   const handleDelete = async () => {
+    setIsDeleting(true);
     try {
-      const response = await API.projects.delete(project.id.toString());
-
-      if (!response.success) {
-        throw new Error(response.error || 'Failed to delete project');
-      }
-
+      await deleteProject(project.id);
       onDelete();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete project');
       setShowDeleteConfirm(false);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -623,13 +623,15 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
                 <div className="space-y-4">
                   <Card variant="bordered" padding="md" className="bg-status-error/5 border-status-error/20">
                     <p className="text-sm text-text-secondary mb-3">
-                      Are you sure you want to delete this project? This action cannot be undone and will remove all project data from Pane.
+                      Delete this project? {DELETE_PROJECT_EFFECT}
                     </p>
                     <div className="flex space-x-3">
                       <Button
                         onClick={handleDelete}
                         variant="danger"
                         size="sm"
+                        loading={isDeleting}
+                        loadingText="Stopping agents and deleting..."
                       >
                         Yes, Delete Project
                       </Button>
@@ -637,6 +639,7 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
                         onClick={() => setShowDeleteConfirm(false)}
                         variant="secondary"
                         size="sm"
+                        disabled={isDeleting}
                       >
                         Cancel
                       </Button>

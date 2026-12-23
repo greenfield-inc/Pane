@@ -1,6 +1,7 @@
+import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { create as createStore } from 'zustand';
 import { API } from '../utils/api';
-import { showActionError } from '../stores/errorStore';
+import { showActionError, useErrorStore } from '../stores/errorStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import type { Session } from '../types/session';
 
@@ -35,6 +36,25 @@ function paneArchiveEffect(pane: Pick<Session, 'isMainRepo' | 'worktreeOwnership
   if (pane.isMainRepo) return 'Its agents stop. The repository folder stays as it is.';
   if (pane.worktreeOwnership === 'external') return 'Its agents stop. The externally managed worktree stays as it is.';
   return 'Its agents stop and its git worktree is removed, uncommitted changes included.';
+}
+
+/** What deleting a project takes, for every place that asks. */
+export const DELETE_PROJECT_EFFECT = 'Its agents stop. Its Panes, archived ones too, and the git worktrees Pane made for them are deleted for good, uncommitted changes included. The repository folder and its branches stay as they are. If Pane leaves a worktree on disk, it tells you where.';
+
+const keptFoldersSchema = boundary.object({ keptFolders: boundary.array(boundary.object({ path: boundary.string, reason: boundary.string })) });
+
+/** Deletes a project. Throws when it is still there; names the folders that stayed on disk, and why, when it is gone. */
+export async function deleteProject(projectId: number): Promise<void> {
+  const response = await API.projects.delete(String(projectId));
+  if (!response.success) throw new Error(response.error || 'Failed to delete project');
+  // A host older than this answer says only that the project went.
+  const kept = decodeOptionalBoundary(response.data, keptFoldersSchema)?.keptFolders ?? [];
+  if (kept.length === 0) return;
+  useErrorStore.getState().showError({
+    title: 'The project is deleted, but some folders are still on disk',
+    error: 'Pane left these folders alone. Delete them yourself once you no longer need them.',
+    details: kept.map(({ path, reason }) => `${path}: ${reason}`).join('\n'),
+  });
 }
 
 /** Asks before archiving a Pane on this machine. */
