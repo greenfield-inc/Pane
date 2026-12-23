@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { bridgedFrom, canReplyAlone, canSend, cardChip, cardTabs, dockApprovals, dockKey, dotTone, firstToOpen, latestReplied, markedQuestions, readyCount, replyLine, sessionApprovals } from './approvalCard';
+import { todoKey } from '../../../../shared/todoKey';
+import { canSendReply } from '../../../../shared/approvalReply';
+import { bridgedFrom, cardChip, cardTabs, dockApprovals, dockKey, dotTone, firstToOpen, latestReplied, markedQuestions, readyCount, replyLine, sessionApprovals, sessionColumnNext } from './approvalCard';
 
 const q20: NotifyItem = {
   id: 'q20',
@@ -32,23 +34,21 @@ const v2: NotifyItem = {
 };
 
 describe('the approval card', () => {
-  it('marks NEW, REWORDED (by detail or by was) and REMOVED against the version before', () => {
+  it('marks NEW and REMOVED against the version before, and a reworded choice not at all (D-653)', () => {
     const [first, second] = markedQuestions(v2);
-    expect(first.choices.map(choice => choice.mark)).toEqual(['reworded', 'new', undefined]);
-    expect(first.choices[0].before).toEqual({ label: 'Yes, turn it on', detail: 'One UPDATE on dev QA only.' });
-    expect(second.choices[0]).toMatchObject({ mark: 'reworded', before: { label: 'One train' } });
+    expect(first.choices.map(choice => choice.mark)).toEqual([undefined, 'new', undefined]);
+    expect(second.choices[0].mark).toBeUndefined();
     expect(second.removed).toEqual(['Gate each lower PR']);
     expect(markedQuestions(q20).every(question => question.choices.every(choice => !choice.mark))).toBe(true);
   });
 
-  it('says how a reply was taken, with its fix until it was used', () => {
+  it('says how a reply was taken', () => {
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading' } })).toEqual({ tone: 'muted', text: 'doozy-overhaul is reading your reply…' });
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', reader: { kind: 'autopilot', name: 'Autopilot' } } })?.text).toBe('Autopilot is reading your reply…');
     expect(replyLine({ ...q20, state: 'answered', reply: { id: 'r', text: 'only if undoable', picks: ['Yes, turn it on', 'One train'], at: 1, state: 'answer' } })).toEqual({
-      tone: 'success', text: 'Taken as your answer: Yes, turn it on · One train, with your note “only if undoable”', fix: { as: 'question', label: 'It was a question' },
+      tone: 'success', text: 'Taken as your answer: Yes, turn it on · One train, with your note “only if undoable”',
     });
-    expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'question', reader: { kind: 'asker', name: 'doozy-overhaul' } } })).toMatchObject({ tone: 'warning', text: 'Taken as a question: doozy-overhaul is getting more context…', fix: { as: 'answer' } });
-    expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'question', fixed: 'question' } })?.fix).toBeUndefined();
+    expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'question', reader: { kind: 'asker', name: 'doozy-overhaul' } } })).toEqual({ tone: 'warning', text: 'Taken as a question: doozy-overhaul is getting more context…' });
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'both', at: 1, state: 'sent', reader: { kind: 'asker', name: 'Claude' } } })).toEqual({ tone: 'success', text: 'Sent to Claude' });
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'unread' } })?.text).toMatch(/No agent can read replies right now/);
   });
@@ -93,24 +93,25 @@ describe('the approval card', () => {
     expect(latestReplied([reading, taken, ready], 's1', new Set())?.id).toBe('d');
   });
 
-  it('words typed with no pick go on their own, except on a prompt, an options-only question or while a reply is read (F-1)', () => {
-    expect(canReplyAlone(q20)).toBe(true);
-    expect(canSend(q20, [], 'Which one is reversible?')).toBe(true);
-    expect(canReplyAlone({ ...q20, optionsOnly: true })).toBe(false);
-    expect(canReplyAlone({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } })).toBe(false);
-    expect(canReplyAlone({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', deliveredAt: 2 } })).toBe(false);
-    expect(canReplyAlone({ ...q20, state: 'answered' })).toBe(false);
+  it('words typed with no pick go on their own, except on a prompt or an options-only question, even while a reply is read (F-1, D-653)', () => {
+    expect(canSendReply(q20, [], 'why?')).toBe(true);
+    expect(canSendReply(q20, [], 'Which one is reversible?')).toBe(true);
+    expect(canSendReply({ ...q20, optionsOnly: true }, [], 'why?')).toBe(false);
+    expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], 'why?')).toBe(false);
+    expect(canSendReply({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', deliveredAt: 2 } }, [], 'why?')).toBe(true);
+    expect(canSendReply({ ...q20, state: 'answered' }, [], 'why?')).toBe(false);
   });
 
-  it('Send needs a pick per question, or something typed', () => {
-    expect(canSend(q20, ['Yes, turn it on'], '')).toBe(false);
-    expect(canSend(q20, ['Yes, turn it on', 'One train'], '')).toBe(true);
-    expect(canSend(q20, [], 'why?')).toBe(true);
-    expect(canSend({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], 'why?')).toBe(false);
+  it('Send needs a pick or something typed', () => {
+    expect(canSendReply(q20, [], '')).toBe(false);
+    expect(canSendReply(q20, ['Yes, turn it on'], '')).toBe(true);
+    expect(canSendReply(q20, ['Yes, turn it on', 'One train'], '')).toBe(true);
+    expect(canSendReply(q20, [], 'why?')).toBe(true);
+    expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], 'why?')).toBe(false);
   });
 
-  it('J13: tabs are Q&A, Summary, each reference, then the origin unless you are in it', () => {
-    expect(cardTabs(q20).map(tab => tab.label)).toEqual(['Decide', 'Summary', 'doozy-overhaul status', 'PR #2480', "doozy-overhaul's tab"]);
+  it('J13: tabs are Q&A, Explainer, each reference, then the origin unless you are in it', () => {
+    expect(cardTabs(q20).map(tab => tab.label)).toEqual(['Decide', 'Explainer', 'doozy-overhaul status', 'PR #2480', "doozy-overhaul's tab"]);
     expect(cardTabs(q20, 'w1').map(tab => tab.kind)).toEqual(['qa', 'summary', 'link', 'link']);
   });
 
@@ -118,10 +119,52 @@ describe('the approval card', () => {
     const older = { ...q20, id: 'older', createdAt: 1 };
     const ready = { ...v2, id: 'ready', createdAt: 5 };
     const list = sessionApprovals([ready, older, { ...q20, id: 'other', source: { ...q20.source, session: { id: 's2', name: 'X', paneId: 'x' } } }], 's1');
-    expect(list.map(item => item.id)).toEqual(['older', 'ready']);
+    expect(list.map(item => item.id)).toEqual(['ready', 'older']);
     expect(firstToOpen(list)?.id).toBe('ready');
     expect(readyCount(list)).toBe(1);
     expect(firstToOpen([older])?.id).toBe('older');
+  });
+
+  it('T-88: a Session lists its approvals newest first, an updated one by its latest version', () => {
+    const first = { ...q20, id: 'first', createdAt: 1_000 };
+    const second = { ...q20, id: 'second', createdAt: 2_000 };
+    const third = { ...q20, id: 'third', createdAt: 3_000 };
+    expect(sessionApprovals([first, third, second], 's1').map(item => item.id)).toEqual(['third', 'second', 'first']);
+    const updated = { ...first, version: 2, revision: { asked: 'why?', whatChanged: ['reworded'], by: 'agent', at: 4_000 } };
+    expect(sessionApprovals([updated, third, second], 's1').map(item => item.id)).toEqual(['first', 'third', 'second']);
+    expect(firstToOpen(sessionApprovals([first, third, second], 's1'))?.id).toBe('third');
+  });
+
+  it('T-22: a Session\'s column also lists the approvals of the to-dos it requested, from their hidden Sessions too, once each', () => {
+    const fromHidden = { ...q20, id: 'perm', source: { ...q20.source, session: { id: 'todo-3', name: 'T-3 · Pane Selection', paneId: 'h' } } };
+    const linked = { ...q20, id: 'review', source: { ...q20.source, session: { id: 'todo-3', name: 'T-3 · Pane Selection', paneId: 'h' } }, todo: { number: 3, title: 'Pane Selection' } };
+    const unrelated = { ...q20, id: 'other', source: { ...q20.source, session: { id: 'todo-9', name: 'T-9', paneId: 'n' } } };
+    const scope = { machineId: 'local', sessionIds: new Set(['todo-3']), todoKeys: new Set([todoKey('local', 3)]) };
+    expect(sessionApprovals([q20, fromHidden, linked, unrelated], 's1', scope).map(item => item.id).sort()).toEqual(['perm', 'q20', 'review'].sort());
+    expect(sessionApprovals([fromHidden, linked], 's1').map(item => item.id)).toEqual([]);
+  });
+
+  it('T-51: a Session docks only its own machine\'s cards, and none from a machine gone offline', () => {
+    const local28 = { ...q20, id: 'local-28', source: { ...q20.source, session: { id: 'other', name: 'Other', paneId: 'o' } }, todo: { number: 28, title: 'Accept the BAA' } };
+    const macbook28 = { ...local28, id: 'macbook:q-84', machineId: 'macbook', machine: 'Tylers-MacBook-Pro', title: 'Q-84: Phone-number accounts' };
+    const offline = { ...q20, id: 'offline', machineId: 'local', unreachable: true };
+    const scope = { machineId: 'local', sessionIds: new Set<string>(), todoKeys: new Set([todoKey('local', 27), todoKey('local', 28)]) };
+    expect(sessionApprovals([q20, local28, macbook28, offline], 's1', scope).map(item => item.id)).toEqual(['local-28', 'q20']);
+    // The MacBook's own Session, opened from All machines, docks the MacBook's card and not this computer's.
+    const onMacbook = { machineId: 'macbook', sessionIds: new Set<string>(), todoKeys: new Set([todoKey('macbook', 28)]) };
+    expect(sessionApprovals([local28, macbook28], 's1', onMacbook).map(item => item.id)).toEqual(['macbook:q-84']);
+  });
+
+  it('T-51 F-2: a Session\'s open column moves on when its card\'s machine goes offline or the card is another machine\'s', () => {
+    const mine = { ...q20, id: 'mine', machineId: 'macbook' };
+    const other = { ...q20, id: 'other', machineId: 'macbook', createdAt: 2_000 };
+    expect(sessionColumnNext(mine, [mine, other], 'macbook')).toEqual({ keep: true });
+    // Answered or gone from the list, it stays for its receipt.
+    expect(sessionColumnNext({ ...mine, state: 'answered' }, [other], 'macbook')).toEqual({ keep: true });
+    expect(sessionColumnNext(undefined, [other], 'macbook')).toEqual({ keep: true });
+    expect(sessionColumnNext({ ...mine, unreachable: true }, [other], 'macbook')).toEqual({ open: 'other' });
+    expect(sessionColumnNext({ ...mine, unreachable: true }, [], 'macbook')).toEqual({ close: true });
+    expect(sessionColumnNext(mine, [], 'local')).toEqual({ close: true });
   });
 
   it('a Session whose approvals were dismissed has none open, so no count or badge', () => {

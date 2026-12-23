@@ -14,12 +14,15 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_POST_TIMEOUT: Duration = Duration::from_secs(15);
 const HOUR: Duration = Duration::from_secs(3600);
 const APNS_JWT_TTL: Duration = Duration::from_secs(50 * 60);
 const FCM_TOKEN_MARGIN: Duration = Duration::from_secs(5 * 60);
@@ -65,7 +68,7 @@ struct Fcm {
     auth: FcmAuth,
     project: String,
     url: String,
-    token: tokio::sync::Mutex<Option<(String, Instant)>>,
+    token: TokenCache,
 }
 
 /// Where FCM access tokens come from.
@@ -113,6 +116,13 @@ fn title_body(v: &Value) -> bool {
     only(v, |k, v| matches!(k, "title" | "body") && short_str(v))
 }
 
+/// An iPhone alert: its title, who asked on the subtitle line, and its text.
+fn ios_alert(v: &Value) -> bool {
+    only(v, |k, v| {
+        matches!(k, "title" | "subtitle" | "body") && short_str(v)
+    })
+}
+
 /// The fields Pane puts in an iOS payload (main/src/daemon/mobilePushSender.ts).
 fn ios_payload_ok(payload: &Value) -> bool {
     only(payload, |k, v| match k {
@@ -123,7 +133,7 @@ fn ios_payload_ok(payload: &Value) -> bool {
             .as_array()
             .is_some_and(|a| a.len() <= 3 && a.iter().all(short_str)),
         "aps" => only(v, |k, v| match k {
-            "alert" => title_body(v),
+            "alert" => ios_alert(v),
             "sound" | "thread-id" | "category" => short_str(v),
             "mutable-content" | "content-available" => *v == 1,
             _ => false,
@@ -154,6 +164,7 @@ fn android_message_ok(message: &Value) -> bool {
                     | "notifyTag"
                     | "notifyUi"
                     | "notifyTitle"
+                    | "notifySubtitle"
                     | "notifyBody"
                     | "notifyChoices"
                     | "notifyClear"
@@ -273,7 +284,7 @@ impl Alerts {
         let fcm = match &cfg.fcm_service_account {
             None => cfg.fcm_project.as_ref().map(|project| Fcm {
                 auth: FcmAuth::Metadata {
-                    url: cfg.fcm_metadata_url.clone(),
+                    url: cfg.metadata_url.clone(),
                 },
                 project: project.clone(),
                 url: cfg.fcm_url.trim_end_matches('/').to_string(),
@@ -610,36 +621,51 @@ impl Apns {
 impl Fcm {
     /// An OAuth2 access token, fetched again 5 minutes before it expires.
     async fn access_token(&self, http: &Http) -> Result<String, String> {
-        let mut cached = self.token.lock().await;
-        if let Some((token, until)) = &*cached
-            && Instant::now() < *until
-        {
-            return Ok(token.clone());
-        }
-        let (status, body) = match &self.auth {
-            FcmAuth::Key {
-                key,
-                email,
-                token_url,
-            } => key_token(http, key, email, token_url).await?,
-            FcmAuth::Metadata { url } => metadata_get(url).await?,
-        };
-        if status != 200 {
-            return Err(format!("the FCM token endpoint answered {status}"));
-        }
-        let v: Value = serde_json::from_slice(&body)
-            .map_err(|_| "the FCM token endpoint answered invalid JSON".to_string())?;
-        let token = v["access_token"]
-            .as_str()
-            .ok_or("the FCM token endpoint answered no access_token")?
-            .to_string();
-        let lifetime = Duration::from_secs(v["expires_in"].as_u64().unwrap_or(3600));
-        *cached = Some((
-            token.clone(),
-            Instant::now() + lifetime.saturating_sub(FCM_TOKEN_MARGIN),
-        ));
-        Ok(token)
+        cached_token(&self.token, "the FCM token endpoint", async {
+            match &self.auth {
+                FcmAuth::Key {
+                    key,
+                    email,
+                    token_url,
+                } => key_token(http, key, email, token_url).await,
+                FcmAuth::Metadata { url } => metadata_get(url).await,
+            }
+        })
+        .await
     }
+}
+
+/// An OAuth2 access token held until 5 minutes before it expires.
+pub(crate) type TokenCache = tokio::sync::Mutex<Option<(String, Instant)>>;
+
+/// The cached access token, or a new one from `fetch` (a token endpoint's status and JSON body).
+pub(crate) async fn cached_token(
+    cache: &TokenCache,
+    source: &str,
+    fetch: impl std::future::Future<Output = Result<(u16, Bytes), String>>,
+) -> Result<String, String> {
+    let mut cached = cache.lock().await;
+    if let Some((token, until)) = &*cached
+        && Instant::now() < *until
+    {
+        return Ok(token.clone());
+    }
+    let (status, body) = fetch.await?;
+    if status != 200 {
+        return Err(format!("{source} answered {status}"));
+    }
+    let v: Value =
+        serde_json::from_slice(&body).map_err(|_| format!("{source} answered invalid JSON"))?;
+    let token = v["access_token"]
+        .as_str()
+        .ok_or_else(|| format!("{source} answered no access_token"))?
+        .to_string();
+    let lifetime = Duration::from_secs(v["expires_in"].as_u64().unwrap_or(3600));
+    *cached = Some((
+        token.clone(),
+        Instant::now() + lifetime.saturating_sub(FCM_TOKEN_MARGIN),
+    ));
+    Ok(token)
 }
 
 /// Trades a JWT signed with the service account key for an access token.
@@ -677,13 +703,19 @@ async fn key_token(
 }
 
 /// GETs a token from the GCE metadata server (plain HTTP/1.0 on the VM's link).
-async fn metadata_get(url: &str) -> Result<(u16, Bytes), String> {
+pub(crate) async fn metadata_get(url: &str) -> Result<(u16, Bytes), String> {
     let rest = url
         .strip_prefix("http://")
-        .ok_or("--fcm-metadata-url must start with http://")?;
+        .ok_or("--metadata-url must start with http://")?;
     let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    // http:// without a port means 80, as in production's http://metadata.google.internal/...
+    let address = if authority.contains(':') {
+        authority.to_string()
+    } else {
+        format!("{authority}:80")
+    };
     let fetch = async {
-        let mut tcp = TcpStream::connect(authority).await?;
+        let mut tcp = TcpStream::connect(address.as_str()).await?;
         let req =
             format!("GET {path} HTTP/1.0\r\nhost: {authority}\r\nmetadata-flavor: Google\r\n\r\n");
         tcp.write_all(req.as_bytes()).await?;
@@ -694,7 +726,7 @@ async fn metadata_get(url: &str) -> Result<(u16, Bytes), String> {
     let out = tokio::time::timeout(TIMEOUT, fetch)
         .await
         .map_err(|_| "the metadata server timed out".to_string())?
-        .map_err(|e| format!("the metadata server at {authority}: {e}"))?;
+        .map_err(|e| format!("the metadata server at {address}: {e}"))?;
     let split = out
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
@@ -708,13 +740,47 @@ async fn metadata_get(url: &str) -> Result<(u16, Bytes), String> {
 }
 
 /// A minimal HTTP/2 client that keeps one connection per provider host.
-struct Http {
+pub(crate) struct Http {
     tls: tokio_rustls::TlsConnector,
-    conns: Mutex<HashMap<String, h2::client::SendRequest<Bytes>>>,
+    conns: Mutex<HashMap<String, (u64, h2::client::SendRequest<Bytes>)>>,
+    next_conn_id: AtomicU64,
+    connect_timeout: Duration,
+    post_timeout: Duration,
+}
+
+async fn connect_tcp_keepalive(host: &str, port: u16) -> Result<TcpStream, String> {
+    let mut last_err = None;
+    let addrs = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|e| format!("connecting to {host}: {e}"))?;
+    for addr in addrs {
+        let sock = if addr.is_ipv4() {
+            TcpSocket::new_v4()
+        } else {
+            TcpSocket::new_v6()
+        };
+        let sock = match sock {
+            Ok(s) => s,
+            Err(e) => {
+                last_err = Some(e);
+                continue;
+            }
+        };
+        let _ = sock.set_keepalive(true);
+        let _ = sock.set_nodelay(true);
+        match sock.connect(addr).await {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    match last_err {
+        Some(e) => Err(format!("connecting to {host}: {e}")),
+        None => Err(format!("connecting to {host}: no addresses resolved")),
+    }
 }
 
 impl Http {
-    fn new(extra_ca: Option<&std::path::Path>) -> Result<Http, Error> {
+    pub(crate) fn new(extra_ca: Option<&std::path::Path>) -> Result<Http, Error> {
         let mut roots = rustls::RootCertStore::empty();
         for cert in rustls_native_certs::load_native_certs().certs {
             let _ = roots.add(cert);
@@ -735,51 +801,97 @@ impl Http {
         Ok(Http {
             tls: tokio_rustls::TlsConnector::from(Arc::new(cfg)),
             conns: Mutex::default(),
+            next_conn_id: AtomicU64::new(1),
+            connect_timeout: HTTP_CONNECT_TIMEOUT,
+            post_timeout: HTTP_POST_TIMEOUT,
         })
     }
 
-    async fn conn(&self, authority: &str) -> Result<h2::client::SendRequest<Bytes>, String> {
-        let cached = self.conns.lock().unwrap().get(authority).cloned();
-        if let Some(send) = cached
-            && let Ok(send) = send.ready().await
-        {
-            return Ok(send);
+    fn evict(&self, authority: &str, conn_id: u64) {
+        let mut conns = self.conns.lock().unwrap();
+        if conns.get(authority).is_some_and(|(id, _)| *id == conn_id) {
+            conns.remove(authority);
         }
+    }
+
+    async fn dial(&self, authority: &str) -> Result<(u64, h2::client::SendRequest<Bytes>), String> {
         let (host, port) = match authority.rsplit_once(':') {
             Some((h, p)) => (h, p.parse().map_err(|_| "bad provider port")?),
             None => (authority, 443),
         };
-        let tcp = TcpStream::connect((host, port))
+        let connect_fut = async {
+            let tcp = connect_tcp_keepalive(host, port).await?;
+            let name = ServerName::try_from(host.to_string()).map_err(|_| "bad provider host")?;
+            let tls = self
+                .tls
+                .connect(name, tcp)
+                .await
+                .map_err(|e| format!("TLS with {host}: {e}"))?;
+            if tls.get_ref().1.alpn_protocol() != Some(b"h2") {
+                return Err(format!("{host} does not speak HTTP/2"));
+            }
+            let (send, conn) = h2::client::handshake(tls)
+                .await
+                .map_err(|e| format!("HTTP/2 with {host}: {e}"))?;
+            tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            let send = send
+                .ready()
+                .await
+                .map_err(|e| format!("HTTP/2 with {host}: {e}"))?;
+            Ok::<_, String>(send)
+        };
+        let send = tokio::time::timeout(self.connect_timeout, connect_fut)
             .await
-            .map_err(|e| format!("connecting to {host}: {e}"))?;
-        let name = ServerName::try_from(host.to_string()).map_err(|_| "bad provider host")?;
-        let tls = self
-            .tls
-            .connect(name, tcp)
-            .await
-            .map_err(|e| format!("TLS with {host}: {e}"))?;
-        if tls.get_ref().1.alpn_protocol() != Some(b"h2") {
-            return Err(format!("{host} does not speak HTTP/2"));
-        }
-        let (send, conn) = h2::client::handshake(tls)
-            .await
-            .map_err(|e| format!("HTTP/2 with {host}: {e}"))?;
-        tokio::spawn(async move {
-            let _ = conn.await;
-        });
-        let send = send
-            .ready()
-            .await
-            .map_err(|e| format!("HTTP/2 with {host}: {e}"))?;
+            .map_err(|_| format!("connecting to {host}: timed out"))??;
+        let id = self.next_conn_id.fetch_add(1, Ordering::Relaxed);
         self.conns
             .lock()
             .unwrap()
-            .insert(authority.to_string(), send.clone());
-        Ok(send)
+            .insert(authority.to_string(), (id, send.clone()));
+        Ok((id, send))
+    }
+
+    async fn conn(
+        &self,
+        authority: &str,
+    ) -> Result<(u64, h2::client::SendRequest<Bytes>, bool), String> {
+        let cached = self.conns.lock().unwrap().get(authority).cloned();
+        if let Some((id, send)) = cached {
+            if let Ok(Ok(send)) = tokio::time::timeout(self.connect_timeout, send.ready()).await {
+                return Ok((id, send, true));
+            }
+            self.evict(authority, id);
+        }
+        let (id, send) = self.dial(authority).await?;
+        Ok((id, send, false))
+    }
+
+    fn build_request(url: &str, headers: &[(&str, String)]) -> Result<http::Request<()>, String> {
+        let mut req = http::Request::post(url);
+        if !headers.iter().any(|(k, _)| *k == "content-type") {
+            req = req.header("content-type", "application/json");
+        }
+        for (k, v) in headers {
+            req = req.header(*k, v);
+        }
+        req.body(()).map_err(|e| e.to_string())
     }
 
     /// POSTs `body` (JSON unless a content-type header says otherwise); returns the status and body.
-    async fn post(
+    pub(crate) async fn post(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        body: Bytes,
+    ) -> Result<(u16, Bytes), String> {
+        tokio::time::timeout(self.post_timeout, self.post_inner(url, headers, body))
+            .await
+            .map_err(|_| format!("request to {url} timed out"))?
+    }
+
+    async fn post_inner(
         &self,
         url: &str,
         headers: &[(&str, String)],
@@ -789,21 +901,26 @@ impl Http {
             .strip_prefix("https://")
             .ok_or("provider URLs must start with https://")?;
         let authority = rest.split('/').next().unwrap_or(rest);
-        let mut send = self.conn(authority).await?;
-        let mut req = http::Request::post(url);
-        if !headers.iter().any(|(k, _)| *k == "content-type") {
-            req = req.header("content-type", "application/json");
+        let (conn_id, mut send, was_cached) = self.conn(authority).await?;
+        let mut guard = ConnGuard::new(self, authority, conn_id);
+        let req = Self::build_request(url, headers)?;
+        let (response, mut stream) = match send.send_request(req, false) {
+            Ok(pair) => pair,
+            Err(first_err) if was_cached => {
+                // Retry once on a fresh connection when a cached H2 stream fails before sending headers.
+                guard.evict_now();
+                let (fresh_id, mut fresh_send) = self.dial(authority).await?;
+                guard.arm(fresh_id);
+                let retry_req = Self::build_request(url, headers)?;
+                fresh_send
+                    .send_request(retry_req, false)
+                    .map_err(|e| format!("sending to {authority}: {e} (after {first_err})"))?
+            }
+            Err(e) => return Err(format!("sending to {authority}: {e}")),
+        };
+        if let Err(e) = stream.send_data(body, true) {
+            return Err(format!("sending to {authority}: {e}"));
         }
-        for (k, v) in headers {
-            req = req.header(*k, v);
-        }
-        let req = req.body(()).map_err(|e| e.to_string())?;
-        let (response, mut stream) = send
-            .send_request(req, false)
-            .map_err(|e| format!("sending to {authority}: {e}"))?;
-        stream
-            .send_data(body, true)
-            .map_err(|e| format!("sending to {authority}: {e}"))?;
         let response = response
             .await
             .map_err(|e| format!("reading from {authority}: {e}"))?;
@@ -817,6 +934,175 @@ impl Http {
                 out.extend_from_slice(&chunk);
             }
         }
+        guard.disarm();
         Ok((status, out.into()))
+    }
+}
+
+/// Evicts a cached HTTP/2 connection when `post_inner` returns an error or is cancelled by
+/// `Http::post`'s timeout, preventing blackholed connections from staying pinned in `self.conns`.
+struct ConnGuard<'a> {
+    http: &'a Http,
+    authority: &'a str,
+    conn_id: Option<u64>,
+}
+
+impl<'a> ConnGuard<'a> {
+    fn new(http: &'a Http, authority: &'a str, conn_id: u64) -> Self {
+        Self {
+            http,
+            authority,
+            conn_id: Some(conn_id),
+        }
+    }
+
+    fn evict_now(&mut self) {
+        if let Some(conn_id) = self.conn_id.take() {
+            self.http.evict(self.authority, conn_id);
+        }
+    }
+
+    fn arm(&mut self, conn_id: u64) {
+        self.evict_now();
+        self.conn_id = Some(conn_id);
+    }
+
+    fn disarm(mut self) {
+        self.conn_id = None;
+    }
+}
+
+impl Drop for ConnGuard<'_> {
+    fn drop(&mut self) {
+        self.evict_now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn http_post_times_out_against_stalled_peer() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _server = tokio::spawn(async move {
+            let (_sock, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+
+        let mut http = Http::new(None).unwrap();
+        http.connect_timeout = Duration::from_millis(120);
+        http.post_timeout = Duration::from_millis(200);
+        let url = format!("https://127.0.0.1:{}/v2/entries:write", addr.port());
+        let res = tokio::time::timeout(
+            Duration::from_secs(2),
+            http.post(&url, &[], Bytes::from_static(b"{}")),
+        )
+        .await;
+        assert!(res.is_ok(), "Http::post hung instead of timing out");
+        assert!(res.unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn http_post_timeout_evicts_stalled_cached_h2_connection() {
+        let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+        let cert_der = cert.cert.der().clone();
+        let key_der =
+            rustls::pki_types::PrivateKeyDer::try_from(cert.signing_key.serialize_der()).unwrap();
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut server_cfg = rustls::ServerConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert_der.clone()], key_der)
+            .unwrap();
+        server_cfg.alpn_protocols = vec![b"h2".to_vec()];
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_cfg));
+
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert_der).unwrap();
+        let mut client_cfg = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        client_cfg.alpn_protocols = vec![b"h2".to_vec()];
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accepted_conns = Arc::new(AtomicUsize::new(0));
+        let accepted_conns_server = accepted_conns.clone();
+        let _server = tokio::spawn(async move {
+            let mut req_num = 0usize;
+            while let Ok((tcp, _)) = listener.accept().await {
+                accepted_conns_server.fetch_add(1, Ordering::Relaxed);
+                let acceptor = acceptor.clone();
+                req_num += 1;
+                let conn_index = req_num;
+                tokio::spawn(async move {
+                    let Ok(tls) = acceptor.accept(tcp).await else {
+                        return;
+                    };
+                    let Ok(mut h2) = h2::server::handshake(tls).await else {
+                        return;
+                    };
+                    let mut stream_num = 0usize;
+                    while let Some(Ok((_req, mut respond))) = h2.accept().await {
+                        stream_num += 1;
+                        // Connection 1 answers its first POST (populating `http.conns`), then stalls
+                        // on its second POST to simulate a blackholed cached connection.
+                        if conn_index == 1 && stream_num == 2 {
+                            std::future::pending::<()>().await;
+                        }
+                        let resp = http::Response::builder().status(200).body(()).unwrap();
+                        if let Ok(mut send) = respond.send_response(resp, false) {
+                            let _ = send.send_data(Bytes::from_static(b"ok"), true);
+                        }
+                    }
+                });
+            }
+        });
+
+        let http = Http {
+            tls: tokio_rustls::TlsConnector::from(Arc::new(client_cfg)),
+            conns: Mutex::default(),
+            next_conn_id: AtomicU64::new(1),
+            connect_timeout: Duration::from_secs(2),
+            post_timeout: Duration::from_millis(150),
+        };
+        let authority = format!("127.0.0.1:{}", addr.port());
+        let url = format!("https://{authority}/v2/entries:write");
+
+        // 1. First POST succeeds and caches the H2 connection.
+        let (status, body) = http
+            .post(&url, &[], Bytes::from_static(b"{}"))
+            .await
+            .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(&body[..], b"ok");
+        assert!(http.conns.lock().unwrap().contains_key(&authority));
+
+        // 2. Second POST reuses the cached connection, stalls, times out, and MUST evict it.
+        let err = http
+            .post(&url, &[], Bytes::from_static(b"{}"))
+            .await
+            .unwrap_err();
+        assert!(err.contains("timed out"), "unexpected error: {err}");
+        assert!(
+            !http.conns.lock().unwrap().contains_key(&authority),
+            "timed-out cached H2 connection remained pinned in self.conns"
+        );
+
+        // 3. Third POST dials a fresh connection and succeeds.
+        let (status, body) = http
+            .post(&url, &[], Bytes::from_static(b"{}"))
+            .await
+            .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(&body[..], b"ok");
+        assert_eq!(accepted_conns.load(Ordering::Relaxed), 2);
     }
 }

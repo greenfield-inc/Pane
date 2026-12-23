@@ -5,23 +5,24 @@ import { boundary, decodeOptionalBoundary } from '../../../shared/validation/bou
 import { useConfigStore } from '../stores/configStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { openSessionOnMachineNamed } from '../utils/sessionMoveOpen';
-import { moveTargets, moveToHostPrompt, sessionHostFor, sessionHostForMachine, type MoveTarget, type MoveTargetList, type SessionHost } from '../utils/moveSessionToHost';
+import { moveTargetKey, moveTargets, moveToHostPrompt, sessionHostFor, sessionHostForMachine, type MoveTarget, type MoveTargetList, type SessionHost, withLinkedComputers } from '../utils/moveSessionToHost';
 import {
   cancelSessionMove, checkSessionMove, fixSessionMove, sessionMovePeers, sessionMoveStatus, startSessionMove, stopSessionMoveNow,
   type SessionMoveWhere,
 } from '../utils/sessionMoveClient';
 import {
-  blockingChecks, confirmingLine, doneView, isMoveRunning, moveIntro, needsFixLine, progressHeading, shownProgress, targetCheckLabel, waitingLine,
+  blockingChecks, confirmingLine, confirmingReason, doneView, isMoveRunning, moveIntro, needsFixLine, progressHeading, shownProgress, targetCheckLabel, waitingLine,
   wholeMoveTargets, workingFor,
 } from '../utils/sessionMoveView';
 import type { SessionMoveCheck, SessionMovePreflight, SessionMoveProgress, SessionMoveStep } from '../../../shared/types/sessionMove';
 import type { RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
-import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { Modal, ModalBody, ModalFooter, ModalHeader } from './ui/Modal';
 import { Button } from './ui/Button';
 import { Bone, LoadingStatus, Skeleton, useSkeletonHold } from './ui/Skeleton';
 
 const NOT_RUNNING = /is not initialized/;
+const LINK_FIX = 'Link a computer in Settings › Remote Access › Computers.';
 /** How often the dialog asks the Session's host how the move is going. */
 const POLL_MS = 1000;
 /** The part of `runpane panels submit`'s answer that says whether the agent took the text. */
@@ -36,7 +37,7 @@ const submitResultSchema = boundary.object({
  */
 export type MoveSessionTarget =
   | { kind: 'here'; sessionId: string }
-  | { kind: 'machine'; machineId: string; session: OrchestrationSessionRecord };
+  | { kind: 'machine'; machineId: string; session: OrchestrationSessionSummary };
 
 /** The Session's host: the named machine's, or with none, the host on screen. */
 function hostOf(machineId: string | null, config: Pick<RemoteDaemonConfig, 'client'> | undefined): SessionHost {
@@ -177,13 +178,27 @@ export function MoveSessionToHostDialog({ target: moving, onClose, onMoved }: Mo
     );
     const host = hostOf(machineId, useConfigStore.getState().config?.remoteDaemon);
     if (host.kind === 'paired') return () => { cancelled = true; };
-    void sessionMovePeers(where).then(found => { if (!cancelled) setPeers(found); });
+    const reach = sessionMovePeers(where);
+    void reach.then(found => { if (!cancelled) setPeers(found.peers); }, () => undefined);
+    if (host.kind === 'linked') {
+      // This computer's Tailscale list isn't its host's; the host's own linked computers are the targets.
+      void reach.then(
+        ({ computers }) => {
+          if (cancelled) return;
+          setTargets(computers.length > 0 ? withLinkedComputers({ ok: true, targets: [], noneReachable: true }, computers)
+            : { ok: false, reason: 'No other computer is linked with this Session’s computer', fix: LINK_FIX });
+        },
+        () => { if (!cancelled) setError('Pane on this Session’s computer is too old to move it from here. Update Pane there, then try again.'); },
+      );
+      return () => { cancelled = true; };
+    }
     void (async () => {
       try {
-        const [machines, access] = await Promise.all([
+        const [machines, access, linked] = await Promise.all([
           API.remoteDaemon.listTailnetMachines(),
           // Discovery never lists the machine it runs on, which is a target when the Session lives elsewhere.
           host.kind === 'tailnet' ? API.remoteDaemon.getWorkspaceAccess() : Promise.resolve(null),
+          reach.then(found => found.computers, () => []),
         ]);
         if (cancelled) return;
         if (!machines.success || !machines.data) throw new Error(machines.error ?? 'Could not list your machines.');
@@ -193,7 +208,7 @@ export function MoveSessionToHostDialog({ target: moving, onClose, onMoved }: Mo
           thisComputer = { name: self.machineName, available: self.state === 'on' };
           if (self.state !== 'on') thisComputer.reason = self.reason ?? 'Remote access to this computer is off';
         }
-        setTargets(moveTargets({ machines: machines.data, sessionHost: host, thisComputer }));
+        setTargets(withLinkedComputers(moveTargets({ machines: machines.data, sessionHost: host, thisComputer }), linked));
       } catch (cause) {
         if (!cancelled) setError(`${messageOf(cause, 'Could not list your machines')}.`);
       }
@@ -209,9 +224,14 @@ export function MoveSessionToHostDialog({ target: moving, onClose, onMoved }: Mo
   useEffect(() => {
     const list = mode === 'move' && targets ? wholeMoveTargets(targets, peers) : targets;
     if (!list?.ok) return;
-    if (selected && list.targets.some(target => target.name === selected && target.available)) return;
-    setSelected(list.targets.find(target => target.available)?.name ?? null);
+    if (selected && list.targets.some(target => moveTargetKey(target) === selected && target.available)) return;
+    const first = list.targets.find(target => target.available);
+    setSelected(first ? moveTargetKey(first) : null);
   }, [targets, peers, mode, selected]);
+
+  const destination = shown?.ok ? shown.targets.find(candidate => moveTargetKey(candidate) === selected && candidate.available) : undefined;
+  const destinationName = destination?.name;
+  const computerId = destination?.computerId;
 
   // Choosing a machine runs its checks at once; nothing stops.
   useEffect(() => {
@@ -219,15 +239,15 @@ export function MoveSessionToHostDialog({ target: moving, onClose, onMoved }: Mo
     checkGeneration.current += 1;
     setFixing(null);
     setPreflight(null);
-    if (!isOpen || !sessionId || !selected || mode !== 'move' || running || !statusKnown) return;
+    if (!isOpen || !sessionId || !destinationName || mode !== 'move' || running || !statusKnown) return;
     let cancelled = false;
     setChecking(true); setError(null);
-    void checkSessionMove(where, sessionId, selected).then(
+    void checkSessionMove(where, sessionId, { name: destinationName, computerId }).then(
       result => { if (!cancelled) setPreflight(result); },
-      cause => { if (!cancelled) setError(`Couldn’t check ${selected}: ${messageOf(cause, 'it did not answer')}. Nothing has been paused. Choose the machine again to retry.`); },
+      cause => { if (!cancelled) setError(`Couldn’t check ${destinationName}: ${messageOf(cause, 'it did not answer')}. Nothing has been paused. Choose the machine again to retry.`); },
     ).finally(() => { if (!cancelled) setChecking(false); });
     return () => { cancelled = true; };
-  }, [isOpen, sessionId, selected, mode, running, statusKnown, where, checkRun]);
+  }, [isOpen, sessionId, destinationName, computerId, mode, running, statusKnown, where, checkRun]);
 
   // While a move runs and the dialog is open, ask how it is going every second.
   const progressRef = useRef(progress);
@@ -254,33 +274,33 @@ export function MoveSessionToHostDialog({ target: moving, onClose, onMoved }: Mo
 
   // A running move only hides: it carries on, and opening the dialog again shows it.
   const close = () => { if (!busy || running) onClose(); };
-  const destination = shown?.ok ? shown.targets.find(candidate => candidate.name === selected && candidate.available) : undefined;
   const blocks = blockingChecks(preflight);
 
   const startMove = () => {
     if (!sessionId || !destination || !preflight?.ready) return;
-    act(() => startSessionMove(where, sessionId, destination.name), `Couldn’t start the move to ${destination.name}`);
+    act(() => startSessionMove(where, sessionId, destination), `Couldn’t start the move to ${destination.name}`);
   };
 
   const runFix = (check: SessionMoveCheck) => {
-    if (!sessionId || !selected || !check.fix) return;
+    if (!sessionId || !destination || !check.fix) return;
     const fix = check.fix;
-    const target = selected;
+    const target = destination;
     // The destination can't change while a fix runs, but closing and opening the dialog can.
     const generation = checkGeneration.current;
     const current = () => checkGeneration.current === generation;
     setFixing(check.id); setError(null);
     void fixSessionMove(where, sessionId, target, fix).then(
       result => { if (current()) setPreflight(result); },
-      cause => { if (current()) setError(`${fix.label} didn’t finish on ${target}: ${messageOf(cause, 'it did not answer')}. Nothing has been paused. Try ${fix.label} again.`); },
+      cause => { if (current()) setError(`${fix.label} didn’t finish on ${target.name}: ${messageOf(cause, 'it did not answer')}. Nothing has been paused. Try ${fix.label} again.`); },
     ).finally(() => { if (current()) setFixing(null); });
   };
 
   const tryAgain = () => {
     const previous = progress?.target ?? null;
     setProgress(null); setError(null);
-    if (previous && previous === selected) setCheckRun(run => run + 1);
-    else setSelected(previous);
+    const again = shown?.ok ? shown.targets.find(candidate => candidate.name === previous) : undefined;
+    if (previous === destinationName) setCheckRun(run => run + 1);
+    else setSelected(again ? moveTargetKey(again) : null);
   };
 
   const openThere = () => {
@@ -293,24 +313,25 @@ export function MoveSessionToHostDialog({ target: moving, onClose, onMoved }: Mo
 
   const machineList = (whole: boolean) => shown && (
     <>
-      {!shown.ok && <p className={cn('mt-3 text-sm text-text-secondary', machinesHold.reveal && 'skeleton-reveal')}>{shown.reason}. {shown.fix}</p>}
+      {!shown.ok && <p className={cn('mt-3 text-sm text-text-secondary', machinesHold.reveal && 'skeleton-reveal')}>{shown.reason}. {shown.fix}{sessionHost.kind !== 'linked' && ` Or: ${LINK_FIX}`}</p>}
       {shown.ok && (
         <fieldset className={cn('mt-3 space-y-1.5', machinesHold.reveal && 'skeleton-reveal')} disabled={busy || fixing !== null}>
           <legend className="sr-only">Destination machine</legend>
           {shown.noneReachable && (
             <p className="text-sm text-text-secondary">
-              No other machine can take this Session right now. Open Pane on the machine you want, check it is signed in to Tailscale, then try again.
+              No other machine can take this Session right now. Open Pane on the machine you want, check it is signed in to Tailscale or linked with full access, then try again.
             </p>
           )}
           {shown.targets.map(option => {
-            const isSelected = selected === option.name && option.available;
+            const key = moveTargetKey(option);
+            const isSelected = selected === key && option.available;
             const status = whole && isSelected ? targetCheckLabel(preflight, checking) : undefined;
             const kind: IndicatorKind = !option.available ? 'unavailable'
               : !isSelected ? 'idle'
                 : checking || !preflight ? 'running' : blocks.length > 0 ? 'block' : 'ok';
             return (
               <label
-                key={option.name}
+                key={key}
                 data-testid={`move-session-target-${option.name}`}
                 className={cn(
                   'flex items-center gap-2.5 rounded-md border px-2.5 py-1.5 text-sm transition-colors focus-within:ring-2 focus-within:ring-interactive',
@@ -322,12 +343,12 @@ export function MoveSessionToHostDialog({ target: moving, onClose, onMoved }: Mo
                 <input
                   type="radio"
                   name="move-session-target"
-                  value={option.name}
+                  value={key}
                   aria-label={option.name}
-                  aria-describedby={option.reason || status ? `move-session-target-reason-${option.name}` : undefined}
+                  aria-describedby={option.reason || status ? `move-session-target-reason-${key}` : undefined}
                   checked={isSelected}
                   disabled={!option.available}
-                  onChange={() => setSelected(option.name)}
+                  onChange={() => setSelected(key)}
                   className="sr-only"
                 />
                 {whole && <Indicator kind={kind} />}
@@ -336,7 +357,7 @@ export function MoveSessionToHostDialog({ target: moving, onClose, onMoved }: Mo
                   {option.owner && <span className="font-normal text-text-tertiary"> · {option.owner}</span>}
                 </span>
                 {(option.reason || status) && (
-                  <span id={`move-session-target-reason-${option.name}`} className="max-w-[60%] text-right text-xs text-text-tertiary">{option.reason ?? status}</span>
+                  <span id={`move-session-target-reason-${key}`} className="max-w-[60%] text-right text-xs text-text-tertiary">{option.reason ?? status}</span>
                 )}
               </label>
             );
@@ -399,11 +420,17 @@ export function MoveSessionToHostDialog({ target: moving, onClose, onMoved }: Mo
       );
     } else if (progress.phase === 'moving' || progress.phase === 'confirming') {
       const confirming = progress.phase === 'confirming';
+      const reason = confirmingReason(progress);
       body = (
         <>
           <p className="text-sm text-text-secondary">
             {confirming ? confirmingLine(target) : 'The Session is paused here. Don’t close Pane on either machine.'}
           </p>
+          {reason && (
+            <p className="mt-2 text-sm text-text-primary" data-testid="move-confirming-reason">
+              <span className="font-medium">{reason.title}.</span> {reason.detail}
+            </p>
+          )}
           <ul className="mt-3" aria-label="Move steps">
             {progress.steps.map(step => (
               <Line key={step.id} testId={`move-step-${step.id}`} kind={STEP_INDICATOR[step.state]} label={STEP_STATE_LABEL[step.state]} title={step.title} detail={step.detail} />
@@ -510,7 +537,7 @@ export function MoveSessionToHostDialog({ target: moving, onClose, onMoved }: Mo
         event.preventDefault();
         if (mode !== 'note' || !moving || !session || !destination || busy) return;
         setBusy(true); setError(null);
-        void submitToAgent(moving, session.panelIds[session.agent], moveToHostPrompt(session.agent, destination.name))
+        void submitToAgent(moving, session.panelIds[session.agent], moveToHostPrompt(session.agent, destination))
           .then(() => { onClose(); onMoved(session.id); })
           .catch(failure => setError(`${messageOf(failure, 'Could not send the handoff request')}.`))
           .finally(() => setBusy(false));

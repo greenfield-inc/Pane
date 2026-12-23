@@ -2,9 +2,15 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { Modal } from './ui/Modal';
 import { DOCS_BROWSER_PARTITION } from '../../../shared/constants/browserPartitions';
 import { cn } from '../utils/cn';
+import { linkDestination, openLink } from '../utils/openLink';
+import { useConfigStore } from '../stores/configStore';
+import { useNavigationStore } from '../stores/navigationStore';
+import { useSessionStore } from '../stores/sessionStore';
 
 const DOCS_URL = 'https://runpane.com/docs';
 const DOCS_HOSTNAME = 'runpane.com';
+/** A docs page's link that opens a new window, sent by main (see webviewPopups). */
+const DOCS_LINK_EVENT = 'docs:open-link';
 
 interface DocsDialogProps {
   isOpen: boolean;
@@ -30,7 +36,14 @@ export function DocsDialog({ isOpen, onClose }: DocsDialogProps) {
     webviewRef.current?.reload();
   }, []);
 
-  // Wire webview events when mounted
+  // A link off the docs site opens like any link from your work: in a tab of the Pane you are
+  // looking at (closing the docs, so you see it), or the system browser (Settings > Links).
+  const openOffDocsLink = useCallback((url: string) => {
+    const paneId = useNavigationStore.getState().activeView === 'sessions' ? useSessionStore.getState().activeSessionId ?? undefined : undefined;
+    if (linkDestination(url, { paneId, openIn: useConfigStore.getState().config?.browser?.openLinksIn }) === 'pane') onClose();
+    void openLink(url, paneId);
+  }, [onClose]);
+
   useEffect(() => {
     if (!isOpen) return;
 
@@ -52,19 +65,23 @@ export function DocsDialog({ isOpen, onClose }: DocsDialogProps) {
       setCurrentTitle(e.title || 'Docs');
     };
 
-    // Intercept navigation to external sites — open in system browser instead
     const onWillNavigate = (e: Electron.WillNavigateEvent) => {
       try {
         const targetUrl = new URL(e.url);
-        if (targetUrl.hostname !== DOCS_HOSTNAME && targetUrl.hostname !== `www.${DOCS_HOSTNAME}`) {
-          // External link — block in-webview navigation and open in system browser
-          e.preventDefault();
-          window.electronAPI?.openExternal(e.url);
-        }
+        if (targetUrl.hostname === DOCS_HOSTNAME || targetUrl.hostname === `www.${DOCS_HOSTNAME}`) return;
       } catch {
-        // Malformed URL — ignore
+        // Malformed URL: the webview refuses it.
+        return;
       }
+      e.preventDefault();
+      openOffDocsLink(e.url);
     };
+    // A link that opens a new window (target="_blank"): main hands it here.
+    const onPopup = (event: Event) => {
+      // SAFETY: The preload bridge is the only sender of this event.
+      openOffDocsLink((event as CustomEvent<string>).detail);
+    };
+    window.addEventListener(DOCS_LINK_EVENT, onPopup);
 
     webview.addEventListener('did-start-loading', onDidStartLoading);
     webview.addEventListener('did-stop-loading', onDidStopLoading);
@@ -80,8 +97,9 @@ export function DocsDialog({ isOpen, onClose }: DocsDialogProps) {
       webview.removeEventListener('did-navigate-in-page', onDidNavigate);
       webview.removeEventListener('page-title-updated', onPageTitleUpdated);
       webview.removeEventListener('will-navigate', onWillNavigate);
+      window.removeEventListener(DOCS_LINK_EVENT, onPopup);
     };
-  }, [isOpen]);
+  }, [isOpen, openOffDocsLink]);
 
   if (!isOpen) return null;
 
@@ -95,9 +113,7 @@ export function DocsDialog({ isOpen, onClose }: DocsDialogProps) {
       closeOnOverlayClick={false}
       className="h-[90vh]"
     >
-      {/* Chrome bar */}
-      <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border-primary bg-surface-secondary flex-shrink-0">
-        {/* Navigation buttons */}
+      <div className="pane-glass-divider flex items-center gap-1.5 px-3 py-2 border-b border-border-primary bg-surface-secondary flex-shrink-0">
         <button
           onClick={handleBack}
           disabled={!canGoBack}
@@ -145,12 +161,10 @@ export function DocsDialog({ isOpen, onClose }: DocsDialogProps) {
           )}
         </button>
 
-        {/* Title */}
         <span className="flex-1 text-sm text-text-secondary text-center truncate px-2">
           {currentTitle}
         </span>
 
-        {/* Close button */}
         <button
           onClick={onClose}
           className="p-1 rounded hover:bg-surface-hover transition-colors text-text-tertiary hover:text-text-primary"
@@ -163,7 +177,6 @@ export function DocsDialog({ isOpen, onClose }: DocsDialogProps) {
         </button>
       </div>
 
-      {/* Webview */}
       <div className="flex-1 min-h-0">
         <webview
           ref={webviewRef}

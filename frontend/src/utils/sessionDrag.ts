@@ -20,19 +20,49 @@ function publish(sessionId: string | null): void {
   for (const listener of listeners) listener();
 }
 
-/** Mark a drag as carrying a Session. Call from the drag source's onDragStart. */
-export function startSessionDrag(dataTransfer: DataTransfer, sessionId: string): void {
+/** Whether a drag carries a Session; its types are readable during `dragover`, its data is not. */
+export function carriesSession(dataTransfer: DataTransfer): boolean {
+  return dataTransfer.types.includes(SESSION_DRAG_MIME);
+}
+
+/** Several selected Sessions dragged together, newline-separated, beside the one row the drag started on. */
+const SESSION_IDS_DRAG_MIME = 'application/x-pane-session-ids';
+
+/**
+ * Mark a drag as carrying a Session. Call from the drag source's onDragStart. With `selectedIds`
+ * (the row's selection, two or more), the drag carries all of them; tiling still takes only the row.
+ */
+export function startSessionDrag(dataTransfer: Pick<DataTransfer, 'setData' | 'effectAllowed'>, sessionId: string, selectedIds: readonly string[] = []): void {
   dataTransfer.setData(SESSION_DRAG_MIME, sessionId);
   // Plain text keeps the drag legible to anything outside the app.
   dataTransfer.setData('text/plain', sessionId);
+  if (selectedIds.length > 1) dataTransfer.setData(SESSION_IDS_DRAG_MIME, selectedIds.join('\n'));
   dataTransfer.effectAllowed = 'move';
   publish(sessionId);
 }
 
+/** The drag picture when several rows move together, such as "3 Sessions". */
+export function showDragCount(dataTransfer: DataTransfer, text: string): void {
+  const ghost = document.createElement('div');
+  ghost.textContent = text;
+  ghost.className = 'fixed left-0 top-[-1000px] rounded-md bg-surface-primary px-2 py-1 text-[13px] text-text-primary shadow ring-1 ring-border-primary';
+  document.body.appendChild(ghost);
+  dataTransfer.setDragImage(ghost, 12, 12);
+  setTimeout(() => ghost.remove(), 0);
+}
+
 /** The Session a drop is carrying, or null. Only readable in a drop handler. */
-export function readDraggedSessionId(dataTransfer: DataTransfer): string | null {
+export function readDraggedSessionId(dataTransfer: Pick<DataTransfer, 'getData'>): string | null {
   const value = dataTransfer.getData(SESSION_DRAG_MIME).trim();
   return value.length > 0 ? value : null;
+}
+
+/** Every Session a drop is carrying: the selection dragged together, else the one Session, else none. */
+export function readDraggedSessionIds(dataTransfer: Pick<DataTransfer, 'getData'>): string[] {
+  const several = dataTransfer.getData(SESSION_IDS_DRAG_MIME).split('\n').filter(id => id.length > 0);
+  if (several.length > 0) return several;
+  const one = readDraggedSessionId(dataTransfer);
+  return one ? [one] : [];
 }
 
 /**
@@ -61,4 +91,33 @@ export function useDraggedSessionId(): string | null {
   }, []);
 
   return sessionId;
+}
+
+/**
+ * A Session row of All machines being dragged, with the machine it is on. Its own type: tiling
+ * takes only Sessions of the machine the window shows.
+ */
+const MACHINE_SESSION_DRAG_MIME = 'application/x-pane-machine-session';
+
+/** A Session of All machines: where it is, and its name for saying it did not move. */
+export interface MachineSessionRef {
+  machineId: string;
+  sessionId: string;
+  name: string;
+}
+
+/** Marks a drag as carrying these Sessions of All machines, one per line. */
+export function startMachineSessionDrag(dataTransfer: Pick<DataTransfer, 'setData'>, sessions: readonly MachineSessionRef[]): void {
+  dataTransfer.setData(MACHINE_SESSION_DRAG_MIME, sessions.map(one => [one.machineId, one.sessionId, one.name].join('\t')).join('\n'));
+}
+
+export function carriesMachineSession(dataTransfer: DataTransfer): boolean {
+  return dataTransfer.types.includes(MACHINE_SESSION_DRAG_MIME);
+}
+
+export function readDraggedMachineSessions(dataTransfer: Pick<DataTransfer, 'getData'>): MachineSessionRef[] {
+  return dataTransfer.getData(MACHINE_SESSION_DRAG_MIME).split('\n').flatMap(line => {
+    const [machineId, sessionId, ...name] = line.split('\t');
+    return machineId && sessionId ? [{ machineId, sessionId, name: name.join('\t') }] : [];
+  });
 }

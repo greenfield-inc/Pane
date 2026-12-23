@@ -1,4 +1,5 @@
 import type { AppConfig } from '../types/config';
+import type { ZoomStep } from '../../../shared/utils/zoomSteps';
 import { collectActiveBindings, normalizeKeyboardShortcutOverrides, resolveEffectiveChord } from '../../../shared/utils/keyboardBindings';
 import {
   chordFromElectronInput,
@@ -175,4 +176,57 @@ export function menuKeyTakenFromWindow(
     return true;
   }
   return keys.single.has(chord);
+}
+
+export type AppZoom = ZoomStep;
+
+/**
+ * The zoom keys. While a browser tab has focus they zoom its page
+ * (pageZoomForInput). Everywhere else they are View › Zoom's keys on macOS,
+ * and main answers them itself (appZoomForInput) for two reasons. The menu
+ * can't match a plain ⌘= to Zoom In, because Electron reads CmdOrCtrl+Plus as
+ * ⌘⇧=. And the zoom roles act on the focused webContents, which can be a page
+ * rather than Pane's window. ⌘⇧= and the keypad's + count too.
+ */
+const ZOOM_CHORDS = new Map<string, AppZoom>([
+  ['mod+=', 'in'],
+  ['mod+shift+=', 'in'],
+  ['mod++', 'in'],
+  ['mod+-', 'out'],
+  ['mod+shift+0', 'reset'],
+]);
+
+/**
+ * The zoom this key press asks the focused browser tab's page for, or null, on
+ * every platform. A key the person bound to a Pane command stays with that command.
+ */
+export function pageZoomForInput(
+  input: ElectronKeyboardInputLike & { type: string },
+  config: MenuKeyConfig,
+  platform: KeyPlatform = keyPlatformFor(process.platform),
+): ZoomStep | null {
+  if (input.type !== 'keyDown') return null;
+  const chord = chordFromElectronInput(input, platform);
+  const zoom = ZOOM_CHORDS.get(chord) ?? null;
+  if (!zoom) return null;
+  if (areKeyboardShortcutsEnabled(config) && paneKeysFor(config, platform).single.has(chord)) return null;
+  return zoom;
+}
+
+/** The zoom this key press asks Pane's window for, or null: only macOS has the View menu these keys belong to. */
+export function appZoomForInput(
+  input: ElectronKeyboardInputLike & { type: string },
+  config: MenuKeyConfig,
+  platform: KeyPlatform = keyPlatformFor(process.platform),
+): AppZoom | null {
+  return platform === 'mac' ? pageZoomForInput(input, config, platform) : null;
+}
+
+/** Steps Pane's window the way View › Zoom In, Zoom Out and Actual Size do. */
+export function applyAppZoom(contents: { getZoomLevel(): number; setZoomLevel(level: number): void }, zoom: AppZoom): void {
+  if (zoom === 'reset') {
+    contents.setZoomLevel(0);
+    return;
+  }
+  contents.setZoomLevel(contents.getZoomLevel() + (zoom === 'in' ? 0.5 : -0.5));
 }

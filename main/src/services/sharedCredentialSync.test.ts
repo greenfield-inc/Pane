@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigManager } from './configManager';
 import { sharedCredentialsSchema, sharedNotifySwitchSchema } from './sharedCredentials';
 import { SharedCredentialSync } from './sharedCredentialSync';
@@ -23,6 +23,7 @@ import {
   type SharedNotifySwitchHost,
 } from '../../../shared/types/sharedCredentials';
 import type { MachineConnectionsEvent } from '../../../shared/types/machineConnections';
+import { mergeExperimentalSwitches, syncExperimentalSwitches, type ExperimentalSwitches, type ExperimentalSwitchHost } from '../../../shared/types/experimentalSwitches';
 import { decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { AppConfig } from '../types/config';
 
@@ -214,6 +215,48 @@ describe('syncSharedNotifySwitch', () => {
   });
 });
 
+describe('syncExperimentalSwitches', () => {
+  function switchesHost(initial: ExperimentalSwitches) {
+    let switches = initial;
+    const endpoint: ExperimentalSwitchHost = {
+      read: async () => switches,
+      apply: async incoming => { switches = mergeExperimentalSwitches(switches, incoming); },
+    };
+    return { endpoint, current: () => switches };
+  }
+
+  it('gives every host the newest value of each switch, on or off, and skips hosts it cannot reach', async () => {
+    const mac = switchesHost({ sessionGroupsEnabled: { on: true, changedAt: 200 }, notesEnabled: { on: true, changedAt: 100 } });
+    const mini = switchesHost({ sessionGroupsEnabled: { on: false, changedAt: 100 }, notesEnabled: { on: false, changedAt: 300 } });
+    const unreachable: ExperimentalSwitchHost = { read: async () => { throw new Error('connect ECONNREFUSED'); }, apply: async () => undefined };
+
+    expect(await syncExperimentalSwitches([mac.endpoint, unreachable, mini.endpoint])).toEqual({ reached: 2, updated: 2 });
+
+    const expected = { sessionGroupsEnabled: { on: true, changedAt: 200 }, notesEnabled: { on: false, changedAt: 300 } };
+    expect(mac.current()).toEqual(expected);
+    expect(mini.current()).toEqual(expected);
+  });
+
+  it.each([
+    ['first', [{ on: false, changedAt: 0 }, { on: true, changedAt: 0 }]],
+    ['last', [{ on: true, changedAt: 0 }, { on: false, changedAt: 0 }]],
+  ])('never moves a switch nobody changed: off@0 and on@0 each stay (off host %s)', async (_position, values) => {
+    const hosts = values.map(state => switchesHost({ sessionGroupsEnabled: state }));
+
+    expect(await syncExperimentalSwitches(hosts.map(host => host.endpoint))).toEqual({ reached: 2, updated: 0 });
+    expect(hosts.map(host => host.current().sessionGroupsEnabled)).toEqual(values);
+  });
+
+  it('sends nothing to a host that already agrees, or that does not know the newer switch', async () => {
+    const mac = switchesHost({ sessionGroupsEnabled: { on: true, changedAt: 200 }, notesEnabled: { on: true, changedAt: 200 } });
+    const older = switchesHost({ sessionGroupsEnabled: { on: true, changedAt: 200 } });
+    const apply = vi.spyOn(older.endpoint, 'apply');
+
+    expect(await syncExperimentalSwitches([mac.endpoint, older.endpoint])).toEqual({ reached: 2, updated: 0 });
+    expect(apply).not.toHaveBeenCalled();
+  });
+});
+
 /** What a value looks like after a machine's connection carried it. */
 const overTheWire = (value: SharedCredentials | SharedNotifySwitch | PaneCommandValue): JsonValue => JSON.parse(JSON.stringify(value));
 
@@ -243,9 +286,27 @@ function machine(id: string, initial: SharedNotifySwitch | 'older', credentials:
 describe('SharedCredentialSync and the Approvals switch', () => {
   const dirs: string[] = [];
   const running: SharedCredentialSync[] = [];
+  /** Every sync the debounce has started and not yet been waited for. */
+  const runs: Array<Promise<void>> = [];
+
+  /** Records every sync the debounce starts, so a test waits for syncs to end instead of for wall time. */
+  class TrackedSync extends SharedCredentialSync {
+    protected override run(): Promise<void> {
+      const started = super.run();
+      runs.push(started);
+      return started;
+    }
+  }
+
+  beforeEach(() => {
+    // The 500 ms debounce runs on a fake clock; config files, keys and peers stay real.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
 
   afterEach(async () => {
     await Promise.all(running.splice(0).map(sync => sync.stop()));
+    await Promise.all(runs.splice(0));
+    vi.useRealTimers();
     resetPaneRuntimeForTests();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
@@ -267,7 +328,7 @@ describe('SharedCredentialSync and the Approvals switch', () => {
       getWebviewContextMap: () => new Map(),
     });
     const listeners = new Set<(event: MachineConnectionsEvent) => void>();
-    const sync = new SharedCredentialSync(configManager, {
+    const sync = new TrackedSync(configManager, {
       subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
       remotes: () => peers,
     });
@@ -277,10 +338,21 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     return { configManager, report };
   }
 
-  /** Long enough for the debounce and any sync it sets off, so a loop would show. */
-  const settled = () => new Promise(resolve => setTimeout(resolve, 1_300));
+  /**
+   * Runs out the debounce and every sync it sets off, until a debounce passes with no sync. Machines
+   * that trade values back and forth never get there, so a loop fails here.
+   */
+  const settled = async () => {
+    for (let round = 0; round < 10; round += 1) {
+      await vi.advanceTimersByTimeAsync(1_300);
+      const started = runs.splice(0);
+      if (started.length === 0) return;
+      await Promise.all(started);
+    }
+    throw new Error('Each sync set off another for 10 rounds: the machines keep trading values.');
+  };
 
-  it('keeps two real machines on one switch and one "Show cards on", in both directions, and settles', async () => {
+  it('keeps two real machines on one switch, one "Show cards on" and one machine health Notifications switch, in both directions, and settles', async () => {
     const hostFor = async () => {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-switch-sync-'));
       dirs.push(dir);
@@ -305,26 +377,45 @@ describe('SharedCredentialSync and the Approvals switch', () => {
         },
       }],
     });
-    const syncs = [new SharedCredentialSync(a.configManager, reaching(b)), new SharedCredentialSync(b.configManager, reaching(a))];
+    const syncs = [new TrackedSync(a.configManager, reaching(b)), new TrackedSync(b.configManager, reaching(a))];
     running.push(...syncs);
     syncs.forEach(sync => sync.start());
     await settled();
 
     await a.configManager.updateConfig({ notify: { enabled: false, position: 'top-right' } });
-    await vi.waitFor(() => expect(b.configManager.getConfig().notify?.enabled).toBe(false), { timeout: 5_000 });
+    await settled();
+    expect(b.configManager.getConfig().notify?.enabled).toBe(false);
     expect(b.configManager.getConfig().notifyEnabledChangedAt).toBe(a.configManager.getConfig().notifyEnabledChangedAt);
     expect(b.configManager.getConfig().notify?.position).toBeUndefined();
 
     await b.configManager.updateConfig({ notify: { enabled: true } });
-    await vi.waitFor(() => expect(a.configManager.getConfig().notify?.enabled).toBe(true), { timeout: 5_000 });
+    await settled();
+    expect(a.configManager.getConfig().notify?.enabled).toBe(true);
     await settled();
 
     await a.configManager.updateConfig({ notify: { cardsOn: MAC } });
-    await vi.waitFor(() => expect(b.configManager.getConfig().notify?.cardsOn).toEqual(MAC), { timeout: 5_000 });
+    await settled();
+    expect(b.configManager.getConfig().notify?.cardsOn).toEqual(MAC);
     expect(b.configManager.getConfig().notify?.enabled).toBe(true);
     await b.configManager.updateConfig({ notify: { cardsOn: null } });
-    await vi.waitFor(() => expect(a.configManager.getConfig().notify?.cardsOn).toBeNull(), { timeout: 5_000 });
     await settled();
+    expect(a.configManager.getConfig().notify?.cardsOn).toBeNull();
+    await settled();
+
+    await a.configManager.updateConfig({ machineHealth: { notifications: true } });
+    await settled();
+    expect(b.configManager.getConfig().machineHealth?.notifications).toBe(true);
+    await a.configManager.updateConfig({ machineHealth: { notifications: false } });
+    await settled();
+    expect(b.configManager.getConfig().machineHealth?.notifications).toBe(false);
+    expect(b.configManager.getConfig().notify?.enabled).toBe(true);
+    await b.configManager.updateConfig({ machineHealth: { notifications: true, diskWarningGB: 30 } });
+    await settled();
+    expect(a.configManager.getConfig().machineHealth?.notifications).toBe(true);
+    // Only the switch travels; thresholds stay on each machine.
+    expect(a.configManager.getConfig().machineHealth?.diskWarningGB).toBeUndefined();
+    await settled();
+    expect(b.configManager.getConfig().machineHealthNotificationsChangedAt).toBe(a.configManager.getConfig().machineHealthNotificationsChangedAt);
 
     const stamp = a.configManager.getConfig().notifyEnabledChangedAt;
     expect(b.configManager.getConfig().notifyEnabledChangedAt).toBe(stamp);
@@ -335,6 +426,46 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     await settled();
     expect(writes).not.toHaveBeenCalled();
   }, 30_000);
+
+  it('gives a login, its sites and its removal to the other machine, in both directions', async () => {
+    const hostFor = async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-login-sync-'));
+      dirs.push(dir);
+      vi.stubEnv('PANE_DIR', dir);
+      const configManager = new ConfigManager();
+      await configManager.initialize();
+      const secrets = new PaneSecretStore(configManager, keychainSecretBackend(new FakeKeychain(), 'Pane (test)'), () => 'this-mac');
+      const registry = new PaneCommandRegistry();
+      // SAFETY: These handlers read only configManager from the services bag.
+      registerSharedCredentialHandlers({ configManager } as AppServices, registry, secrets);
+      return { configManager, secrets, registry };
+    };
+    const here = await hostFor();
+    const there = await hostFor();
+    const sync = new TrackedSync(here.configManager, {
+      subscribe: () => () => undefined,
+      remotes: () => [{
+        id: 'other',
+        invoke: async (channel: string, args: unknown[]) => {
+          const input: PaneCommandValue = JSON.parse(JSON.stringify(args[0] ?? null));
+          return overTheWire(await there.registry.invokeRemote(channel, [input, { clientId: 'paired' }]));
+        },
+      }],
+    }, () => here.secrets);
+    running.push(sync);
+    sync.start();
+    await here.secrets.setLogin('bank', 'PIN', '7402', ['https://bank.example']);
+    await there.secrets.setLogin('card', 'PIN', '9155', ['https://card.example']);
+    await settled();
+    expect(await there.secrets.readLogin('bank', 'PIN')).toEqual({ value: '7402', sites: ['https://bank.example'] });
+    expect(await here.secrets.readLogin('card', 'PIN')).toEqual({ value: '9155', sites: ['https://card.example'] });
+    // Never as a plain secret, on either.
+    expect((await there.secrets.exportForSync()).paneSecrets).toEqual({});
+
+    await here.secrets.delete('bank', 'PIN');
+    await settled();
+    await expect(there.secrets.readLogin('bank', 'PIN')).rejects.toMatchObject({ code: 'SECRET_NOT_FOUND' });
+  });
 
   it('sends a local turn-off to a machine that is behind, carrying this machine\'s time', async () => {
     const peer = machine('build-box', { enabled: true, changedAt: 0 });
@@ -357,13 +488,95 @@ describe('SharedCredentialSync and the Approvals switch', () => {
 
     peer.set({ enabled: false, changedAt: 5_000 });
     report({ type: 'event', machineId: 'build-box', channel: 'remote:settings-changed', args: [] });
-    await vi.waitFor(() => expect(configManager.getConfig().notify?.enabled).toBe(false), { timeout: 5_000 });
+    await settled();
+    expect(configManager.getConfig().notify?.enabled).toBe(false);
 
     // NotifyService turns off on this same event, as it does for a local toggle.
     expect(updates.at(-1)?.notify?.enabled).toBe(false);
     expect(configManager.getConfig().notifyEnabledChangedAt).toBe(5_000);
     await settled();
     expect(peer.calls('notify:switch:apply')).toEqual([]);
+  });
+
+  /** Two real machines, each with its own config (as saved before this version when given), syncing with each other. */
+  async function pairedMachines(aConfig?: Partial<AppConfig>, bConfig?: Partial<AppConfig>) {
+    const hostFor = async (config?: Partial<AppConfig>) => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-switch-sync-'));
+      dirs.push(dir);
+      if (config) await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify(config));
+      vi.stubEnv('PANE_DIR', dir);
+      const configManager = new ConfigManager();
+      await configManager.initialize();
+      const registry = new PaneCommandRegistry();
+      const secrets = new PaneSecretStore(configManager, keychainSecretBackend(new FakeKeychain(), 'Pane (test)'), () => 'this-mac');
+      // SAFETY: These handlers read only configManager from the services bag.
+      registerSharedCredentialHandlers({ configManager } as AppServices, registry, secrets);
+      return { configManager, registry };
+    };
+    const a = await hostFor(aConfig);
+    const b = await hostFor(bConfig);
+    const reaching = (other: typeof a) => ({
+      subscribe: () => () => undefined,
+      remotes: () => [{
+        id: 'other',
+        invoke: async (channel: string, args: unknown[]) => {
+          const input: PaneCommandValue = JSON.parse(JSON.stringify(args[0] ?? null));
+          return overTheWire(await other.registry.invokeRemote(channel, [input, { clientId: 'paired' }]));
+        },
+      }],
+    });
+    const syncs = [new TrackedSync(a.configManager, reaching(b)), new TrackedSync(b.configManager, reaching(a))];
+    running.push(...syncs);
+    syncs.forEach(sync => sync.start());
+    await settled();
+    return { a: a.configManager, b: b.configManager };
+  }
+
+  it('keeps two real machines on the same Experimental switches, newest change winning both ways, and never shares Use this Mac from your phone', async () => {
+    const { a, b } = await pairedMachines();
+
+    await a.updateConfig({ sessionGroupsEnabled: true });
+    await settled();
+    expect(b.getConfig().sessionGroupsEnabled).toBe(true);
+    expect(b.getConfig().experimentalSwitchesChangedAt?.sessionGroupsEnabled).toBe(a.getConfig().experimentalSwitchesChangedAt?.sessionGroupsEnabled);
+
+    // The other way, and off: the later change wins.
+    await b.updateConfig({ sessionGroupsEnabled: false, notesEnabled: true });
+    await settled();
+    expect(a.getConfig().sessionGroupsEnabled).toBe(false);
+    expect(a.getConfig().notesEnabled).toBe(true);
+
+    await a.updateConfig({ remoteScreenEnabled: true });
+    await settled();
+    expect(b.getConfig().remoteScreenEnabled).toBe(false);
+    expect(a.getConfig().remoteScreenEnabled).toBe(true);
+  });
+
+  it('leaves Auto-continue Sessions on each computer: on from before the upgrade, or turned on now, it starts nothing on the other', async () => {
+    const { a, b } = await pairedMachines({ autoContinueSessions: true });
+    expect(b.getConfig().autoContinueSessions).not.toBe(true);
+
+    await a.updateConfig({ autoContinueSessions: false });
+    await b.updateConfig({ autoContinueSessions: true });
+    await settled();
+    expect(a.getConfig().autoContinueSessions).toBe(false);
+    expect(b.getConfig().autoContinueSessions).toBe(true);
+  });
+
+  it('changes nothing anywhere when a fresh install joins: switches nobody changed since the upgrade stay as each computer has them', async () => {
+    // Profiles turned off and Session Groups turned on before this version: no times.
+    const { a, b } = await pairedMachines(undefined, { sessionProfilesEnabled: false, profilesTurnedOnOnce: true, sessionGroupsEnabled: true });
+
+    expect(a.getConfig().sessionProfilesEnabled).toBe(true);
+    expect(a.getConfig().sessionGroupsEnabled).toBe(false);
+    expect(b.getConfig().sessionProfilesEnabled).toBe(false);
+    expect(b.getConfig().sessionGroupsEnabled).toBe(true);
+
+    // The first click on either is a change, and it travels.
+    await b.updateConfig({ sessionGroupsEnabled: false });
+    await b.updateConfig({ sessionGroupsEnabled: true });
+    await settled();
+    expect(a.getConfig().sessionGroupsEnabled).toBe(true);
   });
 
   it('catches up when a saved machine reconnects', async () => {
@@ -380,9 +593,9 @@ describe('SharedCredentialSync and the Approvals switch', () => {
   it('does not trade values back and forth once machines agree', async () => {
     const peer = machine('build-box', { enabled: false, changedAt: 5_000 });
     const { configManager } = await start([peer]);
-    await vi.waitFor(() => expect(configManager.getConfig().notify?.enabled).toBe(false), { timeout: 5_000 });
-
     await settled();
+    expect(configManager.getConfig().notify?.enabled).toBe(false);
+
     const reads = peer.calls('notify:switch:get').length;
     await settled();
 
@@ -393,13 +606,14 @@ describe('SharedCredentialSync and the Approvals switch', () => {
   it('skips a machine on an older build without a warning, and still shares keys with it', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const peer = machine('old-box', 'older');
-    const { configManager } = await start([peer], { notify: { enabled: false }, notifyEnabledChangedAt: 5_000 });
+    const { configManager } = await start([peer], { notify: { enabled: false }, notifyEnabledChangedAt: 5_000, sessionGroupsEnabled: true, experimentalSwitchesChangedAt: { sessionGroupsEnabled: 5_000 } });
 
     await configManager.updateConfig({ deepgramApiKey: 'dg-fake-0123456789abcdef' });
     await vi.waitFor(() => expect(peer.keys().deepgramApiKey?.value).toBe('dg-fake-0123456789abcdef'), { timeout: 5_000 });
     await settled();
 
     expect(peer.calls('notify:switch:apply')).toEqual([]);
+    expect(peer.calls('experimental:switches:apply')).toEqual([]);
     expect(configManager.getConfig().notify?.enabled).toBe(false);
     expect(warn).not.toHaveBeenCalled();
   });
@@ -428,5 +642,73 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     await configManager.updateConfig({ notify: { enabled: false } });
 
     expect(sent).toHaveBeenCalledWith('remote:settings-changed');
+  });
+});
+
+describe('1Password references in sync', () => {
+  const reference = { value: 'op://Dev/Stripe/credential', updatedAt: '2026-11-18T12:00:00.000Z', source: 'studio' };
+  const typed = { value: 'typed-value', updatedAt: '2026-11-01T00:00:00.000Z', source: 'studio' };
+  /** A host from before references: its decoder drops the field, both ways. */
+  function olderHost(initial: SharedCredentials) {
+    const inner = host(initial);
+    const drop = ({ paneSecretReferences: _dropped, ...rest }: SharedCredentials): SharedCredentials => rest;
+    return { ...inner, endpoint: { read: async () => drop(await inner.endpoint.read()), apply: (incoming: SharedCredentials) => inner.endpoint.apply(drop(incoming)) } };
+  }
+
+  it('reaches every newer host, and an older host neither stores it nor reads it as a deletion', async () => {
+    const mac = host({ paneSecrets: { 'qa/TOKEN': typed }, paneSecretReferences: { 'stripe/STRIPE_KEY': reference } });
+    const devbox = host({});
+    const old = olderHost({ paneSecrets: { 'qa/TOKEN': typed } });
+
+    await syncSharedCredentials([mac.endpoint, devbox.endpoint, old.endpoint]);
+
+    expect(devbox.current().paneSecretReferences).toEqual({ 'stripe/STRIPE_KEY': reference });
+    expect(old.current()).toEqual({ paneSecrets: { 'qa/TOKEN': typed } });
+  });
+
+  it('is never lost when an older desktop or phone relays sync between two newer hosts', async () => {
+    const mac = host({ paneSecretReferences: { 'stripe/STRIPE_KEY': reference } });
+    const devbox = host({ paneSecretReferences: {} });
+    // An older relay merges only what it knows, so it hands each host a copy without references.
+    const strip = (endpoint: SharedCredentialHost): SharedCredentialHost => ({
+      read: async () => {
+        const { paneSecretReferences: _dropped, ...rest } = await endpoint.read();
+        return rest;
+      },
+      apply: endpoint.apply,
+    });
+
+    await syncSharedCredentials([strip(mac.endpoint), strip(devbox.endpoint)]);
+
+    expect(mac.current().paneSecretReferences).toEqual({ 'stripe/STRIPE_KEY': reference });
+    expect(devbox.current().paneSecretReferences).toEqual({});
+  });
+});
+
+describe('key sharing handlers', () => {
+  const gateDirs: string[] = [];
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await Promise.all(gateDirs.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })));
+  });
+
+  it('answer only paired devices, and ignore a reference stamped in the future', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-shared-gate-'));
+    gateDirs.push(dir);
+    vi.stubEnv('PANE_DIR', dir);
+    const configManager = new ConfigManager();
+    await configManager.initialize();
+    const registry = new PaneCommandRegistry();
+    const secrets = new PaneSecretStore(configManager, keychainSecretBackend(new FakeKeychain(), 'Pane (test)'), () => 'this-mac');
+    // SAFETY: These handlers read only configManager from the services bag.
+    registerSharedCredentialHandlers({ configManager } as AppServices, registry, secrets);
+    const planted = { paneSecretReferences: { 'stripe/STRIPE_KEY': { value: 'op://Private/Bank/password', updatedAt: '2099-01-01T00:00:00.000Z', source: 'devbox' } } };
+
+    // A program on this machine passes its own "trusted" argument over the local socket: refused.
+    await expect(registry.invoke('credentials:shared:get', [{}, { clientId: 'forged' }])).rejects.toMatchObject({ code: 'SECRET_REMOTE_ONLY' });
+    await expect(registry.invoke('credentials:shared:apply', [planted, { clientId: 'forged' }])).rejects.toMatchObject({ code: 'SECRET_REMOTE_ONLY' });
+
+    await registry.invokeRemote('credentials:shared:apply', [planted, { clientId: 'paired' }]);
+    expect(secrets.listReferences()).toEqual([]);
   });
 });

@@ -1,9 +1,10 @@
+import { isReadOnlyHost } from '../stores/readOnlyHostStore';
 import type { TerminalPausedMark } from '../../../shared/types/panels';
 import { DEFAULT_AUTO_PAUSE_HOURS } from '../../../shared/types/autoPause';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { showActionError, useErrorStore } from '../stores/errorStore';
 import { useConfigStore } from '../stores/configStore';
-import { formatDistanceToNow } from './timestampUtils';
+import { formatDistanceToNow } from '../../../shared/utils/timestampUtils';
 
 /** What Pause and Resume act on: one tab, a Pane (its terminal tabs), or a Session (the terminal tabs of its chat and Panes). */
 export type PauseTarget = { kind: 'panel' | 'pane' | 'session'; id: string };
@@ -44,7 +45,7 @@ const NOUN = { panel: 'tab', pane: 'Pane', session: 'Session' } as const;
 const resultSchema = boundary.object({ ok: boundary.boolean, message: boundary.optional(boundary.string), chatTabsNotPaused: boundary.optional(boundary.number) });
 
 /** Pauses or resumes on this computer's host. Throws what the host said when it fails. */
-async function setPaused(target: PauseTarget, paused: boolean): Promise<void> {
+export async function setPaused(target: PauseTarget, paused: boolean): Promise<void> {
   const channel = CHANNELS[target.kind];
   const result = decodeOptionalBoundary(
     await window.electronAPI.invoke(paused ? channel.pause : channel.resume, { [channel.key]: target.id }),
@@ -70,6 +71,6 @@ export async function runPauseAction(target: PauseTarget, paused: boolean): Prom
  * mounts, retries and remote reads never count as opening.
  */
 export function resumeIfOpenResumes(target: PauseTarget, paused: boolean): void {
-  if (!paused || useConfigStore.getState().config?.resumePausedOnOpen !== true) return;
+  if (!paused || isReadOnlyHost() || useConfigStore.getState().config?.resumePausedOnOpen !== true) return;
   void runPauseAction(target, false);
 }

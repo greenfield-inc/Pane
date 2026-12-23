@@ -19,6 +19,8 @@ export const CATEGORY_ORDER: ShortcutCategory[] = [
   'view',
   'machines',
   'tools',
+  'terminal',
+  'controller',
   'shortcuts',
   'debug',
 ];
@@ -33,6 +35,8 @@ export const CATEGORY_LABELS = {
   shortcuts: 'Shortcuts',
   debug: 'Debug',
   approvals: 'Approvals',
+  controller: 'Controller',
+  terminal: 'Terminal',
 } satisfies Record<ShortcutCategory, string>;
 
 const MAC_SYMBOLS = new Map([

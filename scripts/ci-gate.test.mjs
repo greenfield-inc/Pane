@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { EXPECTED_JOBS, SKIP_WHEN_UNCHANGED, evaluate, skipManifest, workflowJobIds } from './ci-gate.mjs';
+import { EXPECTED_JOBS, REPORTED_ONLY_JOBS, SKIP_WHEN_UNCHANGED, evaluate, skipManifest, workflowJobIds } from './ci-gate.mjs';
 
 const WORKFLOW = readFileSync(new URL('../.github/workflows/quality.yml', import.meta.url), 'utf8');
-const ALL_JOBS = [...EXPECTED_JOBS, 'ci-result'];
+const ALL_JOBS = [...EXPECTED_JOBS, ...Object.keys(REPORTED_ONLY_JOBS), 'ci-result'];
 const PR_SKIP = skipManifest({ event: 'pull_request', changed: { runpane: 'false', main: 'true', relay: 'false' } });
 
 function needsWith(overrides = {}, skip = PR_SKIP) {
@@ -86,14 +86,22 @@ test('an unreadable manifest allows no skip', () => {
   assert.match(verdict.problems[0], /skip manifest is not JSON/);
 });
 
-test('pushes and manual runs skip nothing; pull requests skip only unchanged areas', () => {
+test('pushes, merge groups and manual runs skip nothing; pull requests skip only unchanged areas', () => {
   assert.deepEqual(skipManifest({ event: 'push', changed: {} }), {});
+  assert.deepEqual(skipManifest({ event: 'merge_group', changed: {} }), {});
   assert.deepEqual(skipManifest({ event: 'workflow_dispatch', changed: {} }), {});
-  assert.deepEqual(Object.keys(PR_SKIP).sort(), ['relay-tests', 'runpane-wrapper-tests']);
+  assert.deepEqual(Object.keys(PR_SKIP).sort(), ['relay-rust', 'relay-tests', 'runpane-wrapper-tests']);
 });
 
 // The contract with the real workflow file.
-test('quality.yml has exactly the expected jobs plus CI result', () => {
+// A required check that never reports on a merge group holds the queue until
+// it times out, so CI result must run on merge groups.
+test('Code Quality runs on merge groups', () => {
+  const on = WORKFLOW.replace(/\r\n/g, '\n').split(/^on:\n/m)[1].split(/^\S/m)[0];
+  assert.match(on, /^ {2}merge_group:\n {4}types: \[ checks_requested \]$/m);
+});
+
+test('quality.yml has exactly the expected and reported-only jobs plus CI result', () => {
   assert.deepEqual(workflowJobIds(WORKFLOW).sort(), [...ALL_JOBS].sort());
 });
 
@@ -113,5 +121,33 @@ test('each skippable job skips only through the manifest', () => {
   for (const job of Object.keys(SKIP_WHEN_UNCHANGED)) {
     const block = text.split(new RegExp(`^ {2}${job}:\\n`, 'm'))[1].split(/^ {2}\S/m)[0];
     assert.match(block, new RegExp(`^ {4}if: \\$\\{\\{ !fromJSON\\(needs\\.changes\\.outputs\\.skip\\)\\['${job}'\\] \\}\\}$`, 'm'), job);
+  }
+});
+
+// A matrix job reports one result for all its lanes, so a dropped lane would
+// leave part of the wrapper suites unrun with CI result still green.
+test('the wrapper lanes are package plus 1/n to n/n, with none missing', () => {
+  const block = WORKFLOW.replace(/\r\n/g, '\n').split(/^ {2}runpane-wrapper-tests:\n/m)[1].split(/^ {2}\S/m)[0];
+  const lanes = /^ {8}lane: \[([^\]]*)\]$/m.exec(block);
+  assert.ok(lanes, 'runpane-wrapper-tests has a one-line lane list');
+  const [first, ...parts] = lanes[1].split(',').map((lane) => lane.trim());
+  assert.equal(first, 'package');
+  assert.ok(parts.length > 0, 'at least one numbered lane');
+  assert.deepEqual(parts, parts.map((_, index) => `${index + 1}/${parts.length}`));
+});
+
+// The same for the Electron lanes: each suite's entries are shards 1 to n of n.
+test('each Electron suite has shards 1/n to n/n, with none missing', () => {
+  const block = WORKFLOW.replace(/\r\n/g, '\n').split(/^ {2}functional-smoke-electron:\n/m)[1].split(/^ {2}\S/m)[0];
+  const bySuite = {};
+  for (const [, suite, shard, of] of block.matchAll(/^ {10}- \{ suite: (\w+), shard: (\d+), of: (\d+) \}$/gm)) {
+    (bySuite[suite] ??= []).push(`${shard}/${of}`);
+  }
+  assert.deepEqual(Object.keys(bySuite).sort(), ['checks', 'journeys', 'remote', 'switch']);
+  for (const [suite, lanes] of Object.entries(bySuite)) {
+    assert.deepEqual(lanes, lanes.map((_, index) => `${index + 1}/${lanes.length}`), suite);
+  }
+  for (const suite of ['journeys', 'switch']) {
+    assert.match(block, new RegExp(`matrix\\.suite == '${suite}'[^\\n]*\\n {6}run: [^\\n]*--shard=\\$\\{\\{ matrix\\.shard \\}\\}/\\$\\{\\{ matrix\\.of \\}\\}`), suite);
   }
 });

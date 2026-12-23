@@ -4,6 +4,7 @@ import { CHAT_CONVERSATION_LIMIT, type ChatTabConversation } from '../../../../s
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
 import { canPick, conversationTime, conversationTitle, enterOpens, filterConversations, firstPickable, stepPickable } from './pickerRows';
+import { isImeComposing } from '../../utils/ime';
 
 export interface ConversationPickerViewProps {
   /** Undefined while loading. */
@@ -146,7 +147,7 @@ export function ConversationPicker({ load, onResume, onClose }: {
     }
   };
   const onKey = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing) return;
+    if (isImeComposing(event)) return;
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); return; }
     // Enter opens from the filter or the list; on a focused button it presses that button (Cancel cancels, review F-5).
     if (event.key === 'Enter') {

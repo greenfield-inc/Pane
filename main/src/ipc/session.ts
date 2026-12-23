@@ -1,4 +1,5 @@
 import { getChatTabManager } from '../services/chatTabs';
+import { savedFileExtension } from './savedFileExtension';
 import { reapplyMoveSnapshot, releaseMoveHolds } from '../services/sessionMove/restore';
 import { bringBackIgnoredFiles } from '../services/sessionMove/ignoredFiles';
 /**
@@ -8,7 +9,7 @@ import { bringBackIgnoredFiles } from '../services/sessionMove/ignoredFiles';
  */
 
 import type { IpcMain } from 'electron';
-import { cleanupSessionLogs } from '../services/session-logs';
+import { cleanupSessionLogs, clearSessionLogs, getSessionLogs } from '../services/session-logs';
 import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
 import * as path from 'path';
 import * as fs from 'fs/promises';
@@ -38,6 +39,8 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { clearScratchArchived, markScratchArchived } from '../services/archiveRetention';
 
 const DAEMON_SESSION_CHANNELS = [
+  'sessions:get-logs',
+  'sessions:clear-logs',
   'sessions:get-all',
   'sessions:get',
   'sessions:get-all-with-projects',
@@ -73,6 +76,7 @@ const DAEMON_SESSION_CHANNELS = [
   'sessions:dismiss-interrupted',
   'archive:get-progress',
   'archive:retry-cleanup',
+  'archive:dismiss-completed',
 ] as const;
 
 const ACTIVE_SESSION_HINT_CHANNEL = 'sessions:set-active-session';
@@ -437,8 +441,7 @@ export function registerSessionHandlers(
     await tracker.capture(archiveProcessRoots(sessionId));
     if (databaseService.getSession(sessionId)) await sessionManager.archiveSession(sessionId, { trackedTeardown: true });
     await terminalPanelManager.retireSessionTerminalsForArchive(sessionId);
-    await getChatTabManager().stopSession(sessionId);
-    await panelManager.cleanupSessionPanelsInMemory(sessionId);
+    await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
     gitStatusManager.clearSessionCache(sessionId);
     await runCommandManager.retireRunCommandsForArchive(sessionId);
     sessionImageCounters.delete(sessionId);
@@ -517,10 +520,9 @@ export function registerSessionHandlers(
         });
 
       // Chat tabs end their agents too; each keeps its own session store.
-      await getChatTabManager().stopSession(sessionId);
-      // Release in-memory panel state (does NOT hard-delete DB rows — archive-safe)
+      // Then release in-memory panel state (does NOT hard-delete DB rows — archive-safe)
       try {
-        await panelManager.cleanupSessionPanelsInMemory(sessionId);
+        await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
       } catch (err) {
         console.error(`[Session IPC] cleanupSessionPanelsInMemory failed for ${sessionId}:`, err);
       }
@@ -751,19 +753,21 @@ export function registerSessionHandlers(
         console.error(`[Session IPC] clearSessionCache failed for permanently deleted session ${sessionId}:`, err);
       }
 
-      await getChatTabManager().stopSession(sessionId);
       try {
-        await panelManager.cleanupSessionPanelsInMemory(sessionId);
+        await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
       } catch (err) {
         console.error(`[Session IPC] cleanupSessionPanelsInMemory failed for permanently deleted session ${sessionId}:`, err);
       }
 
       await cleanupPermanentDeleteFiles(session);
 
+      // The rows go with the Pane, so the per-tab close (and its notice) never runs for them.
+      const panelIds = databaseService.getPanelsForSession(sessionId).map(panel => panel.id);
       const deleted = databaseService.deleteArchivedSessionPermanently(sessionId);
       if (!deleted) {
         return { success: false, error: 'Session not found or not archived' };
       }
+      panelManager.announcePanelsDeleted(panelIds);
       await markScratchGone(sessionId);
 
       cleanupSessionLogs(sessionId);
@@ -779,6 +783,7 @@ export function registerSessionHandlers(
   commandRegistry.register('sessions:permanent-delete-archived', async () => {
     try {
       const archivedSessions = databaseService.getArchivedSessions();
+      const panelIdsBySession = new Map(archivedSessions.map(session => [session.id, databaseService.getPanelsForSession(session.id).map(panel => panel.id)]));
       for (const session of archivedSessions) {
         try {
           gitStatusManager.clearSessionCache(session.id);
@@ -796,6 +801,10 @@ export function registerSessionHandlers(
       }
 
       const deletedCount = databaseService.deleteArchivedSessionsPermanently();
+      // Some archived Panes stay (the main repo, hidden ones): announce only the tabs that went.
+      for (const [sessionId, panelIds] of panelIdsBySession) {
+        if (!databaseService.getSession(sessionId)) panelManager.announcePanelsDeleted(panelIds);
+      }
       for (const session of archivedSessions) {
         cleanupSessionLogs(session.id);
         await markScratchGone(session.id);
@@ -1032,6 +1041,7 @@ export function registerSessionHandlers(
           session.worktreePath,
           continuePrompt,
           conversationHistory,
+          undefined,
           model
         );
       }
@@ -1506,7 +1516,12 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:mark-viewed', async (sessionId: string) => {
     try {
-      await sessionManager.markSessionAsViewed(sessionId);
+      // A Session's chat Pane viewed again with nothing to clear writes nothing (viewNeedsWrite).
+      const manager = services.orchestrationSessionManager;
+      if (!manager || await manager.viewNeedsWrite(sessionId, sessionManager.getSession(sessionId)?.lastViewedAt)) {
+        await sessionManager.markSessionAsViewed(sessionId);
+      }
+      await manager?.notifyViewed(sessionId);
       return { success: true };
     } catch (error) {
       console.error('Failed to mark session as viewed:', error);
@@ -1647,7 +1662,7 @@ export function registerSessionHandlers(
         // Generate unique filename
         const timestamp = Date.now();
         const randomStr = Math.random().toString(36).substring(2, 9);
-        const extension = image.type.split('/')[1] || 'png';
+        const extension = savedFileExtension(image.name ?? '', image.type ?? '');
         const filename = `${timestamp}_${randomStr}.${extension}`;
         const filePath = path.join(imagesDir, filename);
 
@@ -1799,6 +1814,16 @@ export function registerSessionHandlers(
       return { success: true };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Cannot retry cleanup' };
+    }
+  });
+
+  commandRegistry.register('archive:dismiss-completed', async (sessionId?: string) => {
+    try {
+      if (!services.archiveCleanupManager) throw new Error('Durable archive cleanup is unavailable');
+      services.archiveCleanupManager.dismissCompleted(sessionId);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Cannot clear completed archive tasks' };
     }
   });
 
@@ -1959,6 +1984,34 @@ export function registerSessionHandlers(
     } catch (error) {
       console.error('Failed to dismiss interrupted sessions:', error);
       return { success: false, error: 'Failed to dismiss interrupted sessions' };
+    }
+  });
+
+  // Get logs for a session
+  commandRegistry.register('sessions:get-logs', async (sessionId: string) => {
+    try {
+      const logs = getSessionLogs(sessionId);
+      return { success: true, data: logs };
+    } catch (error) {
+      console.error('Failed to get logs:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to get logs',
+      };
+    }
+  });
+
+  // Clear logs for a session
+  commandRegistry.register('sessions:clear-logs', async (sessionId: string) => {
+    try {
+      clearSessionLogs(sessionId);
+      return { success: true };
+    } catch (error) {
+      console.error('Failed to clear logs:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to clear logs',
+      };
     }
   });
 

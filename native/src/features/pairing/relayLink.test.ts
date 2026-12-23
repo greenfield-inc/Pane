@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { exchangeRelayPairing, parseRelayPairingLink, RelayPairingError, relayComputerAddress } from '@shared/remoteClient';
 
@@ -29,6 +29,12 @@ describe('pairing QR links', () => {
   it('reads the landing page’s pane://pair link, on Pane’s domain unless it names one', () => {
     expect(parseRelayPairingLink('pane://pair#s=x&c=6cphy4hwgmwpp4nl&n=Box')?.domain).toBe('runpane.net');
     expect(parseRelayPairingLink('pane://pair#s=x&c=6cphy4hwgmwpp4nl&n=Box&d=relay.test')?.domain).toBe('relay.test');
+  });
+
+  it('reads a pasted link without its scheme, or with line breaks, spaces and zero-width characters in it', () => {
+    const expected = { secret: 'Zm9vYmFy-secret_1', computerId: '6cphy4hwgmwpp4nl', name: 'Studio Mac', domain: 'runpane.net' };
+    expect(parseRelayPairingLink('runpane.net/pair#s=Zm9vYmFy-secret_1&c=6cphy4hwgmwpp4nl&n=Studio%20Mac')).toEqual(expected);
+    expect(parseRelayPairingLink('  https://runpane.net/pair#s=Zm9vYmFy-\nsecret_1&c=6cphy4hwg mwpp4nl&n=Studio%20Mac\u200B\n')).toEqual(expected);
   });
 
   it('refuses links that are not a complete pairing', () => {
@@ -99,5 +105,20 @@ describe('the pairing exchange', () => {
     const failure = exchangeRelayPairing(offline, scanned, { secret: 's', label: 'Phone' });
     await expect(failure).rejects.toThrow(RelayPairingError);
     await expect(failure).rejects.toMatchObject({ message: 'Can’t reach Studio Mac' });
+  });
+
+  it('gives up after 10 seconds when the computer never answers, instead of loading forever', async () => {
+    vi.useFakeTimers();
+    try {
+      const silent = (_url: string, init?: { signal?: AbortSignal }) => new Promise<never>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+      const failure = exchangeRelayPairing(silent, scanned, { secret: 's', label: 'Phone' });
+      const settled = expect(failure).rejects.toMatchObject({ message: 'Can’t reach Studio Mac', code: 'unreachable' });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

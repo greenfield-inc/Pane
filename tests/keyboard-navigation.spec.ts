@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installElectronApiMock } from './electronApiMock';
+import { installElectronApiMock, gotoApp } from './electronApiMock';
 import { notifyFixture } from './fixtures/notifySnapshot';
 
 declare global {
@@ -45,11 +45,15 @@ async function openFixture(page: Page, { approvals = false, initialConfig }: { a
     initialProjects: [project], initialSessions: sessions, initialPanels: panels, initialLayout: layout,
     activeProjectId: project.id,
   };
-  if (approvals) options.notifySnapshot = notifyFixture();
+  // The back hint lives in the title bar, which Linux and Windows draw only with the window controls overlay on.
+  if (approvals) {
+    options.notifySnapshot = notifyFixture();
+    options.windowControlsOverlayEnabled = true;
+  }
   if (initialConfig) options.initialConfig = initialConfig;
   await installElectronApiMock(page, options);
   await page.addInitScript(() => localStorage.setItem('pane-detail-panel-visible', 'true'));
-  await page.goto('/');
+  await gotoApp(page);
   await page.getByRole('button', { name: 'Expand project Nav fixture', exact: true }).click();
   await page.getByRole('button', { name: 'auth-refactor', exact: true }).click();
   await expect(page.locator('[data-panel-group-id="g-right"]')).toBeVisible();
@@ -91,13 +95,13 @@ test('⌘0 puts the cursor on the open Pane, and the arrows walk up into the top
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('button', { name: 'Collapse project Nav fixture', exact: true })).toBeFocused();
 
-  // Up past the projects into the top buttons: Loops, Pane Chat, New, Search.
+  // Up past the projects into the top buttons: Pane Chat, New, Search.
   const seen: string[] = [];
   for (let step = 0; step < 8; step += 1) {
     await page.keyboard.press('ArrowUp');
     seen.push((await focusPlace(page)).label ?? '');
   }
-  expect(seen).toEqual(expect.arrayContaining(['Loops', 'Pane Chat', 'New', 'Search']));
+  expect(seen).toEqual(expect.arrayContaining(['Pane Chat', 'New', 'Search']));
   await page.keyboard.press('End');
   await expect.poll(() => focusPlace(page)).toMatchObject({ region: 'sidebar' });
 });
@@ -142,6 +146,9 @@ test('Space opens a Pane and keeps the cursor; Enter opens it and moves into its
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'auth-refactor', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect.poll(() => focusPlace(page)).toMatchObject({ region: 'main' });
+  // The reopened Pane's terminals focus themselves when they finish opening; let them settle first.
+  await expect(page.locator('[data-panel-group-id] .xterm-helper-textarea')).toHaveCount(2);
+  await expect(page.getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
 
   await page.keyboard.press('ControlOrMeta+0');
   await expect.poll(() => focusPlace(page)).toMatchObject({ region: 'sidebar' });
@@ -336,8 +343,7 @@ test('Esc leaves Approvals for where you were, but not while an answer is being 
   await expect(page.getByTestId('approvals-queue')).toBeVisible();
 
   // Typing an answer: Esc belongs to the field and Approvals stays.
-  await page.getByTestId('approvals-queue').getByRole('button', { name: 'Details' }).click();
-  const field = page.getByTestId('notify-inbox').getByRole('textbox').first();
+  const field = page.getByTestId('approval-column').getByTestId('approval-reply-box');
   await field.focus();
   await page.keyboard.type('Postgres');
   await page.keyboard.press('Escape');
@@ -366,7 +372,8 @@ test('the palette shows a command\'s key, and its Actions change it, reset it an
   // ⌘B is Toggle Sidebar: refused, and recording carries on.
   await page.keyboard.press('ControlOrMeta+b');
   await expect(page.getByTestId('palette-key-recorder')).toContainText('Toggle Sidebar');
-  await page.keyboard.press('ControlOrMeta+Shift+Enter');
+  // A free key (⌘⇧↩ is Expand or Collapse Tab).
+  await page.keyboard.press('ControlOrMeta+Alt+Enter');
   await expect(page.getByTestId('palette-key-status')).toContainText('Maximize');
   await input.fill('>maximize');
   await expect(page.getByRole('option', { name: /Maximize or Restore Focused Region/ }).first()).toContainText(/Enter|↩/);
@@ -395,6 +402,8 @@ async function configUpdates(page: Page): Promise<ConfigUpdate[]> {
 }
 
 test('a key changed in Keyboard Shortcuts works at once and after a relaunch; a taken key blocks Apply', async ({ page, browser }) => {
+  // Two app starts and the Settings page: 20.6 s on a CI runner (run 44466821062).
+  test.setTimeout(60_000);
   await openFixture(page);
   // ⌘K ⌘S with ⌘ held, since a terminal has focus (⌘K alone would clear it).
   await page.keyboard.down(MOD);
@@ -455,6 +464,54 @@ test('existing configs get one notice of the moved keys; it stays dismissed; a f
   await fresh.close();
 });
 
+test('the moved-keys notice waits while another dialog is open (D-123)', async ({ page }) => {
+  await openFixture(page, { initialConfig: { keymapNotice: 'pending' } });
+  const notice = page.getByTestId('keymap-notice');
+  await expect(notice).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+Shift+P');
+  await expect(page.getByPlaceholder('Search')).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByPlaceholder('Search')).toHaveCount(0);
+  await expect(notice).toBeVisible();
+});
+
+test('the moved-keys notice waits until Pane has decided whether to open Welcome (D-123)', async ({ page }) => {
+  // Onboarding done, no projects: the Welcome check reads its preferences. Slow that read down, and
+  // note when the notice first appears and when the read returns: Welcome may still open then.
+  await installElectronApiMock(page, { initialConfig: { keymapNotice: 'pending' }, initialPreferences: { onboarding_repo_setup: 'true' } });
+  await page.addInitScript(() => {
+    const times = { welcomeRead: 0, notice: 0 };
+    Object.defineProperty(window, '__keymapNoticeTimes', { value: times });
+    const get = window.electronAPI.preferences.get;
+    window.electronAPI.preferences.get = async (key: string) => {
+      if (key !== 'hide_welcome') return get(key);
+      await new Promise(resolve => setTimeout(resolve, 1_500));
+      const value = await get(key);
+      times.welcomeRead ||= performance.now();
+      return value;
+    };
+    new MutationObserver(() => {
+      if (!times.notice && document.querySelector('[data-testid="keymap-notice"]')) times.notice = performance.now();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await gotoApp(page);
+  await expect(page.getByTestId('keymap-notice')).toBeVisible();
+  // SAFETY: the init script above defines __keymapNoticeTimes before the app loads.
+  const times = await page.evaluate(() => (window as typeof window & { __keymapNoticeTimes: { welcomeRead: number; notice: number } }).__keymapNoticeTimes);
+  expect(times.welcomeRead).toBeGreaterThan(0);
+  expect(times.notice).toBeGreaterThan(times.welcomeRead);
+});
+
+test('a launch that opens onboarding never shows the moved-keys notice, and marks it seen (D-123)', async ({ page }) => {
+  // No projects and onboarding not done: Pane opens onboarding by itself, as on a first launch.
+  await installElectronApiMock(page, { initialConfig: { keymapNotice: 'pending' }, initialPreferences: { onboarding_repo_setup: 'false' } });
+  await gotoApp(page);
+  await expect(page.getByRole('dialog').first()).toBeVisible();
+  await expect.poll(() => configUpdates(page)).toContainEqual({ keymapNotice: 'seen' });
+  await expect(page.getByTestId('keymap-notice')).toHaveCount(0);
+});
+
 test('⌘A and ⌘⇧Z stay with a text field: Select All and Redo, not a Pane key', async ({ page }) => {
   await openFixture(page);
   await page.keyboard.press('ControlOrMeta+Shift+P');
@@ -483,7 +540,7 @@ test('the tab keys move focus into the tab they show', async ({ page }) => {
     initialProjects: [project], initialSessions: sessions,
     initialPanels: [...panels, terminal('gamma', 'Gamma', 3)], initialLayout: withGamma, activeProjectId: project.id,
   });
-  await page.goto('/');
+  await gotoApp(page);
   await page.getByRole('button', { name: 'Expand project Nav fixture', exact: true }).click();
   await page.getByRole('button', { name: 'auth-refactor', exact: true }).click();
   await expect(page.getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);

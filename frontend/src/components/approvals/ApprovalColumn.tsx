@@ -1,18 +1,24 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ArrowLeft, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitPullRequest, Globe, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
-import type { NotifyAnswer, NotifyItem, NotifyLink } from '../../../../shared/types/notify';
+import { AppWindow, ArrowLeft, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitPullRequest, Globe, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
+import { isTabLink, mainTabLink, notifyAnswerCommand, type NotifyCommand, type NotifyItem, type NotifyLink } from '../../../../shared/types/notify';
+import { ApprovalTabLink } from './ApprovalTabLink';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
 import { runNotify, sendNotify, useNotifyStore } from '../../stores/notifyStore';
-import { leadingQn } from '../../../../shared/autopilotDecision';
+import { canAdvanceTo } from './approvalAdvance';
+import { todoRefOfItem } from '../../stores/todosStore';
+import { approvalLinkScope, resolveApprovalLink } from './approvalLink';
+import { leadingQn } from '../../../../shared/leadingQn';
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
-import { draftKey as draftKeyOf, useApprovalColumnStore, type ApprovalSurface } from '../../stores/approvalColumnStore';
-import { AutopilotDocument, AutopilotWebPage } from '../autopilot/AutopilotDocument';
+import { useApprovalColumnStore, type ApprovalSurface } from '../../stores/approvalColumnStore';
+import { DocumentView, WebPage } from '../documents/DocumentView';
 import { isLightTheme, useTheme } from '../../contexts/ThemeContext';
-import { sentenceStart } from '../../../../shared/approvalStatus';
 import { readSummaryPage, type SummaryRead } from './summaryPage';
-import { withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { MachineDocument } from './MachineContext';
+import { ApprovalPageFrame, pageSafetyWords } from './ApprovalPageFrame';
+import { ApprovalImageViewer } from './imageViewer/ApprovalImageViewer';
+import { openImageViewer } from './imageViewer/imageViewerStore';
+import { SUMMARY_TAB_KEY, linkTabKey } from './imageViewer/useApprovalImages';
 import { linkedFileReadsHere } from './machineDoc';
 import { ItemCloseForm, NotifyCard } from '../notify/NotifyCard';
 import { relayReadOnlyLine } from './approvalGroups';
@@ -27,14 +33,36 @@ import { useNow } from '../notify/useNow';
 import { FindBar } from '../find/FindBar';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
 import { approvalFindId, useSurfaceFind } from '../find/surfaceFind';
+import { noteFindInteraction } from '../find/findRouter';
+import { isTypingTarget } from '../../utils/typingTarget';
+import { ReminderSnoozeLink, openItemTodo } from '../todos/ReminderSnoozeLink';
+import { Dropdown, type DropdownItem } from '../ui/Dropdown';
+import { approvalTabMenu, type ApprovalTabActions } from './approvalTabMenu';
+import { copyTerminalText } from '../../utils/terminalClipboard';
+import { isMac, isWindows } from '../../utils/platformUtils';
+import { showActionError } from '../../stores/errorStore';
+import { notifyReadsFilesHere } from '../../stores/notifyStore';
+import { ExpandableRegion } from '../expand/ExpandableRegion';
+import { ExpandButton } from '../expand/ExpandButton';
+import { approvalExpandId, useIsExpanded } from '../../stores/expandedTabStore';
 import {
-  askedBy, canSend, cardChip, replyBeingRead, cardTabs, dotTone, markedQuestions, previousVersion, questionsOf, replyLine,
+  askedBy, cardChip, cardTabs, dotTone, markedQuestions, previousVersion, replyLine,
   type CardChip, type CardQuestion, type CardTab, type ReplyLine,
 } from './approvalCard';
+import { canSendReply, pickedAnswer, questionsOf, standingPicks } from '../../../../shared/approvalReply';
+import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
+import { APPROVAL_COLUMN_ID, APPROVAL_REPLY_BOX_ID, approvalStepProps } from './approvalDom';
+import { ApprovalCardMotion } from './ApprovalCardMotion';
+import { noteSwitchIntent, type ApprovalDone } from './approvalMotion';
+import { endsTextSelection, notePress } from '../../utils/textSelection';
+import { ReplyBox } from './ReplyBox';
+import { useApprovalReply } from './useApprovalReply';
+import { useReplyDrop } from './useReplyDrop';
+import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './replyAttachments';
 
 /**
- * The approval column (P3, D-243): one tabbed column, shared by a Session, Autopilot and the
- * Approvals screen. Decide first, with the pager and one reply box; then Summary,
+ * The approval column (P3, D-243): one tabbed column, shared by a Session and the
+ * Approvals screen. Decide first, with the pager and one reply box; then Explainer,
  * each reference, and the chat where it was asked.
  */
 export interface ApprovalColumnProps {
@@ -44,7 +72,7 @@ export interface ApprovalColumnProps {
   /** What the pager walks, in order. */
   order: readonly string[];
   onSelect: (itemId: string) => void;
-  /** "Doozy approvals", "Approvals", "Autopilot". */
+  /** "Doozy approvals", "Approvals". */
   groupLabel: string;
   /** ✕'s words ("Back to doozy-overhaul", "Close split", "Back to the Stack"); none: no ✕. */
   closeLabel?: string;
@@ -60,12 +88,50 @@ export interface ApprovalColumnProps {
   focused?: boolean;
   /** The items to read instead of the Notify store's (tests). */
   items?: readonly NotifyItem[];
-  /** After an accepted Send (P7, D-344): a chat's column closes; the Approvals screen stays on the approval. */
-  onSent?: () => void;
+  /**
+   * After an accepted Send (an answer or a reply) or Close (with a reason or none): the column moves
+   * on to the next approval, or goes back (P7, D-344, T-88). Every way of finishing a card ends here.
+   */
+  onDone?: (done: Exclude<ApprovalDone, 'dismissed'>) => void;
 }
 
-const NO_PICKS: string[] = [];
+const NO_KEYS: ReadonlySet<string> = new Set();
+const REVEAL_LABEL = isMac() ? 'Reveal in Finder' : isWindows() ? 'Show in Explorer' : 'Show in folder';
 
+/**
+ * What a reference tab's menu does on this screen (T-153): the desktop copies, reveals and opens
+ * through main; the web app only copies, since its files and browser are the host's.
+ */
+function tabActions(askingPaneId: string | undefined): ApprovalTabActions {
+  const copy = (text: string) => { void copyTerminalText(text); };
+  const api = globalThis.window?.electronAPI;
+  if (!api || !notifyReadsFilesHere()) return { copy };
+  // Main answers a failure as `{ success: false, error }` as often as it throws (F-3): both say why.
+  const reportFailure = (title: string) => (result: ActionResult | null | undefined) => {
+    if (result?.success === false) showActionError(title, new Error(result.error || 'Pane did not say why.'));
+  };
+  return {
+    copy,
+    openExternal: (url) => {
+      void api.openExternal(url).then(reportFailure('Could not open the page'), error => showActionError('Could not open the page', error));
+    },
+    // The asking Pane turns a stored path (a WSL project's, say) into one this computer can show.
+    reveal: (path) => {
+      void api.invoke('app:showItemInFolder', path, askingPaneId).then(reportFailure('Could not show the file'), error => showActionError('Could not show the file', error));
+    },
+    openInPane: (paneId, target) => {
+      void api.invoke('runpane:panels:open', { paneId, ...target, placement: 'split', source: 'user' })
+        .catch(error => showActionError('Could not open it in a Pane tab', error));
+    },
+  };
+}
+
+
+/** What main's openExternal and app:showItemInFolder answer. */
+interface ActionResult {
+  success: boolean;
+  error?: string;
+}
 
 /** Below this width the header keeps the pager and ✕, and drops the group's name, the dots and the chip. */
 const NARROW_PX = 520;
@@ -97,7 +163,7 @@ const TONE_BOX = {
   info: 'bg-status-info/10',
 } satisfies Record<ReplyLine['tone'], string>;
 
-export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, closeLabel, onClose, inChat, renderOrigin, focused, items: given, onSent }: ApprovalColumnProps) {
+export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, closeLabel, onClose, inChat, renderOrigin, focused, items: given, onDone }: ApprovalColumnProps) {
   const stored = useNotifyStore((state) => state.snapshot?.items);
   const items = given ?? stored;
   const byId = useMemo(() => new Map((items ?? []).map((item) => [item.id, item])), [items]);
@@ -106,22 +172,67 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
   const openNested = useApprovalColumnStore((state) => state.openNested);
   const item = byId.get(itemId);
   const nested = open?.itemId === itemId && open.nested ? byId.get(open.nested) : undefined;
-  const tabs = useMemo(() => (item ? cardTabs(item, inChat) : []), [item, inChat]);
-  const tab = tabs.find((candidate) => candidate.key === (open?.itemId === itemId ? open.tab : 'qa')) ?? tabs[0];
+  const allTabs = useMemo(() => (item ? cardTabs(item, inChat) : []), [item, inChat]);
+  const tab = allTabs.find((candidate) => candidate.key === (open?.itemId === itemId ? open.tab : 'qa')) ?? allTabs[0];
+  // Reference tabs closed from their menu (T-153), per approval; a References chip opens one again.
+  const [closedTabs, setClosedTabs] = useState<{ itemId: string; keys: ReadonlySet<string> }>({ itemId, keys: new Set() });
+  const closed = closedTabs.itemId === itemId ? closedTabs.keys : NO_KEYS;
+  const tabs = useMemo(() => allTabs.filter((candidate) => !closed.has(candidate.key) || candidate.key === tab?.key), [allTabs, closed, tab?.key]);
+  // Refresh on a page's tab shows it again from the start.
+  const [reloads, setReloads] = useState<Record<string, number>>({});
+  const activeMachineId = useAllMachinesStore((state) => state.entries.find((entry) => entry.active)?.id ?? LOCAL_MACHINE_ID);
+  const openTab = (key: string) => {
+    if (closed.has(key)) setClosedTabs({ itemId, keys: new Set([...closed].filter((other) => other !== key)) });
+    setTab(surface, itemId, key);
+  };
+  const menuFor = (candidate: CardTab): DropdownItem[] => {
+    if (!item || candidate.kind !== 'link') return [];
+    const key = candidate.key;
+    return approvalTabMenu(candidate.link, {
+      paneId: item.source.paneId,
+      fileHere: linkedFileReadsHere(item, activeMachineId),
+      machine: otherMachine(item),
+      revealLabel: REVEAL_LABEL,
+      refresh: 'url' in candidate.link && !isTabLink(candidate.link) ? () => setReloads((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 })) : undefined,
+      close: () => {
+        setClosedTabs({ itemId, keys: new Set([...closed, key]) });
+        if (tab?.key === key) setTab(surface, itemId, 'qa');
+      },
+    }, tabActions(item.source.paneId));
+  };
   const pager = order.includes(itemId) ? order : [...order, itemId];
   const index = pager.indexOf(itemId);
+  const noteAdvanced = useApprovalColumnStore((state) => state.noteAdvanced);
+  // The person paging or picking on their own ends the "Sent" line the column moved on with (T-88).
+  const select = (id: string) => {
+    noteAdvanced(surface, null);
+    onSelect(id);
+  };
   const step = (direction: 1 | -1) => {
     if (pager.length < 2) return;
-    onSelect(pager[(index + direction + pager.length) % pager.length]);
+    const to = pager[(index + direction + pager.length) % pager.length];
+    noteSwitchIntent(surface, { to, dir: direction });
+    select(to);
   };
+  const advancedFrom = useApprovalColumnStore((state) => state.advanced[surface]);
+  const sentBefore = advancedFrom && advancedFrom !== itemId ? byId.get(advancedFrom) : undefined;
+  // "3 left": what still waits on the person in this column, the card shown included (T-88).
+  const left = pager.filter((id) => { const other = byId.get(id); return other !== undefined && canAdvanceTo(other); }).length;
   const [rootRef, narrow] = useNarrow();
+  const cardKey = (event: React.KeyboardEvent<HTMLDivElement>) => pagerKey(event, step);
+  // A page, file or the Explainer can expand to fill the main content (T-161); the Decide tab and a link to another approval can't.
+  const expandId = tab && canExpand(tab) ? approvalExpandId(surface, item?.id ?? itemId, tab.key) : undefined;
   // ⌘F searches what the column shows; on the Approvals screen, the screen searches it with its list.
   useSurfaceFind(approvalFindId(surface), rootRef, surface !== 'approvals');
+  const expanded = useIsExpanded(expandId ?? '');
+  const expandedBar = expanded && <FindBar panelId={approvalFindId(surface)} />;
+  // A card opened here (from a chat's card, the list, the pager) is what ⌘F searches next.
+  useEffect(() => { noteFindInteraction(approvalFindId(surface)); }, [surface, itemId]);
 
   if (!item) {
     return (
       // No tabs to mark: a thin accent edge along the top says it has focus.
-      <div className={cn('flex min-h-0 flex-1 flex-col bg-bg-primary', focused && 'shadow-[inset_0_2px_0_0_var(--color-interactive-primary)]')} data-testid="approval-column" data-focused={focused}>
+      <div className={cn('flex min-h-0 flex-1 flex-col bg-bg-primary', focused && 'shadow-[inset_0_2px_0_0_var(--color-interactive-primary)]')} data-testid={APPROVAL_COLUMN_ID} data-focused={focused}>
         <ColumnHeader index={0} total={0} groupLabel={groupLabel} closeLabel={closeLabel} onClose={onClose} onStep={step} dots={[]} chip={null} />
         <p className="m-auto px-6 text-center text-[13px] text-text-tertiary">That approval is no longer here: it was answered or closed.</p>
       </div>
@@ -130,7 +241,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
 
   return (
     // Focusable, so its ← → keys belong to it alone; clicking anywhere in it gives it focus.
-    <div ref={rootRef} role="region" aria-label={`Approval: ${item.title}`} tabIndex={-1} data-focus-entry={focused !== undefined || undefined} onKeyDown={(event) => pagerKey(event, step)} className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg-primary outline-none" data-testid="approval-column" data-item-id={item.id} data-narrow={narrow || undefined}>
+    <div ref={rootRef} role="region" aria-label={`Approval: ${item.title}`} tabIndex={-1} data-focus-entry={focused !== undefined || undefined} onKeyDown={cardKey} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg-primary outline-none" data-testid={APPROVAL_COLUMN_ID} data-surface={surface} data-item-id={item.id} data-narrow={narrow || undefined}>
       <ColumnHeader
         narrow={narrow}
         index={index}
@@ -142,27 +253,27 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
         dots={pager.map((id) => dotTone(byId.get(id), id === itemId))}
         chip={cardChip(item)}
       />
-      <TabBar tabs={tabs} active={tab?.key ?? 'qa'} focused={focused} onPick={(key) => setTab(surface, itemId, key)} />
-      <div className="relative min-h-0 flex-1">
-        {surface !== 'approvals' && <FindBar panelId={approvalFindId(surface)} />}
+      <TabBar tabs={tabs} active={tab?.key ?? 'qa'} focused={focused} onPick={(key) => setTab(surface, itemId, key)} menuFor={menuFor} trailing={expandId && <ExpandButton id={expandId} className="mr-2 self-center" />} />
+      {sentBefore && <SentBefore item={sentBefore} left={left} onUndo={() => { runNotify({ type: 'undo', id: sentBefore.id }); select(sentBefore.id); }} />}
+      <ApprovalCardMotion surface={surface} itemId={itemId} order={pager} className="relative min-h-0 flex-1 overflow-hidden">
+        {/* Expanded, a page covers the column and makes it inert: its bar shows inside the page instead. */}
+        {surface !== 'approvals' && !expanded && <FindBar panelId={approvalFindId(surface)} />}
         {(tab?.kind ?? 'qa') === 'qa' && (
           nested
             ? <NestedApproval item={nested} onBack={() => openNested(surface, itemId, undefined)} />
             // A new version starts afresh: its options may have changed under the picks.
-            : <QuestionsTab key={`${item.id}:${item.version ?? 1}`} item={item} onSent={onSent} tabs={tabs} onOpenTab={(key) => setTab(surface, itemId, key)} />
+            : <QuestionsTab key={`${item.id}:${item.version ?? 1}`} item={item} onDone={onDone} tabs={allTabs} onOpenTab={openTab} menuFor={menuFor} />
         )}
-        {tab?.kind === 'summary' && <SummaryTab key={item.id} item={item} />}
-        {tab?.kind === 'link' && <LinkTab item={item} link={tab.link} onOpenApproval={(id) => openNested(surface, itemId, resolveApproval(items ?? [], id))} />}
+        {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Explainer: ${item.title}`}><SummaryTab key={item.id} item={item} />{expandedBar}{expanded && <ApprovalImageViewer item={item} />}</ExpandableRegion>}
+        {tab?.kind === 'link' && 'approval' in tab.link && <LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={resolveApprovalLink(items ?? [], item, tab.link.approval)} onOpenApproval={(id) => openNested(surface, itemId, id)} />}
+        {tab?.kind === 'link' && isTabLink(tab.link) && <ApprovalTabLink key={tab.key} item={item} link={tab.link} />}
+        {tab?.kind === 'link' && !('approval' in tab.link) && expandId && <ExpandableRegion id={expandId} label={tab.label}><LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} />{expandedBar}{expanded && <ApprovalImageViewer item={item} />}</ExpandableRegion>}
         {tab?.kind === 'origin' && (renderOrigin?.(item) ?? <p className="p-6 text-[13px] text-text-tertiary">Asked in {item.source.name}.</p>)}
-      </div>
+      </ApprovalCardMotion>
+      {/* Pane's image viewer covers the approval's own split; inside an expanded page, the page (D-680). */}
+      {!expanded && <ApprovalImageViewer item={item} />}
     </div>
   );
-}
-
-/** An approval link names an id, or a Q-n read as every other Q-n is (`leadingQn`). */
-function resolveApproval(items: readonly NotifyItem[], ref: string): string | undefined {
-  const wanted = ref.trim();
-  return items.find((candidate) => candidate.id === wanted)?.id ?? items.find((candidate) => leadingQn(candidate.title) === wanted)?.id;
 }
 
 /**
@@ -172,11 +283,25 @@ function resolveApproval(items: readonly NotifyItem[], ref: string): string | un
 function pagerKey(event: React.KeyboardEvent, step: (direction: 1 | -1) => void): void {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-  const target = event.target instanceof HTMLElement ? event.target : null;
-  if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'WEBVIEW'].includes(target.tagName) || target.closest('[role="menu"], [role="tablist"], [role="radiogroup"], .xterm'))) return;
+  if (isTypingTarget(event.target) || (event.target instanceof Element && event.target.closest('[role="menu"], [role="tablist"], [role="radiogroup"]'))) return;
   event.preventDefault();
   event.stopPropagation();
   step(event.key === 'ArrowLeft' ? -1 : 1);
+}
+
+/**
+ * The line on the card the column moved on to after a Send (T-88): what was sent and to whom, Undo
+ * while its hold lasts, and how many approvals are left here.
+ */
+function SentBefore({ item, left, onUndo }: { item: NotifyItem; left: number; onUndo: () => void }) {
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-border-primary bg-surface-tertiary px-5 py-1.5 text-[12.5px] text-text-secondary" role="status" data-testid="approval-sent-before">
+      <Check className="h-3.5 w-3.5 shrink-0 text-status-success" aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate">Sent{item.answerSummary ? ` “${item.answerSummary}”` : ''} to {item.source.name}</span>
+      {item.state === 'sent' && <button type="button" className="shrink-0 font-medium text-interactive hover:underline" onClick={onUndo} data-testid="approval-sent-undo">Undo</button>}
+      <span className="shrink-0 tabular-nums text-text-tertiary" data-testid="approval-left">{left} left</span>
+    </div>
+  );
 }
 
 function Chip({ chip, testId }: { chip: NonNullable<CardChip>; testId?: string }) {
@@ -190,7 +315,7 @@ function Chip({ chip, testId }: { chip: NonNullable<CardChip>; testId?: string }
   );
 }
 
-export { Chip as ApprovalChip, KeyTip as ApprovalKeyTip };
+export { Chip as ApprovalChip, KeyTip as ApprovalKeyTip, SentBefore as ApprovalSentBefore };
 
 function ColumnHeader({ index, total, groupLabel, closeLabel, onClose, onStep, dots, chip, narrow = false }: {
   index: number; total: number; groupLabel: string; closeLabel?: string; onClose?: () => void; onStep: (direction: 1 | -1) => void;
@@ -200,11 +325,11 @@ function ColumnHeader({ index, total, groupLabel, closeLabel, onClose, onStep, d
   return (
     <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border-primary px-3 text-[13px]" data-testid="approval-column-header">
       <Tooltip content={<KeyTip label="Previous approval" keys="←" />} side="bottom">
-        <button type="button" className={stepButton} aria-label="Previous approval" disabled={total < 2} onClick={() => onStep(-1)} data-approval-step="previous"><ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" /></button>
+        <button type="button" className={stepButton} aria-label="Previous approval" disabled={total < 2} onClick={() => onStep(-1)} {...approvalStepProps('previous')}><ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" /></button>
       </Tooltip>
       <span className="shrink-0 font-semibold tabular-nums text-text-primary" data-testid="approval-pager">{total > 0 ? `${index + 1} of ${total}` : '0 of 0'}</span>
       <Tooltip content={<KeyTip label="Next approval" keys="→" />} side="bottom">
-        <button type="button" className={stepButton} aria-label="Next approval" disabled={total < 2} onClick={() => onStep(1)} data-approval-step="next"><ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></button>
+        <button type="button" className={stepButton} aria-label="Next approval" disabled={total < 2} onClick={() => onStep(1)} {...approvalStepProps('next')}><ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></button>
       </Tooltip>
       {!narrow && <span className="min-w-0 truncate text-text-tertiary">{groupLabel}</span>}
       <span className={cn('shrink-0 items-center gap-1', narrow ? 'hidden' : 'flex')} aria-hidden="true" data-testid="approval-dots">
@@ -228,25 +353,33 @@ function ColumnHeader({ index, total, groupLabel, closeLabel, onClose, onStep, d
   );
 }
 
+const REFERENCE_CHIP = 'inline-flex max-w-[260px] items-center gap-1.5 rounded-md border border-border-secondary px-2 py-1 text-[13px] text-interactive hover:bg-surface-hover';
+
 function tabIcon(tab: CardTab) {
   if (tab.kind === 'summary') return BookOpen;
   if (tab.kind === 'origin') return MessageSquare;
   if (tab.kind === 'link') {
     if ('approval' in tab.link) return CircleAlert;
+    if (isTabLink(tab.link)) return AppWindow;
     if ('url' in tab.link) return /\/pull\/\d+/.test(tab.link.url) ? GitPullRequest : Globe;
     return FileText;
   }
   return null;
 }
 
-function TabBar({ tabs, active, focused, onPick }: { tabs: CardTab[]; active: string; focused?: boolean; onPick: (key: string) => void }) {
+/** A page, file or the Explainer: what can expand to fill the main content (T-161). A Pane tab expands from its own Pane. */
+function canExpand(tab: CardTab): boolean {
+  return tab.kind === 'summary' || (tab.kind === 'link' && !('approval' in tab.link) && !isTabLink(tab.link));
+}
+
+function TabBar({ tabs, active, focused, onPick, menuFor, trailing }: { tabs: CardTab[]; active: string; focused?: boolean; onPick: (key: string) => void; menuFor?: (tab: CardTab) => DropdownItem[]; trailing?: ReactNode }) {
   return (
     // Tabs wrap onto a second row rather than scroll out of sight in a narrow column.
     <div role="tablist" aria-label="Approval" className="flex min-h-10 shrink-0 flex-wrap items-stretch border-b border-border-primary" data-testid="approval-tabs">
       {tabs.map((tab) => {
         const Icon = tabIcon(tab);
         const selected = tab.key === active;
-        return (
+        const button = (
           <button
             key={tab.key}
             type="button"
@@ -264,25 +397,41 @@ function TabBar({ tabs, active, focused, onPick }: { tabs: CardTab[]; active: st
             <span className="max-w-[180px] truncate">{tab.label}</span>
           </button>
         );
+        // Right-click: the tab's menu, like Pane's other tabs (T-153).
+        const items = menuFor?.(tab) ?? [];
+        return items.length > 0
+          ? <Dropdown key={tab.key} className="contents" contextMenu menuLabel={`${tab.label} actions`} width="sm" trigger={button} items={items} />
+          : button;
       })}
+      {trailing && <span className="ml-auto flex items-center">{trailing}</span>}
     </div>
   );
 }
 
 /** Decide: who asks, the question, how it changed, its options and the one reply box. */
-function QuestionsTab({ item, onSent, tabs, onOpenTab }: { item: NotifyItem; onSent?: () => void; tabs: CardTab[]; onOpenTab: (key: string) => void }) {
+/** Whether a card's command finishes it, and how: an answer is sent, a Close closes it (D-121). */
+function finishes(command: NotifyCommand): Exclude<ApprovalDone, 'dismissed'> | null {
+  if (command.type === 'answer') return 'sent';
+  if (command.type === 'close') return 'closed';
+  return null;
+}
+
+function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor }: {
+  item: NotifyItem; onDone?: ApprovalColumnProps['onDone']; tabs: CardTab[]; onOpenTab: (key: string) => void;
+  /** A reference's right-click menu (T-153). */
+  menuFor?: (tab: CardTab) => DropdownItem[];
+}) {
   const now = useNow();
   const questions = useMemo(() => markedQuestions(item), [item]);
-  // The draft lives in the store, so it survives paging away and a refused Send (F-4).
-  const draftKey = draftKeyOf(item);
-  const draft = useApprovalColumnStore((state) => state.drafts[draftKey]);
-  const setDraft = useApprovalColumnStore((state) => state.setDraft);
-  const clearSentDraft = useApprovalColumnStore((state) => state.clearSentDraft);
+  // The draft lives in its own store, so it survives paging away, a reload, a new version and a refused Send (F-4).
   // Nothing starts selected, recommended or not (D-385): only the person's own picks show.
-  const picks = draft?.picks ?? NO_PICKS;
-  const text = draft?.text ?? '';
-  const setPicks = (update: (current: string[]) => string[]) => setDraft(draftKey, { picks: update(picks), text });
-  const setText = (value: string) => setDraft(draftKey, { picks, text: value });
+  const reply = useApprovalReply(item);
+  const { picks, text } = reply;
+  // Files sent with the reply (T-152), copied to the asking Pane on its machine as a chat's are.
+  const attachTarget = replyAttachTarget(item);
+  const canAttach = 'paneId' in attachTarget;
+  const attach = useReplyAttachments(item.id, attachTarget);
+  const { dropProps, overlay: dropOverlay } = useReplyDrop(attach, canAttach);
   const [sending, setSending] = useState(false);
   // Paged away while Send was pending: the column already shows something else, so nothing moves it (F-15).
   const shown = useRef(true);
@@ -291,58 +440,135 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab }: { item: NotifyItem; onS
     return () => { shown.current = false; };
   }, []);
   const waiting = item.state === 'waiting';
-  // What the column has no form of its own for: a secret, a prompt the terminal now holds, an update, a machine health card.
-  const plain = item.ui === 'secret' || item.ui === 'info' || item.agentPrompt?.inTerminal || item.relay || item.machineHealth;
+  // What the column has no form of its own for: a secret, a lease, a prompt the terminal now holds, an update, a machine health card.
+  const plain = item.ui === 'secret' || item.lease || item.ui === 'info' || item.agentPrompt?.inTerminal || item.relay || item.machineHealth;
   // Answered or closed: its receipt, Reopen and Override are the card's own.
   const ended = item.state === 'answered' || item.state === 'expired';
   const [closing, setClosing] = useState(false);
   const line = replyLine(item);
+  // Every button and key sends through here: what is picked and typed, once a dictation's words and the files are in.
   const send = async () => {
-    const typed = text.trim();
-    if (sending || !canSend(item, picks, typed)) return;
-    const padded = questionsOf(item).map((_, at) => picks[at] ?? '');
-    const answer: NotifyAnswer = item.agentPrompt && picks[0] ? { choice: picks[0] } : typed ? { picks: padded, text: typed } : { picks };
+    if (attach.copying || reply.finishDictation()) return;
+    // Read from the store: dictated words may have joined the box since this render.
+    const sent = approvalDraft(item.id);
+    const going = standingPicks(item, sent);
+    // Attached files go as their paths after the words, as a chat message carries them (T-152).
+    const attached = attach.attachments;
+    const typed = replyWithAttachments(sent.text, attached);
+    if (sending || !canSendReply(item, going, typed)) return;
+    const answer = pickedAnswer(item, going, typed);
+    if (!answer) return;
     setSending(true);
     let accepted = false;
     try {
-      accepted = await sendNotify({ type: 'answer', id: item.id, answer });
+      accepted = await sendNotify(notifyAnswerCommand(item, answer));
     } finally {
       setSending(false);
     }
     // Refused (machine offline, already answered, still reading): the words and picks stay.
     if (!accepted) return;
     // Only what was sent is cleared: words or picks changed while Send was pending stay in the box (F-15).
-    if (!clearSentDraft(draftKey, { picks, text })) return;
+    // Files attached while Send was pending weren't in the reply, so their chips stay (F-1).
+    attach.clear(attached);
+    if (!reply.clear(sent)) return;
     // Send closes a chat's column; the chat's status line says who reads it (P7, D-344).
-    if (shown.current) onSent?.();
+    if (shown.current) onDone?.('sent');
+  };
+  // Every other way of finishing a card moves on as Send does (D-121): the column's own Close
+  // form, and a plain card's Close and answer buttons. Once accepted, and only while this card
+  // still shows; a refused one leaves the card, and its Close form with the reason typed, as it was.
+  // It relies on the run reply arriving before the snapshot that drops the card from Waiting:
+  // NotifyService.scheduleBroadcast defers that snapshot with setImmediate. Were the broadcast to
+  // go out first, the Approvals screen would fall back to its top card before this ran.
+  const finishWith = async (command: NotifyCommand): Promise<boolean> => {
+    const done = finishes(command);
+    if (!done) {
+      runNotify(command);
+      return true;
+    }
+    if (!await sendNotify(command)) return false;
+    if (shown.current) onDone?.(done);
+    return true;
+  };
+  const closeItem = async (command: NotifyCommand) => {
+    if (await finishWith(command)) setClosing(false);
+  };
+  // Closing from the reply box: what it holds goes as the close's note, and only once accepted is it cleared.
+  const closeWithNote = async () => {
+    if (reply.finishDictation()) return;
+    const sent = approvalDraft(item.id);
+    const note = sent.text.trim();
+    if (!await finishWith(note ? { type: 'close', id: item.id, reason: note } : { type: 'close', id: item.id })) return;
+    reply.clear(sent);
+    setClosing(false);
   };
   const before = previousVersion(item);
   const earlier = [...item.versions ?? []].reverse();
   const [showSent, setShowSent] = useState(false);
   const replyBox = useRef<HTMLTextAreaElement>(null);
-  useGrowingBox(replyBox, text);
   const references = tabs.filter((candidate): candidate is Extract<CardTab, { kind: 'link' }> => candidate.kind === 'link');
+  // The tab the asker says the person must act in (a worker's --act-in): the card's main action.
+  const actIn = mainTabLink(item.links);
+  const actInTab = actIn && references.find((reference) => reference.link === actIn);
+  const more = item.todo?.moreAttachments ?? 0;
   const tidied = item.asSent;
   // ⌘↩ (the send-approval command) sends from anywhere in the approval: an option, the reply box.
   const rootRef = useRef<HTMLDivElement>(null);
-  const latestSend = useCommittedRef(send);
+  // In the reply box's closing state (composing && closing), sending closes the card.
+  const latestSend = useCommittedRef(closing && !item.agentPrompt && !item.optionsOnly ? closeWithNote : send);
   const sendable = !plain && !ended && waiting;
   useEffect(() => {
     const root = rootRef.current;
     if (!root || !sendable) return;
-    return registerApprovalSend(root, () => { void latestSend.current(); });
+    return registerApprovalSend(root, () => void latestSend.current());
   }, [sendable, latestSend]);
   const sendKeys = useHotkeyStore((state) => state.hotkeys.get('send-approval')?.keys ?? '');
-  // Tab from the last question goes on to the reply box, past the links that repeat the tabs.
+  // Tab from the last question goes on to the reply box, past the links that repeat the tabs. The
+  // arrow keys leave the focus on the options.
   const toReplyBox = () => {
     if (!replyBox.current) return false;
     replyBox.current.focus();
     return true;
   };
 
+  // 1 to 9 pick that option of the question with focus, else of the first (T-88). Never while typing.
+  const pickByNumber = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!sendable || item.relay || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!/^[1-9]$/.test(event.key) || isTypingTarget(event.target)) return;
+    const groups = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="radiogroup"]'));
+    const group = groups.find((candidate) => candidate.contains(document.activeElement)) ?? groups[0];
+    const option = group?.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)')[Number(event.key) - 1];
+    const label = option?.dataset.choice;
+    if (!option || label === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    pickOption(groups.indexOf(group), label, option);
+  };
+  /** Picks for a key press, and keeps the focus on the option. */
+  const pickOption = (at: number, label: string, option?: HTMLElement | null) => {
+    reply.pick(at, label);
+    option?.focus();
+  };
+
+  // The reply box: a question an agent asks in its own words takes a reply, a permission prompt or options-only one doesn't.
+  const composing = !plain && !ended && waiting && !item.agentPrompt && !item.optionsOnly;
+  const hasAnswer = reply.canSend || (attach.attachments.length > 0 && canSendReply(item, picks, replyWithAttachments(text, attach.attachments)));
+  const sendDisabled = sending || attach.copying || !hasAnswer || !!item.unreachable;
+  const sendTip = <KeyTip label={attach.copying ? 'Send, once the files are copied' : reply.partial ?? 'Send'} keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />;
+  // Without a reply box, the row below has a Send button of its own.
+  const sendButton = (
+    <Tooltip content={sendTip} side="top">
+      <button type="button" disabled={sendDisabled} onClick={() => void send()}
+        className="inline-flex h-8 shrink-0 items-center rounded-lg bg-interactive px-4 text-[13.5px] font-medium text-text-on-interactive hover:bg-interactive-hover disabled:opacity-50" data-testid="approval-send">
+        {reply.partial ?? 'Send'}
+      </button>
+    </Tooltip>
+  );
+
   return (
-    <div ref={rootRef} className="flex h-full min-h-0 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5" data-testid="approval-qa">
+    <div ref={rootRef} className="group/decide relative flex h-full min-h-0 flex-col" data-approval-decide="" onKeyDown={pickByNumber} {...(composing ? dropProps : {})}>
+      {composing && dropOverlay}
+      <div className="pane-copyable min-h-0 flex-1 overflow-y-auto px-6 py-5" data-testid="approval-qa">
         <p className="text-[13px] text-text-tertiary">{[...askedBy(item), relativeAge(item.createdAt, now)].join(' · ')}</p>
         <h2 className="mt-1.5 text-[19px] font-semibold leading-snug text-text-primary" data-testid="approval-title">{item.title}</h2>
         {tidied && (
@@ -362,7 +588,16 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab }: { item: NotifyItem; onS
             )}
           </div>
         )}
-        {item.context && <p className="mt-1.5 whitespace-pre-wrap text-[14px] leading-relaxed text-text-secondary" data-testid="approval-subtitle">{item.context}</p>}
+        {item.context && (item.todo?.kind === 'review'
+          ? <ReviewSubtitle text={item.context} />
+          : <p className="mt-1.5 whitespace-pre-wrap text-[14px] leading-relaxed text-text-secondary" data-testid="approval-subtitle">{item.context}</p>)}
+        {actInTab && waiting && (
+          <button type="button" onClick={() => onOpenTab(actInTab.key)} data-testid="approval-act-in"
+            className="mt-3 inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg bg-interactive px-4 text-[13.5px] font-medium text-text-on-interactive hover:bg-interactive-hover">
+            <AppWindow className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{actInTab.label}</span>
+          </button>
+        )}
         {item.revision && waiting && (
           <section className="mt-4 rounded-xl border border-status-info/30 bg-status-info/10 p-4" data-testid="approval-revision">
             <div className="flex items-center gap-2 text-[14px] font-semibold text-text-primary">
@@ -370,7 +605,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab }: { item: NotifyItem; onS
               <span className="min-w-0 flex-1">{item.revision.asked ? 'Updated after your question' : 'Updated'}{item.readyAgain !== undefined ? ' · ready again' : ''}</span>
               <span className="rounded-full bg-surface-primary px-2 py-px text-[12px] font-semibold text-status-info-on-tint">v{item.version ?? 2}</span>
             </div>
-            {/* The asker's own update (a loop's next run, say) answers no question of yours. */}
+            {/* The asker's own update (a trigger's next run, say) answers no question of yours. */}
             {item.revision.asked && (
               <blockquote className="mt-3 rounded-lg border-l-[3px] border-status-info bg-surface-primary px-3 py-2">
                 <div className="text-[12px] text-text-tertiary">You asked</div>
@@ -387,7 +622,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab }: { item: NotifyItem; onS
           <p className="mt-4 text-[13px] text-text-tertiary" data-testid="approvals-read-only">{relayReadOnlyLine(item)}</p>
         ) : plain || ended ? (
           <div className="mt-4">
-            <NotifyCard item={item} view={waiting ? 'question' : item.state === 'sent' ? 'sent' : item.state === 'expired' ? 'expired' : 'answered'} form="inbox" menuPlacement="below" onCommand={runNotify} />
+            <NotifyCard item={item} view={waiting ? 'question' : item.state === 'sent' ? 'sent' : item.state === 'expired' ? 'expired' : 'answered'} form="inbox" menuPlacement="below" onCommand={finishWith} />
           </div>
         ) : (
           <>
@@ -398,12 +633,15 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab }: { item: NotifyItem; onS
                 label={questions.length > 1 ? `Question ${at + 1} of ${questions.length}` : 'Question'}
                 picked={picks[at]}
                 disabled={!waiting}
-                onPick={(label) => setPicks((current) => { const next = [...current]; next[at] = current[at] === label ? '' : label; return next; })}
-                onChoose={(label) => setPicks((current) => { const next = [...current]; next[at] = label; return next; })}
+                onPick={(label) => {
+                  reply.pick(at, picks[at] === label ? '' : label);
+                }}
+                onChoose={(label) => reply.pick(at, label)}
                 onTabOut={at === questions.length - 1 ? toReplyBox : undefined}
                 showTitle={questions.length > 1 || question.title !== item.title}
               />
             ))}
+            {item.todo?.kind === 'reminder' && waiting && <ReminderSnoozeLink item={item} />}
             {item.ui === 'approve' && item.detail && (
               <details className="mt-3 rounded-lg border border-border-secondary">
                 <summary className="cursor-pointer px-3 py-2 text-[13px] text-text-secondary">{item.detailLabel ?? 'Show details'}</summary>
@@ -413,27 +651,37 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab }: { item: NotifyItem; onS
             {item.ui === 'ask' && (item.suggestions?.length ?? 0) > 0 && waiting && (
               <div className="mt-4 flex flex-wrap gap-1.5">
                 {item.suggestions?.map((suggestion) => (
-                  <button key={suggestion} type="button" onClick={() => setText(suggestion)} className="rounded-lg border border-border-secondary px-2.5 py-1 text-[13px] text-text-primary hover:bg-surface-hover">{suggestion}</button>
+                  <button key={suggestion} type="button" onClick={() => setBoxText(item.id, 'reply', suggestion)} className="rounded-lg border border-border-secondary px-2.5 py-1 text-[13px] text-text-primary hover:bg-surface-hover">{suggestion}</button>
                 ))}
               </div>
             )}
-            {references.length > 0 && (
-              <div className="mt-4 flex flex-wrap items-center gap-1.5" data-testid="approval-references">
+            {(references.length > 0 || more > 0) && (
+              <div className="mt-4 flex flex-wrap items-center gap-1.5" data-testid="approval-references" data-link-pane={item.source.paneId ?? ''}>
                 <span className="mr-1 text-[13px] text-text-tertiary">References</span>
                 {references.map((reference) => {
                   const Icon = tabIcon(reference) ?? FileText;
-                  return (
-                    <button key={reference.key} type="button" onClick={() => onOpenTab(reference.key)}
-                      className="inline-flex max-w-[260px] items-center gap-1.5 rounded-md border border-border-secondary px-2 py-1 text-[13px] text-interactive hover:bg-surface-hover">
+                  const chip = (
+                    <button key={reference.key} type="button" onClick={() => onOpenTab(reference.key)} data-link-url={'url' in reference.link && !isTabLink(reference.link) ? reference.link.url : undefined} data-link-panel={isTabLink(reference.link) ? reference.link.panel : undefined}
+                      className={REFERENCE_CHIP} data-testid="approval-reference">
                       <Icon className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden="true" />
                       <span className="truncate">{reference.label}</span>
                     </button>
                   );
+                  const items = menuFor?.(reference) ?? [];
+                  return items.length > 0
+                    ? <Dropdown key={reference.key} className="contents" contextMenu menuLabel={`${reference.label} actions`} width="sm" trigger={chip} items={items} />
+                    : chip;
                 })}
+                {/* A review's other attachments are on its to-do's page (T-154). */}
+                {more > 0 && (
+                  <button type="button" onClick={() => openItemTodo(item)} className={REFERENCE_CHIP} title={`Open ${todoRefOfItem(item)} to see all its attachments`} data-testid="approval-references-more">
+                    <span className="truncate">+{more} more</span>
+                  </button>
+                )}
               </div>
             )}
             <button type="button" onClick={() => onOpenTab('summary')} className="mt-3 inline-flex items-center gap-0.5 text-left text-[13.5px] text-interactive hover:underline" data-testid="approval-read-summary">
-              Read the Summary: what’s being decided, the trade-offs and where things stand <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              Read the Explainer: what’s being decided, the trade-offs and where things stand <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
             {before && earlier.length > 0 && (
               <section className="mt-4 rounded-xl border border-border-secondary" data-testid="approval-earlier">
@@ -465,7 +713,8 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab }: { item: NotifyItem; onS
       </div>
       {ended && line && <div className="shrink-0 border-t border-border-primary px-5 pb-1 pt-3"><ReplyNotice item={item} /></div>}
       {!plain && !ended && (
-        <div className="shrink-0 border-t border-border-primary px-5 pb-4 pt-3" data-testid="approval-reply">
+        // Above the card as it moves (approvalMotion.ts): the reply box never moves or is crossed.
+        <div className="relative z-[4] shrink-0 border-t border-border-primary bg-bg-primary px-5 pb-4 pt-3" data-testid="approval-reply">
           {line && <ReplyNotice item={item} />}
           {item.state === 'sent' && (
             <div className="mb-2 flex items-center gap-2 rounded-lg bg-surface-tertiary px-3 py-2 text-[13px] text-text-secondary">
@@ -473,35 +722,29 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab }: { item: NotifyItem; onS
               <button type="button" className="font-medium text-interactive hover:underline" onClick={() => runNotify({ type: 'undo', id: item.id })}>Undo</button>
             </div>
           )}
-          {waiting && !item.agentPrompt && !item.optionsOnly && (
-            <textarea
-              ref={replyBox}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              rows={2}
-              aria-label="Reply"
-              placeholder="Reply: pick above, add a note, answer in your own words, or ask about it…"
-              className="w-full resize-none overflow-y-auto rounded-lg border border-border-primary bg-surface-primary px-3 py-2 text-[14px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
-              data-testid="approval-reply-box"
-            />
+          {composing && (closing ? (
+            // Close turns the reply box itself into the close's note (optional), tinted so it reads as closing.
+            <ReplyBox card={item.id} box="reply" label="Note before closing" placeholder="Add a note before closing (optional)" boxRef={replyBox} closing
+              onSend={() => void closeWithNote()} canSend onCancel={() => setClosing(false)} testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-close-send" />
+          ) : (
+            <ReplyBox card={item.id} box="reply" label="Reply" placeholder="Reply, or ask about it" boxRef={replyBox} attach={attach} canAttach={canAttach}
+              onSend={() => void send()} canSend={!sendDisabled} sendTip={sendTip} testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-send" />
+          ))}
+          {waiting && closing && composing && (
+            <p className="mt-2 text-[12.5px] text-status-warning-on-tint" role="status" data-testid="approval-close-hint">Closing this: {item.source.agent} is told. A note is optional.</p>
           )}
-          {waiting && closing && <ItemCloseForm item={item} onCommand={(command) => { runNotify(command); setClosing(false); }} onCancel={() => setClosing(false)} className="mt-2" />}
+          {waiting && closing && !composing && <ItemCloseForm item={item} onCommand={(command) => { void closeItem(command); }} onCancel={() => setClosing(false)} className="mt-2" />}
           {waiting && !closing && (
             <div className="mt-2 flex items-center gap-3">
-              <p className="min-w-0 flex-1 text-[12.5px] text-text-tertiary">
+              <p className="min-w-0 flex-1 text-[12.5px] text-text-tertiary" role="status" data-testid="approval-reply-hint">
                 {item.agentPrompt ? 'A permission prompt takes one of its options.' : item.optionsOnly ? 'This question takes one of its options.'
-                  : replyBeingRead(item) ? `${sentenceStart(item.reply?.reader?.name ?? item.source.name)} is reading your last reply. You can send another once it says how it took it, or pick an option now.`
-                    : 'Pick an option, or reply in your own words: an answer, or a question about it.'}
+                  : questions.length > 0 ? <><Kbd size="xs">1</Kbd>–<Kbd size="xs">9</Kbd> picks · {sendKeys ? <Kbd size="xs">{formatKeyDisplay(sendKeys)}</Kbd> : 'Send'} {reply.partial ? reply.partial.replace(/^Send/, 'sends') : 'sends'}</>
+                    : 'Reply in your own words: an answer, or a question about it.'}
               </p>
               {!item.agentPrompt && (
-                <button type="button" onClick={() => setClosing(true)} className="shrink-0 text-[12.5px] text-text-tertiary hover:text-text-primary" data-testid="approval-close-item">Close…</button>
+                <button type="button" onClick={() => { setClosing(true); replyBox.current?.focus(); }} className="shrink-0 text-[12.5px] text-text-tertiary hover:text-text-primary" data-testid="approval-close-item">Close…</button>
               )}
-              <Tooltip content={<KeyTip label="Send" keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />} side="top">
-                <button type="button" disabled={sending || !canSend(item, picks, text) || item.unreachable} onClick={() => void send()}
-                  className="inline-flex h-8 shrink-0 items-center rounded-lg bg-interactive px-4 text-[13.5px] font-medium text-text-on-interactive hover:bg-interactive-hover disabled:opacity-50" data-testid="approval-send">
-                  Send
-                </button>
-              </Tooltip>
+              {!composing && sendButton}
             </div>
           )}
         </div>
@@ -510,7 +753,33 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab }: { item: NotifyItem; onS
   );
 }
 
-/** How the reply on this approval was taken, with its one-click fix. Shown only on its own approval (Q-343.3). */
+/** A review summary's labelled lines (T-157), shown with their label in bold. */
+const REVIEW_LABEL = /^(Try it:|Accept means:)\s*/iu;
+
+/**
+ * A to-do review card's subtitle (T-157): its headline, then "Try it:" and "Accept means:", one
+ * per line as the orchestrator wrote them, so the person decides from the card alone.
+ */
+function ReviewSubtitle({ text }: { text: string }) {
+  const lines = text.split('\n');
+  return (
+    <div className="mt-1.5 text-[14px] leading-relaxed text-text-secondary" data-testid="approval-subtitle">
+      {lines.map((line, at) => {
+        const label = REVIEW_LABEL.exec(line);
+        if (label) {
+          return (
+            <p key={at} className="mt-1.5 whitespace-pre-wrap" data-review-part={label[1].toLowerCase().startsWith('try') ? 'try' : 'accept'}>
+              <span className="font-semibold text-text-primary">{label[1]}</span> {line.slice(label[0].length)}
+            </p>
+          );
+        }
+        return <p key={at} className={cn('whitespace-pre-wrap', at === 0 && 'font-medium text-text-primary')} data-review-part={at === 0 ? 'headline' : undefined}>{line}</p>;
+      })}
+    </div>
+  );
+}
+
+/** How the reply on this approval was taken. Shown only on its own approval (Q-343.3). */
 function ReplyNotice({ item }: { item: NotifyItem }) {
   const line = replyLine(item);
   if (!line) return null;
@@ -519,12 +788,6 @@ function ReplyNotice({ item }: { item: NotifyItem }) {
     <div className={cn('mb-2 flex items-start gap-2 rounded-lg px-3 py-2 text-[13px]', TONE_BOX[line.tone])} role="status" data-testid="approval-reply-line" data-tone={line.tone}>
       <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center" aria-hidden="true"><Icon className={cn('h-3.5 w-3.5', TONE_TEXT[line.tone])} /></span>
       <span className={cn('min-w-0 flex-1 leading-snug', TONE_TEXT[line.tone])}>{line.text}</span>
-      {line.fix && (
-        <button type="button" className="shrink-0 font-medium text-interactive hover:underline" data-testid="approval-fix"
-          onClick={() => runNotify({ type: 'fix-reply', id: item.id, as: line.fix?.as ?? 'answer' })}>
-          {line.fix.label}
-        </button>
-      )}
     </div>
   );
 }
@@ -540,8 +803,8 @@ function KeyTip({ label, keys }: { label: string; keys: string }) {
 }
 
 /**
- * One question's options are a radio group (WAI-ARIA): one Tab stop, ↑↓ move and pick, Space picks
- * the focused option. ← → stay put, so they never page away from a focused option. A click on the
+ * One question's options are a radio group (WAI-ARIA): one Tab stop, ↑↓ move and pick, Space or ↩
+ * picks the focused option. ← → stay put, so they never page away from a focused option. A click on the
  * picked option still clears it.
  */
 function radioGroupKey(event: React.KeyboardEvent<HTMLDivElement>, onChoose: (label: string) => void, onTabOut?: () => boolean): void {
@@ -553,6 +816,13 @@ function radioGroupKey(event: React.KeyboardEvent<HTMLDivElement>, onChoose: (la
     if (!event.shiftKey && onTabOut?.()) event.preventDefault();
     return;
   }
+  if (event.key === 'Enter' || (event.key === ' ' && !event.shiftKey)) {
+    // Picks, never clears: Space or ↩ on the picked option leaves it picked, and neither sends (D-653).
+    event.preventDefault();
+    event.stopPropagation();
+    onChoose(options[at].dataset.choice ?? '');
+    return;
+  }
   if (event.shiftKey) return;
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
@@ -560,13 +830,6 @@ function radioGroupKey(event: React.KeyboardEvent<HTMLDivElement>, onChoose: (la
     const next = options[(at + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length];
     next.focus();
     onChoose(next.dataset.choice ?? '');
-    return;
-  }
-  if (event.key === ' ') {
-    // Picks, never clears: Space on the picked option leaves it picked.
-    event.preventDefault();
-    event.stopPropagation();
-    onChoose(options[at].dataset.choice ?? '');
   }
 }
 
@@ -576,17 +839,28 @@ function QuestionBlock({ question, label, picked, disabled, onPick, onChoose, on
 }) {
   // Roving focus: the picked option is the group's one Tab stop, else the first.
   const stop = question.choices.some((choice) => choice.label === picked) ? picked : question.choices[0]?.label;
+  // The pick before the last click: the double click that only selects a word puts it back.
+  const pickedBefore = useRef(picked);
   return (
     <section className="mt-4 rounded-xl border border-border-secondary p-4" data-testid="approval-question">
       <div className="text-[12px] font-medium uppercase tracking-wide text-text-tertiary">{label}</div>
       {showTitle && <p className="mt-1 text-[15px] font-semibold text-text-primary">{question.title}</p>}
       {question.why && <p className="mt-0.5 text-[13px] leading-relaxed text-text-secondary" data-testid="approval-question-why">{question.why}</p>}
       <div className="mt-2 flex flex-col gap-2" role="radiogroup" aria-label={question.title} onKeyDown={(event) => radioGroupKey(event, onChoose, onTabOut)}>
-        {question.choices.map((choice) => {
+        {question.choices.map((choice, at) => {
           const selected = picked === choice.label;
+          // 1 to 9 pick an option of the question with focus (T-88); the number shows on the option.
+          const digit = at < 9 ? String(at + 1) : undefined;
           return (
-            <button
+            <div
               key={choice.label}
+              className={cn(
+                'rounded-lg border',
+                selected ? 'border-interactive bg-interactive/5' : 'border-border-secondary',
+                choice.mark === 'new' && 'border-l-[3px] border-l-status-success',
+              )}
+            >
+            <button
               type="button"
               role="radio"
               aria-checked={selected}
@@ -595,15 +869,21 @@ function QuestionBlock({ question, label, picked, disabled, onPick, onChoose, on
               data-choice={choice.label}
               // Space picks on key down (above); its key-up click would clear the pick again.
               onKeyUp={(event) => { if (event.key === ' ') event.preventDefault(); }}
-              onClick={() => onPick(choice.label)}
+              // A drag across its label or note selects the text to copy, and picks nothing (T-180).
+              data-copyable=""
+              onMouseDown={notePress}
+              onClick={(event) => {
+                if (!endsTextSelection(event)) {
+                  pickedBefore.current = picked;
+                  onPick(choice.label);
+                } else if (event.detail === 2) onChoose(pickedBefore.current ?? '');
+              }}
               className={cn(
-                'flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive disabled:cursor-default disabled:hover:bg-transparent',
-                selected ? 'border-interactive bg-interactive/5' : 'border-border-secondary',
-                choice.mark === 'new' && 'border-l-[3px] border-l-status-success',
-                choice.mark === 'reworded' && 'border-l-[3px] border-l-status-info',
+                'flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive disabled:cursor-default disabled:hover:bg-transparent',
               )}
               data-testid="approval-choice"
               data-mark={choice.mark}
+              aria-keyshortcuts={digit}
             >
               {/* Fixed box: the radio swaps its fill, never its size. */}
               <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 border-border-hover" aria-hidden="true">
@@ -612,18 +892,18 @@ function QuestionBlock({ question, label, picked, disabled, onPick, onChoose, on
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="text-[14.5px] font-semibold text-text-primary">{choice.label}</span>
-                  {choice.recommended && <span className="rounded bg-status-success/10 px-1.5 py-px text-[11.5px] font-medium text-status-success-on-tint">Recommended</span>}
+                  {choice.recommended && (
+                    <span className="rounded bg-status-success/10 px-1.5 py-px text-[11.5px] font-medium text-status-success-on-tint" data-testid="approval-recommended">
+                      Recommended
+                    </span>
+                  )}
                   {choice.mark === 'new' && <span className="rounded bg-status-success/10 px-1.5 py-px text-[11px] font-semibold uppercase tracking-wide text-status-success-on-tint" data-testid="approval-mark">New</span>}
-                  {choice.mark === 'reworded' && <span className="rounded bg-status-info/10 px-1.5 py-px text-[11px] font-semibold uppercase tracking-wide text-status-info-on-tint" data-testid="approval-mark">Reworded</span>}
                 </span>
                 {choice.detail && <span className="mt-0.5 block text-[13px] leading-relaxed text-text-secondary">{choice.detail}</span>}
-                {choice.before && (
-                  <span className="mt-1 block text-[12.5px] leading-relaxed text-text-tertiary line-through" data-testid="approval-was">
-                    was: {choice.before.label !== choice.label ? `${choice.before.label}${choice.before.detail ? `: ${choice.before.detail}` : ''}` : choice.before.detail ?? ''}
-                  </span>
-                )}
               </span>
+              {digit && !disabled && <Kbd size="xs" className="mt-0.5 shrink-0 text-text-tertiary">{digit}</Kbd>}
             </button>
+            </div>
           );
         })}
         {question.removed.map((removed) => (
@@ -643,7 +923,7 @@ function otherMachine(item: NotifyItem): string | undefined {
 }
 
 /**
- * Summary (P4): one HTML page, the asker's own or the one Pane writes from the card, read from the
+ * Explainer (P4): one HTML page, the asker's own or the one Pane writes from the card, read from the
  * machine that holds the approval and shown with scripts and network off, as on the phone.
  */
 function SummaryTab({ item }: { item: NotifyItem }) {
@@ -657,7 +937,7 @@ function SummaryTab({ item }: { item: NotifyItem }) {
     void readSummaryPage(item, dark ? 'dark' : 'light').then((read) => { if (current) setPage(read); });
     return () => { current = false; };
     // A new version rewrites the template; the item's other changes don't.
-  }, [item.id, item.version, item.state, item.reply?.state, dark, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [item.id, item.version, item.state, item.reply?.state, dark, attempt]); // oxlint-disable-line react/exhaustive-deps -- a new version rewrites the page; the item's other changes don't
   const retry = () => {
     setPage(null);
     const machineId = item.machineId ?? LOCAL_MACHINE_ID;
@@ -667,7 +947,7 @@ function SummaryTab({ item }: { item: NotifyItem }) {
   return <SummaryView item={item} page={page} onRetry={retry} />;
 }
 
-/** What the Summary tab shows for a read: loading, the sandboxed page, or why not with Retry. */
+/** What the Explainer tab shows for a read: loading, the sandboxed page, or why not with Retry. */
 export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: SummaryRead | null; onRetry: () => void }) {
   const label = page?.kind === 'page' ? baseName(page.path) : 'Written by Pane';
   const machine = otherMachine(item);
@@ -678,7 +958,7 @@ export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: S
           <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 truncate font-medium text-text-secondary" data-testid="approval-summary-source">{label}</span>
           {machine && <span className="min-w-0 shrink truncate" data-testid="approval-summary-machine">· on {machine}</span>}
-          <span className="shrink-0">· sandboxed, no scripts</span>
+          <span className="shrink-0">· {pageSafetyWords()}</span>
         </div>
         {page?.kind === 'failed' ? (
           <div className="m-auto px-6 text-center text-[13px] text-text-secondary" role="status">
@@ -686,8 +966,8 @@ export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: S
             <button type="button" onClick={onRetry} className="mt-2 font-medium text-interactive hover:underline" data-testid="approval-summary-retry">Retry</button>
           </div>
         ) : <SkeletonSwap loading={page === null} skeleton={<>
-          <LoadingStatus label="Loading the Summary" />
-          {/* A Summary page: its title, a lead paragraph, then a section. */}
+          <LoadingStatus label="Loading the Explainer" />
+          {/* An Explainer page: its title, a lead paragraph, then a section. */}
           <Skeleton className="flex min-h-0 w-full flex-1 flex-col gap-3 bg-surface-primary p-6">
             <Bone className="mb-2 h-6 w-1/2" />
             <Bone className="h-3.5 w-full" /><Bone className="h-3.5 w-11/12" /><Bone className="h-3.5 w-3/5" />
@@ -696,9 +976,8 @@ export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: S
           </Skeleton>
         </>}>
         {(page?.kind === 'page' || page?.kind === 'template') && (
-          // Sandboxed: no scripts, no forms, no navigation; the page's own policy blocks the network. Same origin (never
-          // with scripts) only so Pane's find can read and highlight its text.
-          <iframe title={`Summary: ${item.title}`} sandbox="allow-same-origin" srcDoc={withSummaryPolicy(page.html)} data-find-frame="" className="min-h-0 w-full flex-1 border-0 bg-surface-primary" data-testid="approval-summary-frame" />
+          // Scripts on, walled off on the desktop; scripts off in the web app (ApprovalPageFrame, D-680).
+          <ApprovalPageFrame item={item} html={page.html} title={`Explainer: ${item.title}`} tabKey={SUMMARY_TAB_KEY} tabLabel="Explainer" source={SUMMARY_SOURCE} testId="approval-summary-frame" />
         )}
         </SkeletonSwap>}
       </div>
@@ -706,24 +985,57 @@ export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: S
   );
 }
 
+const SUMMARY_SOURCE = { kind: 'summary' } as const;
+
 function baseName(file: string): string {
   return file.replace(/#.*$/u, '').split(/[\\/]/u).pop() ?? file;
 }
 
 /** A reference: a file in the document viewer, a URL in the in-app browser, another approval in place. */
-function LinkTab({ item, link, onOpenApproval }: { item: NotifyItem; link: NotifyLink; onOpenApproval: (id: string) => void }) {
+export function LinkTab({ item, link, target, onOpenApproval }: { item: NotifyItem; link: NotifyLink; target: string | undefined; onOpenApproval: (id: string) => void }) {
   const activeMachineId = useAllMachinesStore((state) => state.entries.find((entry) => entry.active)?.id ?? LOCAL_MACHINE_ID);
   if ('approval' in link) {
+    // A Q-n is searched only in this card's own Session on its own machine (resolveApprovalLink).
+    if (!target) {
+      return (
+        <div className="p-6 text-[13.5px] text-text-secondary" data-testid="approval-link-missing">
+          <p>{missingLinkWords(item, link.label, link.approval)}</p>
+        </div>
+      );
+    }
     return (
       <div className="p-6 text-[13.5px] text-text-secondary">
         <p>{link.label} is another approval.</p>
-        <button type="button" onClick={() => onOpenApproval(link.approval)} className="mt-2 font-medium text-interactive hover:underline">Open it here</button>
+        <button type="button" onClick={() => onOpenApproval(target)} className="mt-2 font-medium text-interactive hover:underline">Open it here</button>
       </div>
     );
   }
-  if ('url' in link) return <div className="absolute inset-0 flex flex-col"><AutopilotWebPage key={link.url} src={link.url} title={link.label} /></div>;
-  if (linkedFileReadsHere(item, activeMachineId)) return <div className="absolute inset-0 flex flex-col overflow-y-auto"><AutopilotDocument key={link.path} path={link.path} label={link.label} /></div>;
-  return <MachineFileFrame item={item} label={link.label}><MachineDocument key={link.path} item={item} path={link.path} label={link.label} machine={item.machine ?? 'the asking machine'} /></MachineFileFrame>;
+  if (isTabLink(link)) return <ApprovalTabLink item={item} link={link} />;
+  if ('url' in link) return <div className="absolute inset-0 flex flex-col"><WebPage key={link.url} src={link.url} title={link.label} /></div>;
+  const tabKey = linkTabKey(link.path);
+  const page = { item, tabKey, tabLabel: link.label, source: { kind: 'link', path: link.path } } as const;
+  // A page is shown the same way from every machine (D-680): read as text, with its files inline, and run walled off.
+  if (linkedFileReadsHere(item, activeMachineId) && !/\.html?$/iu.test(link.path)) {
+    return <div className="absolute inset-0 flex flex-col overflow-y-auto"><DocumentView key={link.path} path={link.path} label={link.label} onOpenImage={(src) => openImageViewer({ itemId: item.id, tabKey, src })} /></div>;
+  }
+  return <MachineFileFrame item={item} label={link.label}><MachineDocument key={link.path} item={item} path={link.path} label={link.label} machine={item.machine ?? 'this machine'} page={page} /></MachineFileFrame>;
+}
+
+/** Where a Q-n link looks, in words, and the machine when it's another one; `undefined` when a Q-n can't be looked up. */
+function sessionWords(item: NotifyItem): string | undefined {
+  const scope = approvalLinkScope(item);
+  if (!scope) return undefined;
+  const where = scope === 'session' ? "this Session's approvals" : scope === 'pane' ? "this Pane's approvals" : "Autopilot's approvals";
+  const machine = otherMachine(item);
+  return machine ? `${where} on ${machine}` : where;
+}
+
+/** Why an approval link opens nothing: its card is gone, or a Q-n has no card in this one's own place. */
+function missingLinkWords(item: NotifyItem, label: string, ref: string): string {
+  if (leadingQn(ref) !== ref.trim()) return `${label} isn't here any more.`;
+  const where = sessionWords(item);
+  if (!where) return `${label} can't be opened from here: this approval was asked outside a Session or Pane, so ${ref.trim()} could be any caller's. A link by the approval's id opens it.`;
+  return `${label} isn't here any more. Pane looks for ${ref.trim()} only among ${where}, so it won't open another one with that name.`;
 }
 
 /** A file read from the approval's machine, under a header naming the file and, when it's another computer, that machine. */
@@ -736,8 +1048,8 @@ export function MachineFileFrame({ item, label, children }: { item: NotifyItem; 
           <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 truncate font-medium text-text-secondary">{label}</span>
           {machine && <span className="min-w-0 shrink truncate" data-testid="approval-file-machine">· on {machine}</span>}
-          {/* An HTML page from another machine shows as text in a frame with no scripts (MachineDocView). */}
-          <span className="shrink-0">· no scripts</span>
+          {/* An HTML page shows walled off on the desktop, with scripts off in the web app (ApprovalPageFrame). */}
+          <span className="shrink-0">· {pageSafetyWords()}</span>
         </div>
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       </div>
@@ -757,16 +1069,4 @@ function NestedApproval({ item, onBack }: { item: NotifyItem; onBack: () => void
       </div>
     </div>
   );
-}
-
-/** The reply box grows with what's typed, up to half the column, then scrolls (P6). */
-function useGrowingBox(ref: RefObject<HTMLTextAreaElement | null>, value: string): void {
-  useEffect(() => {
-    const box = ref.current;
-    if (!box) return;
-    const column = box.closest('[data-testid="approval-column"]');
-    const limit = Math.max(64, (column?.clientHeight ?? 600) / 2);
-    box.style.height = 'auto';
-    box.style.height = `${Math.min(Math.max(box.scrollHeight, 64), limit)}px`;
-  }, [ref, value]);
 }

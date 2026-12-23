@@ -1,13 +1,24 @@
-import { HealthCardDialog } from './components/machineHealth/HealthCardDialog';
+import { SessionGroupPage } from './components/sessionGroups/SessionGroupPage';
+import { SnoozeBox } from './components/sessionSnooze/SnoozeBox';
+import { TriggerSheet } from './components/triggers/TriggerSheet';
+import { chatTabCreated, chatTabDeleted } from './components/chatTab/useKeptDraft';
+import { HealthCardPopups } from './components/machineHealth/HealthCardPopups';
+import { BrowserLayer } from './components/panels/browser/BrowserLayer';
 import { askAgentAbout, isHealthCard } from './components/machineHealth/healthCardActions';
 import { RemoteConnectionBanner } from './components/RemoteConnectionBanner';
 import { AddDeviceHost } from './components/addDevice/AddDeviceDialog';
+import { StartLinkHost } from './components/startLink/StartLinkDialog';
 import { ConnectionChecklist } from './components/ConnectionChecklist';
 import { useRemoteRuntimeState } from './hooks/useRemoteRuntimeState';
 import { useConnectionPresence } from './hooks/useConnectionPresence';
 import { RemoteWorkspace } from './components/RemoteWorkspace';
+import { MainAreaHost } from './components/createNew/MainAreaHost';
+import { EngageHold, EngageKept } from './components/RemoteSessionView';
+import { endEngageSettling, engageSettled, setEngageLinkUp, useRemoteEngage } from './services/remoteEngage';
 import { TailnetHttpsBanner } from './components/TailnetHttpsBanner';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { followHostAccess } from './stores/readOnlyHostStore';
+import { installPageFocusGuard } from './services/pageFocusGuard';
 import { useIPCEvents } from './hooks/useIPCEvents';
 import { useNotifications } from './hooks/useNotifications';
 import { useResizable } from './hooks/useResizable';
@@ -21,6 +32,7 @@ import { Sidebar } from './components/Sidebar';
 import { SessionView } from './components/SessionView';
 import { PaneChatIntroOffer } from './components/PaneChatIntroOffer';
 import Welcome from './components/Welcome';
+import { welcomeCheckStep, windowMachineForWelcome } from './utils/welcomeCheck';
 import Help, { KeyboardShortcutSheet } from './components/Help';
 import { useCommittedRef } from './hooks/useCommittedRef';
 import { isWritableCodeEditorFocused } from './utils/hotkeyUtils';
@@ -38,20 +50,22 @@ import { ErrorDialog } from './components/ErrorDialog';
 import { PermissionDialog } from './components/PermissionDialog';
 import { DISCORD_INVITE_URL } from './components/DiscordIcon';
 import { ResumeSessionsDialog } from './components/ResumeSessionsDialog';
-import { showActionError, useErrorStore } from './stores/errorStore';
+import { showActionError, useErrorStore, reportActionFailure } from './stores/errorStore';
 import { useSessionStore } from './stores/sessionStore';
+import { openLink } from './utils/openLink';
+import { LinkPopoverHost } from './components/links/LinkPopover';
 import { subscribePanelStatus } from './services/panelStatusSync';
 import { subscribeSessionActivity } from './services/sessionActivitySync';
 import { subscribeAttentionInbox, useAttentionInboxStore } from './stores/attentionInboxStore';
 import { subscribeNotify, useNotifyStore } from './stores/notifyStore';
-import { subscribeAutopilot } from './stores/autopilotStore';
 import { acceleratorFromKeys } from './components/notify/notifyFormat';
 import { openApprovals, toggleApprovals } from './components/approvals/approvalsNavigation';
-import { useConfigStore } from './stores/configStore';
+import { isSessionGroupsEnabled, useConfigStore } from './stores/configStore';
 import { usePanelStore } from './stores/panelStore';
 import { forgetRevealedTerminal, forgetRevealedTerminalsInSession } from './utils/revealedTerminals';
 import { API } from './utils/api';
 import { onOpenSettingsRequest } from './utils/openSettings';
+import { ControllerLayer } from './controller/ControllerLayer';
 import { onOpenFirstRunRequest } from './utils/openFirstRun';
 import { dropLaunchOutline, revealApp } from './utils/launchOutline';
 import { prepareLaunchChat, restoreHostNavigation, restoreLaunchChat, restoreSessionSelection, startHostNavigationMemoryWrites } from './utils/hostNavigationMemory';
@@ -59,6 +73,7 @@ import { useRegionNavigation } from './hooks/useRegionNavigation';
 import { KeySequenceHint } from './components/KeySequenceHint';
 import { KeymapNotice } from './components/KeymapNotice';
 import { RestartToUpdateToast } from './components/RestartToUpdateToast';
+import { ApprovalSentToast } from './components/approvals/ApprovalSentToast';
 import { useRestartToUpdateStore, useRestartToUpdateSync } from './stores/restartToUpdateStore';
 import { createVisibilityAwareInterval } from './utils/performanceUtils';
 import { useWindowActive } from './hooks/useWindowActive';
@@ -86,12 +101,13 @@ import {
   queuePendingEvent,
 } from './services/posthog';
 import type { VersionInfo, VersionUpdateInfo } from './types/session';
-import type { AnalyticsIdentity, TerminalShortcut } from './types/config';
+import type { AnalyticsIdentity, TerminalShortcut } from '../../shared/types/config';
 import type { ResumableSession } from '../../shared/types/panels';
-import { useLoopsRefresh } from './stores/loopsStore';
-import { LoopDrawer } from './components/loops/LoopDrawer';
 import { useFindHotkeys } from './components/find/findRouter';
+import { useExpandHotkeys } from './components/expand/useExpandHotkeys';
 import { useApprovalHotkeys } from './hooks/useApprovalHotkeys';
+import { useSidebarDock } from './hooks/useSidebarDock';
+import { SIDEBAR_RAIL_WIDTH } from './utils/sidebarDock';
 import type { Project } from './types/project';
 import type { SettingsCategoryId, SettingsOpenRequest, SettingsTarget } from './types/settings';
 import type {
@@ -119,12 +135,15 @@ function App() {
   const [isSupportPaneOpen, setIsSupportPaneOpen] = useState(false);
   const [hasCheckedOnboarding, setHasCheckedOnboarding] = useState(false);
   const [completedOnboardingThisSession, setCompletedOnboardingThisSession] = useState(false);
+  /** Onboarding opened by itself on this launch: the person is new to Pane. */
+  const [firstRunThisLaunch, setFirstRunThisLaunch] = useState(false);
   const { visible: windowVisible, focused: windowFocused } = useWindowActive();
   const analyticsCheckStarted = useRef(false);
   const analyticsIdentityPromise = useRef<Promise<AnalyticsIdentity | undefined> | null>(null);
   const appFirstOpenedCaptured = useRef(false);
   const onboardingCheckStarted = useRef(false);
-  const welcomeCheckStarted = useRef(false);
+  /** The Welcome check ran or was skipped for good: only this window's own first load decides (F-5). */
+  const welcomeChecked = useRef(false);
   const supportPromptCheckStarted = useRef(false);
 
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -161,13 +180,23 @@ function App() {
   const sessions = useSessionStore(state => state.sessions);
   const isLoaded = useSessionStore(state => state.isLoaded);
   const activeSessionId = useSessionStore(state => state.activeSessionId);
-  const { fetchConfig, config: appConfig } = useConfigStore();
+  const fetchConfig = useConfigStore((state) => state.fetchConfig);
+  const appConfig = useConfigStore((state) => state.config);
   const terminalShortcuts = appConfig?.terminalShortcuts ?? EMPTY_TERMINAL_SHORTCUTS;
   const { isVisible: shortcutHintsVisible } = useShortcutHintsOverlay();
   useFocusedSurfaceScrolling(activeSessionId);
-  const { connectionState } = useRemoteRuntimeState();
+  const { connectionState, connectionKnown, connectionReadFailed } = useRemoteRuntimeState();
   const shownConnectionCheck = connectionState.check?.outcome !== 'passed' ? connectionState.check ?? null : null;
   const { presence: connectionPresence } = useConnectionPresence(connectionState);
+  // An engage that landed keeps the main area live until the connection says connected (T-132).
+  const engageSettling = useRemoteEngage(state => state.settling === true);
+  useEffect(() => {
+    if (engageSettling && engageSettled(connectionState, connectionPresence)) endEngageSettling();
+  }, [engageSettling, connectionPresence, connectionState.mode, connectionState.status]);
+  // An engage that switched waits, held and marked not sent yet, while the link there is down (QA 1781 F-1).
+  useEffect(() => {
+    setEngageLinkUp(engageSettled(connectionState, connectionPresence));
+  }, [connectionPresence, connectionState.mode, connectionState.status]);
 
   const openSettings = useCallback((target?: SettingsTarget) => {
     if (target) {
@@ -188,10 +217,13 @@ function App() {
     maxWidth: 500,
     storageKey: 'pane-sidebar-width'
   });
+  const sidebarDock = useSidebarDock({ collapsed: sidebarCollapsed, width: sidebarWidth, animate: !sidebarMaximized });
 
 
   useIPCEvents();
-  useLoopsRefresh();
+  useEffect(() => followHostAccess(), []);
+  // An agent's click in a browser tab never takes the person's typing (pageFocusGuard).
+  useEffect(() => installPageFocusGuard(), []);
   const { showNotification } = useNotifications();
 
   // Subscribe to live statuses and reconcile the daemon baseline on attach/reconnect.
@@ -204,8 +236,6 @@ function App() {
 
   // Pane Notify: keep the queue's snapshot, and open the inbox or its settings when main asks.
   useEffect(() => subscribeNotify(), []);
-  // Autopilot (experimental): its snapshot drives the sidebar row and its view.
-  useEffect(() => subscribeAutopilot(), []);
   // Native Wayland may never deliver the answer-all shortcut to Pane, even while it is in front
   // (GNOME 46 has no global-shortcut portal), so the window answers it itself there.
   useEffect(() => {
@@ -241,6 +271,15 @@ function App() {
       openApprovals();
       return;
     }
+    if ('resources' in target) {
+      useNavigationStore.getState().navigateToResources(target.resources);
+      return;
+    }
+    if ('link' in target) {
+      // A link from a floating card: show the Pane it came from, then open the link beside it.
+      void useSessionStore.getState().setActiveSession(target.paneId).then(() => openLink(target.link, target.paneId));
+      return;
+    }
     if ('askAgent' in target) {
       // A health card's Ask an agent from a floating window: this window knows the active machine.
       const item = useNotifyStore.getState().snapshot?.items.find(candidate => candidate.id === target.askAgent);
@@ -265,14 +304,17 @@ function App() {
     const events = window.electronAPI?.events;
     const unsubscribePanel = events?.onPanelDeleted?.((data) => {
       usePanelStore.getState().forgetPanel(data.panelId);
+      chatTabDeleted(data.panelId);
       forgetRevealedTerminal(data.panelId);
     });
+    const unsubscribeCreated = events?.onPanelCreated?.((panel) => chatTabCreated(panel.id, panel.sessionId));
     const unsubscribeSession = events?.onSessionDeleted?.((session) => {
       usePanelStore.getState().forgetSession(session.id);
       forgetRevealedTerminalsInSession(session.id);
     });
     return () => {
       unsubscribePanel?.();
+      unsubscribeCreated?.();
       unsubscribeSession?.();
     };
   }, []);
@@ -297,6 +339,7 @@ function App() {
 
   // Cmd/Ctrl+F, Cmd/Ctrl+G and Shift+Cmd/Ctrl+G find in the focused tab.
   useFindHotkeys();
+  useExpandHotkeys();
 
   // ⇧⌘A, ⌥⌘A, next and previous approval, Group by, and ⌘↩ in an approval (D-381).
   useApprovalHotkeys();
@@ -612,11 +655,19 @@ function App() {
 
     const cleanupDispose = createVisibilityAwareInterval(runCleanup, 60 * 1000);
 
-    // Immediate cleanup when switching sessions
-    const handleSessionSwitch = () => runCleanup();
+    // Defer cleanup out of the click frame so pane switches never block paint
+    let switchCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleSessionSwitch = () => {
+      if (switchCleanupTimer) clearTimeout(switchCleanupTimer);
+      switchCleanupTimer = setTimeout(() => {
+        switchCleanupTimer = null;
+        runCleanup();
+      }, 0);
+    };
     window.addEventListener('session-switched', handleSessionSwitch);
 
     return () => {
+      if (switchCleanupTimer) clearTimeout(switchCleanupTimer);
       cleanupDispose();
       window.removeEventListener('session-switched', handleSessionSwitch);
     };
@@ -651,8 +702,9 @@ function App() {
           // Existing users who upgrade won't have this preference but already have projects.
           const projectsRes = await API.projects.getAll();
           const hasExistingProjects = projectsRes.success && projectsRes.data && projectsRes.data.length > 0;
-          if (!hasExistingProjects) {
-            if (!cancelled) setIsOnboardingOpen(true);
+          if (!hasExistingProjects && !cancelled) {
+            setFirstRunThisLaunch(true);
+            setIsOnboardingOpen(true);
           }
         }
       } catch (error) {
@@ -670,13 +722,15 @@ function App() {
   }, [hasCheckedOnboarding, hasCheckedAnalyticsDefault]);
 
   useEffect(() => {
-    // Show the welcome screen intelligently based on user state.
-    // This should only run once when the app is loaded, not when sessions change
-    // Don't show welcome until onboarding check has completed and its dialog (if any) is closed
-    if (!isLoaded || welcomeCheckStarted.current || !hasCheckedOnboarding || isOnboardingOpen) {
+    // Show the welcome screen intelligently based on user state, once, on this window's own first
+    // load: never again on a host switch, and never for another machine (QA 1781 F-5).
+    const step = welcomeCheckStep({ checked: welcomeChecked.current, isLoaded, hasCheckedOnboarding, isOnboardingOpen, machine: windowMachineForWelcome(connectionKnown, connectionReadFailed, connectionState.mode) });
+    if (step === 'wait') return;
+    welcomeChecked.current = true;
+    if (step === 'skip') {
+      setHasResolvedStartupDialogs(true);
       return;
     }
-    welcomeCheckStarted.current = true;
     let cancelled = false;
 
     const checkInitialState = async () => {
@@ -709,8 +763,8 @@ function App() {
             const isReturningUserWithNoData = !hasProjects && !hasSessions && hasSeenWelcome;
 
 
-            if (isFirstTimeUser || isReturningUserWithNoData) {
-              if (!cancelled) setIsWelcomeOpen(true);
+            if ((isFirstTimeUser || isReturningUserWithNoData) && !cancelled) {
+              setIsWelcomeOpen(true);
               // Mark that welcome has been shown at least once
               await API.preferences.set('welcome_shown', 'true');
             }
@@ -720,16 +774,15 @@ function App() {
         }
 
       } finally {
-        if (!cancelled) setHasResolvedStartupDialogs(true);
+        setHasResolvedStartupDialogs(true);
       }
     };
 
     void checkInitialState();
-    return () => {
-      cancelled = true;
-      welcomeCheckStarted.current = false;
-    };
-  }, [isLoaded, hasCheckedOnboarding, isOnboardingOpen, completedOnboardingThisSession]);
+    // A switch while it reads (the window's data changed under it): what it read may be the other
+    // machine's, so it shows nothing, and it doesn't run again.
+    return () => { cancelled = true; };
+  }, [isLoaded, hasCheckedOnboarding, isOnboardingOpen, completedOnboardingThisSession, connectionKnown, connectionReadFailed, connectionState.mode]);
 
   /**
    * The once-only Support Pane dialog, for users past the first screen with GitHub CLI ready.
@@ -959,19 +1012,6 @@ function App() {
     setIsUpdateDialogOpen(true);
   }, []);
 
-  // Pane's own update dialog, for a host that runs a newer Pane; Settings → General when the check fails.
-  const updatePane = useCallback(async () => {
-    try {
-      const response = await API.checkForUpdates();
-      if (response.success && response.data) {
-        handleUpdateRequest(response.data);
-        return;
-      }
-    } catch (error) {
-      console.warn('Update check failed:', error);
-    }
-    openSettings({ category: 'general', setting: 'check-updates-now' });
-  }, [handleUpdateRequest, openSettings]);
 
   // The release the version check found; a renderer reload loses it, so ask again.
   const openAvailableUpdate = useCallback(async () => {
@@ -1014,17 +1054,20 @@ function App() {
 
   // A row opened on a machine that stopped answering shows why in place of the Pane.
   const offlineMachineShown = useAllMachinesStore(state => state.offlineNotice !== null);
+  // An engage keeps another machine's Session on screen through its switch, taking text (T-132).
+  const engaging = useRemoteEngage(state => state.engaging !== undefined || state.settling === true);
 
   return (
     <ContextMenuProvider>
       <div data-pane-part="app" className="pane-app-shell relative h-screen flex flex-col overflow-hidden bg-bg-primary">
         <div className={isSettingsOpen ? 'hidden' : 'contents'}>
-          <WindowTitleBar projects={projects} sidebarWidth={sidebarWidth} sidebarCollapsed={sidebarCollapsed} controlsSlotRef={setTitleBarControlsSlot} />
+          <WindowTitleBar projects={projects} sidebarWidth={sidebarWidth} sidebarCollapsed={sidebarDock.shownCollapsed} controlsSlotRef={setTitleBarControlsSlot} />
           {/* Settings draws its own title-bar spacer, which the window controls overlap. */}
           <TailnetHttpsBanner />
         </div>
         <RemoteConnectionBanner onSettings={() => openSettings({ category: 'remote-access' })} />
         <AddDeviceHost />
+        <StartLinkHost />
         <div className="pane-main-layout relative flex flex-1 min-h-0">
         <MainProcessLogger />
         {isSettingsOpen && (
@@ -1047,11 +1090,13 @@ function App() {
         {/* Maximized (P4), the sidebar spreads over the main area while this
             placeholder keeps the main area's size, so no terminal refits. */}
         {sidebarMaximized && <div aria-hidden="true" className="flex-shrink-0" style={{ width: `${sidebarWidth}px` }} />}
+        {/* Opening and closing, the sidebar docks: it and the content slide together (useSidebarDock). */}
         <div
+          data-sidebar-dock=""
           className={sidebarMaximized
             ? 'pane-sidebar-slot absolute inset-y-0 left-0 right-0 z-30 overflow-hidden'
-            : 'pane-sidebar-slot pane-reveal flex-shrink-0 overflow-hidden transition-[width] duration-reveal ease-out-strong'}
-          style={sidebarMaximized ? undefined : { width: sidebarCollapsed ? '48px' : `${sidebarWidth}px` }}
+            : 'pane-sidebar-slot flex-shrink-0 overflow-hidden'}
+          style={sidebarMaximized ? undefined : { width: sidebarDock.shownCollapsed ? `${SIDEBAR_RAIL_WIDTH}px` : `${sidebarWidth}px` }}
         >
           <Sidebar
             onAboutClick={() => setIsAboutOpen(true)}
@@ -1061,7 +1106,7 @@ function App() {
             width={sidebarWidth}
             maximized={sidebarMaximized}
             onResize={startResize}
-            collapsed={sidebarCollapsed}
+            collapsed={sidebarDock.shownCollapsed}
             onToggleCollapse={handleToggleSidebar}
             titleBarControlsSlot={titleBarControlsSlot}
             onHelpClick={() => setIsHelpOpen(true)}
@@ -1070,21 +1115,25 @@ function App() {
             onFeedbackClick={() => setIsFeedbackOpen(true)}
             onDiscordClick={() => {
               capture('discord_clicked', { source: 'sidebar' });
-              void window.electronAPI.openExternal(DISCORD_INVITE_URL);
+              void reportActionFailure('Could not open Discord', window.electronAPI.openExternal(DISCORD_INVITE_URL));
             }}
             onUpdateAvailableClick={() => void openAvailableUpdate()}
           />
         </div>
         {/* The checklist carries its own fix buttons, so it never dims. */}
-        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck} covered={sidebarMaximized}>
+        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck && !engaging} covered={sidebarMaximized} dockOverhang={sidebarDock.contentOverhang}>
           {shownConnectionCheck
-            ? <ConnectionChecklist check={shownConnectionCheck} onOpenSettings={openSettings} onUpdatePane={() => void updatePane()} />
+            ? <ConnectionChecklist check={shownConnectionCheck} onOpenSettings={openSettings} />
             : offlineMachineShown
               ? <MachineOfflineView onMachineDetails={() => openSettings({ category: 'remote-access', setting: 'remote-machines' })} />
               : <SessionView />}
+          {!shownConnectionCheck && <EngageHold />}
           <PaneChatIntroOffer suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
-          <HealthCardDialog suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
+          {/* The New Session page draws here, over the view (Profiles on, T-63 round 6). */}
+          <MainAreaHost />
         </RemoteWorkspace>
+        {/* Outside the workspace's dimming: what was typed and not sent stays usable (QA 1781 F-1). */}
+        <EngageKept />
         </div>
         <OnboardingDialog
           isOpen={isOnboardingOpen}
@@ -1100,13 +1149,25 @@ function App() {
           isOpen={isSupportPaneOpen}
           onClose={() => setIsSupportPaneOpen(false)}
         />
+        <BrowserLayer />
         <Welcome isOpen={isWelcomeOpen} onClose={() => setIsWelcomeOpen(false)} />
         <AboutDialog isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} onUpdate={handleUpdateRequest} />
         <FeedbackDialog isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
-        <LoopDrawer />
+        {isSessionGroupsEnabled(appConfig) && <SessionGroupPage />}
+        <SnoozeBox />
+        <TriggerSheet />
         <RestartToUpdateToast />
+        <ApprovalSentToast />
+        <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
         <KeySequenceHint />
-        <KeymapNotice onOpenKeyboardShortcuts={() => openSettings({ category: 'shortcuts', setting: 'keyboard-shortcut-map' })} />
+        <KeymapNotice
+          onOpenKeyboardShortcuts={() => openSettings({ category: 'shortcuts', setting: 'keyboard-shortcut-map' })}
+          firstRun={firstRunThisLaunch}
+          suppressed={!hasCheckedOnboarding || !hasResolvedStartupDialogs || isOnboardingOpen || isWelcomeOpen || isSettingsOpen || isAboutOpen || isFeedbackOpen
+            || isUpdateDialogOpen || isSupportPaneOpen || isResumeDialogOpen || isCommandPaletteOpen || isHelpOpen
+            || isKeyboardShortcutsOpen || isDocsOpen || showCreateSessionDialog || showAddProjectDialog
+            || !!currentError || !!currentPermissionRequest}
+        />
         <UpdateDialog
           isOpen={isUpdateDialogOpen}
           onClose={() => setIsUpdateDialogOpen(false)}
@@ -1127,6 +1188,8 @@ function App() {
         />
         {isResumeDialogOpen && (
           <ResumeSessionsDialog
+            // A host switch brings another host's list: its selection starts over.
+            key={resumableSessions.map(session => session.sessionId).join('\n')}
             isOpen={isResumeDialogOpen}
             onClose={() => setIsResumeDialogOpen(false)}
             sessions={resumableSessions}
@@ -1140,6 +1203,7 @@ function App() {
           onNewPane={handleNewPaneInProject}
         />
         <SessionArchiveConfirmDialog />
+        <ControllerLayer />
         <ArchiveConfirmDialog />
         {showCreateSessionDialog && activeProject && (
           <CreateSessionDialog
@@ -1166,6 +1230,7 @@ function App() {
         />
         <DocsDialog isOpen={isDocsOpen} onClose={() => setIsDocsOpen(false)} />
         <ShortcutHintsOverlay isVisible={shortcutHintsVisible} shortcuts={terminalShortcuts} />
+        <LinkPopoverHost />
         </div>
       </div>
     </ContextMenuProvider>

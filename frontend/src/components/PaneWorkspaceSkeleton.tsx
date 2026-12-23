@@ -80,10 +80,11 @@ function TerminalHeaderSkeleton({ chain }: { chain: string }) {
 }
 
 function DockSkeleton({ height, chain }: { height: number; chain: string }) {
+  const dockRows = Math.max(8, Math.ceil((height - 32) / 16));
   return (
     <div className="flex flex-shrink-0 flex-col border-t border-border-primary" style={{ height }}>
       <TerminalHeaderSkeleton chain={chain} />
-      {height > 32 && <div className="relative min-h-0 flex-1 bg-[var(--color-terminal-bg)]"><TerminalSkeleton chain={chain} /></div>}
+      {height > 32 && <div className="relative min-h-0 flex-1 bg-[var(--color-terminal-bg)]"><TerminalSkeleton chain={chain} rows={dockRows} /></div>}
     </div>
   );
 }

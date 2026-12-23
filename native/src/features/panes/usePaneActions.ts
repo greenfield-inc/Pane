@@ -1,16 +1,28 @@
-import { router } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { Alert } from 'react-native';
 
+import type { NotifySharedState } from '@shared/types/notify';
+import type { TodosSnapshot } from '@shared/types/todos';
+
+import { useDaemon } from '@/daemon';
+import { sessionApprovalToOpen, sessionTodoScope } from '@/features/approvals/sessionApprovals';
+import { openSessionApproval } from '@/features/approvals/SessionApprovalsPill';
+import { TODOS_SNAPSHOT } from '@/features/approvals/useSessionTodoScope';
+import { useOpenFromHome } from '@/features/layout/wideLayout';
 import { useSetSessionPaused, useUpdateSession } from '@/features/sessions/hooks';
+import { toastFailure } from '@/ui';
 
 import { useArchivePane, useDeleteArchivedPane, useMarkPaneSeen, useRestorePane, useSetPanePaused, useToggleFavorite } from './hooks';
 
 /**
  * What a Pane or Session row does on the machine the phone is on: open, pin, pause, archive,
- * restore and delete, each saying what went wrong in an alert.
+ * restore and delete, each saying what went wrong in a toast.
  */
 export function usePaneActions() {
+  const queryClient = useQueryClient();
+  const { profile } = useDaemon();
   const markSeen = useMarkPaneSeen();
+  const open = useOpenFromHome();
   const toggleFavorite = useToggleFavorite();
   const archive = useArchivePane();
   const restorePane = useRestorePane();
@@ -18,16 +30,30 @@ export function usePaneActions() {
   const updateSession = useUpdateSession();
   const setPanePaused = useSetPanePaused();
   const setSessionPaused = useSetSessionPaused();
-  const fail = (title: string) => (error: Error) => Alert.alert(title, error.message);
+  const fail = (title: string) => (error: Error) => toastFailure(title, error);
   const showPauseNote = (note: string | undefined) => { if (note) Alert.alert('Chat tabs keep running', note); };
 
   return {
     openPane(paneId: string) {
       markSeen(paneId);
-      router.push({ pathname: '/pane/[paneId]', params: { paneId } });
+      open({ pathname: '/pane/[paneId]', params: { paneId } });
     },
     openSession(sessionId: string) {
-      router.push({ pathname: '/session/[sessionId]', params: { sessionId } });
+      open({ pathname: '/session/[sessionId]', params: { sessionId } });
+    },
+    /**
+     * A Session row's waiting count (Home's rows and the rail's badge): the Session, with its newest
+     * approval open over it, as the desktop's count opens both. Back from the approval lands in the
+     * Session. When what waits is no approval (a Pane at its terminal prompt), only the Session opens.
+     * The Session's to-dos' approvals count once this computer's to-dos have been read (a Session
+     * screen reads them); until then the newest of the Session's own opens, and the pager it opens
+     * on reads them and lists the rest.
+     */
+    openSessionApprovals(sessionId: string, approvals: NotifySharedState | undefined) {
+      open({ pathname: '/session/[sessionId]', params: { sessionId } });
+      const todos = sessionTodoScope(queryClient.getQueryData<TodosSnapshot>([profile.id, TODOS_SNAPSHOT]), sessionId);
+      const id = sessionApprovalToOpen(approvals, sessionId, todos);
+      if (id) openSessionApproval(sessionId, { id, list: 'waiting' });
     },
     togglePanePinned(paneId: string) {
       toggleFavorite(paneId).catch(fail('Couldn’t update pinned panes'));

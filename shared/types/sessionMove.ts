@@ -14,6 +14,23 @@ export const SESSION_MOVE_MANIFEST_VERSION = 1;
 /** The daemon feature a target reports from `runpane doctor` when it can receive a move. */
 export const SESSION_MOVE_FEATURE = 'session-move';
 
+/** The daemon feature of a target that takes in the text Pane kept for a Session's files (`KeptVersion`). */
+export const FILE_VERSIONS_FEATURE = 'file-versions';
+
+/** The daemon feature of a machine that takes move calls from a computer linked with it (docs/SESSIONS.md). */
+export const LINKED_SESSION_MOVE_FEATURE = 'session-move-linked';
+
+/** A computer linked with the Session's host, which the host reaches over its saved routes. */
+export interface LinkedMoveComputer {
+  /** Its id among the host's saved computers. */
+  id: string;
+  name: string;
+  /** Its Tailscale name, when the host knows one: the same machine in the Tailscale list. */
+  tailnetMachine?: string;
+  /** The host may only watch it, so it can't take a Session. */
+  readOnly?: true;
+}
+
 /** Where a Session record stands in a move. Absent on a Session that never moved. */
 export type SessionMoveState =
   /** Target: being built, no tab running. Removed if the move fails. */
@@ -28,6 +45,8 @@ export interface SessionMoveMark {
   state: SessionMoveState;
   /** The other machine: the target on the source, the source on the target. */
   machine: string;
+  /** Source: the target's id among this host's saved computers, when the move goes over its saved routes. */
+  computerId?: string;
   moveId: string;
   at: string;
 }
@@ -102,6 +121,11 @@ export interface SessionMoveProgress {
   error?: { message: string; next: string };
   /** True once the source froze: a failure from here never restarts tabs on its own. */
   frozen: boolean;
+  /**
+   * While confirming, why the move waits: the target doesn't answer (open Pane there), it answers
+   * without a decision (open the Session there), or its start failed (Check again retries it).
+   */
+  waitReason?: 'unreachable' | 'undecided' | 'startFailed';
   updatedAt: string;
 }
 
@@ -116,6 +140,10 @@ export interface SessionMoveSummary {
   leftBehind: string[];
   /** Env var names set here and not on the target. */
   missingEnv: string[];
+  /** File preview tabs the target didn't carry (the file didn't move with the Session), each with why. */
+  previewsNotCarried?: string[];
+  /** Approvals answered while the move stopped the tabs: they stayed on the source with their answer, each with a note. */
+  approvalsStayed?: string[];
   /** Panes that stayed on the source, paused with their worktree, each with why and what to do. */
   stayedHere?: string[];
 }
@@ -144,11 +172,11 @@ export interface SessionMoveRecord {
  * machines through `machines.run`'s `move-session` command). Each takes one object argument.
  */
 export const SESSION_MOVE_CHANNELS = {
-  /** { sessionId, target } → SessionMovePreflight. Runs every check; stops nothing. */
+  /** { sessionId, target, computerId? } → SessionMovePreflight. Runs every check; stops nothing. `computerId` names a linked computer, reached over its saved routes. */
   check: 'runpane:sessions:move-check',
-  /** { sessionId, target, fix } → SessionMovePreflight, checked again after the fix ran on the target. */
+  /** { sessionId, target, computerId?, fix } → SessionMovePreflight, checked again after the fix ran on the target. */
   fix: 'runpane:sessions:move-fix',
-  /** { sessionId, target } → SessionMoveProgress. Starts the move. */
+  /** { sessionId, target, computerId? } → SessionMoveProgress. Starts the move. */
   start: 'runpane:sessions:move',
   /** { sessionId, recheck? } → SessionMoveProgress | null. recheck asks a silent target again ("Check again"). */
   status: 'runpane:sessions:move-status',
@@ -156,7 +184,7 @@ export const SESSION_MOVE_CHANNELS = {
   stopNow: 'runpane:sessions:move-stop-now',
   /** { sessionId } → SessionMoveProgress. Before the freeze only: restarts the stopped tabs here. */
   cancel: 'runpane:sessions:move-cancel',
-  /** {} → { peers: string[] }. Loopback test machines (unpackaged builds with PANE_MOVE_TEST_PEERS only). */
+  /** {} → { peers: string[], computers: LinkedMoveComputer[] }. Loopback test machines (unpackaged builds with PANE_MOVE_TEST_PEERS only), and the computers linked with this host. */
   peers: 'runpane:sessions:move-peers',
 } as const;
 

@@ -1,15 +1,13 @@
-import type Bull from 'bull';
-import { createRequire } from 'node:module';
 import { getPaneEventSink, getRuntimeConfigManager } from '../core/runtime';
-import { SimpleQueue } from './simpleTaskQueue';
+import { SimpleQueue, type Job } from './simpleTaskQueue';
 import type { Session } from '../types/session';
 import { SessionManager } from './sessionManager';
 import type { WorktreeManager } from './worktreeManager';
 import { WorktreeNameGenerator } from './worktreeNameGenerator';
-import type { AbstractCliManager } from './panels/cli/AbstractCliManager';
+import type { ClaudeCodeManager } from './panels/claude/claudeCodeManager';
 import type { GitDiffManager } from './gitDiffManager';
 import type { ExecutionTracker } from './executionTracker';
-import { formatForDisplay } from '../utils/timestampUtils';
+import { formatForDisplay } from '../../../shared/utils/timestampUtils';
 import * as os from 'os';
 import * as fs from 'fs';
 import { panelManager } from './panelManager';
@@ -25,8 +23,6 @@ import { PaneError } from '../../../shared/paneError';
 import type { RunpanePaneBase } from '../../../shared/types/runpaneOrchestration';
 import { COMMAND_OUTPUT_LIMIT } from '../utils/commandExecutor';
 
-const loadQueueDependency = createRequire(__filename);
-
 /** Worktree folder and default branch names stay this short: a file name holds 255 bytes, and Git adds `.lock` and Pane adds `-N`. */
 const MAX_WORKTREE_NAME_LENGTH = 100;
 
@@ -41,11 +37,10 @@ function fitWorktreeName(name: string): string {
 interface TaskQueueOptions {
   sessionManager: SessionManager;
   worktreeManager: WorktreeManager;
-  claudeCodeManager: AbstractCliManager;
+  claudeCodeManager: ClaudeCodeManager;
   gitDiffManager: GitDiffManager;
   executionTracker: ExecutionTracker;
   worktreeNameGenerator: WorktreeNameGenerator;
-  useSimpleQueue?: boolean;
 }
 
 interface CreateSessionJob {
@@ -65,26 +60,7 @@ interface CreateSessionJob {
   clientRequestId?: string;
 }
 
-export interface SessionCreationJob {
-  id: string | number;
-  data: CreateSessionJob;
-  status?: string;
-  result?: CreateSessionQueueResult;
-  error?: Error;
-  finished?: () => Promise<CreateSessionQueueResult>;
-}
-
-interface SessionCreationQueue {
-  add(data: CreateSessionJob): Promise<SessionCreationJob>;
-  process(concurrency: number, processor: (job: SessionCreationJob) => Promise<CreateSessionQueueResult>): void;
-  on(event: 'active' | 'waiting', listener: (job: SessionCreationJob) => void): this;
-  on(event: 'completed', listener: (job: SessionCreationJob, result: CreateSessionQueueResult) => void): this;
-  on(event: 'failed', listener: (job: SessionCreationJob, error: Error) => void): this;
-  on(event: 'error', listener: (error: Error) => void): this;
-  removeListener(event: 'completed', listener: (job: SessionCreationJob, result: CreateSessionQueueResult) => void): this;
-  removeListener(event: 'failed', listener: (job: SessionCreationJob, error: Error) => void): this;
-  close(): Promise<void>;
-}
+export type SessionCreationJob = Job<CreateSessionJob, CreateSessionQueueResult>;
 
 interface ContinueSessionJob {
   sessionId: string;
@@ -97,6 +73,42 @@ const MAX_CONCURRENT_SETUPS = 2;
 const INSTALL_TIMEOUT_MS = 20 * 60_000;
 
 type ProjectContext = NonNullable<ReturnType<SessionManager['getProjectContextByProjectId']>>;
+
+/** Tells the person why a new worktree starts without the main checkout's node_modules. */
+function describeSkippedNodeModulesCopy(installCommand: string): string {
+  const packageManager = installCommand.split(' ')[0];
+  return `Not copying node_modules: ${packageManager} links it from its store during install`;
+}
+
+/** Tells the person why node_modules was copied although the project's package manager could have linked it. */
+export function describeInstallProgramNotRun(program: string, distribution: string | undefined): string[] {
+  if (!distribution) return [`${program} did not run, so node_modules was copied. Check that ${program} is installed and on the PATH`];
+  return [
+    `${program} did not run in the shell Pane uses for commands in ${distribution}, so node_modules was copied`,
+    `That shell does not read your profile, so ${program} installed with nvm, fnm, Volta or in ~/.local/bin is not found there. Install Node and ${program} for the whole system (for example in /usr/local/bin): sudo corepack enable, or sudo npm i -g ${program}`,
+  ];
+}
+
+/**
+ * pnpm exits with ERR_PNPM_IGNORED_BUILDS when dependencies have build scripts nobody approved.
+ * Returns the lines that say which packages and how to approve them, or null for another failure.
+ */
+export function ignoredBuildsLines(output: string): string[] | null {
+  if (!output.includes('ERR_PNPM_IGNORED_BUILDS')) return null;
+  // The names end at the sentence that follows them: `Ignored build scripts: esbuild@0.21.5, sharp. Run "pnpm approve-builds" ...`.
+  const listed = /Ignored build scripts:(.*)/.exec(output)?.[1] ?? '';
+  const names = listed
+    .split(/[,\s]+/)
+    .map(entry => entry.replace(/\.$/, '').replace(/(?!^)@[^@/]*$/, ''))
+    .filter(entry => /^(@[\w.-]+\/)?[\w.-]+$/.test(entry));
+  const cut = names.indexOf('Run');
+  const packages = [...new Set(cut === -1 ? names : names.slice(0, cut))];
+  const which = packages.length > 0 ? packages.join(', ') : 'some packages';
+  return [
+    `Dependency install failed: pnpm did not run the build scripts of ${which}, because nobody has approved them (ERR_PNPM_IGNORED_BUILDS)`,
+    `To approve them, run pnpm approve-builds in a terminal, or list them in pnpm-workspace.yaml under allowBuilds (onlyBuiltDependencies in pnpm 10), then run pnpm install`,
+  ];
+}
 
 /** One line summarizing worktree file sync failures, or null when nothing failed. */
 function describeFileSyncFailures(failures: WorktreeFileSyncFailure[]): string | null {
@@ -150,10 +162,9 @@ const createSessionQueueResultSchema = boundary.object({
 });
 
 export class TaskQueue {
-  private sessionQueue: SessionCreationQueue;
-  private inputQueue: Bull.Queue<SendInputJob> | SimpleQueue<SendInputJob>;
-  private continueQueue: Bull.Queue<ContinueSessionJob> | SimpleQueue<ContinueSessionJob>;
-  private useSimpleQueue: boolean;
+  private sessionQueue: SimpleQueue<CreateSessionJob, CreateSessionQueueResult>;
+  private inputQueue: SimpleQueue<SendInputJob>;
+  private continueQueue: SimpleQueue<ContinueSessionJob>;
   // Lets a waiter learn the session id as soon as the session exists, so a
   // setup timeout can still report the created session.
   private readonly sessionCreatedListeners = new Map<string, (sessionId: string) => void>();
@@ -168,10 +179,6 @@ export class TaskQueue {
   constructor(private options: TaskQueueOptions) {
     console.log('[TaskQueue] Initializing task queue...');
     
-    // Headless daemon mode still needs the in-process queue when Redis is not
-    // configured, so queue selection cannot depend on Electron globals.
-    this.useSimpleQueue = options.useSimpleQueue ?? !process.env.REDIS_URL;
-    
     // Determine concurrency based on platform
     // Linux has stricter PTY and file descriptor limits, so we reduce concurrency
     const isLinux = os.platform() === 'linux';
@@ -179,45 +186,10 @@ export class TaskQueue {
     
     console.log(`[TaskQueue] Platform: ${os.platform()}, Session concurrency: ${sessionConcurrency}`);
     
-    if (this.useSimpleQueue) {
-      console.log('[TaskQueue] Using SimpleQueue for local in-process queue');
-      
-      this.sessionQueue = new SimpleQueue<CreateSessionJob, CreateSessionQueueResult>('session-creation', sessionConcurrency);
-      this.inputQueue = new SimpleQueue<SendInputJob>('session-input', 10);
-      this.continueQueue = new SimpleQueue<ContinueSessionJob>('session-continue', 10);
-    } else {
-      // Use Bull with Redis
-      const redisOptions = process.env.REDIS_URL ? {
-        redis: process.env.REDIS_URL
-      } : undefined;
-      
-      console.log('[TaskQueue] Using Bull with Redis:', process.env.REDIS_URL || 'default');
-      // Loaded only here: Bull and ioredis are ~75 modules that every launch
-      // without Redis would otherwise compile and run for nothing.
-      const Bull: typeof import('bull') = loadQueueDependency('bull');
+    this.sessionQueue = new SimpleQueue<CreateSessionJob, CreateSessionQueueResult>('session-creation', sessionConcurrency);
+    this.inputQueue = new SimpleQueue<SendInputJob>('session-input', 10);
+    this.continueQueue = new SimpleQueue<ContinueSessionJob>('session-continue', 10);
 
-      this.sessionQueue = new Bull('session-creation', redisOptions || {
-        defaultJobOptions: {
-          removeOnComplete: true,
-          removeOnFail: false
-        }
-      });
-
-      this.inputQueue = new Bull('session-input', redisOptions || {
-        defaultJobOptions: {
-          removeOnComplete: true,
-          removeOnFail: false
-        }
-      });
-
-      this.continueQueue = new Bull('session-continue', redisOptions || {
-        defaultJobOptions: {
-          removeOnComplete: true,
-          removeOnFail: false
-        }
-      });
-    }
-    
     // Add event handlers for debugging
     this.sessionQueue.on('active', (_job: { id: string | number }) => {
       // Job active tracking removed - verbose debug logging
@@ -516,12 +488,28 @@ export class TaskQueue {
     return index === -1 ? undefined : index + 1;
   }
 
-  /** Settles when the Pane's setup finishes, and rejects with its error if setup failed or timed out. */
-  waitForSetup(sessionId: string, timeoutMs?: number): Promise<void> {
+  /** Settles when the Pane's setup finishes, and rejects with its error if setup failed. */
+  waitForSetup(sessionId: string): Promise<void> {
+    return this.setupRuns.get(sessionId) ?? Promise.resolve();
+  }
+
+  /**
+   * Waits at most `timeoutMs` for the Pane's setup: `finished` once it is done, `running` when it
+   * is still going at the deadline (setup keeps running; only this wait ends). Rejects if setup failed.
+   */
+  async waitForSetupWithin(sessionId: string, timeoutMs: number): Promise<'finished' | 'running'> {
     const setup = this.setupRuns.get(sessionId);
-    if (!setup) return Promise.resolve();
-    if (timeoutMs === undefined) return setup;
-    return this.withTimeout(setup, timeoutMs, `Timed out waiting for Pane ${sessionId} setup`);
+    if (!setup) return 'finished';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<'running'>(resolve => { timer = setTimeout(() => resolve('running'), timeoutMs); });
+    const finished = setup.then(() => 'finished' as const);
+    // A failure after the deadline is not this wait's to report: settleSetup records it on the Pane.
+    finished.catch(() => undefined);
+    try {
+      return await Promise.race([finished, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private announceQueuedSetup(sessionId: string, worktreePath: string, ctx: ProjectContext, position: number): void {
@@ -558,7 +546,8 @@ export class TaskQueue {
    */
   async runWorktreeSetup(session: Pick<Session, 'id'>, targetProject: Project, worktreePath: string, ctx: ProjectContext): Promise<void> {
     const { sessionManager } = this.options;
-    // Copy gitignored files (node_modules, .env, ...) before installing over them.
+    // Copy gitignored files (.env, agent config, ...) before the install. node_modules is copied
+    // too, except where the install links it from the package manager's store (pnpm).
     const syncResult = await worktreeFileSyncService.syncWorktree(
       targetProject.path,
       worktreePath,
@@ -568,6 +557,17 @@ export class TaskQueue {
     );
     const syncWarning = describeFileSyncFailures(syncResult.failures);
     if (syncWarning) await this.writeSetupLines(session.id, worktreePath, ctx, [syncWarning]);
+    if (syncResult.nodeModulesCopySkipped && syncResult.installCommand) {
+      await this.writeSetupLines(session.id, worktreePath, ctx, [describeSkippedNodeModulesCopy(syncResult.installCommand)]);
+    }
+    if (syncResult.installProgramNotRun) {
+      await this.writeSetupLines(
+        session.id,
+        worktreePath,
+        ctx,
+        describeInstallProgramNotRun(syncResult.installProgramNotRun, ctx.commandRunner.wslContext?.distribution),
+      );
+    }
     if (syncResult.installCommand) {
       await this.installDependencies(session.id, syncResult.installCommand, worktreePath, ctx);
     }
@@ -697,6 +697,8 @@ export class TaskQueue {
     await this.writeSetupLines(sessionId, worktreePath, ctx, [`Installing dependencies: ${installCommand}`]);
     const startedAt = Date.now();
     try {
+      // On Windows the executor starts the package manager by its full path from the PATH, so a
+      // tracked pnpm.cmd cannot run, and the install's own scripts see an ordinary environment.
       await ctx.commandRunner.execAsync(installCommand, worktreePath, { timeout: INSTALL_TIMEOUT_MS });
       const seconds = Math.round((Date.now() - startedAt) / 1000);
       await this.writeSetupLines(sessionId, worktreePath, ctx, [`Dependencies installed (${seconds} s)`]);
@@ -704,17 +706,20 @@ export class TaskQueue {
       // Best effort, as before: the Pane stays usable and the person can rerun the install.
       console.error(`[TaskQueue] Dependency install failed for session ${sessionId}:`, installError);
       let reason = 'unknown error';
+      let ignoredBuilds: string[] | null = null;
       try {
         const failure = decodeBoundary(installError, boundary.object({
           stderr: boundary.optional(boundary.string),
           stdout: boundary.optional(boundary.string),
           message: boundary.optional(boundary.string),
         }));
+        const output = `${failure.stderr ?? ''}\n${failure.stdout ?? ''}`;
+        ignoredBuilds = ignoredBuildsLines(output);
         reason = installError instanceof Error && 'code' in installError && installError.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
           ? `it printed more than ${COMMAND_OUTPUT_LIMIT / 1024 / 1024} MB of output`
-          : installFailureLine(`${failure.stderr ?? ''}\n${failure.stdout ?? ''}`) ?? firstLine(failure.message ?? reason);
+          : installFailureLine(output) ?? firstLine(failure.message ?? reason);
       } catch { /* "unknown error" still reports the failure. */ }
-      await this.writeSetupLines(sessionId, worktreePath, ctx, [`Dependency install failed: ${reason.slice(0, 200)}. Run ${installCommand} to retry.`]);
+      await this.writeSetupLines(sessionId, worktreePath, ctx, ignoredBuilds ?? [`Dependency install failed: ${reason.slice(0, 200)}. Run ${installCommand} to retry.`]);
     }
   }
 
@@ -792,14 +797,6 @@ export class TaskQueue {
     job: SessionCreationJob,
     timeoutMs = 120_000,
   ): Promise<CreateSessionQueueResult> {
-    if (job.finished) {
-      return this.withTimeout(
-        job.finished().then(result => this.parseSessionCreationResult(result, job.id)),
-        timeoutMs,
-        `Timed out waiting for session creation job ${job.id}`,
-      );
-    }
-
     const simpleJob = job;
     if (simpleJob.status === 'completed') {
       return this.parseSessionCreationResult(simpleJob.result, simpleJob.id);
@@ -939,11 +936,11 @@ export class TaskQueue {
     return Promise.all(jobs);
   }
 
-  async sendInput(sessionId: string, input: string): Promise<Bull.Job<SendInputJob> | { id: string; data: SendInputJob; status: string }> {
+  async sendInput(sessionId: string, input: string): Promise<Job<SendInputJob, unknown>> {
     return this.inputQueue.add({ sessionId, input });
   }
 
-  async continueSession(sessionId: string, prompt: string): Promise<Bull.Job<ContinueSessionJob> | { id: string; data: ContinueSessionJob; status: string }> {
+  async continueSession(sessionId: string, prompt: string): Promise<Job<ContinueSessionJob, unknown>> {
     return this.continueQueue.add({ sessionId, prompt });
   }
 

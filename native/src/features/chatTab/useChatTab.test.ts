@@ -4,6 +4,7 @@ import type { RemoteDaemonClient } from '@shared/remoteClient';
 import type { ChatTabClient, ChatTabView } from '@shared/types/chatTab';
 
 vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove: () => undefined }) } }));
+vi.mock('expo-file-system', () => ({ Directory: class {}, File: class {}, Paths: {} }));
 vi.mock('@/daemon', () => ({ useDaemon: () => { throw new Error('not rendered in this test'); } }));
 const chats = vi.hoisted(() => new WeakMap<object, unknown>());
 vi.mock('./chatTabClient', () => ({ chatTabClient: (client: object) => chats.get(client) }));
@@ -21,7 +22,7 @@ function connection(lastMessage: string) {
   const chat: ChatTabClient = {
     get, history: async () => [], onEvent: () => () => undefined, onState: () => () => undefined,
     send: unused, receipt: unused, unqueue: unused, sendNow: unused, editQueued: unused, clear: unused, stopTask: unused, configure: unused, cancel: unused, permission: unused, answer: unused, restart: unused, signIn: unused,
-    conversations: unused, resume: unused, dismissBanner: unused, agents: unused,
+    conversations: unused, resume: unused, dismissBanner: unused, files: unused, agents: unused,
   };
   // SAFETY: the mocked chatTabClient above only uses this object as a WeakMap key; nothing reads its members.
   const client = {} as RemoteDaemonClient;

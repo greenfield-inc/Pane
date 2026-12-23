@@ -30,6 +30,7 @@ export const AGENTS_CONFIG = {
       "transcriptDirs": [
         ".claude/projects"
       ],
+      "compact": "message",
       "tempDirs": [
         "{tmp}/claude-{uid}"
       ],
@@ -46,7 +47,7 @@ export const AGENTS_CONFIG = {
           "npmShimScript": "@anthropic-ai/claude-code/cli.js",
           "sessionFolderSettingsMeta": "claudeCode"
         },
-        "minimumVersion": "2.1.316",
+        "minimumVersion": "2.1.355",
         "apiKeyEnv": [
           "ANTHROPIC_API_KEY"
         ],
@@ -59,10 +60,14 @@ export const AGENTS_CONFIG = {
           "dontAsk"
         ],
         "terminalConversationsLoad": true,
+        "skills": "meta",
         "paneMcpHttp": true,
         "registryIds": [
           "claude-acp"
-        ]
+        ],
+        "profileModel": "claude-opus-5-6",
+        "provider": "Anthropic",
+        "profileSwitchKeepsConversation": true
       },
       "models": {
         "flag": "--model",
@@ -79,6 +84,27 @@ export const AGENTS_CONFIG = {
             "status"
           ],
           "format": "json-logged-in"
+        }
+      },
+      "naming": {
+        "model": "haiku",
+        "args": [
+          "-p",
+          "--output-format",
+          "json",
+          "--permission-mode",
+          "dontAsk",
+          "--strict-mcp-config",
+          "--tools=",
+          "--disable-slash-commands",
+          "--no-session-persistence"
+        ],
+        "output": "result-json",
+        "settings": {
+          "flag": "--settings",
+          "value": {
+            "disableAllHooks": true
+          }
         }
       },
       "ask": {
@@ -119,6 +145,7 @@ export const AGENTS_CONFIG = {
         ".codex/sessions",
         ".codex/archived_sessions"
       ],
+      "compact": "plain",
       "signIn": [
         "login"
       ],
@@ -128,7 +155,7 @@ export const AGENTS_CONFIG = {
           "package": "@agentclientprotocol/codex-acp",
           "executableEnv": "CODEX_PATH"
         },
-        "minimumVersion": "0.165.0",
+        "minimumVersion": "0.179.0",
         "apiKeyEnv": [
           "OPENAI_API_KEY",
           "CODEX_API_KEY"
@@ -141,9 +168,12 @@ export const AGENTS_CONFIG = {
           "agent-full-access"
         ],
         "terminalConversationsLoad": true,
+        "skills": "dollar",
         "registryIds": [
           "codex-acp"
-        ]
+        ],
+        "profileModel": "gpt-6.3-astra",
+        "provider": "OpenAI"
       },
       "models": {
         "flag": "-m",
@@ -162,6 +192,30 @@ export const AGENTS_CONFIG = {
           ],
           "format": "text"
         }
+      },
+      "naming": {
+        "model": "gpt-6-luna",
+        "args": [
+          "exec",
+          "--ephemeral",
+          "--skip-git-repo-check",
+          "-s",
+          "read-only",
+          "--config",
+          "model_reasoning_effort=low",
+          "--config",
+          "features.hooks=false",
+          "--config",
+          "features.plugins=false",
+          "--config",
+          "features.apps=false"
+        ],
+        "output": "last-message-file",
+        "mcpList": [
+          "mcp",
+          "list",
+          "--json"
+        ]
       },
       "ask": {
         "args": [
@@ -368,6 +422,92 @@ export const AGENTS_CONFIG = {
       ],
       "models": {
         "flag": "--model"
+      }
+    },
+    "agy": {
+      "title": "Antigravity",
+      "label": "Antigravity",
+      "icon": "agy",
+      "description": "Open an Antigravity CLI terminal tab and allow the initial input to drive the agent.",
+      "executables": [
+        "agy"
+      ],
+      "terminal": {
+        "args": [],
+        "fullAccessArgs": [
+          "--dangerously-skip-permissions"
+        ],
+        "hotkey": "mod+alt+shift+a",
+        "configDir": ".agents",
+        "session": {
+          "flag": "--conversation",
+          "minimumVersion": "1.5.18",
+          "idPattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "idFlags": [
+            "--resume",
+            "-r"
+          ],
+          "exitIdPattern": "^Resume with -c \\(or command below\\):[ \\t]*\\r?\\nagy --conversation=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})[ \\t]*\\r?$",
+          "idLog": {
+            "flag": "--log-file",
+            "dir": ".gemini/antigravity-cli/log",
+            "pidPattern": "I\\d{4} [\\d:.]+ +\\d+ server\\.go:\\d+\\] Starting language server process with pid (\\d+)$",
+            "idPattern": "I\\d{4} [\\d:.]+ +\\d+ (?:server\\.go:\\d+\\] Created conversation|conversation_manager\\.go:\\d+\\] (?:Forwarding user message to conversation|Streaming conversation)) ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\\b"
+          },
+          "selectors": [
+            "--continue",
+            "-c",
+            "--resume",
+            "-r",
+            "--prompt-interactive",
+            "-i",
+            "--print",
+            "-p",
+            "--prompt",
+            "--remote-agent"
+          ]
+        }
+      },
+      "install": {
+        "url": "https://antigravity.google/docs/getting-started",
+        "command": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        "fallbackPaths": [
+          "$HOME/.local/bin/agy"
+        ]
+      },
+      "transcriptDirs": [
+        ".gemini/antigravity-cli/conversations"
+      ],
+      "signIn": [
+        "acp",
+        "--login"
+      ],
+      "chat": {
+        "args": [
+          "acp"
+        ],
+        "minimumVersion": "1.5.18",
+        "apiKeyEnv": [
+          "GEMINI_API_KEY"
+        ],
+        "fullAccess": {
+          "args": true
+        },
+        "terminalConversationsLoad": true,
+        "registryIds": [
+          "antigravity-acp"
+        ]
+      },
+      "models": {
+        "flag": "--model",
+        "effortFlag": "--effort",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       }
     }
   }

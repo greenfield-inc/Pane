@@ -29,6 +29,8 @@ interface XtermOptionsLike {
 }
 
 interface XtermLike extends XtermOptionsLike {
+  cols: number;
+  rows: number;
   element?: HTMLElement;
   getSelection(): string;
   scrollLines(lines: number): void;

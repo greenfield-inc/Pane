@@ -1,10 +1,16 @@
 import fs from 'fs/promises';
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync, type SpawnOptions } from 'child_process';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SkillCacheManager } from './skillCacheManager';
 import { buildPaneHomeSkill } from './paneHomeSkill';
+import { withTodosText } from '../../../shared/todosText';
+import { readAutoContinueFrom } from './autoContinue/autoContinueFeature';
+import { readProfilesSwitchFrom } from './agentFarm/profilesFeature';
+import { prepareSessionWorkspace } from './sessionWorkspace';
+import yaml from 'js-yaml';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
 function normalizePathSeparators(value: string): string {
   return value.replace(/\\/g, '/');
@@ -56,6 +62,45 @@ const pythonExecutable = pythonProbe.status === 0
   ? pythonProbe.stdout.trim()
   : 'python3';
 
+interface ProcessResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+// Every process a test starts, so cleanup can wait for each one to exit
+// before it removes the directory they run in. On Windows a directory a
+// running process still uses cannot be removed (ENOTEMPTY / EBUSY).
+const startedProcesses = new Set<Promise<ProcessResult>>();
+
+// Runs a process without blocking the event loop (so Vitest's timeout fires
+// on time) and resolves when it exits.
+function runProcess(command: string, args: string[], options: SpawnOptions = {}): Promise<ProcessResult> {
+  const run = new Promise<ProcessResult>((resolve) => {
+    const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
+    child.stderr?.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+    child.on('error', (error) => resolve({ status: null, stdout, stderr: stderr + String(error) }));
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+  startedProcesses.add(run);
+  void run.finally(() => startedProcesses.delete(run));
+  return run;
+}
+
+async function waitForStartedProcesses(): Promise<void> {
+  while (startedProcesses.size > 0) {
+    await Promise.allSettled([...startedProcesses]);
+  }
+}
+
+// A test that starts Python, which starts Node, waits on real process
+// startup: about 0.3-0.5 s each on an idle Windows machine and several times
+// that on a busy CI runner. Each such test states its own bound from this.
+const PROCESS_START_BUDGET_MS = 2_500;
+
 async function writeLocalRunpaneStub(root: string, source: string): Promise<string | undefined> {
   const cliPath = path.join(root, 'packages', 'runpane', 'dist', 'cli.js');
   await fs.mkdir(path.dirname(cliPath), { recursive: true });
@@ -93,10 +138,12 @@ describe('SkillCacheManager Pane Chat guide', () => {
       process.env.PANE_DIR = originalPaneDir;
     }
 
+    await waitForStartedProcesses();
     if (tempDir) {
       await fs.rm(tempDir, { recursive: true, force: true });
       tempDir = undefined;
     }
+    readProfilesSwitchFrom(() => undefined);
   });
 
   it('points the Pane Chat entry skill only at files that exist before any sync', async () => {
@@ -179,8 +226,7 @@ describe('SkillCacheManager Pane Chat guide', () => {
         "process.stderr.write('daemon-stderr\\n');",
         'process.exit(3);',
       ].join('\n'));
-      const result = spawnSync(pythonExecutable, [manager.paneWatchScriptPath, '--once'], {
-        encoding: 'utf8',
+      const result = await runProcess(pythonExecutable, [manager.paneWatchScriptPath, '--once'], {
         cwd: tempDir,
         env: localCliEnvironment(shimDirectory),
       });
@@ -200,8 +246,7 @@ describe('SkillCacheManager Pane Chat guide', () => {
       const shimDirectory = path.join(tempDir, 'unsafe-shim-bin');
       await fs.mkdir(shimDirectory, { recursive: true });
       await fs.writeFile(path.join(shimDirectory, 'runpane.cmd'), '@echo off\r\nexit /b 99\r\n', 'utf8');
-      const result = spawnSync(pythonExecutable, [manager.paneWatchScriptPath, '--once'], {
-        encoding: 'utf8',
+      const result = await runProcess(pythonExecutable, [manager.paneWatchScriptPath, '--once'], {
         cwd: tempDir,
         env: { ...process.env, PATH: shimDirectory },
       });
@@ -211,7 +256,10 @@ describe('SkillCacheManager Pane Chat guide', () => {
     },
   );
 
-  it('writes an executable, daemon-dependent fallback watcher', async () => {
+  // Starts real processes: py_compile, then seven watcher runs side by side,
+  // each one Python that starts up to three Node processes in turn. That is at
+  // most five process starts in sequence, so the bound is six start budgets.
+  it('writes an executable, daemon-dependent fallback watcher', { timeout: 6 * PROCESS_START_BUDGET_MS }, async () => {
     const manager = new SkillCacheManager();
     await manager.ensurePaneChatGuide();
     const watcher = await fs.readFile(manager.paneIdleWatchScriptPath, 'utf8');
@@ -232,8 +280,8 @@ describe('SkillCacheManager Pane Chat guide', () => {
     expect(watcher).toContain('sys.stdout.reconfigure(encoding="utf-8", errors="replace")');
     expect(watcher).toContain('installed_cli = Path(executable).parent / "node_modules"');
     expect(watcher).not.toContain('panels submit');
-    const compiled = spawnSync(pythonExecutable, ['-m', 'py_compile', manager.paneWatchScriptPath, manager.paneIdleWatchScriptPath]);
-    expect(compiled.status).toBe(0);
+    const compiled = await runProcess(pythonExecutable, ['-m', 'py_compile', manager.paneWatchScriptPath, manager.paneIdleWatchScriptPath]);
+    expect(compiled.status, compiled.stderr).toBe(0);
     if (!tempDir) throw new Error('expected test temp directory');
     const shimDirectory = await writeLocalRunpaneStub(tempDir, `
 const args = process.argv.slice(2);
@@ -252,56 +300,51 @@ const payload = payloads[panel] ?? ${JSON.stringify({ ok: true, paneId: 'pane-re
 process.stdout.write(JSON.stringify(payload) + '\\n');
 `);
     const env = localCliEnvironment(shimDirectory);
-    const options = { encoding: 'utf8' as const, cwd: tempDir, env };
-    const success = spawnSync(pythonExecutable, [manager.paneIdleWatchScriptPath, '--once', 'panel-1:Démo雪'], options);
+    const options = { cwd: tempDir, env };
+    const watch = (targets: string[], runEnv: NodeJS.ProcessEnv = env) =>
+      runProcess(pythonExecutable, [manager.paneIdleWatchScriptPath, '--once', ...targets], { ...options, env: runEnv });
+    // Each run is its own process with its own arguments, so they run side by side.
+    const [success, working, classifiedError, failure, invalidJson, malformedTarget, malformedInterval] = await Promise.all([
+      watch(['panel-1:Démo雪']),
+      watch(['working:Working']),
+      watch(['error:Broken']),
+      watch(['panel-1:Demo', 'bad:Broken']),
+      watch(['array:Broken']),
+      watch(['missing-separator']),
+      watch(['panel-1:Demo'], { ...env, IDLE_INTERVAL: 'not-a-number' }),
+    ]);
     expect(success.status).toBe(0);
     expect(success.stdout).toContain('IDLE Démo雪 3m pane pane-real panel panel-1');
     expect(success.stdout).not.toContain('pane Démo雪');
-    const working = spawnSync(pythonExecutable, [
-      manager.paneIdleWatchScriptPath,
-      '--once',
-      'working:Working',
-    ], options);
     expect(working.status).toBe(0);
     expect(working.stdout).not.toContain('IDLE Working');
-    const classifiedError = spawnSync(pythonExecutable, [
-      manager.paneIdleWatchScriptPath,
-      '--once',
-      'error:Broken',
-    ], options);
     expect(classifiedError.status).toBe(2);
     expect(classifiedError.stdout).toContain('WATCH ERROR fallback-panel Broken pane pane-real panel error');
-    const failure = spawnSync(pythonExecutable, [
-      manager.paneIdleWatchScriptPath,
-      '--once',
-      'panel-1:Demo',
-      'bad:Broken',
-    ], options);
     expect(failure.status).toBe(2);
     expect(failure.stdout).toContain('WATCH ERROR RuntimeError: screen-failed panel bad');
-    const invalidJson = spawnSync(pythonExecutable, [
-      manager.paneIdleWatchScriptPath,
-      '--once',
-      'array:Broken',
-    ], options);
     expect(invalidJson.status).toBe(2);
     expect(invalidJson.stdout).toContain('WATCH ERROR RuntimeError: screen-invalid panel array');
-    const malformedTarget = spawnSync(pythonExecutable, [
-      manager.paneIdleWatchScriptPath,
-      '--once',
-      'missing-separator',
-    ], options);
     expect(malformedTarget.status).toBe(2);
     expect(malformedTarget.stdout).toContain('WATCH ERROR ValueError: targets must use PANEL_ID:NAME');
     expect(malformedTarget.stderr).toBe('');
-    const malformedInterval = spawnSync(pythonExecutable, [
-      manager.paneIdleWatchScriptPath,
-      '--once',
-      'panel-1:Demo',
-    ], { ...options, env: { ...env, IDLE_INTERVAL: 'not-a-number' } });
     expect(malformedInterval.status).toBe(2);
     expect(malformedInterval.stdout).toContain('WATCH ERROR ValueError: invalid literal for int()');
     expect(malformedInterval.stderr).toBe('');
+  });
+
+  it('writes skill frontmatter that a YAML parser reads, descriptions intact', async () => {
+    const manager = new SkillCacheManager();
+    await manager.ensurePaneChatGuide();
+    const files = [manager.paneChatOrchestratorSkillPath];
+    for (const skill of await fs.readdir(manager.paneChatSkillsRoot)) files.push(path.join(manager.paneChatSkillsRoot, skill, 'SKILL.md'));
+
+    for (const file of files) {
+      const text = await fs.readFile(file, 'utf8');
+      const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
+      const line = /^description: (.*)$/m.exec(frontmatter)?.[1] ?? '';
+      const { description } = decodeBoundary(yaml.load(frontmatter), boundary.object({ description: boundary.string }));
+      expect(description, file).toBe(line.replace(/^"(.*)"$/, '$1'));
+    }
   });
 
   it('writes project-scoped pane-orchestrator skills for Codex and Claude', async () => {
@@ -319,6 +362,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     expect(codexSkill).toBe(canonicalSkill);
     expect(claudeSkill).toBe(canonicalSkill);
     expect(canonicalSkill).toContain('name: pane-orchestrator');
+    expect(canonicalSkill).not.toContain('Skip in Sessions');
     const guidePath = path.join(path.dirname(path.dirname(manager.paneChatOrchestratorSkillPath)), 'skills', 'pane-orchestration', 'SKILL.md');
     expect(normalizePathSeparators(canonicalSkill)).toContain(normalizePathSeparators(guidePath));
     await expect(fs.access(guidePath)).resolves.toBeUndefined();
@@ -403,13 +447,16 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       expect(variant).toContain("--links '[{\"label\":\"Plan\",\"path\":\"<absolute file>\"}");
       expect(variant).toContain('`runpane notify --relays <item> ...`');
       expect(variant).toContain('`reply: Q-n → "<their words>" (picked: <picks>) (by you)`');
-      expect(variant).toContain('`runpane notify --took <id|Q-n> question`');
+      expect(variant).not.toContain('--took');
       expect(variant).toContain('never post a second approval for it');
       expect(variant).toContain('about 80 to 100 characters on one line');
       expect(variant).toContain('`runpane inbox ack <item> --decision <D-n>`');
-      expect(variant).toContain('stop its background command (TaskStop in Claude Code)');
-      expect(variant).toContain('When you start, resume or wake, reconcile your open background calls');
-      expect(variant).toContain('Approvals survive a restart.');
+      expect(variant).toContain('`runpane notify --close <id|Q-n>`: stopping its background command no longer closes the card.');
+      expect(variant).not.toContain('TaskStop');
+      expect(variant).toContain('When you start, resume or wake, reconcile your posted items');
+      expect(variant).toContain('Approvals survive a restart and their commands ending.');
+      // A card outlives the command waiting on it, so nothing tells an orchestrator to keep one alive.
+      expect(variant).toContain('never keep it alive with `nohup`');
       expect(variant).not.toContain('Pane keeps no approvals');
       expect(variant).toContain('If notify returns `unavailable` because Approvals is off ("Approvals are off in Pane."), ask in this tab as before.');
     }
@@ -510,7 +557,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       expect(variant).toContain('## Keep the Session tidy');
       expect(variant).toContain('Clean up as you go, without asking.');
       expect(variant).toContain('Keep one status document for this Session at `session/index.html` in the Session folder, and update it in place.');
-    expect(variant).toContain("Pane shows it in the Session's Overview tab, so never open it as a tab.");
+    expect(variant).toContain("Pane shows it in the Session's Overview, in the right sidebar, so never open it as a tab.");
     expect(variant).toContain('untracked file elsewhere in the worktree keeps its Pane from archiving');
       expect(variant).toContain('runpane panels close --panel <id> --yes --json');
       expect(variant).toContain('runpane panes archive --pane <id> --dry-run --json');
@@ -520,6 +567,120 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       expect(variant).not.toContain('#654');
       expect(variant).not.toMatch(/archiv[^.]*approv|approv[^.]*archiv/i);
     }
+  });
+
+  it('tells agents about Auto-continue only while it is on, and only where Pane can type', async () => {
+    const manager = new SkillCacheManager();
+    const sessionId = '__orchestration_session_auto__';
+    const instructions = async (instructionMode?: 'minimal' | 'custom') => {
+      // SAFETY: this fixture supplies the Session identity, goal, mode and orchestrator tab used by the instructions.
+      const record = { id: sessionId, name: 'Auto', goal: '', agent: 'claude', panelIds: { claude: 'boss' }, instructionMode } as never;
+      const folder = prepareSessionWorkspace(sessionId, undefined, record);
+      return fs.readFile(path.join(folder, 'AGENTS.md'), 'utf8');
+    };
+    const written = async () => {
+      await manager.ensurePaneChatGuide();
+      return {
+        session: await instructions(),
+        guides: await Promise.all([
+          manager.paneChatOrchestratorSkillPath,
+          path.join(manager.paneChatSkillsRoot, 'pane-orchestration', 'SKILL.md'),
+        ].map(file => fs.readFile(file, 'utf8'))),
+      };
+    };
+    const mentions = /auto-continue|From Pane, workers/i;
+    let on = false;
+    let tab: 'chat' | 'terminal' = 'chat';
+    readAutoContinueFrom({ config: () => ({ autoContinueSessions: on, usePtyHost: true }), tabType: () => tab });
+    try {
+      const off = await written();
+      for (const text of [off.session, ...off.guides]) expect(text).not.toMatch(mentions);
+      expect(off.session).toContain('with your watch armed, is fine');
+
+      on = true;
+      const chat = await written();
+      for (const text of [chat.session, ...chat.guides]) {
+        expect(text).toMatch(mentions);
+        expect(text).not.toContain('pane:auto-continue');
+      }
+      expect(chat.session).toContain("Don't run runpane watch for this Session");
+      expect(chat.session).not.toContain('with your watch armed');
+      for (const mode of ['minimal', 'custom'] as const) {
+        const text = await instructions(mode);
+        expect(text).toContain("Don't run runpane watch for this Session");
+        expect(text).not.toContain('runpane watch --session');
+      }
+
+      // Pane can't type into a terminal under the isolated PTY host, so that orchestrator keeps its watch.
+      tab = 'terminal';
+      expect((await written()).session).toBe(off.session);
+      expect(await instructions('minimal')).toContain('runpane watch --session');
+    } finally {
+      readAutoContinueFrom({ config: () => undefined, tabType: () => undefined });
+    }
+  });
+
+  it('writes no To-dos text for agents, and replaces what an earlier Pane installed with it', async () => {
+    const manager = new SkillCacheManager();
+    const todoText = /to-do|todos|--todo/i;
+    // Not Pane's To-dos: code TODOs (refactor), other tools' todos (rewrite-simply), the status page's CSS.
+    const notPaneTodos = new Set(['refactor/SKILL.md', 'rewrite-simply/SKILL.md']);
+    const written = async () => {
+      const files = new Map([
+        ['Session folder AGENTS.md', await fs.readFile(path.join(prepareSessionWorkspace('flag-flip'), 'AGENTS.md'), 'utf8')],
+        ['pane-orchestrator (Pane Chat)', await fs.readFile(manager.paneChatOrchestratorSkillPath, 'utf8')],
+        ['pane-orchestrator (Claude)', await fs.readFile(manager.claudePaneOrchestratorSkillPath, 'utf8')],
+        ['pane-orchestrator (Cursor)', await fs.readFile(manager.cursorPaneOrchestratorRulePath, 'utf8')],
+        ['runtime context', await fs.readFile(manager.paneChatRuntimeContextPath, 'utf8')],
+      ]);
+      for (const root of [manager.paneChatSkillsRoot, manager.claudeProjectSkillsRoot, manager.codexProjectSkillsRoot]) {
+        for (const skill of await fs.readdir(root)) {
+          const file = path.join(root, skill, 'SKILL.md');
+          if (!notPaneTodos.has(`${skill}/SKILL.md`)) files.set(file, await fs.readFile(file, 'utf8'));
+        }
+      }
+      return files;
+    };
+
+    await manager.ensurePaneChatGuide();
+    for (const [name, text] of await written()) {
+      // The checkout's own folder may be named for a to-do; it isn't text Pane wrote.
+      expect(text.split(path.join(__dirname, '..', '..', '..')).join('<repo>').match(todoText)?.[0], name).toBeUndefined();
+      expect(text, name).not.toContain('pane:todos');
+    }
+
+    // As a Pane with To-dos on left it: the skill with its To-dos parts, and that install's hash.
+    const manifestPath = path.join(path.dirname(manager.paneChatSkillsRoot), 'installed.json');
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    const skill = path.join(manager.paneChatSkillsRoot, 'runpane', 'SKILL.md');
+    const clean = await fs.readFile(skill, 'utf8');
+    await fs.writeFile(skill, `${clean}\nRun \`runpane todos list\`.\n`);
+    expect(manifest.bundleHash).toContain(':todos-off');
+    await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, bundleHash: manifest.bundleHash.replace(':todos-off', '') }));
+    await new SkillCacheManager().start();
+    expect(await fs.readFile(skill, 'utf8')).toBe(clean);
+  });
+
+  it('installs the linked-worker launch text only while Profiles is on; off keeps the earlier text (T-83 P3, review F-2)', async () => {
+    const manager = new SkillCacheManager();
+    const installed = () => fs.readFile(path.join(manager.paneChatSkillsRoot, 'pane-orchestration', 'SKILL.md'), 'utf8');
+
+    await manager.ensurePaneChatGuide();
+    const off = (await installed()).replace(/\s+/g, ' ');
+    expect(off).toContain('"agent-farm run <profile>:<variant> --arg parent=<absolute status file> --arg source=<absolute source>"');
+    expect(off).toContain('`--agent-farm <profile>:<variant> --arg key=value …` for an Agent Farm profile, with `--initial-input`');
+    expect(off).not.toContain('--parent <your token>');
+    expect(off).not.toContain('Launch links');
+    expect(off).not.toContain('pane:profiles');
+    expect(off).not.toContain('pane:no-profiles');
+
+    readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: true }));
+    await manager.ensurePaneChatGuide();
+    const on = (await installed()).replace(/\s+/g, ' ');
+    expect(on).toContain('Agent Farm linked agents:');
+    expect(on).toContain('add `--parent <your token>`, the token your Launch links print, for a linked agent');
+    expect(on).not.toContain('<profile>:<variant>');
+    expect(on).not.toContain('pane:profiles');
   });
 
   it('installs the wrap-up skill only where Session orchestrators look, not in the home skill workers get', async () => {
@@ -543,7 +704,8 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
 
     expect(normalizePathSeparators(manager.cursorPaneOrchestratorRulePath)).toContain('/.cursor/rules/pane-orchestrator.mdc');
     expect(rule.startsWith('---\n')).toBe(true);
-    expect(rule).toContain('alwaysApply: true');
+    expect(rule).toContain('alwaysApply: false');
+    expect(rule).toContain('Skip when AGENTS.md has a Pane essentials section');
     expect(rule).not.toContain('name: pane-orchestrator');
     expect(rule).toContain('You are the user\'s Session orchestrator; associated Panes are the');
     expect(rule).toContain(canonicalSkill.split('---\n').slice(2).join('---\n').trim().slice(0, 120));
@@ -580,7 +742,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     for (const root of [manager.codexProjectSkillsRoot, manager.claudeProjectSkillsRoot]) {
       const installed = await fs.readdir(root);
       expect(installed).toEqual(expect.arrayContaining([...bundledSkills, 'pane-orchestrator']));
-      await expect(fs.readFile(path.join(root, 'runpane', 'SKILL.md'), 'utf8')).resolves.toBe(bundledRunpane);
+      await expect(fs.readFile(path.join(root, 'runpane', 'SKILL.md'), 'utf8')).resolves.toBe(withTodosText(bundledRunpane, false));
     }
     const font = path.join('orchestrate-sessions', 'assets', 'status-page', 'inter-latin-wght-normal.woff2');
     expect((await fs.readFile(path.join(manager.paneChatSkillsRoot, font))).equals(await fs.readFile(path.join(bundleRoot, font)))).toBe(true);
@@ -588,6 +750,41 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     await expect(fs.access(retired)).rejects.toThrow();
     await expect(fs.readFile(usersSkill, 'utf8')).resolves.toBe('# old\n');
     await expect(fs.readFile(usersAgent, 'utf8')).resolves.toBe('# old\n');
+  });
+
+  it.skipIf(process.platform === 'win32')("runs Pane's installed status-page renderer from the Session's command, under a data root with a space (C5)", async () => {
+    const spaced = path.join(tempDir ?? '', "Pane O'Data");
+    vi.stubEnv('PANE_DIR', spaced);
+    try {
+      await new SkillCacheManager().start();
+      const agents = await fs.readFile(path.join(prepareSessionWorkspace('renderer-run'), 'AGENTS.md'), 'utf8');
+      const command = /(node '(?:[^']|'\\'')+') <status\.json> session\/index\.html/.exec(agents.replace(/\s+/g, ' '))?.[1];
+      expect(command, 'the Session AGENTS.md names the renderer as one quoted word').toBeDefined();
+      const guide = /Render it again at each change the file (.+?) lists\./.exec(agents.replace(/\s+/g, ' '))?.[1] ?? '';
+      await expect(fs.access(guide)).resolves.toBeUndefined();
+      const example = path.join(spaced, 'skills', 'pane-chat', 'skills', 'orchestrate-sessions', 'assets', 'status-page', 'example-status.json');
+      const out = path.join(spaced, 'out page.html');
+      const run = spawnSync('/bin/sh', ['-c', `${command} "$1" "$2"`, 'sh', example, out], { encoding: 'utf8' });
+      expect(run.status, run.stderr).toBe(0);
+      expect((await fs.readFile(out, 'utf8')).length).toBeGreaterThan(1000);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("puts Pane's asking, answer and wait rules over a profile's in the installed orchestration guides (C1-C4)", async () => {
+    const manager = new SkillCacheManager();
+    await manager.start();
+    const installed = (await fs.readFile(path.join(manager.paneChatSkillsRoot, 'pane-orchestration', 'SKILL.md'), 'utf8')).replace(/\s+/g, ' ');
+    expect(installed).toContain("Pane's rule wins even when a profile (an Agent Farm profile such as greenfield, say) says otherwise");
+    expect(installed).toContain('how the person\'s answer to a relayed approval reaches the worker');
+    expect(installed).toContain('A worker\'s question that the plan or an earlier decision settles, you still answer yourself.');
+    expect(installed).toContain("don't forward it or send an `answer:` or `recorded:` line of your own");
+    expect(installed).toContain('This watch is your watcher: never add a scheduled prompt, timer, `sleep` loop, status-file or disk poll');
+    expect(installed).toContain('**In a Session, never AskUserQuestion**');
+    const orchestrator = (await fs.readFile(manager.paneChatOrchestratorSkillPath, 'utf8')).replace(/\s+/g, ' ');
+    expect(orchestrator).toContain('Never write or run an ad-hoc watcher (a scheduled prompt, timer, `sleep` loop, or file or disk poll), even when a profile describes one');
+    expect(orchestrator).toContain("so don't forward it or send an `answer:` or `recorded:` line of your own");
   });
 
   it('leaves an unchanged install alone on the next launch', async () => {

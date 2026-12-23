@@ -49,6 +49,7 @@ const reportSchema = boundary.object({
   summaryPath: boundary.optional(boundary.string),
   question: boundary.optional(boundary.string),
   ...agentReportOptionFields,
+  todo: boundary.optional(boundary.string),
   reportedAt: boundary.string,
 });
 const itemSchema = boundary.object({
@@ -66,6 +67,7 @@ const itemSchema = boundary.object({
   lastOutputSource: boundary.optional(boundary.enumeration('transcript', 'screen')),
   reason: boundary.optional(boundary.string),
   screenLines: boundary.optional(boundary.array(boundary.string)),
+  toldAt: boundary.optional(boundary.string),
 });
 /** The session-inbox.json that older builds kept, read once by the import. */
 const inboxFileSchema = boundary.object({
@@ -91,7 +93,7 @@ export interface SessionInboxEnded {
 }
 
 /** What the inbox keeps in the table: its rows and its place in the journal. */
-export type SessionInboxStore = Pick<ApprovalStore, 'unackedInboxItems' | 'saveInboxItem' | 'ackInboxItem' | 'dropInboxItem' | 'meta' | 'setMeta' | 'recordDecision' | 'transaction'>;
+export type SessionInboxStore = Pick<ApprovalStore, 'unackedInboxItems' | 'saveInboxItem' | 'ackInboxItem' | 'dropInboxItem' | 'meta' | 'setMeta' | 'recordDecision' | 'transaction' | 'reopenInboxItem'>;
 
 /** One-time import of session-inbox.json (see importJsonStoreOnce): writes its rows and its place in the journal. */
 export function importSessionInboxFile(parsed: JsonValue, store: Pick<SessionInboxStore, 'saveInboxItem' | 'setMeta'>, sessionName: (sessionId: string) => string): number {
@@ -196,6 +198,55 @@ export class SessionInbox {
     const recorded = decision ? [...wanted].filter(id => !cleared.has(id) && this.store.recordDecision(id, decision)) : [];
     for (const id of recorded) this.emitEnded({ id, how: 'acked', decision });
     return { acknowledged: [...acknowledged, ...recorded], unknown: [...wanted].filter(id => !cleared.has(id) && !recorded.includes(id)) };
+  }
+
+  /**
+   * Its Session moved to another machine (T-44): these items leave this inbox without ending their
+   * cards, which moved with them. Returns the items taken.
+   */
+  release(ids: readonly string[]): RunpaneInboxItem[] {
+    this.ensureLoaded();
+    const wanted = new Set(ids);
+    const taken = this.items.filter(item => wanted.has(item.id));
+    if (taken.length) this.replace(this.items.filter(item => !wanted.has(item.id)));
+    return taken;
+  }
+
+  /** Items that arrived with a moved Session, or came back from a move that didn't happen; one already here is left as it is. */
+  takeIn(items: readonly RunpaneInboxItem[]): void {
+    this.ensureLoaded();
+    const have = new Set(this.items.map(item => item.id));
+    const arriving = items.filter(item => !have.has(item.id));
+    if (!arriving.length) return;
+    this.replace([...this.items, ...arriving]);
+    // Saved above; a row an earlier stay here acknowledged is open again.
+    for (const item of arriving) this.store.reopenInboxItem(item.id);
+  }
+
+  /** The Session's items Auto-continue has not told its orchestrator about yet, uncopied: read, never change. */
+  untold(sessionId: string): ReadonlyArray<Readonly<RunpaneInboxItem>> {
+    this.ensureLoaded();
+    return this.items.filter(item => item.sessionId === sessionId && item.toldAt === undefined);
+  }
+
+  /**
+   * Auto-continue told the orchestrator about these items at `at`; they stay until it acknowledges
+   * them. Only the marked rows are written, and no listener runs: no card depends on the mark.
+   */
+  markTold(ids: readonly string[], at: string): void {
+    this.ensureLoaded();
+    const told = new Set(ids);
+    const marked = this.items.filter(item => told.has(item.id)).map(item => ({ ...item, toldAt: at }));
+    if (marked.length === 0) return;
+    const byId = new Map(marked.map(item => [item.id, item]));
+    this.items = this.items.map(item => byId.get(item.id) ?? item);
+    try {
+      this.store.transaction(() => {
+        for (const item of marked) this.store.saveInboxItem(item, this.options.sessionName?.(item.sessionId) ?? item.sessionId);
+      });
+    } catch (error) {
+      console.warn('[SessionInbox] Could not save when updates were delivered; it stays in memory:', error);
+    }
   }
 
   /** Clears every item of a Session. */

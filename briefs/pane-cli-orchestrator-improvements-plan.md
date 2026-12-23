@@ -123,7 +123,7 @@ PR7 archive (independent)        PR8 locks (independent, D5)
 Every PR that changes commands or flags does the following:
 - Edits `contracts/runpane/contract.json`.
 - Regenerates with `pnpm generate-runpane-contract`, which rewrites `docs/RUNPANE_CLI_CONTRACT.md`,
-  the TS and Python generated contracts, and `shared/types/generatedRunpaneContract.ts`.
+  and the TS and Python generated contracts.
 - Passes `pnpm test:runpane-contract`, `pnpm lint`, `pnpm typecheck` and `pnpm --filter main test`.
 - Keeps the **Python wrapper** (`packages/runpane-py/src/runpane/local_control.py`) in parity, or
   documents the difference in the contract.

@@ -3,7 +3,6 @@ import path from 'node:path';
 
 // The Resources page on canned machine health data (tests/fixtures/resources-view.tsx).
 const fixture = path.resolve('tests/fixtures/resources-view.tsx');
-const shots = process.env.MACHINE_HEALTH_SHOTS;
 
 async function open(page: Page, query: string, heading = 'Resources') {
   await page.route('**/resources-view.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
@@ -181,6 +180,9 @@ test.describe('Resources page', () => {
   test('Settings saves only the changed key; Idle days refuses 0; Run now scans first', async ({ page }) => {
     await open(page, 'view=settings', 'Machine health');
     await expect(page.getByText('Stop leftover processes automatically')).toHaveCount(0);
+    await expect(page.getByText('When off, Pane still warns you when free disk drops below 5 GB.', { exact: false })).toBeVisible();
+    await expect(page.getByRole('switch', { name: 'Cards and notifications' })).toHaveAttribute('aria-checked', 'false');
+    await page.getByRole('switch', { name: 'Cards and notifications' }).click();
     await page.getByRole('switch', { name: 'Archive finished Panes automatically' }).click();
     const idleDays = page.getByLabel('Idle days');
     await idleDays.fill('0');
@@ -189,38 +191,6 @@ test.describe('Resources page', () => {
     await page.getByRole('button', { name: 'Run now' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Scanning. Pane removes its leftovers when the scan ends' })).toBeVisible();
     expect(await page.evaluate(() => window.qaInvokes)).toEqual([{ channel: 'resource-monitor:machine-inventory', args: [{ refresh: true }] }]);
-    expect(await page.evaluate(() => window.qaConfigUpdates)).toEqual([{ machineHealth: { autoArchiveFinished: true } }]);
-  });
-
-  test('screenshots, light and dark', async ({ page }) => {
-    test.skip(!shots, 'Set MACHINE_HEALTH_SHOTS to a folder to capture screenshots.');
-    for (const theme of ['light', 'dark']) {
-      await open(page, `machine=local&leak=1&theme=${theme}`);
-      await page.screenshot({ path: `${shots}/resources-local-${theme}.png`, fullPage: true });
-      await page.getByRole('button', { name: /Studio-Mac/ }).click();
-      await expect(page.getByText('212 GB free · pressure normal')).toBeVisible();
-      await page.screenshot({ path: `${shots}/resources-switcher-open-${theme}.png` });
-      await open(page, `machine=local&theme=${theme}`);
-      await page.getByRole('region', { name: 'Per Pane' }).getByRole('button', { name: 'glassly-port' }).click();
-      await page.getByRole('region', { name: 'Per Pane' }).scrollIntoViewIfNeeded();
-      await page.getByRole('region', { name: 'Per Pane' }).screenshot({ path: `${shots}/resources-per-pane-processes-${theme}.png` });
-      await open(page, `machine=local&theme=${theme}`);
-      await page.getByRole('region', { name: 'Memory' }).getByRole('button', { name: 'Other apps' }).click();
-      await page.getByRole('region', { name: 'Memory' }).screenshot({ path: `${shots}/resources-other-apps-${theme}.png` });
-      await page.getByRole('button', { name: 'Stop Google Chrome' }).click();
-      await page.screenshot({ path: `${shots}/resources-other-apps-confirm-${theme}.png` });
-      await open(page, `machine=devbox&theme=${theme}`);
-      await page.getByRole('button', { name: /Review/ }).click();
-      await page.screenshot({ path: `${shots}/resources-devbox-review-${theme}.png`, fullPage: true });
-      await page.evaluate(() => window.qaSetStatus('devbox', 'offline'));
-      await expect(page.getByRole('status')).toContainText('Offline');
-      await page.screenshot({ path: `${shots}/resources-devbox-offline-${theme}.png`, fullPage: true });
-      await open(page, `machine=devbox&housekeeping=off&theme=${theme}`);
-      await page.screenshot({ path: `${shots}/resources-devbox-housekeeping-off-${theme}.png`, fullPage: true });
-      await open(page, `view=settings&theme=${theme}`, 'Machine health');
-      await page.getByRole('button', { name: 'Run now' }).click();
-      await expect(page.getByText(/^Scanning\. Pane removes its leftovers/)).toBeVisible();
-      await page.screenshot({ path: `${shots}/settings-machine-health-${theme}.png`, fullPage: true });
-    }
+    expect(await page.evaluate(() => window.qaConfigUpdates)).toEqual([{ machineHealth: { notifications: true } }, { machineHealth: { autoArchiveFinished: true } }]);
   });
 });

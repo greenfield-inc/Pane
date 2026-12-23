@@ -1,16 +1,17 @@
 import type { AgentState } from '@shared/types/agentStatus';
 import type { NotifyAnswer, NotifyItem, NotifyRemoteCommand, NotifyReply, NotifySharedState } from '@shared/types/notify';
-import type { OrchestrationSessionRecord, OrchestrationSessionView } from '@shared/types/orchestrationSession';
-import type { PaneChatAgent } from '@shared/types/paneChat';
-import type { TerminalPausedMark, ToolPanel } from '@shared/types/panels';
+import type { OrchestrationPaneOverview, OrchestrationSessionCreateInput, OrchestrationSessionOverview, OrchestrationSessionRecord, OrchestrationSessionView } from '@shared/types/orchestrationSession';
+import { promptForAgent, type PaneChatAgent } from '@shared/types/paneChat';
+import type { SessionPanelLayout, TerminalPausedMark, ToolPanel } from '@shared/types/panels';
 import type { RemotePwaAffordances, RemotePwaTerminalShortcut } from '@shared/types/remoteDaemon';
 import type { RunpanePaneCreateRequest, RunpanePaneCreateResult, RunpanePauseResult, RunpanePauseScope, RunpaneWorkspaceStateResult } from '@shared/types/runpaneOrchestration';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
-import { DemoAutopilot, demoAutopilotItems } from './demoAutopilot';
+import { DEMO_CHAT_CONTROLS, demoDocPreview, demoReadDoc, demoSessionItems } from './demoDocs';
 import { demoChanges, demoFileDiff, demoFileText, demoFolder, demoLogs, demoSearch } from './demoFiles';
 import { demoPageHtml } from './demoPages';
-import { DEMO_PANES, DEMO_PROJECTS, DEMO_SESSION, DEMO_SESSION_PAGES, demoMachines, demoNotifyItems, demoReply, shellScreen, type DemoPaneSeed, type DemoTool } from './demoData';
+import { demoSessionFiles } from './demoSessionFiles';
+import { DEMO_PANES, DEMO_PROJECTS, DEMO_SESSION, DEMO_SESSION_BOARD, DEMO_SESSION_PAGES, demoMachines, demoNotifyItems, demoProfiles, demoReply, shellScreen, type DemoPaneSeed, type DemoTool } from './demoData';
 
 type Listener = (channel: string, args: JsonValue[]) => void;
 
@@ -24,6 +25,8 @@ interface DemoPane {
   archived: boolean;
   isHidden?: boolean;
   createdAt: string;
+  /** When it was last opened, as the host stores it: SQLite's UTC `YYYY-MM-DD HH:MM:SS`. */
+  lastViewedAt?: string;
   panels: DemoPanel[];
 }
 
@@ -57,6 +60,9 @@ const SHORTCUTS: RemotePwaTerminalShortcut[] = [
   { id: 'demo-s3', key: 'g', label: 'What changed?', text: 'git status --short', enabled: true },
 ];
 
+const sqliteTime = (ms: number) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
+const openedAt = (pane: DemoPane) => (pane.lastViewedAt ? new Date(`${pane.lastViewedAt.replace(' ', 'T')}Z`).toISOString() : undefined);
+
 /** The demo host's state: sample computers, Panes, a Session and questions, changed by what you do. */
 export class DemoWorkspace {
   private readonly listeners = new Set<Listener>();
@@ -69,7 +75,6 @@ export class DemoWorkspace {
   private shortcuts = SHORTCUTS;
   private sessions: OrchestrationSessionRecord[];
   private readonly epoch: string;
-  private readonly autopilot: DemoAutopilot;
 
   constructor(readonly startedAt: number = Date.now()) {
     this.epoch = `demo-${startedAt}`;
@@ -77,21 +82,28 @@ export class DemoWorkspace {
     this.notify = demoNotifyItems(startedAt);
     this.sessions = [this.sessionRecord(DEMO_SESSION.id, DEMO_SESSION.name, DEMO_SESSION.agent, { goal: DEMO_SESSION.goal })];
     this.panes.push(this.sessionPane(this.sessions[0], DEMO_SESSION.screen));
-    // Autopilot walks the sample Session: its planner's two approvals and one of its own.
-    const session = { id: DEMO_SESSION.id, name: DEMO_SESSION.name, paneId: this.sessions[0].internalSessionId };
-    this.notify.push(...demoAutopilotItems(startedAt, session));
-    this.autopilot = new DemoAutopilot(session, () => this.notify, (channel, ...args) => this.emit(channel, ...args), startedAt);
+    // What you opened before: Home's Recent lists them.
+    for (const [paneId, minutesAgo] of [[this.sessions[0].internalSessionId, 3], ['demo-fix-checkout-race', 8], ['demo-rate-limit', 20], ['demo-dark-mode', 35], ['demo-copy-review', 60]] as const) {
+      this.pane(paneId).lastViewedAt = sqliteTime(startedAt - minutesAgo * MINUTE);
+    }
+    // The sample Session's planner asks two questions.
+    this.notify.push(...demoSessionItems(startedAt, { id: DEMO_SESSION.id, name: DEMO_SESSION.name, paneId: this.sessions[0].internalSessionId }));
     // One agent finishes soon after you arrive, so its Pane shows Ready.
     this.later(FINISH_AFTER_MS, () => this.setState('demo-react-19', 'demo-react-19-agent', 'idle'));
   }
 
   async invoke(channel: string, args: unknown[]): Promise<JsonValue> {
     const [first, second] = args;
-    const autopilot = channel.startsWith('autopilot:') || channel.startsWith('chat-tab:') ? this.autopilot.invoke(channel, args) : undefined;
-    if (autopilot !== undefined) return autopilot;
     switch (channel) {
+      // Linked files keep the channel names Autopilot gave them.
+      case 'autopilot:read-doc': return toJson(demoReadDoc(String(first), typeof second === 'object' && second !== null && 'bytes' in second && second.bytes === true));
+      case 'autopilot:doc-preview': return toJson(demoDocPreview(String(first)));
       case 'sessions:get-all-with-projects': return this.projects(pane => !pane.archived);
       case 'sessions:get-archived-with-projects': return this.projects(pane => pane.archived).filter(project => project.sessions.length > 0);
+      case 'sessions:mark-viewed':
+        this.pane(first).lastViewedAt = sqliteTime(Date.now());
+        this.emit('session:updated', { id: this.pane(first).id });
+        return null;
       case 'sessions:get': return { id: this.pane(first).id, name: this.pane(first).name };
       case 'sessions:toggle-favorite': return this.toggleFavorite(this.pane(first));
       case 'sessions:delete': return this.setArchived(this.pane(first), true);
@@ -135,9 +147,19 @@ export class DemoWorkspace {
       case 'permission:respond': return null;
       case 'notify:remote-snapshot': return toJson(this.notifySnapshot());
       case 'notify:remote-command': return this.notifyCommand(first as NotifyRemoteCommand);
-      case 'orchestration-sessions:list': return toJson({ sessions: this.sessions.map(session => ({ ...session, paused: this.sessionMark(session) })) });
+      case 'orchestration-sessions:list': return toJson({ sessions: this.sessions.map(session => ({ ...session, paused: this.sessionMark(session), openedAt: openedAt(this.pane(session.internalSessionId)) })) });
       case 'orchestration-sessions:get': return toJson(this.sessionView(this.session(first)));
-      case 'orchestration-sessions:create': return toJson(this.createSession(first as { name?: string; agent?: PaneChatAgent; isPinned?: boolean }));
+      case 'orchestration-sessions:files': {
+        const session = this.session(first);
+        return toJson({ files: session.id === DEMO_SESSION.id ? demoSessionFiles(session.id, this.notify, this.startedAt, DEMO_PROFILE_LABEL, session.internalSessionId) : [] });
+      }
+      case 'orchestration-sessions:overview': return toJson(this.sessionOverview(this.session(first)));
+      case 'orchestration-sessions:create': return toJson(this.createSession(first as Partial<OrchestrationSessionCreateInput>));
+      case 'orchestration-sessions:runtimes': {
+        const [model, effort] = DEMO_CHAT_CONTROLS;
+        return toJson({ distributions: [], promptAtLaunch: true, chatTabs: true, chatChoices: { claude: { model, effort } } });
+      }
+      case 'chat-tab:profiles': return toJson(demoProfiles());
       case 'orchestration-sessions:update': {
         const session = this.session(first);
         Object.assign(session, second as Partial<Pick<OrchestrationSessionRecord, 'isPinned' | 'archived'>>, { updatedAt: new Date().toISOString(), revision: session.revision + 1 });
@@ -158,6 +180,7 @@ export class DemoWorkspace {
       case 'credentials:shared:apply': return null;
       case 'panels:list': return toJson(this.panelsOf(this.pane(first)));
       case 'panels:getActive': return toJson(this.panelsOf(this.pane(first))[0] ?? null);
+      case 'panels:get-layout': return toJson(this.layoutOf(this.pane(first)));
       case 'panels:set-active': return null;
       case 'panels:update': return this.updatePanel(first, second as Partial<ToolPanel>);
       case 'panels:read-browser-file': return { data: btoa(demoPageHtml(String(second))), contentType: 'text/html' };
@@ -174,7 +197,7 @@ export class DemoWorkspace {
       case 'sessions:get-diff-manifest': return toJson(demoChanges());
       case 'sessions:get-file-diff': return toJson(demoFileDiff(String((args[2] as { path: string }).path)));
       case 'sessions:get-logs': return toJson(demoLogs(this.startedAt));
-      case 'panels:create': return toJson(this.createPanel(first as { sessionId: string; title: string }));
+      case 'panels:create': return toJson(this.createPanel(first as { sessionId: string; type: string; title: string }));
       case 'panels:delete': return this.deletePanel(first);
       case 'panels:checkInitialized': return true;
       case 'panels:initialize': return true;
@@ -254,6 +277,7 @@ export class DemoWorkspace {
       sessions: this.panes.filter(pane => pane.projectId === project.id && include(pane)).map(pane => ({
         id: pane.id, name: pane.name, baseBranch: pane.baseBranch, isFavorite: pane.isFavorite,
         archived: pane.archived, createdAt: pane.createdAt,
+        ...(pane.lastViewedAt ? { lastViewedAt: pane.lastViewedAt } : {}),
         ...(pane.favoritePinnedAt ? { favoritePinnedAt: pane.favoritePinnedAt } : {}),
         ...(paneMark(pane) ? { paused: toJson(paneMark(pane)) } : {}),
       })),
@@ -384,9 +408,9 @@ export class DemoWorkspace {
     return this.panes.find(pane => pane.panels.includes(panel));
   }
 
-  private createPanel(request: { sessionId: string; title: string }): ToolPanel {
+  private createPanel(request: { sessionId: string; type: string; title: string }): ToolPanel {
     const pane = this.pane(request.sessionId);
-    const panel: DemoPanel = { id: `${pane.id}-tab-${Date.now()}`, title: request.title || 'Terminal', state: 'idle', buffer: '\x1b[90m$\x1b[0m ', pending: [], typed: '' };
+    const panel: DemoPanel = { id: `${pane.id}-tab-${Date.now()}`, title: request.title || 'Terminal', state: 'idle', buffer: '\x1b[90m$\x1b[0m ', pending: [], typed: '', ...(request.type === 'browser' ? { tool: { type: 'browser' as const, title: request.title } } : {}) };
     pane.panels.push(panel);
     this.emit('panel:created', toJson(this.panelsOf(pane).at(-1) ?? null));
     return this.panelsOf(pane).at(-1) as ToolPanel;
@@ -480,11 +504,6 @@ export class DemoWorkspace {
       if (picks.some(Boolean)) reply.picks = picks;
       this.replaceNotify({ ...item, reply, readyAgain: undefined });
       this.later(UNDO_HOLD_MS, () => this.takeReply(item.id, generation));
-    } else if (command.type === 'fix-reply' && item.reply) {
-      // The person's fix: a question goes back to waiting on the agent; an answer is recorded as typed.
-      const reply: NotifyReply = { ...item.reply, fixed: command.as, state: command.as };
-      if (command.as === 'question') this.replaceNotify({ ...item, state: 'waiting', resolvedAt: undefined, answerSummary: undefined, reply });
-      else this.replaceNotify({ ...item, state: 'answered', resolvedAt: Date.now(), answerSummary: summarize(item, { picks: reply.picks ?? [], text: reply.text }), reply });
     } else if (command.type === 'answer' && item.state === 'waiting') {
       const generation = this.nextAnswerGeneration(item.id);
       this.replaceNotify({ ...item, state: 'sent', answerSummary: summarize(item, command.answer) });
@@ -514,7 +533,6 @@ export class DemoWorkspace {
     const reply = { ...item.reply, state: 'answer' as const, deliveredAt: Date.now() };
     this.replaceNotify({ ...item, state: 'answered', resolvedAt: Date.now(), answerSummary: summarize(item, { picks: reply.picks ?? [], text: reply.text }), reply });
     this.notifyChanged();
-    this.autopilot.answered(id);
   }
 
   private nextAnswerGeneration(id: string): number {
@@ -529,7 +547,6 @@ export class DemoWorkspace {
     if (item?.state !== 'sent' || this.answerGeneration.get(id) !== generation) return;
     this.replaceNotify({ ...item, state: 'answered', resolvedAt: Date.now() });
     this.notifyChanged();
-    this.autopilot.answered(id);
     // The question outlives its Pane when you delete the Pane first; then there is no agent to show.
     const { paneId, panelId } = item.source;
     const panel = this.panes.find(pane => pane.id === paneId)?.panels.find(candidate => candidate.id === panelId);
@@ -551,7 +568,7 @@ export class DemoWorkspace {
     return {
       id, name, agent, archived: false, isPinned: false,
       internalSessionId: `${id}terminal__`,
-      panelIds: { claude: `${id}claude`, codex: `${id}codex`, cursor: `${id}cursor`, opencode: `${id}opencode`, pi: `${id}pi` },
+      panelIds: { claude: `${id}claude`, codex: `${id}codex`, cursor: `${id}cursor`, opencode: `${id}opencode`, pi: `${id}pi`, agy: `${id}agy` },
       goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
       associations: [
         { paneId: 'demo-fix-checkout-race', panelIds: [], attachedAt: at },
@@ -575,6 +592,24 @@ export class DemoWorkspace {
     };
   }
 
+  /** The sample Session as a desktop leaves it: its agent's chat on the left, its status page beside it. Other Panes show one tab. */
+  private layoutOf(pane: DemoPane): SessionPanelLayout | null {
+    if (pane.id !== this.sessions[0]?.internalSessionId) return null;
+    const [chat, page] = pane.panels;
+    if (!chat || !page) return null;
+    return {
+      version: 1,
+      focusedGroupId: 'demo-left',
+      root: {
+        type: 'split', id: 'demo-split', direction: 'row', sizes: [1, 1],
+        children: [
+          { type: 'group', id: 'demo-left', panelIds: [chat.id], activePanelId: chat.id },
+          { type: 'group', id: 'demo-right', panelIds: [page.id], activePanelId: page.id },
+        ],
+      },
+    };
+  }
+
   private session(selector: unknown): OrchestrationSessionRecord {
     const id = (selector as { sessionId?: string } | undefined)?.sessionId;
     const session = this.sessions.find(candidate => candidate.id === id);
@@ -588,13 +623,40 @@ export class DemoWorkspace {
     return { session, internalSession: { id: pane.id, name: session.name }, panel, agent: session.agent, cwd: '/Users/you/.pane/sessions/demo', guidePath: '/Users/you/.pane/guide.md', started: true };
   }
 
-  private createSession(input: { name?: string; agent?: PaneChatAgent; isPinned?: boolean }): OrchestrationSessionView<{ id: string; name: string }> {
+  /** What a Session's Overview tab reads: its Panes as they are now, with the sample's pull requests. */
+  private sessionOverview(session: OrchestrationSessionRecord): OrchestrationSessionOverview {
+    const sample = session.id === DEMO_SESSION.id;
+    const panes = session.associations.map(({ paneId }): OrchestrationPaneOverview => {
+      const pane = this.pane(paneId);
+      const pr = sample ? DEMO_SESSION_BOARD.pulls[paneId] : undefined;
+      return {
+        paneId, name: pane.name, branch: pane.name, archived: pane.archived, missing: false,
+        panels: pane.panels.map(panel => ({ panelId: panel.id, title: panel.title, type: panel.tool?.type ?? 'terminal', state: panel.state, initialized: true })),
+        ...(pr && { pr: { number: pr.number, url: `https://github.com/acme/web/pull/${pr.number}`, state: 'open', checks: pr.checks, openedAt: this.ago(pr.openedMinutesAgo) } }),
+      };
+    });
+    return {
+      session, status: 'working', panes, refreshedAt: new Date().toISOString(),
+      activity: panes.map(pane => ({
+        id: `${pane.paneId}-now`, kind: pane.panels[0].state, message: '', at: this.ago(12), source: 'agent', paneId: pane.paneId, panelId: pane.panels[0].panelId,
+      })),
+      ...(sample && { previousOpenedAt: this.ago(60), statusFile: DEMO_SESSION_BOARD.statusFile }),
+    };
+  }
+
+  private ago(minutes: number): string {
+    return new Date(this.startedAt - minutes * MINUTE).toISOString();
+  }
+
+  private createSession(input: Partial<OrchestrationSessionCreateInput>): OrchestrationSessionView<{ id: string; name: string }> {
     const id = `__orchestration_session_demo-${Date.now()}__`;
     const session = this.sessionRecord(id, input.name?.trim() || 'New Session', input.agent ?? 'claude', {
+      ...(input.agentProfile ? { agentProfile: { ref: input.agentProfile, hash: 'demo' } } : null), goal: input.goal,
       isPinned: input.isPinned ?? false, associations: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     });
     this.sessions.push(session);
-    this.panes.push(this.sessionPane(session, '\x1b[1m>\x1b[0m '));
+    const message = input.openingPrompt ? `${promptForAgent(input.openingPrompt).replace(/\n/g, '\r\n')}\r\n\r\n` : '';
+    this.panes.push(this.sessionPane(session, `\x1b[1m>\x1b[0m ${message}`));
     this.emit('orchestration-sessions:changed', { sessionId: id });
     return this.sessionView(session);
   }
@@ -636,7 +698,7 @@ function summarize(item: NotifyItem, answer: NotifyAnswer): string {
     const text = answer.text?.trim();
     return text ? `“${text}”${picked ? ` (picked: ${picked})` : ''}` : picked;
   }
-  return answer.text;
+  return 'text' in answer ? answer.text : '';
 }
 
 /** A Pane is paused while every terminal tab is. */

@@ -10,7 +10,7 @@ It talks straight to each of your computers over Tailscale, or through each comp
 ## What you need
 
 - G2 glasses (the R1 ring is optional; the temple touchpads do the same gestures).
-- The Even Realities app on your phone, and the Pane app ([iOS and Android](NATIVE_MOBILE.md)).
+- The Even Realities app on your phone, and the Pane iPhone app ([on the App Store](https://apps.apple.com/app/id6808839038)).
 - Each computer reachable from the Pane phone app in one of two ways:
   - paired with the phone by [QR code](QR_PAIRING.md); or
   - over Tailscale: Tailscale on the phone and the computer, signed in with the same login, and
@@ -40,10 +40,14 @@ domain, so pair the glasses with it over Tailscale.
    **Settings › Remote Access › Phones and glasses**, named after your phone, with when they were last used.
 
 Pair once; your other computers join on their own on launch and every 10 minutes. The glasses ask
-one paired computer to get pairing secrets from your other Pane computers on Tailscale (yours, with
+a paired computer to get pairing secrets from your other Pane computers on Tailscale (yours, with
 Workspaces on), then pair with them as with a pasted code. If that computer doesn't answer, or
 couldn't reach a computer or has no password saved for it, the glasses ask the next paired
-computer. Each computer is asked at most once every 5 minutes. A computer that still can't join
+computer. Only a computer the glasses were paired with from a phone paired with that computer
+itself, or over your own Tailscale login, answers: glasses added by another computer, paired by a
+linked computer or by a phone a linked computer passed on, or paired before Pane recorded what
+paired them, don't ask for others. Pair those on each computer from the Pane phone app. Each
+computer is asked at most once every 5 minutes. A computer that still can't join
 gets a dim row at the end of the home list with the reason; press it for what to do:
 
 | Row reads | Fix |
@@ -165,7 +169,8 @@ Ambient mode is on by default. To turn it off, open Pane in the Even app on the 
 before: they stay on the screen you left and show no banners.
 
 With the app closed, Pane's phone alerts still reach the glasses through the Even app's
-notification mirroring, as the title only ("planner has a question").
+notification mirroring, as the title only: the question's headline, such as "Merge the desktop
+launch animation?".
 
 ## Revoke
 
@@ -180,6 +185,24 @@ Revoking closes the glasses' connection to that computer within 5 seconds. A rev
 other computers can't add the glasses back to it, and the glasses list it as a dim row reading
 **revoked here · pair from phone**. Pairing the glasses again from the phone lifts the revoke on
 each computer it pairs.
+
+Glasses also go when the phone or computer whose access paired them is removed: removing the
+phone, **Unlink from all your computers** on a linked computer that passed the phone its access,
+and **Forget Code** under Remote Access, which removes the phones and computers it lets in. Their
+connection closes and the revoke sticks, as above. Glasses paired over your own Tailscale login go
+with the phone that paired them when that phone is paired with the computer itself; otherwise they
+are yours and stay until you revoke them.
+
+Removing a phone from all your computers removes its glasses everywhere too, also where another of
+your computers added them. Removing a phone or unlinking a computer on one computer only, or
+**Forget Code**, revokes the glasses on that computer. Glasses another of your computers added stay
+there: revoke them on a computer that still lists them, with **Revoke on all my computers**, or use
+**Settings › Glasses › Revoke Glasses** on the phone. A computer that runs an older Pane keeps them
+until you revoke them there.
+
+Glasses paired before this update keep working on every computer they were paired with, and stay
+until you revoke them. They don't add themselves to a new computer until you pair them again once
+from the phone: **Settings › Glasses › Pair glasses**.
 
 Revoke on every computer, from the phone or from **Revoke on all my computers**, when the glasses
 are lost. Two gaps remain:
@@ -201,8 +224,10 @@ hold:
   Tailscale login. Other people on your tailnet are refused even with a valid glasses token.
   Funnel is never used: while Funnel is on for the computer's workspace port, glasses are refused
   there.
-- Through the computer's own address (QR pairing), only a phone paired with that computer can ask
-  it for a pairing secret, so a glasses token there was issued through a phone you paired.
+- Through the computer's own address (QR pairing), only a phone paired with that computer, or a
+  linked computer, can ask it for a pairing secret, so a glasses token there was issued through a
+  device you paired. The glasses go when that device is removed, and only glasses a phone paired
+  with that computer itself can ask it to add them to your other computers.
 - It carries this computer's **glasses token**: 256 random bits, one per pair of glasses, stored on
   the computer only as a hash. Tokens travel only in the `Authorization` header (and the voice
   WebSocket's subprotocol), never in a URL.
@@ -228,7 +253,8 @@ text: attachments and other submit options are dropped, and a request without te
 glasses can approve what an agent asks to do. Opening a stopped Pane restarts its saved agent or command,
 in its own folder.
 
-The token can also ask the computer to add these same glasses to your other computers. The
+The token can also ask the computer to add these same glasses to your other computers, when a
+phone paired with that computer itself, or your own Tailscale login, paired them there. The
 computer finds them with its own Tailscale discovery (your login only, never other people's or
 tagged machines), skips any that already have the glasses, revoked them or have Funnel on, and
 asks each of the others, as you, for a pairing secret for the glasses' own name and phone id (the id of

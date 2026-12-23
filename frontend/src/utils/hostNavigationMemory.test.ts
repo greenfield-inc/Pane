@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import type { HostNavigationMemory } from '../../../shared/types/hostNavigation';
-import type { AppConfig } from '../types/config';
+import type { AppConfig } from '../../../shared/types/config';
 import type { Project } from '../types/project';
 import type { Session } from '../types/session';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
@@ -57,7 +57,7 @@ async function loadHostNavigationMemory() {
     import('../stores/configStore'),
   ]);
   setActiveHost(config.useConfigStore, REMOTE_HOST_ID);
-  return { ...memory, ...navigation, ...sessions, setHost: (hostId: string | null) => setActiveHost(config.useConfigStore, hostId) };
+  return { ...memory, ...navigation, ...sessions, useConfigStore: config.useConfigStore, setHost: (hostId: string | null) => setActiveHost(config.useConfigStore, hostId) };
 }
 
 type ConfigStore = typeof import('../stores/configStore')['useConfigStore'];
@@ -99,6 +99,15 @@ describe('restoreHostNavigation', () => {
     await restoreHostNavigation();
     expect(useNavigationStore.getState().activeView).toBe('mission-control');
     expect(useSessionStore.getState().activeSessionId).toBeNull();
+  });
+
+  it('opens Sessions for a window last left on To-dos, though the saved setting is still on', async () => {
+    storedMemories.set(REMOTE_HOST_ID, { view: 'todos', projectId: null, paneId: null, todoNumber: 12 });
+    const { restoreHostNavigation, useNavigationStore, useConfigStore } = await loadHostNavigationMemory();
+    useConfigStore.setState(state => ({ config: state.config && { ...state.config, todosEnabled: true } }));
+    await restoreHostNavigation();
+    expect(useNavigationStore.getState().activeView).toBe('sessions');
+    expect(useNavigationStore.getState().selectedTodo).toBeNull();
   });
 
   it('reopens the Pane the host was left on', async () => {

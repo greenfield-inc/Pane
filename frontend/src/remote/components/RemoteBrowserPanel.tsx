@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, List, Loader2, RotateCw } from 'lucide-react';
+import { Check, Copy, ExternalLink, List, Loader2, Radio, RotateCw } from 'lucide-react';
 import type { BrowserPanelState, ToolPanel } from '../../../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
 import { PortsList } from '../../components/panels/browser/PortsList';
@@ -8,6 +8,7 @@ import { cn } from '../../utils/cn';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../components/ui/Skeleton';
 import { phonePage, relayPreview, relayPreviewSrc, type PhonePage, type RelayPreview } from '../../../../shared/utils/phonePage';
 import { isNativeMobile, openNativeExternalUrl } from '../runtime/nativeMobile';
+import { copyLoading, copyText } from '../../utils/copyText';
 
 interface RemoteBrowserPanelProps {
   panel: ToolPanel;
@@ -21,6 +22,8 @@ interface RemoteBrowserPanelProps {
   onError(message: string): void;
   /** Set for a computer reached through Pane's servers: returns a one-time address for a page on it. */
   onRelayAddress?: (ask: RelayPreview['ask']) => Promise<string>;
+  /** A page an agent used on the computer: switch to its live page there. */
+  onViewLive?: () => void;
 }
 
 const TOOL_BUTTON = 'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-40';
@@ -30,14 +33,24 @@ const TOOL_BUTTON = 'flex h-8 w-8 flex-shrink-0 items-center justify-center roun
  * address, with the host-relative address in the bar. A cross-origin frame cannot report a page
  * that refuses framing, so "Open in Safari" is always offered.
  */
-export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, onRequestAddress, onError, onRelayAddress }: RemoteBrowserPanelProps) {
+export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, onRequestAddress, onError, onRelayAddress, onViewLive }: RemoteBrowserPanelProps) {
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const url = (panel.state.customState as BrowserPanelState | undefined)?.currentUrl ?? '';
   const [draft, setDraft] = useState<string | null>(null);
   const [portsOpen, setPortsOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  // An agent reopened the page after rewriting it (runpane panels open): load it again.
+  // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
+  const reopenedAt = (panel.state.customState as BrowserPanelState | undefined)?.reopenedAt;
+  const lastReopenedAt = useRef(reopenedAt);
+  useEffect(() => {
+    if (!reopenedAt || reopenedAt === lastReopenedAt.current) return;
+    lastReopenedAt.current = reopenedAt;
+    setReloadKey(key => key + 1);
+  }, [reopenedAt]);
   const [loading, setLoading] = useState(false);
-  const [copied, setCopied] = useState(false);
+  // The copy button's label while it shows its check mark; null when it doesn't.
+  const [copied, setCopied] = useState<string | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
 
   const relay = useRelayPage(url, panel.id, onRelayAddress, reloadKey);
@@ -64,7 +77,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
 
   useEffect(() => {
     if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1500);
+    const timer = window.setTimeout(() => setCopied(null), 1500);
     return () => window.clearTimeout(timer);
   }, [copied]);
 
@@ -100,15 +113,45 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
     onNavigate(next);
   };
 
+  // On a relay computer each hand-off gets its own one-time address: the frame already used its.
+  const relayHandOff = (): Promise<string> | null => {
+    if (!src || !onRelayAddress) return null;
+    let preview: RelayPreview | null = null;
+    try {
+      preview = relayPreview(url, panel.id);
+    } catch {
+      return null;
+    }
+    if (!preview) return null;
+    const page = preview;
+    return onRelayAddress(page.ask).then(ticketUrl => relayPreviewSrc(ticketUrl, page));
+  };
+
   const copy = () => {
     if (!src) return;
-    navigator.clipboard.writeText(src).then(() => setCopied(true), () => onError('Could not copy the address.'));
+    const link = relayHandOff();
+    const written = link ? copyLoading(link) : copyText(src);
+    written.then(() => setCopied(link ? 'Copied. Works once, for the next hour.' : 'Copy URL'), () => onError('Could not copy the address.'));
   };
 
   const openOutside = () => {
     if (!src) return;
-    if (isNativeMobile()) void openNativeExternalUrl(src);
-    else window.open(src, '_blank', 'noopener,noreferrer');
+    const link = relayHandOff();
+    if (isNativeMobile()) {
+      void (link ?? Promise.resolve(src)).then(openNativeExternalUrl, (error: Error) => onError(error.message));
+      return;
+    }
+    if (!link) {
+      window.open(src, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    // Opened during the tap, so the browser allows it, then pointed at the address once it arrives.
+    const opened = window.open('', '_blank');
+    if (opened) opened.opener = null;
+    link.then(
+      href => { if (opened) opened.location.href = href; },
+      (error: Error) => { opened?.close(); onError(error.message); },
+    );
   };
 
   const openPort = (port: number) => navigate(`http://localhost:${port}`);
@@ -146,6 +189,11 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
               <span className="min-w-0 max-w-[35%] truncate text-xs text-text-tertiary" title={`on ${page.host}`}>on {page.host}</span>
             )}
           </form>
+          {onViewLive && (
+            <button type="button" className={TOOL_BUTTON} aria-label="View live" title="View live" data-testid="browser-view-live" onClick={onViewLive}>
+              <Radio className="h-4 w-4" />
+            </button>
+          )}
           <button
             type="button"
             className={cn(TOOL_BUTTON, portsOpen && 'bg-surface-hover text-text-primary')}
@@ -163,7 +211,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
             {/* The spinner and the reload icon share one box. */}
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}
           </button>
-          <button type="button" className={TOOL_BUTTON} aria-label="Copy URL" title="Copy URL" disabled={!src} onClick={copy}>
+          <button type="button" className={TOOL_BUTTON} aria-label={copied ?? 'Copy URL'} title={copied ?? 'Copy URL'} disabled={!src} onClick={copy}>
             {copied ? <Check className="h-4 w-4 text-status-success" /> : <Copy className="h-4 w-4" />}
           </button>
           <button type="button" className={TOOL_BUTTON} aria-label="Open in Safari" title="Open in Safari" disabled={!src} onClick={openOutside}>
@@ -269,7 +317,7 @@ function useRelayPage(url: string, panelId: string, onRelayAddress: RemoteBrowse
     );
     return () => { cancelled = true; };
     // The ask is keyed by its JSON; `preview` is rebuilt every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps -- askKey stands in for preview, which is rebuilt every render
   }, [askKey, url, reloadKey, onRelayAddress]);
 
   if (!url || !onRelayAddress) return null;

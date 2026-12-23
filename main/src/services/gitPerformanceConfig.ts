@@ -4,6 +4,14 @@ import { compareVersions } from './agentChat/adapterSetup';
 /** The last Pane release that wrote `core.fsmonitor=true`. */
 const LAST_VERSION_WITH_FSMONITOR = '2.4.216';
 
+/**
+ * Git for Windows refuses paths over 260 characters ("Filename too long")
+ * unless `core.longpaths` is on, and a pnpm `node_modules` inside a worktree
+ * passes that easily. In the repository's local config it covers every
+ * worktree, for Pane's git calls and for the agents' own.
+ */
+const LONG_PATHS = 'core.longpaths';
+
 const configuredRepositories = new Map<string, Promise<void>>();
 const fsmonitorSupport = new Map<string, Promise<boolean>>();
 
@@ -47,9 +55,19 @@ export function ensureFastGitConfig(repoPath: string, commandRunner: CommandRunn
 }
 
 async function applyFastGitConfig(repoPath: string, commandRunner: CommandRunner): Promise<void> {
-  const { exitCode } = await commandRunner.execFile('git', ['config', '--get', 'feature.manyFiles'], repoPath, { silent: true, okExitCodes: [1] });
+  await setLocalConfigWhenUnset(repoPath, commandRunner, 'feature.manyFiles');
+  if (usesWindowsGit(commandRunner)) await setLocalConfigWhenUnset(repoPath, commandRunner, LONG_PATHS);
+}
+
+/** Whether git runs as a Windows program (a WSL project runs Linux git, which has no path limit). */
+function usesWindowsGit(commandRunner: CommandRunner, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32' && !commandRunner.wslContext;
+}
+
+async function setLocalConfigWhenUnset(repoPath: string, commandRunner: CommandRunner, key: string): Promise<void> {
+  const { exitCode } = await commandRunner.execFile('git', ['config', '--get', key], repoPath, { silent: true, okExitCodes: [1] });
   if (exitCode === 1) {
-    await commandRunner.execFile('git', ['config', '--local', 'feature.manyFiles', 'true'], repoPath, { silent: true });
+    await commandRunner.execFile('git', ['config', '--local', key, 'true'], repoPath, { silent: true });
   }
 }
 
@@ -110,7 +128,11 @@ export async function stopFsmonitorDaemon(worktreePath: string, commandRunner: C
   }
 }
 
-/** `git worktree remove --force`, after stopping the worktree's fsmonitor daemon. */
+/**
+ * `git worktree remove --force`, after stopping the worktree's fsmonitor daemon.
+ * `core.longpaths` is passed on the command line too, so removal never depends
+ * on the repository having been configured first.
+ */
 export async function forceRemoveWorktree(
   worktreePath: string,
   projectPath: string,
@@ -118,5 +140,5 @@ export async function forceRemoveWorktree(
   options?: { timeout?: number },
 ): Promise<void> {
   await stopFsmonitorDaemon(worktreePath, commandRunner);
-  await commandRunner.execFile('git', ['worktree', 'remove', '--force', '--', worktreePath], projectPath, options);
+  await commandRunner.execFile('git', ['-c', `${LONG_PATHS}=true`, 'worktree', 'remove', '--force', '--', worktreePath], projectPath, options);
 }

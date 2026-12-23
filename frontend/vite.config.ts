@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
@@ -48,7 +49,7 @@ export default defineConfig(({ command }) => ({
       order: 'post',
       handler(html, ctx) {
         // The main window and the floating Notify windows share the preload and its IPC.
-        if (!ctx.filename.endsWith('index.html') && !ctx.filename.endsWith('notify.html')) return html;
+        if (!ctx.filename.endsWith('index.html') && !ctx.filename.endsWith('notify.html') && !ctx.filename.endsWith('screen.html')) return html;
         const policy = rendererCsp(html, command === 'serve');
         return html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`);
       },
@@ -70,6 +71,15 @@ export default defineConfig(({ command }) => ({
     strictPort: true
   },
   base: './',
+  test: {
+    // One worker runs many files in turn; src/test/setup.ts resets modules and
+    // fails any file that leaves process state behind. File order is shuffled
+    // so a file that depends on another's leftovers fails too; the run prints
+    // its seed.
+    isolate: false,
+    sequence: { shuffle: { files: true, tests: false } },
+    setupFiles: ['./src/test/setup.ts'],
+  },
   build: {
     target: 'es2021',
     // Ensure assets are copied and paths are relative
@@ -81,6 +91,7 @@ export default defineConfig(({ command }) => ({
         main: resolve(import.meta.dirname, 'index.html'),
         remote: resolve(import.meta.dirname, 'remote.html'),
         notify: resolve(import.meta.dirname, 'notify.html'),
+        screen: resolve(import.meta.dirname, 'screen.html'),
       },
     },
   }

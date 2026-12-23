@@ -1,434 +1,268 @@
-import * as Haptics from 'expo-haptics';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { useEffect, useEffectEvent, useLayoutEffect, useState, type ReactNode } from 'react';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { originLine } from '@shared/approvalReceipts';
-import type { NotifyItem, NotifyLink, NotifySharedState } from '@shared/types/notify';
+import { canClose } from '@shared/approvalReceipts';
 
 import { useDaemon } from '@/daemon';
-import { FileDoc, UrlDoc } from '@/features/pages/StaticPage';
+import { Empty } from '@/features/home/HomeNotes';
+import { useBoard } from '@/features/home/useBoard';
+import { useHomeFeeds } from '@/features/home/useHomeData';
+import { approvalViews } from '@/features/duo/ThumbRail';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
-import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
-import { MachineBadge } from '@/features/machines/MachineBadge';
-import { useMachines } from '@/features/machines/useMachines';
-import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
-import { useNotifyCommand, useNotifyShared } from '@/features/notify/hooks';
-import { type AnsweredHere, isReply, notifySheetState } from '@/features/notify/notifyQuestions';
-import { QuestionForm, questionFormKey, ReplyStatusLines, RevisionLines, SentLine } from '@/features/notify/NotifySheet';
-import { Notice } from '@/features/panes/PaneKit';
-import { useSessionView } from '@/features/sessions/hooks';
-import { sinceLabel } from '@/features/allMachines/allMachinesList';
-import { PanelTabs, type LeadingTab } from '@/features/terminal/PanelTabs';
-import { BottomGap, LeadingBodies, type LeadingTabs, TerminalScreen } from '@/features/terminal/TerminalScreen';
-import { StateScreen } from '@/features/tabs/StateScreen';
-import { perfMark } from '@/features/perf/perfMarks';
+import { KeepsSidebar, useFolded, useSidebarInset } from '@/features/layout/BesideColumn';
+import { useKeyboardEnd } from '@/features/layout/useKeyboardEnd';
+import { useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
+import { useNotifyShared } from '@/features/notify/hooks';
+import { cardOf as approvalCard } from '@/features/notify/replyDrafts';
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
+import { useSessionView } from '@/features/sessions/hooks';
+import { TerminalScreen, type OwnTab } from '@/features/terminal/TerminalScreen';
 import { useTheme } from '@/theme';
-import { Button, ErrorState, Icon, Text } from '@/ui';
+import { BottomGap, ErrorState, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
 
-import { ApprovalActions, ConnectedRow, QuestionActions } from './ApprovalActions';
+import { barFitsWhileAnswering } from './answerInPlace';
+import { AnsweringProvider, useAnswerTarget } from './Answering';
+import { OnwardFooter } from './ApprovalFooter';
+import { ApprovalDeck, DeckStepTouch, useApprovalDeck } from './ApprovalDeck';
+import { usePendingApproval, useShownApproval } from './approvalDeckStore';
+import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
+import { ApprovalPage } from './ApprovalPage';
 import { useApprovalSort } from './approvalSortPreference';
-import { approvalKindLabel, approvalLinkTarget, linkIcon, approvalListOrder, approvalParams, approvalPosition, approvalWorkspace, connectedLink, isResolved, nextApproval, OLDER_MACHINE_NOTE, receiptLines, resolveSelection, summaryItemId, type ApprovalList, type ApprovalWorkspace } from './approvals';
-import { SummaryTab } from './SummaryTab';
-
-/** The approval's own tab: always first, and it can't be closed. */
-const APPROVAL_TAB = 'approval';
-const SUMMARY_TAB = 'summary';
-const linkTab = (index: number) => `link:${index}`;
-
-/** Opens an item's approval screen on the machine the phone is on, stepping through the list it's in. */
-export function openApproval(notifyId: string, list: ApprovalList = 'waiting') {
-  router.push({ pathname: '/approval/[notifyId]', params: list === 'waiting' ? { notifyId } : { notifyId, list } });
-}
+import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
+import { questionRowKey, withoutHeld } from './archiveHold';
+import { showTrashMenu, useCloseNow } from './CloseWithMessage';
+import type { ApprovalPart } from './approvalRules';
+import { approvalStops, keptInPlace, onwardFrom, orderKey, stopKey, walkApprovals, type ApprovalStop } from './approvalWalk';
+import { openFromApprovals } from './openApproval';
+import { useAfterWords, useHeldVoice } from './ReplyVoice';
+import { sessionWaitingApprovals } from './sessionApprovals';
+import { useSessionTodoScope } from './useSessionTodoScope';
 
 /**
- * One approval at a time, as on the desktop's Approvals screen ("1 of N", Next), drawn as tabs: the
- * approval itself first, then the Summary and each related file or page opened from it, then the
- * tabs of the Session it belongs to (its orchestrator's chat, where you can ask about it) or of
- * the Pane that asked. An item answered elsewhere steps to the next, or back home when it was the
- * last. `hintPaneId` is the Pane a push alert named, shown when the item can't be read. `list` is
- * the one of Approvals' lists it steps through: Waiting, Stale or Answered.
+ * One approval, under a bar with Back, "1 of N" and arrows to the one before and after it, on
+ * every machine the Approvals list shows. Opened from a Session (`sessionId`), it steps through
+ * that Session's alone. `list` is the one of Approvals' lists it steps through. On a tablet the
+ * tabs of the Session or Pane that asked follow it; `hintPaneId` is the Pane a push alert named,
+ * shown there when the item can't be read. The approval is a deck (ApprovalDeck): a sideways flick,
+ * or the arrows, move to the one before or after it on the UI thread, and the route follows.
  */
-export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting' }: { notifyId: string; hintPaneId?: string; list?: ApprovalList }) {
+export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', sessionId }: { notifyId: string; hintPaneId?: string; list?: ApprovalList; sessionId?: string }) {
   useScreenJourney('approval', notifyId);
+  const { profile } = useDaemon();
   const shared = useNotifyShared();
+  // The tab open beside the approval, as the workspace reads it ('approval' or none: the approval).
+  const { panelId } = useLocalSearchParams<{ panelId?: string }>();
+  const { feeds, notice, retry } = useHomeFeeds({ active: useIsFocused() });
+  const { board, archiving } = useBoard(feeds);
   const sort = useApprovalSort(state => state.sort);
-  const order = approvalListOrder(shared.data, list, Date.now(), sort);
-  // The order this screen last showed, so an item that vanishes is followed by the one after it.
-  const [shown, setShown] = useState<readonly string[]>([]);
-  const selection = shared.data ? resolveSelection(order, notifyId, shown) : null;
-  if (selection?.kind === 'show' && shown.join('\n') !== order.join('\n')) setShown(order);
+  const wide = useWideLayout(state => state.wide);
+  // Read on every approval screen (hooks can't be skipped), used only when one was opened from a Session.
+  const todos = useSessionTodoScope(sessionId ?? '');
+  const inSession = sessionId !== undefined && list === 'waiting';
+  const stops: ApprovalStop[] = inSession
+    ? sessionWaitingApprovals(withoutHeld(shared.data, archiving.hidden, profile.id), sessionId, todos).map(item => ({ id: item.id, machineKey: profile.id }))
+    : approvalStops(board, list, sort);
+  const current: ApprovalStop = { id: notifyId, machineKey: profile.id };
+  // The order this approval last showed in, so one that leaves the list is followed by the one after it.
+  const [before, setBefore] = useState<readonly ApprovalStop[]>([]);
+  const walk = walkApprovals(stops, current, before);
+  if (walk.position && orderKey(before) !== orderKey(stops)) setBefore(stops);
 
-  const moveTo = selection?.kind === 'move' ? selection.id : null;
-  const goHome = selection?.kind === 'home';
-  useEffect(() => {
-    if (moveTo) router.setParams(approvalParams(moveTo));
-    else if (goHome) {
-      if (router.canGoBack()) router.back();
-      else router.replace('/');
-    }
-  }, [moveTo, goHome]);
-
-  const item = selection?.kind === 'show' ? shared.data?.items.find(candidate => candidate.id === selection.id) : undefined;
-  const position = item ? approvalPosition(order, item.id) : null;
-  const next = item ? nextApproval(order, item.id) : null;
-  const onNext = next ? () => router.setParams(approvalParams(next)) : undefined;
-  const topBar = <ApprovalTopBar position={position} onNext={onNext} />;
-
-  // The Summary and links opened on this item, in the order they were opened. Next starts over.
-  const { panelId } = useLocalSearchParams<{ panelId?: string }>();
-  const [opened, setOpened] = useState<{ itemId: string; ids: readonly string[] }>({ itemId: '', ids: [] });
-  const openIds = item && opened.itemId === item.id ? opened.ids : [];
-  const openTab = (id: string) => {
-    if (!item) return;
-    if (!openIds.includes(id)) setOpened({ itemId: item.id, ids: [...openIds, id] });
-    router.setParams({ panelId: id });
-  };
-  const closeTab = (id: string) => {
-    if (!item) return;
-    setOpened({ itemId: item.id, ids: openIds.filter(open => open !== id) });
-    if (panelId === id) router.setParams({ panelId: APPROVAL_TAB });
-  };
-
-  let card: ReactNode;
-  if (item && shared.data) {
-    card = <ApprovalCard key={item.id} item={item} shared={shared.data} onNext={onNext} onOpenTab={openTab} />;
-  } else if (selection?.kind === 'gone') {
-    card = <TabFrame testID="approval-gone"><Text variant="subhead" tone="secondary">This question is no longer waiting. Nothing else is waiting on you.</Text></TabFrame>;
-  } else if (shared.isError) {
-    card = <TabFrame testID="approval-error"><ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /></TabFrame>;
-  } else {
-    card = <TabFrame testID="approval-loading"><ActivityIndicator /></TabFrame>;
-  }
-
-  const tabs: LeadingTab[] = [{ id: APPROVAL_TAB, title: 'Approval', icon: { ios: 'checkmark.circle', android: 'check_circle' } }];
-  for (const id of openIds) {
-    const reference = item ? referenceOf(item, id) : null;
-    if (reference) tabs.push({ id, title: reference.title, icon: reference.icon, label: 'page', onClose: () => closeTab(id) });
-  }
-  const leading: LeadingTabs = {
-    tabs,
-    render: id => {
-      const reference = item ? referenceOf(item, id) : null;
-      return item && reference ? <ReferenceBody item={item} reference={reference} /> : card;
-    },
-  };
-
-  // While the item is loading or gone, the alert's Pane stands in. A finished item's asker may be gone, so nothing mounts under it.
-  const finished = item ? isResolved(item) : false;
-  const workspace = item && !finished ? approvalWorkspace(item) : !item && (selection?.kind === 'gone' || shared.isError) ? approvalWorkspace(undefined, hintPaneId) : { kind: 'none' as const };
-  useJourneyMark('approval', `workspace=${workspace.kind}`, true, true);
-  return <Workspace workspace={workspace} topBar={topBar} leading={leading} />;
-}
-
-/** What one of the approval's tabs past its own shows: its Summary, or one of its links that isn't another approval. */
-type Reference =
-  | { kind: 'summary'; title: string; icon: LeadingTab['icon']; notifyId: string }
-  | { kind: 'link'; title: string; icon: LeadingTab['icon']; link: Exclude<NotifyLink, { approval: string }> };
-
-function referenceOf(item: NotifyItem, id: string): Reference | null {
-  if (id === SUMMARY_TAB) {
-    const notifyId = summaryItemId(item);
-    return notifyId ? { kind: 'summary', title: 'Summary', icon: { ios: 'doc.richtext', android: 'article' }, notifyId } : null;
-  }
-  const link = item.links?.find((_link, at) => linkTab(at) === id);
-  return link && !('approval' in link) ? { kind: 'link', title: link.label, icon: linkIcon(link), link } : null;
-}
-
-/**
- * A Summary or link tab. A file is read through the phone's connection (`autopilot:read-doc`, as
- * the desktop's Approvals tabs read it) and an html file draws as its page with scripts off. Only
- * the machine the phone is on serves its own approvals' files.
- */
-function ReferenceBody({ item, reference }: { item: NotifyItem; reference: Reference }) {
-  if (reference.kind === 'summary') return <SummaryTab notifyId={reference.notifyId} />;
-  const { link } = reference;
-  if ('url' in link) return <UrlDoc url={link.url} />;
-  if (summaryItemId(item)) return <FileDoc path={link.path} />;
-  const machine = item.machine ?? 'its machine';
-  return <StateScreen testID="approval-link-elsewhere" icon={{ ios: 'doc.text', android: 'description' }} title={`${link.label} is on ${machine}`} message={`Connect the phone to ${machine} to read it, or open it in Pane there.`} />;
-}
-
-/**
- * The card's title and subtitle (its context, in full). A card Pane tidied (P8) says so, and Show
- * as sent swaps in the title and context exactly as the asker sent them.
- */
-function CardHeading({ item }: { item: NotifyItem }) {
-  const [asSent, setAsSent] = useState(false);
-  const sent = asSent ? item.asSent : undefined;
-  const title = sent ? sent.title : item.title;
-  const context = sent ? sent.context : item.context;
-  return (
-    <>
-      <Text testID="notify-title" variant="headline" selectable>{title}</Text>
-      {context ? <Text testID="approval-context" variant="subhead" tone="secondary" selectable>{context}</Text> : null}
-      {item.asSent ? (
-        <View style={styles.tidied}>
-          <Text testID="approval-tidied" variant="footnote" tone="muted">Tidied by Pane</Text>
-          <Pressable testID="approval-show-as-sent" accessibilityRole="button" accessibilityState={{ selected: asSent }} hitSlop={8} onPress={() => setAsSent(!asSent)}>
-            <Text variant="footnote" tone="accent">{asSent ? 'Show tidied' : 'Show as sent'}</Text>
-          </Pressable>
-        </View>
-      ) : null}
-    </>
-  );
-}
-
-/** Opens the approval's Summary tab; only an approval of the machine the phone is on has one here. */
-function SummaryRow({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
-  const theme = useTheme();
-  const id = summaryItemId(item);
-  if (!id) return null;
-  return (
-    <Pressable
-      testID="approval-summary"
-      accessibilityRole="button"
-      accessibilityLabel="Open the Summary"
-      onPress={onOpen}
-      style={({ pressed }) => [styles.chip, styles.summary, { borderRadius: theme.radius.md, backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
-    >
-      <Icon ios="doc.richtext" android="article" size={14} color={theme.colors.textSecondary} />
-      <Text variant="subhead" numberOfLines={1} style={styles.chipLabel}>Summary</Text>
-    </Pressable>
-  );
-}
-
-function Workspace({ workspace, topBar, leading }: { workspace: ApprovalWorkspace; topBar: ReactNode; leading: LeadingTabs }) {
-  if (workspace.kind === 'session') return <SessionWorkspace key={workspace.sessionId} sessionId={workspace.sessionId} paneId={workspace.paneId} topBar={topBar} leading={leading} />;
-  if (workspace.kind === 'pane') return <TerminalScreen key={workspace.paneId} paneId={workspace.paneId} topBar={topBar} leading={leading} />;
-  return <Bare topBar={topBar} leading={leading} />;
-}
-
-function SessionWorkspace({ sessionId, paneId, topBar, leading }: { sessionId: string; paneId: string; topBar: ReactNode; leading: LeadingTabs }) {
-  const view = useSessionView(sessionId);
-  if (view.data) return <TerminalScreen key={view.data.internalSession.id} paneId={view.data.internalSession.id} session={view.data} topBar={topBar} leading={leading} />;
-  // A host that can't read the Session still shows its workspace Pane's tabs.
-  if (view.isError) return <TerminalScreen key={paneId} paneId={paneId} topBar={topBar} leading={leading} />;
-  return <Bare topBar={topBar} leading={leading} />;
-}
-
-/** The approval's own tabs with no Pane's after them: asked from outside Pane, finished, or its Session still loading. */
-function Bare({ topBar, leading }: { topBar: ReactNode; leading: LeadingTabs }) {
-  const theme = useTheme();
-  const { panelId } = useLocalSearchParams<{ panelId?: string }>();
-  const tab = leading.tabs.find(candidate => candidate.id === panelId) ?? leading.tabs[0];
-  return (
-    <KeyboardAvoidingView testID="approval-bare" behavior="padding" style={[styles.fill, { backgroundColor: theme.colors.surface }]}>
-      {topBar}
-      <PanelTabs panels={[]} selectedId={tab?.id ?? null} leading={leading.tabs} onSelectLeading={id => router.setParams({ panelId: id })} />
-      <LeadingBodies leading={leading} selectedId={tab?.id ?? null} />
-      <BottomGap />
-    </KeyboardAvoidingView>
-  );
-}
-
-/** Back, "Approvals 1 of N", the machine's badge, and Next. */
-function ApprovalTopBar({ position, onNext }: { position: string | null; onNext?: () => void }) {
-  const theme = useTheme();
-  const { colors } = theme;
-  const insets = useSafeAreaInsets();
-  const { notice, retry } = useConnectionPresence();
-  const current = useMachines().find(machine => machine.current);
-  return (
-    <>
-      <View style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: 1 }}>
-        <View style={styles.bar}>
-          <Pressable
-            testID="approval-back"
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            hitSlop={4}
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-            style={({ pressed }) => [styles.square, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}
-          >
-            <Icon ios="chevron.left" android="arrow_back" size={20} color={colors.textSecondary} />
-          </Pressable>
-          <View style={styles.barTitle} accessible accessibilityRole="header" accessibilityLabel={position ? `Approvals, ${position}` : 'Approvals'}>
-            <Text variant="headline" numberOfLines={1}>Approvals</Text>
-            {position ? <Text testID="approval-position" variant="subhead" tone="muted" numberOfLines={1}>{position}</Text> : null}
-          </View>
-          {current ? <MachineBadge machine={current} /> : null}
-          <Pressable
-            testID="approval-next"
-            accessibilityRole="button"
-            accessibilityLabel="Next approval"
-            accessibilityState={{ disabled: !onNext }}
-            disabled={!onNext}
-            hitSlop={4}
-            onPress={onNext}
-            style={({ pressed }) => [styles.square, { opacity: onNext ? 1 : 0.35, borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}
-          >
-            <Icon ios="chevron.right" android="chevron_right" size={20} color={colors.textSecondary} />
-          </Pressable>
-        </View>
-      </View>
-      <ConnectionBar notice={notice} onRetry={retry} />
-    </>
-  );
-}
-
-/** The approval tab's page, for the card or what stands in for it. */
-function TabFrame({ children, testID }: { children: ReactNode; testID: string }) {
-  const theme = useTheme();
-  return <View testID={testID} onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={[styles.fill, styles.cardContent, { backgroundColor: theme.colors.background }]}>{children}</View>;
-}
-
-/**
- * The approval card: what it needs and when, who asked, the question, what it's connected to, its
- * related links, its answer controls (the Notify sheet's, or Yes and No for an agent's prompt),
- * its receipts, and Close, Override or Reopen. An older machine's mirror is read-only.
- */
-function ApprovalCard({ item, shared, onNext, onOpenTab }: { item: NotifyItem; shared: NotifySharedState; onNext?: () => void; onOpenTab: (id: string) => void }) {
-  const theme = useTheme();
-  const { profile } = useDaemon();
-  const [answeredHere, setAnsweredHere] = useState<AnsweredHere | null>(null);
-  const [moreChoices, setMoreChoices] = useState(false);
-  const markAnswered = () => setAnsweredHere({ epoch: shared.epoch, revision: shared.revision });
-  const command = useNotifyCommand(sent => {
-    if (sent.type !== 'answer' && sent.type !== 'fix-reply') return;
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    // A reply isn't held for Undo: the next snapshot shows it being read, then how it was taken.
-    if (sent.type === 'answer' && !isReply(sent.answer)) markAnswered();
+  const afterWords = useAfterWords();
+  const closeNow = useCloseNow();
+  const item = shared.data?.items.find(candidate => candidate.id === notifyId);
+  // The deck's order: the list, with the approval the route names and the one stepped to kept in
+  // their places once answered, so a flick from either reaches its neighbours. The deck reads the
+  // order it last committed, which this render brings up to date before committing.
+  const [lastDeck, setLastDeck] = useState<readonly ApprovalStop[]>(() => keptInPlace(stops, item ? [current] : [], []));
+  const routeKey = stopKey(current);
+  const deck = useApprovalDeck(lastDeck.map(stopKey), item ? routeKey : undefined, key => {
+    const stop = deckStops.find(candidate => stopKey(candidate) === key);
+    if (stop) step(stop);
   });
-  const fixing = command.isPending && command.variables[0].type === 'fix-reply';
-  const state = notifySheetState(shared, item.id, answeredHere);
-  // Undone on some screen: the question is open again.
-  if (answeredHere && state.kind === 'question') setAnsweredHere(null);
-  const undoing = command.isPending && command.variables[0].type === 'undo';
-  const error = command.isError ? command.error.message : null;
-  const finished = isResolved(item);
+  useEffect(() => { if (item) deck.store.caughtUp(routeKey); }, [deck.store, routeKey, item]);
+  const shownKey = useShownApproval(deck.store, routeKey);
+  // The one on screen, and one stepped to that React hasn't been told of yet (its motion is still playing).
+  const pendingKey = usePendingApproval(deck.store);
+  const stepped = lastDeck.filter(stop => stopKey(stop) === shownKey || stopKey(stop) === pendingKey);
+  const deckStops = keptInPlace(stops, [...(item ? [current] : []), ...stepped], lastDeck);
+  if (orderKey(lastDeck) !== orderKey(deckStops)) setLastDeck(deckStops);
+  const order = deckStops.map(stopKey);
 
-  let body: ReactNode = null;
-  if (item.relay) {
-    body = <Text testID="approval-read-only" variant="subhead" tone="secondary" selectable>{OLDER_MACHINE_NOTE}</Text>;
-  } else if (state.kind === 'question' && item.agentPrompt && !moreChoices) {
-    body = (
-      <>
-        <AgentPromptActions item={item} inset={0} onAnswered={markAnswered} />
-        <Pressable testID="approval-more-choices" accessibilityRole="button" hitSlop={8} onPress={() => setMoreChoices(true)}>
-          <Text variant="footnote" tone="accent">Other choices</Text>
-        </Pressable>
-      </>
+  const step = (stop: ApprovalStop) => {
+    if (stop.machineKey === profile.id) router.setParams(approvalParams(stop.id));
+    // This one belongs to the machine being left, so it goes rather than sit under the switch. A
+    // recording here ends first, and its words go into this approval before the switch closes it.
+    else afterWords(() => openFromApprovals(stop, list, profile.id, 'replace'));
+  };
+  // Each approval's open part, kept here for the folded Duo, whose strip picks it outside the page.
+  const [parts, setParts] = useState<Readonly<Record<string, ApprovalPart>>>({});
+  const partOf = (id: string): ApprovalPart => parts[id] ?? 'questions';
+  const showPart = (id: string, part: ApprovalPart) => setParts(current => ({ ...current, [id]: part }));
+  const folded = useFolded();
+  // How each mounted page opens one of its parts, for the strip.
+  const [openers] = useState(() => new Map<string, (part: ApprovalPart) => void>());
+  const leave = () => {
+    if (inSession && router.canGoBack()) router.back();
+    else router.dismissTo('/');
+  };
+  // Short enough for the bar's right half at any text size; the button's label says "All done" too.
+  const leaveTitle = inSession ? 'Back to Session' : 'Back to Sessions';
+
+  // While the item is loading or gone, the alert's Pane stands in. The asker of one opened already finished may be gone, so nothing mounts beside it.
+  // Built at every width, so a fold keeps one tree and the page its state; on a phone's width the approval shows alone.
+  const found: ApprovalWorkspace = item ? (isResolved(item) ? { kind: 'none' } : approvalWorkspace(item)) : shared.data || shared.isError ? approvalWorkspace(undefined, hintPaneId) : { kind: 'none' };
+  // The one this approval was first read with stays until another shows: an answer, or a relay, would draw the page anew.
+  const [opened, setOpened] = useState<{ id: string; workspace: ApprovalWorkspace } | null>(null);
+  if (item && opened?.id !== item.id) setOpened({ id: item.id, workspace: found });
+  const workspace = opened?.id === notifyId ? opened.workspace : found;
+  useJourneyMark('approval', `workspace=${workspace.kind}`, true, true);
+
+  let content: ReactNode = null;
+  const onDeck = item !== undefined && shared.data !== undefined;
+  if (item && shared.data) {
+    const snapshot = shared.data;
+    const cardOf = (key: string) => {
+      const stop = deckStops.find(candidate => stopKey(candidate) === key);
+      const card = stop?.machineKey === profile.id ? snapshot.items.find(candidate => candidate.id === stop.id) : undefined;
+      return stop && card ? { stop, card } : null;
+    };
+    // An approval on another machine draws as loading: once the deck rests on it, the screen opens it there.
+    const renderCard = (key: string) => {
+      const found = cardOf(key);
+      if (!found) return <PageSkeleton />;
+      // Next approval goes where a swipe left and the down arrow go: the deck's next still listed.
+      const walk = { ...walkApprovals(stops, found.stop, before), onward: onwardFrom(deckStops, stops, found.stop) };
+      return <StartsOver key={found.card.id} onStart={() => showPart(found.card.id, 'questions')}><ApprovalPage item={found.card} shared={snapshot} walk={walk} beside={wide && workspace.kind !== 'none'}
+        rail={folded} opens={open => { if (open) openers.set(found.card.id, open); else openers.delete(found.card.id); }} part={partOf(found.card.id)} onPart={part => showPart(found.card.id, part)} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} /></StartsOver>;
+    };
+    content = <ApprovalDeck deck={deck} routeId={routeKey} order={order} renderCard={renderCard} isDone={key => (cardOf(key)?.card.state ?? 'waiting') !== 'waiting'} />;
+  } else if (shared.data) {
+    content = (
+      <View style={styles.fill}>
+        <View style={[styles.fill, styles.centered]}><Empty testID="approval-gone" icon={{ ios: 'checkmark', android: 'check' }} title="No longer waiting" message="This approval was dealt with, or is too old to show here." /></View>
+        <OnwardFooter walk={walk} onStep={step} onLeave={leave} leaveTitle={leaveTitle} />
+      </View>
     );
-  } else if (state.kind === 'question') {
-    body = (
-      <QuestionForm key={questionFormKey(state.item)} item={state.item} answer={value => command.mutate([{ type: 'answer', id: item.id, answer: value }])} busy={command.isPending}>
-        {({ fields, actions }) => (
-          <>
-            {fields}
-            <QuestionActions actions={actions} />
-          </>
-        )}
-      </QuestionForm>
-    );
-  } else if (state.kind === 'held' || state.kind === 'done') {
-    body = (
-      <>
-        <Text variant="footnote" tone="muted">{state.title}</Text>
-        <SentLine summary={state.summary} />
-        <View style={styles.actions}>
-          {state.kind === 'held' || undoing ? (
-            <View style={styles.action}>
-              <Button testID="notify-undo" title="Undo" variant="secondary" loading={undoing} onPress={() => command.mutate([{ type: 'undo', id: item.id }])} />
-            </View>
-          ) : null}
-          {onNext ? <View style={styles.action}><Button testID="approval-card-next" title="Next" variant="secondary" onPress={onNext} /></View> : null}
-        </View>
-      </>
-    );
-  } else if (state.kind === 'closed') {
-    body = (
-      <>
-        <Text testID="notify-closed" variant="subhead" tone="secondary">{state.message}</Text>
-        {item.state === 'answered' && item.answerSummary ? <SentLine summary={item.answerSummary} /> : null}
-      </>
+  } else if (shared.isError) {
+    content = <View testID="approval-error" style={[styles.fill, styles.pad]}><ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /></View>;
+  }
+  // The card draws from the Approvals snapshot the phone saved, so a skeleton shows only before the first one this machine ever sent.
+  const body = <AnsweringProvider><SkeletonSwap loading={content === null} skeleton={<PageSkeleton />} style={styles.fill}>{content}</SkeletonSwap></AnsweringProvider>;
+  // The bar follows the deck, which is ahead of the route while stepping.
+  const shown = deckStops.find(stop => stopKey(stop) === shownKey) ?? current;
+  // The approval on screen: its mic records, and the floating button comes back to it in place. The deck keeps its
+  // neighbours mounted, so the hold follows the one shown.
+  useHeldVoice(approvalCard(shown.machineKey, shown.id));
+  const shownWalk = onDeck ? walkApprovals(stops, shown, before) : walk;
+  const at = order.indexOf(shownKey);
+  const { previous, next } = onDeck ? { previous: at > 0 ? deckStops[at - 1] : null, next: at >= 0 ? deckStops[at + 1] ?? null : null } : walk;
+  const arrow = (dir: 1 | -1, button: ReactNode) => (onDeck ? <DeckStepTouch deck={deck} dir={dir} enabled={(dir === 1 ? next : previous) !== null}>{button}</DeckStepTouch> : button);
+  const press = (dir: 1 | -1, stop: ApprovalStop | null) => {
+    if (!stop) return;
+    if (onDeck) deck.step(dir);
+    else step(stop);
+  };
+  // The trash button's Close now: the approval on screen is held for Undo like a swiped row, then closed; the screen moves on at once.
+  const shownItem = onDeck && shown.machineKey === profile.id ? shared.data?.items.find(candidate => candidate.id === shown.id) : undefined;
+  // Only while the approval is the tab on screen: beside the Pane's tabs, another can be open in its place.
+  const approvalShown = !wide || workspace.kind === 'none' || (panelId ?? 'approval') === 'approval';
+  const dismissable = shownItem && approvalShown && canClose(shownItem) && !archiving.hidden.has(questionRowKey(profile.id, shownItem.id));
+  const dismiss = dismissable ? () => showTrashMenu(shownItem, 'page', () => {
+    closeNow(shownItem);
+    // Only to one on this machine: another machine's opens under its own frame, which sends what this one holds at once.
+    if (next?.machineKey === profile.id) press(1, next);
+    else if (previous?.machineKey === profile.id) press(-1, previous);
+    else leave();
+  }) : undefined;
+  const bar = (
+    <>
+    <ApprovalBar>
+      <ApprovalNav testID="approval-back">
+        {dismiss ? <NavButton testID="approval-dismiss" label="Dismiss approval" ios="trash" android="delete" onPress={dismiss} /> : null}
+        {shownWalk.position ? <Text testID="approval-position" variant="rowDetail" tone="muted" maxScale={1.3}>{shownWalk.position}</Text> : null}
+        {arrow(-1, <NavButton testID="approval-previous" label="Previous approval" ios="chevron.up" android="keyboard_arrow_up" disabled={!previous} onPress={() => press(-1, previous)} />)}
+        {arrow(1, <NavButton testID="approval-next" label="Next approval" ios="chevron.down" android="keyboard_arrow_down" disabled={!next} onPress={() => press(1, next)} />)}
+      </ApprovalNav>
+      <ConnectionBar notice={notice} onRetry={retry} />
+    </ApprovalBar>
+    <ApprovalStrip testID="approval-back" low parts={folded && shownItem ? approvalViews(shownItem, partOf(shownItem.id), part => openers.get(shownItem.id)?.(part)) : []} />
+    </>
+  );
+  return <Workspace workspace={workspace} bar={bar} body={body} />;
+}
+
+/** Runs `onStart` before the page it holds is first seen: a page drawn anew starts on its questions. */
+function StartsOver({ onStart, children }: { onStart: () => void; children: ReactNode }) {
+  const start = useEffectEvent(onStart);
+  useLayoutEffect(() => start(), []);
+  return children;
+}
+
+function ApprovalBar({ children }: { children: ReactNode }) {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const answering = useAnswerTarget() !== null;
+  const keyboard = useKeyboardEnd();
+  const { height } = useWindowDimensions();
+  // Too short for the bar and the answer box above the keyboard (a phone on its side): the box keeps the room.
+  if (answering && keyboard > 0 && !barFitsWhileAnswering(height, keyboard, insets.top)) return null;
+  return <View style={{ paddingTop: insets.top, backgroundColor: colors.background }}>{children}</View>;
+}
+
+/** The approval by itself, or as the first tab before its Session's or asking Pane's, which show beside the docked Home. */
+function Workspace({ workspace, bar, body }: { workspace: ApprovalWorkspace; bar: ReactNode; body: ReactNode }) {
+  const { colors } = useTheme();
+  const avoidsKeyboard = useAvoidsKeyboard();
+  // On the folded iPhone Duo the approval keeps the sidebar for Back, as its answer has a text box: the page and the box stop at it.
+  const sidebar = useSidebarInset();
+  if (workspace.kind === 'none') {
+    // Around the bar too, so it knows when the answer box is open.
+    return (
+      <AnsweringProvider>
+      <KeepsSidebar>
+      <KeyboardAvoider testID="approval-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.background }, sidebar]}>
+        {bar}
+        {body}
+        <BottomGap />
+      </KeyboardAvoider>
+      </KeepsSidebar>
+      </AnsweringProvider>
     );
   }
-
-  return (
-    <ScrollView testID="approval-card" onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={[styles.fill, { backgroundColor: theme.colors.background }]} contentContainerStyle={styles.cardContent} keyboardShouldPersistTaps="handled">
-      <View style={styles.metaRow}>
-        <Icon ios="checkmark.circle" android="check_circle" size={15} color={finished ? theme.colors.textMuted : theme.colors.warning} />
-        <Text variant="footnote" tone="secondary" numberOfLines={1} style={[styles.fill, styles.bold]}>{approvalKindLabel(item)}</Text>
-        <Text variant="footnote" tone="muted">{sinceLabel(item.createdAt, Date.now())}</Text>
-      </View>
-      <Text testID="approval-origin" variant="footnote" tone="muted" numberOfLines={1}>{originLine(item, profile.label)}</Text>
-      <CardHeading item={item} />
-      <RevisionLines item={item} />
-      <ConnectedRow link={connectedLink(item, profile.label)} />
-      <LinkChips item={item} shared={shared} onOpenTab={onOpenTab} />
-      <SummaryRow item={item} onOpen={() => onOpenTab(SUMMARY_TAB)} />
-      {item.relay ? null : <ReplyStatusLines item={item} fixing={fixing} onFix={as => command.mutate([{ type: 'fix-reply', id: item.id, as }])} />}
-      {body}
-      {receiptLines(item).filter(line => state.kind !== 'closed' || line !== state.message).map(line => (
-        <Text key={line} testID="approval-receipt" variant="footnote" tone="secondary" selectable>{line}</Text>
-      ))}
-      <ApprovalActions item={item} />
-      {error ? <Notice testID="notify-error" danger message={error} /> : null}
-    </ScrollView>
-  );
+  const leading: OwnTab = { tab: { id: 'approval', title: 'Approval', icon: { ios: 'checkmark.circle', android: 'check_circle' } }, body };
+  if (workspace.kind === 'session') return <SessionWorkspace key={workspace.sessionId} sessionId={workspace.sessionId} paneId={workspace.paneId} topBar={bar} leading={leading} />;
+  return <TerminalScreen key={workspace.paneId} paneId={workspace.paneId} topBar={bar} leading={leading} />;
 }
 
 /**
- * The card's related files and pages. Tapping one opens it as a tab beside the approval, or brings
- * its tab forward; another approval opens on this screen instead, with Back to this one.
+ * The Session's workspace Pane from the first frame, its saved tabs included, with the Session's
+ * chat tab added when the Session is read. One screen throughout, so the card keeps its state and
+ * place. A host that can't read the Session still shows its workspace Pane's tabs.
  */
-function LinkChips({ item, shared, onOpenTab }: { item: NotifyItem; shared: NotifySharedState; onOpenTab: (id: string) => void }) {
-  const theme = useTheme();
-  const { profile } = useDaemon();
-  const links = item.links ?? [];
-  if (links.length === 0) return null;
+function SessionWorkspace({ sessionId, paneId, topBar, leading }: { sessionId: string; paneId: string; topBar: ReactNode; leading: OwnTab }) {
+  const view = useSessionView(sessionId);
+  return <TerminalScreen paneId={view.data?.internalSession.id ?? paneId} session={view.data} topBar={topBar} leading={leading} />;
+}
 
-  const openLink = (index: number) => {
-    const link = links[index];
-    if (link && 'approval' in link) {
-      const target = approvalLinkTarget(shared, link.approval, Date.now());
-      if (target) openApproval(target.id, target.list);
-      else Alert.alert(`Couldn’t open ${link.label}`, `${profile.label} doesn’t list it on Approvals: it may be older than a day or named by its Q-n. Open it in Pane on ${profile.label}.`);
-      return;
-    }
-    onOpenTab(linkTab(index));
-  };
-
+/** The page's footprint before the first snapshot: its origin, title, two lines of why, the parts and three options. */
+function PageSkeleton() {
   return (
-    <View style={styles.links}>
-      <Text variant="caption" tone="muted" style={styles.linksTitle}>RELATED</Text>
-      <View style={styles.chips}>
-        {links.map((link, index) => (
-          <Pressable
-            key={`${index}:${link.label}`}
-            testID={`approval-link-${index}`}
-            accessibilityRole="link"
-            accessibilityLabel={`Open ${link.label}`}
-            onPress={() => openLink(index)}
-            style={({ pressed }) => [styles.chip, { borderRadius: theme.radius.md, backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
-          >
-            <Icon {...linkIcon(link)} size={14} color={theme.colors.textSecondary} />
-            <Text variant="subhead" numberOfLines={1} style={styles.chipLabel}>{link.label}</Text>
-          </Pressable>
-        ))}
-      </View>
+    <View testID="approval-skeleton" accessible accessibilityLabel="Loading the approval" style={[styles.fill, styles.pad]}>
+      <Skeleton width="55%" height={12} />
+      <Skeleton width="85%" height={24} style={styles.boneTitle} />
+      <Skeleton width="95%" height={14} />
+      <Skeleton height={40} radius={20} style={styles.boneTitle} />
+      <Skeleton height={168} radius={16} style={styles.boneTitle} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  bold: { fontWeight: '600' },
-  bar: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 2 },
-  barTitle: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  square: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  cardContent: { padding: 16, gap: 8 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  actions: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  action: { flex: 1, maxWidth: 200 },
-  links: { gap: 6 },
-  linksTitle: { letterSpacing: 0.6 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, maxWidth: '100%', paddingHorizontal: 10 },
-  chipLabel: { flexShrink: 1 },
-  summary: { alignSelf: 'flex-start' },
-  tidied: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  centered: { justifyContent: 'center' },
+  pad: { paddingHorizontal: 16, paddingTop: 4 },
+  boneTitle: { marginTop: 10 },
 });

@@ -2,7 +2,7 @@ import Database from "better-sqlite3-multiple-ciphers";
 import type { NewPanePlacement } from '../../../shared/utils/paneOrder';
 import { readFileSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 import { createRequire } from "node:module";
 import type {
   Project,
@@ -24,7 +24,7 @@ import type {
   ToolPanelState,
   ToolPanelMetadata,
 } from "../../../shared/types/panels";
-import type { GitStatus } from "../types/session";
+import type { GitStatus } from "../../../shared/types/session";
 import {
   boundary,
   decodeBoundary,
@@ -35,13 +35,16 @@ import type { ProjectEnvVar } from "../../../shared/types/projectEnvVars";
 import { JOURNEYS, type Journey, type JourneyTimingSummary } from "../../../shared/types/journeyTimings";
 import { PanelBufferStore, splitPanelBufferState, type PanelBuffers } from "./panelBuffers";
 import { ensureUsageRollup } from "../services/usage/usageRollup";
-import { ensureArchiveCleanup, readArchiveCleanupJobs, readArchiveCleanupJob, writeArchiveCleanupJob, type ArchiveCleanupJob } from './archiveCleanup';
+import { ensureArchiveCleanup, readArchiveCleanupJobs, readArchiveCleanupJob, writeArchiveCleanupJob, deleteCompletedArchiveCleanupJobs, type ArchiveCleanupJob } from './archiveCleanup';
 import {
   migratePanelBuffers,
   unwrapStringWrappedPanelState,
   type PanelBufferMigrationResult,
 } from "./panelBufferMigration";
 import { ensureApprovalsSchema } from "./approvalsSchema";
+import { ensureTodosSchema } from "./todosSchema";
+import { ensureFileVersionsSchema } from "./fileVersions";
+import { ensureAgentMessagesSchema } from "./agentMessagesSchema";
 
 /**
  * Hard ceiling on one serialized `tool_panels.state` row. Terminal bytes live
@@ -347,6 +350,9 @@ export class DatabaseService {
 
   private runMigrations(): void {
     ensureApprovalsSchema(this.db);
+    ensureTodosSchema(this.db);
+    ensureFileVersionsSchema(this.db);
+    ensureAgentMessagesSchema(this.db);
 
     // Check if archived column exists
     interface SqliteTableInfo {
@@ -2208,7 +2214,7 @@ export class DatabaseService {
 
           if (!hasDiffPanel) {
             // Create diff panel for this session
-            const panelId = uuidv4();
+            const panelId = randomUUID();
             const now = new Date().toISOString();
 
             this.db
@@ -3593,6 +3599,10 @@ export class DatabaseService {
     writeArchiveCleanupJob(this.db, job);
   }
 
+  deleteCompletedArchiveCleanupJobs(sessionId?: string): void {
+    deleteCompletedArchiveCleanupJobs(this.db, sessionId);
+  }
+
   archiveSession(id: string, cleanup?: ArchiveCleanupJob): boolean {
     return this.db.transaction(() => {
       if (cleanup && cleanup.sessionId !== id) throw new Error('Archive cleanup session mismatch');
@@ -3648,6 +3658,7 @@ export class DatabaseService {
     this.db.prepare("DELETE FROM conversation_messages WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM session_outputs WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM session_git_status_cache WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM file_versions WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM tool_panels WHERE session_id = ?").run(sessionId);
   }
 

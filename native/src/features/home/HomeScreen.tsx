@@ -1,447 +1,362 @@
-import { LegendList } from '@legendapp/list/react-native';
-import { router, useIsFocused } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import { router } from 'expo-router';
+import { use, useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { canClose } from '@shared/approvalReceipts';
+import { nextNeedsYou, type NeedsYouItem } from '@shared/controller/needsYou';
 
-import { buildAllMachinesList, type RecentRow } from '@/features/allMachines/allMachinesList';
-import { AllMachinesNotes, allOffline, offlineAlert, openRecentRow, openWaitingRow, RecentRowView, waitingRowText } from '@/features/allMachines/AllMachinesRows';
-import { ApprovalGroups } from '@/features/approvals/ApprovalGroups';
-import { sessionKey, waitingCounts } from '@/features/approvals/approvals';
-import { ArchiveUndoBar, useArchiveHold } from '@/features/approvals/ArchiveUndo';
-import { approvalRowSpoken, ApprovalRowLines } from '@/features/approvals/ApprovalRowLines';
-import { AutopilotRow } from '@/features/autopilot/AutopilotRow';
-import { useAutopilot } from '@/features/autopilot/hooks';
-import { DemoBadge } from '@/features/demo/DemoBadge';
-import { ConnectionBar, Dimmed } from '@/features/hosts/ConnectionStatus';
-import { MachineChips } from '@/features/machines/MachineChips';
-import { PaneLogo } from '@/features/machines/PaneLogo';
-import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
-import { useArchivedProjects } from '@/features/panes/hooks';
-import { LoadingRows, Notice } from '@/features/panes/PaneKit';
-import { buildSidebar, type SidebarItem, type SidebarSection } from '@/features/panes/paneList';
-import { PaneRow } from '@/features/panes/PaneRow';
-import { SidebarItemView, toggleMember, type SidebarItemContext } from '@/features/panes/SidebarItemView';
-import { useSidebarSections } from '@/features/panes/sidebarSections';
+import { ScreenFocus } from '@/daemon';
+import { feedsAnswered, recentlyOpened } from '@/features/allMachines/allMachinesList';
+import { offlineAlert, openRecentRow, openWaitingRow } from '@/features/allMachines/AllMachinesRows';
+import { useTodosRead } from '@/features/approvals/useSessionTodoScope';
+import { FocusListContext } from '@/features/controller/focusContext';
+import { useControllerActions } from '@/features/controller/useControllerActions';
+import { useFocusList } from '@/features/controller/useFocusList';
+import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { badgeText } from '@/features/duo/ThumbRail';
+import { KeepsSidebar, useFolded, useSidebarInset } from '@/features/layout/BesideColumn';
+import { ControlStrip, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
+import { HomeRail } from '@/features/layout/HomeRail';
+import { OpenMark } from '@/features/layout/OpenMark';
+import { railRecents } from '@/features/layout/railRecent';
+import { useSteadyRows } from '@/features/layout/steadyRows';
+import { InColumn, screenId, useOpenFromHome, useRail, useWideLayout } from '@/features/layout/wideLayout';
+import { Notice } from '@/features/panes/PaneKit';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
 import { useLiveMarks, useValueMark } from '@/features/perf/usePerfMarks';
-import { useTheme, withAlpha } from '@/theme';
-import { Icon, Text } from '@/ui';
-import type { IconProps } from '@/ui/Icon';
+import { useAssignGroup, useChosenGroup, useSessionGroups, useSnooze } from '@/features/sessionGroups/hooks';
+import { DragGhost } from '@/features/sessionGroups/DragToGroup';
+import { GroupTiles } from '@/features/sessionGroups/GroupTiles';
+import { groupCounts, listedRows, snoozedRows } from '@/features/sessionGroups/sessionGroups';
+import { SnoozedSection } from '@/features/sessionGroups/SnoozeParts';
+import { useReadAhead } from '@/features/sessions/useReadAhead';
+import { useTheme } from '@/theme';
+import { Button, Icon, SkeletonSwap, toastFailure } from '@/ui';
 
-import { ActivityRow, ApprovalRow, BoardHeader, Card, EmptyCard, GroupRow, HistoryLine, RowDivider } from './BoardRows';
-import { useBoardTile } from './boardTile';
 import { bottomBarHeight, HomeBottomBar } from './HomeBottomBar';
-import { boardCounts, PINNED_PREVIEW, terminalWaiting, tilePanes, type PaneRecentRow } from './statusBoard';
-import { StatusTiles } from './StatusTiles';
+import { FilterChips, FoldedTitle, HomeBar, HomeTitle } from './HomeHeader';
+import { SearchField } from './SearchField';
+import { Empty, OfflineNote, useClock } from './HomeNotes';
+import { filterSessions, homeSessions, noSessions, offlineWords, railCounts, sessionsMissed, workingSessions, type SessionRow } from './homeSessions';
+import { useHomeView } from './homeView';
+import { usePublishWaiting } from './seenStore';
+import { waitingThings } from './seenWaiting';
+import { SessionRowsSkeleton, SessionRowView } from './SessionRows';
+import { terminalWaiting } from './statusBoard';
+import { useBoard } from './useBoard';
 import { useHomeFeeds } from './useHomeData';
-
-/** A row of home's list: a Working or Ready Pane, one of All machines' rows, or a search result. */
-type HomeRow =
-  | { kind: 'activity'; key: string; row: PaneRecentRow; first: boolean; last: boolean }
-  | { kind: 'recent'; key: string; row: RecentRow }
-  | { kind: 'sidebar'; key: string; item: SidebarItem; previous: SidebarItem | undefined; first: boolean };
-
-const SECTION_ROWS: ReadonlyArray<{ section: Exclude<SidebarSection, 'pinned'>; title: string; icon: Pick<IconProps, 'ios' | 'android'> }> = [
-  { section: 'sessions', title: 'Sessions', icon: { ios: 'bubble.left', android: 'chat_bubble' } },
-  { section: 'repositories', title: 'Repositories', icon: { ios: 'folder', android: 'folder' } },
-  { section: 'archived', title: 'Archived', icon: { ios: 'archivebox', android: 'archive' } },
-];
+import { useHomePlace } from './useHomePlace';
+import { useOpenedOnPhone } from './useOpenedOnPhone';
+import { useReorderRows } from './useReorderRows';
 
 /**
- * Home, a status board: the Pane logo and a pill per machine, then four tiles counting what needs
- * you, what's working, what's ready and every Pane. The selected tile lists those below it: Needs you
- * holds Autopilot and the approvals, with Stale and Done today in one line that opens History; All
- * panes holds Pinned and the rows that open Sessions, Repositories and Archived. Search and + sit in a
- * bottom bar. With All selected the tiles sum every saved machine and rows carry their machine's mark.
+ * Home: every Session, newest first, on the machines its menu picks (all of them, or the one the
+ * phone is on). The bar above holds that menu, which also leads to everything that isn't a Session,
+ * then Approvals and New Session; search and the filters narrow the list. Docked beside an open
+ * screen and collapsed, it is the rail.
  */
 export function HomeScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const focused = useIsFocused();
+  // On the iPhone Duo, New Session is in the sidebar (ControlStrip). Folded, Home keeps the sidebar, as Notes does:
+  // the machine menu is under the clock, Search, New and Approvals at the bottom of the column.
+  const strip = useControlStrip();
+  const folded = useFolded();
+  const sidebar = useSidebarInset();
+  const [searchOpen, setSearchOpen] = useState(false);
+  // In view: the phone's Home while nothing covers it, and the docked column always.
+  const focused = use(ScreenFocus);
   const home = useHomeFeeds({ active: focused });
-  const { here, all, feeds, chipMachines, current, presence, live, notice, retry } = home;
-  const profile = here.profile;
-  const autopilot = useAutopilot();
+  const { here, all, feeds, chipMachines, current, presence, notice, retry } = home;
+  const currentKey = here.profile.id;
+  const currentName = current?.name ?? here.profile.label;
   const actions = usePaneActions();
-  const tile = useBoardTile(state => state.tile);
-  const selectTile = useBoardTile(state => state.select);
-  const [query, setQuery] = useState('');
+  const open = useOpenFromHome();
+  const inColumn = use(InColumn);
+  // What is open beside the column: its row is marked, on its own machine only.
+  const openNow = useWideLayout(state => (inColumn ? state.open : null));
+  const isOpen = (pathname: string, id: string, machineKey: string) => openNow !== null && machineKey === currentKey && openNow.pathname === pathname && screenId(openNow) === id;
+  const rail = useRail();
+  const setCollapsed = useWideLayout(state => state.setCollapsed);
+  const query = useHomeView(state => state.query);
+  const setQuery = useHomeView(state => state.setQuery);
+  const picked = useHomeView(state => state.filter);
+  const setFilter = useHomeView(state => state.setFilter);
   const [refreshing, setRefreshing] = useState(false);
-  const [collapsedSessions, setCollapsedSessions] = useState<ReadonlySet<string>>(new Set());
-  const [pinnedExpanded, setPinnedExpanded] = useState(false);
-  const expanded = useSidebarSections(state => state.expanded);
-  const toggleSection = useSidebarSections(state => state.toggle);
-  const searching = query.trim().length > 0;
-  // The archive is read for a search, or by its own screen; the All panes tile counts it only once cached.
-  const archived = useArchivedProjects(!all && searching);
-  const archiving = useArchiveHold();
+  const now = useClock();
 
-  // Approvals swiped to Archive leave the list and its counts while held for Undo.
-  const listed = buildAllMachinesList(feeds, '');
-  const board = { ...listed, waiting: listed.waiting.filter(row => !archiving.hidden.has(row.key)) };
-  // Their Panes still wait on those questions, not in the terminal.
-  const held = listed.waiting.filter(row => archiving.hidden.has(row.key));
-  const loading = all ? feeds.every(feed => !feed.snapshot && feed.offlineSince === undefined && feed.error === undefined) : here.loading;
-  const counts = loading ? undefined : boardCounts(board, held);
-  // One machine's Home dims once its connection has been down past the grace window; All never dims as a whole.
-  const dimmed = !all && !live;
-  useValueMark('counts', counts ? `${counts.needs}/${counts.working}/${counts.ready}/${counts.all}` : '-');
-  useLiveMarks('home', !dimmed && !loading, Math.min(here.projects.dataUpdatedAt, here.statuses.dataUpdatedAt, here.notify.dataUpdatedAt));
+  const { archiving, board, held, fresh } = useBoard(feeds);
+  const { rows: sessions, waiting } = homeSessions(feeds, archiving.hidden, { machineKey: here.profile.id, read: useTodosRead() });
+  const listedMachines = feeds.flatMap(feed => chipMachines.find(machine => machine.key === feed.key) ?? []);
+  // A machine's filter is gone once Home lists one machine, or the machine is signed out.
+  const filter = picked === 'working' || (picked === 'needs' && folded) || (all && feeds.some(feed => feed.key === picked)) ? picked : 'all';
+  // Session Groups: the chosen tile filters the list; snoozed Sessions wait under it in Snoozed.
+  const { groups, hostHasGroups } = useSessionGroups();
+  const chosenGroup = useChosenGroup();
+  const group = chosenGroup?.id ?? null;
+  const assignGroup = useAssignGroup();
+  const reorderOf = useReorderRows('home');
+  const { wake } = useSnooze();
+  const [snoozedOpen, setSnoozedOpen] = useState(true);
+  const rows = listedRows(filterSessions(sessions, filter, query), group);
+  useReadAhead(rows);
+  const snoozed = snoozedRows(filterSessions(sessions, filter, query), group);
+  const searching = query.trim().length > 0;
+  const none = sessions.length === 0 ? noSessions(feeds) : undefined;
+  const loading = none === 'loading';
+  // + shows only while some machine here takes new work: a phone paired read-only can't create.
+  const canCreate = all ? home.saved.some(machine => !machine.readOnly) : !current?.readOnly;
+
+  const working = workingSessions(sessions);
+  useValueMark('counts', loading ? '-' : `${waiting}/${working}/${sessions.length}`);
+  useLiveMarks('home', presence === 'connected' && !loading, Math.min(here.projects.dataUpdatedAt, here.statuses.dataUpdatedAt, here.notify.dataUpdatedAt));
   useEffect(() => markNextFrame(['launch', 'switch'], 'home-frame'), []);
-  const machineOf = (key: string) => chipMachines.find(machine => machine.key === key);
-  // On All, rows carry their machine's mark.
-  const markOf = (key: string) => (all ? machineOf(key) : undefined);
+
+  // What waits on you that the phone hasn't shown you yet, for "New" in Approvals and "+N" elsewhere.
+  // The machines whose lists are all in decide what is gone.
+  const things = waitingThings(board, held);
+  const complete = new Set(feeds.filter(feed => feed.snapshot && feed.offlineSince === undefined && !feed.waiting?.lists && !feed.waiting?.approvals).map(feed => feed.key));
+  usePublishWaiting(things, complete);
+
   const sayOffline = offlineAlert(feeds, chipMachines);
-  const waitingBySession = waitingCounts(board.waiting).bySession;
-  // The machine the phone is on, as Pinned, Sessions, Repositories and Archived list it.
-  const statusOf = new Map(board.recent.flatMap(row => (row.type === 'pane' && row.machineKey === profile.id ? [[row.pane.id, row.pane] as const] : [])));
-  const sidebar = (sidebarQuery: string, sections: Record<SidebarSection, boolean>) => buildSidebar({
-    projects: here.projects.data ?? [],
-    sessions: here.sessions.unavailable ? 'unavailable' : here.sessions.data?.sessions ?? (here.sessions.isError ? [] : undefined),
-    sessionsError: here.sessions.isError && !here.sessions.unavailable ? here.sessions.error.message : undefined,
-    archivedProjects: archived.data,
-    archivedError: archived.isError ? archived.error.message : undefined,
-    expanded: sections,
-    collapsedSessions,
-    query: sidebarQuery,
-    lookup: {
-      status: paneId => statusOf.get(paneId)?.status ?? 'unknown',
-      agent: paneId => statusOf.get(paneId)?.agent,
-    },
-  });
-  const sidebarContext = (background?: string): SidebarItemContext => ({
-    actions,
-    background,
-    waitingFor: sessionId => waitingBySession.get(sessionKey(profile.id, sessionId)) ?? 0,
-    onToggleSection: toggleSection,
-    onToggleNested: nestedKey => setCollapsedSessions(currentSet => toggleMember(currentSet, nestedKey)),
-    retry: what => void (what === 'archived' ? archived.refetch() : here.sessions.refetch()),
-  });
+  const openSession = (row: SessionRow) => {
+    if (row.stale) sayOffline(row.machineKey, 'Session');
+    else if (row.machineKey === currentKey) actions.openSession(row.session.id);
+    else router.push({ pathname: '/open', params: { host: row.machineKey, sessionId: row.session.id } });
+  };
+  const openWaiting = (sessionId: string) => actions.openSessionApprovals(sessionId, here.notify.data);
 
   const refresh = async () => {
     setRefreshing(true);
-    await Promise.all([home.refetch(), autopilot.refetch(), archived.isFetched ? archived.refetch() : undefined]);
+    await home.refetch().catch(() => undefined);
     setRefreshing(false);
   };
 
-  // What the list holds below its header.
-  const rows: HomeRow[] = (() => {
-    if (loading) return [];
-    if (searching) {
-      if (all) return buildAllMachinesList(feeds, query).recent.map(row => ({ kind: 'recent', key: row.key, row }));
-      // Every section, whatever the person last folded, so a match never hides under a header.
-      const items = sidebar(query, { pinned: true, sessions: true, repositories: true, archived: true });
-      return items.map((item, index) => ({ kind: 'sidebar', key: item.key, item, previous: items[index - 1], first: index === 0 }));
-    }
-    if (tile === 'working' || tile === 'ready') {
-      const panes = tilePanes(board.recent, tile);
-      return panes.map((row, index) => ({ kind: 'activity', key: row.key, row, first: index === 0, last: index === panes.length - 1 }));
-    }
-    if (tile === 'all' && all) return board.recent.map(row => ({ kind: 'recent', key: row.key, row }));
-    return [];
-  })();
+  // A controller's + opens what waits on you: questions, then permission requests, then terminals, oldest first.
+  const lastNeedsYou = useRef<string | null>(null);
+  const openNextNeedsYou = () => {
+    const items: (NeedsYouItem & { open: () => void })[] = [
+      ...board.waiting.filter(row => !row.stale && (row.type !== 'question' || row.waiting)).map(row => ({
+        id: row.key,
+        kind: row.type === 'question' ? 'question' as const : 'permission' as const,
+        since: row.at,
+        open: () => openWaitingRow(row, 'waiting', currentKey, open),
+      })),
+      ...terminalWaiting(board, held).filter(row => !row.stale).map(row => ({
+        id: row.key,
+        kind: 'terminal' as const,
+        since: row.pane.activeAt ?? 0,
+        open: () => openRecentRow(row, currentKey, actions, sayOffline),
+      })),
+    ];
+    const next = nextNeedsYou(items, lastNeedsYou.current);
+    if (!next) return;
+    lastNeedsYou.current = next.id;
+    next.open();
+  };
+  useControllerActions('home', {
+    'next-needs-you': () => openNextNeedsYou(),
+    'open-recent': () => router.push('/recent'),
+    'open-command-palette': () => {
+      if (!focused) router.dismissTo('/');
+      useWideLayout.getState().requestSearch();
+    },
+  }, 'always');
 
-  // A Pane in a card: Working, Ready, or waiting in its terminal.
-  const activityRow = (row: PaneRecentRow, first: boolean, last: boolean, tint = theme.colors.surfaceRaised) => {
-    const swipes = row.machineKey === profile.id && !row.stale;
-    const radius = theme.radius.card;
+  const listRef = useRef<LegendListRef>(null);
+  const focusList = useFocusList(listRef);
+  const { steppedBack, getFixedItemSize } = useSteadyRows(listRef, keyOfRow);
+  const place = `${all ? 'all' : currentKey}:${filter}`;
+  const scroll = useHomePlace(listRef, { list: searching ? undefined : place, keys: rows.map(row => row.key), inView: focused, steppedBack });
+
+  // The rail's counts and recent rows are read only while it shows.
+  const openedOnPhone = useOpenedOnPhone(state => state.opened);
+  if (rail) {
+    const answered = feedsAnswered(feeds);
+    const tally = railCounts(board, held, sessions);
     return (
-      <View
-        key={row.key}
-        style={[
-          styles.cardRow,
-          { backgroundColor: tint },
-          first && { borderTopLeftRadius: radius, borderTopRightRadius: radius },
-          last && { borderBottomLeftRadius: radius, borderBottomRightRadius: radius },
-        ]}
-      >
-        <ActivityRow
-          row={row}
-          machine={markOf(row.machineKey)}
-          divided={!first}
-          background={tint}
-          onPress={() => openRecentRow(row, profile.id, actions, sayOffline)}
-          swipe={swipes ? {
-            onTogglePinned: () => actions.togglePanePinned(row.pane.id),
-            onArchive: () => actions.archivePane(row.pane),
-            onTogglePaused: () => actions.setPanePaused(row.pane.id, !row.pane.paused),
-          } : undefined}
-        />
-      </View>
-    );
-  };
-
-  const renderRow = ({ item }: { item: HomeRow }) => {
-    switch (item.kind) {
-      case 'activity':
-        return activityRow(item.row, item.first, item.last);
-      case 'recent':
-        return (
-          <View style={styles.below}>
-            <RecentRowView row={item.row} machine={machineOf(item.row.machineKey)} currentKey={profile.id} actions={actions} onOpen={() => openRecentRow(item.row, profile.id, actions, sayOffline)} />
-          </View>
-        );
-      case 'sidebar':
-        return (
-          <View style={styles.below}>
-            <SidebarItemView item={item.item} previous={item.previous} first={item.first} context={sidebarContext()} />
-          </View>
-        );
-    }
-  };
-
-  // Needs you: Autopilot, the approvals in the chosen sort, Panes waiting in their terminal (D-81),
-  // then the line that opens History.
-  const inTerminal = terminalWaiting(board, held);
-  // The approvals card's amber: both lists wait on you.
-  const needsTint = withAlpha(theme.colors.warning, 0.09);
-  const autopilotSnapshot = autopilot.data?.enabled ? autopilot.data : undefined;
-  const needsYou = (
-    <>
-      {autopilotSnapshot ? <View style={styles.autopilot}><AutopilotRow snapshot={autopilotSnapshot} /></View> : null}
-      <BoardHeader
-        testID="approvals-header"
-        title="Needs you"
-        count={counts?.needs}
-        right={(
-          <Pressable
-            testID="approvals-sort"
-            accessibilityRole="button"
-            accessibilityLabel="Sort approvals"
-            hitSlop={8}
-            onPress={() => router.push('/sort-approvals')}
-            style={({ pressed }) => [styles.sortButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
-          >
-            <Icon ios="arrow.up.arrow.down" android="swap_vert" size={14} color={theme.colors.textSecondary} />
-          </Pressable>
-        )}
+      <HomeRail
+        counts={answered.lists ? { ...tally, needs: answered.approvals ? tally.needs : undefined } : undefined}
+        fresh={fresh.total}
+        recent={railRecents(recentlyOpened(board.recent, openedOnPhone), {
+          waitingIn: row => sessions.find(session => session.key === row.key)?.waiting ?? 0,
+          isOpen: row => row.type === 'pane' ? isOpen('/pane/[paneId]', row.pane.id, row.machineKey) : isOpen('/session/[sessionId]', row.session.id, row.machineKey),
+        }).map(({ row, ...item }) => ({
+          ...item,
+          onOpen: () => openRecentRow(row, currentKey, actions, sayOffline),
+          onOpenWaiting: row.type === 'session' && row.machineKey === currentKey && !row.stale ? () => openWaiting(row.session.id) : undefined,
+        }))}
+        onExpand={() => setCollapsed(false)}
+        onSelectTile={tile => {
+          if (tile === 'needs') return open({ pathname: '/approvals', params: {} });
+          if (tile !== 'working') return open({ pathname: '/panes', params: {} });
+          setFilter('working');
+          setCollapsed(false);
+        }}
+        onSearch={() => setCollapsed(false, { search: true })}
+        canCreate={canCreate}
       />
-      {board.waiting.length + board.offline.length > 0 ? (
-        <ApprovalGroups
-          entries={board.waiting}
-          offline={board.offline}
-          machineOf={machineOf}
-          renderEntry={(row, divided, list) => {
-            const { title, detail } = waitingRowText(row);
-            const id = row.type === 'question' ? `notify-row-${row.item.id}` : `permission-row-${row.request.sessionId}`;
-            const machine = machineOf(row.machineKey);
-            return (
-              <>
-                <ApprovalRow
-                  testID={id}
-                  title={title}
-                  detail={detail}
-                  below={row.type === 'question' ? <ApprovalRowLines item={row.item} testID={id} /> : undefined}
-                  spoken={row.type === 'question' ? approvalRowSpoken(row.item) : undefined}
-                  at={row.at}
-                  machine={markOf(row.machineKey)}
-                  stale={row.stale}
-                  done={list === 'agent' || !row.waiting}
-                  divided={divided}
-                  onPress={() => openWaitingRow(row, list, profile.id)}
-                  // The card's Close with no reason, for this machine's questions it can close.
-                  onArchive={row.type === 'question' && list === 'waiting' && row.machineKey === profile.id && !row.stale && canClose(row.item) ? {
-                    swipeId: row.item.id,
-                    archive: () => archiving.archive({ key: row.key, id: row.item.id, title: row.item.title }),
-                  } : undefined}
-                  background={needsTint}
-                />
-                {row.type === 'question' && row.item.state === 'waiting' ? (
-                  <AgentPromptActions item={row.item} inset={33} machine={row.machineKey === profile.id ? null : machine?.profile ?? null} />
-                ) : null}
-                {archiving.failed.has(row.key) ? (
-                  <Notice testID={`approvals-archive-error-${row.key}`} danger message={`Not archived: ${archiving.failed.get(row.key)}`} action={{ title: 'Dismiss', onPress: () => archiving.dismiss(row.key) }} />
-                ) : null}
-              </>
-            );
-          }}
-        />
-      ) : null}
-      {inTerminal.length > 0 ? (
-        <View testID="needs-terminal" style={styles.terminalGroup}>
-          <Text variant="footnote" tone="secondary" style={styles.groupLabel} accessibilityRole="header">{`Waiting in the terminal · ${inTerminal.length}`}</Text>
-          {/* The board's own padding already insets the column; the rows bring the card. */}
-          <View style={styles.flush}>{inTerminal.map((row, index) => activityRow(row, index === 0, index === inTerminal.length - 1, needsTint))}</View>
-        </View>
-      ) : null}
-      {board.waiting.length + board.offline.length + inTerminal.length === 0 ? (
-        <EmptyCard testID="approvals-empty" title="Nothing needs you" detail="Questions, permission requests and agents waiting in their terminal land here." />
-      ) : null}
-      <HistoryLine stale={board.staleQuestions.length} done={board.answered.length} onPress={() => router.push('/history')} />
-    </>
-  );
+    );
+  }
 
-  // All panes on one machine: Pinned in place, then rows that open Sessions, Repositories and Archived.
-  const pinnedItems = (() => {
-    const items = sidebar('', { pinned: true, sessions: false, repositories: false, archived: false });
-    const end = items.findIndex((item, index) => index > 0 && item.type === 'section');
-    return items[0]?.type === 'section' && items[0].section === 'pinned' ? items.slice(1, end === -1 ? undefined : end) : [];
-  })();
-  // Count and preview what is pinned: a pinned Session brings its nested Panes along.
-  const isPinnedItem = (item: SidebarItem) => !(item.type === 'pane' && item.nested);
-  const pinnedCount = pinnedItems.filter(isPinnedItem).length;
-  const previewEnd = pinnedItems.findIndex((item, index) => isPinnedItem(item) && pinnedItems.slice(0, index).filter(isPinnedItem).length === PINNED_PREVIEW);
-  const shownPinned = pinnedExpanded || previewEnd === -1 ? pinnedItems : pinnedItems.slice(0, previewEnd);
-  const sessionCount = here.sessions.data?.sessions.filter(session => !session.archived).length;
-  const archivedCount = archived.data
-    ? archived.data.reduce((sum, project) => sum + (project.sessions ?? []).length, 0) + (here.sessions.data?.sessions.filter(session => session.archived).length ?? 0)
-    : undefined;
-  const allPanes = (
-    <>
-      {(here.projects.data ?? []).length === 0 && !here.projects.isError ? <Notice testID="panes-empty" message="No remote panes found on this host." /> : null}
-      {pinnedItems.length > 0 ? (
-        <Card testID="home-pinned" style={styles.cardGap}>
-          <GroupRow testID="sidebar-section-pinned" icon={{ ios: 'pin', android: 'push_pin' }} title="Pinned" count={pinnedCount} open={expanded.pinned} onPress={() => toggleSection('pinned')} />
-          {expanded.pinned ? shownPinned.map((item, index) => (
-            <View key={item.key}>
-              {index === 0 ? <View style={[styles.hairline, { backgroundColor: theme.colors.border }]} /> : <RowDivider inset={36} />}
-              {item.type === 'pane' && !item.nested ? (
-                <PaneRow
-                  pane={item.pane}
-                  label={item.pane.name}
-                  detail={item.pane.projectName}
-                  background={theme.colors.surfaceRaised}
-                  onOpen={() => actions.openPane(item.pane.id)}
-                  onTogglePinned={() => actions.togglePanePinned(item.pane.id)}
-                  onArchive={() => actions.archivePane(item.pane)}
-                  onTogglePaused={() => actions.setPanePaused(item.pane.id, !item.pane.paused)}
-                />
-              ) : <SidebarItemView item={item} previous={undefined} first={false} context={sidebarContext(theme.colors.surfaceRaised)} />}
-            </View>
-          )) : null}
-          {expanded.pinned && pinnedCount > PINNED_PREVIEW ? (
-            <Pressable testID="home-pinned-more" accessibilityRole="button" hitSlop={4} onPress={() => setPinnedExpanded(!pinnedExpanded)} style={styles.more}>
-              <Text variant="subhead" tone="accent">{pinnedExpanded ? 'Show less' : `Show ${pinnedCount - PINNED_PREVIEW} more`}</Text>
-            </Pressable>
-          ) : null}
-        </Card>
-      ) : null}
-      {SECTION_ROWS.filter(row => row.section !== 'sessions' || !here.sessions.unavailable).map(row => (
-        <Card key={row.section} style={styles.cardGap}>
-          <GroupRow
-            testID={`home-open-${row.section}`}
-            icon={row.icon}
-            title={row.title}
-            count={row.section === 'sessions' ? sessionCount : row.section === 'repositories' ? here.projects.data?.length : archivedCount}
-            onPress={() => router.push({ pathname: '/panes/[section]', params: { section: row.section } })}
-          />
-        </Card>
-      ))}
-    </>
-  );
-
-  const tileTitle = tile === 'working' ? 'Working' : 'Ready';
-  const header = searching ? null : (
-    <View>
-      <StatusTiles counts={counts} selected={tile} onSelect={selectTile} />
-      <View style={styles.below}>
-        {loading ? <LoadingRows />
-          : tile === 'needs' ? needsYou
-          : tile === 'all' ? (all ? <BoardHeader title={allOffline(feeds) ? 'Last seen' : 'Recent'} count={counts?.all} /> : allPanes)
-          : <BoardHeader title={tileTitle} count={counts?.[tile]} right={<Text variant="rowDetail" tone="muted">Newest first</Text>} />}
-      </View>
-    </View>
-  );
-  const empty = loading ? (searching ? <LoadingRows /> : null)
-    : searching ? <Notice testID="panes-no-results" message={all ? `No panes match “${query}” on any machine.` : `No panes match “${query}”.`} />
-    : tile === 'working' ? <EmptyCard testID="board-working-empty" title="Nothing working" detail="Panes show here while their agent works." />
-    : tile === 'ready' ? <EmptyCard testID="board-ready-empty" title="Nothing ready" detail="Panes show here when their agent finishes, until you open them." />
-    : null;
-
-  const list = (
-    <LegendList
-      testID="panes-list"
-      data={rows}
-      keyExtractor={row => row.key}
-      getItemType={row => row.kind}
-      estimatedItemSize={52}
-      keyboardDismissMode="on-drag"
-      keyboardShouldPersistTaps="handled"
-      // Search results scroll clear of the keyboard.
-      automaticallyAdjustKeyboardInsets
-      refreshing={refreshing}
-      onRefresh={() => void refresh()}
-      style={styles.fill}
-      contentContainerStyle={[{ paddingBottom: bottomBarHeight(insets.bottom) + 12 }]}
-      ListHeaderComponent={header}
-      ListEmptyComponent={empty ? <View style={searching ? undefined : styles.below}>{empty}</View> : null}
-      renderItem={renderRow}
-    />
-  );
+  const groupTiles = <GroupTiles groups={groups} counts={groupCounts(sessions)} />;
+  const offline = feeds.filter(feed => feed.offlineSince !== undefined);
+  const problems = feeds.filter(feed => feed.error || sessionsMissed(feed));
+  // The bar speaks for a connection that is coming back or needs pairing again; the note for one that is gone.
+  const bar = notice && (notice.pairAgain || presence !== 'unreachable') ? notice : null;
 
   return (
-    <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
-      <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
-        <View
-          // Flows wait on the connection through this id.
-          testID={`connection-status-${presence}`}
-          style={styles.brand}
-          accessible
-          accessibilityRole="header"
-          accessibilityLabel={`Pane on ${current?.name ?? profile.label}`}
-        >
-          <PaneLogo />
-          <Text variant="title" numberOfLines={1} style={styles.brandTitle}>Pane</Text>
-        </View>
-        <DemoBadge />
-        <Pressable
-          testID="open-settings"
-          accessibilityRole="button"
-          accessibilityLabel="Settings"
-          hitSlop={4}
-          onPress={() => router.push('/settings')}
-          style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
-        >
-          <Icon ios="gearshape" android="settings" size={17} color={theme.colors.text} />
-        </Pressable>
-      </View>
-      <MachineChips machines={chipMachines} showAll={home.showAll} />
-      <ConnectionBar notice={notice} onRetry={retry} />
-      {all ? (
+    <KeepsSidebar>
+    {/* Folded, everything stops at the sidebar; the background runs on under it. */}
+    <View testID="home" style={[styles.fill, { backgroundColor: theme.colors.background }]}>
+      <View style={[styles.fill, { paddingTop: insets.top }, sidebar]}>
+      {folded ? (
         <>
-          <AllMachinesNotes feeds={feeds} machines={chipMachines} currentKey={profile.id} />
-          {list}
-        </>
-      ) : (
-        // The last screen stays, dimmed and untouchable, while the machine isn't connected, search and
-        // + included. The pills above stay live, so you can switch away from a machine that is down.
-        <Dimmed dimmed={dimmed} style={styles.fill}>
-          {/* The Panes read failed: say why above the tiles, which still count what the other reads found. */}
-          {here.projects.isError ? (
-            <View style={styles.note}>
-              <Notice testID="home-read-error" danger message={here.projects.error.message} action={{ title: 'Try again', onPress: () => void here.projects.refetch() }} />
+          {searchOpen ? (
+            <View style={styles.search}>
+              <View style={styles.fill}><SearchField query={query} onQuery={setQuery} label="Search Sessions" testID="sessions-search" takesRequests /></View>
+              <Button testID="sessions-search-cancel" title="Cancel" variant="plain" onPress={() => { setQuery(''); setSearchOpen(false); }} />
             </View>
-          ) : null}
-          {list}
-          <HomeBottomBar query={query} onQuery={setQuery} />
-        </Dimmed>
-      )}
-      {all ? <HomeBottomBar query={query} onQuery={setQuery} /> : null}
-      <ArchiveUndoBar held={archiving.held} onUndo={archiving.undo} bottom={bottomBarHeight(insets.bottom) + 8} />
+          ) : <FoldedTitle machines={listedMachines} all={all} current={currentName} presence={presence} group={chosenGroup} />}
+          {groupTiles}
+          {sessions.length > 0 ? <FilterChips filter={filter} working={working} needs machines={all ? listedMachines : []} onPick={setFilter} /> : null}
+        </>
+      ) : <>
+      <HomeBar
+        machines={listedMachines}
+        all={all}
+        current={currentName}
+        presence={presence}
+        // With nothing open beside Home there is nothing to widen.
+        onCollapse={openNow ? () => setCollapsed(true) : undefined}
+      />
+      <HomeTitle group={chosenGroup} />
+      {groupTiles}
+      {sessions.length > 0 ? <FilterChips filter={filter} working={working} machines={all ? listedMachines : []} onPick={setFilter} /> : null}
+      </>}
+      <ConnectionBar notice={bar} onRetry={retry} />
+      {offline.length > 0 && !bar && none !== 'unreachable' ? (
+        <OfflineNote testID="home-offline" {...offlineWords(offline, now)} detail={offline.some(feed => feed.key === currentKey) ? notice?.message : undefined} retry={{ label: `Retry ${offline.map(feed => feed.name).join(' and ')}`, onPress: () => offline.forEach(feed => feed.retry()) }} />
+      ) : null}
+      {problems.map(feed => (
+        <View key={feed.key} style={styles.note}>
+          <Notice testID={`home-read-error-${feed.name}`} danger message={`${feed.name}: ${feed.error ?? 'Couldn’t read its Sessions.'}`} action={{ title: 'Try again', onPress: feed.retry }} />
+        </View>
+      ))}
+      <SkeletonSwap loading={loading} skeleton={<SessionRowsSkeleton />} style={styles.fill}>
+        <FocusListContext value={focusList}>
+          <LegendList
+            ref={listRef}
+            // Each machine and filter keeps its own place. An emptied list is a new one too: after its
+            // last row was archived, Legend List drew none of the rows that came back.
+            key={`${place}:${rows.length === 0 ? 'empty' : 'rows'}`}
+            testID="sessions-list"
+            data={rows}
+            keyExtractor={keyOfRow}
+            estimatedItemSize={83}
+            getFixedItemSize={getFixedItemSize}
+            extraData={[now, openNow, chipMachines, steppedBack, groups.length]}
+            {...scroll.start}
+            maintainVisibleContentPosition={{ data: true, shouldRestorePosition: row => scroll.staysInPlace(row.key) }}
+            onScroll={event => scroll.onScroll(event.nativeEvent.contentOffset.y)}
+            onScrollBeginDrag={scroll.onScrollBeginDrag}
+            onScrollToTop={scroll.onScrollToTop}
+            onContentSizeChange={(_width, height) => scroll.onContentSizeChange(height)}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets
+            refreshing={refreshing}
+            onRefresh={() => void refresh()}
+            style={styles.fill}
+            contentContainerStyle={[{ paddingBottom: folded ? insets.bottom + 16 : bottomBarHeight(insets.bottom) + 16 }, none ? styles.centered : undefined]}
+            ListFooterComponent={(
+              <SnoozedSection
+                sessions={snoozed.map(row => row.session)}
+                open={snoozedOpen}
+                onToggle={() => setSnoozedOpen(!snoozedOpen)}
+                onOpen={sessionId => { const row = snoozed.find(item => item.session.id === sessionId); if (row) openSession(row); }}
+                onWake={snoozed.every(row => row.machineKey === currentKey) ? sessionId => void wake(sessionId).catch((error: unknown) => toastFailure('Couldn’t wake the Session', error)) : undefined}
+                now={now}
+              />
+            )}
+            ListEmptyComponent={none
+              ? <NoSessions none={none} machine={all ? undefined : currentName} canCreate={canCreate} onRetry={() => feeds.forEach(feed => feed.retry())} />
+              : searching
+                ? <Empty testID="sessions-no-results" title="No matches" message="Try a Session’s name or words from its chat." />
+                : group !== null && filter === 'all'
+                  ? null
+                  : <Empty testID="sessions-none-here" title={filter === 'working' ? 'Nothing working' : 'No Sessions here'} message={filter === 'working' ? 'Sessions show here while their agents work.' : 'Sessions on this machine show here.'} />}
+            renderItem={({ item: row }) => {
+              const onCurrent = row.machineKey === currentKey && !row.stale;
+              const { session } = row;
+              return (
+                <OpenMark open={isOpen('/session/[sessionId]', session.id, row.machineKey)}>
+                  <SessionRowView
+                    row={row}
+                    machine={chipMachines.find(machine => machine.key === row.machineKey)}
+                    now={now}
+                    named={all}
+                    onOpen={() => openSession(row)}
+                    onOpenWaiting={onCurrent ? () => openWaiting(session.id) : undefined}
+                    swipe={onCurrent ? {
+                      pinned: Boolean(session.isPinned),
+                      onTogglePinned: () => actions.toggleSessionPinned(session.id, !session.isPinned),
+                      onArchive: () => actions.archiveSession(session.id),
+                      pause: { paused: row.paused, onToggle: () => actions.setSessionPaused(session.id, !row.paused) },
+                      snooze: hostHasGroups ? { snoozed: false, onPress: () => router.push({ pathname: '/snooze', params: { sessionId: session.id, name: session.name } }) } : undefined,
+                    } : undefined}
+                    onDropOnGroup={onCurrent && groups.length > 0 ? target => void assignGroup(session.id, target).catch((error: unknown) => toastFailure('Couldn’t move the Session', error)) : undefined}
+                    reorder={onCurrent ? reorderOf(rows, row) : undefined}
+                  />
+                </OpenMark>
+              );
+            }}
+          />
+        </FocusListContext>
+      </SkeletonSwap>
+      {folded ? null : <HomeBottomBar query={query} onQuery={setQuery} waiting={waiting} canCreate={canCreate && !strip} searchable={sessions.length > 0 || loading} />}
+      </View>
+      <DragGhost scope="home" />
+      <ControlStrip group={[
+        folded && (sessions.length > 0 || loading) ? <StripButton key="search" testID="home-search" ios="magnifyingglass" android="search" label="Search Sessions" onPress={() => { setSearchOpen(true); useWideLayout.getState().requestSearch(); }} /> : null,
+        canCreate ? <StripButton key="new" testID="home-new" ios="square.and.pencil" android="edit_square" label="New Session" tint={theme.colors.accentText} onPress={() => router.push({ pathname: '/new', params: { kind: 'session', groupId: chosenGroup?.id } })} /> : null,
+        folded ? <StripButton key="approvals" testID="home-approvals" ios="tray" android="inbox" label={waiting > 0 ? `Approvals, ${waiting} waiting` : 'Approvals, nothing waiting'} badge={waiting > 0 ? badgeText(waiting) : undefined} onPress={() => open({ pathname: '/approvals', params: {} })} /> : null,
+      ]}>
+        {folded ? <StripButton testID="home-machines" ios="desktopcomputer" android="computer" label={`${all ? 'All machines' : currentName}. Machines and more`} onPress={() => router.push('/menu')} /> : null}
+      </ControlStrip>
     </View>
+    </KeepsSidebar>
+  );
+}
+
+const keyOfRow = (row: SessionRow) => row.key;
+
+/** Home with no Session to list, and what to do about it. A failed read already says so above. */
+function NoSessions({ none, machine, canCreate, onRetry }: { none: ReturnType<typeof noSessions>; machine?: string; canCreate: boolean; onRetry: () => void }) {
+  const theme = useTheme();
+  const open = useOpenFromHome();
+  if (none === 'loading' || none === 'failed') return null;
+  if (none === 'unreachable') {
+    return <Empty testID="sessions-unreachable" title={machine ? `Can’t reach ${machine}` : 'Can’t reach your machines'} message="Is it awake, with Pane open, and this phone online? Pane keeps trying." action={<Button testID="sessions-retry" pill title="Try again" onPress={onRetry} />} />;
+  }
+  if (none === 'unsupported') {
+    return <Empty testID="sessions-unsupported" title="Update Pane to use Sessions" message={`The Pane on ${machine ?? 'your machines'} is older than Sessions. Its Panes are still here.`} action={<Button testID="sessions-open-panes" pill title="Panes and repositories" onPress={() => open({ pathname: '/panes', params: {} })} />} />;
+  }
+  return (
+    <Empty
+      testID="sessions-empty"
+      title="No Sessions yet"
+      message="A Session holds one piece of work: its chat, its files and what it needs from you."
+      action={canCreate ? <Button testID="sessions-start" pill title="Start a Session" icon={<Icon ios="plus" android="add" size={16} color={theme.colors.onAccent} />} onPress={() => router.push({ pathname: '/new', params: { kind: 'session' } })} /> : undefined}
+    />
   );
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 16, paddingBottom: 8 },
-  brand: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9 },
-  brandTitle: { flexShrink: 1, fontSize: 21, letterSpacing: -0.2, fontWeight: '700' },
-  roundButton: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  // The tiles bring their own 12 pt sides; everything below them sits in the same column.
-  below: { paddingHorizontal: 12 },
-  autopilot: { marginTop: 12 },
-  sortButton: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  cardGap: { marginTop: 12 },
-  cardRow: { marginHorizontal: 12, overflow: 'hidden' },
-  terminalGroup: { gap: 4, marginTop: 8 },
-  groupLabel: { fontWeight: '600', paddingHorizontal: 4, minHeight: 22, textAlignVertical: 'center' },
-  flush: { marginHorizontal: -12 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingLeft: 16, paddingRight: 8 },
+  centered: { flexGrow: 1, justifyContent: 'center' },
   note: { marginHorizontal: 16, marginBottom: 8 },
-  hairline: { height: StyleSheet.hairlineWidth },
-  more: { minHeight: 40, justifyContent: 'center', paddingLeft: 36 },
 });

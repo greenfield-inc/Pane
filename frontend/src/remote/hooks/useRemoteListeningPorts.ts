@@ -33,7 +33,11 @@ export function useRemoteListeningPorts(adapter: RemoteRuntimeAdapter | null) {
       setRead({ adapter, snapshot: next });
     });
     // Events sent while the stream was down are lost: read again once it is back.
-    const unsubscribeStatus = adapter.onStatus(state => { if (state.status === 'connected') load(); });
+    let previousStatus = adapter.getStatus().status;
+    const unsubscribeStatus = adapter.onStatus(state => {
+      if (state.status === 'connected' && previousStatus !== 'connected') load();
+      previousStatus = state.status;
+    });
     return () => {
       cancelled = true;
       loadRef.current = () => {};

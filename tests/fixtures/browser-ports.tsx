@@ -4,7 +4,7 @@ import type { ToolPanel } from '../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../shared/types/listeningPorts';
 import type { RemotePaneConnectionState } from '../../shared/types/remoteDaemon';
 import { useConfigStore } from '../../frontend/src/stores/configStore';
-import type { AppConfig } from '../../frontend/src/types/config';
+import type { AppConfig } from '../../shared/types/config';
 
 /** Requests wait for the test's answers; an answer given before its request waits for it. */
 function answeredByTest<T>() {
@@ -37,6 +37,18 @@ export interface PortsTest {
   openedLocally: string[];
   /** The error the next `openExternal` call fails with; null succeeds. */
   openExternalError: string | null;
+  /** When set, `openLocalPage` answers only once this is called, as a slow copy from the host does. */
+  finishLocalOpen: (() => void) | null;
+  /** Makes the next `openLocalPage` calls wait for `finishLocalOpen`. */
+  holdLocalOpens(): void;
+  /** Why main cannot open DevTools for the page; null opens them. */
+  devToolsError: string | null;
+  /** The open call itself is refused with this message. */
+  devToolsRejection: string | null;
+  /** The page ids main was asked to open DevTools for, in order. */
+  devToolsOpenedFor: number[];
+  /** Whether the panel listens for this event on this `<webview>` now. */
+  listensTo(webview: Element, type: string): boolean;
 }
 
 declare global {
@@ -45,9 +57,28 @@ declare global {
   }
 }
 
+// The panel listens to its <webview> from an effect that runs a task after the element mounts.
+const webviewListeners = new WeakMap<EventTarget, Map<string, number>>();
+const { addEventListener, removeEventListener } = EventTarget.prototype;
+const countListener = (target: EventTarget, type: string, change: number) => {
+  if (!(target instanceof Element) || target.localName !== 'webview') return;
+  const counts = webviewListeners.get(target) ?? new Map<string, number>();
+  counts.set(type, (counts.get(type) ?? 0) + change);
+  webviewListeners.set(target, counts);
+};
+EventTarget.prototype.addEventListener = function (this: EventTarget, ...args: Parameters<EventTarget['addEventListener']>) {
+  countListener(this, args[0], 1);
+  addEventListener.apply(this, args);
+};
+EventTarget.prototype.removeEventListener = function (this: EventTarget, ...args: Parameters<EventTarget['removeEventListener']>) {
+  countListener(this, args[0], -1);
+  removeEventListener.apply(this, args);
+};
+
 const portLists = answeredByTest<ListeningPortsSnapshot>();
 const connectionStates = answeredByTest<RemotePaneConnectionState>();
 let emitPorts: (snapshot: ListeningPortsSnapshot) => void = () => {};
+let localOpenHeld = false;
 
 const portsTest: PortsTest = {
   answerPortsList: portLists.answer,
@@ -63,6 +94,12 @@ const portsTest: PortsTest = {
   openedExternally: [],
   openedLocally: [],
   openExternalError: null,
+  finishLocalOpen: null,
+  holdLocalOpens: () => { localOpenHeld = true; },
+  devToolsError: null,
+  devToolsRejection: null,
+  devToolsOpenedFor: [],
+  listensTo: (webview, type) => (webviewListeners.get(webview)?.get(type) ?? 0) > 0,
 };
 
 Object.assign(window, {
@@ -72,12 +109,18 @@ Object.assign(window, {
       portsTest.openedExternally.push(target);
       return portsTest.openExternalError === null ? { success: true } : { success: false, error: portsTest.openExternalError };
     },
-    openLocalPage: async (fileUrl: string) => {
-      portsTest.openedLocally.push(fileUrl);
+    openLocalPage: async (fileUrl: string, panelId?: string) => {
+      portsTest.openedLocally.push(panelId === undefined ? fileUrl : `${fileUrl} ${panelId}`);
+      if (localOpenHeld) await new Promise<void>(resolve => { portsTest.finishLocalOpen = resolve; });
       return { success: true };
     },
-    invoke: (channel: string) => {
+    invoke: (channel: string, ...args: unknown[]) => {
       if (channel === 'ports:list') return portLists.request();
+      if (channel === 'browser-panel:open-devtools-inline') {
+        portsTest.devToolsOpenedFor.push(Number(args[0]));
+        if (portsTest.devToolsRejection !== null) return Promise.reject(new Error(portsTest.devToolsRejection));
+        return Promise.resolve(portsTest.devToolsError === null ? { success: true } : { success: false, error: portsTest.devToolsError });
+      }
       // This computer is the host, so a file page reads its own disk.
       if (channel === 'browser-panel:prepare-file') return Promise.resolve({ partition: null });
       return Promise.resolve(undefined);

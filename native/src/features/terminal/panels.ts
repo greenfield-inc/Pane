@@ -6,9 +6,12 @@ import type { EditorPanelState, ToolPanel, ToolPanelType } from '@shared/types/p
 import type { RemotePwaCustomCommand } from '@shared/types/remoteDaemon';
 
 /** How the phone draws a tab. A placeholder names the computer, where the tab opens. */
-export type TabView = 'terminal' | 'chat' | 'browser' | 'explorer' | 'diff' | 'editor' | 'file-diff' | 'logs' | 'device' | 'placeholder';
+export type TabView = 'terminal' | 'chat' | 'browser' | 'explorer' | 'diff' | 'editor' | 'file-diff' | 'logs' | 'device' | 'overview' | 'approvals' | 'files' | 'placeholder';
 
 export function tabView(panel: ToolPanel): TabView {
+  if (overviewSessionId(panel) !== undefined) return 'overview';
+  if (panel.id.startsWith(APPROVALS_TAB)) return 'approvals';
+  if (panel.id.startsWith(FILES_TAB)) return 'files';
   switch (panel.type) {
     case 'terminal':
     case 'chat':
@@ -23,6 +26,46 @@ export function tabView(panel: ToolPanel): TabView {
     default:
       return 'placeholder';
   }
+}
+
+const OVERVIEW_TAB = 'session-overview:';
+
+/**
+ * A Session's Overview tab. The host keeps no panel for it: the desktop draws it under this same id
+ * (`sessionOverviewTabId`), so a wide phone mirrors the desktop's split with it, and it never closes.
+ */
+function overviewPanel(session: Pick<OrchestrationSessionRecord, 'id'>, chat: ToolPanel): ToolPanel {
+  return { id: `${OVERVIEW_TAB}${session.id}`, sessionId: chat.sessionId, type: 'dashboard', title: 'Overview', state: { isActive: false }, metadata: chat.metadata };
+}
+
+/** The Session an Overview tab shows, or undefined for any other tab. */
+export function overviewSessionId(panel: Pick<ToolPanel, 'id'>): string | undefined {
+  return panel.id.startsWith(OVERVIEW_TAB) ? panel.id.slice(OVERVIEW_TAB.length) : undefined;
+}
+
+const APPROVALS_TAB = 'session-approvals:';
+
+/** Known before the Session is read, so its route can name this tab from the first press. */
+export const sessionApprovalsTabId = (sessionId: string): string => `${APPROVALS_TAB}${sessionId}`;
+
+/** A Session's Approvals on a phone: a tab only this screen draws, like the Overview. The host has no panel for it. */
+export function sessionApprovalsPanel(view: { session: Pick<OrchestrationSessionRecord, 'id'>; panel: ToolPanel }): ToolPanel {
+  return { id: sessionApprovalsTabId(view.session.id), sessionId: view.panel.sessionId, type: 'dashboard', title: 'Approvals', state: { isActive: false }, metadata: view.panel.metadata };
+}
+
+const FILES_TAB = 'session-files:';
+
+export const sessionFilesTabId = (sessionId: string): string => `${FILES_TAB}${sessionId}`;
+
+/** A Session's Files: a tab only this app draws, on a phone and beside the docked Home. The host has no panel for it. */
+export function sessionFilesPanel(view: { session: Pick<OrchestrationSessionRecord, 'id'>; panel: ToolPanel }): ToolPanel {
+  return { id: sessionFilesTabId(view.session.id), sessionId: view.panel.sessionId, type: 'dashboard', title: 'Files', state: { isActive: false }, metadata: view.panel.metadata };
+}
+
+/** The tabs this app draws by itself: the host has none to bring forward or close. */
+export function isOwnTab(panel: ToolPanel): boolean {
+  const view = tabView(panel);
+  return view === 'overview' || view === 'approvals' || view === 'files';
 }
 
 /** Strip groups, as the web phone app sorts them: agents and terminals, pages, Explorer and Diff, other tabs, desktop-only tabs. */
@@ -40,9 +83,12 @@ const STRIP_GROUP: Record<ToolPanelType, number> = {
   device: 1,
 };
 
-/** Every tab of a pane, in strip order; each group keeps the pane's tab order. */
-export function stripPanels(panels: readonly ToolPanel[]): ToolPanel[] {
-  return [...panels].sort((a, b) => STRIP_GROUP[a.type] - STRIP_GROUP[b.type] || a.metadata.position - b.metadata.position);
+/**
+ * Every tab of a pane, in strip order; each group keeps the pane's tab order. A phone paired Read
+ * only gets terminals and chats, also from a list saved before.
+ */
+export function stripPanels(panels: readonly ToolPanel[], readOnly = false): ToolPanel[] {
+  return panels.filter(panel => !readOnly || panel.type === 'terminal' || panel.type === 'chat').sort((a, b) => STRIP_GROUP[a.type] - STRIP_GROUP[b.type] || a.metadata.position - b.metadata.position);
 }
 
 /**
@@ -70,16 +116,16 @@ export function pickPanel(
 }
 
 /**
- * A Session's tabs, as on desktop: its current agent's chat first, then the
+ * A Session's tabs, as on desktop: its current agent's chat first, its Overview beside it, then the
  * workspace's own tabs. Chats of agents the Session no longer uses stay hidden.
  */
 export function sessionWorkspacePanels(
-  view: { session: Pick<OrchestrationSessionRecord, 'panelIds'>; panel: ToolPanel },
+  view: { session: Pick<OrchestrationSessionRecord, 'id' | 'panelIds'>; panel: ToolPanel },
   panels: readonly ToolPanel[],
 ): ToolPanel[] {
   const chatIds = new Set(Object.values(view.session.panelIds));
   const chat = panels.find(panel => panel.id === view.panel.id) ?? view.panel;
-  return [chat, ...panels.filter(panel => !chatIds.has(panel.id))];
+  return [chat, overviewPanel(view.session, chat), ...panels.filter(panel => !chatIds.has(panel.id))];
 }
 
 export interface NewPanelOption {

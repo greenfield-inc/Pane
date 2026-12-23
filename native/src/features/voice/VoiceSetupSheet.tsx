@@ -22,6 +22,8 @@ export interface VoiceSetupSheetProps {
   voice: ReturnType<typeof useVoiceDictation>;
   /** Called once recording has started; `saved` when the sheet saved keys first. */
   onStarted: (saved: boolean) => void;
+  /** The mode the sheet asks keys for first; Live unless given. */
+  initialMode?: VoiceTranscriptionMode;
 }
 
 /**
@@ -32,12 +34,12 @@ export interface VoiceSetupSheetProps {
  * "Set", never their value; typed keys leave the phone only in the save
  * request and are cleared after it.
  */
-export function VoiceSetupSheet({ visible, onClose, voice, onStarted }: VoiceSetupSheetProps) {
+export function VoiceSetupSheet({ visible, onClose, voice, onStarted, initialMode = 'streaming' }: VoiceSetupSheetProps) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
   const save = useSaveHostSettings();
-  const [mode, setMode] = useState<VoiceTranscriptionMode>('streaming');
+  const [mode, setMode] = useState<VoiceTranscriptionMode>(initialMode);
   const [typed, setTyped] = useState<Partial<Record<VoiceKey, string>>>({});
   const [replacing, setReplacing] = useState<VoiceKey[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -95,7 +97,7 @@ export function VoiceSetupSheet({ visible, onClose, voice, onStarted }: VoiceSet
     <ComposerSheet visible={visible} onClose={close} testID="voice-setup-sheet">
       <View style={styles.content}>
         <View style={styles.header}>
-          <Text variant="headline" accessibilityRole="header">Set up voice on {profile.label}</Text>
+          <Text variant="headline" accessibilityRole="header">Set up dictation on {profile.label}</Text>
           <Text variant="subhead" tone="secondary">{subtitle}</Text>
         </View>
         {keys.map(({ key, set, optional }) => (

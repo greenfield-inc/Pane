@@ -4,6 +4,8 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_CONTEXT_DEFAULTS_VERSION, ConfigManager } from './configManager';
 import { collectActiveBindings, findChordConflicts } from '../../../shared/utils/keyboardBindings';
+import { todosEnabled } from './todos/todosFeature';
+import { profilesEnabled, profilesOn, readProfilesSwitchFrom } from './agentFarm/profilesFeature';
 
 describe('ConfigManager appearance persistence', () => {
   let paneDir: string;
@@ -11,13 +13,13 @@ describe('ConfigManager appearance persistence', () => {
 
   beforeEach(async () => {
     paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-appearance-'));
-    process.env.PANE_DIR = paneDir;
+    vi.stubEnv('PANE_DIR', paneDir);
     configPath = path.join(paneDir, 'config.json');
     vi.clearAllMocks();
   });
 
   afterEach(async () => {
-    delete process.env.PANE_DIR;
+    vi.unstubAllEnvs();
     await fs.rm(paneDir, { recursive: true, force: true });
   });
 
@@ -33,16 +35,16 @@ describe('ConfigManager appearance persistence', () => {
     });
   });
 
-  it('tells existing configs once about the moved keys, and never a fresh install (D-236)', async () => {
+  it('tells a config Pane saved before the VS Code keymap once about the moved keys, and never a fresh install (D-236, D-123)', async () => {
     const fresh = new ConfigManager();
     await fresh.initialize();
     expect(fresh.getConfig().keymapNotice).toBe('seen');
 
-    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
-    const existing = new ConfigManager();
-    await existing.initialize();
-    expect(existing.getConfig().keymapNotice).toBe('pending');
-    await existing.updateConfig({ keymapNotice: 'seen' });
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', sessionCreationPreferences: { sessionCount: 1 } }));
+    const upgraded = new ConfigManager();
+    await upgraded.initialize();
+    expect(upgraded.getConfig().keymapNotice).toBe('pending');
+    await upgraded.updateConfig({ keymapNotice: 'seen' });
     const relaunched = new ConfigManager();
     await relaunched.initialize();
     expect(relaunched.getConfig().keymapNotice).toBe('seen');
@@ -57,6 +59,57 @@ describe('ConfigManager appearance persistence', () => {
     expect(manager.getConfig().customLinks).toEqual([jira]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('customLinks: ignored 1 malformed entries'));
     warn.mockRestore();
+  });
+
+  it('reads To-dos as off whatever a saved config says, and leaves the saved value for an older Pane', async () => {
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', todosEnabled: true }));
+    const existing = new ConfigManager();
+    await existing.initialize();
+    expect(todosEnabled(existing.getConfig())).toBe(false);
+    await existing.updateConfig({ theme: 'dark' });
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ theme: 'dark', todosEnabled: true });
+  });
+
+  it.each([
+    ['a fresh install', undefined],
+    ['a config without the key, where the removed Profiles engine was on', { theme: 'folio', profilesEnabled: true }],
+    ['a config with Profiles off', { theme: 'folio', sessionProfilesEnabled: false, chatTabsEnabled: false }],
+  ])('turns Profiles on once for %s, and a later off sticks (D-718)', async (_name, saved) => {
+    if (saved) await fs.writeFile(configPath, JSON.stringify(saved));
+    const first = new ConfigManager();
+    await first.initialize();
+    expect(profilesEnabled(first.getConfig())).toBe(true);
+    expect(first.getConfig().chatTabsEnabled).toBe(!saved);
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ sessionProfilesEnabled: true, profilesTurnedOnOnce: true });
+
+    await first.updateConfig({ sessionProfilesEnabled: false });
+    const restarted = new ConfigManager();
+    await restarted.initialize();
+    expect(profilesEnabled(restarted.getConfig())).toBe(false);
+
+    // An old copy of the file put back while Pane runs doesn't turn it on again.
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', sessionProfilesEnabled: false }));
+    await restarted.reloadFromDisk();
+    expect(profilesEnabled(restarted.getConfig())).toBe(false);
+  });
+
+  it('keeps Profiles off when config.json says on but cannot be read at launch (T-63 flag-off audit)', async () => {
+    // Only Agent Farm telemetry treats an unreadable config.json as Profiles on, to hold it off
+    // (bundledAgentFarm.ts telemetryHeldOff, review F-7). Everything else reads the live config,
+    // which falls back to the defaults, so no shim, profile UI, sync or profile launch turns on.
+    await fs.writeFile(configPath, '{ "sessionProfilesEnabled": true,');
+    const broken = new ConfigManager();
+    await broken.initialize();
+    expect(broken.getConfig().sessionProfilesEnabled).toBe(false);
+    expect(profilesEnabled(broken.getConfig())).toBe(false);
+    readProfilesSwitchFrom(() => broken.getConfig());
+    try {
+      expect(profilesOn()).toBe(false);
+    } finally {
+      readProfilesSwitchFrom(() => undefined);
+    }
+    // Pane leaves the broken file for the person to recover.
+    expect(await fs.readFile(configPath, 'utf8')).toBe('{ "sessionProfilesEnabled": true,');
   });
 
   it('turns chat tabs on for a fresh install, and leaves an existing config as it was (D-329)', async () => {
@@ -77,6 +130,51 @@ describe('ConfigManager appearance persistence', () => {
     expect(optedIn.getConfig().chatTabsEnabled).toBe(true);
   });
 
+  // Both CLIs write their install id before Pane's first start, and these are the bytes each writes.
+  const cliInstallId = 'install_11111111-1111-4111-8111-111111111111';
+  it.each([
+    ['npm', `${JSON.stringify({ analytics: { installId: cliInstallId } }, null, 2)}\n`],
+    ['Python', `{\n  "analytics": {\n    "installId": "${cliInstallId}"\n  }\n}\n`],
+  ])('gives an install made with the %s runpane CLI every fresh-install default, and keeps them', async (_cli, written) => {
+    const direct = new ConfigManager();
+    await direct.initialize();
+    const { machineId: _direct, analytics, ...freshDefaults } = JSON.parse(await fs.readFile(configPath, 'utf8'));
+
+    await fs.writeFile(configPath, written);
+    const first = new ConfigManager();
+    await first.initialize();
+    const { machineId, ...saved } = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    expect(saved).toEqual({ ...freshDefaults, analytics: { ...analytics, installId: cliInstallId } });
+    expect(saved.chatTabsEnabled).toBe(true);
+
+    const second = new ConfigManager();
+    await second.initialize();
+    expect(second.getConfig()).toMatchObject({ ...saved, machineId });
+    await second.updateConfig({ chatTabsEnabled: false });
+    const third = new ConfigManager();
+    await third.initialize();
+    expect(third.getConfig()).toMatchObject({ chatTabsEnabled: false, analytics: { installId: cliInstallId } });
+  });
+
+  it.each([
+    ['an older config with an install id', { theme: 'folio', analytics: { installId: cliInstallId } }],
+    ['a config whose analytics Pane saved', { analytics: { enabled: true, installId: cliInstallId } }],
+  ])('leaves chat tabs off for %s', async (_name, saved) => {
+    await fs.writeFile(configPath, JSON.stringify(saved));
+    const manager = new ConfigManager();
+    await manager.initialize();
+    expect(manager.getConfig()).toMatchObject({ chatTabsEnabled: false, analytics: { installId: cliInstallId } });
+  });
+
+  it("leaves a damaged copy of the CLI's config for the person to recover", async () => {
+    const damaged = `{ "analytics": { "installId": "${cliInstallId}"`;
+    await fs.writeFile(configPath, damaged);
+    const manager = new ConfigManager();
+    await manager.initialize();
+    expect(manager.getConfig().sessionProfilesEnabled).toBe(false);
+    expect(await fs.readFile(configPath, 'utf8')).toBe(damaged);
+  });
+
   it('keeps keyboard overrides, drops an empty map, and keeps unknown ids for a downgrade', async () => {
     const manager = new ConfigManager();
     await manager.initialize();
@@ -85,6 +183,16 @@ describe('ConfigManager appearance persistence', () => {
       .toEqual({ 'focus-sidebar': 'mod+shift+e', 'from-a-newer-pane': 'mod+x' });
     await manager.updateConfig({ keyboardShortcutOverrides: {} });
     expect(JSON.parse(await fs.readFile(configPath, 'utf8')).keyboardShortcutOverrides).toBeUndefined();
+  });
+
+  it('ignores unknown Session instruction defaults and keeps a valid choice across reload', async () => {
+    await fs.writeFile(configPath, JSON.stringify({ defaultSessionInstructionMode: 'unknown' }));
+    const manager = new ConfigManager();
+    await manager.initialize();
+    expect(manager.getConfig().defaultSessionInstructionMode).toBeUndefined();
+    await manager.updateConfig({ defaultSessionInstructionMode: 'minimal' });
+    await manager.reloadFromDisk();
+    expect(manager.getConfig().defaultSessionInstructionMode).toBe('minimal');
   });
 
   it('preserves the OpenCode default orchestrator agent across reload', async () => {
@@ -96,7 +204,7 @@ describe('ConfigManager appearance persistence', () => {
     expect(JSON.parse(await fs.readFile(configPath, 'utf8')).defaultOrchestratorAgent).toBe('opencode');
   });
 
-  it('ships agent-neutral terminal shortcuts and keeps awake only while sessions are active', async () => {
+  it('ships agent-neutral terminal shortcuts and keeps a plugged-in computer awake', async () => {
     const manager = new ConfigManager();
     await manager.initialize();
     const saved = JSON.parse(await fs.readFile(configPath, 'utf8'));
@@ -106,7 +214,7 @@ describe('ConfigManager appearance persistence', () => {
       ['r', 'Review your own diff'],
       ['t', 'Show it works'],
     ]);
-    expect(saved).toMatchObject({ keepAwakeWhileSessionsActive: true, keepAwakeWhilePluggedIn: false });
+    expect(saved).toMatchObject({ keepAwakeWhileSessionsActive: true, keepAwakeWhilePluggedIn: true, keepAwakeOnBattery: false });
   });
 
   it.each(['mac', 'other'] as const)('gives the default terminal shortcuts keys no default shortcut uses (%s)', async (keyPlatform) => {
@@ -232,6 +340,21 @@ describe('ConfigManager appearance persistence', () => {
     expect(await fs.readFile(configPath, 'utf8')).toBe(before);
   });
 
+  it('probes ports by default, saves an excluded-ports list, and refuses one it cannot read without changing memory or disk', async () => {
+    const manager = new ConfigManager();
+    await manager.initialize();
+    expect(manager.getConfig()).toMatchObject({ portProbesEnabled: true, portProbeExcludedPorts: '' });
+    await manager.updateConfig({ portProbeExcludedPorts: '5173, 9000-9100' });
+    expect(manager.getConfig().portProbeExcludedPorts).toBe('5173, 9000-9100');
+    const before = await fs.readFile(configPath, 'utf8');
+    await expect(manager.updateConfig({ portProbeExcludedPorts: '9000-80000' })).rejects.toMatchObject({
+      code: 'ERR_PORT_PROBE_EXCLUSIONS_INVALID',
+      message: expect.stringContaining('80000 is outside 1 to 65535'),
+    });
+    expect(manager.getConfig().portProbeExcludedPorts).toBe('5173, 9000-9100');
+    expect(await fs.readFile(configPath, 'utf8')).toBe(before);
+  });
+
   it('keeps memory and disk unchanged when the atomic rename fails', async () => {
     const manager = new ConfigManager();
     await manager.initialize();
@@ -319,12 +442,12 @@ describe('ConfigManager agent context defaults', () => {
 
   beforeEach(async () => {
     paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-agent-context-'));
-    process.env.PANE_DIR = paneDir;
+    vi.stubEnv('PANE_DIR', paneDir);
     configPath = path.join(paneDir, 'config.json');
   });
 
   afterEach(async () => {
-    delete process.env.PANE_DIR;
+    vi.unstubAllEnvs();
     await fs.rm(paneDir, { recursive: true, force: true });
   });
 
@@ -379,7 +502,7 @@ describe('ConfigManager analytics gate', () => {
 
   beforeEach(async () => {
     paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-analytics-gate-'));
-    process.env.PANE_DIR = paneDir;
+    vi.stubEnv('PANE_DIR', paneDir);
     configPath = path.join(paneDir, 'config.json');
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
@@ -387,7 +510,6 @@ describe('ConfigManager analytics gate', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
-    delete process.env.PANE_DIR;
     await fs.rm(paneDir, { recursive: true, force: true });
   });
 
@@ -405,6 +527,17 @@ describe('ConfigManager analytics gate', () => {
     const manager = await load();
     expect(manager.isAnalyticsEnabled()).toBe(false);
     expect(await fs.readFile(configPath, 'utf8')).toBe(text);
+  });
+
+  it('keeps the known GitHub name and email hash when a launch cannot look them up', async () => {
+    const manager = await load();
+    const identify = (found: { githubUsername?: string; gitEmailHash?: string }) =>
+      manager.setAnalyticsIdentity({ distinctId: 'person', identitySource: 'github', ...found });
+    await identify({ githubUsername: 'octocat', gitEmailHash: 'hash-1' });
+    await identify({});
+    expect(manager.getAnalyticsSettings()).toMatchObject({ githubUsername: 'octocat', gitEmailHash: 'hash-1' });
+    await identify({ githubUsername: 'renamed' });
+    expect(manager.getAnalyticsSettings()).toMatchObject({ githubUsername: 'renamed', gitEmailHash: 'hash-1' });
   });
 
   it.each([true, false])('keeps the saved analytics settings (enabled: %s) once a broken config.json is fixed', async (enabled) => {

@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from 'child_process';
 import { randomUUID } from 'crypto';
+import { windowsShellCommand } from '../../utils/windowsProgram';
+import { withTimeoutFallback } from '../../utils/withTimeout';
 
 /** What device_run reports about a command. */
 export interface DeviceJobResult {
@@ -39,9 +41,13 @@ export class DeviceJobs {
   /** Starts `command` in `cwd` and waits up to `waitMs` for it to exit. */
   async start(owner: string, command: string, cwd: string, waitMs: number, env: NodeJS.ProcessEnv = {}): Promise<DeviceJobResult> {
     const shell = this.options.shell();
-    const child = spawn(shell.executable, shell.args(command), {
+    // On Windows the line's programs come from the PATH it will run with (the one in `env`), not the worktree it runs in.
+    const line = process.platform === 'win32'
+      ? windowsShellCommand(command, { cwd, env: { ...process.env, ...env }, localPrograms: true })
+      : { command, env: { ...process.env, ...env } };
+    const child = spawn(shell.executable, shell.args(line.command), {
       cwd,
-      env: { ...process.env, ...env },
+      env: line.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
@@ -77,7 +83,7 @@ export class DeviceJobs {
   async wait(owner: string, jobId: string, waitMs: number): Promise<DeviceJobResult> {
     const job = this.jobs.get(jobId);
     if (!job || job.owner !== owner) throw new Error(`No device job ${jobId} for this Pane`);
-    if (waitMs > 0) await Promise.race([job.exited, new Promise((resolve) => setTimeout(resolve, waitMs).unref())]);
+    if (waitMs > 0) await withTimeoutFallback(job.exited, waitMs, undefined);
     return this.describe(job);
   }
 
@@ -108,7 +114,7 @@ export class DeviceJobs {
     } catch {
       job.child.kill('SIGTERM');
     }
-    await Promise.race([job.exited, new Promise((resolve) => setTimeout(resolve, 5_000).unref())]);
+    await withTimeoutFallback(job.exited, 5_000, undefined);
     if (job.exitCode === undefined && process.platform !== 'win32') {
       try { process.kill(-job.child.pid, 'SIGKILL'); } catch { /* gone */ }
     }

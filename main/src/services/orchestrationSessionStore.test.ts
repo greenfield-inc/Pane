@@ -38,6 +38,7 @@ function createRecord(overrides: Partial<OrchestrationSessionRecord> = {}): Orch
       cursor: '__orchestration_panel_release_cursor',
       opencode: '__orchestration_panel_release_opencode',
       pi: '__orchestration_panel_release_pi',
+      agy: '__orchestration_panel_release_agy',
     },
     goal: 'Review the release evidence.',
     context: 'Use the current branch and attached Panes.',
@@ -70,6 +71,40 @@ function createData(record = createRecord()): OrchestrationSessionStoreData {
 }
 
 describe('OrchestrationSessionStore', () => {
+  it('keeps a Session whose waiting message is only a full stop, its trigger named Message', () => {
+    const filePath = createStorePath();
+    const data = createData();
+    fs.writeFileSync(filePath, JSON.stringify({ ...data, sessions: [{ ...data.sessions[0], later: [{ id: 'dot', at: '2026-12-18T22:00:00.000Z', message: '.' }] }] }));
+    const store = new OrchestrationSessionStore(filePath);
+
+    const loaded = store.read();
+
+    expect(loaded.sessions.map(session => session.id)).toEqual([data.sessions[0].id]);
+    expect(loaded.sessions[0].triggers).toEqual([expect.objectContaining({ id: 'dot', name: 'Message', prompt: '.' })]);
+    store.write(loaded);
+    expect(new OrchestrationSessionStore(filePath).read().sessions[0].triggers).toEqual([expect.objectContaining({ id: 'dot', name: 'Message' })]);
+  });
+
+  it('carries messages waiting under Send a message later over as one-time triggers, saved that way on the next write', () => {
+    const filePath = createStorePath();
+    const data = createData();
+    const later = [{ id: 'later-1', at: '2026-12-18T22:00:00.000Z', message: 'Post the weekly summary.' }, { id: 'broken', message: 'No time.' }];
+    fs.writeFileSync(filePath, JSON.stringify({ ...data, sessions: [{ ...data.sessions[0], later }] }));
+    const store = new OrchestrationSessionStore(filePath);
+
+    const loaded = store.read().sessions[0];
+
+    expect(loaded).not.toHaveProperty('later');
+    expect(loaded.triggers).toEqual([{
+      id: 'later-1', name: 'Post the weekly summary', prompt: 'Post the weekly summary.', at: '2026-12-18T22:00:00.000Z', enabled: true,
+      countedTo: '2026-12-18T21:59:59.999Z', runs: [], setBy: { by: 'person', at: '2026-12-18T22:00:00.000Z' },
+    }]);
+    store.write(store.read());
+    const saved = JSON.parse(fs.readFileSync(filePath, 'utf8')).sessions[0];
+    expect(saved.later).toBeUndefined();
+    expect(saved.triggers).toEqual([expect.objectContaining({ id: 'later-1', at: '2026-12-18T22:00:00.000Z' })]);
+  });
+
   it('normalizes OpenCode panels, native runtime and Session order together without rewriting on read', () => {
     const filePath = createStorePath();
     const data = createData(createRecord({ agent: 'opencode', runtime: 'windows' }));
@@ -292,6 +327,38 @@ describe('OrchestrationSessionStore', () => {
     expect(new OrchestrationSessionStore(filePath).read().selectedSessionId).toBe('good');
     const backups = fs.readdirSync(path.dirname(filePath)).filter(name => name.includes('.corrupt-'));
     expect(fs.readFileSync(path.join(path.dirname(filePath), backups[0]), 'utf8')).toBe(raw);
+  });
+
+  it('keeps a Session\'s Agent Farm profile through a reload, and drops only an unreadable one (T-63)', () => {
+    const filePath = createStorePath();
+    const profiled = createRecord({ id: 'profiled', agentProfile: { ref: 'greenfield/orchestrator', hash: 'abc' } });
+    const damaged = { ...createRecord({ id: 'damaged' }), agentProfile: { ref: 7 } };
+    fs.writeFileSync(filePath, JSON.stringify(createData(profiled)));
+    expect(new OrchestrationSessionStore(filePath).read().sessions[0].agentProfile).toEqual({ ref: 'greenfield/orchestrator', hash: 'abc' });
+    fs.writeFileSync(filePath, JSON.stringify({ ...createData(profiled), sessions: [profiled, damaged] }));
+    const sessions = new OrchestrationSessionStore(filePath).read().sessions;
+    expect(sessions.map(session => session.id)).toEqual(['profiled', 'damaged']);
+    expect(sessions[1].agentProfile).toBeUndefined();
+  });
+
+  it('keeps the latest message through a restart, and reads a record from before it', () => {
+    const filePath = createStorePath();
+    const latestMessage = { text: 'The build is green.', at: '2026-12-12T10:00:00.000Z' };
+    new OrchestrationSessionStore(filePath).write(createData(createRecord({ latestMessage })));
+    expect(new OrchestrationSessionStore(filePath).read().sessions[0].latestMessage).toEqual(latestMessage);
+
+    fs.writeFileSync(filePath, JSON.stringify(createData(createRecord())));
+    expect(new OrchestrationSessionStore(filePath).read().sessions[0]).not.toHaveProperty('latestMessage');
+  });
+
+  it('keeps the Session and its behavior when its saved instruction mode is unknown', () => {
+    const filePath = createStorePath();
+    const data = createData(createRecord({ id: 'existing', profile: 'Check the build.' }));
+    Reflect.set(data.sessions[0], 'instructionMode', 'unknown');
+    fs.writeFileSync(filePath, JSON.stringify(data));
+    const [session] = new OrchestrationSessionStore(filePath).read().sessions;
+    expect(session).toMatchObject({ id: 'existing', profile: 'Check the build.' });
+    expect(session.instructionMode).toBeUndefined();
   });
 
   it('rejects unsafe links and evidence-free reports at the persistence boundary', () => {

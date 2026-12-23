@@ -1,5 +1,5 @@
+import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { ResourcesView } from './machineHealth/ResourcesView';
-import { AutopilotView } from './autopilot/AutopilotView';
 import { useRef, useEffect, useState, memo, useMemo, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSessionStore } from '../stores/sessionStore';
@@ -34,12 +34,12 @@ import { usePanelStore } from '../stores/panelStore';
 import { useProjectViewActionsStore } from '../stores/projectViewActionsStore';
 import { panelApi } from '../services/panelApi';
 import { requestBrowserNavigation } from './panels/browser/browserNavigation';
-import { setPendingViewCommit } from './panels/diff/pendingViewCommit';
+import { setPendingViewCommit, type ViewCommitEventDetail, type ViewCommitRequest } from './panels/diff/pendingViewCommit';
 import { PanelTabBar } from './panels/PanelTabBar';
 import { TabStripSkeleton } from './panels/TabStripSkeleton';
 import { TerminalSkeleton } from './panels/TerminalSkeleton';
 import { PanelContainer } from './panels/PanelContainer';
-import { getDockTerminalPanel } from '../utils/terminalDock';
+import { getDockTerminalPanel } from '../../../shared/utils/terminalDock';
 import { SplitLayout } from './panels/SplitLayout';
 import { SessionProvider } from '../contexts/SessionContext';
 import { ToolPanel, ToolPanelType, PANEL_CAPABILITIES, SessionPanelLayout, PanelGroupNode, type PanelActivationRequest, type TerminalPanelState } from '../../../shared/types/panels';
@@ -74,7 +74,8 @@ import { requestOpenSettings } from '../utils/openSettings';
 import { visibleAgentPresets } from '../utils/agentPresets';
 import type { Project } from '../types/project';
 import { devLog, renderLog } from '../utils/console';
-import { isChatTabsEnabled, isMissionControlEnabled, useConfigStore } from '../stores/configStore';
+import { isChatTabsEnabled, isMissionControlEnabled, isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
+import { leaveTodos } from './todos/todosNavigation';
 import { configuredIde } from '../../../shared/utils/ideCommands';
 import { cycleIndex } from '../utils/arrayUtils';
 import { formatKeyDisplay } from '../utils/hotkeyUtils';
@@ -82,18 +83,15 @@ import { Kbd } from './ui/Kbd';
 import { OPEN_INSPECTOR_EVENT, type InspectorRequest, type InspectorTab } from './InspectorTabs';
 import { showActionError, useErrorStore } from '../stores/errorStore';
 import ProjectSettings from './ProjectSettings';
-import { LoopsView } from './loops/LoopsView';
-import { ProfilesView } from './profiles/ProfilesView';
-import { LaunchProfileDialog } from './profiles/LaunchProfileDialog';
-import type { LibraryProfile } from '../../../shared/types/profiles';
 import { LivePreviewPrompt } from './LivePreviewPrompt';
 import { ApprovalsView } from './approvals/ApprovalsView';
-import { LoopRunHeader, LoopRunsRail } from './loops/LoopRunChrome';
+import { TodosView } from './todos/TodosView';
+import { ProfilesView } from './profiles/ProfilesView';
+import { leaveProfiles } from './profiles/profilesNavigation';
 import { CUSTOM_COMMAND_KEYS, type CustomCommandId } from '../../../shared/constants/keyboardShortcuts';
 import { useRegionActions } from '../hooks/useRegionNavigation';
 import { announceTerminalReflow } from '../utils/terminalReflow';
 import { focusActiveTabSoon } from '../services/regionFocus';
-import { useLoopsStore } from '../stores/loopsStore';
 import { LoadingStatus, useSkeletonHold } from './ui/Skeleton';
 
 function pickDefaultPanel(panelList: ToolPanel[], hasReviewPr: boolean): ToolPanel | undefined {
@@ -109,7 +107,8 @@ function isInspectorPanelType(type: ToolPanel['type']): boolean {
 }
 
 export const SessionView = memo(() => {
-  const { activeView, activeProjectId } = useNavigationStore();
+  const activeView = useNavigationStore(state => state.activeView);
+  const activeProjectId = useNavigationStore(state => state.activeProjectId);
   // The repository view renders its own Pane through ProjectView, which owns
   // that Pane's shown tab and memory; this view's layout stays out of it.
   const projectViewShown = activeView === 'project' && !!activeProjectId;
@@ -125,7 +124,8 @@ export const SessionView = memo(() => {
   const [currentUpstream, setCurrentUpstream] = useState<string | null>(null);
 
   // Config store for custom commands in terminal row pills
-  const { config, fetchConfig } = useConfigStore();
+  const config = useConfigStore(state => state.config);
+  const fetchConfig = useConfigStore(state => state.fetchConfig);
   useEffect(() => { if (!config) { fetchConfig(); } }, [config, fetchConfig]);
   const missionControlEnabled = isMissionControlEnabled(config);
   const navigateToSessions = useNavigationStore(state => state.navigateToSessions);
@@ -134,6 +134,16 @@ export const SessionView = memo(() => {
   useEffect(() => {
     if (config && !missionControlEnabled && activeView === 'mission-control') navigateToSessions();
   }, [activeView, config, missionControlEnabled, navigateToSessions]);
+  // To-dos is opt-in too (T-39): turned off while open, it goes back to where you were.
+  const todosOn = isTodosEnabled(config);
+  // Profiles is behind its switch too (D-474): turned off while open, it goes back to where you were.
+  const profilesOn = isProfilesEnabled(config);
+  useEffect(() => {
+    if (config && !profilesOn && activeView === 'profiles') leaveProfiles();
+  }, [activeView, config, profilesOn]);
+  useEffect(() => {
+    if (config && !todosOn && activeView === 'todos') leaveTodos();
+  }, [activeView, config, todosOn]);
   const customCommands = useMemo(
     () => (config?.customCommands ?? []).filter(cmd => cmd?.name && cmd?.command),
     [config?.customCommands]
@@ -145,21 +155,14 @@ export const SessionView = memo(() => {
   const [panelLoad, setPanelLoad] = useState<{ id: string; revision: number; hostId: typeof hostId; error: string | null } | null>(null);
   const [panelRetry, setPanelRetry] = useState(0);
   const isRemoteMode = config?.remoteDaemon?.client.mode === 'remote';
+  const readOnly = useReadOnlyHost();
 
   // Get active session by subscribing directly to store state
   // This ensures the component re-renders when git status or other session properties update
   const activeSession = useSessionStore((state) => {
     if (!state.activeSessionId) return undefined;
-    // Check main repo session first
-    if (state.activeMainRepoSession && state.activeMainRepoSession.id === state.activeSessionId) {
-      return state.activeMainRepoSession;
-    }
-    // Otherwise look in regular sessions
     return state.sessions.find(session => session.id === state.activeSessionId);
   });
-  // A loop's run Pane: known from the loops already loaded, so its header and
-  // rail are there on the Pane's first render and never refit the terminal later.
-  const loopRun = useLoopsStore(state => activeSession ? state.runsBySessionId.get(activeSession.id) : undefined);
   const ownsPanelLoad = panelLoad?.id === selectedPaneId && panelLoad?.revision === selectionRevision && panelLoad?.hostId === hostId;
   const activeProjectEnvironment = sessionProject && sessionProject.id === activeSession?.projectId
     ? sessionProject.environment
@@ -207,7 +210,7 @@ export const SessionView = memo(() => {
   })));
 
   // History store for navigation
-  const { addToHistory } = useSessionHistoryStore();
+  const addToHistory = useSessionHistoryStore(state => state.addToHistory);
 
   // --- Layout debounced persist ---
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -229,8 +232,7 @@ export const SessionView = memo(() => {
       });
       // An archive or delete inside the debounce has already forgotten the
       // Pane; writing its layout back would revive the memory.
-      const { sessions, activeMainRepoSession } = useSessionStore.getState();
-      const live = activeMainRepoSession?.id === pending.sessionId || sessions.some(session => session.id === pending.sessionId);
+      const live = useSessionStore.getState().sessions.some(session => session.id === pending.sessionId);
       if (pending.remember && live) {
         rememberPaneLayout(pending.hostId, pending.sessionId, pending.layout);
       }
@@ -326,9 +328,7 @@ export const SessionView = memo(() => {
         if (cancelled) return;
         devLog.debug('[SessionView] Loaded panels:', loadedPanels);
         const sessionState = useSessionStore.getState();
-        const loadedSession = sessionState.activeMainRepoSession?.id === sid
-          ? sessionState.activeMainRepoSession
-          : sessionState.sessions.find(session => session.id === sid);
+        const loadedSession = sessionState.sessions.find(session => session.id === sid);
         const hasReviewPr = !!loadedSession?.gitStatus?.prUrl;
         const inFlight = (usePanelStore.getState().panels[sid] || []).filter(
           p => !preLoadIds.has(p.id) && !loadedPanels.some(lp => lp.id === p.id)
@@ -563,7 +563,7 @@ export const SessionView = memo(() => {
   }, [activeSession?.id, activeSessionPanelsLoaded]);
 
   // Keyed by Pane so an open that failed stays with the Pane it failed in.
-  const livePreviewPrompt = activeSession?.projectId !== undefined && activeSessionPanelsLoaded ? (
+  const livePreviewPrompt = !readOnly && activeSession?.projectId !== undefined && activeSessionPanelsLoaded ? (
     <LivePreviewPrompt key={activeSession.id} paneId={activeSession.id} projectId={activeSession.projectId} panels={sessionPanels} />
   ) : null;
 
@@ -745,23 +745,18 @@ export const SessionView = memo(() => {
   );
 
   // --- Inspector (right rail: Details / Files / Changes) ---
-  const [paneDetailVisible, setPaneDetailVisible] = useState(() => {
+  const [paneDetailVisible, setDetailVisible] = useState(() => {
     const stored = localStorage.getItem('pane-detail-panel-visible');
     return stored !== null ? stored === 'true' : true;
   });
   useEffect(() => {
     localStorage.setItem('pane-detail-panel-visible', String(paneDetailVisible));
   }, [paneDetailVisible]);
-  // Loop run Panes remember their own choice and start with the inspector closed.
-  const [loopRunDetailVisible, setLoopRunDetailVisible] = useState(() => localStorage.getItem('pane-loop-run-detail-panel-visible') === 'true');
-  useEffect(() => {
-    localStorage.setItem('pane-loop-run-detail-panel-visible', String(loopRunDetailVisible));
-  }, [loopRunDetailVisible]);
-  const detailVisible = loopRun ? loopRunDetailVisible : paneDetailVisible;
+  // Git, files and changes are all the inspector holds, and a read-only computer shows none of them.
+  const detailVisible = !readOnly && paneDetailVisible;
   // Maximized (P4), the right panel covers the splits and terminal, which keep their size.
   const setMaximizedRegion = useNavigationStore(state => state.setMaximizedRegion);
   const rightPanelMaximized = useNavigationStore(state => state.maximizedRegion === 'right-panel') && detailVisible;
-  const setDetailVisible = loopRun ? setLoopRunDetailVisible : setPaneDetailVisible;
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>(() => {
     const stored = localStorage.getItem('pane-inspector-tab');
     return stored === 'files' || stored === 'details' ? stored : 'changes';
@@ -784,7 +779,7 @@ export const SessionView = memo(() => {
     setDetailVisible(true);
     setIsDetailCollapsed(false);
   }, [setDetailVisible]);
-  // Applied once the requested Pane is active, so a loop run's own visibility choice is the one that changes.
+  // Applied once the requested Pane is active.
   const [inspectorRequest, setInspectorRequest] = useState<InspectorRequest | null>(null);
   useEffect(() => {
     const handleRequest = (event: CustomEvent<InspectorRequest>) => setInspectorRequest(event.detail);
@@ -800,19 +795,19 @@ export const SessionView = memo(() => {
   }, [inspectorRequest, activeSession?.id, openInspector]);
 
   const handleCommitClick = useCallback(
-    async (commitHash: string) => {
+    async (commitHash: string, olderHash?: string) => {
       if (!activeSession || sessionPanels.length === 0) return;
       const diffPanel = sessionPanels.find(p => p.type === 'diff');
       if (!diffPanel) return;
-      // Store pending hash before dispatching — if the diff panel is not
+      // Store the pending request before dispatching — if the diff panel is not
       // currently active, CombinedDiffView is unmounted and will read this
       // module-level variable when it mounts after the panel switch.
-      setPendingViewCommit(activeSession.id, commitHash);
+      const request: ViewCommitRequest = olderHash === undefined ? { commitHash } : { commitHash, olderHash };
+      setPendingViewCommit(activeSession.id, request);
       openInspector('changes');
       window.setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('diff:view-commit', {
-          detail: { sessionId: activeSession.id, commitHash },
-        }));
+        const detail: ViewCommitEventDetail = { sessionId: activeSession.id, ...request };
+        window.dispatchEvent(new CustomEvent('diff:view-commit', { detail }));
       }, 0);
     },
     [activeSession, sessionPanels, openInspector]
@@ -1023,7 +1018,7 @@ export const SessionView = memo(() => {
 
   const handlePanelClose = useCallback(
     async (panel: ToolPanel) => {
-      if (!activeSession) return;
+      if (!activeSession || isReadOnlyHost()) return;
       const sid = activeSession.id;
 
       // Remove from store first for immediate UI update
@@ -1082,7 +1077,7 @@ export const SessionView = memo(() => {
 
   const handlePanelCreate = useCallback(
     async (type: ToolPanelType, options?: PanelCreateOptions) => {
-      if (!activeSession) return;
+      if (!activeSession || isReadOnlyHost()) return;
       const sid = activeSession.id;
 
       // For terminal panels with initialCommand (e.g., Terminal (Claude))
@@ -1302,10 +1297,11 @@ export const SessionView = memo(() => {
   }, [hotkeys]);
 
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
-  const [launchingProfile, setLaunchingProfile] = useState<LibraryProfile | null>(null);
   // The empty stage is the "+" menu laid out inline: one click (or the
   // shortcut beside it) from a running tool, instead of a placeholder.
-  const emptyStage = useMemo(() => (
+  const emptyStage = useMemo(() => readOnly ? (
+    <div className="flex h-full flex-1 items-center justify-center text-sm text-text-tertiary">This Pane has no terminal or chat tab to watch.</div>
+  ) : (
     <div className="flex h-full flex-1 items-center justify-center">
       <div className="w-64">
         <div className="mb-2 px-2 text-[11px] font-semibold uppercase tracking-wide text-text-muted">Open</div>
@@ -1318,9 +1314,8 @@ export const SessionView = memo(() => {
             hotkeyId: '',
             onClick: () => { void window.electronAPI.chatTab.create({ sessionId: activeSession.id, agent: agent.id }).catch(error => showActionError(`Could not open a ${agent.label} chat`, error)); },
           })) : []),
-          // Profiles run in terminal tabs, so "Profile…" is here with chat tabs off too.
-          ...(activeSession ? [{ key: 'chat-profile', label: 'Profile…', icon: <Sprout className="h-3.5 w-3.5" />, hotkeyId: '', onClick: () => setProfileDialogOpen(true) }] : []),
           ...(chatTabs && activeSession ? [
+            { key: 'chat-profile', label: 'Profile…', icon: <Sprout className="h-3.5 w-3.5" />, hotkeyId: '', onClick: () => setProfileDialogOpen(true) },
             { key: 'chat-more', label: 'More agents…', icon: <Boxes className="h-3.5 w-3.5" />, hotkeyId: '', onClick: () => requestOpenSettings({ category: 'agents' }) },
           ] : []),
           { key: 'terminal', label: 'Terminal', icon: <Terminal className="h-3.5 w-3.5" />, hotkeyId: 'add-tool-terminal', onClick: () => handlePanelCreate('terminal') },
@@ -1356,15 +1351,10 @@ export const SessionView = memo(() => {
           onClose={() => setProfileDialogOpen(false)}
           // The new tab replaces this empty stage, so the parent closes the dialog itself.
           onCreate={async launch => { await window.electronAPI.chatTab.create({ sessionId: activeSession.id, launch }); setProfileDialogOpen(false); }}
-          onLaunchProfile={profile => { setProfileDialogOpen(false); setLaunchingProfile(profile); }}
-          byName={chatTabs}
         />
       )}
-      {launchingProfile && activeSession && (
-        <LaunchProfileDialog profile={launchingProfile} defaults={{ repoId: activeSession.projectId }} onClose={() => setLaunchingProfile(null)} onLaunched={() => setLaunchingProfile(null)} />
-      )}
     </div>
-  ), [activeSession, agentPresets, chatAgents, chatTabs, customCommands, handlePanelCreate, hotkeyDisplay, profileDialogOpen, launchingProfile]);
+  ), [activeSession, agentPresets, chatAgents, chatTabs, customCommands, handlePanelCreate, hotkeyDisplay, profileDialogOpen, readOnly]);
 
   // --- Editor stage element (shared by both layouts) ---
   const editorStageElement = useMemo(() => {
@@ -1596,7 +1586,7 @@ export const SessionView = memo(() => {
   const [layoutSwapped, setLayoutSwapped] = useState(() => {
     return localStorage.getItem('pane-layout-swapped') === 'true';
   });
-  const swappedLayoutRendered = layoutSwapped && Boolean(defaultTerminalPanel);
+  const swappedLayoutRendered = layoutSwapped && Boolean(defaultTerminalPanel) && !readOnly;
 
   useEffect(() => {
     localStorage.setItem('pane-layout-swapped', String(layoutSwapped));
@@ -1688,7 +1678,7 @@ export const SessionView = memo(() => {
 
   // Layout-aware detail panel toggle that also handles immersive mode override
   const handleToggleDetailPanel = useCallback(() => {
-    if (immersiveMode) {
+    if (immersiveMode || readOnly) {
       return;
     }
     if (swappedLayoutRendered) {
@@ -1696,7 +1686,7 @@ export const SessionView = memo(() => {
     } else {
       setDetailVisible(v => !v);
     }
-  }, [immersiveMode, setDetailVisible, swappedLayoutRendered, toggleDetailCollapse]);
+  }, [immersiveMode, readOnly, setDetailVisible, swappedLayoutRendered, toggleDetailCollapse]);
 
   const toggleTerminalCollapse = useCallback(() => {
     setIsTerminalCollapsed(prev => !prev);
@@ -1961,16 +1951,12 @@ export const SessionView = memo(() => {
     return <SshView />;
   }
 
-  if (activeView === 'loops') {
-    return <LoopsView />;
+  if (activeView === 'todos' && todosOn) {
+    return <TodosView />;
   }
 
-  if (activeView === 'profiles') {
+  if (activeView === 'profiles' && profilesOn) {
     return <ProfilesView />;
-  }
-
-  if (activeView === 'autopilot') {
-    return <AutopilotView />;
   }
 
   if (activeView === 'resources') {
@@ -2000,12 +1986,10 @@ export const SessionView = memo(() => {
       <LiveRegion mode={activeSession.status === 'error' ? 'assertive' : 'polite'}>
         {sessionStatusAnnouncement}
       </LiveRegion>
-      {loopRun && <LoopRunHeader runRef={loopRun} />}
-      {/* Always this shape, run Pane or not, so the panels below never remount. */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* SINGLE SessionProvider wraps everything */}
-      <SessionProvider session={activeSession} gitBranchActions={branchActions} isMerging={hook.isMerging} gitCommands={hook.gitCommands} onOpenIDEWithCommand={handleOpenIDEWithCommand} onOpenUrlInBrowser={handleOpenUrlInBrowser} onConfigureIDE={() => setShowProjectSettings(true)} onSetTracking={handleOpenSetTracking} trackingBranch={currentUpstream} configuredIDE={configuredIde(sessionProject?.open_ide_command, config?.defaultIdeCommand)} isRemoteMode={isRemoteMode}>
+      <SessionProvider session={activeSession} gitBranchActions={readOnly ? [] : branchActions} isMerging={hook.isMerging} gitCommands={hook.gitCommands} onOpenIDEWithCommand={handleOpenIDEWithCommand} onOpenUrlInBrowser={handleOpenUrlInBrowser} onConfigureIDE={() => setShowProjectSettings(true)} onSetTracking={handleOpenSetTracking} trackingBranch={currentUpstream} configuredIDE={configuredIde(sessionProject?.open_ide_command, config?.defaultIdeCommand)} isRemoteMode={isRemoteMode}>
 
         {/* Tab bar at top */}
         <PanelTabBar
@@ -2018,8 +2002,8 @@ export const SessionView = memo(() => {
           projectEnvironment={activeProjectEnvironment}
           onToggleDetailPanel={handleToggleDetailPanel}
           detailPanelVisible={detailVisible}
-          detailPanelToggleDisabled={immersiveMode}
-          detailPanelToggleDisabledReason="Hidden in Explorer and Diff views"
+          detailPanelToggleDisabled={immersiveMode || readOnly}
+          detailPanelToggleDisabledReason={readOnly ? 'Not shown on a read-only computer' : 'Hidden in Explorer and Diff views'}
           primaryGroupPanels={topBarPanels}
           primaryGroupActivePanelId={isSplitLayout ? (currentActivePanel?.id ?? null) : primaryGroupNode?.activePanelId}
           primaryGroupFocused={!primaryGroupNode || primaryGroupNode.id === focusedGroupId}
@@ -2033,7 +2017,7 @@ export const SessionView = memo(() => {
         />
 
         {/* Content area: center panels + right detail */}
-        <div ref={sessionContentBox.ref} className="pane-session-content relative flex-1 flex flex-row min-h-0 min-w-0">
+        <div ref={sessionContentBox.ref} className="pane-session-content relative flex-1 flex flex-row min-h-0 min-w-0" data-expand-stage>
           {swappedLayoutRendered && defaultTerminalPanel ? (
             <>
               {/* SWAPPED LAYOUT: Center column with panels on top, horizontal detail panel on bottom */}
@@ -2080,6 +2064,7 @@ export const SessionView = memo(() => {
 
               {/* Right column: terminal at full height — outer wrapper clips, inner stays fixed width so xterm doesn't reflow */}
               <div
+                data-expand-keep
                 className={`pane-terminal-rail flex-shrink-0 overflow-visible relative ${rightTerminalResize.renderedPx > 0 ? 'border-l border-border-primary' : ''}`}
                 style={{ width: `${rightTerminalResize.renderedPx}px` }}
               >
@@ -2232,7 +2217,6 @@ export const SessionView = memo(() => {
 
       </SessionProvider>
       </div>
-      {loopRun && <LoopRunsRail runRef={loopRun} />}
       </div>
 
       <CommitMessageDialog
