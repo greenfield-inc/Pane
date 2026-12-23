@@ -13,6 +13,7 @@ const CI_CHROMIUM_ARGS = ['--disable-gpu', '--disable-dev-shm-usage', '--disable
 const BROWSER_SPECS = [
   'accessibility.spec.ts',
   'adaptive-panel-layout.spec.ts',
+  'add-project-dialog.spec.ts',
   'agent-status.spec.ts',
   'agent-usage.spec.ts',
   'all-machines.spec.ts',
