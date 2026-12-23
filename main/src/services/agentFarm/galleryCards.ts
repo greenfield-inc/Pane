@@ -10,7 +10,7 @@ const MERGE = 'Ask my agent to merge';
 const SOURCE = { name: 'Pane', agent: 'Pane' };
 /** More than this doesn't fit on a card to read in full, so the card has no Accept and names Profiles. */
 const MOST_POWERS = 6;
-const MOST_TEXT = 900;
+const MOST_TEXT = 600;
 
 export interface GalleryCardDeps {
   gallery: Pick<ProfileGallery, 'state' | 'acceptUpdate' | 'change' | 'mergeRequest'>;
@@ -45,10 +45,11 @@ export function galleryCard({ profile, version, follows, waiting }: Waiting): No
     }, [MERGE, NOT_NOW, ...pin]);
   }
   const powers = waiting.fresh.map(power => `• ${galleryPowerText(power)}`).join('\n');
-  if (waiting.fresh.length > MOST_POWERS || powers.length > MOST_TEXT) {
+  // Only plain keyboard characters have a known width and can't end the quotation.
+  if (waiting.fresh.length > MOST_POWERS || powers.length > MOST_TEXT || /[^\x20-\x7e]/.test(JSON.stringify(waiting.fresh))) {
     return card({
       title: `${title} can do more, so it waits for you`,
-      context: `${from} It adds or changes ${waiting.fresh.length} things it can do, too many to show here. To read them all and accept, open it in Profiles on that computer. ${version} keeps running until then.`,
+      context: `${from} It adds or changes ${waiting.fresh.length} ${waiting.fresh.length === 1 ? 'thing' : 'things'} it can do, which can't be shown in full here. To read everything and accept, open it in Profiles on that computer. ${version} keeps running until then.`,
     }, [NOT_NOW, ...pin]);
   }
   return card({

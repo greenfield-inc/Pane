@@ -187,6 +187,16 @@ describe('the agent-farm shim', () => {
     expect(agentFarm(state, ['update', '@night-owls/night-shift']).stdout).toContain('AF update|@night-owls/night-shift');
   });
 
+  it.skipIf(process.platform === 'win32')('points to Pane when a gallery change needs a yes, while the gallery is on', () => {
+    fs.writeFileSync(entry, "console.error('error:', 'Nothing was changed.\\nTo accept exactly this version: agent-farm update x --accept f2');\n");
+    const state = installWithAgentFarm();
+    const update = () => agentFarm(state, ['update', '@night-owls/night-shift']).stderr.trim();
+    expect(update()).toContain('--accept f2');
+    fs.mkdirSync(configRoot, { recursive: true });
+    fs.writeFileSync(path.join(configRoot, 'settings.json'), JSON.stringify({ registry: { url: 'http://127.0.0.1:9' } }));
+    expect(update()).toBe('error: Nothing was changed.\nTo accept it, the person opens Profiles in Pane, reads what it can do and accepts it there.');
+  });
+
   it.skipIf(process.platform === 'win32')('gives a gallery change no terminal to ask in, while the gallery is on', () => {
     const terminal = path.join(root, 'terminal.cjs');
     fs.writeFileSync(terminal, "Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });\n");

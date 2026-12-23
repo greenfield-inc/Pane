@@ -108,7 +108,7 @@ export function galleryName(profile: string): string {
 /** How many profiles one search answer holds; a full one may have more after it. */
 export const GALLERY_PAGE_SIZE = 50;
 
-const wordsText = (words: GalleryWords): string => words.map(word => (word instanceof Object ? `“${word.theirs}”` : word)).join('');
+const wordsText = (words: GalleryWords): string => words.map(word => (word instanceof Object ? `“${word.theirs.replace(/"/g, "'")}”` : word)).join('');
 /** One power on one line. */
 export const galleryPowerText = ({ title, code, more, file }: GalleryPower): string =>
   `${wordsText(title)}${code ? `: ${code}` : ''}${more ? `, ${wordsText(more)}` : ''}${file ? ` (${file})` : ''}`;

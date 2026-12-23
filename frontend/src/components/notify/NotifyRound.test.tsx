@@ -39,6 +39,11 @@ describe('NotifyRound', () => {
     expect(render({ ...item, context })).not.toMatch(/overflow-y-auto[^>]*>New/);
   });
 
+  it('offers no note on a profile update, which no agent reads', () => {
+    expect(render(item)).toContain('>Note<');
+    expect(render({ ...item, profileUpdate: {} })).not.toContain('>Note<');
+  });
+
   it('an approval starts with neither Approve nor Deny', () => {
     const markup = render({ ...item, ui: 'approve', choices: undefined });
     expect(markup).not.toContain('aria-selected="true"');

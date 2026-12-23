@@ -118,6 +118,8 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   const picked = reply.picks[0];
   const selected = ask ? rows.findIndex((row) => row.label === reply.text) : picked ? labels.indexOf(picked) : -1;
   const several = Boolean(item.questions?.length);
+  // Pane asks about a profile update itself, so no agent would read a note.
+  const takesNote = !ask && !lease && !item.profileUpdate;
   const [noteOpen, setNoteOpen] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const setSelected = (index: number) => {
@@ -177,7 +179,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
         if (!event.repeat) sendRef.current();
         return;
       }
-      if (event.key === 'Tab' && !ask && !lease) {
+      if (event.key === 'Tab' && takesNote) {
         event.preventDefault();
         setNoteOpen((open) => !open);
         return;
@@ -205,7 +207,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [approval, ask, item.id, lease, onCommand, rows.length]);
+  }, [approval, ask, item.id, lease, onCommand, rows.length, takesNote]);
 
   const canSend = !item.unreachable && (secret ? text.trim().length > 0 : lease ? selected >= 0 : reply.canSend);
   const action = canSend ? (secret ? 'Save securely' : `Send to ${item.source.agent}`)
@@ -308,12 +310,12 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
           ))}
         </div>
       )}
-      {!ask && !lease && noteOpen && replyBox('Note', approval ? `Reason for ${item.source.agent}, or a reply on its own` : `Add a note for ${item.source.agent}, or reply on its own`)}
+      {takesNote && noteOpen && replyBox('Note', approval ? `Reason for ${item.source.agent}, or a reply on its own` : `Add a note for ${item.source.agent}, or reply on its own`)}
 
       <div className="flex items-center gap-[22px] border-t border-border-secondary px-[26px] py-3.5 text-[13.5px] text-text-tertiary">
         <FooterKey label="Close" cap="Esc" onClick={() => onCommand({ type: 'close-round' })} />
         <FooterKey label="Skip" cap={<ArrowRight className="inline h-3 w-3" />} onClick={() => onCommand({ type: 'skip', id: item.id })} />
-        {!ask && !lease && <FooterKey label="Note" cap="Tab" onClick={() => setNoteOpen((open) => !open)} />}
+        {takesNote && <FooterKey label="Note" cap="Tab" onClick={() => setNoteOpen((open) => !open)} />}
         {secret && (
           <button type="button" onClick={() => { setText(''); onCommand(notifyAnswerCommand(item, { approved: false })); }} className="hover:text-text-primary">
             Decline

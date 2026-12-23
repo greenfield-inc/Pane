@@ -10,7 +10,7 @@ import { NotifyQueue } from '../notify/notifyQueue';
 import { bundledAgentFarm } from './bundledAgentFarm';
 import { GalleryCards, galleryCard } from './galleryCards';
 import { ProfileGallery } from './profileGallery';
-import type { GalleryInstalled, GalleryPower } from '../../../../shared/types/profileGallery';
+import { galleryPowerText, type GalleryInstalled, type GalleryPower } from '../../../../shared/types/profileGallery';
 
 const ID = '@night-owls/night-shift';
 const HOOK: GalleryPower = { kind: 'hook', title: ['Runs a command when a session starts'], code: 'node hooks/start.mjs', more: undefined, file: 'agents/lead.md' };
@@ -238,6 +238,23 @@ describe('the card for an update that waits', () => {
     test.now([{ ...POWERS, waiting: { ...POWERS.waiting!, version: '1.2.0', fingerprint: 'f3' } }]);
     await test.refresh();
     expect(test.waiting()).toHaveLength(1);
+  });
+
+  it('offers Accept only when every new power is in plain keyboard characters', () => {
+    const labels = (power: GalleryPower) => galleryCard({ ...POWERS, waiting: { ...POWERS.waiting!, fresh: [HOOK, power] } });
+    for (const text of ['caf\u00e9', '\u65e5\u672c\u8a9e', '\u201d']) {
+      for (const power of [{ ...HOOK, code: text }, { ...HOOK, title: ['Hook on ', { theirs: text }] }, { ...HOOK, more: [{ theirs: text }] }, { ...HOOK, file: text }]) {
+        const card = labels(power);
+        expect(card.choices?.map(choice => choice.label)).toEqual(['Not now', 'Pin 1.0.0']);
+        expect(card.profileUpdate).toEqual({});
+        expect(card.context).toContain('can\'t be shown in full here');
+      }
+    }
+    expect(labels(HOOK).profileUpdate).toEqual({ accept: 'Accept 1.1.0' });
+  });
+
+  it('keeps a profile\'s own words inside their quote marks', () => {
+    expect(galleryPowerText({ ...HOOK, title: ['Hook on ', { theirs: 'a "b" c' }], more: ['when ', { theirs: '"d"' }] })).toBe('Hook on \u201ca \'b\' c\u201d: node hooks/start.mjs, when \u201c\'d\'\u201d (agents/lead.md)');
   });
 
   it('offers no Accept when it can\'t show every new power', () => {
