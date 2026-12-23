@@ -191,7 +191,7 @@ test('the web app\'s Explainer: # links stay in the page and a picture opens Pan
   const waiting: NotifyItem = { ...item, title: 'Q-1: Check the screens', choices: [{ label: 'Ship it', recommended: true }, { label: 'Wait' }], source: { name: 'worker', agent: 'Claude', paneId: 'viewer-pane', panelId: 'viewer-panel' } };
   const dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
   const html = await served('viewer', `<!doctype html><html><head><style>.sl{display:none}.sl:target{display:block}img{display:block}</style></head><body>
-    <h1 id="top">Screens</h1><p><a id="jump" href="#far">Jump to the end</a></p>
+    <h1 id="top">Screens</h1><p><a id="jump" href="#far">Jump to the end</a> <a id="beside" href="next.html">Next page</a></p>
     <img id="shot" src="${dot}" alt="Sign-up screen" width="200" height="120">
     <a id="thumb" href="#big"><img src="${dot}" alt="Thumbnail" width="80" height="60"></a>
     <section class="sl" id="big">Big copy</section>
@@ -231,6 +231,16 @@ test('the web app\'s Explainer: # links stay in the page and a picture opens Pan
   await expect(viewer).toHaveAttribute('data-total', '1');
   await page.keyboard.press('Escape');
   await expect(viewer).toHaveCount(0);
+  // A link to another page says it won't open here, and Back is the page again.
+  await expect(page.getByTestId('approval-page-back')).toHaveCount(0);
+  await frame.locator('#beside').click();
+  await expect(page.getByTestId('approval-page-refused')).toHaveText('Links to other pages open only in the Pane desktop app.');
+  await page.getByTestId('approval-page-back').click();
+  await expect(page.getByTestId('approval-page-refused')).toBeHidden();
+  await expect(page.getByTestId('approval-page-back')).toBeDisabled();
+  await page.getByTestId('approval-page-forward').click();
+  await expect(page.getByTestId('approval-page-refused')).toBeVisible();
+  await page.getByTestId('approval-page-back').click();
   // The approval stays where it was: its Explainer, its page intact.
   await expect(page.getByRole('tab', { name: /Explainer/ })).toHaveAttribute('aria-selected', 'true');
   await expect(frame.locator('h1')).toHaveText('Screens');

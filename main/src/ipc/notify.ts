@@ -1,5 +1,6 @@
 import { ChatTabNotifyBridge } from '../services/chatTabs/notifyBridge';
-import { PAGE_IMAGE_CHANNEL, type PageImageRead } from '../../../shared/types/approvalPage';
+import { LINKED_PAGE_CHANNEL, PAGE_IMAGE_CHANNEL, type LinkedPageRead, type PageImageRead, type PageImageSource } from '../../../shared/types/approvalPage';
+import { readLinkedPage } from '../services/pageAssets/linkedPage';
 import { readOriginalImage } from '../services/pageAssets/originalImage';
 import { getChatTabManager, setChatTabNotify } from '../services/chatTabs';
 import { app, BrowserWindow, powerMonitor, type IpcMain } from 'electron';
@@ -64,11 +65,13 @@ const MAX_DETAIL = 20_000;
 const MAX_DETAIL_LABEL = 40;
 
 /** A related link as an agent sends it: checked further in parseLinks. */
-/** Which of an approval's pages an image is in (PAGE_IMAGE_CHANNEL). */
+/** Which of an approval's pages an image or a link is in (PAGE_IMAGE_CHANNEL, LINKED_PAGE_CHANNEL). */
 const pageImageSourceSchema = boundary.union(
   boundary.object({ kind: boundary.literal('summary') }),
   boundary.object({ kind: boundary.literal('link'), path: boundary.nonEmptyString }),
 );
+
+const pageLinkSchema = boundary.object({ href: boundary.string, from: boundary.optional(boundary.nonEmptyString) });
 
 const linkInputSchema = boundary.object({
   label: boundary.string,
@@ -733,17 +736,29 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     if (!item) throw new PaneError('ERR_NOTIFY_GONE', `There's no approval ${wanted} on this machine any more, so it has no Explainer to show. Nothing was changed.`, 'Open the approval again from Approvals.');
     return summaryPage(item, theme, approvalScopes(item, scopeLookup));
   });
-  // The original of an image an approval's page shows shrunk to send (D-680): only from that approval's own pages.
-  commandRegistry.register(PAGE_IMAGE_CHANNEL, async (id: PaneCommandValue, source: PaneCommandValue, ref: PaneCommandValue): Promise<PageImageRead> => {
+  /** One of an approval's own pages here, with the approval it belongs to. */
+  const approvalPage = (id: PaneCommandValue, source: PaneCommandValue): { item: NotifyItem; page: string } | { missing: string } => {
     const wanted = decodeBoundary(id, boundary.nonEmptyString);
-    const from = decodeBoundary(source, pageImageSourceSchema);
+    const from: PageImageSource = decodeBoundary(source, pageImageSourceSchema);
     const item = notify.queue.keptItems().find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
-    if (!item) return { kind: 'missing', message: `There's no approval ${wanted} on this machine any more.` };
+    if (!item) return { missing: `There's no approval ${wanted} on this machine any more.` };
     const page = from.kind === 'summary'
       ? item.summaryPage
       : item.links?.find(link => 'path' in link && link.path === from.path && !link.machine) && from.path;
-    if (!page) return { kind: 'missing', message: 'That page is not one of this approval\'s.' };
-    return readOriginalImage(page, decodeBoundary(ref, boundary.nonEmptyString), approvalScopes(item, scopeLookup));
+    return page ? { item, page } : { missing: 'That page is not one of this approval\'s.' };
+  };
+  // The original of an image an approval's page shows shrunk to send (D-680): only from that approval's own pages.
+  commandRegistry.register(PAGE_IMAGE_CHANNEL, async (id: PaneCommandValue, source: PaneCommandValue, ref: PaneCommandValue): Promise<PageImageRead> => {
+    const found = approvalPage(id, source);
+    if ('missing' in found) return { kind: 'missing', message: found.missing };
+    return readOriginalImage(found.page, decodeBoundary(ref, boundary.nonEmptyString), approvalScopes(found.item, scopeLookup));
+  });
+  // Another local page a link in an approval's page names: only from the folders that approval's own pages load from.
+  commandRegistry.register(LINKED_PAGE_CHANNEL, async (id: PaneCommandValue, source: PaneCommandValue, link: PaneCommandValue): Promise<LinkedPageRead> => {
+    const { href, from } = decodeBoundary(link, pageLinkSchema);
+    const found = approvalPage(id, source);
+    if ('missing' in found) return { kind: 'refused', message: found.missing };
+    return readLinkedPage(found.page, { href, from }, approvalScopes(found.item, scopeLookup));
   });
   commandRegistry.register('notify:remote-command', async (command: PaneCommandValue, sender: PaneCommandValue) => {
     // A Mac names itself "studio.local" on its event stream; cards call it "studio".
