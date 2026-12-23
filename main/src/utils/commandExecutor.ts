@@ -1,11 +1,63 @@
 import { exec, execFile, ExecOptions, ExecFileOptions } from 'child_process';
 import { promisify } from 'util';
 import { getShellPath } from './shellPath';
-import { WSLContext, escapeForBash, getWSLExecArgs } from './wslUtils';
+import { WSLContext, buildWSLENV, escapeForBash, getWSLExecArgs } from './wslUtils';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { windowsProgramToStart, windowsShellCommand, windowsSystemProgram } from './windowsProgram';
 
 const nodeExecAsync = promisify(exec);
+/**
+ * Default output a command may print before Node stops it. Large enough that a real command's
+ * output fits (a verbose build, git status on a huge worktree); past it the command fails loudly.
+ */
+export const COMMAND_OUTPUT_LIMIT = 256 * 1024 * 1024;
 const nodeExecFileAsync = promisify(execFile);
+
+type FileExecutor = (file: string, args: readonly string[], options: ExecFileOptions) => Promise<{ stdout: string | Buffer; stderr: string | Buffer }>;
+
+/**
+ * `execFile` whose timeout stops the whole process tree. Node's own timeout
+ * stops only the direct child, and on Windows that is often a launcher (Git for
+ * Windows' cmd\git.exe runs the real git as its child): the real program kept
+ * running in its folder, which Windows then could not delete (EBUSY).
+ */
+const execFileStoppingTree: FileExecutor = (file, args, options) => {
+  if (process.platform !== 'win32' || !options.timeout) return nodeExecFileAsync(file, args, options);
+  const { timeout, ...rest } = options;
+  return new Promise((resolve, reject) => {
+    let timedOut = false;
+    const child = execFile(file, args, rest, (error, stdout, stderr) => {
+      clearTimeout(timer);
+      if (!error) {
+        resolve({ stdout, stderr });
+        return;
+      }
+      // Match Node's timeout failure, which callers read as `killed`.
+      reject(Object.assign(error, { stdout, stderr }, timedOut ? { killed: true, signal: 'SIGTERM' } : {}));
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (child.pid === undefined) {
+        child.kill();
+        return;
+      }
+      execFile(windowsSystemProgram('taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => child.kill());
+    }, timeout);
+  });
+};
+
+/**
+ * On native Windows every program is started by a full path found on the PATH, never by a name
+ * Windows would first look for in the working folder (a repository). See `windowsProgram.ts`.
+ */
+function startsWindowsPrograms(): boolean {
+  return process.platform === 'win32';
+}
+
+/** `wsl.exe` by full path: its child has no working folder of its own, so it would be looked up in Pane's. */
+function wslProgram(file: string): string {
+  return startsWindowsPrograms() ? windowsSystemProgram(file) : file;
+}
 
 function decodeStringCwd(cwd: string | URL): string | undefined {
   try {
@@ -13,6 +65,16 @@ function decodeStringCwd(cwd: string | URL): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * `env` with WSLENV naming every variable that differs from Pane's own environment, so
+ * WSL copies them into the Linux shell. Values stay in the environment, never in the
+ * `wsl.exe` command line, which the process list and Pane's log show.
+ */
+function withWSLENV(env: NodeJS.ProcessEnv, mergedEnv?: Record<string, string | undefined>): NodeJS.ProcessEnv {
+  const extra = getExtraEnvVars(mergedEnv);
+  return extra ? { ...env, WSLENV: buildWSLENV(Object.keys(extra)) } : env;
 }
 
 /**
@@ -35,6 +97,11 @@ function getExtraEnvVars(mergedEnv?: Record<string, string | undefined>): Record
 interface ExtendedExecAsyncOptions extends ExecOptions {
   timeout?: number;
   silent?: boolean;
+  /**
+   * The command line was written by the person or the project (a build script), not by Pane.
+   * On Windows a program the PATH does not have may then be a script in the working folder.
+   */
+  localPrograms?: boolean;
 }
 
 export interface ExecFileAsyncOptions extends ExecFileOptions {
@@ -55,7 +122,7 @@ interface ExecFileFailure extends Error {
 }
 
 export class CommandExecutor {
-  constructor(private readonly fileExecutor: typeof nodeExecFileAsync = nodeExecFileAsync) {}
+  constructor(private readonly fileExecutor: FileExecutor = execFileStoppingTree) {}
 
   async execAsync(command: string, options?: ExtendedExecAsyncOptions, wslContext?: WSLContext | null): Promise<{ stdout: string; stderr: string }> {
     const cwd = options?.cwd || process.cwd();
@@ -64,26 +131,24 @@ export class CommandExecutor {
 
     if (wslContext) {
       // Invoke wsl.exe directly via execFile — bypasses cmd.exe entirely
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { cwd: _cwd, silent: _silent, ...cleanOptions } = options || {};
+      const { cwd: _cwd, silent: _silent, localPrograms: _localPrograms, ...cleanOptions } = options || {};
       const wslCwd = decodeStringCwd(cwd);
-      const extraEnv = getExtraEnvVars(cleanOptions?.env);
-      const { file, args } = getWSLExecArgs(command, wslContext.distribution, wslCwd, extraEnv);
+      const { file, args } = getWSLExecArgs(command, wslContext.distribution, wslCwd);
 
       if (!silentMode) {
         console.log(`[CommandExecutor] Executing async (WSL): ${file} ${args.join(' ')} in ${cwd}`);
       }
       const timeout = cleanOptions?.timeout ?? 60_000;
-      const maxBuffer = cleanOptions?.maxBuffer || 10 * 1024 * 1024;
+      const maxBuffer = cleanOptions?.maxBuffer || COMMAND_OUTPUT_LIMIT;
       const wslOptions: ExecFileOptions = {
         ...cleanOptions,
         timeout,
         maxBuffer,
-        env: { ...process.env, ...cleanOptions?.env, PATH: shellPath },
+        env: withWSLENV({ ...process.env, ...cleanOptions?.env, PATH: shellPath }, cleanOptions?.env),
       };
 
       try {
-        const result = await nodeExecFileAsync(file, args, wslOptions);
+        const result = await nodeExecFileAsync(wslProgram(file), args, wslOptions);
 
         if (result.stdout && !silentMode) {
           const stdout = String(result.stdout);
@@ -108,11 +173,11 @@ export class CommandExecutor {
     }
 
     const timeout = options?.timeout ?? 60_000;
-    const maxBuffer = options?.maxBuffer || 10 * 1024 * 1024;
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { silent: _silent, ...cleanOptions } = options || {};
+    const maxBuffer = options?.maxBuffer || COMMAND_OUTPUT_LIMIT;
+    const { silent: _silent, localPrograms, ...cleanOptions } = options || {};
 
-    const enhancedOptions: ExecOptions = {
+    let commandLine = command;
+    let enhancedOptions: ExecOptions = {
       ...cleanOptions,
       timeout,
       maxBuffer,
@@ -122,9 +187,20 @@ export class CommandExecutor {
         PATH: shellPath
       }
     };
+    if (startsWindowsPrograms()) {
+      const safe = windowsShellCommand(command, {
+        cwd: decodeStringCwd(cwd) ?? process.cwd(),
+        path: shellPath,
+        env: enhancedOptions.env ?? process.env,
+        shell: cleanOptions.shell,
+        localPrograms,
+      });
+      commandLine = safe.command;
+      enhancedOptions = { ...enhancedOptions, shell: safe.shell, env: safe.env };
+    }
 
     try {
-      const result = await nodeExecAsync(command, enhancedOptions);
+      const result = await nodeExecAsync(commandLine, enhancedOptions);
 
       if (result.stdout && !silentMode) {
         const stdout = String(result.stdout);
@@ -161,22 +237,25 @@ export class CommandExecutor {
       ...cleanOptions,
       cwd,
       timeout: cleanOptions.timeout || 60_000,
-      maxBuffer: cleanOptions.maxBuffer || 10 * 1024 * 1024,
+      maxBuffer: cleanOptions.maxBuffer || COMMAND_OUTPUT_LIMIT,
       env: { ...process.env, ...cleanOptions.env, PATH: shellPath },
     };
 
     if (wslContext) {
       const wslCwd = decodeStringCwd(cwd);
-      const extraEnv = getExtraEnvVars(cleanOptions.env);
       const command = [file, ...args].map(escapeForBash).join(' ');
-      const wrapped = getWSLExecArgs(command, wslContext.distribution, wslCwd, extraEnv);
-      executable = wrapped.file;
+      const wrapped = getWSLExecArgs(command, wslContext.distribution, wslCwd);
+      executable = wslProgram(wrapped.file);
       executableArgs = wrapped.args;
-      executionOptions = { ...executionOptions, cwd: undefined };
+      executionOptions = { ...executionOptions, cwd: undefined, env: withWSLENV(executionOptions.env ?? process.env, cleanOptions.env) };
     }
 
     if (!silentMode) console.log(`[CommandExecutor] Executing file: ${executable} ${executableArgs.join(' ')} in ${cwd}`);
     try {
+      if (!wslContext && startsWindowsPrograms()) {
+        // Throws the ENOENT Node would give, for a program the PATH does not have.
+        executable = windowsProgramToStart(file, { cwd: decodeStringCwd(cwd) ?? process.cwd(), path: shellPath });
+      }
       const result = await this.fileExecutor(executable, executableArgs, executionOptions);
       return { stdout: String(result.stdout), stderr: String(result.stderr), exitCode: 0 };
     } catch (cause: unknown) {

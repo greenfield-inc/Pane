@@ -5,10 +5,14 @@
  */
 
 import { create } from 'zustand';
-import type { Session, SessionOutput, GitStatus, ClaudeJsonMessage } from '../types/session';
+import type { Session, SessionOutput } from '../types/session';
+import type { GitStatus, ClaudeJsonMessage } from '../../../shared/types/session';
 import { API } from '../utils/api';
 import { startSwitchPane } from '../utils/journeyTimings';
 import { normalizeSession, normalizeSessionOutput, normalizeSessions } from '../utils/sessionNormalization';
+import { isOwnPaneCreation } from '../utils/ownPaneCreations';
+import { groupSessionsByProject } from '../utils/sessionOrdering';
+import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
 
 interface CreateSessionRequest {
   prompt: string;
@@ -19,7 +23,8 @@ interface CreateSessionRequest {
 interface SessionStore {
   sessions: Session[];
   activeSessionId: string | null;
-  activeMainRepoSession: Session | null; // Special storage for main repo session
+  selectionRevision: number;
+  selectionError: string | null;
   isLoaded: boolean;
   terminalOutput: Record<string, string[]>; // sessionId -> terminal output lines
   deletingSessionIds: Set<string>; // Track sessions currently being deleted
@@ -36,6 +41,7 @@ interface SessionStore {
   updateSession: (session: Session) => void;
   deleteSession: (session: Pick<Session, 'id'>) => void;
   setActiveSession: (sessionId: string | null) => Promise<void>;
+  invalidateHost: () => void;
   addSessionOutput: (output: SessionOutput) => void;
   setSessionOutput: (sessionId: string, output: string) => void;
   setSessionOutputs: (sessionId: string, outputs: SessionOutput[]) => void;
@@ -44,6 +50,11 @@ interface SessionStore {
   clearTerminalOutput: (sessionId: string) => void;
   getTerminalOutput: (sessionId: string) => string[];
   createSession: (request: CreateSessionRequest) => Promise<void>;
+  /**
+   * Moves Panes within their project, as a drag does: the list shows the new order at once and
+   * the host saves it. A failure puts the list back and rejects with the host's reason.
+   */
+  reorderPanes: (projectId: number, paneIds: string[]) => Promise<void>;
   markSessionAsViewed: (sessionId: string) => Promise<void>;
   
   setDeletingSessionIds: (ids: string[]) => void;
@@ -71,10 +82,33 @@ interface SessionStore {
   getSpotlightedSessionForProject: (projectId: number) => string | undefined;
 }
 
+// Every selection (including clearing it) supersedes pending session fetches.
+let selectionVersion = 0;
+let pendingSelectionFetch: { sessionId: string; promise: ReturnType<typeof API.sessions.get> } | null = null;
+
+type PaneOrders = Map<string, number | undefined>;
+
+/**
+ * The host's Pane list leaves out repository Panes, so a new list keeps the open repository
+ * view's Pane from the old one. `sessions` is the only copy of every Pane the store knows.
+ */
+function withOpenRepositoryPane(state: Pick<SessionStore, 'sessions' | 'activeSessionId'>, listed: Session[]): Session[] {
+  const open = state.sessions.find(session => session.id === state.activeSessionId);
+  if (!open?.isMainRepo || listed.some(session => session.id === open.id)) return listed;
+  return [...listed, open];
+}
+
+/**
+ * Pane moves still waiting on their host, by project: the newest move's number, how many are in
+ * flight, and the last order the host confirmed (or the order before the first of them).
+ */
+const paneMoves = new Map<number, { latest: number; inFlight: number; saved: PaneOrders; savedBy: number }>();
+
 export const useSessionStore = create<SessionStore>((set, get) => ({
   sessions: [],
   activeSessionId: null,
-  activeMainRepoSession: null,
+  selectionRevision: 0,
+  selectionError: null,
   isLoaded: false,
   terminalOutput: {},
   deletingSessionIds: new Set(),
@@ -87,13 +121,54 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
   activeSpotlights: new Map(),
   
-  setSessions: (sessions) => set({ sessions: normalizeSessions(sessions) }),
+  setSessions: (sessions) => set((state) => ({ sessions: withOpenRepositoryPane(state, normalizeSessions(sessions)) })),
+  reorderPanes: async (projectId, paneIds) => {
+    const listed = groupSessionsByProject(get().sessions).get(projectId) ?? [];
+    const moved = moveWithinOwnPlaces(listed, paneIds, (pane) => pane.id);
+    // Highest first, as the host numbers them.
+    const after: PaneOrders = new Map(moved.map((pane, index) => [pane.id, moved.length - 1 - index]));
+    const withOrder = (orders: PaneOrders) => set((state) => ({
+      sessions: state.sessions.map((pane) => (orders.has(pane.id) ? { ...pane, displayOrder: orders.get(pane.id) } : pane)),
+    }));
+    const moves = paneMoves.get(projectId) ?? { latest: 0, inFlight: 0, saved: new Map(listed.map((pane) => [pane.id, pane.displayOrder])), savedBy: 0 };
+    paneMoves.set(projectId, moves);
+    const generation = ++moves.latest;
+    moves.inFlight += 1;
+    withOrder(after);
+    try {
+      const response = await API.sessions.reorderInProject(projectId, paneIds);
+      if (!response.success) throw new Error(response.error ?? 'The host did not save the Pane order.');
+      if (generation > moves.savedBy) {
+        moves.saved = after;
+        moves.savedBy = generation;
+      }
+    } catch (error) {
+      // Only the newest move puts the list back, to the last order the host saved: an older move
+      // failing after a newer one must not undo it.
+      if (generation === moves.latest) withOrder(moves.saved);
+      throw error;
+    } finally {
+      moves.inFlight -= 1;
+      if (moves.inFlight === 0) paneMoves.delete(projectId);
+    }
+  },
+  invalidateHost: () => {
+    selectionVersion += 1;
+    pendingSelectionFetch = null;
+    const timer = get().gitStatusBatchTimer;
+    if (timer) clearTimeout(timer);
+    set({ sessions: [], activeSessionId: null,
+      selectionRevision: selectionVersion, selectionError: null, isLoaded: false,
+      terminalOutput: {}, deletingSessionIds: new Set(), activeSpotlights: new Map(), gitStatusLoading: new Set(),
+      pendingGitStatusLoading: new Map(), pendingGitStatusUpdates: new Map(), gitStatusBatchTimer: null });
+  },
   
-  loadSessions: (sessions) => set({ sessions: normalizeSessions(sessions), isLoaded: true }),
+  loadSessions: (sessions) => set((state) => ({ sessions: withOpenRepositoryPane(state, normalizeSessions(sessions)), isLoaded: true })),
   
   addSession: (session) => set((state) => {
     const normalizedSession = normalizeSession(session);
-    const shouldActivate = normalizedSession.activateOnCreate !== false;
+    // Another client's new Pane, or one an agent created, never moves this desktop.
+    const shouldActivate = isOwnPaneCreation(normalizedSession.clientRequestId);
     
     // Initialize arrays if they don't exist
     const sessionWithArrays = {
@@ -111,21 +186,6 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   updateSession: (updatedSession) => set((state) => {
     const normalizedUpdatedSession = normalizeSession(updatedSession);
     
-    // If this is the active main repo session, update it
-    if (state.activeMainRepoSession && state.activeMainRepoSession.id === normalizedUpdatedSession.id) {
-      const newActiveSession = {
-        ...state.activeMainRepoSession,
-        ...normalizedUpdatedSession,
-        output: state.activeMainRepoSession.output,
-        jsonMessages: state.activeMainRepoSession.jsonMessages
-      };
-      return {
-        ...state,
-        activeMainRepoSession: newActiveSession
-      };
-    }
-    
-    // Otherwise update in regular sessions
     // Performance: Only clone array if session exists
     let newSessions = state.sessions;
     for (let i = 0; i < state.sessions.length; i++) {
@@ -144,16 +204,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     
     return {
       ...state,
-      sessions: newSessions
+      sessions: newSessions,
     };
   }),
   
   deleteSession: (deletedSession) => set((state) => {
-    // Clear the active main repo session if it's being deleted
-    const newActiveMainRepoSession = state.activeMainRepoSession?.id === deletedSession.id 
-      ? null 
-      : state.activeMainRepoSession;
-    
     // Clean up terminal output for deleted session to free memory
     const newTerminalOutput = { ...state.terminalOutput };
     delete newTerminalOutput[deletedSession.id];
@@ -161,15 +216,31 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     return {
       sessions: state.sessions.filter(session => session.id !== deletedSession.id),
       activeSessionId: state.activeSessionId === deletedSession.id ? null : state.activeSessionId,
-      activeMainRepoSession: newActiveMainRepoSession,
       terminalOutput: newTerminalOutput
     };
   }),
   
   setActiveSession: async (sessionId) => {
-    
+    const current = get();
+    // Selecting the Pane that is already open and loaded (a sidebar click on
+    // it) changes nothing. A new revision would make SessionView reload its
+    // panels and remount the chat, dropping the focus a relaunch just gave its
+    // message box (#1384). A pending fetch or a failed one still starts over.
+    if (sessionId && current.activeSessionId === sessionId && !current.selectionError
+      && pendingSelectionFetch?.sessionId !== sessionId
+      && current.sessions.some(session => session.id === sessionId)) {
+      return;
+    }
+    const version = ++selectionVersion;
+    set({ selectionRevision: version, selectionError: null });
+    const state = get();
+    const wasAlreadyActive = state.activeSessionId === sessionId;
+    const reusableFetch = wasAlreadyActive && pendingSelectionFetch?.sessionId === sessionId
+      ? pendingSelectionFetch : null;
+    pendingSelectionFetch = null;
+
     if (!sessionId) {
-      set({ activeSessionId: null, activeMainRepoSession: null });
+      set({ activeSessionId: null });
       // Notify backend about active session change for smart git status polling
       try {
         await window.electronAPI.invoke('sessions:set-active-session', null);
@@ -180,51 +251,48 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     }
     
     // Emit session-switched event for cleanup
-    if (get().activeSessionId !== sessionId) {
+    if (!wasAlreadyActive) {
       startSwitchPane(sessionId);
       window.dispatchEvent(new CustomEvent('session-switched', { detail: { sessionId } }));
       
       // Notify backend about active session change for smart git status polling
       try {
-        await window.electronAPI.invoke('sessions:set-active-session', sessionId);
+        // This is a polling hint, not permission to select the pane. Never
+        // let its reply order determine the renderer's selection order.
+        void window.electronAPI.invoke('sessions:set-active-session', sessionId).catch(error => {
+          console.warn('Failed to notify backend about active session change:', error);
+        });
       } catch (error) {
         console.warn('Failed to notify backend about active session change:', error);
       }
     }
     
     // First check if the session is already in our local store
-    const state = get();
     const existingSession = state.sessions.find(s => s.id === sessionId);
     
     if (existingSession) {
-      
-      if (existingSession.isMainRepo) {
-        // Store main repo session separately with initialized arrays
-        set({ 
-          activeSessionId: sessionId, 
-          activeMainRepoSession: {
-            ...existingSession,
-            output: existingSession.output || [],
-            jsonMessages: existingSession.jsonMessages || []
-          }
-        });
-      } else {
-        // Regular session - just set the ID
-        set({ activeSessionId: sessionId, activeMainRepoSession: null });
-      }
-      
+      set({ activeSessionId: sessionId });
+
       // Only mark session as viewed if it wasn't already active
       // This prevents the blue dot from disappearing when the session completes while you're viewing it
-      const wasAlreadyActive = state.activeSessionId === sessionId;
       if (!wasAlreadyActive) {
         get().markSessionAsViewed(sessionId);
       }
       return;
     }
     
+    // Publish the intent now, even when its data needs fetching. This also
+    // lets a clear/delete/host reset invalidate the eventual fetch result.
+    set({ activeSessionId: sessionId });
+
     // If not in local store, fetch from backend (this might be a stale UI)
+    // Repeated clicks on this pending selection share its request. A different
+    // selection, including null, drops the reusable request above.
+    const fetch = reusableFetch ?? { sessionId, promise: API.sessions.get(sessionId) };
+    pendingSelectionFetch = fetch;
     try {
-      const response = await API.sessions.get(sessionId);
+      const response = await fetch.promise;
+      if (version !== selectionVersion || get().activeSessionId !== sessionId) return;
       
       if (response.success && response.data) {
         const session = normalizeSession(response.data);
@@ -241,33 +309,19 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             }]
           }));
         }
-        
-        if (session.isMainRepo) {
-          // Store main repo session separately with initialized arrays
-          set({ 
-            activeSessionId: sessionId, 
-            activeMainRepoSession: {
-              ...session,
-              output: session.output || [],
-              jsonMessages: session.jsonMessages || []
-            }
-          });
-        } else {
-          // Regular session
-          set({ activeSessionId: sessionId, activeMainRepoSession: null });
-        }
-        // Only mark session as viewed if it wasn't already active
-        const currentState = get();
-        const wasAlreadyActive = currentState.activeSessionId === sessionId;
-        if (!wasAlreadyActive) {
-          get().markSessionAsViewed(sessionId);
-        }
+        // The data has only now become viewable. A second click while this
+        // fetch was pending must not lose the winning request's viewed hint.
+        get().markSessionAsViewed(sessionId);
       } else {
         console.error('[SessionStore] Failed to fetch session:', sessionId, response);
+        set({ selectionError: response.error || 'Failed to open Pane' });
       }
     } catch (error) {
+      if (version !== selectionVersion || get().activeSessionId !== sessionId) return;
       console.error('[SessionStore] Error setting active session:', error);
-      set({ activeSessionId: sessionId, activeMainRepoSession: null });
+      set({ selectionError: error instanceof Error ? error.message : 'Failed to open Pane' });
+    } finally {
+      if (pendingSelectionFetch === fetch) pendingSelectionFetch = null;
     }
   },
   
@@ -308,33 +362,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       sessions[sessionIndex] = { ...session, output: newOutput };
     }
     
-    // Also update activeMainRepoSession if it matches
-    let updatedActiveMainRepoSession = state.activeMainRepoSession;
-    if (state.activeMainRepoSession && state.activeMainRepoSession.id === normalizedOutput.sessionId) {
-      if (normalizedOutput.type === 'json') {
-        const currentMessages = state.activeMainRepoSession.jsonMessages || [];
-        // SAFETY: The output type discriminator is paired with this payload shape by the IPC contract.
-        const newMessage = { ...(normalizedOutput.data as ClaudeJsonMessage), timestamp: normalizedOutput.timestamp };
-        const newJsonMessages = currentMessages.length >= MAX_MESSAGES
-          ? [...currentMessages.slice(1), newMessage]
-          : [...currentMessages, newMessage];
-        updatedActiveMainRepoSession = { ...state.activeMainRepoSession, jsonMessages: newJsonMessages };
-      } else {
-        const currentOutput = state.activeMainRepoSession.output || [];
-        // SAFETY: The output type discriminator is paired with this payload shape by the IPC contract.
-        const outputText = normalizedOutput.data as string;
-        const newOutput = currentOutput.length >= MAX_OUTPUTS
-          ? [...currentOutput.slice(1), outputText]
-          : [...currentOutput, outputText];
-        updatedActiveMainRepoSession = { ...state.activeMainRepoSession, output: newOutput };
-      }
-    }
-    
-    return { 
-      ...state,
-      sessions,
-      activeMainRepoSession: updatedActiveMainRepoSession
-    };
+    return { ...state, sessions };
   }),
   
   setSessionOutput: (sessionId, output) => set((state) => {
@@ -348,23 +376,16 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       }
     }
     
-    // Update activeMainRepoSession if it matches
-    let updatedActiveMainRepoSession = state.activeMainRepoSession;
-    if (state.activeMainRepoSession && state.activeMainRepoSession.id === sessionId) {
-      updatedActiveMainRepoSession = { ...state.activeMainRepoSession, output: [output] };
-    }
-    
     return {
       ...state,
       sessions: updatedSessions,
-      activeMainRepoSession: updatedActiveMainRepoSession
     };
   }),
   
   setSessionOutputs: (sessionId, outputs) => set((state) => {
     
     const sessionIndex = state.sessions.findIndex(session => session.id === sessionId);
-    if (sessionIndex === -1 && state.activeMainRepoSession?.id !== sessionId) return state;
+    if (sessionIndex === -1) return state;
 
     const MAX_STORED_OUTPUTS = 300;
     const MAX_STORED_MESSAGES = 100;
@@ -387,22 +408,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     stdOutputs.reverse();
     jsonMessages.reverse();
 
-    let updatedSessions = state.sessions;
-    if (sessionIndex !== -1) {
-      updatedSessions = state.sessions.slice();
-      updatedSessions[sessionIndex] = { ...state.sessions[sessionIndex], output: stdOutputs, jsonMessages };
-    }
-
-    // Also update activeMainRepoSession if it matches
-    let updatedActiveMainRepoSession = state.activeMainRepoSession;
-    if (state.activeMainRepoSession && state.activeMainRepoSession.id === sessionId) {
-      updatedActiveMainRepoSession = { ...state.activeMainRepoSession, output: stdOutputs, jsonMessages };
-    }
+    const updatedSessions = state.sessions.slice();
+    updatedSessions[sessionIndex] = { ...state.sessions[sessionIndex], output: stdOutputs, jsonMessages };
     
     return {
       ...state,
       sessions: updatedSessions,
-      activeMainRepoSession: updatedActiveMainRepoSession
     };
   }),
   
@@ -417,16 +428,9 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       }
     }
     
-    // Update activeMainRepoSession if it matches
-    let updatedActiveMainRepoSession = state.activeMainRepoSession;
-    if (state.activeMainRepoSession && state.activeMainRepoSession.id === sessionId) {
-      updatedActiveMainRepoSession = { ...state.activeMainRepoSession, output: [], jsonMessages: [] };
-    }
-    
     return {
       ...state,
       sessions: updatedSessions,
-      activeMainRepoSession: updatedActiveMainRepoSession
     };
   }),
   
@@ -483,15 +487,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   
   getActiveSession: () => {
     const state = get();
-    
-    // If we have a main repo session, return it
-    if (state.activeMainRepoSession && state.activeMainRepoSession.id === state.activeSessionId) {
-      return state.activeMainRepoSession;
-    }
-    
-    // Otherwise look in regular sessions
-    const found = state.sessions.find(session => session.id === state.activeSessionId);
-    return found;
+    return state.sessions.find(session => session.id === state.activeSessionId);
   },
 
   updateSessionGitStatus: (sessionId, gitStatus) => {
@@ -607,16 +603,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         }
       }
       
-      // Update main repo session if needed
-      let activeMainRepoSession = state.activeMainRepoSession;
-      if (activeMainRepoSession) {
-        const mainRepoUpdate = statusUpdates.get(activeMainRepoSession.id);
-        if (mainRepoUpdate) {
-          activeMainRepoSession = { ...activeMainRepoSession, gitStatus: mainRepoUpdate };
-        }
-      }
-      
-      return { sessions, activeMainRepoSession, gitStatusLoading: newLoadingSet };
+      return { sessions, gitStatusLoading: newLoadingSet };
     });
   },
   
@@ -627,73 +614,101 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       clearTimeout(state.gitStatusBatchTimer);
     }
 
-    const loadingUpdates = Array.from(state.pendingGitStatusLoading, ([sessionId, loading]) => ({
-      sessionId,
-      loading,
-    }));
-    const statusUpdates = Array.from(state.pendingGitStatusUpdates, ([sessionId, status]) => ({
-      sessionId,
-      status,
-    }));
+    const loadingUpdates = state.pendingGitStatusLoading;
+    const statusUpdates = state.pendingGitStatusUpdates;
+    const hasLoading = loadingUpdates.size > 0;
+    const hasStatus = statusUpdates.size > 0;
 
-    // Reset the queues before publishing their snapshots so every observable
-    // collection gets a new identity and subsequent updates start a fresh batch.
-    set({
-      gitStatusBatchTimer: null,
-      pendingGitStatusLoading: new Map(),
-      pendingGitStatusUpdates: new Map(),
+    // Consolidate queue reset + loading + status updates into one atomic store update
+    // instead of three consecutive set() calls per batch tick.
+    set((current) => {
+      let nextLoadingSet = current.gitStatusLoading;
+      if (hasLoading || hasStatus) {
+        let loadingChanged = false;
+        const copy = new Set(current.gitStatusLoading);
+        loadingUpdates.forEach((loading, sessionId) => {
+          if (loading) {
+            if (!copy.has(sessionId)) { copy.add(sessionId); loadingChanged = true; }
+          } else if (copy.delete(sessionId)) {
+            loadingChanged = true;
+          }
+        });
+        statusUpdates.forEach((_status, sessionId) => {
+          if (copy.delete(sessionId)) loadingChanged = true;
+        });
+        if (loadingChanged) nextLoadingSet = copy;
+      }
+
+      let nextSessions = current.sessions;
+      if (hasStatus) {
+        let sessionsModified = false;
+        for (let i = 0; i < current.sessions.length; i++) {
+          const newStatus = statusUpdates.get(current.sessions[i].id);
+          if (newStatus) {
+            if (!sessionsModified) {
+              nextSessions = current.sessions.slice();
+              sessionsModified = true;
+            }
+            nextSessions[i] = { ...current.sessions[i], gitStatus: newStatus };
+          }
+        }
+      }
+
+      return {
+        gitStatusBatchTimer: null,
+        pendingGitStatusLoading: new Map(),
+        pendingGitStatusUpdates: new Map(),
+        gitStatusLoading: nextLoadingSet,
+        sessions: nextSessions,
+      };
     });
-
-    if (loadingUpdates.length > 0) {
-      get().setGitStatusLoadingBatch(loadingUpdates);
-    }
-
-    if (statusUpdates.length > 0) {
-      get().updateSessionGitStatusBatch(statusUpdates);
-    }
   },
   
   cleanupInactiveSessions: () => set((state) => {
-    // Performance: Clear output data for inactive sessions to free memory
+    // Performance: Clear output data for inactive sessions to free memory,
+    // returning the existing state untouched when nothing exceeds the cap.
     const activeId = state.activeSessionId;
     const MAX_INACTIVE_OUTPUTS = 50; // Even less for inactive sessions
-    
-    // Create new sessions array with trimmed outputs for inactive sessions
-    const cleanedSessions = state.sessions.map(session => {
-      if (session.id === activeId) {
-        // Don't touch active session
-        return session;
-      }
-      
-      // For inactive sessions, aggressively trim outputs
+
+    let sessionsChanged = false;
+    let cleanedSessions = state.sessions;
+    for (let i = 0; i < state.sessions.length; i++) {
+      const session = state.sessions[i];
+      if (session.id === activeId) continue;
       if (session.output && session.output.length > MAX_INACTIVE_OUTPUTS) {
-        return {
+        if (!sessionsChanged) {
+          cleanedSessions = state.sessions.slice();
+          sessionsChanged = true;
+        }
+        cleanedSessions[i] = {
           ...session,
           output: session.output.slice(-MAX_INACTIVE_OUTPUTS),
-          jsonMessages: session.jsonMessages ? session.jsonMessages.slice(-25) : []
+          jsonMessages: session.jsonMessages ? session.jsonMessages.slice(-25) : [],
         };
       }
-      
-      return session;
-    });
-    
-    // Also cleanup terminal outputs for inactive sessions
-    const cleanedTerminalOutput: Record<string, string[]> = {};
-    Object.keys(state.terminalOutput).forEach(sessionId => {
-      if (sessionId === activeId) {
-        // Keep active session's terminal output
-        cleanedTerminalOutput[sessionId] = state.terminalOutput[sessionId];
-      } else if (state.terminalOutput[sessionId].length > 50) {
-        // Trim inactive session's terminal output more aggressively
-        cleanedTerminalOutput[sessionId] = state.terminalOutput[sessionId].slice(-50);
-      } else {
-        cleanedTerminalOutput[sessionId] = state.terminalOutput[sessionId];
+    }
+
+    let terminalOutputChanged = false;
+    let cleanedTerminalOutput = state.terminalOutput;
+    for (const sessionId of Object.keys(state.terminalOutput)) {
+      if (sessionId === activeId) continue;
+      const lines = state.terminalOutput[sessionId];
+      if (lines.length > 50) {
+        if (!terminalOutputChanged) {
+          cleanedTerminalOutput = { ...state.terminalOutput };
+          terminalOutputChanged = true;
+        }
+        cleanedTerminalOutput[sessionId] = lines.slice(-50);
       }
-    });
-    
+    }
+
+    if (!sessionsChanged && !terminalOutputChanged) {
+      return state;
+    }
+
     return {
       sessions: cleanedSessions,
-      terminalOutput: cleanedTerminalOutput
+      terminalOutput: cleanedTerminalOutput,
     };
   }),
 

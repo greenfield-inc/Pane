@@ -1,20 +1,18 @@
 import { TerminalPanelState } from '../../../../shared/types/panels';
 import type { PaneCommandValue } from '../../daemon/commandRegistry';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { CONFIGURED_AGENT_IDS, configuredAgent } from '../../../../shared/agents';
 
 export type CliAgentType = NonNullable<TerminalPanelState['agentType']>;
 
-export const CLI_AGENT_TYPES: readonly CliAgentType[] = ['claude', 'codex', 'cursor'];
+export const CLI_AGENT_TYPES: readonly CliAgentType[] = CONFIGURED_AGENT_IDS;
 
 interface AgentExecutableLookup {
   readonly [executable: string]: CliAgentType;
 }
 
-const AGENT_EXECUTABLES: AgentExecutableLookup = {
-  'cursor-agent': 'cursor',
-  claude: 'claude',
-  codex: 'codex',
-};
+/** Each configured agent's executables (shared/agents.ts), for command, process and path detection. */
+const AGENT_EXECUTABLES: AgentExecutableLookup = Object.fromEntries(CONFIGURED_AGENT_IDS.flatMap(id => configuredAgent(id).executables.map(executable => [executable, id])));
 
 const OPTIONLESS_COMMAND_WRAPPERS = new Set(['command', 'exec', 'nohup']);
 const COMMAND_STRING_SHELLS = new Set(['bash', 'dash', 'fish', 'ksh', 'sh', 'zsh']);
@@ -29,7 +27,7 @@ const ENV_OPTIONS_WITH_SEPARATE_OPERAND = new Set([
 const ENV_FLAGS = new Set(['-i', '--ignore-environment', '-0', '--null', '-v', '--debug']);
 const MAX_ENV_SPLIT_EXPANSIONS = 16;
 
-function tokenizeShellCommand(command: string, platformHint: NodeJS.Platform, spans?: Array<{ start: number; end: number }>): string[] | undefined {
+export function tokenizeShellCommand(command: string, platformHint: NodeJS.Platform, spans?: Array<{ start: number; end: number }>): string[] | undefined {
   const tokens: string[] = [];
   let token = '';
   let tokenStarted = false;
@@ -346,10 +344,32 @@ const SHELL_PROCESS_NAMES = new Set([
 const VERSIONED_EXECUTABLE_NAME = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const CLAUDE_VERSIONED_EXECUTABLE_PATH = /(?:^|\/)claude\/versions\/[^/]+$/;
 
-/** A process name or path as a comparable basename: `/bin/-zsh.exe` → `zsh`. */
+/** Shell syntax that makes a command more than one program run: separators, redirects, substitution. */
+const SHELL_SYNTAX = /[;&|<>`\n]|\$\(/;
+
+/** A plain invocation of `program`: no wrapper, variable assignment, `cd` first or shell operator. */
+export function isPlainAgentCommand(command: string, program: string): boolean {
+  const words = tokenizeShellCommand(command, process.platform);
+  return words !== undefined && words.length > 0 && !SHELL_SYNTAX.test(command) && normalizeProcessName(words[0]) === program;
+}
+
+/**
+ * The words after `agent`'s executable when `command` runs it directly, optionally after
+ * `NAME=value` or `env NAME=value`; undefined for a wrapper or shell syntax.
+ */
+export function directAgentArguments(command: string, agent: CliAgentType, platform: NodeJS.Platform): string[] | undefined {
+  if (SHELL_SYNTAX.test(command)) return undefined;
+  const words = tokenizeShellCommand(command, platform);
+  if (!words) return undefined;
+  let index = words[0] === 'env' ? 1 : 0;
+  while (index < words.length && ENVIRONMENT_ASSIGNMENT.test(words[index])) index += 1;
+  return index < words.length && AGENT_EXECUTABLES[normalizeProcessName(words[index])] === agent ? words.slice(index + 1) : undefined;
+}
+
+/** A process name or path as a comparable basename: `/bin/-zsh.exe` → `zsh`, `C:\\npm\\pi.cmd` → `pi`. */
 export function normalizeProcessName(name: string): string {
   const basename = name.trim().replace(/\\/g, '/').split('/').pop() ?? '';
-  return basename.replace(/^-/, '').replace(/\.exe$/i, '').toLowerCase();
+  return basename.replace(/^-/, '').replace(/\.(?:exe|cmd|ps1)$/i, '').toLowerCase();
 }
 
 /** True for a foreground process name that is an interactive shell (login shells report `-zsh`). */

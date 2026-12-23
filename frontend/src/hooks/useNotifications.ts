@@ -5,6 +5,14 @@ import { API } from '../utils/api';
 import { useConfigStore } from '../stores/configStore';
 import { ToolPanel } from '../../../shared/types/panels';
 import type { AgentState } from '../../../shared/types/agentStatus';
+import { isDesktopAlertHandedOff } from './desktopAlertHandoff';
+import { countsAsWaiting, useNotifyStore } from '../stores/notifyStore';
+import { openPanelOnClick } from './notificationClick';
+import { notificationIconUrl } from './notificationIcon';
+import { NotificationsByTag, panelNotificationTag } from './notificationReplacement';
+
+/** How long a blocked tab waits for its approval before notifying by itself. */
+const PROMPT_APPROVAL_WAIT_MS = 2000;
 
 // Extend window interface for webkit audio context compatibility
 declare global {
@@ -18,9 +26,38 @@ interface NotificationSettings {
   enabled: boolean;
 }
 
+/** Pane's short two-tone beep, for desktop alerts and Notify questions. */
+function playBeep(): void {
+  try {
+    // Create a simple notification sound using Web Audio API
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) {
+      console.warn('AudioContext not supported');
+      return;
+    }
+    const audioContext = new AudioContextClass();
+    const oscillator = audioContext.createOscillator();
+    const gainNode = audioContext.createGain();
+
+    oscillator.connect(gainNode);
+    gainNode.connect(audioContext.destination);
+
+    oscillator.frequency.setValueAtTime(800, audioContext.currentTime);
+    oscillator.frequency.setValueAtTime(600, audioContext.currentTime + 0.1);
+
+    gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.3);
+
+    oscillator.start(audioContext.currentTime);
+    oscillator.stop(audioContext.currentTime + 0.3);
+  } catch (error) {
+    console.warn('Could not play notification sound:', error);
+  }
+}
+
 export function useNotifications() {
   const settings = useConfigStore((state) => state.config?.notifications) ?? {
-    playSound: true,
+    playSound: false,
     enabled: true,
   } satisfies NotificationSettings;
 
@@ -66,6 +103,9 @@ export function useNotifications() {
   // Track previous agentStatus per panelId to detect transitions.
   const prevAgentStatusRef = useRef<Record<string, AgentState>>({});
 
+  // The notification shown for each tag, so a newer one for the same tab replaces it.
+  const shownNotificationsRef = useRef(new NotificationsByTag<Notification>());
+
   // Project name cache keyed by project id, refreshed on mount and on project changes.
   const projectNamesRef = useRef<Map<number, string>>(new Map());
   useEffect(() => {
@@ -102,59 +142,53 @@ export function useNotifications() {
   }, []);
 
   const playNotificationSound = useCallback(() => {
-    if (!settingsRef.current.playSound) return;
-
-    try {
-      // Create a simple notification sound using Web Audio API
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContextClass) {
-        console.warn('AudioContext not supported');
-        return;
-      }
-      const audioContext = new AudioContextClass();
-      const oscillator = audioContext.createOscillator();
-      const gainNode = audioContext.createGain();
-
-      oscillator.connect(gainNode);
-      gainNode.connect(audioContext.destination);
-
-      oscillator.frequency.setValueAtTime(800, audioContext.currentTime);
-      oscillator.frequency.setValueAtTime(600, audioContext.currentTime + 0.1);
-
-      gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.3);
-
-      oscillator.start(audioContext.currentTime);
-      oscillator.stop(audioContext.currentTime + 0.3);
-    } catch (error) {
-      console.warn('Could not play notification sound:', error);
-    }
+    if (settingsRef.current.playSound) playBeep();
   }, []);
 
-  // showNotification fires unconditionally so that the two direct callers in
-  // App.tsx (unclean-shutdown and version-update) always work. Activity gating
-  // lives only inside maybeNotifyPanelIdle.
-  const showNotification = useCallback((
+  // Pane Notify: main decides when a question chimes (its own Sound setting).
+  useEffect(() => window.electronAPI?.notify?.onChime(playBeep), []);
+
+  // Fires unconditionally; activity gating lives in the maybeNotify* callers.
+  // A notification replaces an earlier one with the same tag: the tag is also
+  // passed to Chromium, and the earlier one is closed here because not every OS
+  // notification center honours it. A panel target makes the notification open
+  // that tab when clicked.
+  const fireNotification = useCallback((
     title: string,
     body: string,
     icon?: string,
-    _triggerEvent?: string,
-    _trackingKey?: string,
+    tag?: string,
+    panelTarget?: { paneId: string; panelId: string },
   ) => {
     requestPermission().then((hasPermission) => {
       if (hasPermission) {
-        new Notification(title, {
+        const defaultIcon = notificationIconUrl();
+        const notification = new Notification(title, {
           body,
-          icon: icon || '/favicon.ico',
-          badge: '/favicon.ico',
-          tag: 'claude-code-commander',
+          icon: icon || defaultIcon,
+          badge: defaultIcon,
+          tag,
           requireInteraction: false,
         });
+        shownNotificationsRef.current.replace(tag, notification);
+        const openPaneLink = window.electronAPI?.window?.openPaneLink;
+        if (panelTarget && openPaneLink) openPanelOnClick(notification, panelTarget, openPaneLink);
 
         playNotificationSound();
       }
     });
   }, [playNotificationSound, requestPermission]);
+
+  // showNotification is for the two direct callers in App.tsx
+  // (unclean-shutdown and version-update), so they always work.
+  const showNotification = useCallback((
+    title: string,
+    body: string,
+    icon?: string,
+    tag?: string,
+  ) => {
+    fireNotification(title, body, icon, tag);
+  }, [fireNotification]);
 
   /** Resolve a panel to its session + display names, or null when unknown. */
   function findPanelContext(panelId: string) {
@@ -179,6 +213,7 @@ export function useNotifications() {
       : '';
     return {
       session,
+      panelTarget: { paneId: session.id, panelId },
       panelName: foundPanel.title || 'Terminal',
       body: projectName ? `${session.name} · ${projectName}` : session.name,
     };
@@ -199,18 +234,28 @@ export function useNotifications() {
     const context = findPanelContext(panelId);
     if (!context) return;
 
-    showNotification(
-      `${context.panelName} finished`,
-      context.body,
-      undefined,
-      'panel_idle',
-      `idle:${panelId}:${Date.now()}`,
-    );
+    void isDesktopAlertHandedOff(window.electronAPI?.notifications?.isHandedOff).then((handedOff) => {
+      if (handedOff) return;
+      fireNotification(`${context.panelName} finished`, context.body, undefined, panelNotificationTag(panelId), context.panelTarget);
+    });
   }
 
-  // Fires as soon as an agent flips to blocked: it is waiting on the human, so
-  // there is nothing to debounce — the sooner the user knows, the better.
+  // An approval for the same prompt sends the one notification, from main. It can arrive just after
+  // the tab reads blocked, so wait for it before deciding nobody else tells the person.
   function maybeNotifyPanelBlocked(panelId: string) {
+    window.setTimeout(() => {
+      if (usePanelStore.getState().agentStatus[panelId] === 'blocked' && !hasPromptApproval(panelId)) notifyPanelBlocked(panelId);
+    }, PROMPT_APPROVAL_WAIT_MS);
+  }
+
+  /** A waiting approval asks what this tab is blocked on: its Claude prompt, or any question of a chat tab. */
+  function hasPromptApproval(panelId: string): boolean {
+    const isChat = Object.values(usePanelStore.getState().panels).some((panels) => panels.some((panel) => panel.id === panelId && panel.type === 'chat'));
+    return useNotifyStore.getState().snapshot?.items.some((item) => countsAsWaiting(item) && item.source.panelId === panelId
+      && (isChat || item.originKind === 'claude-prompt')) ?? false;
+  }
+
+  function notifyPanelBlocked(panelId: string) {
     const currentSettings = settingsRef.current;
     if (!currentSettings.enabled) return;
     if (windowFocusedRef.current) return;
@@ -218,18 +263,15 @@ export function useNotifications() {
     const context = findPanelContext(panelId);
     if (!context) return;
 
-    showNotification(
-      `${context.panelName} needs your input`,
-      context.body,
-      undefined,
-      'panel_blocked',
-      `blocked:${panelId}:${Date.now()}`,
-    );
+    void isDesktopAlertHandedOff(window.electronAPI?.notifications?.isHandedOff).then((handedOff) => {
+      if (handedOff) return;
+      fireNotification(`${context.panelName} needs your input`, context.body, undefined, panelNotificationTag(panelId), context.panelTarget);
+    });
   }
 
   // Subscribe to panelStore.agentStatus (the unified per-panel agent state) and
-  // notify on its transitions: -> blocked fires immediately ("needs your
-  // input"); working -> idle fires after the daemon's authoritative settle.
+  // notify on its transitions: -> blocked fires ("needs your
+  // input") unless an approval announces it; working -> idle fires after the daemon's authoritative settle.
   // Uses the unary subscribe form since panelStore does
   // not use the subscribeWithSelector middleware.
   useEffect(() => {
@@ -257,7 +299,7 @@ export function useNotifications() {
       prevAgentStatusRef.current = { ...agentStatus };
     });
     return unsubscribe;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- subscription must be created once; the notify helpers read live state via refs
+    // oxlint-disable-next-line react/exhaustive-deps -- subscription must be created once; the notify helpers read live state via refs
   }, []);
 
   useEffect(() => {

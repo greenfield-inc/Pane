@@ -1,3 +1,4 @@
+import { useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { useEffect, useState } from 'react';
 import { useSessionStore } from '../stores/sessionStore';
 import { useErrorStore } from '../stores/errorStore';
@@ -5,15 +6,26 @@ import { usePanelStore } from '../stores/panelStore';
 import { useConfigStore } from '../stores/configStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import { showSessionViewsOf } from '../stores/sessionViewCache';
+import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
+import { windowRestoresMachine } from '../services/remoteEngage';
 import { useSessionWorkspaceLayoutStore } from '../stores/sessionWorkspaceLayoutStore';
 import { panelApi } from '../services/panelApi';
 import { openPaneTarget } from '../components/terminal/openPaneLink';
 import { restoreHostNavigation, withHostNavigationWritesPaused } from '../utils/hostNavigationMemory';
 import { API } from '../utils/api';
+import { rememberPaneLayout } from '../utils/paneLayoutMemory';
+import { switchTodosHost } from '../stores/todosStore';
+import { sessionOverviewTabId } from '../utils/panelLayout';
+import { getActiveRemoteHostId, type RestorePhase } from '../../../shared/types/remoteDaemon';
+import { restoreRemoteTerminals, restoreRemoteWorkspace } from '../utils/remoteRestoration';
 import { devLog } from '../utils/console';
 import { claimCreatedPane, markAppReady } from '../utils/journeyTimings';
-import type { Session, SessionOutput, GitStatus } from '../types/session';
+import { switchMark } from '../../../shared/switchMarks';
+import type { Session, SessionOutput } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
 import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
+import { noteWindowHostReset } from '../stores/windowLink';
 
 interface SessionEventData {
   sessionId: string;
@@ -21,23 +33,96 @@ interface SessionEventData {
 
 type ValidatedEventData = SessionEventData | SessionOutput;
 
-async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean): Promise<void> {
-  if (hostChanged) {
-    // Main keeps expanded repositories per host; load them before the new host's repositories arrive.
-    const uiState = await window.electronAPI.uiState.getExpanded();
-    useNavigationStore.getState().resetExpandedProjectsForHost(uiState.success ? uiState.data?.expandedProjects ?? [] : []);
-    // Session tiling is per host too, and its Session ids belong to the host we
-    // are leaving. Drop it so the incoming host hydrates its own.
+/** Fired once the window shows a machine it just switched to: that machine's lists, config and place are loaded. */
+const HOST_RESTORED_EVENT = 'pane:host-restored';
+
+/** Resolves true when the next machine switch has finished loading, or false after `timeoutMs`. */
+export function nextHostRestored(timeoutMs: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const finish = (restored: boolean) => {
+      window.removeEventListener(HOST_RESTORED_EVENT, onRestored);
+      window.clearTimeout(timer);
+      resolve(restored);
+    };
+    const onRestored = () => finish(true);
+    const timer = window.setTimeout(() => finish(false), timeoutMs);
+    window.addEventListener(HOST_RESTORED_EVENT, onRestored);
+  });
+}
+
+// Initial reads and all resyncs share ownership. A later runtime event retires
+// the whole outgoing continuation, including lists, restoration and events.
+let runtimeGeneration = 0;
+
+/** Collects how long each part of a restoration took, in whole ms and in order, for main's log. */
+function restorePhases() {
+  const phases: RestorePhase[] = [];
+  let since = performance.now();
+  return {
+    phases,
+    lap: (phase: string): void => {
+      const now = performance.now();
+      phases.push({ phase, ms: Math.round(now - since) });
+      switchMark(`restore:${phase}`, {});
+      since = now;
+    },
+  };
+}
+
+async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean, ownsRuntime: () => boolean, lap: (phase: string) => void, repeat = false, machineId?: string): Promise<void> {
+  if (!ownsRuntime()) return;
+  // A repeat restores the same host again: what the window holds is already that host's, so it stays on screen (D-658).
+  if (hostChanged && !repeat) {
+    // Said first, while the outgoing views are still on screen: an engage that just landed in one
+    // takes back what is being typed there before the reset clears it (build 12).
+    noteWindowHostReset();
+    // Invalidate outgoing Session requests and tile memory before any host read.
+    useOrchestrationSessionStore.getState().invalidateHost();
+    // The window has been on this machine before: its config, views and Sessions as last shown are
+    // drawn now, and the reads below replace them (D-658).
+    if (machineId !== undefined) {
+      useConfigStore.getState().showKeptConfig(machineId);
+      showSessionViewsOf(machineId);
+    }
+    const kept = machineId !== undefined && useOrchestrationSessionStore.getState().showKeptList();
+    // A press on one of this host's Sessions waits for its list (T-128, T-132), and a kept list is
+    // replaced by the host's: read it now, beside the rest of the restore.
+    if (kept || useOrchestrationSessionStore.getState().landingArmed()) void useOrchestrationSessionStore.getState().refresh().catch(() => undefined);
+    useSessionStore.getState().invalidateHost();
+    usePanelStore.setState({ panels: {}, activePanels: {}, layouts: {}, focusedGroupIds: {}, activationRequests: {},
+      agentStatus: {}, agentStatusSession: {}, agentStatusReason: {}, agentStatusSnapshotVersion: 0, activityStatus: {}, lastActivityAt: {}, unviewedCompletedActivity: {} });
     useSessionWorkspaceLayoutStore.getState().reset();
+    if (machineId !== undefined) {
+      useSessionWorkspaceLayoutStore.getState().showKept(machineId === LOCAL_MACHINE_ID ? null : machineId);
+      // An engage there takes over as soon as its chat paints.
+      windowRestoresMachine(machineId);
+    }
+  }
+  if (hostChanged) {
+    // Main keeps expanded repositories, opened Sessions and open Archived groups per host; load them before the new host's lists arrive.
+    const uiState = await window.electronAPI.uiState.getExpanded();
+    if (!ownsRuntime()) return;
+    useNavigationStore.getState().resetExpandedProjectsForHost(uiState.success ? uiState.data?.expandedProjects ?? [] : []);
+    useNavigationStore.getState().hydrateExpandedSessions(uiState.success ? uiState.data?.expandedSessions ?? [] : []);
+    useNavigationStore.getState().hydrateExpandedArchivedProjects(uiState.success ? uiState.data?.expandedArchivedProjects ?? [] : []);
   }
   // Repository ids are per host, so another host's repository view is meaningless.
   if (hostChanged && useNavigationStore.getState().activeView === 'project') {
     useNavigationStore.getState().navigateToSessions();
     await useSessionStore.getState().setActiveSession(null);
+    if (!ownsRuntime()) return;
   }
-  await useConfigStore.getState().fetchConfig();
+  lap('reset');
+  await useConfigStore.getState().fetchConfig(ownsRuntime);
+  lap('config');
+  if (!ownsRuntime()) return;
+  // The to-dos are the host's too, and the incoming one may not say it changed (T-37): read them now.
+  if (hostChanged) void switchTodosHost();
 
   const sessionsResponse = await API.sessions.getAll();
+  lap('panes');
+  if (!ownsRuntime()) return;
+  if (!sessionsResponse.success || !sessionsResponse.data) throw new Error(sessionsResponse.error || 'Could not restore Sessions');
   if (sessionsResponse.success && sessionsResponse.data) {
     const sessionsWithJsonMessages = sessionsResponse.data.map((session: Session) => ({
       ...session,
@@ -45,46 +130,72 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     }));
     loadSessions(sessionsWithJsonMessages);
 
-    // The list leaves out repository Panes, so keep the open repository view's own Pane.
-    const { activeSessionId, activeMainRepoSession } = useSessionStore.getState();
-    if (activeSessionId && activeSessionId !== activeMainRepoSession?.id
-      && !sessionsWithJsonMessages.some((session: Session) => session.id === activeSessionId)) {
-      await useSessionStore.getState().setActiveSession(null);
-      usePanelStore.getState().setPanels(activeSessionId, []);
+    // The list leaves out repository Panes, so the open repository view's Pane is read on its own:
+    // what it showed before the resync may be out of date, or the Pane gone.
+    const { activeSessionId } = useSessionStore.getState();
+    let activeIsGone = Boolean(activeSessionId) && !sessionsWithJsonMessages.some((session: Session) => session.id === activeSessionId);
+    if (activeSessionId && useSessionStore.getState().getActiveSession()?.isMainRepo) {
+      const response = await API.sessions.get(activeSessionId);
+      if (!ownsRuntime()) return;
+      // A read that failed on the way says nothing about the Pane, so the view stays as it was;
+      // only the host's own answer (no such Pane, or an archived one) closes it.
+      activeIsGone = response.success
+        ? !response.data || response.data.archived === true
+        : response.error === 'Session not found';
+      if (!activeIsGone && response.data) useSessionStore.getState().updateSession(response.data);
+    }
+    if (activeSessionId && activeIsGone) {
+      const wasStillOpen = useSessionStore.getState().activeSessionId === activeSessionId;
+      if (wasStillOpen) await useSessionStore.getState().setActiveSession(null);
+      if (!ownsRuntime()) return;
+      // The new list kept the open repository Pane; one the host no longer has must leave it too,
+      // or the sidebar keeps showing it and selecting it again never asks the host.
+      useSessionStore.getState().deleteSession({ id: activeSessionId });
+      if (wasStillOpen) usePanelStore.getState().setPanels(activeSessionId, []);
     }
   }
 
   if (hostChanged) {
     // The new host's config and Panes have landed, so its remembered location
     // can be validated and reopened; the panel load below brings back its tab.
-    await restoreHostNavigation();
+    await restoreHostNavigation(ownsRuntime);
+    lap('navigation');
+    if (!ownsRuntime()) return;
   }
 
   const activeSessionId = useSessionStore.getState().activeSessionId;
   if (activeSessionId) {
     const panels = await panelApi.loadPanelsForSession(activeSessionId);
+    lap('tabs');
+    if (!ownsRuntime()) return;
+    // The tab shown stays this desktop's own; the host's active flag is only
+    // the last one any client picked.
     usePanelStore.getState().setPanels(activeSessionId, panels);
-
-    const activePanel = panels.find((panel) => panel.state.isActive);
-    if (activePanel) {
-      usePanelStore.getState().setActivePanel(activeSessionId, activePanel.id);
-    }
   }
 
+  if (!ownsRuntime()) return;
   window.dispatchEvent(new Event('project-changed'));
   window.dispatchEvent(new Event('project-sessions-refresh'));
   // Sessions belong to the host too; adopt the new host's selection.
-  window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { selectionChanged: true } }));
+  await useOrchestrationSessionStore.getState().refresh({ adoptServerSelection: true, throwOnError: true });
+  lap('sessions');
+  if (ownsRuntime()) await restoreRemoteWorkspace();
+  lap('overview');
 }
 
-async function resyncRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean): Promise<void> {
+async function resyncRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean, ownsRuntime: () => boolean, lap: (phase: string) => void, repeat = false, machineId?: string): Promise<void> {
   if (!hostChanged) {
-    await reloadRemoteRuntimeState(loadSessions, false);
+    await reloadRemoteRuntimeState(loadSessions, false, ownsRuntime, lap);
     return;
   }
   // A switch clears the outgoing host's selection before restoring the incoming
   // host's; don't let those intermediate states be remembered as either one's.
-  await withHostNavigationWritesPaused(() => reloadRemoteRuntimeState(loadSessions, true));
+  try {
+    await withHostNavigationWritesPaused(() => reloadRemoteRuntimeState(loadSessions, true, ownsRuntime, lap, repeat, machineId));
+  } finally {
+    // The Session a press landed on stays held a moment longer, then the layout may pick again.
+    useOrchestrationSessionStore.getState().settleLanding();
+  }
 }
 
 // Frontend validation helpers
@@ -205,6 +316,9 @@ export function useIPCEvents() {
     }
 
     // Set up IPC event listeners
+    let disposed = false;
+    const initialGeneration = runtimeGeneration;
+    const ownsInitialRead = () => !disposed && initialGeneration === runtimeGeneration;
     const unsubscribeFunctions: (() => void)[] = [];
 
     // Listen for session events
@@ -257,15 +371,19 @@ export function useIPCEvents() {
     });
     unsubscribeFunctions.push(unsubscribeSessionUpdated);
 
-    const unsubscribePaneFocusRequested = window.electronAPI.events.onPaneFocusRequested(({ paneId, panelId }) => {
+    const unsubscribePaneFocusRequested = window.electronAPI.events.onPaneFocusRequested(async ({ paneId, panelId }) => {
       devLog.debug('[useIPCEvents] Pane focus requested:', { paneId, panelId });
+      // `panes focus` and `panes create --focus` move the host's own desktop
+      // window only; a desktop connected to that host as a remote stays put.
+      // A pane:// link that launched Pane can arrive before config has loaded.
+      const config = useConfigStore.getState().config ?? await useConfigStore.getState().fetchConfig().catch(() => null);
+      if (!config || getActiveRemoteHostId(config.remoteDaemon) !== null) return;
       // Same as clicking the Pane in the sidebar, which also leaves a repository or Sessions view.
       useNavigationStore.getState().navigateToSessions();
-      void useSessionStore.getState().setActiveSession(paneId).then(() => {
-        if (panelId) {
-          usePanelStore.getState().setActivePanel(paneId, panelId);
-        }
-      });
+      // The Pane view applies the tab once its layout has loaded, over this
+      // desktop's remembered one.
+      if (panelId) usePanelStore.getState().requestActivation({ sessionId: paneId, panelId });
+      void useSessionStore.getState().setActiveSession(paneId);
     });
     unsubscribeFunctions.push(unsubscribePaneFocusRequested);
 
@@ -280,9 +398,19 @@ export function useIPCEvents() {
         return;
       }
       useNavigationStore.getState().navigateToPaneChat();
-      void useOrchestrationSessionStore.getState().select({ sessionId: target.sessionId });
+      void useOrchestrationSessionStore.getState().select({ sessionId: target.sessionId }).then(() => {
+        // A Session link lands on the tab it names (a started link's agent tab), else on the Session's Overview.
+        const internal = useOrchestrationSessionStore.getState().sessions.find(session => session.id === target.sessionId)?.internalSessionId;
+        if (internal) usePanelStore.getState().requestActivation({ sessionId: internal, panelId: target.panelId ?? sessionOverviewTabId(internal) });
+      }, () => undefined);
     });
     unsubscribeFunctions.push(unsubscribePaneOpenLink);
+
+    // A paired phone edited shortcuts or voice keys; pick them up without a restart.
+    const unsubscribeRemoteSettingsChanged = window.electronAPI.events.onRemoteSettingsChanged(() => {
+      void useConfigStore.getState().fetchConfig().catch(() => undefined);
+    });
+    unsubscribeFunctions.push(unsubscribeRemoteSettingsChanged);
 
     const unsubscribeSessionDeleted = window.electronAPI.events.onSessionDeleted((sessionData) => {
       devLog.debug('[useIPCEvents] Session deleted:', sessionData);
@@ -293,6 +421,10 @@ export function useIPCEvents() {
         gitStatusLoading.drain(sessionId);
         gitStatusUpdated.drain(sessionId);
       }
+
+      // Archived or deleted: drop this desktop's view memory for the Pane.
+      const config = useConfigStore.getState().config;
+      if (sessionId && config) rememberPaneLayout(getActiveRemoteHostId(config.remoteDaemon), sessionId, null);
 
       // Dispatch a custom event for other components to listen to
       window.dispatchEvent(new CustomEvent('session-deleted', {
@@ -375,6 +507,27 @@ export function useIPCEvents() {
       window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: change }));
     });
     if (unsubscribeOrchestrationChanged) unsubscribeFunctions.push(unsubscribeOrchestrationChanged);
+
+    // Session Groups change here, on another computer, or from runpane: the tiles reread them.
+    void useSessionGroupsStore.getState().load();
+    const unsubscribeSessionGroups = window.electronAPI.events.onSessionGroupsChanged?.(() => {
+      void useSessionGroupsStore.getState().load();
+    });
+    if (unsubscribeSessionGroups) unsubscribeFunctions.push(unsubscribeSessionGroups);
+
+    // Every project create, CLI rename or delete (dialogs, onboarding, runpane CLI, MCP) reaches the project-changed listeners.
+    const unsubscribeProjectListChanged = window.electronAPI.events.onProjectListChanged?.(() => {
+      window.dispatchEvent(new Event('project-changed'));
+    });
+    if (unsubscribeProjectListChanged) unsubscribeFunctions.push(unsubscribeProjectListChanged);
+
+    // A Project Settings save from any client (this window's dialog, another window, runpane CLI, MCP)
+    // reloads the project everywhere it is shown and re-resolves its run script.
+    const unsubscribeProjectUpdated = window.electronAPI.events.onProjectUpdated(() => {
+      window.dispatchEvent(new Event('project-changed'));
+      window.dispatchEvent(new Event('project-settings-updated'));
+    });
+    unsubscribeFunctions.push(unsubscribeProjectUpdated);
 
     const unsubscribeOrchestrationOverview = window.electronAPI.events.onOrchestrationSessionsOverviewUpdated?.((change) => {
       window.dispatchEvent(new CustomEvent('orchestration-sessions-overview-updated', { detail: change }));
@@ -489,28 +642,41 @@ export function useIPCEvents() {
       unsubscribeFunctions.push(unsubscribeSpotlightTamper);
     }
 
-    const unsubscribeRemoteResync = window.electronAPI.events.onRemoteDaemonResyncRequested?.(({ hostChanged }) => {
+    const unsubscribeRemoteResync = window.electronAPI.events.onRemoteDaemonResyncRequested?.(({ hostChanged, restoreId, repeat, machineId }) => {
+      const generation = ++runtimeGeneration;
+      const ownsRuntime = () => !disposed && generation === runtimeGeneration;
       // Destroy outgoing guests before async resync. Hosts can share panel IDs,
       // but their file URLs and Electron partitions must never be reused.
-      if (hostChanged) {
+      if (hostChanged && !repeat) {
         panelApi.invalidateHostLoads();
         usePanelStore.getState().removeBrowserPanelsForHostSwitch();
       }
+      const { lap, phases } = restorePhases();
       void (async () => {
         try {
-          await resyncRemoteRuntimeState(loadSessions, hostChanged);
+          await resyncRemoteRuntimeState(loadSessions, hostChanged, ownsRuntime, lap, repeat, machineId);
+          if (hostChanged && ownsRuntime()) window.dispatchEvent(new Event(HOST_RESTORED_EVENT));
+          if (ownsRuntime()) await restoreRemoteTerminals();
+          lap('terminals');
+          if (ownsRuntime() && restoreId !== undefined) await window.electronAPI.remoteDaemon.restoreComplete(restoreId, undefined, phases);
         } catch (error) {
-          console.error('[useIPCEvents] Failed to resync renderer state after remote reconnect:', error);
+          if (ownsRuntime()) {
+            console.error('[useIPCEvents] Failed to resync renderer state after remote reconnect:', error);
+            if (restoreId !== undefined) await window.electronAPI.remoteDaemon.restoreComplete(restoreId, 'Workspace restoration failed').catch(() => undefined);
+          }
         }
       })();
     });
     if (unsubscribeRemoteResync) {
       unsubscribeFunctions.push(unsubscribeRemoteResync);
+      // A restoration sent while this page was loading went unheard; main sends it again.
+      window.electronAPI.remoteDaemon?.restoreReady?.();
     }
 
     // Load initial sessions
     API.sessions.getAll()
       .then(response => {
+        if (!ownsInitialRead()) return;
         if (response.success && response.data) {
           const sessionsWithJsonMessages = response.data.map((session: Session) => ({
             ...session,
@@ -521,10 +687,11 @@ export function useIPCEvents() {
         }
       })
       .catch(error => {
-        console.error('Failed to load initial sessions:', error);
+        if (ownsInitialRead()) console.error('Failed to load initial sessions:', error);
       });
 
     return () => {
+      disposed = true;
       // Clean up all event listeners
       unsubscribeFunctions.forEach(unsubscribe => unsubscribe());
     };

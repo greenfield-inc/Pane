@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoAxeViolations } from './axeTest';
-import { installElectronApiMock } from './electronApiMock';
+import { gotoApp, installElectronApiMock } from './electronApiMock';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
 
 const project = {
@@ -148,7 +148,7 @@ async function openDesktop(
     initialPanels: panels,
     activeProjectId: project.id,
   });
-  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await gotoApp(page);
   await expect(page.locator('[data-testid="sidebar"]').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Something went wrong')).toHaveCount(0);
 }
@@ -239,7 +239,6 @@ async function openConnectedRemote(page: Page): Promise<void> {
   });
 
   await page.goto('/remote.html', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Remote accessibility pane' })).toBeVisible({ timeout: 10_000 });
 }
 
@@ -248,7 +247,7 @@ test('Home and About are axe-clean and the modal contains and restores focus', a
   await expectNoAxeViolations(page);
 
   // About lives in the sidebar's Home footer menu; the menu trigger is what focus returns to.
-  const menuButton = page.getByRole('button', { name: 'Home menu' });
+  const menuButton = page.getByRole('button', { name: 'More', exact: true });
   await menuButton.focus();
   await menuButton.click();
   const aboutItem = page.getByRole('menuitem', { name: /About Pane/i });
@@ -306,7 +305,7 @@ test('seeded Create Pane dialog is keyboard reachable and axe-clean', async ({ p
   await expect(dialog).toBeVisible();
   // The dialog moves focus to the name input 100 ms after opening; let that
   // land before taking focus elsewhere, or it steals it back mid-test.
-  await expect(page.getByRole('textbox', { name: 'Enter a name for your pane' })).toBeFocused();
+  await expect(dialog.getByRole('textbox', { name: 'Pane Name', exact: true })).toBeFocused();
   const branchCombobox = page.getByRole('combobox', { name: /Base Branch/i });
   await expect(branchCombobox).toBeVisible();
   await branchCombobox.click();
@@ -352,13 +351,37 @@ test('seeded pane exposes separate compound actions and arrow-keyed panel tabs',
   await expect(archiveButton).toBeAttached();
   await expect(pinButton).toBeAttached();
   await expect(paneButton.locator('button, a, [role="button"]')).toHaveCount(0);
-  await archiveButton.click();
+  await page.mouse.move(800, 500);
+  await paneButton.focus();
+  await page.keyboard.press('Tab');
+  await expect(archiveButton).toBeFocused();
+  await expect(archiveButton.locator('..')).toHaveCSS('opacity', '1');
+  await expect(archiveButton).toHaveCSS('outline-style', 'solid');
+  await expect(archiveButton).toHaveCSS('outline-width', '2px');
+  await page.keyboard.press('Tab');
+  await expect(pinButton).toBeFocused();
+  await expect(pinButton.locator('..')).toHaveCSS('opacity', '1');
+  await expect(pinButton).toHaveCSS('outline-style', 'solid');
+  await expect(pinButton).toHaveCSS('outline-width', '2px');
+  await page.screenshot({ path: 'tmp/verify/sidebar-row-action-overlay/keyboard-focus.png' });
   // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
-  await expect.poll(() => page.evaluate(() => (
+  const deleteCalls = () => page.evaluate(() => (
     window as typeof window & {
       __paneTestElectronMock: { getSessionDeleteCalls: () => string[] };
     }
-  ).__paneTestElectronMock.getSessionDeleteCalls())).toEqual([session.id]);
+  ).__paneTestElectronMock.getSessionDeleteCalls());
+  // Archive asks first: Cancel keeps the Pane, and Enter archives it from the focused Archive button.
+  const confirmArchive = page.getByRole('dialog', { name: 'Archive Accessibility pane?' });
+  await archiveButton.click();
+  await expect(confirmArchive).toBeVisible();
+  await expectNoAxeViolations(page);
+  await confirmArchive.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(confirmArchive).toBeHidden();
+  expect(await deleteCalls()).toEqual([]);
+  await archiveButton.click();
+  await expect(confirmArchive.getByRole('button', { name: 'Archive', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(deleteCalls).toEqual([session.id]);
   await expect(paneButton).not.toHaveAttribute('aria-current', 'page');
   await pinButton.click();
   // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.

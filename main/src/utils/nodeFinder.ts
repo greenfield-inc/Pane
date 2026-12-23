@@ -10,7 +10,6 @@ import { app } from 'electron';
  * This is crucial for macOS GUI apps that don't inherit PATH properly
  */
 export async function findNodeExecutable(): Promise<string> {
-  // First, try to find node in PATH
   const nodeInPath = findExecutableInPath('node');
   if (nodeInPath) {
     console.log(`[NodeFinder] Found node in PATH: ${nodeInPath}`);
@@ -24,7 +23,6 @@ export async function findNodeExecutable(): Promise<string> {
   const commonNodePaths: string[] = [];
 
   if (platform === 'darwin') {
-    // macOS paths
     commonNodePaths.push(
       '/usr/local/bin/node',
       '/opt/homebrew/bin/node',
@@ -37,7 +35,6 @@ export async function findNodeExecutable(): Promise<string> {
       '/sw/bin/node' // Fink
     );
   } else if (platform === 'linux') {
-    // Linux paths
     commonNodePaths.push(
       '/usr/bin/node',
       '/usr/local/bin/node',
@@ -49,7 +46,6 @@ export async function findNodeExecutable(): Promise<string> {
       '/opt/node/bin/node'
     );
   } else if (platform === 'win32') {
-    // Windows paths
     commonNodePaths.push(
       'C:\\Program Files\\nodejs\\node.exe',
       'C:\\Program Files (x86)\\nodejs\\node.exe',
@@ -65,7 +61,6 @@ export async function findNodeExecutable(): Promise<string> {
     }
   }
 
-  // Check each path
   for (const nodePath of commonNodePaths) {
     // Handle glob patterns (like nvm paths)
     if (nodePath.includes('*')) {
@@ -86,7 +81,6 @@ export async function findNodeExecutable(): Promise<string> {
       }
     } else if (fs.existsSync(nodePath)) {
       try {
-        // Verify it's executable
         fs.accessSync(nodePath, fs.constants.X_OK);
         console.log(`[NodeFinder] Found node at: ${nodePath}`);
         return nodePath;
@@ -121,9 +115,6 @@ export async function findNodeExecutable(): Promise<string> {
 
 /**
  * Parse a shell bin stub to extract the JavaScript file path it references
- * @param content The content of the shell script
- * @param binDir The directory containing the bin stub
- * @returns The resolved JavaScript file path, or null if not found
  */
 function parseShellBinStub(content: string, binDir: string): string | null {
   // Look for patterns like:
@@ -144,10 +135,8 @@ function parseShellBinStub(content: string, binDir: string): string | null {
     while ((match = pattern.exec(content)) !== null) {
       let jsPath = match[1];
 
-      // Remove leading quotes or slashes
       jsPath = jsPath.replace(/^["'/]+/, '');
 
-      // Resolve the path relative to binDir
       // $basedir refers to the directory containing the bin stub
       const resolvedPath = path.resolve(binDir, jsPath);
 
@@ -166,7 +155,6 @@ function parseShellBinStub(content: string, binDir: string): string | null {
             continue;
           }
 
-          // It's a valid JS file
           console.log(`[NodeFinder] Found JS script via shell stub parsing: ${resolvedPath}`);
           return resolvedPath;
         } catch {
@@ -182,15 +170,12 @@ function parseShellBinStub(content: string, binDir: string): string | null {
 /**
  * Find a CLI tool's Node.js script file (for direct Node.js invocation fallback)
  * This is a generic function that works for any npm-installed CLI tool
- * @param cliExecutablePath Path to the CLI executable/command
- * @returns Path to the actual JavaScript file, or null if not found
  */
 export function findCliNodeScript(cliExecutablePath: string): string | null {
   try {
     // Get the command name from the path (e.g., 'claude', 'codex', 'aider')
     const commandName = path.basename(cliExecutablePath).replace(/\.(exe|cmd|bat)$/i, '');
 
-    // Get the directory containing the bin stub
     const binDir = path.dirname(cliExecutablePath);
 
     // First, try to read the executable and check if it's a shell bin stub
@@ -198,13 +183,11 @@ export function findCliNodeScript(cliExecutablePath: string): string | null {
     try {
       const content = fs.readFileSync(cliExecutablePath, 'utf8');
 
-      // Check if it's a shell script (bin stub)
       if (content.startsWith('#!/bin/sh') ||
           content.startsWith('#!/bin/bash') ||
           content.includes('basedir=')) {
         console.log(`[NodeFinder] Detected shell bin stub at: ${cliExecutablePath}`);
 
-        // Parse the shell script to find the JS file path
         const jsPath = parseShellBinStub(content, binDir);
         if (jsPath) {
           return jsPath;
@@ -283,7 +266,6 @@ export function findCliNodeScript(cliExecutablePath: string): string | null {
         );
 
         for (const entry of matchingEntries) {
-          // Try common entry points
           const entryPoints = ['bin/codex.js', 'cli.js', 'dist/index.js', 'index.js', `bin/${commandName}.js`];
 
           // Find the package name in the entry

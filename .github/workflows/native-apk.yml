@@ -1,0 +1,314 @@
+name: Native Android APK
+
+# Builds an installable release APK of the Expo app (arm64-v8a), with its
+# JavaScript inside, unlike the dev client in native-android.yml. Every run
+# uploads the APK as an artifact, signed with the debug key from the Expo
+# template. A run with `publish` re-signs it with the upload key and uploads it
+# to the rolling `android-latest` pre-release. See docs/ANDROID_APK.md.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Sign with the upload key and publish to the android-latest pre-release (main only)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # What compiles libpane_direct.so. Both are part of its cache key, so a
+      # new version here rebuilds it.
+      RUST_VERSION: '1.100.1'
+      CARGO_NDK_VERSION: '4.1.2'
+    # A newer test build of a branch replaces the one still running. A running
+    # publish build is never cancelled.
+    concurrency:
+      group: native-apk-build-${{ github.ref }}-${{ inputs.publish }}
+      cancel-in-progress: ${{ !inputs.publish }}
+
+    steps:
+    # Fail before the long build, not after it.
+    - name: Check the publish request
+      if: inputs.publish && github.ref != 'refs/heads/main'
+      run: |
+        echo "::error::Publishing runs from main only. Run this workflow on main, or leave publish unchecked."
+        exit 1
+
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup Node.js and pnpm
+      uses: ./.github/actions/setup-pnpm
+
+    - name: Setup Java
+      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      with:
+        distribution: temurin
+        java-version: '17'
+
+    # Reuses the Gradle cache that native-android.yml saves on main. This
+    # workflow only restores it.
+    - name: Restore the Gradle cache
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'native/package.json', 'native/app.json', 'native/app.config.js') }}
+        restore-keys: gradle-${{ runner.os }}-
+
+    - name: Install dependencies
+      run: pnpm install --frozen-lockfile --ignore-scripts
+
+    # A published APK must be able to receive alerts; a test build may go without.
+    - name: Write Firebase Android config
+      env:
+        GOOGLE_SERVICES_JSON: ${{ secrets.PANE_ANDROID_GOOGLE_SERVICES_JSON }}
+        PUBLISH: ${{ inputs.publish }}
+      run: |
+        set -euo pipefail
+        if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+          if [ "$PUBLISH" = true ]; then
+            echo "::error::PANE_ANDROID_GOOGLE_SERVICES_JSON is not set, so a published APK could not receive alerts (see native/README.md)."
+            exit 1
+          fi
+          echo "::notice::No Firebase config; this APK will not receive alerts."
+          exit 0
+        fi
+        printf '%s' "$GOOGLE_SERVICES_JSON" | base64 --decode > native/google-services.json
+        jq -e '[.client[].client_info.android_client_info.package_name] | index("com.dcouple.pane.mobile")' native/google-services.json > /dev/null 2>&1 \
+          || { echo "::error::PANE_ANDROID_GOOGLE_SERVICES_JSON is not a google-services.json for com.dcouple.pane.mobile."; exit 1; }
+
+    - name: Generate Android project
+      working-directory: native
+      run: pnpm exec expo prebuild --platform android --no-install
+
+    # A build with `publish` restores none of the three caches below and
+    # compiles everything they would have supplied.
+
+    # libpane_direct.so takes about six minutes to compile and everything after
+    # it waits for it, so it is kept under a key of all that decides how it is
+    # built: its source and build script, the module's build.gradle, the
+    # compilers pinned above, and the NDK and minimum Android version, which
+    # come from the React Native, Expo and expo-modules-core versions and the
+    # generated Gradle settings. On a hit the build skips Rust and the Gradle
+    # task that compiles it; the APK check below still requires the file.
+    - name: Read the versions the pane-direct library is built against
+      id: pane-direct-inputs
+      if: ${{ !inputs.publish }}
+      working-directory: native
+      run: |
+        set -euo pipefail
+        versions="$(node -e "
+          const version = (name, base) => require(require.resolve(name + '/package.json', base ? { paths: [base] } : undefined)).version;
+          const expo = require.resolve('expo/package.json');
+          console.log(['rn' + version('react-native'), 'expo' + version('expo'), 'core' + version('expo-modules-core', expo)].join('-'));
+        ")"
+        echo "$versions"
+        echo "versions=$versions" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the pane-direct library
+      id: pane-direct
+      if: ${{ !inputs.publish }}
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: native/modules/pane-direct/build/android/jniLibs/arm64-v8a/libpane_direct.so
+        key: pane-direct-arm64-v8a-rust${{ env.RUST_VERSION }}-ndk${{ env.CARGO_NDK_VERSION }}-${{ steps.pane-direct-inputs.outputs.versions }}-${{ hashFiles('direct/**', 'native/modules/pane-direct/scripts/build-android.sh', 'native/modules/pane-direct/android/build.gradle', 'native/android/build.gradle', 'native/android/gradle.properties') }}
+
+    - name: Set up Rust for the pane-direct library
+      if: steps.pane-direct.outputs.cache-hit != 'true'
+      run: |
+        rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+        rustup target add aarch64-linux-android
+        cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+    # Two things the Gradle cache above cannot give a release build, kept in
+    # one small entry that this workflow saves itself. Both name each entry by
+    # everything it was made from, so an older entry is safe to start from.
+    # - The release entries of Gradle's build cache. The cache above comes from
+    #   debug builds; the build step lays these on top of it and afterwards
+    #   copies out the entries this build wrote.
+    # - ccache, for the C++ that React Native and its libraries compile, which
+    #   Gradle's build cache does not hold.
+    - name: Restore the release build caches
+      if: ${{ !inputs.publish }}
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/.gradle/apk-build-cache
+          ~/.cache/ccache
+        key: apk-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'native/package.json', 'native/app.json', 'native/app.config.js') }}
+        restore-keys: apk-build-${{ runner.os }}-
+
+    # Metro's transform cache, for the JavaScript bundle. Metro does not name
+    # a transform by the Babel preset and plugin versions that made it, so this
+    # entry is used only with the exact lockfile and config it was saved under.
+    - name: Restore Metro's transform cache
+      if: ${{ !inputs.publish }}
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: /tmp/metro-cache
+        key: apk-metro-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'native/package.json', 'native/app.json', 'native/app.config.js', 'native/metro.config.js', 'native/babel.config.*') }}
+
+    # ccache only saves time, so a build goes on without it.
+    - name: Install ccache
+      if: ${{ !inputs.publish }}
+      run: |
+        command -v ccache > /dev/null && exit 0
+        if ! { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ccache; }; then
+          echo "::warning::ccache could not be installed, so this build compiles its C++ without it."
+        fi
+
+    # The default Gradle heap and metaspace run out while compiling expo-updates.
+    # CMake reads the two launcher variables and runs each compile through ccache.
+    # A publish build does not use it.
+    - name: Build release APK
+      working-directory: native/android
+      env:
+        NODE_ENV: production
+        PUBLISH: ${{ inputs.publish }}
+        CCACHE_MAXSIZE: 500M
+        # The NDK's files get new timestamps with each runner image.
+        CCACHE_COMPILERCHECK: content
+        SKIP_PANE_DIRECT: ${{ steps.pane-direct.outputs.cache-hit == 'true' && '-x :pane-direct:buildPaneDirect' || '' }}
+      run: |
+        if [ "$PUBLISH" != true ] && command -v ccache > /dev/null; then
+          export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ccache --zero-stats > /dev/null
+        fi
+        # Gradle's build cache is a flat directory of entries named by their key.
+        gradle_cache="$(find ~/.gradle/caches -maxdepth 1 -type d -name 'build-cache-*' | head -n 1)"
+        if [ -z "$gradle_cache" ]; then
+          gradle_cache="$HOME/.gradle/caches/build-cache-2"
+          echo "::notice::No Gradle build cache directory was restored; assuming $gradle_cache. If Gradle uses another name, release cache entries are neither read nor saved."
+        fi
+        mkdir -p "$gradle_cache" ~/.gradle/apk-build-cache
+        cp -r ~/.gradle/apk-build-cache/. "$gradle_cache"/
+        touch "$RUNNER_TEMP/build-start"
+        # shellcheck disable=SC2086 # SKIP_PANE_DIRECT is two words or none.
+        ./gradlew assembleRelease --no-daemon --build-cache \
+          -PreactNativeArchitectures=arm64-v8a \
+          "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g" \
+          $SKIP_PANE_DIRECT
+        find "$gradle_cache" -maxdepth 1 -type f -newer "$RUNNER_TEMP/build-start" \
+          ! -name '*.lock' ! -name '*.properties' -exec cp -t ~/.gradle/apk-build-cache {} +
+        ccache --show-stats || true
+        du -sh ~/.gradle/apk-build-cache ~/.cache/ccache /tmp/metro-cache || true
+
+    - name: Check the APK carries the app and pane-direct
+      working-directory: native/android/app/build/outputs/apk/release
+      # One entry per call: unzip succeeds when any of several names matches.
+      run: |
+        set -euo pipefail
+        for entry in assets/index.android.bundle lib/arm64-v8a/libpane_direct.so; do
+          unzip -Z1 app-release.apk "$entry" > /dev/null || { echo "::error::The APK is missing $entry."; exit 1; }
+        done
+
+    - name: Upload the APK
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: pane-android-apk
+        path: native/android/app/build/outputs/apk/release/app-release.apk
+        if-no-files-found: error
+        retention-days: 14
+
+    - name: Say how to install it
+      run: |
+        {
+          echo '### Pane for Android (test build, debug key)'
+          echo 'Download the `pane-android-apk` artifact below, unzip it, then run `adb install -r app-release.apk`,'
+          echo 'or copy the APK to the phone and open it. Then scan the code that **Pair a device** shows on your computer from inside the app.'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+  # Holds the upload key, so it checks nothing out and runs no dependency code.
+  publish:
+    name: Sign and publish
+    needs: build
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: android-release
+    permissions:
+      contents: write # To create the pre-release and upload the APK.
+    concurrency:
+      group: native-apk-publish
+      cancel-in-progress: false
+
+    steps:
+    - name: Download the APK
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        name: pane-android-apk
+
+    - name: Sign with the upload key
+      env:
+        ANDROID_KEYSTORE_BASE64: ${{ secrets.PANE_ANDROID_KEYSTORE_BASE64 }}
+        ANDROID_KEYSTORE_PASSWORD: ${{ secrets.PANE_ANDROID_KEYSTORE_PASSWORD }}
+        ANDROID_KEY_ALIAS: ${{ secrets.PANE_ANDROID_KEY_ALIAS }}
+        ANDROID_KEY_PASSWORD: ${{ secrets.PANE_ANDROID_KEY_PASSWORD }}
+      run: |
+        set -euo pipefail
+        for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+          if [ -z "${!name}" ]; then
+            echo "::error::PANE_$name is not set in the android-release environment (see RUNBOOK.md). Nothing was published."
+            exit 1
+          fi
+        done
+        keystore="$RUNNER_TEMP/release.keystore"
+        trap 'rm -f "$keystore"' EXIT
+        printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+        apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+        # Signing replaces the build's debug signature.
+        "$apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+          --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+          --v4-signing-enabled false --out pane-android.apk app-release.apk
+        "$apksigner" verify --print-certs pane-android.apk | tee certificates.txt
+        sha256sum pane-android.apk > pane-android.apk.sha256
+        # Digital Asset Links (assetlinks.json) wants the certificate digest as
+        # uppercase hex pairs joined by colons, as keytool prints it. apksigner
+        # names the line "Signer #1" up to build-tools 36 and by signature
+        # scheme from 37 ("V3.0 Signer:"), one line per scheme with the same
+        # certificate, so the first is enough.
+        sed -n -E 's/^(Signer #1|V[0-9.]+ Signer:) certificate SHA-256 digest: //p' certificates.txt \
+          | head -n 1 | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//' > app-links-fingerprint.txt
+        grep -Eq '^([0-9A-F]{2}:){31}[0-9A-F]{2}$' app-links-fingerprint.txt \
+          || { echo "::error::Could not read the signing certificate's SHA-256 from apksigner."; exit 1; }
+
+    - name: Publish to the android-latest pre-release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: android-latest
+      run: |
+        set -euo pipefail
+        download="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/pane-android.apk"
+        {
+          echo "Pane for Android phones (arm64-v8a), built from $GITHUB_SHA."
+          echo
+          echo "1. On the phone, download $download"
+          echo "2. Open it and allow your browser to install apps when Android asks."
+          echo "3. In Pane on your computer, choose **Pair a device**, then scan the code from inside the phone app."
+          echo
+          echo "SHA-256: \`$(cut -d ' ' -f 1 pane-android.apk.sha256)\`"
+          echo
+          echo "App links fingerprint (for \`PANE_RELAY_ANDROID_CERT_SHA256\`): \`$(cat app-links-fingerprint.txt)\`"
+          echo
+          echo '```'
+          cat certificates.txt
+          echo '```'
+        } > notes.md
+        # A pre-release that is never Latest stays out of the desktop and CLI updaters.
+        if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Pane for Android' --notes-file notes.md --prerelease --latest=false
+        fi
+        gh release upload "$TAG" pane-android.apk pane-android.apk.sha256 -R "$GITHUB_REPOSITORY" --clobber
+        gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.md --prerelease --latest=false
+        echo "Published $download" >> "$GITHUB_STEP_SUMMARY"

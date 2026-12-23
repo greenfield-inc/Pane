@@ -1,252 +1,42 @@
-import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
+import type { PaneLoginMeta, PaneSecretMeta, PaneSecretReferenceMeta, PaneSecretSitesMeta } from '../services/paneSecrets';
+import type { AppConfig as SharedAppConfig } from '../../../shared/types/config';
 import type { LeaderboardConfig } from '../../../shared/types/leaderboard';
-import type { RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
-import type { PaneChatAgent } from '../../../shared/types/paneChat';
-import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
-import type { WorktreeFileSyncEntry } from '../../../shared/types/worktreeFileSync';
-import type { AppearanceMode, DarkTheme, LightTheme, Theme } from '../../../shared/types/appearance';
+import type { WorkspaceAccessConfig } from '../../../shared/types/workspaceAccess';
+import type { SessionRetention } from '../../../shared/types/orchestrationSession';
+import type { SyncedExperimentalSwitch } from '../../../shared/types/experimentalSwitches';
 
-interface TerminalShortcut {
-  id: string;
-  label: string;
-  key: string;
-  text: string;
-  enabled: boolean;
-}
-
-interface CustomCommand {
-  resume?: CustomCommandResume | null;
-  name: string;
-  command: string;
-}
-
-type TerminalPowerMode = 'performance' | 'batterySaver';
-
-export interface AnalyticsIdentity {
-  distinctId: string;
-  identitySource: 'email' | 'github' | 'git_name' | 'posthog' | 'anonymous';
-  installId?: string;
-  appVersion?: string;
-  platform?: string;
-  electronVersion?: string;
-  webDistinctId?: string;
-  webAttributionPresent?: boolean;
-  isFirstLaunch?: boolean;
-  previousVersion?: string | null;
-  githubUsername?: string;
-  githubEmail?: string;
-  gitEmail?: string;
-  gitEmailHash?: string;
-  gitUserName?: string;
-}
-
-export interface AppConfig {
-  verbose?: boolean;
-  anthropicApiKey?: string;
-  openaiApiKey?: string;
-  falApiKey?: string;
-  openRouterApiKey?: string;
-  deepgramApiKey?: string;
-  voiceTranscriptionMode?: VoiceTranscriptionMode;
-  // Legacy fields for backward compatibility
-  gitRepoPath?: string;
-  systemPromptAppend?: string;
-  runScript?: string[];
-  // Custom claude executable path (for when it's not in PATH)
-  claudeExecutablePath?: string;
-  // Permission mode for all sessions
-  defaultPermissionMode?: 'approve' | 'ignore';
-  // Default model for new sessions
-  defaultModel?: string;
-  // Default agent used by the global Pane Chat orchestrator terminal
-  defaultOrchestratorAgent?: PaneChatAgent;
-  defaultSessionCommand?: string;
-  defaultSessionResume?: CustomCommandResume | null;
-  defaultSessionProfile?: string;
-  // Auto-check for updates
-  autoCheckUpdates?: boolean;
-  // Start Pane automatically when the user logs in
-  autoStartOnBoot?: boolean;
-  // Prevent idle sleep while Pane sessions are active
-  keepAwakeWhileSessionsActive?: boolean;
-  // Stravu MCP integration
-  stravuApiKey?: string;
-  stravuServerUrl?: string;
-  // Theme preference
-  appearanceMode?: AppearanceMode;
-  theme?: Theme;
-  systemLightTheme?: LightTheme;
-  systemDarkTheme?: DarkTheme;
-  // Opt-in high contrast mode: raises muted chrome text to AAA and the terminal's
-  // minimumContrastRatio so dim CLI output stays legible
-  highContrast?: boolean;
-  // UI scale factor (0.75 to 1.5, default 1.0)
-  uiScale?: number;
-  // Notification settings
-  notifications?: {
-    playSound: boolean;
-    enabled: boolean;
-  };
-  // Dev mode for debugging
-  devMode?: boolean;
-  // Additional paths to add to PATH environment variable
-  additionalPaths?: string[];
-  // Session creation preferences
-  sessionCreationPreferences?: {
-    sessionCount?: number;
-    toolType?: 'claude' | 'none';
-    selectedTools?: {
-      claude?: boolean;
-    };
-    claudeConfig?: {
-      model?: 'auto' | 'sonnet' | 'opus' | 'haiku';
-      permissionMode?: 'ignore' | 'approve';
-      ultrathink?: boolean;
-    };
-    showAdvanced?: boolean;
-    startPinned?: boolean;
-    baseBranch?: string;
-  };
-  // Pane commit footer setting (enabled by default)
-  enableCommitFooter?: boolean;
-  // Inject Pane's git committer identity (GIT_COMMITTER_NAME/EMAIL) into commits
-  // made through Pane (enabled by default). Applies to newly spawned terminals
-  // and commands only — already-running processes keep their launch-time env.
-  gitAttributionEnabled?: boolean;
-  // Agent-facing Pane context
-  agentContext?: {
-    /** Write a marked Pane section into repository AGENTS.md files (off by default; edits the repo). */
-    managedAgentsMd?: boolean;
-    /** Register Pane's MCP server with the user-level Claude Code, Codex, and Cursor configs. */
-    registerMcp?: boolean;
-    /** Toolsets the registered server serves (`runpane mcp --toolsets`); core when absent. */
-    mcpToolsets?: string[];
-    /** Install Pane's managed skill in the user's home skill folders (default on). */
-    homeSkill?: boolean;
-    /** Agent-context defaults already applied to this config; see configManager migrations. */
-    defaultsVersion?: number;
-    /** Retry removal of Pane's old AGENTS.md blocks until saved repositories are available. */
-    cleanupPending?: boolean;
-  };
-  // Use interactive mode for Claude CLI (persistent process with stdin instead of spawn-per-message)
-  useInteractiveMode?: boolean;
-  // Route PTY spawns through an isolated ptyHost UtilityProcess for crash isolation.
-  // On by default on Windows. Requires app restart; the supervisor is forked once at `app.whenReady`.
-  usePtyHost?: boolean;
-  // PostHog analytics settings
-  analytics?: {
-    enabled: boolean;
-    posthogApiKey?: string;
-    posthogHost?: string;
-    installId?: string;
-    distinctId?: string;
-    identitySource?: AnalyticsIdentity['identitySource'];
-    githubUsername?: string;
-    githubEmail?: string;
-    gitEmail?: string;
-    gitEmailHash?: string;
-    gitUserName?: string;
-  };
-  // User-defined custom commands for the Add Tool picker
-  customCommands?: CustomCommand[];
-  // Terminal shortcuts — hotkey-triggered clipboard paste snippets
-  terminalShortcuts?: TerminalShortcut[];
-  // Whether Pane intercepts application keyboard shortcuts
-  keyboardShortcutsEnabled?: boolean;
-  // Whether the Command Palette shortcut remains active when other shortcuts are disabled
-  commandPaletteShortcutEnabled?: boolean;
-  // Whether the terminal answers kitty keyboard protocol requests (CSI = | ? | > | < u)
-  kittyKeyboardEnabled?: boolean;
-  // Worktree file sync — files/dirs to copy from main repo into new worktrees
-  worktreeFileSync?: WorktreeFileSyncEntry[];
-  // Preferred shell for Windows terminals
-  preferredShell?: 'auto' | 'gitbash' | 'powershell' | 'pwsh' | 'cmd';
-  // Terminal rendering/power behavior
-  terminalPowerMode?: TerminalPowerMode;
-  // Self-hosted remote daemon settings and saved client profiles
-  remoteDaemon?: RemoteDaemonConfig;
-  terminalFontFamily?: string;
-  terminalFontSize?: number;
+/** The saved config: the shared settings plus the fields only main reads. */
+export interface AppConfig extends SharedAppConfig {
+  /** Pane secrets index by `<project>/<NAME>`: when and where each was set or deleted. Values live in the OS store, never here. */
+  paneSecrets?: Record<string, PaneSecretMeta>;
+  /** 1Password references by `<project>/<NAME>`. Addresses only: their values exist only in leases. */
+  paneSecretReferences?: Record<string, PaneSecretReferenceMeta>;
+  /** Where agents start with a normal secret, typed or from 1Password, by `<project>/<NAME>`. A hint: it limits nothing. */
+  paneSecretSites?: Record<string, PaneSecretSitesMeta>;
+  /** Typed strict secrets (logins) by `<project>/<NAME>` and their sites. The stored value holds the sites too, and a fill needs both to agree. */
+  paneLogins?: Record<string, PaneLoginMeta>;
+  /** Lease length per secret project, in ms (default 24 h). */
+  secretLeaseLengths?: Record<string, number>;
+  /** The 1Password vault "Move to 1Password" writes into. */
+  onePasswordMoveVault?: string;
+  /** Epoch ms `machineHealth.notifications` last changed, on the machine where the person changed it; shared with it. Absent: 0. */
+  machineHealthNotificationsChangedAt?: number;
+  /** Epoch ms `notify.enabled` last changed, on the machine where the person changed it; shared with it. Absent: 0. */
+  notifyEnabledChangedAt?: number;
+  /** Epoch ms `notify.cardsOn` last changed, on the machine where the person changed it; shared with it. Absent: 0. */
+  notifyCardsOnChangedAt?: number;
+  /** Epoch ms each synced Experimental switch (SYNCED_EXPERIMENTAL_SWITCHES) last changed, on the machine where the person changed it. Absent: 0. */
+  experimentalSwitchesChangedAt?: Partial<Record<SyncedExperimentalSwitch, number>>;
+  /** This Pane install's id, which other machines know it by (as "Show cards on" names it). Created on first start. */
+  machineId?: string;
+  // Entries each Session keeps before the oldest are dropped; a missing value uses the default
+  retention?: Partial<SessionRetention>;
+  // Set by the start that turned Profiles on for this install (D-718), so it happens once.
+  profilesTurnedOnOnce?: boolean;
+  // Set once Notify has shown the one-time note about Claude prompts.
+  claudePromptsNoteShown?: boolean;
+  // Codeless remote access over Tailscale (runpane workspace and desktop remote mode)
+  workspaces?: WorkspaceAccessConfig;
   // Leaderboard opt-in and cached state
   leaderboard?: LeaderboardConfig;
-}
-
-export interface UpdateConfigRequest {
-  verbose?: boolean;
-  anthropicApiKey?: string;
-  openaiApiKey?: string;
-  falApiKey?: string;
-  openRouterApiKey?: string;
-  deepgramApiKey?: string;
-  voiceTranscriptionMode?: VoiceTranscriptionMode;
-  claudeExecutablePath?: string;
-  systemPromptAppend?: string;
-  defaultPermissionMode?: 'approve' | 'ignore';
-  defaultModel?: string;
-  defaultOrchestratorAgent?: PaneChatAgent;
-  defaultSessionCommand?: string;
-  defaultSessionResume?: CustomCommandResume | null;
-  defaultSessionProfile?: string;
-  autoCheckUpdates?: boolean;
-  autoStartOnBoot?: boolean;
-  keepAwakeWhileSessionsActive?: boolean;
-  stravuApiKey?: string;
-  stravuServerUrl?: string;
-  appearanceMode?: AppearanceMode;
-  theme?: Theme;
-  systemLightTheme?: LightTheme;
-  systemDarkTheme?: DarkTheme;
-  highContrast?: boolean;
-  uiScale?: number;
-  notifications?: {
-    playSound: boolean;
-    enabled: boolean;
-  };
-  devMode?: boolean;
-  additionalPaths?: string[];
-  sessionCreationPreferences?: {
-    sessionCount?: number;
-    toolType?: 'claude' | 'none';
-    selectedTools?: {
-      claude?: boolean;
-    };
-    claudeConfig?: {
-      model?: 'auto' | 'sonnet' | 'opus' | 'haiku';
-      permissionMode?: 'ignore' | 'approve';
-      ultrathink?: boolean;
-    };
-    showAdvanced?: boolean;
-    startPinned?: boolean;
-    baseBranch?: string;
-  };
-  enableCommitFooter?: boolean;
-  gitAttributionEnabled?: boolean;
-  agentContext?: AppConfig['agentContext'];
-  // Use interactive mode for Claude CLI (persistent process with stdin instead of spawn-per-message)
-  useInteractiveMode?: boolean;
-  // Route PTY spawns through an isolated ptyHost UtilityProcess for crash isolation.
-  // On by default on Windows. Requires app restart to take effect.
-  usePtyHost?: boolean;
-  // PostHog analytics settings
-  analytics?: AppConfig['analytics'];
-  // User-defined custom commands for the Add Tool picker
-  customCommands?: CustomCommand[];
-  // Terminal shortcuts — hotkey-triggered clipboard paste snippets
-  terminalShortcuts?: TerminalShortcut[];
-  // Whether Pane intercepts application keyboard shortcuts
-  keyboardShortcutsEnabled?: boolean;
-  // Whether the Command Palette shortcut remains active when other shortcuts are disabled
-  commandPaletteShortcutEnabled?: boolean;
-  // Whether the terminal answers kitty keyboard protocol requests (CSI = | ? | > | < u)
-  kittyKeyboardEnabled?: boolean;
-  // Worktree file sync — files/dirs to copy from main repo into new worktrees
-  worktreeFileSync?: WorktreeFileSyncEntry[];
-  // Preferred shell for Windows terminals
-  preferredShell?: 'auto' | 'gitbash' | 'powershell' | 'pwsh' | 'cmd';
-  // Terminal rendering/power behavior
-  terminalPowerMode?: TerminalPowerMode;
-  // Self-hosted remote daemon settings and saved client profiles
-  remoteDaemon?: RemoteDaemonConfig;
-  terminalFontFamily?: string;
-  terminalFontSize?: number;
 }

@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import type { SubmitFeedbackRequest } from '../shared/types/feedback';
-import { installElectronApiMock } from './electronApiMock';
+import { installElectronApiMock, gotoApp } from './electronApiMock';
 
 type FeedbackMock = {
   getFeedbackSubmissions: () => SubmitFeedbackRequest[];
@@ -9,7 +9,7 @@ type FeedbackMock = {
 
 async function bootApp(page: Page, options: Parameters<typeof installElectronApiMock>[1] = {}) {
   await installElectronApiMock(page, options);
-  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await gotoApp(page);
   await expect(page.locator('[data-testid="sidebar"]').first()).toBeVisible({ timeout: 10_000 });
 }
 
@@ -42,7 +42,10 @@ async function shot(page: Page, testInfo: TestInfo, name: string) {
 
 async function collapseSidebar(page: Page) {
   const collapse = page.getByRole('button', { name: 'Collapse sidebar' });
-  if (await collapse.isVisible().catch(() => false)) await collapse.click();
+  if (await collapse.isVisible().catch(() => false)) {
+    await collapse.click();
+    await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
+  }
 }
 
 async function openSettings(page: Page) {
@@ -96,8 +99,7 @@ test.describe('Feedback entry points', () => {
 
   test('failure keeps the text and offers the prefilled fallback', async ({ page }, testInfo) => {
     await bootApp(page, { feedbackOutcome: 'failure' });
-    await page.getByRole('button', { name: 'Home menu' }).click();
-    await page.getByRole('menuitem', { name: 'Feedback', exact: true }).click();
+    await page.getByRole('button', { name: 'Feedback', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Send feedback' });
     await dialog.locator('textarea').fill('Pane will not start after the update.');
     await dialog.getByRole('button', { name: 'Submit feedback' }).click();

@@ -1,3 +1,7 @@
+import { getChatTabManager } from '../services/chatTabs';
+import { savedFileExtension } from './savedFileExtension';
+import { reapplyMoveSnapshot, releaseMoveHolds } from '../services/sessionMove/restore';
+import { bringBackIgnoredFiles } from '../services/sessionMove/ignoredFiles';
 /**
  * Session IPC handlers for Pane.
  * Note: "Sessions" are called "Panes" in the UI. Internally they remain
@@ -5,12 +9,15 @@
  */
 
 import type { IpcMain } from 'electron';
+import { cleanupSessionLogs, clearSessionLogs, getSessionLogs } from '../services/session-logs';
+import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import type { AppServices } from './types';
-import type { PaneCommandRegistry } from '../daemon/commandRegistry';
+import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import type { CreateSessionRequest, Session } from '../types/session';
+import type { SessionCreationJob } from '../services/taskQueue';
 import { getAppSubdirectory } from '../utils/appDirectory';
 import { convertDbFolderToRendererFolder } from '../services/folderEvents';
 import { sessionImageCounters } from './panels';
@@ -25,9 +32,15 @@ import {
   createValidationError,
 } from '../utils/sessionValidation';
 import { detectProjectConfig } from '../services/projectConfigDetector';
+import { RepositoryIdentities } from '../services/repositoryIdentity';
+import { comparePaneOrder } from '../../../shared/utils/paneOrder';
+import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { clearScratchArchived, markScratchArchived } from '../services/archiveRetention';
 
 const DAEMON_SESSION_CHANNELS = [
+  'sessions:get-logs',
+  'sessions:clear-logs',
   'sessions:get-all',
   'sessions:get',
   'sessions:get-all-with-projects',
@@ -51,6 +64,9 @@ const DAEMON_SESSION_CHANNELS = [
   'sessions:rename',
   'sessions:toggle-favorite',
   'sessions:reorder',
+  'sessions:reorder-in-project',
+  'sessions:sort-panes',
+  'sessions:get-pane-order',
   'sessions:save-images',
   'sessions:save-large-text',
   'sessions:restore',
@@ -59,6 +75,8 @@ const DAEMON_SESSION_CHANNELS = [
   'sessions:resume-interrupted',
   'sessions:dismiss-interrupted',
   'archive:get-progress',
+  'archive:retry-cleanup',
+  'archive:dismiss-completed',
 ] as const;
 
 const ACTIVE_SESSION_HINT_CHANNEL = 'sessions:set-active-session';
@@ -89,11 +107,41 @@ interface SessionDeleteOptions {
   removeExternalWorktree?: boolean;
 }
 
+const paneOrderRequestSchema = boundary.object({
+  projectId: boundary.number,
+  paneIds: boundary.array(boundary.nonEmptyString),
+});
+const sortRequestSchema = boundary.object({ order: boundary.enumeration('newest', 'oldest') });
+
+function decodePaneOrderRequest(value: PaneCommandValue) {
+  try {
+    return decodeBoundary(value, paneOrderRequestSchema);
+  } catch (cause) {
+    throw new PaneError('ERR_PANE_ORDER_INVALID', `The Pane order request was not understood (${reasonOf(cause)}), so nothing was saved.`, 'Send { projectId: <number>, paneIds: [<Pane id>, ...] } with the project\'s Panes in their new order.');
+  }
+}
+
+function decodeSortRequest(value: PaneCommandValue) {
+  try {
+    return decodeBoundary(value, sortRequestSchema);
+  } catch (cause) {
+    throw new PaneError('ERR_PANE_ORDER_INVALID', `The Sort request was not understood (${reasonOf(cause)}), so nothing was sorted.`, 'Send { order: "newest" } or { order: "oldest" }.');
+  }
+}
+
+/** A failed Pane order command, as text Electron IPC can carry: what happened, why, and the next step. */
+function paneOrderFailure(error: Error, what: string) {
+  if (error instanceof PaneError) return { success: false, error: paneErrorText(error) };
+  console.error(`[Sessions] ${what}:`, error);
+  return { success: false, error: paneErrorText({ message: `${what}: ${reasonOf(error)}. Nothing was changed.`, next: 'Try again; if it keeps failing, restart Pane on this host.' }) };
+}
+
 export function registerSessionHandlers(
   ipcMain: IpcMain,
   services: AppServices,
   commandRegistry: PaneCommandRegistry,
 ): void {
+  const repositoryIdentities = new RepositoryIdentities();
   const {
     sessionManager,
     databaseService,
@@ -111,6 +159,10 @@ export function registerSessionHandlers(
     const cached = gitStatusManager.getCachedStatus(session.id)?.status;
     return cached ? { ...session, gitStatus: cached } : session;
   };
+
+  /** Gone for good, once the delete committed: its <pane-dir>/scratch folder goes at the next expiry pass. */
+  const markScratchGone = (sessionId: string): Promise<void> => markScratchArchived(sessionId, new Date(0))
+    .catch(error => console.warn(`[Session IPC] could not mark ${sessionId}'s scratch for deletion:`, error));
 
   const cleanupPermanentDeleteFiles = async (dbSession: DatabaseSession) => {
     const sessionId = dbSession.id;
@@ -135,7 +187,7 @@ export function registerSessionHandlers(
       const worktreeName = dbSession.worktree_name || '';
       const projectId = dbSession.project_id;
       const worktreePath = dbSession.worktree_path || '';
-      if (worktreeName && projectId && !dbSession.is_main_repo && dbSession.worktree_ownership !== 'external' && worktreePath) {
+      if (ownsRemovableWorktree(dbSession) && projectId && worktreePath) {
         const project = databaseService.getProject(projectId);
         const ctx = sessionManager.getProjectContextByProjectId(projectId);
         if (project && ctx) {
@@ -218,15 +270,20 @@ export function registerSessionHandlers(
   commandRegistry.register('sessions:get-all-with-projects', async () => {
     try {
       const allProjects = databaseService.getAllProjects();
-      const projectsWithSessions = allProjects.map(project => {
-        const sessions = sessionManager.getSessionsForProject(project.id).map(attachCachedGitStatus);
+      // Read from git once per project path; a repeat request runs no git.
+      const identities = await repositoryIdentities.of(allProjects);
+      const projectsWithSessions = allProjects.map((project, index) => {
+        // The host's saved Pane order (newest first until arranged): what the phone, glasses
+        // and All machines show a repository's Panes in.
+        const sessions = sessionManager.getSessionsForProject(project.id)
+          .sort(comparePaneOrder)
+          .map(attachCachedGitStatus);
         const folders = databaseService.getFoldersForProject(project.id);
         const convertedFolders = folders.map(convertDbFolderToRendererFolder);
-        return {
-          ...project,
-          sessions,
-          folders: convertedFolders
-        };
+        const listed: typeof project & { repository?: string; sessions: typeof sessions; folders: typeof convertedFolders } = { ...project, sessions, folders: convertedFolders };
+        const repository = identities[index];
+        if (repository) listed.repository = repository;
+        return listed;
       });
       return { success: true, data: projectsWithSessions };
     } catch (error) {
@@ -252,6 +309,19 @@ export function registerSessionHandlers(
       return { success: false, error: 'Failed to get archived sessions with projects' };
     }
   });
+
+  // Create Pane's "Add to <Session>": each Pane joins the Session as soon as it exists,
+  // even if its setup later fails. A failed association is logged and never undoes the Pane.
+  const associateWhenCreated = (jobs: SessionCreationJob[], orchestrationSessionId: string | undefined) => {
+    const manager = services.orchestrationSessionManager;
+    if (!orchestrationSessionId || !manager || !taskQueue) return;
+    for (const job of jobs) {
+      taskQueue.whenSessionCreated(job, paneId => {
+        manager.associate({ sessionId: orchestrationSessionId }, { paneId })
+          .catch(error => console.warn('[IPC] Could not add the new Pane to its Session:', error));
+      });
+    }
+  };
 
   commandRegistry.register('sessions:create', async (request: CreateSessionRequest) => {
     try {
@@ -294,8 +364,10 @@ export function registerSessionHandlers(
           sessionToolType,
           request.folderId,
           request.isMainRepo,
-          request.startPinned
+          request.startPinned,
+          request.clientRequestId
         );
+        associateWhenCreated(jobs, request.associateSessionId);
 
         return { success: true, data: { jobIds: jobs.map(job => job.id) } };
       } else {
@@ -308,8 +380,10 @@ export function registerSessionHandlers(
           isMainRepo: request.isMainRepo,
           baseBranch: request.baseBranch,
           toolType: sessionToolType,
-          startPinned: request.startPinned
+          startPinned: request.startPinned,
+          clientRequestId: request.clientRequestId
         });
+        associateWhenCreated([job], request.associateSessionId);
 
         return { success: true, data: { jobId: job.id } };
       }
@@ -356,6 +430,24 @@ export function registerSessionHandlers(
     }
   });
 
+  const archiveProcessRoots = (sessionId: string): number[] => [
+      ...(terminalPanelManager.getSessionPids().get(sessionId) ?? []),
+      ...sessionManager.getArchiveProcessPids(sessionId),
+      ...runCommandManager.getArchiveProcessPids(sessionId),
+      ...(getChatTabManager().getSessionPids().get(sessionId) ?? []),
+  ];
+  services.archiveCleanupManager?.setProcessRootsHandler(archiveProcessRoots);
+  const teardownArchivedSession = async (sessionId: string, tracker: import('../services/archiveProcessTracker').ArchiveProcessTracker): Promise<void> => {
+    await tracker.capture(archiveProcessRoots(sessionId));
+    if (databaseService.getSession(sessionId)) await sessionManager.archiveSession(sessionId, { trackedTeardown: true });
+    await terminalPanelManager.retireSessionTerminalsForArchive(sessionId);
+    await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
+    gitStatusManager.clearSessionCache(sessionId);
+    await runCommandManager.retireRunCommandsForArchive(sessionId);
+    sessionImageCounters.delete(sessionId);
+  };
+  services.archiveCleanupManager?.setTeardownHandler(teardownArchivedSession);
+
   commandRegistry.register('sessions:delete', async (sessionId: string, options?: SessionDeleteOptions) => {
     try {
       // Get database session details before archiving (includes worktree_name and project_id)
@@ -365,8 +457,9 @@ export function registerSessionHandlers(
       }
       const isExternalWorktree = dbSession.worktree_ownership === 'external';
       // Adopted worktrees are only removed when the caller opts in (`runpane panes archive --remove-worktree`).
-      const removesWorktree = Boolean(dbSession.worktree_name && dbSession.project_id && !dbSession.is_main_repo)
-        && (!isExternalWorktree || options?.removeExternalWorktree === true);
+      const removesWorktree = ownsRemovableWorktree(dbSession)
+        || (Boolean(dbSession.worktree_name && dbSession.project_id && !dbSession.is_main_repo)
+          && isExternalWorktree && options?.removeExternalWorktree === true);
 
       // Check if session is already archived
       if (dbSession.archived) {
@@ -388,7 +481,17 @@ export function registerSessionHandlers(
         console.error('[Session IPC] Failed to disable spotlight during archive:', spotlightError);
       }
 
+      // Its <pane-dir>/scratch folder's retention period starts now, on every archive route (WSL included).
+      await markScratchArchived(sessionId).catch(error => console.warn(`[Session IPC] could not record when ${sessionId} was archived; its scratch is kept:`, error));
+
       // Archive the session immediately to provide fast feedback to the user
+      if (services.archiveCleanupManager?.supports(dbSession)) {
+        const cleanup = services.archiveCleanupManager;
+        const job = await cleanup.prepare(dbSession, removesWorktree, options?.removeExternalWorktree === true);
+        if (!databaseService.archiveSession(sessionId, job)) throw new Error('Session not found');
+        cleanup.enqueue(job, tracker => teardownArchivedSession(sessionId, tracker));
+        return { success: true };
+      }
       await sessionManager.archiveSession(sessionId);
 
       // Add the archive message to session output
@@ -416,9 +519,10 @@ export function registerSessionHandlers(
           console.error(`[Session IPC] terminateSessionTerminals failed for ${sessionId}:`, panelError);
         });
 
-      // Release in-memory panel state (does NOT hard-delete DB rows — archive-safe)
+      // Chat tabs end their agents too; each keeps its own session store.
+      // Then release in-memory panel state (does NOT hard-delete DB rows — archive-safe)
       try {
-        await panelManager.cleanupSessionPanelsInMemory(sessionId);
+        await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
       } catch (err) {
         console.error(`[Session IPC] cleanupSessionPanelsInMemory failed for ${sessionId}:`, err);
       }
@@ -650,18 +754,23 @@ export function registerSessionHandlers(
       }
 
       try {
-        await panelManager.cleanupSessionPanelsInMemory(sessionId);
+        await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
       } catch (err) {
         console.error(`[Session IPC] cleanupSessionPanelsInMemory failed for permanently deleted session ${sessionId}:`, err);
       }
 
       await cleanupPermanentDeleteFiles(session);
 
+      // The rows go with the Pane, so the per-tab close (and its notice) never runs for them.
+      const panelIds = databaseService.getPanelsForSession(sessionId).map(panel => panel.id);
       const deleted = databaseService.deleteArchivedSessionPermanently(sessionId);
       if (!deleted) {
         return { success: false, error: 'Session not found or not archived' };
       }
+      panelManager.announcePanelsDeleted(panelIds);
+      await markScratchGone(sessionId);
 
+      cleanupSessionLogs(sessionId);
       const allSessions = sessionManager.getAllSessions();
       sessionManager.emit('sessions-loaded', allSessions);
       return { success: true };
@@ -674,6 +783,7 @@ export function registerSessionHandlers(
   commandRegistry.register('sessions:permanent-delete-archived', async () => {
     try {
       const archivedSessions = databaseService.getArchivedSessions();
+      const panelIdsBySession = new Map(archivedSessions.map(session => [session.id, databaseService.getPanelsForSession(session.id).map(panel => panel.id)]));
       for (const session of archivedSessions) {
         try {
           gitStatusManager.clearSessionCache(session.id);
@@ -691,6 +801,14 @@ export function registerSessionHandlers(
       }
 
       const deletedCount = databaseService.deleteArchivedSessionsPermanently();
+      // Some archived Panes stay (the main repo, hidden ones): announce only the tabs that went.
+      for (const [sessionId, panelIds] of panelIdsBySession) {
+        if (!databaseService.getSession(sessionId)) panelManager.announcePanelsDeleted(panelIds);
+      }
+      for (const session of archivedSessions) {
+        cleanupSessionLogs(session.id);
+        await markScratchGone(session.id);
+      }
       const allSessions = sessionManager.getAllSessions();
       sessionManager.emit('sessions-loaded', allSessions);
       return { success: true, data: { deletedCount } };
@@ -923,6 +1041,7 @@ export function registerSessionHandlers(
           session.worktreePath,
           continuePrompt,
           conversationHistory,
+          undefined,
           model
         );
       }
@@ -1397,7 +1516,12 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:mark-viewed', async (sessionId: string) => {
     try {
-      await sessionManager.markSessionAsViewed(sessionId);
+      // A Session's chat Pane viewed again with nothing to clear writes nothing (viewNeedsWrite).
+      const manager = services.orchestrationSessionManager;
+      if (!manager || await manager.viewNeedsWrite(sessionId, sessionManager.getSession(sessionId)?.lastViewedAt)) {
+        await sessionManager.markSessionAsViewed(sessionId);
+      }
+      await manager?.notifyViewed(sessionId);
       return { success: true };
     } catch (error) {
       console.error('Failed to mark session as viewed:', error);
@@ -1452,20 +1576,8 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:rename', async (sessionId: string, newName: string) => {
     try {
-      // Update the session name in the database
-      const updatedSession = databaseService.updateSession(sessionId, { name: newName });
-      if (!updatedSession) {
-        return { success: false, error: 'Session not found' };
-      }
-
-      // Emit update event so frontend gets notified
-      const session = sessionManager.getSession(sessionId);
-      if (session) {
-        session.name = newName;
-        sessionManager.emit('session-updated', session);
-      }
-
-      return { success: true, data: updatedSession };
+      const session = sessionManager.renameSession(sessionId, newName);
+      return { success: true, data: session };
     } catch (error) {
       console.error('Failed to rename session:', error);
       return { success: false, error: 'Failed to rename session' };
@@ -1474,44 +1586,10 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:toggle-favorite', async (sessionId: string) => {
     try {
-      console.log('[IPC] sessions:toggle-favorite called for sessionId:', sessionId);
-      
-      // Get current session to check current favorite status
-      const currentSession = databaseService.getSession(sessionId);
-      if (!currentSession) {
-        console.error('[IPC] Session not found in database:', sessionId);
-        return { success: false, error: 'Session not found' };
-      }
-      
-      console.log('[IPC] Current session favorite status:', currentSession.is_favorite);
-
-      // Toggle the favorite status
-      const newFavoriteStatus = !currentSession.is_favorite;
-      console.log('[IPC] Toggling favorite status to:', newFavoriteStatus);
-      
-      const updatedSession = databaseService.updateSession(sessionId, {
-        is_favorite: newFavoriteStatus,
-        favorite_pinned_at: newFavoriteStatus ? 'CURRENT_TIMESTAMP' : null,
-      });
-      if (!updatedSession) {
-        console.error('[IPC] Failed to update session in database');
-        return { success: false, error: 'Failed to update session' };
-      }
-      
-      console.log('[IPC] Database updated successfully. Updated session:', updatedSession.is_favorite);
-
-      // Emit update event so frontend gets notified
-      const session = sessionManager.getSession(sessionId);
-      if (session) {
-        session.isFavorite = newFavoriteStatus;
-        session.favoritePinnedAt = updatedSession.favorite_pinned_at ?? undefined;
-        console.log('[IPC] Emitting session-updated event with favorite status:', session.isFavorite);
-        sessionManager.emit('session-updated', session);
-      } else {
-        console.warn('[IPC] Session not found in session manager:', sessionId);
-      }
-
-      return { success: true, data: { isFavorite: newFavoriteStatus, favoritePinnedAt: updatedSession.favorite_pinned_at } };
+      const currentSession = sessionManager.getSession(sessionId);
+      if (!currentSession) return { success: false, error: 'Session not found' };
+      const session = sessionManager.setFavorite(sessionId, !currentSession.isFavorite);
+      return { success: true, data: { isFavorite: session.isFavorite, favoritePinnedAt: session.favoritePinnedAt ?? null } };
     } catch (error) {
       console.error('Failed to toggle favorite status:', error);
       if (error instanceof Error) {
@@ -1528,6 +1606,32 @@ export function registerSessionHandlers(
     } catch (error) {
       console.error('Failed to reorder sessions:', error);
       return { success: false, error: 'Failed to reorder sessions' };
+    }
+  });
+
+  commandRegistry.register('sessions:reorder-in-project', async (value: PaneCommandValue) => {
+    try {
+      const { projectId, paneIds } = decodePaneOrderRequest(value);
+      return { success: true, data: { moved: sessionManager.reorderPanesInProject(projectId, paneIds) } };
+    } catch (error) {
+      return paneOrderFailure(error instanceof Error ? error : new Error(String(error)), 'The Pane order was not saved');
+    }
+  });
+
+  commandRegistry.register('sessions:sort-panes', async (value: PaneCommandValue) => {
+    try {
+      const { order } = decodeSortRequest(value);
+      return { success: true, data: { moved: sessionManager.sortPanes(order) } };
+    } catch (error) {
+      return paneOrderFailure(error instanceof Error ? error : new Error(String(error)), 'The Panes were not sorted');
+    }
+  });
+
+  commandRegistry.register('sessions:get-pane-order', async () => {
+    try {
+      return { success: true, data: sessionManager.getPaneOrderSettings() };
+    } catch (error) {
+      return paneOrderFailure(error instanceof Error ? error : new Error(String(error)), 'Could not read where new Panes go');
     }
   });
 
@@ -1558,7 +1662,7 @@ export function registerSessionHandlers(
         // Generate unique filename
         const timestamp = Date.now();
         const randomStr = Math.random().toString(36).substring(2, 9);
-        const extension = image.type.split('/')[1] || 'png';
+        const extension = savedFileExtension(image.name ?? '', image.type ?? '');
         const filename = `${timestamp}_${randomStr}.${extension}`;
         const filePath = path.join(imagesDir, filename);
 
@@ -1622,6 +1726,7 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:restore', async (sessionId: string) => {
     try {
+      services.archiveCleanupManager?.assertRestorable(sessionId);
       const dbSession = databaseService.getSession(sessionId);
       if (!dbSession || !dbSession.archived) {
         return { success: false, error: 'Session not found or already active' };
@@ -1632,7 +1737,7 @@ export function registerSessionHandlers(
       // `worktree_path` dangling and every panel spawn fails with ENOENT.
       // Recreate the worktree before un-archiving; if that fails, leave the
       // session archived and report why.
-      if (dbSession.worktree_name && dbSession.project_id && !dbSession.is_main_repo && dbSession.worktree_ownership !== 'external' && !existsSync(dbSession.worktree_path)) {
+      if (ownsRemovableWorktree(dbSession) && !existsSync(dbSession.worktree_path)) {
         const project = databaseService.getProject(dbSession.project_id);
         const ctx = project ? sessionManager.getProjectContextByProjectId(dbSession.project_id) : null;
         if (!project || !ctx) {
@@ -1654,6 +1759,9 @@ export function registerSessionHandlers(
           if (worktreePath !== dbSession.worktree_path) {
             databaseService.updateSession(sessionId, { worktree_path: worktreePath });
           }
+          // A Pane that moved to another machine kept its uncommitted work here for this.
+          await reapplyMoveSnapshot(worktreePath, sessionId);
+          await bringBackIgnoredFiles(worktreePath, sessionId).catch(error => console.warn(`[Session IPC] ${sessionId}'s ignored files from before its move weren't put back:`, error));
         } catch (worktreeError) {
           const message = worktreeError instanceof Error ? worktreeError.message : String(worktreeError);
           console.error(`[Session IPC] Failed to recreate worktree while restoring session ${sessionId}:`, worktreeError);
@@ -1665,13 +1773,16 @@ export function registerSessionHandlers(
       if (!restored) {
         return { success: false, error: 'Session not found or already active' };
       }
+      // A Pane that moved to another machine and is restored here: its tabs leave the move's hold.
+      await releaseMoveHolds(sessionId);
+      await clearScratchArchived(sessionId).catch(error => console.warn(`[Session IPC] could not clear ${sessionId}'s archive time:`, error));
       // Reload sessions so the frontend store updates
       const allSessions = sessionManager.getAllSessions();
       sessionManager.emit('sessions-loaded', allSessions);
       return { success: true };
     } catch (error) {
       console.error('Failed to restore session:', error);
-      return { success: false, error: 'Failed to restore session' };
+      return { success: false, error: error instanceof Error ? error.message : 'Failed to restore session' };
     }
   });
 
@@ -1693,6 +1804,26 @@ export function registerSessionHandlers(
     } catch (error) {
       console.error('Failed to get archive progress:', error);
       return { success: false, error: 'Failed to get archive progress' };
+    }
+  });
+
+  commandRegistry.register('archive:retry-cleanup', async (sessionId: string, skipInterruptedScript?: boolean) => {
+    try {
+      if (!services.archiveCleanupManager) throw new Error('Durable archive cleanup is unavailable');
+      services.archiveCleanupManager.retry(sessionId, skipInterruptedScript === true);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Cannot retry cleanup' };
+    }
+  });
+
+  commandRegistry.register('archive:dismiss-completed', async (sessionId?: string) => {
+    try {
+      if (!services.archiveCleanupManager) throw new Error('Durable archive cleanup is unavailable');
+      services.archiveCleanupManager.dismissCompleted(sessionId);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Cannot clear completed archive tasks' };
     }
   });
 
@@ -1835,7 +1966,10 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:resume-interrupted', async (sessionIds: string[]) => {
     try {
-      await sessionManager.resumeInterruptedSessions(sessionIds);
+      const { failedSessionIds } = await sessionManager.resumeInterruptedSessions(sessionIds);
+      if (failedSessionIds.length > 0) {
+        return { success: false, error: `${failedSessionIds.length} Pane${failedSessionIds.length === 1 ? '' : 's'} could not resume an agent and stay interrupted. Open the Pane to start its agent.` };
+      }
       return { success: true };
     } catch (error) {
       console.error('Failed to resume interrupted sessions:', error);
@@ -1850,6 +1984,34 @@ export function registerSessionHandlers(
     } catch (error) {
       console.error('Failed to dismiss interrupted sessions:', error);
       return { success: false, error: 'Failed to dismiss interrupted sessions' };
+    }
+  });
+
+  // Get logs for a session
+  commandRegistry.register('sessions:get-logs', async (sessionId: string) => {
+    try {
+      const logs = getSessionLogs(sessionId);
+      return { success: true, data: logs };
+    } catch (error) {
+      console.error('Failed to get logs:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to get logs',
+      };
+    }
+  });
+
+  // Clear logs for a session
+  commandRegistry.register('sessions:clear-logs', async (sessionId: string) => {
+    try {
+      clearSessionLogs(sessionId);
+      return { success: true };
+    } catch (error) {
+      console.error('Failed to clear logs:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to clear logs',
+      };
     }
   });
 

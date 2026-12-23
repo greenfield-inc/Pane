@@ -2,7 +2,13 @@
   "expo": {
     "name": "Pane",
     "slug": "pane",
-    "version": "1.0",
+    "version": "1.5",
+    "runtimeVersion": "1.24",
+    "updates": {
+      "url": "https://pane-native-updates-297294606300.us-central1.run.app/manifest",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": [
@@ -13,24 +19,77 @@
     "backgroundColor": "#010409",
     "ios": {
       "bundleIdentifier": "com.dcouple.pane.mobile",
-      "supportsTablet": false,
+      "supportsTablet": true,
+      "associatedDomains": [
+        "applinks:runpane.net"
+      ],
       "infoPlist": {
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSSupportsLiveActivities": true,
+        "NSLocalNetworkUsageDescription": "Pane connects to Pane on computers on your local network."
       },
-      "buildNumber": "6",
-      "appleTeamId": "FBM5YSF467"
+      "buildNumber": "29",
+      "appleTeamId": "FBM5YSF467",
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.dcouple.pane.mobile"
+        ]
+      }
     },
     "android": {
       "package": "com.dcouple.pane.mobile",
       "adaptiveIcon": {
         "backgroundColor": "#010409",
-        "foregroundImage": "./assets/images/adaptive-icon.png"
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "monochromeImage": "./assets/images/adaptive-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false,
-      "versionCode": 3
+      "predictiveBackGestureEnabled": true,
+      "versionCode": 8,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "runpane.net",
+              "pathPrefix": "/pair"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "SEND",
+          "data": [
+            {
+              "mimeType": "image/*"
+            },
+            {
+              "mimeType": "text/plain"
+            }
+          ],
+          "category": [
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "SEND_MULTIPLE",
+          "data": [
+            {
+              "mimeType": "image/*"
+            }
+          ],
+          "category": [
+            "DEFAULT"
+          ]
+        }
+      ]
     },
     "plugins": [
       [
@@ -42,33 +101,55 @@
         }
       ],
       "expo-router",
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ],
       [
         "expo-camera",
         {
-          "cameraPermission": "Pane uses the camera to scan the connection code shown by your Pane host."
+          "cameraPermission": "Pane uses the camera to scan the connection code shown by your Pane host and to take photos you send to your agents."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Pane lets you pick photos and videos to send to your agents.",
+          "cameraPermission": "Pane uses the camera to scan the connection code shown by your Pane host and to take photos you send to your agents.",
+          "microphonePermission": "Pane uses the microphone to dictate prompts to your agents."
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "Pane uses the microphone to dictate prompts to your agents."
+          "microphonePermission": "Pane uses the microphone to dictate prompts to your agents.",
+          "enableBackgroundPlayback": false
         }
       ],
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "enableBackgroundRemoteNotifications": true,
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#2563eb"
+        }
+      ],
+      "@bacons/apple-targets",
+      "expo-background-task",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#ffffff",
+          "backgroundColor": "#010409",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 96,
-          "dark": {
-            "backgroundColor": "#010409",
-            "image": "./assets/images/splash-icon.png"
-          }
+          "imageWidth": 132
         }
       ],
-      "./plugins/withQuietDevMenu"
+      "./plugins/withQuietDevMenu",
+      "./plugins/withLoopbackHttp",
+      "./plugins/withControllerInput",
+      "./plugins/withNavigationBarStyle"
     ],
     "experiments": {
       "typedRoutes": true,

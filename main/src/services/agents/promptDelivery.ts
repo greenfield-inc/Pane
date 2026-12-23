@@ -2,12 +2,16 @@ import { randomBytes } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import { getAppDirectory } from '../../utils/appDirectory';
+import { worktreePaneFolder } from '../worktreePaneFolder';
+import { PANE_PROMPTS_FOLDER, paneFolderName } from '../../../../shared/constants/paneFolders';
+import { PaneError, reasonOf } from '../../../../shared/paneError';
 import type { RunpanePromptWarning } from '../../../../shared/types/runpaneOrchestration';
 
 /**
- * Longest single-line prompt Pane types as is. Longer or multi-line text is
- * pasted into a composer, or read from a file at launch, so a shell or a TUI
- * never sees it as keystrokes.
+ * Longest single-line prompt Pane types as is. Longer or multi-line text, and
+ * text with a tab (which a shell or TUI takes as completion), is pasted into a
+ * composer, or read from a file at launch, so a shell or a TUI never sees it as
+ * keystrokes.
  */
 const LONG_PROMPT_THRESHOLD = 512;
 
@@ -28,7 +32,7 @@ export function stripTrailingNewlines(text: string): string {
 }
 
 export function isLongPrompt(text: string): boolean {
-  return text.includes('\n') || text.length > LONG_PROMPT_THRESHOLD;
+  return text.includes('\n') || text.includes('\t') || text.length > LONG_PROMPT_THRESHOLD;
 }
 
 /**
@@ -40,26 +44,115 @@ export function bracketedPaste(text: string): string {
   return `${BRACKETED_PASTE_START}${body}${BRACKETED_PASTE_END}`;
 }
 
+
+/**
+ * Text staged at a terminal agent's prompt, never sent: newlines stay text inside one bracketed
+ * paste, or become spaces when the terminal takes no bracketed paste.
+ */
+export function stagedPromptText(text: string, bracketed: boolean): string {
+  const staged = stripTrailingNewlines(normalizePromptNewlines(text));
+  return bracketed ? bracketedPaste(staged) : staged.replace(/\n+/gu, ' ');
+}
+
+function promptFileName(now: Date): string {
+  return `${now.toISOString().replace(/[:.]/gu, '-')}-${randomBytes(3).toString('hex')}`;
+}
+
+/** `<paneDir>/prompts/<paneId>/`, readable only by the user. */
+async function appPromptsDirectory(paneId: string): Promise<string> {
+  const promptsRoot = path.join(getAppDirectory(), 'prompts');
+  const directory = path.join(promptsRoot, paneFolderName(paneId));
+  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  // mkdir's mode applies only to directories it creates, and is masked by umask.
+  await fs.chmod(promptsRoot, 0o700);
+  await fs.chmod(directory, 0o700);
+  return directory;
+}
+
+async function writePrivateFile(file: string, text: string): Promise<void> {
+  await fs.writeFile(file, text.endsWith('\n') ? text : `${text}\n`, { mode: 0o600, flag: 'wx' });
+}
+
 /**
  * Write a prompt to `<paneDir>/prompts/<paneId>/<timestamp>.md`, readable only
  * by the user, and return its absolute path.
  */
 export async function writePromptFile(paneId: string, text: string, now: Date = new Date()): Promise<string> {
-  const promptsRoot = path.join(getAppDirectory(), 'prompts');
-  const directory = path.join(promptsRoot, paneId.replace(/[^A-Za-z0-9._-]/gu, '_'));
-  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-  // mkdir's mode applies only to directories it creates, and is masked by umask.
-  await fs.chmod(promptsRoot, 0o700);
-  await fs.chmod(directory, 0o700);
-  const name = `${now.toISOString().replace(/[:.]/gu, '-')}-${randomBytes(3).toString('hex')}.md`;
-  const file = path.join(directory, name);
-  await fs.writeFile(file, text.endsWith('\n') ? text : `${text}\n`, { mode: 0o600, flag: 'wx' });
+  const file = path.join(await appPromptsDirectory(paneId), `${promptFileName(now)}.md`);
+  await writePrivateFile(file, text);
   return file;
 }
 
-/** The one line `--as-file-pointer` submits in place of the prompt. */
-export function filePointerPrompt(file: string): string {
-  return `Read and follow ${file}`;
+export interface AgentPromptFile {
+  /** The prompt file the pointer line names. */
+  file: string;
+  /** Copies of the attached files, in the order given. */
+  attachments: string[];
+  /** The worktree the files were written in; undefined for the Pane directory fallback. */
+  worktreeRoot?: string;
+}
+
+/**
+ * Write a prompt an agent reads (`--as-file-pointer`) and copy its attachments
+ * beside it. Inside the Pane's own git worktree when it has one, so an agent
+ * that may read only its working directories reads it without a prompt, and
+ * git never sees it. Without a local git worktree (none given, a non-repo
+ * folder, a WSL repo) it falls back to `writePromptFile`'s Pane directory.
+ */
+export async function writeAgentPromptFile(
+  paneId: string,
+  text: string,
+  options: { worktreePath?: string; attachments?: readonly string[]; now?: Date } = {},
+): Promise<AgentPromptFile> {
+  const sources = options.attachments ?? [];
+  for (const source of sources) {
+    let stat: Awaited<ReturnType<typeof fs.stat>>;
+    try {
+      stat = await fs.stat(source);
+    } catch (error) {
+      throw new PaneError('ERR_ATTACHMENT_UNREADABLE', `Cannot attach ${source}: ${reasonOf(error)}. Nothing was sent.`, 'Pass an existing file with --attach, then retry.');
+    }
+    if (!stat.isFile()) {
+      throw new PaneError('ERR_ATTACHMENT_UNREADABLE', `Cannot attach ${source}: it is not a file. Nothing was sent.`, 'Attach files one by one with --attach <file>, then retry.');
+    }
+  }
+  const worktree = options.worktreePath
+    ? await worktreePaneFolder(options.worktreePath, PANE_PROMPTS_FOLDER, candidate => new PaneError('ERR_PROMPT_STORAGE_SYMLINK', `Cannot store the prompt: ${candidate} is a symbolic link. No prompt or attachments were written.`, 'Replace the symbolic link with a directory, then retry.'))
+    : undefined;
+  const directory = worktree?.directory ?? await appPromptsDirectory(paneId);
+  const worktreeRoot = worktree?.root;
+  const name = promptFileName(options.now ?? new Date());
+  const file = path.join(directory, `${name}.md`);
+  await writePrivateFile(file, text);
+  if (sources.length === 0) return { file, attachments: [], worktreeRoot };
+
+  const attachmentDirectory = path.join(directory, name);
+  await fs.mkdir(attachmentDirectory, { mode: 0o700 });
+  const attachments: string[] = [];
+  for (const source of sources) {
+    const base = path.basename(source);
+    let copy = path.join(attachmentDirectory, base);
+    for (let n = 2; ; n += 1) {
+      try {
+        await fs.copyFile(source, copy, fs.constants.COPYFILE_EXCL);
+        break;
+      } catch (error) {
+        if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST') throw error;
+        // Let the destination filesystem decide name equivalence (case, Unicode).
+        copy = path.join(attachmentDirectory, `${n}-${base}`);
+      }
+    }
+    await fs.chmod(copy, 0o600);
+    attachments.push(copy);
+  }
+  return { file, attachments, worktreeRoot };
+}
+
+/** The one line `--as-file-pointer` submits in place of the prompt; `--attach` lists the copies after it. */
+export function filePointerPrompt(file: string, attachments: readonly string[] = []): string {
+  return attachments.length > 0
+    ? `Read and follow ${file} (attached: ${attachments.join(', ')})`
+    : `Read and follow ${file}`;
 }
 
 /**

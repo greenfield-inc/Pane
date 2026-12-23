@@ -45,6 +45,22 @@ describe('panel status snapshot IPC', () => {
       { panelId: 'chat', sessionId: PANE_CHAT_SESSION_ID, state: 'blocked', reason: null },
     ] });
   });
+
+  it('includes the hidden owner Pane of each named Session, so its status shows before its next change', async () => {
+    vi.spyOn(panelManager, 'getPanelsForSession').mockImplementation(sessionId => sessionId === 'release-owner'
+      ? [panel('release-agent', sessionId)]
+      : []);
+    vi.spyOn(terminalPanelManager, 'getAgentStatus').mockImplementation(panelId => panelId === 'release-agent' ? 'blocked' : undefined);
+    const services = partial<AppServices>({
+      sessionManager: partial<AppServices['sessionManager']>({ getAllSessions: () => [] }),
+      orchestrationSessionManager: partial<NonNullable<AppServices['orchestrationSessionManager']>>({ ownerPaneIds: () => ['release-owner'] }),
+    });
+    const registry = new PaneCommandRegistry();
+    registerPanelHandlers(partial<IpcMain>({ handle: vi.fn() }), services, registry);
+    await expect(registry.invoke('panels:agent-statuses')).resolves.toEqual({ success: true, data: [
+      { panelId: 'release-agent', sessionId: 'release-owner', state: 'blocked', reason: null },
+    ] });
+  });
 });
 
 describe('panel deletion IPC', () => {
@@ -62,5 +78,24 @@ describe('panel deletion IPC', () => {
     release();
     await expect(deleting).resolves.toEqual({ success: true });
     expect(remove).toHaveBeenCalledWith('p');
+  });
+
+  it("tells listeners the Pane's pause state may have changed when a tab closes in a Pane with paused tabs", async () => {
+    const paused = { ...panel('paused', 'pane-1'), state: { isActive: false, customState: { paused: { at: '2026-11-04T12:00:00.000Z', by: 'manual' } } } };
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue(panel('running', 'pane-1'));
+    vi.spyOn(panelManager, 'getPanelsForSession').mockReturnValue([paused, panel('running', 'pane-1')]);
+    vi.spyOn(terminalPanelManager, 'destroyTerminal').mockResolvedValue();
+    vi.spyOn(panelManager, 'deletePanel').mockResolvedValue();
+    const changes: Array<{ paneIds: string[] }> = [];
+    const listener = (change: { paneIds: string[] }) => changes.push(change);
+    terminalPanelManager.on('pause-changed', listener);
+    try {
+      const registry = new PaneCommandRegistry();
+      registerPanelHandlers(partial<IpcMain>({ handle: vi.fn() }), partial<AppServices>({}), registry);
+      await expect(registry.invoke('panels:delete', 'running')).resolves.toEqual({ success: true });
+      expect(changes).toEqual([expect.objectContaining({ paneIds: ['pane-1'] })]);
+    } finally {
+      terminalPanelManager.off('pause-changed', listener);
+    }
   });
 });

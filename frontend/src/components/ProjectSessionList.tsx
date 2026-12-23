@@ -1,56 +1,76 @@
+import { useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { CompactSessionMenu, type CompactSessionMenuState } from './CompactSessionMenu';
-import { useState, useEffect, useMemo, useCallback, useRef, useId } from 'react';
-import { ChevronDown, ChevronRight, Plus, GitBranch, MoreHorizontal, Archive, ArchiveRestore, Trash2, GitPullRequest, GitPullRequestDraft, Pin, Monitor, MessageSquare, Settings } from 'lucide-react';
+import { memo, useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Check, ChevronDown, ChevronRight, Plus, GitBranch, MoreHorizontal, Archive, Trash2, GitPullRequest, GitPullRequestDraft, Pin, Monitor, MessageSquare, Settings, LayoutGrid, Server, Inbox } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { useSessionStore } from '../stores/sessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
+import { isMissionControlEnabled, isProfilesEnabled, useConfigStore } from '../stores/configStore';
+import { requestOpenNewPane } from '../utils/openNewSession';
 import { SETTINGS_PREFERENCE_KEYS, normalizeSidebarPaneRowLayout, type SidebarPaneRowLayout } from '../types/settings';
 import { CreateSessionDialog } from './CreateSessionDialog';
 import { AddProjectDialog } from './AddProjectDialog';
 import ProjectSettings from './ProjectSettings';
 import { Dropdown } from './ui/Dropdown';
 import { Tooltip } from './ui/Tooltip';
-import { AgentStatusDot } from './ui/AgentStatusDot';
+import { AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
+import { resumeIfOpenResumes } from '../utils/pause';
 import type { DropdownItem } from './ui/Dropdown';
-import { useSessionAgentDisplayStatus } from '../hooks/useAgentStatus';
+import { useSessionAgentDisplayStatus, useBlockedAgentCount } from '../hooks/useAgentStatus';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
 import { API } from '../utils/api';
+import { ipcErrorMessage } from '../utils/ipcErrorMessage';
+import { showActionError } from '../stores/errorStore';
 import { cn } from '../utils/cn';
-import type { Session, GitStatus } from '../types/session';
+import { paneIconColor } from '../utils/paneIconColor';
+import type { Session } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
 import type { AgentDisplayStatus } from '../../../shared/types/agentStatus';
 import type { Project } from '../types/project';
 import { usePanelStore } from '../stores/panelStore';
+import { useAttentionInboxStore } from '../stores/attentionInboxStore';
+import { paneHasWaitingQuestion, useNotifyStore } from '../stores/notifyStore';
+import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
-import {
-  isArchivedOrchestrationSession,
-  useOrchestrationSessionStore,
-} from '../stores/orchestrationSessionStore';
+import { confirmPaneArchive } from './archiveConfirm';
+import { useSshHostsStore } from '../stores/sshHostsStore';
+import { useApprovalsNav } from './approvals/useApprovalsNav';
+import { toggleApprovals } from './approvals/approvalsNavigation';
+import { TodosNavRow } from './todos/TodosNavRow';
+import { ProfilesNavRow } from './profiles/ProfilesNavRow';
+import { SSH_HOSTS_SESSION_ID } from '../../../shared/types/sshHosts';
+import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../hooks/useRowReorder';
+import { useErrorStore } from '../stores/errorStore';
+import type { TerminalPanelState } from '../../../shared/types/panels';
+import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import type { SidebarNavigationScope } from '../stores/navigationStore';
 import {
   createProjectById,
   flattenSessionsByProjects,
   getPinnedSessions,
+  getRepositoryName,
   groupSessionsByProject,
 } from '../utils/sessionOrdering';
 
 const SIDEBAR_ROW_BASE = 'flex w-[calc(100%-1rem)] items-center text-left transition-colors';
 const SIDEBAR_ROW_PADDING = 'mx-2 px-2';
 const SIDEBAR_ROW_GAP = 'gap-2';
-const SIDEBAR_SECTION_ROW = 'mt-3 flex w-full items-center justify-between gap-2 pl-4 pr-3 py-1';
-const SIDEBAR_SECTION_LABEL = 'truncate text-[10px] font-semibold uppercase tracking-wider leading-4 text-text-tertiary';
-const SIDEBAR_SECTION_TOGGLE = 'group/section relative z-20 flex min-h-4 min-w-0 flex-1 items-center justify-between gap-2 text-left text-text-tertiary transition-colors hover:text-text-primary focus-visible:text-text-primary';
+export const SIDEBAR_SECTION_ROW = 'pane-sidebar-projects-header sticky bottom-0 z-30 mt-3 flex h-8 w-full shrink-0 items-center justify-between gap-2 bg-surface-secondary pl-4 pr-3 py-1';
+export const SIDEBAR_SECTION_LABEL = 'truncate text-[10px] font-semibold uppercase tracking-wider leading-4 text-text-tertiary';
+export const SIDEBAR_SECTION_TOGGLE = 'group/section relative z-20 flex min-h-4 min-w-0 flex-1 items-center justify-between gap-2 text-left text-text-tertiary transition-colors hover:text-text-primary focus-visible:text-text-primary';
 
 interface ProjectSessionListProps {
   projects: Project[];
   onProjectsChange: (update: (projects: Project[]) => Project[]) => void;
   onProjectsRefresh: () => void;
-  sessionSortAscending: boolean;
   pinnedSectionExpanded: boolean;
   repositoriesSectionExpanded: boolean;
   onPinnedSectionExpandedChange: (expanded: boolean) => void;
   onRepositoriesSectionExpandedChange: (expanded: boolean) => void;
-  /** Lets the sidebar's "New project" button open this list's dialog. */
-  onRegisterAddRepository?: (open: () => void) => void;
+  sshHostsSectionExpanded: boolean;
+  onSshHostsSectionExpandedChange: (expanded: boolean) => void;
+  sessionsSectionExpanded: boolean;
+  onSessionsSectionExpandedChange: (expanded: boolean) => void;
   showRemoteDesktopLink?: boolean;
   onRemoteDesktopClick?: () => void;
   remoteDesktopTooltip?: string;
@@ -60,12 +80,14 @@ export function ProjectSessionList({
   projects,
   onProjectsChange,
   onProjectsRefresh,
-  sessionSortAscending,
   pinnedSectionExpanded,
   repositoriesSectionExpanded,
   onPinnedSectionExpandedChange,
   onRepositoriesSectionExpandedChange,
-  onRegisterAddRepository,
+  sshHostsSectionExpanded,
+  onSshHostsSectionExpandedChange,
+  sessionsSectionExpanded,
+  onSessionsSectionExpandedChange,
   showRemoteDesktopLink = false,
   onRemoteDesktopClick,
   remoteDesktopTooltip,
@@ -79,9 +101,6 @@ export function ProjectSessionList({
 
   // Add project dialog state
   const [showAddProjectDialog, setShowAddProjectDialog] = useState(false);
-  useEffect(() => {
-    onRegisterAddRepository?.(() => setShowAddProjectDialog(true));
-  }, [onRegisterAddRepository]);
 
   // Drag-to-reorder state
   const [dragProjectId, setDragProjectId] = useState<number | null>(null);
@@ -100,25 +119,29 @@ export function ProjectSessionList({
   const orchestrationAvailability = useOrchestrationSessionStore(s => s.availability);
   const selectOrchestrationSession = useOrchestrationSessionStore(s => s.select);
   const navigateToProject = useNavigationStore(s => s.navigateToProject);
+  const navigateToMissionControl = useNavigationStore(s => s.navigateToMissionControl);
+  const missionControlEnabled = useConfigStore(s => isMissionControlEnabled(s.config));
   const setSidebarNavigationScope = useNavigationStore(s => s.setSidebarNavigationScope);
   // Expansion state lives in the navigation store so the always-mounted
   // session hotkeys (useSessionNavigationHotkeys) see the same visible ordering
   const expandedProjects = useNavigationStore(s => s.expandedProjects);
   const toggleProjectExpanded = useNavigationStore(s => s.toggleProjectExpanded);
   const expandProject = useNavigationStore(s => s.expandProject);
+  const inboxEnabled = useAttentionInboxStore(s => s.enabled);
+  const inboxShowAll = useAttentionInboxStore(s => s.showAll);
+  const inboxMembers = useAttentionInboxStore(s => s.members);
+  const dismissInboxPane = useAttentionInboxStore(s => s.dismiss);
+  const setInboxShowAll = useAttentionInboxStore(s => s.setShowAll);
+  const inboxActive = inboxEnabled && !inboxShowAll;
 
   useEffect(() => {
     let cancelled = false;
 
     const loadSidebarPaneRowLayout = async () => {
       try {
-        // SAFETY: The named IPC/API channel contract establishes this response payload type.
-        const result = await window.electron?.invoke(
-          'preferences:get',
-          SETTINGS_PREFERENCE_KEYS.sidebarPaneRowLayout
-        ) as { success?: boolean; data?: string } | undefined;
+        const value = await API.preferences.get(SETTINGS_PREFERENCE_KEYS.sidebarPaneRowLayout);
         if (!cancelled) {
-          setSidebarPaneRowLayout(normalizeSidebarPaneRowLayout(result?.data));
+          setSidebarPaneRowLayout(normalizeSidebarPaneRowLayout(value));
         }
       } catch {
         if (!cancelled) setSidebarPaneRowLayout('single');
@@ -141,12 +164,33 @@ export function ProjectSessionList({
   }, []);
 
   // Group sessions by project
+  const reorderPanes = useSessionStore(s => s.reorderPanes);
+  const [paneOrderAnnouncement, setPaneOrderAnnouncement] = useState('');
+  const reorderPane = useRowReorder(setPaneOrderAnnouncement);
+  const readOnly = useReadOnlyHost();
+  /** A project's Panes as one list; a move is saved on the host they run on. */
+  const paneList = (projectId: number, panes: Session[]): ReorderList => ({
+    id: `project:${projectId}`,
+    keys: panes.map(pane => pane.id),
+    save: (order) => {
+      reorderPanes(projectId, order).catch((cause: unknown) => {
+        setPaneOrderAnnouncement('');
+        useErrorStore.getState().showError({
+          title: 'The Pane order was not saved',
+          error: `The list is back in its previous order. ${ipcErrorMessage(cause, 'The host did not answer.')}`,
+        });
+      });
+    },
+  });
   const sessionsByProject = useMemo(
-    () => groupSessionsByProject(sessions, sessionSortAscending),
-    [sessions, sessionSortAscending]
+    () => groupSessionsByProject(sessions),
+    [sessions]
   );
 
   const projectById = useMemo(() => createProjectById(projects), [projects]);
+
+  /** Agents across every session that are waiting on the user — the Mission Control badge. */
+  const blockedAgentCount = useBlockedAgentCount();
 
   const pinnedSessions = useMemo(() => {
     return getPinnedSessions(sessions, projectById);
@@ -198,6 +242,11 @@ export function ProjectSessionList({
   }, [navigateToSessions, setActiveSession, setSidebarNavigationScope]);
 
   const handleNewSession = (project: Project) => {
+    // Profiles on (T-63): Create New as a Pane, with this project picked.
+    if (isProfilesEnabled(useConfigStore.getState().config)) {
+      requestOpenNewPane(project.id);
+      return;
+    }
     setCreateForProject(project);
     setShowCreateDialog(true);
   };
@@ -219,31 +268,29 @@ export function ProjectSessionList({
     window.dispatchEvent(new Event('project-changed'));
   };
 
-  // Session operations
-  const handleArchiveSession = useCallback(async (sessionId: string) => {
-    try {
-      await API.sessions.delete(sessionId);
-    } catch (e) {
-      console.error('Failed to archive session:', e);
-    }
-  }, []);
-
   const handleTogglePinnedSession = useCallback(async (sessionId: string) => {
     try {
-      await API.sessions.toggleFavorite(sessionId);
+      const response = await API.sessions.toggleFavorite(sessionId);
+      if (!response.success) showActionError('Could not pin or unpin the Pane', response.error);
     } catch (e) {
       console.error('Failed to toggle pinned session:', e);
+      showActionError('Could not pin or unpin the Pane', e);
     }
   }, []);
 
   // Project operations
   const handleDeleteProject = async (projectId: number) => {
     try {
-      await API.projects.delete(String(projectId));
+      const response = await API.projects.delete(String(projectId));
+      if (!response.success) {
+        showActionError('Could not delete the project', response.error);
+        return;
+      }
       onProjectsRefresh();
       window.dispatchEvent(new Event('project-changed'));
     } catch (e) {
       console.error('Failed to delete project:', e);
+      showActionError('Could not delete the project', e);
     }
   };
 
@@ -302,14 +349,25 @@ export function ProjectSessionList({
     setDragOverProjectId(null);
   };
 
+  const allProjectSessions = useMemo(
+    () => flattenSessionsByProjects(projects, sessionsByProject),
+    [projects, sessionsByProject],
+  );
+
+  const inboxSessions = useMemo(
+    () => allProjectSessions.filter(session => inboxMembers.has(session.id)),
+    [allProjectSessions, inboxMembers],
+  );
+
   // Compute global index for each session (for hotkey labels in tooltips)
   const globalSessionIndex = useMemo(() => {
     const map = new Map<string, number>();
-    flattenSessionsByProjects(projects, sessionsByProject, expandedProjects).forEach((session, index) => {
+    const numbered = inboxActive ? inboxSessions : flattenSessionsByProjects(projects, sessionsByProject, expandedProjects);
+    numbered.forEach((session, index) => {
       map.set(session.id, index);
     });
     return map;
-  }, [projects, expandedProjects, sessionsByProject]);
+  }, [projects, expandedProjects, sessionsByProject, inboxActive, inboxSessions]);
 
   const paneById = useMemo(
     () => new Map(sessions.map(session => [session.id, session])),
@@ -322,6 +380,7 @@ export function ProjectSessionList({
   );
 
   const handleManagedPaneClick = useCallback(async (paneId: string, parentSessionId: string) => {
+    handleSessionClick(paneId, 'orchestration');
     try {
       // Keep the parent Session selected so the top-level Sessions shortcut
       // returns to the conversation that owns the focused Pane.
@@ -329,12 +388,12 @@ export function ProjectSessionList({
     } catch {
       // The Pane remains navigable if the orchestration selection cannot refresh.
     }
-    handleSessionClick(paneId, 'orchestration');
   }, [handleSessionClick, selectOrchestrationSession]);
 
   const renderManagedPane = useCallback((paneId: string, parentSessionId: string) => {
     const pane = paneById.get(paneId);
     if (!pane || pane.archived || pane.isHidden) return null;
+    if (inboxActive && !inboxMembers.has(pane.id)) return null;
 
     return (
       <SessionRow
@@ -343,24 +402,25 @@ export function ProjectSessionList({
         isActive={activeView === 'sessions' && sidebarNavigationScope === 'orchestration' && parentSessionId === selectedOrchestrationSessionId && pane.id === activeSessionId}
         globalIndex={globalSessionIndex.get(pane.id) ?? -1}
         onClick={() => void handleManagedPaneClick(pane.id, parentSessionId)}
-        onArchive={() => void handleArchiveSession(pane.id)}
         onTogglePinned={() => void handleTogglePinnedSession(pane.id)}
+        onDismiss={inboxActive ? () => dismissInboxPane(pane.id) : undefined}
+        repositoryName={getRepositoryName(pane.projectId != null ? projectById.get(pane.projectId)?.name : undefined)}
         rowLayout={sidebarPaneRowLayout}
       />
     );
-  }, [activeView, sidebarNavigationScope, selectedOrchestrationSessionId, activeSessionId, globalSessionIndex, handleArchiveSession, handleManagedPaneClick, handleTogglePinnedSession, paneById, sidebarPaneRowLayout]);
+  }, [activeView, sidebarNavigationScope, selectedOrchestrationSessionId, activeSessionId, globalSessionIndex, handleManagedPaneClick, handleTogglePinnedSession, paneById, projectById, sidebarPaneRowLayout, inboxActive, inboxMembers, dismissInboxPane]);
 
   const pinnedPaneRows = pinnedSessions.length > 0 ? (
     <div>
-      {pinnedSessions.map(({ session, label }) => (
+      {pinnedSessions.map(({ session, label, repositoryName }) => (
         <SessionRow
           key={`pinned-${session.id}`}
           session={session}
           isActive={activeView === 'sessions' && sidebarNavigationScope === 'pinned' && session.id === activeSessionId}
           globalIndex={-1}
           displayName={label}
+          repositoryName={repositoryName}
           onClick={() => handleSessionClick(session.id, 'pinned')}
-          onArchive={() => handleArchiveSession(session.id)}
           onTogglePinned={() => handleTogglePinnedSession(session.id)}
           rowLayout={sidebarPaneRowLayout}
         />
@@ -371,9 +431,12 @@ export function ProjectSessionList({
   return (
     <>
       <div className="flex flex-col pb-2">
+
         {orchestrationAvailability === 'unavailable' || orchestrationAvailability === 'idle' ? (
           <button
             type="button"
+            data-sidebar-item
+            data-sidebar-key="pane-chat"
             onClick={() => {
               setSidebarNavigationScope('repositories');
               setActiveSession(null);
@@ -395,6 +458,45 @@ export function ProjectSessionList({
           </button>
         ) : null}
 
+        <ApprovalsNavRow />
+        <TodosNavRow />
+        <ProfilesNavRow />
+
+        {missionControlEnabled && (
+          <button
+            type="button"
+            data-testid="mission-control-nav"
+            data-sidebar-item
+            data-sidebar-key="mission-control"
+            onClick={() => {
+              setSidebarNavigationScope('repositories');
+              navigateToMissionControl();
+            }}
+            className={cn(
+              SIDEBAR_ROW_BASE,
+              SIDEBAR_ROW_GAP,
+              SIDEBAR_ROW_PADDING,
+              'h-7 rounded-md text-[13px] hover:bg-surface-hover hover:text-text-primary',
+              activeView === 'mission-control'
+                ? 'bg-surface-hover text-text-primary'
+                : 'text-text-secondary',
+            )}
+          >
+            <LayoutGrid className="h-3.5 w-3.5" />
+            <span>Mission Control</span>
+            {/* Agents waiting on an answer are worth seeing without opening the grid. */}
+            {blockedAgentCount > 0 && (
+              <span
+                className="ml-auto flex items-center gap-1 rounded-full bg-status-error/15 px-1.5 text-[10px] font-medium tabular-nums text-status-error-on-tint"
+                title={`${blockedAgentCount} ${blockedAgentCount === 1 ? 'agent needs' : 'agents need'} input`}
+              >
+                <AgentStatusDot status="blocked" size="sm" />
+                {blockedAgentCount}
+              </span>
+            )}
+          </button>
+        )}
+
         {showRemoteDesktopLink && onRemoteDesktopClick && (
           <Tooltip content={remoteDesktopTooltip} side="right" className="block w-full">
             <button
@@ -414,15 +516,20 @@ export function ProjectSessionList({
           pinnedPaneRows={pinnedPaneRows}
           pinnedSectionExpanded={pinnedSectionExpanded}
           onPinnedSectionExpandedChange={onPinnedSectionExpandedChange}
+          sessionsSectionExpanded={sessionsSectionExpanded}
+          onSessionsSectionExpandedChange={onSessionsSectionExpandedChange}
         />
+
+        <SshHostsSection expanded={sshHostsSectionExpanded} onExpandedChange={onSshHostsSectionExpandedChange} />
 
         <div className={SIDEBAR_SECTION_ROW}>
           <button
             type="button"
             onClick={() => onRepositoriesSectionExpandedChange(!repositoriesSectionExpanded)}
+            data-sidebar-item
             className={SIDEBAR_SECTION_TOGGLE}
           >
-            <span className={SIDEBAR_SECTION_LABEL}>Projects</span>
+            <span className={SIDEBAR_SECTION_LABEL}>{inboxActive ? 'Inbox' : 'Projects'}</span>
             <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
               {repositoriesSectionExpanded ? (
                 <ChevronDown className="h-3.5 w-3.5 text-current" />
@@ -431,10 +538,50 @@ export function ProjectSessionList({
               )}
             </span>
           </button>
+          <button
+            type="button"
+            data-testid="new-project"
+            aria-label="New project"
+            title="New project"
+            onClick={() => setShowAddProjectDialog(true)}
+            className="needs-full-access inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
         </div>
 
+        {repositoriesSectionExpanded && inboxActive && (
+          <div data-testid="attention-inbox">
+            {inboxSessions.length === 0 && (
+              <p className="mx-2 px-2 py-1 text-[12px] text-text-tertiary">Nothing needs you</p>
+            )}
+            {inboxSessions.map(session => (
+              <SessionRow
+                key={`inbox-${session.id}`}
+                session={session}
+                isActive={activeView === 'sessions' && sidebarNavigationScope === 'repositories' && session.id === activeSessionId}
+                globalIndex={globalSessionIndex.get(session.id) ?? -1}
+                onClick={() => handleSessionClick(session.id, 'repositories')}
+                onTogglePinned={() => handleTogglePinnedSession(session.id)}
+                onDismiss={() => dismissInboxPane(session.id)}
+                rowLayout={sidebarPaneRowLayout}
+              />
+            ))}
+          </div>
+        )}
+
+        {repositoriesSectionExpanded && inboxEnabled && (
+          <AttentionInboxToggle
+            sessions={allProjectSessions}
+            members={inboxMembers}
+            showAll={inboxShowAll}
+            onShowAllChange={setInboxShowAll}
+          />
+        )}
+
+        <p role="status" aria-live="polite" className="sr-only">{paneOrderAnnouncement}</p>
         {/* Projects */}
-        {repositoriesSectionExpanded && projects.map((project) => {
+        {repositoriesSectionExpanded && !inboxActive && projects.map((project) => {
           const isExpanded = expandedProjects.has(project.id);
           const projectSessions = sessionsByProject.get(project.id) || [];
 
@@ -445,7 +592,8 @@ export function ProjectSessionList({
               icon: GitBranch,
               onClick: () => navigateToProject(project.id),
             },
-            {
+            // Its settings are configuration, which a read-only computer shows to nobody.
+            ...(readOnly ? [] : [{
               id: 'project-settings',
               label: 'Project settings',
               icon: Settings,
@@ -455,13 +603,13 @@ export function ProjectSessionList({
               id: 'delete',
               label: 'Delete project',
               icon: Trash2,
-              variant: 'danger',
+              variant: 'danger' as const,
               onClick: () => {
                 if (confirm(`Delete project "${project.name}"? Panes will be archived.`)) {
                   handleDeleteProject(project.id);
                 }
               },
-            },
+            }]),
           ];
 
           return (
@@ -473,7 +621,7 @@ export function ProjectSessionList({
                   dragOverProjectId === project.id && dragProjectId !== project.id && "bg-interactive/20",
                   dragProjectId === project.id && "opacity-50"
                 )}
-                draggable
+                draggable={!readOnly}
                 onDragStart={(e) => handleProjectDragStart(e, project.id)}
                 onDragOver={(e) => handleProjectDragOver(e, project.id)}
                 onDrop={(e) => handleProjectDrop(e, project.id)}
@@ -486,6 +634,8 @@ export function ProjectSessionList({
                 >
                   <button
                     type="button"
+                    data-sidebar-item
+                    data-sidebar-key={`project-${project.id}`}
                     onClick={() => toggleProject(project.id)}
                     aria-expanded={isExpanded}
                     aria-controls={`project-sessions-${project.id}`}
@@ -522,30 +672,35 @@ export function ProjectSessionList({
                     e.stopPropagation();
                     handleNewSession(project);
                   }}
-                  className="relative z-10 inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:text-text-primary hover:bg-surface-hover transition-colors"
+                  className="needs-full-access relative z-10 inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:text-text-primary hover:bg-surface-hover transition-colors"
                   aria-label={`New pane in ${project.name}`}
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              {isExpanded && projectSessions.length > 0 && (
+              {isExpanded && projectSessions.length > 0 && (() => {
+                const list = readOnly ? null : paneList(project.id, projectSessions);
+                const reorderSignature = list ? list.keys.join('\0') : undefined;
+                return (
                 <div id={`project-sessions-${project.id}`}>
                   {projectSessions.map((session) => (
                     <SessionRow
+                      reorder={list ? reorderPane(list, session.id, session.name || 'Untitled') : undefined}
+                      reorderSignature={reorderSignature}
                       key={session.id}
                       session={session}
                       isActive={activeView === 'sessions' && sidebarNavigationScope === 'repositories' && session.id === activeSessionId}
                       globalIndex={globalSessionIndex.get(session.id) ?? -1}
                       onClick={() => handleSessionClick(session.id, 'repositories')}
-                      onArchive={() => handleArchiveSession(session.id)}
                       onTogglePinned={() => handleTogglePinnedSession(session.id)}
                       rowLayout={sidebarPaneRowLayout}
                       nested
                     />
                   ))}
                 </div>
-              )}
+                );
+              })()}
             </div>
           );
         })}
@@ -572,7 +727,7 @@ export function ProjectSessionList({
 
       {settingsProject && (
         <ProjectSettings
-          project={settingsProject}
+          project={projectById.get(settingsProject.id) ?? settingsProject}
           isOpen={showProjectSettings}
           onClose={() => {
             setShowProjectSettings(false);
@@ -586,11 +741,175 @@ export function ProjectSessionList({
   );
 }
 
+// --- Approvals nav entry ---
 
+/**
+ * Opens Approvals, and clicked again returns to the view you left. Its amber count is
+ * everything waiting on you; at zero it shows none.
+ */
+export function ApprovalsNavRow() {
+  const nav = useApprovalsNav();
+  if (!nav.enabled) return null;
+  return (
+    <button
+      type="button"
+      data-testid="approvals-nav"
+      data-sidebar-item
+      data-sidebar-key="approvals"
+      aria-pressed={nav.open}
+      aria-label={nav.label}
+      title={nav.title}
+      onClick={toggleApprovals}
+      className={cn(
+        SIDEBAR_ROW_BASE,
+        SIDEBAR_ROW_GAP,
+        SIDEBAR_ROW_PADDING,
+        'h-[var(--pane-sidebar-row-height,1.75rem)] my-[var(--pane-sidebar-row-gap,0px)] rounded-md text-[length:var(--pane-sidebar-row-text,13px)] hover:bg-surface-hover hover:text-text-primary',
+        nav.open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary',
+      )}
+    >
+      <Inbox className="h-3.5 w-3.5" aria-hidden="true" />
+      <span>Approvals</span>
+      {nav.count > 0 && (
+        <span className="ml-auto inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning" aria-hidden="true">
+          {nav.count}
+        </span>
+      )}
+    </button>
+  );
+}
+
+// --- Attention inbox footer ---
+
+/** Hosts from the SSH config; hidden when it lists none. A click shows the host's tab in the SSH view. */
+function SshHostsSection({ expanded, onExpandedChange }: { expanded: boolean; onExpandedChange: (expanded: boolean) => void }) {
+  const hosts = useSshHostsStore(s => s.hosts);
+  const rows = useSshHostsStore(s => s.rows);
+  const configured = useMemo(() => new Set(hosts), [hosts]);
+  const openHosts = useSshHostsStore(s => s.openHosts);
+  const openHost = useSshHostsStore(s => s.open);
+  const refresh = useSshHostsStore(s => s.refresh);
+  const activeView = useNavigationStore(s => s.activeView);
+  const activeHost = usePanelStore(s => {
+    const activePanelId = s.activePanels[SSH_HOSTS_SESSION_ID];
+    const panel = s.panels[SSH_HOSTS_SESSION_ID]?.find(candidate => candidate.id === activePanelId);
+    // SAFETY: SSH view tabs are terminal panels, whose custom state is TerminalPanelState.
+    return (panel?.state.customState as TerminalPanelState | undefined)?.sshHost;
+  });
+  const setSidebarNavigationScope = useNavigationStore(s => s.setSidebarNavigationScope);
+
+  if (rows.length === 0) return null;
+  const open = (alias: string, newTab: boolean) => {
+    setSidebarNavigationScope('repositories');
+    void openHost(alias, newTab);
+  };
+
+  return (
+    <div className="contents ph-no-capture" role="group" aria-label="SSH hosts">
+      <div data-testid="ssh-hosts-section-header" className="mt-3 flex h-8 w-full shrink-0 items-center justify-between gap-2 pl-4 pr-3 py-1">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => {
+            if (!expanded) void refresh();
+            onExpandedChange(!expanded);
+          }}
+          data-sidebar-item
+          className={SIDEBAR_SECTION_TOGGLE}
+        >
+          <span className={SIDEBAR_SECTION_LABEL}>SSH hosts</span>
+          <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
+            {expanded ? <ChevronDown className="h-3.5 w-3.5 text-current" /> : <ChevronRight className="h-3.5 w-3.5 text-current" />}
+          </span>
+        </button>
+      </div>
+      {expanded && rows.map(alias => (
+        <div key={alias} className="group/ssh-host relative">
+          <button
+            type="button"
+            data-testid="ssh-host-row"
+            data-sidebar-item
+            title={`ssh ${alias}`}
+            onClick={() => open(alias, false)}
+            onContextMenu={event => {
+              event.preventDefault();
+              if (configured.has(alias)) open(alias, true);
+            }}
+            className={cn(
+              SIDEBAR_ROW_BASE,
+              SIDEBAR_ROW_GAP,
+              SIDEBAR_ROW_PADDING,
+              'h-7 rounded-md pr-8 text-[13px] hover:bg-surface-hover hover:text-text-primary',
+              activeView === 'ssh' && activeHost === alias ? 'bg-surface-hover text-text-primary' : 'text-text-secondary',
+            )}
+          >
+            <Server className="h-3.5 w-3.5 flex-shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{alias}</span>
+          </button>
+          {configured.has(alias) && <button
+            type="button"
+            aria-label={`New terminal on ${alias}`}
+            title={`New terminal on ${alias}`}
+            onClick={() => open(alias, true)}
+            className="peer absolute right-3 top-0.5 inline-flex h-6 w-6 items-center justify-center rounded text-text-tertiary opacity-0 hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-interactive group-hover/ssh-host:opacity-100"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>}
+          {/* The open-tab dot and the hover "+" share one fixed box, so neither shifts the row. */}
+          {openHosts.has(alias) && <span className={cn('pointer-events-none absolute right-3 top-0.5 flex h-6 w-6 items-center justify-center', configured.has(alias) && 'group-hover/ssh-host:invisible peer-focus-visible:invisible')}>
+            <span data-testid="ssh-host-open-dot" role="img" aria-label="Open tab" className="h-1.5 w-1.5 rounded-full bg-interactive" />
+          </span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function AttentionInboxToggle({ sessions, members, showAll, onShowAllChange }: {
+  sessions: readonly Session[];
+  members: ReadonlySet<string>;
+  showAll: boolean;
+  onShowAllChange: (showAll: boolean) => void;
+}) {
+  const hidden = sessions.filter(session => !members.has(session.id));
+  // Only this footer subscribes to live status, so background status changes
+  // rerender one row, not the list.
+  const running = usePanelStore(state => hidden.filter(session => (
+    rollupSessionAgentState(state.agentStatus, state.agentStatusSession, session.id) === 'working'
+  )).length);
+  const idle = hidden.length - running;
+  const summary = [running > 0 && `${running} running`, idle > 0 && `${idle} idle`].filter(Boolean).join(' · ');
+
+  return (
+    <button
+      type="button"
+      data-testid="attention-inbox-toggle"
+      aria-label={showAll ? 'Show only Panes that need you' : 'Show all Panes'}
+      onClick={() => onShowAllChange(!showAll)}
+      className={cn(SIDEBAR_ROW_BASE, SIDEBAR_ROW_GAP, SIDEBAR_ROW_PADDING, 'h-7 rounded-md text-[12px] text-text-tertiary hover:bg-surface-hover hover:text-text-primary')}
+    >
+      <span className="min-w-0 flex-1 truncate tabular-nums">{showAll ? `${members.size} need you` : summary}</span>
+      <span className="flex-shrink-0 font-medium">{showAll ? 'Inbox only' : 'Show all'}</span>
+    </button>
+  );
+}
 
 // --- Session row button content ---
 
-function SessionRowContent({
+/** Same footprint as AgentStatusDot, so the swap never shifts the row. */
+function NotifyWaitingDot({ className }: { className?: string }) {
+  return (
+    <span className={cn('inline-flex h-3 w-3 flex-shrink-0 items-center justify-center', className)} role="status" aria-label="Notify question waiting">
+      <span className="h-2 w-2 rounded-full bg-status-warning ring-status ring-status-warning/20" />
+    </span>
+  );
+}
+
+function NotifyWaitingLabel() {
+  return <span className="ml-auto shrink-0 pl-1 text-[11px] text-status-warning-on-tint">Waiting</span>;
+}
+
+export const SessionRowContent = memo(function SessionRowContent({
   session,
   gs,
   iconColor,
@@ -598,10 +917,12 @@ function SessionRowContent({
   adds,
   dels,
   displayName,
+  repositoryName,
   showActivity,
   showUnviewedCompleted,
   agentDisplayStatus,
   rowLayout,
+  notifyWaiting,
 }: {
   session: Session;
   gs: GitStatus | undefined;
@@ -610,32 +931,55 @@ function SessionRowContent({
   adds: number;
   dels: number;
   displayName?: string;
+  repositoryName?: string;
   showActivity: boolean;
   showUnviewedCompleted: boolean;
   agentDisplayStatus: AgentDisplayStatus;
   rowLayout: SidebarPaneRowLayout;
+  /** A Notify question from this Pane is waiting: an amber dot and "Waiting". */
+  notifyWaiting: boolean;
 }) {
   const title = displayName || gs?.prTitle || session.name || 'Untitled';
+  // A paused Pane is grayed out in place: muted name and icon, the pause glyph in the dot's box, no Waiting mark.
+  const paused = Boolean(session.paused);
+  const waiting = notifyWaiting && !paused;
+  const statusIndicator = (className?: string) => paused
+    ? <PausedGlyph size="sm" className={cn('flex-shrink-0', className)} />
+    : waiting
+      ? <NotifyWaitingDot className={className} />
+      : <AgentStatusDot status={agentDisplayStatus} size="sm" className={cn('flex-shrink-0', className)} />;
+  const titleTone = paused ? 'font-normal text-text-muted' : 'font-medium text-text-primary';
+  const branchIconColor = paused ? 'text-text-disabled' : iconColor;
   const prNumber = gs?.prNumber;
   const PullRequestIcon = gs?.prIsDraft ? GitPullRequestDraft : GitPullRequest;
+  const trailingLabel = waiting && <NotifyWaitingLabel />;
   const showMetadata = Boolean(prNumber || hasDiff || session.worktreeOwnership === 'external');
+  // The repository yields all its space before the Pane name gives up any.
+  const repositoryLabel = repositoryName ? (
+    <span className="min-w-0 shrink-[9999] truncate text-[11px] text-text-muted">{repositoryName}</span>
+  ) : null;
 
   if (rowLayout === 'single') {
     return (
       <div className="flex min-w-0 w-full items-center gap-1.5">
         {prNumber ? (
-          <PullRequestIcon className={`w-3.5 h-3.5 flex-shrink-0 ${iconColor}`} />
+          <PullRequestIcon className={`w-3.5 h-3.5 flex-shrink-0 ${branchIconColor}`} />
         ) : (
-          <GitBranch className={`w-3.5 h-3.5 flex-shrink-0 ${iconColor}`} />
+          <GitBranch className={`w-3.5 h-3.5 flex-shrink-0 ${branchIconColor}`} />
         )}
-        <AgentStatusDot status={agentDisplayStatus} size="sm" className="flex-shrink-0" />
-        <span className={cn(
-          'min-w-0 flex-1 truncate text-[13px] font-medium text-text-primary decoration-status-info decoration-2 underline-offset-4',
-          showActivity && 'animate-sidebar-active-label',
-          showUnviewedCompleted && 'underline decoration-dashed'
-        )}>
-          {title}
+        {statusIndicator()}
+        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span className={cn(
+            'min-w-0 truncate text-[13px] decoration-status-info decoration-2 underline-offset-4',
+            titleTone,
+            showActivity && !paused && 'animate-sidebar-active-label',
+            showUnviewedCompleted && 'underline decoration-dashed'
+          )}>
+            {title}
+          </span>
+          {repositoryLabel}
         </span>
+        {trailingLabel}
       </div>
     );
   }
@@ -643,18 +987,23 @@ function SessionRowContent({
   return (
     <div className="flex min-w-0 w-full items-start gap-1.5">
       {prNumber ? (
-        <PullRequestIcon className={`mt-0.5 w-3.5 h-3.5 flex-shrink-0 ${iconColor}`} />
+        <PullRequestIcon className={`mt-0.5 w-3.5 h-3.5 flex-shrink-0 ${branchIconColor}`} />
       ) : (
-        <GitBranch className={`mt-0.5 w-3.5 h-3.5 flex-shrink-0 ${iconColor}`} />
+        <GitBranch className={`mt-0.5 w-3.5 h-3.5 flex-shrink-0 ${branchIconColor}`} />
       )}
-      <AgentStatusDot status={agentDisplayStatus} size="sm" className="mt-0.5 flex-shrink-0" />
+      {statusIndicator('mt-0.5')}
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className={cn(
-          'min-w-0 truncate text-[13px] font-medium leading-5 text-text-primary decoration-status-info decoration-2 underline-offset-4',
-          showActivity && 'animate-sidebar-active-label',
-          showUnviewedCompleted && 'underline decoration-dashed'
-        )}>
-          {title}
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className={cn(
+            'min-w-0 truncate text-[13px] leading-5 decoration-status-info decoration-2 underline-offset-4',
+            titleTone,
+            showActivity && !paused && 'animate-sidebar-active-label',
+            showUnviewedCompleted && 'underline decoration-dashed'
+          )}>
+            {title}
+          </span>
+          {repositoryLabel}
+          {trailingLabel}
         </span>
         {showMetadata && (
           <span className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[10px] font-semibold leading-3">
@@ -675,7 +1024,7 @@ function SessionRowContent({
       </div>
     </div>
   );
-}
+});
 
 // --- Session row sub-component ---
 
@@ -684,11 +1033,17 @@ interface SessionRowProps {
   isActive: boolean;
   globalIndex: number;
   onClick: () => void;
-  onArchive: () => void;
   onTogglePinned: () => void;
+  /** Attention inbox only: hide the row until the agent works again. */
+  onDismiss?: () => void;
   displayName?: string;
+  repositoryName?: string;
   rowLayout: SidebarPaneRowLayout;
   nested?: boolean;
+  /** Drag and Alt+Up/Down within the row's project. */
+  reorder?: RowReorder;
+  /** Stable key sequence for the row's reorder list so memoized rows update when sibling order changes. */
+  reorderSignature?: string;
 }
 
 interface GitStatusIPCResponse {
@@ -696,16 +1051,16 @@ interface GitStatusIPCResponse {
   gitStatus?: GitStatus;
 }
 
-function SessionRow({
+const SessionRow = memo(function SessionRow({
   session, isActive, globalIndex, onClick,
-  onArchive, onTogglePinned, displayName, rowLayout, nested = false,
+  onTogglePinned, onDismiss, displayName, repositoryName, rowLayout, nested = false, reorder,
 }: SessionRowProps) {
   const [contextMenu, setContextMenu] = useState<CompactSessionMenuState | null>(null);
-  const [localGitStatus, setLocalGitStatus] = useState<GitStatus | undefined>(session.gitStatus);
   const initialGitStatusRequestRef = useRef<string | null>(null);
 
   const hasUnviewedCompletedActivity = usePanelStore(s => Boolean(s.unviewedCompletedActivity[session.id]));
   const agentDisplayStatus = useSessionAgentDisplayStatus(session.id);
+  const notifyWaiting = useNotifyStore(s => paneHasWaitingQuestion(s.snapshot, session.id));
 
   // Queue the initial refresh even when cached status is available, so cached
   // PR state is corrected by the background git/PR refresh path.
@@ -723,7 +1078,7 @@ function SessionRow({
           true
         ) as GitStatusIPCResponse;
         if (res?.success && res.gitStatus) {
-          setLocalGitStatus(res.gitStatus);
+          useSessionStore.getState().updateSessionGitStatus(session.id, res.gitStatus);
         }
       } catch {
         // Silently fail
@@ -732,60 +1087,56 @@ function SessionRow({
     fetchStatus();
   }, [session.id, session.archived, session.status]);
 
-  // Sync from session prop when store updates
-  useEffect(() => {
-    if (session.gitStatus) setLocalGitStatus(session.gitStatus);
-  }, [session.gitStatus]);
+  const gs = session.gitStatus;
 
-  // Listen for background git status updates (e.g., PR enrichment)
-  useEffect(() => {
-    const handler = (e: Event) => {
-      // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-      const detail = (e as CustomEvent<{ sessionId: string; gitStatus: GitStatus }>).detail;
-      if (detail?.sessionId === session.id && detail?.gitStatus) {
-        setLocalGitStatus(detail.gitStatus);
-      }
-    };
-    window.addEventListener('git-status-updated', handler);
-    return () => window.removeEventListener('git-status-updated', handler);
-  }, [session.id]);
-
-  const gs = localGitStatus;
-
-  const iconColor = gs?.prState
-    ? gs.prState === 'MERGED' ? 'text-purple-400'
-    : gs.prState === 'CLOSED' ? 'text-red-400'
-    : 'text-green-400'
-    : session.status === 'running' || session.status === 'initializing'
-    ? 'text-status-success'
-    : session.status === 'error'
-    ? 'text-status-error'
-    : 'text-text-tertiary';
+  const iconColor = paneIconColor(session);
 
   const adds = (gs?.commitAdditions ?? 0) + (gs?.additions ?? 0);
   const dels = (gs?.commitDeletions ?? 0) + (gs?.deletions ?? 0);
   const hasDiff = adds > 0 || dels > 0;
   const showActivity = agentDisplayStatus === 'working';
   const accessibleName = displayName || gs?.prTitle || session.name || 'Untitled';
+  const openButtonRef = useRef<HTMLButtonElement>(null);
+  // The dialog names the Pane as this row does, and focus comes back to the row when it closes.
+  const archive = () => confirmPaneArchive(session, { label: accessibleName, returnFocus: openButtonRef.current });
+  // Composite translucent row tokens over an opaque base to mask the title.
+  const actionSurfaceClassName = cn(
+    'flex h-full items-center bg-surface-secondary transition-opacity group-hover/session:opacity-100 group-focus-within/session:opacity-100',
+    isActive
+      ? 'bg-[linear-gradient(var(--color-surface-selected),var(--color-surface-selected))]'
+      : 'group-hover/session:bg-[linear-gradient(var(--color-surface-hover),var(--color-surface-hover))]'
+  );
 
   return (<>
     <div
+      data-pane-part="sidebar-pane"
+      data-row-key={reorder ? session.id : undefined}
+      {...reorder?.drag}
+      onKeyDown={reorder?.onKeyDown}
       onContextMenu={event => { event.preventDefault(); setContextMenu({ session, x: event.clientX, y: event.clientY }); }}
       className={cn(
-        'group/session relative mx-2 flex w-[calc(100%-1rem)] items-center gap-1 rounded-md pr-2 text-left transition-colors',
+        'group/session relative mx-2 flex w-[calc(100%-1rem)] items-center gap-1 rounded-md text-left transition-colors',
         nested ? 'pl-6' : 'pl-2',
+        // A pinned row's pin stays visible, so its text ends before the pin.
+        session.isFavorite ? 'pr-9' : 'pr-2',
         rowLayout === 'single' ? 'py-1' : 'py-1.5',
         isActive ? 'bg-surface-selected' : 'hover:bg-surface-hover'
       )}
+      data-sidebar-selected={isActive || undefined}
     >
+      {reorder && <DropLine edge={reorder.indicator} />}
       <Tooltip
-        content={<SessionDetailTooltip session={session} gitStatus={localGitStatus} showName showDiffStats={false} globalIndex={globalIndex} />}
+        content={<SessionDetailTooltip session={session} gitStatus={session.gitStatus} showName showDiffStats={false} globalIndex={globalIndex} />}
         side="right"
         interactive
       >
         <button
           type="button"
-          onClick={onClick}
+          ref={openButtonRef}
+          data-row-open
+          data-sidebar-item
+          data-sidebar-key={`pane-${session.id}`}
+          onClick={() => { resumeIfOpenResumes({ kind: 'pane', id: session.id }, Boolean(session.paused)); onClick(); }}
           aria-current={isActive ? 'page' : undefined}
           aria-label={accessibleName}
           className="absolute inset-0 z-0 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
@@ -800,379 +1151,72 @@ function SessionRow({
           adds={adds}
           dels={dels}
           displayName={accessibleName}
+          repositoryName={repositoryName}
           showActivity={showActivity}
           showUnviewedCompleted={hasUnviewedCompletedActivity && !isActive && !showActivity}
           agentDisplayStatus={agentDisplayStatus}
           rowLayout={rowLayout}
+          notifyWaiting={notifyWaiting}
         />
       </div>
 
-      {/* Quick actions stay out of the resting row and appear on hover or
-          keyboard focus; the right-click menu carries the full set. */}
-      <div className="relative z-10 flex flex-shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/session:opacity-100 group-focus-within/session:opacity-100">
-        <button
-          type="button"
-          onClick={(e) => { e.stopPropagation(); onArchive(); }}
-          className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-status-error"
-          title="Archive"
-          aria-label={`Archive ${accessibleName}`}
-        >
-          <Archive className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={(e) => { e.stopPropagation(); onTogglePinned(); }}
-          className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-text-tertiary"
-          title={session.isFavorite ? 'Unpin' : 'Pin'}
-          aria-label={`${session.isFavorite ? 'Unpin' : 'Pin'} ${accessibleName}`}
-        >
-          <Pin className="h-3.5 w-3.5 rotate-45" />
-        </button>
-      </div>
-    </div>
-    <CompactSessionMenu menu={contextMenu} onClose={() => setContextMenu(null)}
-      onArchive={() => { setContextMenu(null); onArchive(); }}
-      onTogglePinned={() => { setContextMenu(null); onTogglePinned(); }} />
-  </>);
-}
-
-// --- Archived Sessions panel (pinned to sidebar bottom) ---
-
-export function ArchivedSessions() {
-  const archivedContentId = useId();
-  const [showArchived, setShowArchived] = useState(false);
-  const [archivedProjects, setArchivedProjects] = useState<Array<Project & { sessions: Session[] }>>([]);
-  const [expandedArchivedProjects, setExpandedArchivedProjects] = useState<Set<number>>(new Set());
-  const [isLoadingArchived, setIsLoadingArchived] = useState(false);
-  const [hasLoadedArchived, setHasLoadedArchived] = useState(false);
-  const [archiveError, setArchiveError] = useState<string | null>(null);
-  const [isDeletingArchived, setIsDeletingArchived] = useState(false);
-  const archiveRequestRef = useRef(0);
-  useEffect(() => () => { archiveRequestRef.current += 1; }, []);
-
-  const [orchestrationRestoreError, setOrchestrationRestoreError] = useState<string | null>(null);
-
-  const setActiveSession = useSessionStore(s => s.setActiveSession);
-  const activeSessionId = useSessionStore(s => s.activeSessionId);
-  const navigateToSessions = useNavigationStore(s => s.navigateToSessions);
-  const orchestrationSessions = useOrchestrationSessionStore(s => s.sessions);
-  const orchestrationAvailability = useOrchestrationSessionStore(s => s.availability);
-  const refreshOrchestrationSessions = useOrchestrationSessionStore(s => s.refresh);
-  const updateOrchestrationSession = useOrchestrationSessionStore(s => s.update);
-  const archivedOrchestrationSessions = useMemo(
-    () => orchestrationSessions
-      .filter(session => isArchivedOrchestrationSession(session))
-      .slice()
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [orchestrationSessions],
-  );
-  const archivedPaneCount = useMemo(
-    () => archivedProjects.reduce((sum, project) => sum + project.sessions.length, 0),
-    [archivedProjects],
-  );
-  const archivedSessionCount = archivedPaneCount + archivedOrchestrationSessions.length;
-  const hasLoadedAnyArchived = hasLoadedArchived || orchestrationAvailability === 'ready';
-
-  const loadArchivedSessions = useCallback(async () => {
-    const request = ++archiveRequestRef.current;
-    try {
-      setIsLoadingArchived(true);
-      const response = await API.sessions.getArchivedWithProjects();
-      if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to load archived panes');
-      }
-      // SAFETY: The named IPC/API channel contract establishes this response payload type.
-      const projects = response.data as Array<Project & { sessions: Session[] }>;
-      if (request !== archiveRequestRef.current) return null;
-      setArchivedProjects(projects);
-      return projects;
-    } catch (cause) {
-      if (request === archiveRequestRef.current) {
-        setArchiveError(cause instanceof Error ? cause.message : 'Failed to load archived panes');
-      }
-      return null;
-    } finally {
-      if (request === archiveRequestRef.current) {
-        setIsLoadingArchived(false);
-        setHasLoadedArchived(true);
-      }
-    }
-  }, []);
-
-  // Archived Panes belong to the active host; reload them once they've been shown.
-  useEffect(() => {
-    if (!hasLoadedArchived) return;
-    return window.electronAPI?.events?.onRemoteDaemonResyncRequested?.(() => { void loadArchivedSessions(); });
-  }, [hasLoadedArchived, loadArchivedSessions]);
-  useEffect(() => {
-    if (!hasLoadedArchived) return;
-    const refresh = () => { void loadArchivedSessions(); };
-    const unsubscribeDeleted = window.electronAPI.events.onSessionDeleted(refresh);
-    const unsubscribeUpdated = window.electronAPI.events.onSessionUpdated(session => {
-      if (session.archived || archivedProjects.some(project => project.sessions.some(pane => pane.id === session.id))) {
-        refresh();
-      }
-    });
-    return () => { unsubscribeDeleted(); unsubscribeUpdated(); };
-  }, [hasLoadedArchived, archivedProjects, loadArchivedSessions]);
-
-  const toggleArchived = useCallback(() => {
-    const next = !showArchived;
-    if (next) {
-      setArchiveError(null);
-      void loadArchivedSessions();
-    }
-    if (next && orchestrationAvailability !== 'unavailable') {
-      void refreshOrchestrationSessions();
-    }
-    setShowArchived(next);
-  }, [loadArchivedSessions, orchestrationAvailability, refreshOrchestrationSessions, showArchived]);
-
-  const toggleArchivedProject = (id: number) => {
-    setExpandedArchivedProjects(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const handleRestoreSession = async (sessionId: string) => {
-    try {
-      await API.sessions.restore(sessionId);
-      loadArchivedSessions();
-    } catch (e) {
-      console.error('Failed to restore session:', e);
-    }
-  };
-
-  const handleRestoreOrchestrationSession = async (sessionId: string) => {
-    setOrchestrationRestoreError(null);
-    try {
-      await updateOrchestrationSession(
-        { sessionId },
-        { archived: false },
-      );
-      // Keep the current chat selected when a historical Session is restored.
-      await refreshOrchestrationSessions();
-    } catch (cause) {
-      setOrchestrationRestoreError(
-        cause instanceof Error ? cause.message : 'Failed to restore Session',
-      );
-    }
-  };
-
-  const handlePermanentDeleteSession = async (session: Session) => {
-    const sessionName = session.name || 'Untitled';
-    const confirmed = window.confirm(
-      `Permanently delete archived pane "${sessionName}"?\n\nThis removes it from Pane history and cannot be undone.`,
-    );
-    if (!confirmed) return;
-
-    try {
-      const response = await API.sessions.permanentDelete(session.id);
-      if (!response.success) {
-        console.error('Failed to permanently delete session:', response.error);
-        return;
-      }
-      if (activeSessionId === session.id) {
-        await setActiveSession(null);
-        navigateToSessions();
-      }
-      loadArchivedSessions();
-    } catch (e) {
-      console.error('Failed to permanently delete session:', e);
-    }
-  };
-
-  const handlePermanentDeleteAllArchived = async () => {
-    if (isDeletingArchived) return;
-    setIsDeletingArchived(true);
-    setArchiveError(null);
-    try {
-      const projects = await loadArchivedSessions();
-      if (!projects) return;
-      const sessionIds = projects.flatMap(project => project.sessions.map(session => session.id));
-      if (sessionIds.length === 0) return;
-      const confirmed = window.confirm(
-        `Permanently delete all ${sessionIds.length} archived panes?\n\nThis removes them from Pane history and cannot be undone.`,
-      );
-      if (!confirmed) return;
-
-      // Only delete the snapshot the user confirmed. A newly archived pane
-      // belongs to the next batch; the server rejects panes restored meanwhile.
-      const errors: string[] = [];
-      for (const sessionId of sessionIds) {
-        try {
-          const response = await API.sessions.permanentDelete(sessionId);
-          if (!response.success) throw new Error(response.error || 'Failed to permanently delete archived panes');
-          if (activeSessionId === sessionId) {
-            await setActiveSession(null);
-            navigateToSessions();
-          }
-        } catch (cause) {
-          errors.push(cause instanceof Error ? cause.message : 'Failed to permanently delete archived panes');
-        }
-      }
-      if (errors.length > 0) setArchiveError(errors.join('; '));
-    } catch (cause) {
-      setArchiveError(cause instanceof Error ? cause.message : 'Failed to permanently delete archived panes');
-    } finally {
-      await loadArchivedSessions();
-      setIsDeletingArchived(false);
-    }
-  };
-
-  const handleSessionClick = (sessionId: string) => {
-    setActiveSession(sessionId);
-    navigateToSessions();
-  };
-
-  return (
-    <div className="px-2 pb-2 pt-1">
-      <div className="group/archived-header flex items-center rounded-md transition-colors hover:bg-surface-hover focus-within:bg-surface-hover">
-        <button
-          type="button"
-          onClick={toggleArchived}
-          aria-expanded={showArchived}
-          aria-controls={archivedContentId}
-          className="min-w-0 flex-1 flex h-7 items-center gap-2 pl-2 pr-1 text-[10px] font-semibold uppercase tracking-wider text-text-tertiary hover:text-text-primary transition-colors"
-        >
-          {showArchived ? (
-            <ChevronDown className="w-3 h-3 flex-shrink-0" />
-          ) : (
-            <ChevronRight className="w-3 h-3 flex-shrink-0" />
-          )}
-          <Archive className="w-3 h-3 flex-shrink-0" />
-          <span>Archived</span>
-        </button>
-        {hasLoadedAnyArchived && archivedPaneCount > 0 && (
+      {/* Each action masks only its own area, inset 2px so the row's focus ring
+          stays whole. A pinned row shows just the pin at rest; hover or
+          keyboard focus reveals Archive as well. */}
+      <div className="absolute inset-y-0.5 right-2 z-10 flex items-center">
+        {onDismiss && (
+          <div className={cn(actionSurfaceClassName, 'pr-0.5 opacity-0')}>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onDismiss(); }}
+              className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-text-primary"
+              title="Dismiss"
+              aria-label={`Dismiss ${accessibleName}`}
+            >
+              <Check className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+        <div className={cn('needs-full-access', actionSurfaceClassName, 'pr-0.5 opacity-0')}>
           <button
             type="button"
-            onClick={handlePermanentDeleteAllArchived}
-            disabled={isDeletingArchived}
-            className="flex-shrink-0 p-1 rounded text-text-muted hover:text-status-error hover:bg-surface-hover transition-colors opacity-0 group-hover/archived-header:opacity-100 group-focus-within/archived-header:opacity-100"
-            title="Permanently delete all archived panes"
-            aria-label="Permanently delete all archived panes"
+            onClick={(e) => { e.stopPropagation(); archive(); }}
+            className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-status-error"
+            title="Archive"
+            aria-label={`Archive ${accessibleName}`}
           >
-            <Trash2 className="w-3 h-3" />
+            <Archive className="h-3.5 w-3.5" />
           </button>
-        )}
-        {hasLoadedAnyArchived && archivedSessionCount > 0 && (
-          <span className="w-8 pr-3 text-right text-[10px] text-text-muted font-normal tabular-nums">
-            {archivedSessionCount}
-          </span>
-        )}
-      </div>
-      {archiveError && (
-        <p role="alert" className="mx-4 py-1 text-xs text-status-error">{archiveError}</p>
-      )}
-      {orchestrationRestoreError && (
-        <p role="alert" className="mx-4 py-1 text-xs text-status-error">{orchestrationRestoreError}</p>
-      )}
-
-      {showArchived && (
-        <div id={archivedContentId} className="pb-2 max-h-[40vh] overflow-y-auto">
-          {isLoadingArchived ? (
-            <div className="px-4 py-2 space-y-2 animate-pulse">
-              {[1, 2, 3].map(i => (
-                <div key={i} className="h-7 bg-surface-tertiary rounded" />
-              ))}
-            </div>
-          ) : (
-            <>
-              <div data-testid="archived-orchestration-sessions" className="pb-1">
-                <p className="px-5 py-1 text-[10px] font-semibold uppercase tracking-wide text-text-muted">Sessions</p>
-                {archivedOrchestrationSessions.length === 0 && <p className="px-5 py-2 text-xs text-text-tertiary">No archived Sessions</p>}
-                {archivedOrchestrationSessions.map(session => (
-                  <div
-                    key={`archived-orchestration-${session.id}`}
-                    data-testid={`archived-orchestration-session-${session.id}`}
-                    className="group/archived relative flex items-center gap-2 pl-8 pr-1 py-1.5 hover:bg-surface-hover transition-colors"
-                  >
-                    <Archive className="h-3 w-3 flex-shrink-0 text-text-muted" />
-                    <span className="min-w-0 flex-1 truncate text-xs text-text-tertiary">
-                      {session.name || 'Untitled'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleRestoreOrchestrationSession(session.id)}
-                      className="relative z-10 flex-shrink-0 rounded p-1 text-text-muted hover:bg-surface-hover hover:text-status-success transition-all opacity-0 group-hover/archived:opacity-100 group-focus-within/archived:opacity-100"
-                      title={`Restore Session ${session.name || 'Untitled'}`}
-                      aria-label={`Restore Session ${session.name || 'Untitled'}`}
-                    >
-                      <ArchiveRestore className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <p className="px-5 py-1 text-[10px] font-semibold uppercase tracking-wide text-text-muted">Worktrees</p>
-              {archivedPaneCount === 0 && <p className="px-5 py-2 text-xs text-text-tertiary">No archived worktrees</p>}
-              {archivedProjects.map(project => {
-                const isExpanded = expandedArchivedProjects.has(project.id);
-                return (
-                  <div key={`archived-${project.id}`}>
-                    <button
-                      type="button"
-                      onClick={() => toggleArchivedProject(project.id)}
-                      aria-expanded={isExpanded}
-                      aria-controls={`archived-project-${project.id}`}
-                      className="w-full flex items-center gap-2 pl-5 pr-4 py-1.5 text-xs text-text-tertiary hover:text-text-secondary hover:bg-surface-hover transition-colors"
-                    >
-                      {isExpanded ? (
-                        <ChevronDown className="w-3 h-3 flex-shrink-0" />
-                      ) : (
-                        <ChevronRight className="w-3 h-3 flex-shrink-0" />
-                      )}
-                      <span className="truncate">{project.name}</span>
-                      <span className="ml-auto text-text-muted text-[10px]">{project.sessions.length}</span>
-                    </button>
-                    {isExpanded && <div id={`archived-project-${project.id}`}>{project.sessions.map(session => (
-                      <div
-                        key={session.id}
-                        className="group/archived relative flex items-center gap-1 pl-8 pr-1 py-1.5 hover:bg-surface-hover transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleSessionClick(session.id)}
-                          aria-label={`Open archived pane ${session.name || 'Untitled'}`}
-                          className="absolute inset-0 z-0 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
-                        />
-                        <div className="relative z-10 pointer-events-none flex-1 text-left min-w-0">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Archive className="w-3 h-3 flex-shrink-0 text-text-muted" />
-                            <span className="text-xs text-text-tertiary truncate">
-                              {session.name || 'Untitled'}
-                            </span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); handleRestoreSession(session.id); }}
-                          className="relative z-10 flex-shrink-0 p-1 rounded text-text-muted hover:text-status-success hover:bg-surface-hover transition-all opacity-0 group-hover/archived:opacity-100 group-focus-within/archived:opacity-100"
-                          title={`Restore ${session.name || 'Untitled'}`}
-                          aria-label={`Restore ${session.name || 'Untitled'}`}
-                        >
-                          <ArchiveRestore className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); handlePermanentDeleteSession(session); }}
-                          className="relative z-10 flex-shrink-0 p-1 rounded text-text-muted hover:text-status-error hover:bg-surface-hover transition-all opacity-0 group-hover/archived:opacity-100 group-focus-within/archived:opacity-100"
-                          title={`Permanently delete ${session.name || 'Untitled'}`}
-                          aria-label={`Permanently delete ${session.name || 'Untitled'}`}
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ))}</div>}
-                  </div>
-                );
-              })}
-            </>
-          )}
         </div>
-      )}
+        <div className={cn('needs-full-access', actionSurfaceClassName, session.isFavorite ? 'opacity-100' : 'opacity-0')}>
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onTogglePinned(); }}
+            className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-text-tertiary"
+            title={session.isFavorite ? 'Unpin' : 'Pin'}
+            aria-label={`${session.isFavorite ? 'Unpin' : 'Pin'} ${accessibleName}`}
+          >
+            <Pin className="h-3.5 w-3.5 rotate-45" />
+          </button>
+        </div>
+      </div>
     </div>
-  );
-}
+    {contextMenu && (
+      <CompactSessionMenu menu={contextMenu} onClose={() => setContextMenu(null)}
+        onArchive={() => { setContextMenu(null); archive(); }}
+        onTogglePinned={() => { setContextMenu(null); onTogglePinned(); }} />
+    )}
+  </>);
+}, (prev, next) => (
+  prev.session === next.session
+  && prev.isActive === next.isActive
+  && prev.globalIndex === next.globalIndex
+  && prev.displayName === next.displayName
+  && prev.repositoryName === next.repositoryName
+  && prev.rowLayout === next.rowLayout
+  && prev.nested === next.nested
+  && Boolean(prev.onDismiss) === Boolean(next.onDismiss)
+  && Boolean(prev.reorder) === Boolean(next.reorder)
+  && (prev.reorder?.indicator ?? null) === (next.reorder?.indicator ?? null)
+  && prev.reorderSignature === next.reorderSignature
+));

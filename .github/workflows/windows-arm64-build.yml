@@ -1,0 +1,49 @@
+name: Windows ARM64 Build
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/build-win.js'
+      - 'scripts/after-pack.js'
+      - 'scripts/build-pane-direct.js'
+      - 'direct/Cargo.toml'
+      - 'direct/Cargo.lock'
+      - 'scripts/verify-packaged-icon.js'
+      - 'package.json'
+      - 'main/package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.npmrc'
+      - '.github/workflows/windows-arm64-build.yml'
+      - '.github/actions/setup-pnpm/**'
+  workflow_dispatch:
+
+# A new push to a PR cancels that PR's in-flight build. A manual run gets its
+# own group, so it is never cancelled.
+concurrency:
+  group: windows-arm64-build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-pnpm
+      # No install scripts: build-win.js downloads the arm64 Electron SQLite
+      # prebuilt itself, so the host-arch rebuild at install was thrown away.
+      # afterPack builds the pane-direct helper (direct/) for each packaged arch.
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build ARM64 installer with target-native SQLite validation
+        run: node scripts/build-win.js arm64
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pane-windows-arm64-validation
+          path: dist-electron/*-Windows-arm64.exe
+          if-no-files-found: error
