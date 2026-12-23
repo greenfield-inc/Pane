@@ -56,6 +56,8 @@ export interface ShortcutMapInput {
   overridesRaw?: KeyboardShortcutOverrides | JsonValue;
   terminalShortcuts?: readonly TerminalShortcut[];
   customCommands?: readonly CustomCommand[];
+  /** Off, the Session Group keys are left out. */
+  sessionGroupsEnabled?: boolean;
   /** Environment used only for the availability badge (`darwin` | `win32` | `linux` | `wsl`). */
   environment: string;
   /** Which keyboard defaults and conflicts are shown for. */
@@ -163,6 +165,7 @@ export function buildShortcutMap(input: ShortcutMapInput): ShortcutMap {
     overrides,
     terminalShortcuts,
     customCommands,
+    sessionGroupsEnabled: input.sessionGroupsEnabled,
     keyPlatform: input.keyPlatform,
   }));
   const conflictIdsByRow = new Map<string, string[]>();
@@ -174,6 +177,7 @@ export function buildShortcutMap(input: ShortcutMapInput): ShortcutMap {
 
   const rows: ShortcutMapRow[] = [];
   for (const entry of KEYBOARD_SHORTCUT_CATALOG) {
+    if (entry.dynamicSlot === 'session-group' && !input.sessionGroupsEnabled) continue;
     let label = entry.label;
     if (entry.dynamicSlot === 'custom-command') {
       const command = customCommands[Number(entry.id.slice(-1))];

@@ -27,6 +27,7 @@ export function TerminalTakenKeys({ persistence, platform }: TerminalTakenKeysPr
     overridesRaw: config.keyboardShortcutOverrides,
     terminalShortcuts: config.terminalShortcuts,
     customCommands: config.customCommands,
+    sessionGroupsEnabled: config.sessionGroupsEnabled,
     environment: resolveShortcutEnvironment(projectEnvironment, HOST_PLATFORM[platform]),
     keyPlatform: terminalKeyPlatform(platform),
     shortcutsEnabled,

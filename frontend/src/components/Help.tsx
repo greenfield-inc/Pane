@@ -100,12 +100,13 @@ function SheetContent({ onClose, onOpenKeyboardShortcuts, onOpenAnswerAllSetting
       overridesRaw: config?.keyboardShortcutOverrides,
       terminalShortcuts: config?.terminalShortcuts,
       customCommands: config?.customCommands,
+      sessionGroupsEnabled: config?.sessionGroupsEnabled,
       environment: rendererPlatform(),
       keyPlatform: rendererKeyPlatform(),
     }).rows,
     answerAll,
     mac,
-  }), [config?.keyboardShortcutOverrides, config?.terminalShortcuts, config?.customCommands, answerAll, mac]);
+  }), [config?.keyboardShortcutOverrides, config?.terminalShortcuts, config?.customCommands, config?.sessionGroupsEnabled, answerAll, mac]);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState<SheetGroupId>(lastViewedGroup);
   const railRef = useRef<HTMLDivElement>(null);

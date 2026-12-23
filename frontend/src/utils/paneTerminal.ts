@@ -44,7 +44,7 @@ export interface PaneKeyRegistry {
   /** An enabled Pane command answers to the key now, or the key starts or finishes a two-step key. */
   isCommandEnabled(event: KeyboardEventLike): boolean;
   /** The key is a Pane key that leaves a full-screen program. */
-  isReleasableFromTui(event: KeyboardEventLike): boolean;
+  isReleasableFromTui(event: KeyboardEventLike, inAgent: boolean): boolean;
   isSequencePending(): boolean;
   /** The key is the first step of an enabled two-step key. */
   startsSequence(event: KeyboardEventLike): boolean;
@@ -210,16 +210,17 @@ export function handleTerminalKey(event: TerminalKeyEvent, terminal: SelectionSo
   }
 
   const { registry } = host;
+  const state = host.state();
   const decision = resolveTerminalKey(event, {
     platform: host.platform,
     bindings: host.bindings(),
-    ...host.state(),
+    ...state,
     hasSelection: terminal.hasSelection(),
     ctrlCCopiesSelection: keyboardStates.get(terminal)?.keyboard.ctrlCCopiesSelection ?? false,
     pane: registry
       ? {
         commandEnabled: registry.isCommandEnabled(event),
-        releasableFromTui: registry.isReleasableFromTui(event),
+        releasableFromTui: registry.isReleasableFromTui(event, state.isCliPanel),
         sequencePending: registry.isSequencePending(),
       }
       : NO_PANE_CLAIMS,

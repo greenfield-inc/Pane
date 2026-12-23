@@ -1288,6 +1288,15 @@ Drag a Session onto a tile to move it there (onto **All** to take it out); a
 Session is in at most one group. Drag tiles to reorder them. In All machines
 the tiles gather the Sessions of every machine.
 
+**⌃1** to **⌃9** (**Alt+1** to **Alt+9** on Windows and Linux) show the group at
+that place in the tiles, and **⌃0** (**Alt+0**) shows All, also while you type
+or a browser tab has focus. Each tile's tooltip shows its key; change them in
+Settings › Shortcuts. They need the tiles on screen, so not with the sidebar
+collapsed. A shell or an agent's prompt gives these keys up only for a group
+that exists; full-screen programs such as vim and tmux keep them. If you turned
+on macOS's own "Switch to Desktop" keys (System Settings › Keyboard › Keyboard
+Shortcuts › Mission Control), macOS takes ⌃ and that number first.
+
 Click the chosen tile again, or any tile's •••, for the group's page: its
 icon, name, description and instructions, each changed in place and saved as
 you go. The page's ••• has **Change icon**, **Rename** and **Delete group…**,

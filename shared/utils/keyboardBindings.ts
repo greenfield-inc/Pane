@@ -3,6 +3,7 @@ import {
   getCatalogEntry,
   KEYBOARD_SHORTCUT_CATALOG,
   scopesOverlap,
+  type ShortcutCatalogEntry,
   type ShortcutScope,
   type TerminalActionId,
 } from '../constants/keyboardShortcuts';
@@ -32,6 +33,8 @@ export interface InterceptionSets {
   bound: Set<string>;
   /** Single chords that leave a full-screen terminal program for Pane. */
   tuiReleasable: Set<string>;
+  /** Single chords that leave an agent's interface for Pane: those, and the ones only agents give up. */
+  agentReleasable: Set<string>;
   /** Single chords taken from a focused browser-tab page. */
   webviewForward: Set<string>;
   /** Two-step keys by first step: the second steps that complete one (any surface). */
@@ -44,6 +47,8 @@ export interface BindingInput {
   overrides?: KeyboardShortcutOverrides | JsonValue;
   terminalShortcuts?: readonly TerminalShortcutBindingInput[] | JsonValue;
   customCommands?: readonly object[] | JsonValue;
+  /** Settings › Advanced › Session Groups: off, its keys belong to nobody. */
+  sessionGroupsEnabled?: boolean;
   /** Gate for platform-limited commands (`darwin`, `win32`, `linux`, `wsl`). */
   platform?: string;
   /** Which keyboard the bindings are matched on. */
@@ -60,7 +65,7 @@ export interface InterceptionBinding {
   id: string;
   chord: string;
   releaseFromTerminal: boolean;
-  releaseInTui: boolean;
+  releaseInTui: ShortcutCatalogEntry['releaseInTui'];
   forwardFromWebview: boolean;
 }
 
@@ -199,7 +204,8 @@ export function collectActiveBindings(input: BindingInput): ActiveBinding[] {
   const bindings: ActiveBinding[] = [];
 
   for (const catalogEntry of KEYBOARD_SHORTCUT_CATALOG) {
-    if (catalogEntry.dynamicSlot && Number(catalogEntry.id.slice(-1)) >= customCount) continue;
+    if (catalogEntry.dynamicSlot === 'session-group' && !input.sessionGroupsEnabled) continue;
+    if (catalogEntry.dynamicSlot === 'custom-command' && Number(catalogEntry.id.slice(-1)) >= customCount) continue;
     if (catalogEntry.platforms && input.platform && !catalogEntry.platforms.includes(input.platform)) continue;
     const chord = resolveEffectiveChord(catalogEntry.id, overrides, input.keyPlatform);
     if (chord) bindings.push({ id: catalogEntry.id, chord, scope: catalogEntry.scope });
@@ -214,6 +220,7 @@ export function collectInterceptionBindings(input: BindingInput): InterceptionBi
   const { overrides } = normalizeKeyboardShortcutOverrides(input.overrides);
   const bindings: InterceptionBinding[] = [];
   for (const catalogEntry of KEYBOARD_SHORTCUT_CATALOG) {
+    if (catalogEntry.dynamicSlot === 'session-group' && !input.sessionGroupsEnabled) continue;
     const chord = resolveEffectiveChord(catalogEntry.id, overrides, input.keyPlatform);
     if (!chord) continue;
     // Unchanged Shift+Arrow/Page and bare function-key defaults stay with
@@ -297,6 +304,7 @@ export function buildInterceptionSets(input: BindingInput): InterceptionSets {
   const sets: InterceptionSets = {
     bound: new Set<string>(),
     tuiReleasable: new Set<string>(),
+    agentReleasable: new Set<string>(),
     webviewForward: new Set<string>(),
     sequences: new Map(),
     webviewSequences: new Map(),
@@ -309,7 +317,8 @@ export function buildInterceptionSets(input: BindingInput): InterceptionSets {
       continue;
     }
     if (binding.releaseFromTerminal) sets.bound.add(binding.chord);
-    if (binding.releaseInTui) sets.tuiReleasable.add(binding.chord);
+    if (binding.releaseInTui === true) sets.tuiReleasable.add(binding.chord);
+    if (binding.releaseInTui) sets.agentReleasable.add(binding.chord);
     if (binding.forwardFromWebview) sets.webviewForward.add(binding.chord);
   }
   return sets;
