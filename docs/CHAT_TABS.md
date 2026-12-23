@@ -291,7 +291,7 @@ Chat tabs don't run in WSL projects or on SSH hosts.
 ## Adapters and versions
 
 The adapters ship inside Pane as exact dependencies in `package.json`:
-`claude-agent-acp` 0.100.0 and `codex-acp` 2.5.0. Nothing is downloaded.
+`claude-agent-acp` 0.119.2 and `codex-acp` 2.17.0. Nothing is downloaded.
 `scripts/verify-chat-adapters.js` fails a packaged build unless each bundled
 adapter starts and answers ACP `initialize`. A build missing its
 adapter says to reinstall Pane.
@@ -305,12 +305,16 @@ Predictions are live only. Reopening a conversation never replays one.
 Before a chat tab starts, `checkAgentCli`
 (`main/src/services/agentChat/adapterSetup.ts`) checks that the installed CLI
 it will run, in the tab's folder and environment, is at least the agent's
-`chat.minimumVersion`: Claude Code 2.1.316, Codex 0.165.0, Cursor 2026.10.22,
+`chat.minimumVersion`: Claude Code 2.1.355, Codex 0.179.0, Cursor 2026.10.22,
 OpenCode 1.18.14. An older one stops the tab with the command that updates it.
 Change an adapter pin only with its agent's `chat.minimumVersion`, and after
 running the chat tab suites against it.
 
 ## Full access
+
+A new Claude chat starts in the `permissions.defaultMode` of your Claude settings.
+With none set, it starts in **Auto** when the model supports it, as `claude` does in a
+terminal.
 
 Full access lets the agent act without asking (D-16). The agents config says
 how each agent gets it:
