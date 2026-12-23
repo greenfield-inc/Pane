@@ -6,6 +6,7 @@ async function openAdvanced(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Remote Access', exact: true }).click();
+  await page.getByRole('tab', { name: 'Tailscale', exact: true }).click();
   await page.getByTestId('settings-content').getByRole('button', { name: 'Advanced', exact: true }).click();
 }
 
@@ -52,6 +53,7 @@ test('a setup port deliberately restored to the default survives an unrelated ho
   await page.evaluate(() => window.electronAPI.remoteDaemon.updateHostConfig({ listenPort: 43004, enabled: true }));
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Remote Access', exact: true }).click();
+  await page.getByRole('tab', { name: 'Tailscale', exact: true }).click();
   await page.getByTestId('settings-content').getByRole('button', { name: 'Set Up Host', exact: true }).click();
   await expect(page.getByLabel('Listen Port', { exact: true })).toHaveValue('43004');
   await page.getByLabel('Listen Port', { exact: true }).fill('42137');
