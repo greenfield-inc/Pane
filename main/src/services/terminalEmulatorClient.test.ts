@@ -79,3 +79,38 @@ describe('RemoteTerminalEmulator', () => {
     expect(Date.now() - started).toBeLessThan(1_000);
   });
 });
+
+it('recovers an existing handle with retained history and its latest dimensions after host exit', async () => {
+  const deadHost = Object.assign(new EventEmitter(), { postMessage: vi.fn(), unref: vi.fn() });
+  const replacement = inProcessEmulatorHost();
+  const reconnect = vi.fn(() => replacement);
+  const emulator = new TerminalEmulatorHostConnection(deadHost).createEmulator(20, 3, {
+    reconnect,
+    replay: () => 'retained\x1b[6n\r\n123456789',
+  });
+  const answers: string[] = [];
+  emulator.onConsoleQuery = answer => answers.push(answer);
+  emulator.write('discarded old history\r\nretained\r\n123456789');
+  emulator.resize(5, 4);
+  deadHost.emit('exit');
+
+  expect((await emulator.refresh()).screenText).toBe('retai\nned\n12345\n6789');
+  // The program got its answer when it first asked, so the replay answers nothing.
+  expect(answers).toEqual([]);
+  emulator.write('\r\nlive\x1b[6n');
+  expect((await emulator.refresh()).screenText).toBe('ned\n12345\n6789\nlive');
+  expect(await emulator.readScrollback(100)).not.toContain('discarded old history');
+  expect(answers).toEqual(['\x1b[4;5R']);
+  expect(reconnect).toHaveBeenCalledOnce();
+  emulator.dispose();
+});
+
+it('does not recreate a disposed terminal when its old host exits', async () => {
+  const host = Object.assign(new EventEmitter(), { postMessage: vi.fn(), unref: vi.fn() });
+  const reconnect = vi.fn(inProcessEmulatorHost);
+  const emulator = new TerminalEmulatorHostConnection(host).createEmulator(20, 3, { reconnect, replay: () => 'finished' });
+  emulator.dispose();
+  host.emit('exit');
+  await expect(emulator.restoreSnapshot()).resolves.toBeNull();
+  expect(reconnect).not.toHaveBeenCalled();
+});

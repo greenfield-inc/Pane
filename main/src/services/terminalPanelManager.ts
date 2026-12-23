@@ -2698,7 +2698,11 @@ export class TerminalPanelManager extends EventEmitter {
       sessionId: panel.sessionId,
       scrollbackBuffer: '',
       alternateScreenBuffer: '',
-      screenEmulator: this.emulatorHost().createEmulator(spawnCols, spawnRows),
+      screenEmulator: this.emulatorHost().createEmulator(spawnCols, spawnRows, {
+        reconnect: this.emulatorHost,
+        replay: () => terminalProcess.scrollbackBuffer + (terminalProcess.isAlternateScreen
+          ? `\x1b[?1049h${terminalProcess.alternateScreenBuffer}` : ''),
+      }),
       lastActivity: new Date(),
       outputGeneration: 0,
       isWSL: !!(wslContext && process.platform === 'win32'),
