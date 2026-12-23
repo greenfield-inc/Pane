@@ -411,8 +411,10 @@ function askerPaneGone(database: NotifyServices['databaseService'], item: Notify
 const CHAT_START_MS = 1_500;
 const CHAT_POLL_MS = 100;
 
-/** The last text typed into each tab without seeing its agent take it, and when that first try began. */
-const unconfirmed = new Map<string, { text: string; since: number }>();
+/** Text typed into a tab without seeing its agent take it, keyed by tab and text, and when that first try began. */
+const unconfirmed = new Map<string, number>();
+/** Terminal tabs being typed into right now: two messages at once would mix in one prompt. */
+const typingInto = new Set<string>();
 
 /**
  * Types replies, owed answers, to-do messages and Session updates only at a live agent's prompt.
@@ -427,8 +429,8 @@ const unconfirmed = new Map<string, { text: string; since: number }>();
  * the agent a turn, a lost one leaves it waiting.
  */
 export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted }: { wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
-  const earlier = wanted ? undefined : unconfirmed.get(panelId);
-  const triedSince = earlier?.text === text ? earlier.since : undefined;
+  const attempt = `${panelId}\n${text}`;
+  const triedSince = wanted ? undefined : unconfirmed.get(attempt);
   const panel = panelManager.getPanel(panelId);
   // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
   if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
@@ -446,23 +448,27 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     if (!tabTakesText(status, agentInForeground)) return 'busy';
     // The Session waker checks its own staged text. Other messages need a prompt that is empty, or that still holds this text.
     if (reported === 'working' && !wanted && composerFor(panelId, text) === 'other') return 'busy';
+    if (typingInto.has(panelId)) return 'busy';
   }
   try {
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
     if (wanted?.() === false) return 'busy';
+    typingInto.add(panelId);
     const since = triedSince ?? Date.now();
     const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, wanted ?? (() => true), triedSince)),
       boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string), inputBytes: boundary.optional(boundary.number) }));
     if (result?.ok === false) {
-      if (!wanted && result.inputBytes) unconfirmed.set(panelId, { text, since });
+      if (!wanted && result.inputBytes) unconfirmed.set(attempt, since);
       return 'busy';
     }
-    unconfirmed.delete(panelId);
+    unconfirmed.delete(attempt);
     return wanted && panel.type === 'chat' && result?.operationId && await chatRefused(panelId, result.operationId) ? 'busy' : 'delivered';
   } catch (error) {
     // Not started yet, say: the next time it's at its prompt, or the next sweep, tries again.
     console.warn(`[Notify] Couldn't type into tab ${panelId} yet:`, error);
     return 'busy';
+  } finally {
+    typingInto.delete(panelId);
   }
 }
 

@@ -599,11 +599,13 @@ export function composerFor(panelId: string, message: string | undefined, justTy
   const screen = snapshot?.screenText;
   if (!screen) return 'other';
   const agentType = snapshot.agentType ?? detectAgentFromScreen(screen);
-  if (detectAgentState(getManifestForAgent(agentType), { screen, oscTitle: '', oscProgress: '' }).state === 'blocked') return 'other';
-  return readComposerFor(message, screen, agentType, {
+  const shows = readComposerFor(message, screen, agentType, {
     typedText: terminalPanelManager.getInputScreenText(panelId),
     ghostText: terminalPanelManager.getGhostScreenText(panelId),
   }, justTyped);
+  // A prompt that holds this message is no menu, even when the words around it read as one: "Do you want to …" above our "Yes".
+  if (shows === 'holds') return shows;
+  return detectAgentState(getManifestForAgent(agentType), { screen, oscTitle: '', oscProgress: '' }).state === 'blocked' ? 'other' : shows;
 }
 
 export function registerRunpaneHandlers(

@@ -4042,6 +4042,51 @@ describe('runpane IPC handlers', () => {
         queue.dispose();
       });
 
+      it.each([
+        // Codex's own question above the composer reads as a menu once a "Yes" is on screen too.
+        ['with a "Yes" under Codex\'s own question', '• Do you want to deploy?', 'answer: Q-5 → Yes (by you)'],
+        ['with a blank line in it', '• Ready', 'reply: M-1 → "Use us-east.\n\nKeep a copy in eu-west."'],
+      ])('%s is submitted to Codex', async (_what, above, text) => {
+        const written = tab(keys => `${above}\n\n› ${keys.length === 1 ? text.replaceAll('\n', '\n  ') : 'Ask Codex to do anything'}\n\n  100% context left`, 'codex');
+        const typed = typeIntoLocalTab(createRegistry(), terminalPanel.id, text);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(await typed).toBe('delivered');
+        expect(written).toEqual([text, '\r']);
+      });
+
+      it('waits its turn while another message is being typed into the same tab', async () => {
+        // A terminal shows typed text a moment later, so each sender would still see an empty composer.
+        const typedAt: number[] = [];
+        const written = tab(keys => {
+          while (typedAt.length < keys.length) typedAt.push(Date.now());
+          const shown = keys.filter((_key, index) => Date.now() - typedAt[index] >= 20);
+          return claude(shown.at(-1) === '\r' ? '' : shown.join(''));
+        });
+        const registry = createRegistry();
+        const both = Promise.all(['answer: Q-5 → us-east (by you)', 'reply: M-1 → "done"'].map(text => typeIntoLocalTab(registry, terminalPanel.id, text)));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(await both).toEqual(['delivered', 'busy']);
+        expect(written).toEqual(['answer: Q-5 → us-east (by you)', '\r']);
+      });
+
+      it('that Pane could not confirm is still known after another message went to the tab', async () => {
+        const type = async (text: string) => {
+          const pending = typeIntoLocalTab(createRegistry(), terminalPanel.id, text);
+          await vi.advanceTimersByTimeAsync(60_000);
+          return pending;
+        };
+        tab(keys => claude(keys.length === 0 ? '' : 'reply: M-1 → "done"'));
+        expect(await type('reply: M-1 → "done"')).toBe('busy');
+        // The agent took it late, then an answer goes first.
+        tab(keys => claude(keys.length === 1 ? keys[0] : ''));
+        expect(await type('answer: Q-5 → us-east (by you)')).toBe('delivered');
+
+        findUserTurnSince.mockResolvedValue({ state: 'taken', file: '/transcript.jsonl' });
+        const written = tab(() => claude(''));
+        expect(await type('reply: M-1 → "done"')).toBe('delivered');
+        expect(written).toEqual([]);
+      });
+
       // Every Enter of the first try is dropped, so the text is still in the composer when Pane stops looking.
       it.each([
         { outcome: 'is sent from the composer when it is still there', holds: notice, taken: false, writes: ['\r'] },
