@@ -39,9 +39,13 @@ describe('readLinkedPage: which files a link in an approval\'s page may open', (
   it('reaches past the first page\'s folder only as far as the approval\'s folders do', async () => {
     expect(await readLinkedPage(start, { href: '../other/page.html' }, [])).toEqual(refused('outside'));
     expect(await readLinkedPage(start, { href: '../other/page.html' }, [work])).toMatchObject(opens(sibling));
-    for (const href of ['../../elsewhere/private.html', '../../work-two/near.html', pathToFileURL(outside).href, outside, '%2e%2e/%2e%2e/elsewhere/private.html', '..\\..\\elsewhere\\private.html']) {
+    for (const href of ['../../elsewhere/private.html', '../../work-two/near.html', pathToFileURL(outside).href, '%2e%2e/%2e%2e/elsewhere/private.html', '..\\..\\elsewhere\\private.html']) {
       expect(await readLinkedPage(start, { href }, [work]), href).toEqual(refused('outside'));
     }
+  });
+
+  it('a bare path on the disk is no way around the folders (a drive path reads as a scheme, as in a browser)', async () => {
+    expect(await readLinkedPage(start, { href: outside }, [work])).toMatchObject({ kind: 'refused' });
   });
 
   it('a page reached by a link widens nothing: `from` only resolves its relative links', async () => {

@@ -52,7 +52,12 @@ function connectionCode(a: IsolatedPane): string {
 }
 
 async function journey(app: ElectronApplication, page: Page, name: string, requests: http.IncomingHttpHeaders[]): Promise<void> {
-  const shot = async (step: string) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}-${step}.png`) }); };
+  const shot = async (step: string) => {
+    if (!SHOTS) return;
+    // A page just shown again paints a moment after it answers.
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: path.join(SHOTS, `${name}-${step}.png`) });
+  };
   const back = page.getByTestId('approval-page-back');
   const forward = page.getByTestId('approval-page-forward');
   await expect(async () => {
@@ -117,6 +122,7 @@ async function journey(app: ElectronApplication, page: Page, name: string, reque
   for (const [link, words] of [['#outside', "Pane won't open salaries.html: it's outside"], ['#gone', "Pane won't open none.html: it's outside"], ['#chat', 'not slack: links']] as const) {
     await click(app, page, link);
     await expect(refused).toContainText(words, { timeout: 15_000 });
+    await expect(page.getByTestId('approval-summary')).not.toContainText('walled off');
     if (link === '#outside') await shot('5-refused');
     await back.click();
     await expect.poll(() => heading(app, page), { timeout: 10_000 }).toBe('pane-page: Checkout plan');

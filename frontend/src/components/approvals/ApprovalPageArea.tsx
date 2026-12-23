@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Globe, type LucideIcon } from 'lucide-react';
 import type { LinkedPageRead } from '../../../../shared/types/approvalPage';
 import type { NotifyItem } from '../../../../shared/types/notify';
@@ -31,6 +31,8 @@ export function ApprovalPageArea({ item, label, icon: Icon, machine, testIds, ch
   const [trail, dispatch] = useReducer(pageTrailReducer, EMPTY_TRAIL);
   const [webview, setWebview] = useState<Electron.WebviewTag | null>(null);
   const [web, setWeb] = useState<WebState | null>(null);
+  /** Linked pages the holding machine wouldn't open, by step: their bar says nothing of how a page runs. */
+  const [refused, setRefused] = useState<readonly number[]>([]);
   const step = trail.at === 0 ? undefined : trail.steps[trail.at - 1];
   const shownWeb = step?.kind === 'web' ? web ?? { title: '', host: hostOf(step.url), canGoBack: false, canGoForward: false } : undefined;
   // Clicks inside the web page are part of the same Back and Forward.
@@ -53,7 +55,7 @@ export function ApprovalPageArea({ item, label, icon: Icon, machine, testIds, ch
           <span className="min-w-0 truncate font-medium text-text-secondary" data-testid={testIds.label ?? 'approval-page-name'}>{name}</span>
           {shownWeb
             ? shownWeb.title && <span className="min-w-0 shrink truncate" data-testid="approval-page-host">· {shownWeb.host}</span>
-            : step?.kind !== 'refused' && <>
+            : step?.kind !== 'refused' && !(step && refused.includes(step.id)) && <>
               {machine && <span className="min-w-0 shrink truncate" data-testid={testIds.machine}>· on {machine}</span>}
               <span className="shrink-0">· {pageSafetyWords()}</span>
             </>}
@@ -62,7 +64,7 @@ export function ApprovalPageArea({ item, label, icon: Icon, machine, testIds, ch
           <Layer place={0} shown={trail.at === 0} dispatch={dispatch}>{children}</Layer>
           {trail.steps.map((entry, index) => (
             <Layer key={entry.id} place={index + 1} shown={trail.at === index + 1} dispatch={dispatch}>
-              {entry.kind === 'page' ? <LinkedPage item={item} step={entry} machine={machine ?? 'this computer'} />
+              {entry.kind === 'page' ? <LinkedPage item={item} step={entry} machine={machine ?? 'this computer'} onRefused={() => setRefused((ids) => [...ids, entry.id])} />
                 : entry.kind === 'web' ? <LinkedWebPage url={entry.url} shown={trail.at === index + 1} onWebview={setWebview} onState={setWeb} />
                   : <Refused message={entry.message} />}
             </Layer>
@@ -98,14 +100,20 @@ function Refused({ message }: { message: string }) {
 }
 
 /** Another local page, read from the machine that holds the approval and walled off as the first one is. */
-function LinkedPage({ item, step, machine }: { item: NotifyItem; step: Extract<PageStep, { kind: 'page' }>; machine: string }) {
+function LinkedPage({ item, step, machine, onRefused }: { item: NotifyItem; step: Extract<PageStep, { kind: 'page' }>; machine: string; onRefused: () => void }) {
   const [read, setRead] = useState<LinkedPageRead | null>(null);
   const { id, machineId } = item;
+  const reportRefused = useRef(onRefused);
+  reportRefused.current = onRefused;
   useEffect(() => {
     let live = true;
     // The web app can't wall a page off, so it follows no link to another one.
     const reading = walledOffHere() ? readLinkedPage({ id, machineId }, step, machine) : Promise.resolve<LinkedPageRead>({ kind: 'refused', message: 'Links to other pages open only in the Pane desktop app.' });
-    void reading.then((result) => { if (live) setRead(result); });
+    void reading.then((result) => {
+      if (!live) return;
+      setRead(result);
+      if (result.kind === 'refused') reportRefused.current();
+    });
     return () => { live = false; };
   }, [id, machineId, step, machine]);
   const name = linkName(step.href);
