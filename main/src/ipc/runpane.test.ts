@@ -3735,6 +3735,25 @@ describe('runpane IPC handlers', () => {
     }
   });
 
+  it('records a message between agents that Pane could not type as undelivered, with the reason', async () => {
+    vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(' Allow deploy?\n\n → Yes\n   No', 'idle', 'pi'));
+    const db = new Database(':memory:');
+    const messages = new AgentMessageService(new AgentMessageStore(db), {
+      panel: panelId => ({ panelId, paneId: session.id, sessionId: null, name: panelId, orchestrator: false, agent: true }),
+      orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
+      isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+    });
+    try {
+      const registry = createRegistry(createServices({ agentMessageService: messages }));
+      const sent = await registry.invokeConnected('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'Is the API frozen?', expectReport: false }], new AbortController().signal, { panelId: 'agent-tab' });
+      expect(sent).toMatchObject({ ok: false, messageId: 'M-1' });
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(messages.show(1).message).toMatchObject({ state: 'undelivered', undeliveredReason: expect.stringMatching(/\S/u) });
+    } finally {
+      db.close();
+    }
+  });
+
   it("puts a file-pointer message's id and reply line on the typed line, and records that line as its text (T-104)", async () => {
     vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-message-pointer-'));

@@ -12,6 +12,8 @@ class FakeHost implements AgentMessageHost {
   orchestrators = new Map<string, string>();
   resumes: string[] = [];
   resumeError: Error | undefined;
+  /** When set, a resume returns false: Pane could not start the tab, and nothing threw. */
+  resumeRefused = false;
   typeResult: MessageTypeResult = 'delivered';
   /** When set, typing waits for this before it finishes (a slow agent prompt). */
   typingGate: Promise<void> | undefined;
@@ -28,6 +30,7 @@ class FakeHost implements AgentMessageHost {
     this.resumes.push(panelId);
     this.onResume?.();
     if (this.resumeError) return Promise.reject(this.resumeError);
+    if (this.resumeRefused) return Promise.resolve(false);
     this.down.delete(panelId);
     return Promise.resolve(true);
   }
@@ -145,6 +148,20 @@ describe('AgentMessageService', () => {
     expect(host.typed.map(entry => entry.text)).toEqual([expect.stringContaining('reply: M-1 → "A"')]);
   });
 
+  it('types the replies a restart left waiting in the order they were sent, once their tab has been resumed', async () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+    host.busy.add('a');
+    await service.reply({ to: 1, body: 'First', callerPanelId: 'b' });
+    await service.reply({ to: 1, body: 'Second', callerPanelId: 'b' });
+    host.busy.delete('a');
+    host.down.add('a');
+    const restarted = new AgentMessageService(new AgentMessageStore(db), host, () => clock);
+    restarted.start();
+    for (let tick = 0; tick < 3; tick += 1) await restarted.flush();
+    expect(host.resumes).toEqual(['a']);
+    expect(host.typed.map(entry => entry.text)).toEqual([expect.stringContaining('"First"'), expect.stringContaining('"Second"')]);
+  });
+
   it('refuses a reply to a message that does not exist, and an empty reply', async () => {
     await expect(service.reply({ to: 9, body: 'A', callerPanelId: 'b' })).rejects.toMatchObject({ code: 'ERR_MESSAGE_NOT_FOUND' });
     service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
@@ -175,17 +192,21 @@ describe('AgentMessageService', () => {
 
   // Must-Fix 4: a resume that throws is a failed resume; after the tries, the reply says why.
 
-  it('counts a resume that throws as failed, and gives up with a saved reason', async () => {
+  it.each([
+    { how: 'throws', resumeError: new Error('the launch command is missing'), reason: 'it would not restart: the launch command is missing' },
+    { how: 'does not start the tab', resumeRefused: true, reason: 'it would not restart' },
+  ])('counts a resume that $how as failed, and gives up with a saved reason', async ({ resumeError, resumeRefused = false, reason }) => {
     host.add('w', 'Worker');
     service.beginMessage({ callerPanelId: 'w', receiverPanelId: 'b', body: 'Q' });
     host.down.add('w');
-    host.resumeError = new Error('the launch command is missing');
+    host.resumeError = resumeError;
+    host.resumeRefused = resumeRefused;
     await service.reply({ to: 1, body: 'A', callerPanelId: 'b' });
     await service.flush();
     await service.flush();
     await service.flush();
     expect(host.resumes).toEqual(['w', 'w', 'w']);
-    expect(service.show(1).replies[0]).toMatchObject({ state: 'undelivered', undeliveredReason: 'it would not restart: the launch command is missing' });
+    expect(service.show(1).replies[0]).toMatchObject({ state: 'undelivered', undeliveredReason: reason });
     const restarted = new AgentMessageService(new AgentMessageStore(db), host, () => clock);
     restarted.start();
     await restarted.flush();

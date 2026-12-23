@@ -994,6 +994,32 @@ describe('chat tab manager', () => {
     expect(userTexts(manager.view('p2'))).toEqual(texts);
   });
 
+  it('Send now pressed twice delivers the message once', { timeout: 30_000 }, async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'op-1', text: 'turn 3' });
+    await expect.poll(() => manager.view('p1').status).toBe('working');
+    manager.send('p1', { operationId: 'op-2', text: 'urgent' });
+    manager.sendNow('p1', 'op-2');
+    manager.sendNow('p1', 'op-2');
+    await expect.poll(() => manager.receipt('p1', 'op-1')?.state, { timeout: 8000 }).toBe('completed');
+    expect(replyText(manager.view('p1')).match(/Heard: urgent/g)).toHaveLength(1);
+  });
+
+  it('Send now sends the message as its own turn when the running one had just ended in the agent', { timeout: 30_000 }, async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const steer = vi.spyOn(ChatTabRuntime.prototype, 'steer').mockResolvedValueOnce('promptRequired');
+    cleanup.push(() => steer.mockRestore());
+    manager.send('p1', { operationId: 'op-1', text: 'turn 1' });
+    await expect.poll(() => manager.view('p1').status).toBe('working');
+    manager.send('p1', { operationId: 'op-2', text: 'urgent', now: true });
+    await expect.poll(() => manager.receipt('p1', 'op-2')?.state, { timeout: 8000 }).toBe('completed');
+    expect(replyText(manager.view('p1'))).toContain('You said: urgent');
+  });
+
   it('Send now keeps the message queued, with a notice, when the agent refuses the steer', { timeout: 30_000 }, async () => {
     const { manager, store, directory } = harness(new MemoryStore(), { SCRIPTED_AGENT_STEER_FAILS: '1' });
     store.add('p1', newTab(directory));
