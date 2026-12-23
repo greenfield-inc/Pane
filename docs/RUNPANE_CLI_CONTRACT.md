@@ -546,7 +546,7 @@ runpane secrets lease <name>... --project <project> [--reason <text>] [--json] [
 runpane secrets lease end --id <lease-id> --yes [--json] [--pane-dir <path>]
 runpane custom-commands list [--json] [--pane-dir <path>]
 runpane custom-commands add --name <name> --command <command> [--resume-mode <mode>] [--initial-template <template>] [--resume-template <template>] --yes [--json] [--pane-dir <path>]
-runpane custom-commands update <name> [--name <new-name>] [--command <command>] [--resume-mode <mode|none>] [--initial-template <template>] [--resume-template <template>] --yes [--json] [--pane-dir <path>]
+runpane custom-commands update <current-name> [--name <new-name>] [--command <command>] [--resume-mode <mode|none>] [--initial-template <template>] [--resume-template <template>] --yes [--json] [--pane-dir <path>]
 runpane custom-commands remove <name> --yes [--json] [--pane-dir <path>]
 runpane custom-commands reorder <name> --to <position> --yes [--json] [--pane-dir <path>]
 runpane devices list [--json] [--pane-dir <path>]

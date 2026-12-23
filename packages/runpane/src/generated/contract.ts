@@ -1050,7 +1050,7 @@ const CONTRACT_SECTION_11 = [
     "name": "custom-commands update",
     "summary": "Change a custom launch command, selected by its exact name: rename it, change its command, or change or clear its resume settings.",
     "usage": [
-      "runpane custom-commands update <name> [--name <new-name>] [--command <command>] [--resume-mode <mode|none>] [--initial-template <template>] [--resume-template <template>] --yes [--json] [--pane-dir <path>]"
+      "runpane custom-commands update <current-name> [--name <new-name>] [--command <command>] [--resume-mode <mode|none>] [--initial-template <template>] [--resume-template <template>] --yes [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "toolsets": [
@@ -4771,7 +4771,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane secrets lease end --id <lease-id> --yes [--json]",
       "  runpane custom-commands list [--json]",
       "  runpane custom-commands add --name <name> --command <command> [resume flags] --yes [--json]",
-      "  runpane custom-commands update <name> [--name <new-name>] [--command <command>] [resume flags] --yes [--json]",
+      "  runpane custom-commands update <current-name> [--name <new-name>] [--command <command>] [resume flags] --yes [--json]",
       "  runpane custom-commands remove <name> --yes [--json]",
       "  runpane custom-commands reorder <name> --to <position> --yes [--json]",
       "  runpane devices list [--json] [--pane-dir <path>]",
@@ -7807,7 +7807,7 @@ const CONTRACT_SECTION_13 = {
       "Commands:",
       "  runpane custom-commands list [--json]",
       "  runpane custom-commands add --name <name> --command <command> [resume flags] --yes [--json]",
-      "  runpane custom-commands update <name> [--name <new-name>] [--command <command>] [resume flags] --yes [--json]",
+      "  runpane custom-commands update <current-name> [--name <new-name>] [--command <command>] [resume flags] --yes [--json]",
       "  runpane custom-commands remove <name> --yes [--json]",
       "  runpane custom-commands reorder <name> --to <position> --yes [--json]",
       "",
@@ -7844,7 +7844,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "custom-commands update": [
       "Usage:",
-      "  runpane custom-commands update <name> [--name <new-name>] [--command <command>] [--resume-mode <mode|none>] [--initial-template <template>] [--resume-template <template>] --yes [--json] [--pane-dir <path>]",
+      "  runpane custom-commands update <current-name> [--name <new-name>] [--command <command>] [--resume-mode <mode|none>] [--initial-template <template>] [--resume-template <template>] --yes [--json] [--pane-dir <path>]",
       "",
       "Changes the entry with exactly this name; only the fields you pass change. --resume-mode none clears the resume settings. A missing name, or one several entries share, is refused.",
       "",
@@ -7913,7 +7913,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane secrets lease end --id <lease-id> --yes [--json]",
       "  runpane custom-commands list [--json]",
       "  runpane custom-commands add --name <name> --command <command> [resume flags] --yes [--json]",
-      "  runpane custom-commands update <name> [--name <new-name>] [--command <command>] [resume flags] --yes [--json]",
+      "  runpane custom-commands update <current-name> [--name <new-name>] [--command <command>] [resume flags] --yes [--json]",
       "  runpane custom-commands remove <name> --yes [--json]",
       "  runpane custom-commands reorder <name> --to <position> --yes [--json]",
       "  runpane panes list [--repo <selector>] [--json]",
@@ -10612,7 +10612,7 @@ const CONTRACT_SECTION_13 = {
       "Commands:",
       "  runpane custom-commands list [--json]",
       "  runpane custom-commands add --name <name> --command <command> [resume flags] --yes [--json]",
-      "  runpane custom-commands update <name> [--name <new-name>] [--command <command>] [resume flags] --yes [--json]",
+      "  runpane custom-commands update <current-name> [--name <new-name>] [--command <command>] [resume flags] --yes [--json]",
       "  runpane custom-commands remove <name> --yes [--json]",
       "  runpane custom-commands reorder <name> --to <position> --yes [--json]",
       "",
@@ -10649,7 +10649,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "custom-commands update": [
       "Usage:",
-      "  runpane custom-commands update <name> [--name <new-name>] [--command <command>] [--resume-mode <mode|none>] [--initial-template <template>] [--resume-template <template>] --yes [--json] [--pane-dir <path>]",
+      "  runpane custom-commands update <current-name> [--name <new-name>] [--command <command>] [--resume-mode <mode|none>] [--initial-template <template>] [--resume-template <template>] --yes [--json] [--pane-dir <path>]",
       "",
       "Changes the entry with exactly this name; only the fields you pass change. --resume-mode none clears the resume settings. A missing name, or one several entries share, is refused.",
       "",
@@ -33458,7 +33458,7 @@ const CONTRACT_SECTION_17 = {
       "mutates": true,
       "arguments": [
         {
-          "name": "<name>",
+          "name": "<current-name>",
           "required": true,
           "description": "The current exact name of the entry to change."
         },
