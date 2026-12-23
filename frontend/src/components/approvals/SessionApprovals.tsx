@@ -5,7 +5,6 @@ import { sessionTodoMachine, sessionTodoScope, useShownHostId } from '../../stor
 import { openSessionApproval, useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { useApprovalSentToastStore } from '../../stores/approvalSentToastStore';
 import { ApprovalColumn } from './ApprovalColumn';
-import { ApprovalOrigin } from './ApprovalOrigin';
 import { firstToOpen, readyCount, sessionApprovals, sessionColumnNext } from './approvalCard';
 import { useSessionApprovals } from './useSessionApprovals';
 import { advanceApproval } from './approvalAdvance';
@@ -88,7 +87,6 @@ export function SessionApprovalColumn({ sessionId, inChat, closeLabel, onClose, 
       onClose={onClose}
       inChat={inChat}
       focused={focused}
-      renderOrigin={(item) => <ApprovalOrigin item={item} />}
       // Send or Close moves on to the Session's next approval (T-88, D-121); after the last one the
       // column goes, back to its "Back to …" place, and after a Send a toast says what was sent
       // (T-156). The chat's status line still names who reads the reply (P7).
