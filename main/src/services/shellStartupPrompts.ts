@@ -29,7 +29,7 @@ export function createShellStartupPromptWatcher(
   const answered = new Set<string>();
   return (data) => {
     if (answered.size === prompts.length) return undefined;
-    // oxlint-disable-next-line eslint/no-control-regex
+    // oxlint-disable-next-line eslint/no-control-regex -- ESC starts the ANSI codes this strips
     recentOutput = `${recentOutput}${data}`.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').slice(-RECENT_OUTPUT_CHARS);
     const prompt = prompts.find(candidate => !answered.has(candidate.name) && candidate.pattern.test(recentOutput));
     if (!prompt) return undefined;

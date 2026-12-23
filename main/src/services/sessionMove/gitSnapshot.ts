@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
+import { windowsProgramToStart } from '../../utils/windowsProgram';
 
 /**
  * Git plumbing for moving a Pane's worktree to another machine.
@@ -79,7 +80,19 @@ function gitEnv(extra: Record<string, string> | undefined): NodeJS.ProcessEnv {
 
 function git(cwd: string, args: string[], options: GitOptions = {}): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', args, {
+    let program: string;
+    try {
+      program = windowsProgramToStart('git', { cwd });
+    } catch (error) {
+      // A missing git reads like any other git failure of this step.
+      reject(new PaneError(
+        'ERR_MOVE_GIT_FAILED',
+        `git ${args.join(' ')} failed in ${cwd}: ${reasonOf(error)}. Nothing further was changed by this step.`,
+        'Install Git for Windows or put git on the PATH, then try the move again.',
+      ));
+      return;
+    }
+    const child = execFile(program, args, {
       cwd,
       env: gitEnv(options.env),
       maxBuffer: MAX_BUFFER,

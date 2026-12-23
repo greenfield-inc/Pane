@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'fs
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkThemeCss } from '../../../shared/types/customTheme';
+import { checkCustomTheme, checkThemeCss, shownWindowBase } from '../../../shared/types/customTheme';
 import type { AppConfig } from '../types/config';
 import { CustomThemeManager, type AppearanceStore } from './customThemeManager';
 
@@ -55,6 +55,31 @@ describe('CustomThemeManager', () => {
     await expect(manager.set(JSON.parse('{"base":"nope"}'), 'folio')).rejects.toThrow(/dusk-oled/);
     await expect(manager.set({ css: '@import url(https://example.com/x.css);' }, 'folio')).rejects.toThrow(/@import/);
     expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it('sets the shape, keeps it through later sets, and refuses one that is not sharp or rounded', async () => {
+    const config = fakeConfig({ appearanceMode: 'fixed', theme: 'dusk' });
+    const manager = new CustomThemeManager(dir, config);
+    await manager.set({ base: 'dusk', corners: 'sharp' }, 'dusk');
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ base: 'dusk', colors: {}, corners: 'sharp' });
+
+    await manager.set({ colors: { '--color-glass': 'rgba(40, 90, 200, 0.9)' } }, 'dusk');
+    expect(manager.getState().theme).toEqual({ base: 'dusk', colors: { '--color-glass': 'rgba(40, 90, 200, 0.9)' }, corners: 'sharp' });
+    expect(shownWindowBase('dusk', manager.getState().theme)).toBe('hybrid');
+
+    await manager.set({ corners: 'rounded' }, 'dusk');
+    expect(shownWindowBase('dusk', manager.getState().theme)).toBe('layers');
+
+    const before = readFileSync(file, 'utf8');
+    await expect(manager.set(JSON.parse('{"corners":"round"}'), 'dusk')).rejects.toThrow(/corners "round" is not a shape.*sharp.*rounded.*Nothing was changed/);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it("a Custom theme without corners takes its base theme's base", () => {
+    expect(shownWindowBase('folio', { base: 'folio', colors: {} })).toBe('hybrid');
+    expect(shownWindowBase('dusk', { base: 'dusk', colors: {} })).toBe('layers');
+    expect(shownWindowBase('dusk', null)).toBe('layers');
+    expect(checkCustomTheme({ base: 'dusk', colors: {}, corners: 'sharp' })).toEqual({ ok: true, theme: { base: 'dusk', colors: {}, corners: 'sharp' } });
   });
 
   it('reset deletes the file and selects the base', async () => {

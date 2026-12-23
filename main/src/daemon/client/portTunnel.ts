@@ -15,6 +15,7 @@ export interface PortTunnel {
   /**
    * Listens for every host port in `hostPorts` that is not listening yet and closes the
    * listeners of ports no longer listed. Resolves to where each port is reachable here.
+   * Calls run one at a time, in order; after `close` they resolve to no ports.
    */
   sync(hostPorts: readonly number[]): Promise<ReadonlyMap<number, number>>;
   close(): Promise<void>;
@@ -52,6 +53,8 @@ export function createPortTunnel(openStream: OpenPortStream): PortTunnel {
   const listeners = new Map<number, PortListener>();
   liveTunnels.add(listeners);
   let closed = false;
+  /** The last sync, settled: the next one starts after it, so two never open the same port. */
+  let lastSync: Promise<void> = Promise.resolve();
 
   const ownLocalPorts = () => new Set([...listeners.values()].map(listener => listener.localPort));
 
@@ -90,35 +93,43 @@ export function createPortTunnel(openStream: OpenPortStream): PortTunnel {
     await Promise.all(listener.servers.map(server => new Promise<void>(resolve => server.close(() => resolve()))));
   };
 
-  return {
-    async sync(hostPorts) {
-      const wanted = new Set(hostPorts);
-      for (const [hostPort, listener] of [...listeners]) {
-        if (wanted.has(hostPort)) continue;
+  const syncNow = async (hostPorts: readonly number[]): Promise<ReadonlyMap<number, number>> => {
+    if (closed) return new Map();
+    const wanted = new Set(hostPorts);
+    for (const [hostPort, listener] of [...listeners]) {
+      if (wanted.has(hostPort)) continue;
+      listeners.delete(hostPort);
+      await shut(listener);
+    }
+    for (const hostPort of wanted) {
+      if (closed) break;
+      if (listeners.has(hostPort)) continue;
+      const listener = await open(hostPort);
+      if (!listener) continue;
+      // A disconnect while this port was opening: the tunnel is gone, so is this listener.
+      if (closed) {
+        await shut(listener);
+        continue;
+      }
+      listeners.set(hostPort, listener);
+      try {
+        recordTunnelListeners();
+      } catch (error) {
+        // A listener hosts cannot recognize could be mirrored back here without end.
         listeners.delete(hostPort);
         await shut(listener);
+        throw error;
       }
-      for (const hostPort of wanted) {
-        if (listeners.has(hostPort)) continue;
-        const listener = await open(hostPort);
-        if (!listener) continue;
-        // A disconnect while this port was opening: the tunnel is gone, so is this listener.
-        if (closed) {
-          await shut(listener);
-          continue;
-        }
-        listeners.set(hostPort, listener);
-        try {
-          recordTunnelListeners();
-        } catch (error) {
-          // A listener hosts cannot recognize could be mirrored back here without end.
-          listeners.delete(hostPort);
-          await shut(listener);
-          throw error;
-        }
-      }
-      tryRecordTunnelListeners();
-      return new Map([...listeners].map(([hostPort, listener]) => [hostPort, listener.localPort]));
+    }
+    tryRecordTunnelListeners();
+    return new Map([...listeners].map(([hostPort, listener]) => [hostPort, listener.localPort]));
+  };
+
+  return {
+    sync(hostPorts) {
+      const sync = lastSync.then(() => syncNow(hostPorts));
+      lastSync = sync.then(() => undefined, () => undefined);
+      return sync;
     },
     async close() {
       closed = true;

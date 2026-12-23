@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { MOVED_DEFAULT_KEYS } from '../../../shared/constants/keyboardShortcuts';
 import { useConfigStore } from '../stores/configStore';
@@ -9,19 +10,30 @@ import { Kbd } from './ui/Kbd';
 
 interface KeymapNoticeProps {
   onOpenKeyboardShortcuts: () => void;
+  /** Another dialog is open, or Pane hasn't yet decided whether to show onboarding or Welcome: wait. */
+  suppressed: boolean;
+  /** Onboarding opened by itself on this launch: a new user, with no old keys to unlearn. */
+  firstRun: boolean;
 }
 
 /**
  * The one-time notice for people who used Pane before the VS Code keymap
- * (D-236): which keys moved, and where to change them back. A fresh install
- * starts with `keymapNotice: 'seen'`, so it never sees this.
+ * (D-236): which keys moved, and where to change them back. It shows at most
+ * once, only to a config Pane saved before the keymap (see
+ * `keymapNoticeForUnmarkedConfig` in main's configManager), and never on top
+ * of onboarding or another dialog. A launch that opens onboarding by itself
+ * marks it seen without showing it.
  */
-export function KeymapNotice({ onOpenKeyboardShortcuts }: KeymapNoticeProps) {
+export function KeymapNotice({ onOpenKeyboardShortcuts, suppressed, firstRun }: KeymapNoticeProps) {
   const config = useConfigStore((state) => state.config);
   const updateConfig = useConfigStore((state) => state.updateConfig);
   // Re-render when the registry rebuilds, so a key changed from here shows at once.
   useHotkeyStore((state) => state.hotkeys);
-  if (config?.keymapNotice !== 'pending') return null;
+  const pending = config?.keymapNotice === 'pending';
+  useEffect(() => {
+    if (pending && firstRun) void updateConfig({ keymapNotice: 'seen' }).catch(() => undefined);
+  }, [pending, firstRun, updateConfig]);
+  if (!pending || suppressed || firstRun) return null;
 
   const { overrides } = normalizeKeyboardShortcutOverrides(config.keyboardShortcutOverrides);
   const platform = rendererKeyPlatform();
@@ -31,7 +43,7 @@ export function KeymapNotice({ onOpenKeyboardShortcuts }: KeymapNoticeProps) {
     <section
       aria-labelledby="keymap-notice-title"
       data-testid="keymap-notice"
-      className="fixed bottom-4 left-1/2 z-fixed w-[380px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-lg border border-border-primary bg-surface-primary p-3 text-text-primary shadow-dropdown"
+      className="fixed bottom-4 left-1/2 z-fixed w-[380px] max-w-[calc(100vw-2rem)] -translate-x-1/2 pane-glass p-3 text-text-primary"
     >
       <div className="flex items-start justify-between gap-2">
         <h2 id="keymap-notice-title" className="text-sm font-semibold">Some keys moved to match VS Code</h2>

@@ -8,6 +8,7 @@ import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { Textarea } from './ui/Textarea';
 import { areKeyboardShortcutsEnabled, useConfigStore } from '../stores/configStore';
+import { useCommittedRef } from '../hooks/useCommittedRef';
 
 export interface CommitResult {
   success: boolean;
@@ -54,10 +55,13 @@ export const CommitDialog: React.FC<CommitDialogProps> = ({
   const titleRef = useRef<HTMLInputElement>(null);
   const keyboardShortcutsEnabled = useConfigStore((state) => areKeyboardShortcutsEnabled(state.config));
 
-  // Set default message
+  // The form starts over each time the dialog opens. The list of changes can reload under an
+  // open dialog with another count, which must leave what the person typed.
+  const fileCountRef = useCommittedRef(fileCount);
   useEffect(() => {
     if (isOpen) {
-      setTitle(`Update ${fileCount} file${fileCount > 1 ? 's' : ''}`);
+      const count = fileCountRef.current;
+      setTitle(`Update ${count} file${count > 1 ? 's' : ''}`);
       setDescription('');
       setError(null);
       setFailure(null);
@@ -74,7 +78,7 @@ export const CommitDialog: React.FC<CommitDialogProps> = ({
 
       return () => window.clearTimeout(focusTimer);
     }
-  }, [isOpen, fileCount]);
+  }, [isOpen, fileCountRef]);
 
   const loadIdentity = useCallback(async () => {
     const request = ++identityRequest.current;

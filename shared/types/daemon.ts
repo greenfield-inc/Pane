@@ -10,7 +10,7 @@ export type {
 /**
  * The Pane and tab whose agent sent a request, as runpane reads them from its environment
  * (PANE_SESSION_ID, PANE_PANEL_ID). Absent for Pane's own UI. Used to refuse what an agent
- * may not do, such as Autopilot answering an approval (D-66); never to grant anything.
+ * may not do, such as closing another tab's approval; never to grant anything.
  */
 export interface PaneDaemonCaller {
   paneId?: string;
@@ -102,11 +102,12 @@ const daemonFrameSchema: BoundarySchema<PaneDaemonFrame> = boundary.union(
 );
 
 export const DAEMON_OWNED_CHANNEL_PREFIXES = [
+  'agent-messages:',
   'agent-usage:',
+  // Only `autopilot:read-doc` and `autopilot:doc-preview` are left: linked files, named for older phones and machines.
   'autopilot:',
   'folders:',
   'logs:',
-  'loops:',
   'todos:',
   'mobile:',
   'notes:',
@@ -122,8 +123,11 @@ export const DAEMON_OWNED_CHANNEL_PREFIXES = [
   'projects:',
   'relay:',
   'prompts:',
+  // Profile sync between your computers (T-63 PR 6).
+  'profile-sync:',
   'resource-monitor:',
   'runpane:',
+  'session-groups:',
   'session-import:',
   'sessions:',
   'ssh-hosts:',
@@ -137,6 +141,7 @@ export const DAEMON_OWNED_CHANNEL_PREFIXES = [
 export const DAEMON_OWNED_EXACT_CHANNELS = [
   'archive:get-progress',
   'archive:retry-cleanup',
+  'archive:dismiss-completed',
   'git:cancel-status-for-project',
   'git:clone-repo',
   'git:commit',
@@ -151,6 +156,8 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   'credentials:shared:apply',
   'notify:switch:get',
   'notify:switch:apply',
+  'experimental:switches:get',
+  'experimental:switches:apply',
   // A desktop pushes, ends and lists secret leases on the machines it saved.
   'secrets:lease:push',
   'secrets:lease:end',
@@ -164,6 +171,8 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   // A Session on another computer types an owed answer into one of this computer's tabs.
   'notify:type-into-tab',
   'notify:summary-page',
+  // The original of an image an approval's page shows shrunk (D-680).
+  'notify:page-image',
   'file:copy',
   'file:delete',
   'file:duplicate',
@@ -180,6 +189,7 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   'file:resolveAbsolutePath',
   'file:search',
   'file:write',
+  'file:close-kept',
   'file:write-binary',
   'file:write-project',
 ] as const;

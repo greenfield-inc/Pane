@@ -23,6 +23,7 @@ which opens on the **Phone** tab. It has four tabs:
 
 Get the iPhone app on the App Store: [Pane - Remote Coding Agents](https://apps.apple.com/app/id6808839038).
 In the EU? [Get it on TestFlight](https://testflight.apple.com/join/eKJmnzXF) for now.
+On Android, [install the APK](ANDROID_APK.md).
 
 After installing it, go back to the pairing page and tap **Open in Pane app**,
 or scan the code again. If the code expired, scan the new one in the dialog.
@@ -48,20 +49,20 @@ every route.
 | Access | What the device can do |
 |---|---|
 | **Full access** (selected) | Everything you can do there: type, run agents, approve, open files. For your own devices. |
-| **Read only** | Sees Sessions, Panes, agent status, transcripts, terminal output, to-dos and loops, live. Can't type, run, approve, open files or see your keys. For a teammate. |
+| **Read only** | Sees Sessions, Panes, agent status, transcripts, terminal output, live. Can't type, run, approve, open files or see your keys. For a teammate. |
 
 A read-only device sees everything your agents and terminals print, including
 any key or password that appears on screen. Pane shows that text as it is.
 These stay with you:
 
-- launch commands, and the settings of repositories, Sessions and loops (scripts,
+- launch commands, and the settings of repositories and Sessions (scripts,
   prompts, profiles);
 - in a chat, approvals and questions waiting on you, and prompts not sent yet;
 - in a tab's state, everything except its kind, title, agent, status, report,
   folder and size;
 - file, diff, browser and log tabs.
 
-An agent's question that waits on you still shows in its to-do and in its report, as
+An agent's question that waits on you still shows in its report, as
 the agent wrote it; you answer it on your own devices.
 
 The computer checks each request, on every route. It answers the reads above
@@ -96,7 +97,8 @@ To change a device's access, remove it, then pair it again.
 3. For a full-access link, the first computer shows **Linked with &lt;computer&gt;**. If you don't
    know that computer, choose **Not you? Unlink &lt;computer&gt;**. That undoes
    the link: your computers and the ones it brought stop reaching each other,
-   and each group stays as it was before.
+   and each group stays as it was before. Computers that came in through it
+   later, even after it left, go with it.
 
 On a computer with no screen, run `runpane link '<link>'` instead. It asks
 before linking (see [When a link asks first](#when-a-link-asks-first)); in a
@@ -131,7 +133,14 @@ group when it pairs, after asking (below).
 **Settings › Remote Access › Computers** shows each computer once, with a
 pill for every route Pane can reach it on and a dot on the route in use.
 Expand a row to see its routes in order, drag them to reorder, add one with
-**Add route** (it opens **Add a device › Computer**), and see who linked it ("Linked by Ana's iPhone"). **Also linked** lists
+**Add route** (it opens **Add a device › Computer**), and see who linked it ("Linked by Ana's iPhone"). **This is my computer** says
+whether the computer's chats are kept on this one to switch to at once: on by
+itself when its Tailscale owner is your login here, and yours to turn on (a
+relay-only computer) or off; **Use Tailscale** goes back to the check. Turning it
+on yourself also lets the computer change the profiles of this one's Sessions over
+its current link; turning it off refuses that on every route. With
+Tailscale signed out here, the row says Pane can't tell whose computer it is
+([SESSIONS.md](SESSIONS.md)). **Also linked** lists
 computers that reach this one but that this one doesn't list; link them back
 to reach them from here. **Watching this computer** lists computers you gave
 read-only access. **Settings › Remote Access › Phones and glasses**
@@ -218,6 +227,15 @@ through a paired phone. This is full access; see
 [Full access or Read only](#full-access-or-read-only) for what a read-only
 device gets.
 
+A dev server preview or HTML file opens through a one-time address the
+computer makes for that page. The address works once within an hour. The
+browser that opens it can then reach that whole dev server (for an HTML file,
+all of Pane's preview files) for 72 hours, until Pane restarts on the computer,
+or until you remove the phone or browser that asked for it.
+**Open in Safari** and **Copy URL** each hand over a new one-time address, so
+Safari, another browser or whoever you send the copied link to gets in. Any
+other browser sees a page that says to open it from Pane.
+
 ## Pair glasses
 
 Glasses pair through the Pane phone app, with a computer the phone has full
@@ -271,14 +289,95 @@ any computer it already paired.
 - Removing a phone also undoes the links it made: computers that phone linked
   stop reaching each other, along with the phones they shared it with. That
   keeps a lost or stolen phone from leaving a way back in. To link them again,
-  pair one phone with each of them.
+  pair one phone with each of them. Glasses the phone paired go too; pair
+  them again from the new phone. Removing a phone from all your computers
+  removes its glasses everywhere too.
 - **Unlink from all your computers**, in a linked computer's expanded row,
   removes that computer from every computer's and phone's list, and the
-  phones you paired through it lose access to it. The other computers in the
+  phones you paired through it lose access to it, with the glasses it or
+  those phones paired. The other computers in the
   group stay linked with each other. A computer also on your
-  tailnet stays as a Tailscale row.
-- **Forget**, on a computer with no Pane relay route or one you watch read-only,
+  tailnet stays as a Tailscale row. See [After an unlink](#after-an-unlink).
+- A computer with **This is my computer** turned off stays in this computer's
+  list, off and **Not linked**, when it leaves, another computer unlinks it, or
+  you remove the phone or computer that linked it. It stays off if you link it
+  again. To remove it, unlink or forget it on this computer.
+- **Forget**, on a computer that isn't linked or one you watch read-only,
   removes it from this computer's list only.
+
+## After an unlink
+
+Each linked computer holds its own link tokens: it asks the others for them,
+signed with its own key, so no computer can hand another computer's token on.
+
+- **Every link is renewed.** When you unlink a computer, each of your other
+  computers replaces the link tokens it gave out, and each asks for new ones.
+  The links between them come back by themselves within moments, open windows
+  included. A computer that was off or asleep is told once it and the
+  computer you unlinked from are both on, also after Pane restarts, and then
+  asks for its own. Until then, the unlinked computer may still reach it.
+- **Computers that came in through it.** Unlink names each computer that was
+  linked through the one you unlink (by its link, or by a phone or computer
+  using it), ticked. Untick one to keep it. **Not you? Unlink** removes them
+  all.
+- **Phones paired through it.** A phone you paired with the unlinked computer
+  loses the access that computer got it on your other computers. A phone
+  paired with any of the others keeps every computer.
+- **What to update.** A linked computer on a Pane from before this stays
+  linked, and **Settings › Remote Access › Computers** lists it under **Not
+  updated yet**. Until it updates, an unlink may leave the unlinked computer a
+  way back to that computer. Update Pane there; once it updates, its tokens
+  are replaced too. The same holds, once, for a computer that was asleep when
+  you updated, until it wakes.
+- **Tailscale.** Unlinking ends the link, not Tailscale access. A computer
+  that reaches this one over your tailnet still can, as **Settings › Remote
+  Access › Tailscale** allows. Remove it from your tailnet, or change who can
+  connect there, to cut that route.
+- **What it already read.** Secrets the computer read while linked stay with
+  it: rotate those secrets. Secret leases pushed to it end when it hears of the
+  unlink.
+
+### A computer whose key was copied
+
+Each computer's relay key stays on it. If a copy of that key was taken while
+the computer was linked (from a backup, or another account on it), the copy
+can ask your other computers for that computer's tokens, and can pose as that
+computer. Unlinking doesn't change that. Give the computer a new key, and link it again:
+
+1. On that computer, quit Pane.
+2. Remove its relay key:
+   - **macOS:** in Terminal, run
+     `security delete-generic-password -s Pane -a secret:relay/computer-key`.
+     With `PANE_DIR` set, the service is `Pane (<that folder>)`. Or open
+     Keychain Access, search for `relay/computer-key`, and delete the item.
+   - **Windows:** open `%USERPROFILE%\.pane\secrets.json` in Notepad, delete
+     the `"relay/computer-key"` entry (its name and value, with the comma
+     between it and the next one), and save.
+   - **Linux:** open `~/.pane/secrets.json` in a text editor, delete the
+     `"relay/computer-key"` entry, and save.
+3. Start Pane. It makes a new key, with a new relay address.
+4. On another computer, choose **Unlink from all your computers** on the old
+   entry, then link the computer again with a new link, and pair its phones
+   again.
+
+Do this on each computer whose key may have been copied.
+
+## Link a computer again
+
+Open a new link from either computer. Before Pane replaces a link it already
+has, it asks the other computer whether that link is still in use, so both
+computers must be on, with Pane open. Right after an unlink, a new link may be
+refused once while the others renew their links; the link is not used, so open
+it again.
+
+- If only one of the two still has the link, link them directly with a new
+  link. Linking through another computer or a phone may not repair it.
+- When a phone or another computer links two computers, each checks the link
+  with the other before it saves it. If one can't answer, the two aren't linked
+  yet: pair the phone or open a link again when both are on.
+- A computer you unlinked that stayed as a Tailscale row goes back to that row
+  when Tailscale confirms it is the same one. If Tailscale can't, it gets a
+  second row; remove the old one.
 
 ## When something goes wrong
 
@@ -288,6 +387,10 @@ any computer it already paired.
   link, open **Add a device › Computer** once, then open the link again.
 - **"&lt;computer&gt; is already linked here with a different key":** that
   computer was reinstalled. Unlink it, then copy a new link.
+- **"&lt;computer&gt; has a link with this computer already and could not confirm
+  that this computer is linking again":** check that phone access is on and
+  connected on the computer that opened the link, then open the same link again.
+  It was not used.
 - **"&lt;computer&gt; uses the relay … and this computer uses …":** set both
   computers to the same relay.
 - **"Reconnecting to &lt;computer&gt;…":** every route failed. The app keeps

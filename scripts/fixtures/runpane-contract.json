@@ -601,7 +601,7 @@
       "--name",
       "farm",
       "--tool-command",
-      "agent-farm run free-range",
+      "agent-farm run greenfield/orchestrator",
       "--agent",
       "claude",
       "--prompt",
@@ -1110,94 +1110,6 @@
       "5000"
     ],
     [
-      "loops",
-      "create",
-      "--repo",
-      "active",
-      "--name",
-      "nightly",
-      "--cron",
-      "0 3 * * *",
-      "--agent",
-      "claude",
-      "--prompt",
-      "Sweep bugs",
-      "--worktree-name",
-      "nightly-sweep",
-      "--paused",
-      "--dry-run",
-      "--yes",
-      "--json"
-    ],
-    [
-      "loops",
-      "create",
-      "--repo=2",
-      "--name=deps",
-      "--cron=0 9 * * 1",
-      "--tool-command",
-      "./scripts/nightly-report.sh",
-      "--prompt-file",
-      "-"
-    ],
-    [
-      "loops",
-      "create",
-      "--session",
-      "new",
-      "--name",
-      "triage",
-      "--cron",
-      "0 9 * * 1-5",
-      "--agent",
-      "claude",
-      "--prompt",
-      "Triage",
-      "--yes"
-    ],
-    [
-      "loops",
-      "update",
-      "--loop",
-      "loop-1",
-      "--cron",
-      "0 4 * * *",
-      "--yes"
-    ],
-    [
-      "loops",
-      "update",
-      "--loop",
-      "loop-1",
-      "--session",
-      "Nightly",
-      "--yes"
-    ],
-    [
-      "loops",
-      "run",
-      "--loop=loop-1",
-      "--yes",
-      "--json"
-    ],
-    [
-      "loops",
-      "pause",
-      "--loop",
-      "loop-1",
-      "--pane-dir",
-      "/tmp/pane"
-    ],
-    [
-      "loops",
-      "list",
-      "--json"
-    ],
-    [
-      "loops",
-      "--help"
-    ],
-    [
       "notify",
       "--ui",
       "options",
@@ -1385,59 +1297,6 @@
       "--json"
     ],
     [
-      "autopilot",
-      "status",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "waiting"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "push",
-      "--item",
-      "n-1",
-      "--note",
-      "Needs a go",
-      "--next",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "push",
-      "--file",
-      "/tmp/plan.html",
-      "--title",
-      "Plan",
-      "--tab",
-      "https://localhost:5173",
-      "--tab=/tmp/notes.md"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "push",
-      "--session",
-      "Release"
-    ],
-    [
-      "watch",
-      "--as",
-      "autopilot",
-      "--kinds",
-      "item.created,item.answered,session.created,session.archived,orchestrator.turn_ended",
-      "--until-event",
-      "--json"
-    ],
-    [
       "inbox",
       "ack",
       "in-1a2b3c4d",
@@ -1453,73 +1312,6 @@
       "ask",
       "--title",
       "Q-39: Run it?"
-    ],
-    [
-      "notify",
-      "--ui",
-      "ask",
-      "--title",
-      "Which?",
-      "--about-session=Release",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "answer",
-      "n-1",
-      "--choice",
-      "Yes",
-      "--note",
-      "Go",
-      "--because",
-      "D-22",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "answer",
-      "n-1",
-      "--approve",
-      "--because=The person said so"
-    ],
-    [
-      "autopilot",
-      "answer",
-      "n-1",
-      "--deny",
-      "--because",
-      "D-23"
-    ],
-    [
-      "autopilot",
-      "answer",
-      "n-1",
-      "--text",
-      "main",
-      "--because",
-      "D-24"
-    ],
-    [
-      "autopilot",
-      "close",
-      "n-1",
-      "--reason",
-      "The PR merged",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "rewrite",
-      "n-1",
-      "--ui",
-      "options",
-      "--title",
-      "Q-3: Which?",
-      "--context",
-      "Why",
-      "--choices=[{\"label\":\"A\"}]",
-      "--links=[{\"label\":\"Notes\",\"url\":\"https://example.com\"}]",
-      "--json"
     ],
     [
       "notify",
@@ -1816,6 +1608,58 @@
       "T-12",
       "--yes",
       "--json"
+    ],
+    [
+      "sessions",
+      "switch-profile",
+      "--session",
+      "Sales Follow Ups",
+      "--profile",
+      "tyler/sales",
+      "--json"
+    ],
+    [
+      "sessions",
+      "switch-profile",
+      "--session",
+      "s1",
+      "--profile",
+      "greenfield/orchestrator",
+      "--variant",
+      "fast",
+      "--agent",
+      "claude",
+      "--new-conversation",
+      "--expect-revision",
+      "7"
+    ],
+    [
+      "sessions",
+      "reload-profile",
+      "--session",
+      "s1",
+      "--json"
+    ],
+    [
+      "run",
+      "--wait",
+      "--timeout",
+      "10m",
+      "--pane",
+      "pane-1",
+      "--json",
+      "--",
+      "make",
+      "build",
+      "--wait"
+    ],
+    [
+      "run",
+      "--wait",
+      "--title",
+      "Tests",
+      "pnpm",
+      "test"
     ]
   ],
   "help": {
@@ -1848,13 +1692,11 @@
     ],
     "npmIncludes": [
       "pnpm dlx runpane@latest",
-      "npx --yes runpane@latest",
-      "runpane loops list"
+      "npx --yes runpane@latest"
     ],
     "pipIncludes": [
       "pipx run runpane",
-      "python -m pip install runpane && python -m runpane setup",
-      "python -m runpane loops list"
+      "python -m pip install runpane && python -m runpane setup"
     ],
     "installIncludes": [
       "--version <latest|vX.Y.Z>",

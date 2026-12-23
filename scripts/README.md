@@ -97,6 +97,27 @@ node scripts/benchmark-startup-milestones.mjs --pane-dir ~/.pane_bench_a1 --home
 The Pane directory also holds the Chromium profile (`chromium-user-data`, whose
 caches every run clears), the main-process probe and the run's log.
 
+## benchmark-session-switch.mjs
+
+Session switch latency on this Mac, A/B (T-87). Each run is
+`tests/session-switch-latency.spec.ts` in one app checkout: real Electron, an
+isolated Pane (its own PANE_DIR, HOME and Electron profile under a temporary
+TMPDIR), the production renderer and the scripted ACP agent. Runs alternate
+between the `--app` checkouts, each of which must be built first. It prints p50
+and p95 from keydown or click to the Session's last message on screen, per
+scenario and chat size, and checks the arrow-key targets on the last app: p95
+≤ 50 ms for a Session shown before, ≤ 100 ms for one not opened since launch.
+A checkout without the arrow-key scenarios reports click and Enter only.
+The `allm-*` scenarios repeat the arrow walks in the All machines view, whose
+rows for this computer follow the cursor too (T-116); a saved machine that
+never answers turns that view on. The held-↓ lines time keydown → the frame
+with the cursor on the next row at 30 Hz, in both views.
+
+```bash
+pnpm build:main && pnpm build:frontend && pnpm electron:rebuild   # in each checkout
+node scripts/benchmark-session-switch.mjs --app base=../t87-p0-switch-leak-benchmark --app change=. --runs 2
+```
+
 ## benchmark-session-output.js
 
 Compares loading terminal history just to count it with an indexed SQLite
@@ -177,7 +198,8 @@ scripts/ci-background.sh wait typecheck
 
 A TCP proxy that drops the link on a schedule shaped like a flapping cellular
 or Tailscale path. Put it between a remote client and a dev host to test
-reconnects. See [Testing remote clients on a flapping link](../CONTRIBUTING.md#testing-remote-clients-on-a-flapping-link).
+reconnects, or add latency with `--latency MS`. See [Testing remote clients on a flapping link](../CONTRIBUTING.md#testing-remote-clients-on-a-flapping-link).
+`tests/remoteRig.ts` uses it to link two isolated Panes ([Measuring another machine's Sessions on one computer](../CONTRIBUTING.md#measuring-another-machines-sessions-on-one-computer)).
 
 ```bash
 node scripts/flapping-link-proxy.mjs --target 127.0.0.1:PORT --seed 1
@@ -241,6 +263,24 @@ thumb, subtle focus ring — that only the accessibility family commits to;
 `THEME_CLASSES`. When adding a theme to `THEME_CLASSES` in
 `shared/types/appearance.ts`, add it to the script's copy too (and to
 `GATED_THEMES` when it should be enforced).
+
+## generate-theme-palettes.mjs
+
+Writes `shared/theme/generatedThemePalettes.ts`: every shipped theme's
+`THEME_COLOR_TOKENS`, resolved from `frontend/src/styles/tokens/colors.css` to
+plain colours (`#rrggbb`, or `rgba()` when translucent) the way Chromium
+computes them, `color-mix()` included. A token a theme never sets is `null`.
+colors.css stays the authored source; the generated file is for code outside
+the desktop's CSS, such as the phone.
+
+```bash
+pnpm generate-theme-palettes           # rewrite the file after editing colors.css
+pnpm generate-theme-palettes --check   # exit 1 when the file is stale
+```
+
+`frontend/src/styles/themePalettes.test.ts` fails, naming each theme and token,
+when the file is stale, and `tests/theme-palettes.spec.ts` checks every colour
+against Chromium.
 
 ## build-win.js
 

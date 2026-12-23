@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NotifyItem, NotifySnapshot } from '../../../shared/types/notify';
 import { notifyFixture } from '../../../tests/fixtures/notifySnapshot';
 import { archiveApprovals, paneHasWaitingQuestion, selectNotifyItems, sendArchived, sessionWaitingCount, subscribeNotify, todosWaitingCount, undoArchive, useNotifyStore, waitingCount, waitingElsewhere } from './notifyStore';
-import { EMPTY_TODO_SCOPE, emptyTodoScope } from '../components/todos/sessionTodos';
+import { EMPTY_TODO_SCOPE, emptyTodoScope } from '../../../shared/sessionTodos';
 import { todoKey } from '../../../shared/todoKey';
 
 const launch = { id: 'session-launch', name: 'Launch', paneId: 'session-launch-pane' };

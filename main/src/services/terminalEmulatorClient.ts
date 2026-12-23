@@ -10,18 +10,29 @@ import {
 
 type Reply = ScreenState | RestoreSnapshot | string | null;
 
-const EMPTY_STATE: ScreenState = { screenText: '', inputScreenText: '', ghostScreenText: '', isAlternateScreen: false, oscTitle: '', oscProgress: '', programStatus: null };
+const EMPTY_STATE: ScreenState = { screenText: '', inputScreenText: '', ghostScreenText: '', isAlternateScreen: false, oscTitle: '', oscProgress: '', programStatus: null, scrollbackFull: false };
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+
+interface PendingRequest {
+  resolve: (reply: Reply) => void;
+  timer: NodeJS.Timeout;
+}
 
 /** Main-side end of an emulator host; one host serves many terminals. */
 export class TerminalEmulatorHostConnection {
   private nextId = 1;
   private nextReq = 1;
   private closed = false;
-  private readonly pending = new Map<number, (reply: Reply) => void>();
+  private readonly pending = new Map<number, PendingRequest>();
   private readonly stateListeners = new Map<number, (state: ScreenState) => void>();
   private readonly queryListeners = new Map<number, () => void>();
+  private readonly consoleQueryListeners = new Map<number, (answer: string) => void>();
+  private readonly resumeListeners = new Map<number, (body: string) => void>();
 
-  constructor(private readonly host: EmulatorHost) {
+  constructor(
+    private readonly host: EmulatorHost,
+    private readonly requestTimeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+  ) {
     host.on('message', (message) => this.onMessage(message));
     host.once('error', (error) => {
       console.error('[TerminalEmulatorHost] emulator thread failed:', error);
@@ -39,10 +50,19 @@ export class TerminalEmulatorHostConnection {
     return new RemoteTerminalEmulator(this, cols, rows);
   }
 
-  register(cols: number, rows: number, onState: (state: ScreenState) => void, onProgramStatusQuery: () => void): number {
+  register(
+    cols: number,
+    rows: number,
+    onState: (state: ScreenState) => void,
+    onProgramStatusQuery: () => void,
+    onProgramResume: (body: string) => void,
+    onConsoleQuery: (answer: string) => void,
+  ): number {
     const id = this.nextId++;
     this.stateListeners.set(id, onState);
     this.queryListeners.set(id, onProgramStatusQuery);
+    this.consoleQueryListeners.set(id, onConsoleQuery);
+    this.resumeListeners.set(id, onProgramResume);
     this.post({ op: 'create', id, cols, rows });
     return id;
   }
@@ -63,15 +83,17 @@ export class TerminalEmulatorHostConnection {
   }
 
   /** Rendered plain-text scrollback plus viewport, once every write sent so far has been parsed. */
-  readScrollback(id: number, maxLines: number): Promise<string | null> {
+  readScrollback(id: number, maxLines: number, joinWrapped?: boolean): Promise<string | null> {
     // SAFETY: the host answers 'scrollback' with a string (or null).
-    return this.request({ op: 'scrollback', id, maxLines }) as Promise<string | null>;
+    return this.request({ op: 'scrollback', id, maxLines, joinWrapped }) as Promise<string | null>;
   }
 
   /** Drop the model; resolves to its final capture, scrollback included. */
   release(id: number): Promise<RestoreSnapshot | null> {
     this.stateListeners.delete(id);
     this.queryListeners.delete(id);
+    this.consoleQueryListeners.delete(id);
+    this.resumeListeners.delete(id);
     // SAFETY: the host answers 'dispose' with a RestoreSnapshot (or null).
     return this.request({ op: 'dispose', id }) as Promise<RestoreSnapshot | null>;
   }
@@ -80,7 +102,12 @@ export class TerminalEmulatorHostConnection {
     if (this.closed) return Promise.resolve(null);
     const req = this.nextReq++;
     return new Promise((resolve) => {
-      this.pending.set(req, resolve);
+      const timer = setTimeout(() => {
+        if (!this.pending.delete(req)) return;
+        resolve(null);
+      }, this.requestTimeoutMs);
+      timer.unref?.();
+      this.pending.set(req, { resolve, timer });
       this.host.postMessage({ ...query, req });
     });
   }
@@ -94,17 +121,33 @@ export class TerminalEmulatorHostConnection {
       this.queryListeners.get(message.id)?.();
       return;
     }
-    this.pending.get(message.req)?.(message.op === 'scrollbackReply' ? message.text : message.state);
+    if (message.op === 'consoleQuery') {
+      this.consoleQueryListeners.get(message.id)?.(message.answer);
+      return;
+    }
+    if (message.op === 'programResume') {
+      this.resumeListeners.get(message.id)?.(message.body);
+      return;
+    }
+    const entry = this.pending.get(message.req);
+    if (!entry) return;
     this.pending.delete(message.req);
+    clearTimeout(entry.timer);
+    entry.resolve(message.op === 'scrollbackReply' ? message.text : message.state);
   }
 
   private close(): void {
     if (this.closed) return;
     this.closed = true;
-    for (const resolve of this.pending.values()) resolve(null);
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.resolve(null);
+    }
     this.pending.clear();
     this.stateListeners.clear();
     this.queryListeners.clear();
+    this.consoleQueryListeners.clear();
+    this.resumeListeners.clear();
   }
 }
 
@@ -131,15 +174,30 @@ export class RemoteTerminalEmulator {
   private final: Promise<RestoreSnapshot | null> | null = null;
   /** Answers a program's `OSC 7501 ; ? ST` feature-detection query. */
   onProgramStatusQuery: (() => void) | undefined;
+  /**
+   * Receives this terminal's answer to each device-attributes, device-status
+   * and cursor-position request, in the order the terminal printed them.
+   */
+  onConsoleQuery: ((answer: string) => void) | undefined;
+  /** Receives the body of each OSC 7577 resume report the terminal printed. */
+  onProgramResumeReport: ((body: string) => void) | undefined;
 
   constructor(private readonly host: TerminalEmulatorHostConnection, cols: number, rows: number) {
     this.id = host.register(cols, rows, (state) => {
       this.cached = state;
-    }, () => this.onProgramStatusQuery?.());
+    }, () => this.onProgramStatusQuery?.(), (body) => this.onProgramResumeReport?.(body), (answer) => this.onConsoleQuery?.(answer));
   }
 
   get state(): ScreenState {
     return this.cached;
+  }
+
+  /**
+   * False once the model is gone: disposed, or its host died. Nothing then
+   * reaches `onProgramStatusQuery`, `onConsoleQuery` or `onProgramResumeReport`.
+   */
+  get isLive(): boolean {
+    return !this.final && !this.host.isClosed;
   }
 
   write(data: string): void {
@@ -179,8 +237,8 @@ export class RemoteTerminalEmulator {
   }
 
   /** Null once disposed, so callers fall back to persisted scrollback. */
-  readScrollback(maxLines: number): Promise<string | null> {
-    return this.final ? Promise.resolve(null) : this.host.readScrollback(this.id, maxLines);
+  readScrollback(maxLines: number, joinWrapped?: boolean): Promise<string | null> {
+    return this.final ? Promise.resolve(null) : this.host.readScrollback(this.id, maxLines, joinWrapped);
   }
 
   /** Stop the model; later reads return its final capture, scrollback included. */

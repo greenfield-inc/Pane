@@ -1,11 +1,12 @@
-import { router, type Href } from 'expo-router';
+import { router, useNavigationContainerRef, type Href } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { createContext, use } from 'react';
 import { Dimensions } from 'react-native';
 import { create } from 'zustand';
 
 import { secureStore } from '@/auth/secureStore';
-import { screenCount, topScreen, type NavigationState, type ScreenToReopen } from '@/features/app/reopenScreen';
+import { overlayOnTop, screenCount, screenUnderSheet, topScreen, type NavigationState, type ScreenToReopen } from '@/features/app/reopenScreen';
+import { useDuo } from '@/features/duo/duoStore';
 
 import { isWide, type Orientation, type WindowSize } from './windowRule';
 
@@ -18,6 +19,10 @@ interface WideLayoutState {
   open: ScreenToReopen | null;
   /** Screens in the stack, its root included and sheets left out. */
   depth: number;
+  /** The key of the screen a sheet is open over: it steps back behind the sheet. */
+  underSheet: string | null;
+  /** When the column last replaced what was open beside it (ms): the screen appearing next slides in. */
+  switching: number;
   /** The column's search has the keyboard: the screen beside it stays put. */
   searching: boolean;
   /** The person collapsed Home to its rail. Remembered on the phone. */
@@ -29,6 +34,8 @@ interface WideLayoutState {
   setWindow(window: WindowSize): void;
   setStack(root: NavigationState | undefined): void;
   setSearching(searching: boolean): void;
+  /** Whether the screen appearing now replaces another beside the column; reading it clears it. */
+  takeSwitch(): boolean;
   setCollapsed(collapsed: boolean, options?: { search?: boolean }): void;
   /** Keeps the dragged width for this orientation; null goes back to the default. */
   setColumnWidth(orientation: Orientation, width: number | null): void;
@@ -62,6 +69,8 @@ export const useWideLayout = create<WideLayoutState>((set, get) => ({
   wide: isWide(initial),
   open: null,
   depth: 1,
+  underSheet: null,
+  switching: 0,
   searching: false,
   collapsed: false,
   searchRequested: false,
@@ -70,7 +79,17 @@ export const useWideLayout = create<WideLayoutState>((set, get) => ({
   setStack: root => {
     const open = topScreen(root);
     const depth = screenCount(root);
-    set(state => (sameScreen(state.open, open) && state.depth === depth ? state : { open, depth }));
+    const underSheet = screenUnderSheet(root);
+    const state = get();
+    if (sameScreen(state.open, open) && state.depth === depth && state.underSheet === underSheet) return;
+    set({ open, depth, underSheet });
+  },
+  takeSwitch: () => {
+    const { switching } = get();
+    if (switching === 0) return false;
+    set({ switching: 0 });
+    // A screen that appears long after (the push opened nothing new) doesn't count.
+    return Date.now() - switching < 1_000;
   },
   setSearching: searching => set({ searching }),
   setCollapsed: (collapsed, options) => {
@@ -141,15 +160,30 @@ export function screenJustClosed(): boolean {
 export const InColumn = createContext(false);
 
 /**
+ * The width the open screen will have once the current column change lands. While the column moves,
+ * the screen is laid out wider than that (so its edge never shows), and a layout rule that reads its
+ * own width, such as whether a Session splits into two columns, would flicker into the wide answer and
+ * back. Null when Home isn't docked.
+ */
+export const LandingWidth = createContext<number | null>(null);
+
+/**
  * How Home opens a Pane, a Session or a question. In the column it replaces what is open beside it,
- * so Back leaves it for "Nothing open"; tapping what is already open does nothing. On a phone it
- * opens over Home, as always.
+ * so Back leaves it for "Nothing open"; tapping what is already open closes a sheet over it (New
+ * Session), or else does nothing. On a phone it opens over Home, as always.
  */
 export function useOpenFromHome(): (href: ScreenToReopen) => void {
   const inColumn = use(InColumn);
+  const navigation = useNavigationContainerRef();
   return href => {
     if (!inColumn) return router.push(href as Href);
-    if (sameScreen(useWideLayout.getState().open, href)) return;
+    const open = useWideLayout.getState().open;
+    if (sameScreen(open, href)) {
+      if (overlayOnTop(navigation.getRootState())) router.back();
+      return;
+    }
+    // Something was open: the new screen slides in over it (ScreenMotion). On the unfolded Duo it takes its place at once.
+    if (open && !useDuo.getState().active) useWideLayout.setState({ switching: Date.now() });
     // Both in one frame: the stack never draws its root in between.
     if (router.canDismiss()) router.dismissTo('/');
     router.push(href as Href);

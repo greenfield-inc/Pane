@@ -276,10 +276,10 @@ describe('besideOf', () => {
     expect(besideOf({ ...worker, relay: { inboxItemId: 'in-1', worker: 'api-fix', question: 'q' } }, 'local')).toMatchObject({ kind: 'session', paneId: 'session-pane' });
   });
 
-  it("shows the Session Autopilot's item is about, or Autopilot", () => {
+  it("shows the Session an old Autopilot item is about, or only its name: Autopilot was removed (D-770)", () => {
     const own = { name: 'Autopilot', agent: 'Claude', paneId: '__autopilot_owner', panelId: 'owner-tab', autopilot: true };
-    expect(besideOf(item('a', 1, { source: own }), 'local')).toEqual({ kind: 'autopilot' });
-    expect(besideOf(item('a', 1, { source: own, connected: { kind: 'autopilot', id: 'autopilot', name: 'Autopilot' } }), 'local')).toEqual({ kind: 'autopilot' });
+    expect(besideOf(item('a', 1, { source: own }), 'local')).toEqual({ kind: 'none', name: 'Autopilot' });
+    expect(besideOf(item('a', 1, { source: own, connected: { kind: 'autopilot', id: 'autopilot', name: 'Autopilot' } }), 'local')).toEqual({ kind: 'none', name: 'Autopilot' });
     expect(besideOf(item('a', 1, { source: own, connected: { kind: 'session', id: 's9', name: 'Sales', paneId: 'p9' } }), 'local'))
       .toEqual({ kind: 'session', sessionId: 's9', paneId: 'p9', name: 'Sales' });
   });

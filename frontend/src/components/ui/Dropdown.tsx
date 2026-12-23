@@ -6,6 +6,7 @@ import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { Kbd } from './Kbd';
 import { initialActiveIndex } from './dropdownNavigation';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
+import { useGlassExit } from '../../hooks/useGlassExit';
 import { Tooltip } from './Tooltip';
 import { Check } from 'lucide-react';
 
@@ -125,7 +126,6 @@ export function Dropdown({
   style,
 }: DropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [, setActualPosition] = useState<'bottom-left' | 'bottom-right' | 'top-left' | 'top-right'>('bottom-right');
   const [activeIndex, setActiveIndex] = useState(-1);
   const menuId = useId();
   const portalContainer = usePortalContainer();
@@ -134,9 +134,11 @@ export function Dropdown({
   const triggerRef = useRef<HTMLElement>(null);
   const contextFocus = useRef<HTMLElement | null>(null);
   const touchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const menu = useGlassExit(isOpen, contentRef);
 
-  const openContextMenu = () => {
-    contextFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  /** `focusBefore`: what had focus before the trigger took it, when the caller moved focus first. */
+  const openContextMenu = (focusBefore: Element | null = document.activeElement) => {
+    contextFocus.current = focusBefore instanceof HTMLElement && focusBefore !== document.body ? focusBefore : null;
     setActiveIndex(initialActiveIndex(items, selectedId));
     setIsOpen(true);
     onOpenChange?.(true);
@@ -170,6 +172,8 @@ export function Dropdown({
     item.onClick?.();
 
     if (item.closeOnSelect ?? closeOnSelect) {
+      // A chosen item hands over to what it opens: the menu goes at once, not fading.
+      menu.skipFade();
       handleClose();
     }
   };
@@ -187,17 +191,17 @@ export function Dropdown({
         ? current
         : initialActiveIndex(items, selectedId),
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps -- re-seeds on open and on item count, not on every new items array
   }, [isOpen, items.length]);
 
   // Roving tabindex: DOM focus follows the active item. If there are no regular
-  // items, focus the footer control marked data-autofocus (such as the current choice), else the
-  // first one, so footer-only menus remain usable.
+  // items, focus the footer element marked data-autofocus (such as the current choice, or a
+  // tabIndex -1 container the arrow keys skip), else the first control, so footer-only menus remain usable.
   useLayoutEffect(() => {
     if (!isOpen) return;
     const controls = getMenuControls(contentRef.current);
     const target = controls.find(control => control.dataset.dropdownItemIndex === String(activeIndex))
-      ?? controls.find(control => control.hasAttribute('data-autofocus')) ?? controls[0];
+      ?? contentRef.current?.querySelector<HTMLElement>('[data-autofocus]') ?? controls[0];
     target?.focus();
   }, [isOpen, activeIndex, formLabel]);
 
@@ -237,7 +241,9 @@ export function Dropdown({
       case 'Tab':
         // Deliberately not preventDefault: close, and let Tab continue from the trigger
         // that handleClose refocuses. Otherwise focus escapes the portal (which sits at
-        // the end of <body>) while the menu stays open.
+        // the end of <body>) while the menu stays open. It goes at once, not fading:
+        // a closing menu left in the DOM would move where Tab continues from.
+        menu.skipFade();
         handleClose();
         break;
       // Escape is handled by the document listener below.
@@ -246,8 +252,9 @@ export function Dropdown({
     }
   };
 
-  // Fixed position for portal rendering
-  const [fixedStyle, setFixedStyle] = useState<CSSProperties>({});
+  // Keep the portal out of document flow even before measurement. Focusing a
+  // tall menu in normal flow can scroll its trigger to the wrong side on frame one.
+  const [fixedStyle, setFixedStyle] = useState<CSSProperties>({ position: 'fixed' });
 
   // Smart positioning for auto mode. Must run BEFORE paint: fixedStyle
   // persists across closes, so the first open after mount used to paint the
@@ -264,28 +271,24 @@ export function Dropdown({
       const el = contextMenu ? triggerRef.current : dropdownRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const rectKey = `${rect.top},${rect.left},${rect.width},${rect.height}`;
+      const viewportHeight = window.innerHeight;
+      const viewportWidth = window.innerWidth;
+      const rectKey = `${rect.top},${rect.left},${rect.width},${rect.height},${viewportWidth},${viewportHeight}`;
       if (rectKey === lastRectKey) return;
       lastRectKey = rectKey;
 
-      const viewportHeight = window.innerHeight;
-      const viewportWidth = window.innerWidth;
-
-      // If there's less than 200px below the element, show it above
+      // Honor the preferred side when there's room. A trigger scrolled against
+      // either edge needs the same fallback, including a menu that opens up.
       const spaceBelow = viewportHeight - rect.bottom;
-      const shouldShowAbove = spaceBelow < 200;
-
-      if (position === 'auto') {
-        setActualPosition(shouldShowAbove ? 'top-right' : 'bottom-right');
-      } else {
-        setActualPosition(position);
-      }
+      const shouldShowAbove = position.startsWith('top')
+        ? rect.top >= 200 || rect.top > spaceBelow
+        : spaceBelow < 200 && rect.top > spaceBelow;
 
       // Calculate fixed position for portal
       const gap = 8;
       const edgePadding = 16; // breathing room from viewport edge
       const pos: CSSProperties = { position: 'fixed' };
-      if (shouldShowAbove || position === 'top-left' || position === 'top-right') {
+      if (shouldShowAbove) {
         pos.bottom = viewportHeight - rect.top + gap;
         pos.maxHeight = rect.top - gap - edgePadding;
       } else {
@@ -305,7 +308,7 @@ export function Dropdown({
       if (alignLeft) {
         pos.left = Math.max(8, Math.min(rect.left, viewportWidth - 8 - menuWidth));
       } else {
-        pos.right = Math.max(8, viewportWidth - rect.right);
+        pos.right = Math.max(8, Math.min(viewportWidth - rect.right, viewportWidth - 8 - menuWidth));
       }
       // When width="full", match the trigger's width instead of using CSS w-full
       // (portal renders to body, so w-full = viewport width, not trigger width)
@@ -324,6 +327,15 @@ export function Dropdown({
     });
     return () => cancelAnimationFrame(raf);
   }, [isOpen, position, width, contextMenu]);
+
+  // The first focus runs before the portal gets its height limit. A choice
+  // deep in the list can otherwise start outside the scrollable area.
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (isOpen && fixedStyle.maxHeight && focused instanceof HTMLElement && contentRef.current?.contains(focused)) {
+      focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [isOpen, fixedStyle.maxHeight]);
 
   // Handle click outside
   useEffect(() => {
@@ -372,10 +384,16 @@ export function Dropdown({
       <Slot
         ref={triggerRef}
         onClick={contextMenu ? undefined : handleToggle}
-        onContextMenu={contextMenu ? event => { event.preventDefault(); triggerRef.current?.focus(); openContextMenu(); } : undefined}
+        onContextMenu={contextMenu ? event => {
+          event.preventDefault();
+          // Where focus was (a terminal, a message box) gets it back when the menu closes.
+          const focusBefore = document.activeElement;
+          triggerRef.current?.focus();
+          openContextMenu(focusBefore);
+        } : undefined}
         onPointerDown={contextMenu ? event => {
           clearTouch();
-          if (event.pointerType === 'touch') touchTimer.current = setTimeout(openContextMenu, 500);
+          if (event.pointerType === 'touch') touchTimer.current = setTimeout(() => openContextMenu(), 500);
         } : undefined}
         onPointerUp={contextMenu ? clearTouch : undefined}
         onPointerCancel={contextMenu ? clearTouch : undefined}
@@ -398,19 +416,22 @@ export function Dropdown({
       </Slot>
 
       {/* Dropdown Menu - rendered via portal to escape overflow clipping */}
-      {isOpen && createPortal(
+      {menu.shown && createPortal(
         <div
-          id={menuId}
+          id={menu.closing ? undefined : menuId}
           ref={contentRef}
-          role={formLabel ? 'dialog' : 'menu'}
+          // Closed, it stays while its glass fades out, out of reach.
+          data-state={menu.closing ? 'closed' : 'open'}
+          data-side={fixedStyle.bottom !== undefined ? 'top' : fixedStyle.top !== undefined ? 'bottom' : undefined}
+          aria-hidden={menu.closing || undefined}
+          inert={menu.closing}
+          role={menu.closing ? undefined : formLabel ? 'dialog' : 'menu'}
           aria-label={formLabel ?? menuLabel}
           aria-orientation={formLabel ? undefined : 'vertical'}
           onKeyDown={handleMenuKeyDown}
           className={cn(
             'z-[10000] pointer-events-auto',
-            'bg-surface-primary rounded-lg shadow-dropdown',
-            'border border-border-primary',
-            'overflow-hidden',
+            'pane-glass overflow-hidden',
             width !== 'full' && widthClasses[width],
             menuClassName
           )}
@@ -483,7 +504,7 @@ export function Dropdown({
                 return (
                   <React.Fragment key={item.id}>
                     {item.separatorBefore && index > 0 ? (
-                      <hr className="my-1 border-0 border-t border-border-primary" />
+                      <hr className="pane-glass-divider my-1 border-0 border-t border-border-primary" />
                     ) : separateVariants && index > 0 && items[index - 1].variant !== item.variant && (
                       <div className="h-2" />
                     )}
@@ -504,7 +525,7 @@ export function Dropdown({
 
               {footer && (
                 <>
-                  {items.length > 0 && <div className="border-t border-border-secondary my-1.5" />}
+                  {items.length > 0 && <div className="pane-glass-divider border-t border-border-secondary my-1.5" />}
                   {footer instanceof Function ? footer({ close: handleClose }) : footer}
                 </>
               )}

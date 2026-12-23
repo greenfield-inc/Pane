@@ -28,7 +28,7 @@ Merging the PR to `main` does not release the desktop app.
 | Create the VMs, addresses, firewall and uptime checks | The deploy service account needs `roles/compute.admin`, `roles/secretmanager.admin`, `roles/monitoring.editor`, `roles/serviceusage.serviceUsageAdmin`, and `roles/iam.serviceAccountUser` on `pane-push-sender` |
 | Four e2-small VMs and four static IPv4 addresses | Billing on `pane-pwa-preview`, about $60 to $75 a month |
 | Store the APNs key in Secret Manager (once) | The Pane app's `.p8` key, and `gcloud` signed in as an account with Secret Manager admin on the project |
-| Android app links (`assetlinks.json`) | The SHA-256 of the Play app signing certificate (Play Console › App integrity) |
+| Android app links (`assetlinks.json`) | `PANE_RELAY_ANDROID_CERT_SHA256`, a comma-separated list of the SHA-256 digests of every certificate that signs a released app: the Play app signing certificate (Play Console › App integrity) and the upload key that signs the published APK ([Android APK](../../RUNBOOK.md#android-apk)) |
 | iOS universal links | Team id and bundle id `com.dcouple.pane.mobile` |
 | Android alerts | `pane-push-sender` with Firebase Cloud Messaging send rights, and `roles/artifactregistry.reader` on the `pane-preview` repository so the VMs can pull the relay image |
 | Usage counts in Cloud Logging | `pane-push-sender` granted `roles/logging.logWriter` on the project (once, by hand). `deploy.sh` enables `logging.googleapis.com` and passes `--usage-project` |

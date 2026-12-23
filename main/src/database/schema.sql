@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS session_git_status_cache (
 -- Incremental scan cursor for agent CLI transcript files. Pane reads these
 -- read-only. offset_bytes lets a re-scan resume instead of re-reading the file.
 -- parse_context carries the Codex model, session and cwd that the top of the
--- transcript stated, since a resumed scan starts past those lines.
+-- transcript stated, and the last running total, since a resumed scan starts
+-- past those lines.
 -- NOTE this file is split on the statement separator at startup, so a comment
 -- must never contain one.
 CREATE TABLE IF NOT EXISTS usage_files (
@@ -82,6 +83,8 @@ CREATE TABLE IF NOT EXISTS usage_files (
 
 -- One row per assistant message with token accounting, normalised across
 -- providers. id is the provider message id when available, else path:offset.
+-- cache_creation_1h_tokens is the part of cache_creation_tokens with a 1-hour
+-- lifetime, not an addition to it.
 CREATE TABLE IF NOT EXISTS usage_events (
   id TEXT PRIMARY KEY,
   provider TEXT NOT NULL,
@@ -91,6 +94,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
   output_tokens INTEGER NOT NULL DEFAULT 0,
   cache_read_tokens INTEGER NOT NULL DEFAULT 0,
   cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_creation_1h_tokens INTEGER NOT NULL DEFAULT 0,
   agent_session_id TEXT,
   cwd TEXT,
   source_path TEXT NOT NULL
@@ -116,7 +120,8 @@ CREATE TABLE IF NOT EXISTS usage_rate_limits (
   PRIMARY KEY (provider, limit_id, scope)
 );
 
--- Loops (scheduled tasks): a cron plus what each run does.
+-- Loops (scheduled tasks, now Session triggers): kept only so each one moves to a
+-- Session trigger once (main/src/services/loops/loopMove.ts adds moved_to_session).
 -- NOTE this file is split on the statement separator at startup, so a comment
 -- must never contain one.
 -- schedule_from_ms: only slots after this count. Set on create, resume and a

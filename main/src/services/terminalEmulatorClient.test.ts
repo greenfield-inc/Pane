@@ -16,6 +16,7 @@ describe('RemoteTerminalEmulator', () => {
       oscTitle: 'agent title',
       oscProgress: '',
       programStatus: { state: 'working', app: 'cargo' },
+      scrollbackFull: false,
     }));
     emulator.dispose();
   });
@@ -58,10 +59,23 @@ describe('RemoteTerminalEmulator', () => {
     const thread = Object.assign(new EventEmitter(), { postMessage: vi.fn(), unref: vi.fn() });
     const emulator = new TerminalEmulatorHostConnection(thread).createEmulator(20, 3);
     const pending = emulator.restoreSnapshot();
+    expect(emulator.isLive).toBe(true);
 
     thread.emit('exit');
 
+    // Its owner reads this to stop counting on the model's console-request answers.
+    expect(emulator.isLive).toBe(false);
     await expect(pending).resolves.toBeNull();
     await expect(emulator.refresh()).resolves.toMatchObject({ screenText: '' });
+  });
+
+  it('resolves pending requests to null when the worker does not answer within the request deadline', async () => {
+    const thread = Object.assign(new EventEmitter(), { postMessage: vi.fn(), unref: vi.fn() });
+    const connection = new TerminalEmulatorHostConnection(thread, 50);
+    const emulator = connection.createEmulator(20, 3);
+
+    const started = Date.now();
+    await expect(emulator.restoreSnapshot()).resolves.toBeNull();
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 });

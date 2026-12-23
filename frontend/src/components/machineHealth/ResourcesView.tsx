@@ -194,6 +194,7 @@ const KIND_TEXT = new Map<ReclaimKind, KindText>([
   ['migration-backup', { icon: Box, title: () => 'Remove old database backup', detail: 'A migration backup over 30 days old; the database has opened cleanly since.' }],
   ['paused-scratch', { icon: FlaskConical, title: () => 'Clear QA folders in paused Panes', detail: 'Scratch and QA captures in paused Panes.' }],
   ['archived-pane-folder', { icon: FolderX, title: count => `Remove ${count} folder${count === 1 ? '' : 's'} left by archived Panes`, detail: 'Git confirms each was that Pane\'s worktree. Branches stay.' }],
+  ['orphaned-worktree-folder', { icon: FolderX, title: count => `Remove ${count} folder${count === 1 ? '' : 's'} a failed archive left behind`, detail: 'Each sits where an archived Pane\'s worktree was. Git no longer lists it, it holds no checkout, and nothing in it changed for a day. Branches stay.' }],
 ]);
 const kindText = (kind: ReclaimKind): KindText | undefined => KIND_TEXT.get(kind);
 

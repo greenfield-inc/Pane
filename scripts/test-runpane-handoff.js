@@ -27,6 +27,12 @@ test('freeform destinations name the harness, model, effort, and machine', () =>
   assert.deepEqual(parseDestination('parsas-macbook-pro claude model=claude-opus-5-5', machines), {
     machine: 'parsas-macbook-pro', agent: 'claude', model: 'claude-opus-5-5',
   });
+  assert.deepEqual(parseDestination('agy gemini-4-neon high on parsas-macbook-pro', machines), {
+    machine: 'parsas-macbook-pro', agent: 'agy', model: 'gemini-4-neon', effort: 'high',
+  });
+  assert.deepEqual(parseDestination('antigravity gemini-4-carbon xhigh on this machine', machines), {
+    machine: null, agent: 'agy', model: 'gemini-4-carbon', effort: 'xhigh',
+  });
 });
 
 test('flags override the freeform text', () => {
@@ -38,8 +44,9 @@ test('flags override the freeform text', () => {
 
 test('unclear destinations fail with a message that says what to fix', () => {
   assert.throws(() => parseDestination('claude on parsas-macbook', machines), /matches several machines: parsas-macbook-pro, parsas-macbook-air/);
-  assert.throws(() => parseDestination('opus on parsas-macbook-pro', machines), /Name the agent: .*claude.*pi\./);
+  assert.throws(() => parseDestination('opus on parsas-macbook-pro', machines), /Name the agent: .*claude.*pi, agy\./);
   assert.throws(() => parseDestination('pi high on parsas-macbook-pro', machines), /Pi effort is not supported/);
+  assert.throws(() => parseDestination('agy minimal on parsas-macbook-pro', machines), /Antigravity takes effort low, medium, high, xhigh, max, not minimal/);
   assert.throws(() => parseDestination('claude codex on build-server', machines), /names two agents: claude and codex/);
   assert.throws(() => parseDestination('claude on toaster', machines), /No machine on your tailnet or saved in Pane is called "toaster"/);
   assert.throws(() => parseDestination('claude high low on build-server', machines), /names two efforts: high and low/);
@@ -376,7 +383,7 @@ function windowsHost(f, options={}) {
  const self=options.remote?{name:'sender',dnsName:'sender.invalid',os:'Linux',online:true,ips:[],self:true}:host;
  const repo={id:7,name:'experiments (win)',path:options.repoPath??'C:/Users/Jane Doe/repo',environment:options.environment??'windows',active:true,sessionCount:0};
  const item={index:0,ok:true,pinned:false,warnings:[],sessionId:'host-pane',panelId:'host-panel',initialInput:{delivered:true,submitted:true,inputBytes:20,verifiedSubmitted:true,delivery:{state:'taken',evidence:'transcript'}},...options.item};
- fs.writeFileSync(preload,`const fs=require('node:fs');const decodeBoundary=require(${JSON.stringify(path.join(dist,'boundaryDecoder.js'))}).decodeBoundary;const decode=(schema,value)=>decodeBoundary(value,schema);const tailnet=async()=>({ok:true,self:${JSON.stringify(self)},machines:${JSON.stringify(options.remote?[host]:[])}});const workspace=require(${JSON.stringify(path.join(dist,'workspace.js'))});workspace.readTailnet=tailnet;workspace.requireTailnet=tailnet;
+ fs.writeFileSync(preload,`const fs=require('node:fs');const decodeBoundary=require(${JSON.stringify(path.join(dist,'boundaryDecoder.js'))}).decodeBoundary;const decode=(schema,value)=>decodeBoundary(value,schema);const tailnet=async()=>({ok:true,self:${JSON.stringify(self)},machines:${JSON.stringify(options.remote?[host]:[])}});const workspace=require(${JSON.stringify(path.join(dist,'workspace.js'))});workspace.readTailnet=tailnet;workspace.readMachines=tailnet;workspace.requireTailnet=tailnet;
  const cp=require('node:child_process');const spawn=cp.spawn;cp.spawn=(command,args,opts)=>command==='runpane'&&args.includes('repos')&&${JSON.stringify(options.hostWrapper??false)}?spawn(process.execPath,['-e',"console.error('Windows wrapper must not override Linux daemon');process.exit(1)"],opts):command==='runpane'?spawn(process.execPath,[${JSON.stringify(cli)},...args],opts):spawn(command,args,opts);
  require(${JSON.stringify(path.join(dist,'daemonClient.js'))}).invokeRemoteDaemon=async(target,channel,args,schema)=>{
  fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({target,channel,args})+'\\n');
@@ -529,13 +536,14 @@ function sessionSender(t, options = {}) {
   fs.writeFileSync(preload, `const fs=require('node:fs');const path=require('node:path');const cp=require('node:child_process');const {decodeBoundary}=require(${JSON.stringify(path.join(dist, 'boundaryDecoder.js'))});
 const log=(entry)=>fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(entry)+'\\n');
 const carry=${JSON.stringify(Boolean(options.carry))};const home=${JSON.stringify(remoteHome)};const windows=process.platform==='win32';let resumed;
-{const tailnet=async()=>({ok:true,self:${JSON.stringify(machineOf('tylers-macbook', true))},machines:[${JSON.stringify(machineOf('tylers-mac-mini'))}]});const workspace=require(${JSON.stringify(path.join(dist, 'workspace.js'))});workspace.readTailnet=tailnet;workspace.requireTailnet=tailnet;}
+{const tailnet=async()=>({ok:true,self:${JSON.stringify(machineOf('tylers-macbook', true))},machines:[${JSON.stringify(machineOf('tylers-mac-mini'))}]});const workspace=require(${JSON.stringify(path.join(dist, 'workspace.js'))});workspace.readTailnet=tailnet;workspace.requireTailnet=tailnet;
+ const linked=${JSON.stringify(options.linked ?? null)};if(linked){if(linked.tailnet)workspace.readTailnet=async()=>linked.tailnet;workspace.readMachines=async()=>({ok:true,self:${JSON.stringify(machineOf('tylers-macbook', true))},machines:linked.machines});}}
 const client=require(${JSON.stringify(path.join(dist, 'daemonClient.js'))});
 client.invokeDaemon=async(channel,args,schema)=>{log({local:true,channel,args});
  if(channel==='runpane:sessions:get'&&args[0].sessionId===${JSON.stringify(source.id)})return decodeBoundary({ok:true,session:${JSON.stringify(source)}},schema);
  if(carry&&channel==='runpane:panels:list')return decodeBoundary({ok:true,paneId:args[0].paneId,panels:[]},schema);
  throw new Error('Unexpected local channel '+channel);};
-client.invokeRemoteDaemon=async(target,channel,args,schema)=>{log({target:target.machine,channel,args});
+client.invokeRemoteDaemon=async(target,channel,args,schema)=>{log({target:target.machine,url:target.routes?.[0].baseUrl,channel,args});
  if(channel==='runpane:machine:exec'&&carry&&args[0].command!=='echo runpane-handoff'){
   const r=cp.spawnSync(windows?'powershell.exe':'sh',windows?['-NoProfile','-Command',args[0].command]:['-c',args[0].command],{cwd:home,encoding:'utf8',windowsHide:true});
   return decodeBoundary({os:windows?'Windows':'macOS',shell:windows?'powershell':'/bin/zsh',exitCode:r.status,stdout:r.stdout,stderr:r.stderr},schema);}
@@ -576,6 +584,34 @@ test('a handoff from a Session folder creates a Session on the target with the s
   assert.deepEqual(output.session, { id: 'received-session', name: 'Pane Fixes', machine: 'tylers-mac-mini' });
   assert.equal(output.git, undefined);
   assert.equal(remote.some(c => c.channel === 'runpane:panes:create' || c.channel === 'runpane:repos:list'), false);
+});
+
+const studioRoute = { kind: 'relay', baseUrl: 'https://studio.relay.invalid', token: 'link-token', fingerprint: 'key' };
+const studioMac = { name: 'studio-mac', dnsName: 'studio.relay.invalid', os: 'macOS', online: true, ips: [], self: false, owner: 'you', mine: true, routes: [studioRoute], aliases: ['studio-mac'] };
+for (const [when, tailnet] of [
+  ['with no Tailscale', { ok: false, reason: 'Tailscale is not installed', fix: 'Install it.' }],
+  ['that is offline on Tailscale', { ok: true, self: { ...studioMac, name: 'tylers-macbook', self: true, aliases: [] }, machines: [{ ...studioMac, online: false, routes: undefined }] }],
+]) {
+  test(`a Session handoff reaches a computer linked in Pane ${when}`, (t) => {
+    const s = sessionSender(t, { linked: { tailnet, machines: [studioMac] } });
+    const result = s.run('claude on studio-mac');
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).session, { id: 'received-session', name: 'Pane Fixes', machine: 'studio-mac' });
+    assert.ok(s.calls().some(c => c.target === 'studio-mac' && c.channel === 'runpane:sessions:create'));
+  });
+}
+
+test('a Session handoff to a linked computer by its id never goes to a machine with a similar name', (t) => {
+  const online = (name, mine = true) => ({ ...studioMac, name, dnsName: `${name}.tail.invalid`, mine, routes: undefined, aliases: undefined });
+  const studio = (id) => ({ ...studioMac, name: 'studio', dnsName: `${id}.relay.invalid`, routes: [{ ...studioRoute, baseUrl: `https://${id}.relay.invalid` }], aliases: [id, 'studio'] });
+  // A longer name, a teammate's same name, a name that starts with the id, and another linked computer with the same name.
+  const others = [online('studio-b'), online('studio', false), online('relay-studio-b'), studio('relay-other')];
+  const s = sessionSender(t, { linked: { tailnet: { ok: true, self: { ...online('tylers-macbook'), self: true }, machines: others.slice(0, 3) }, machines: [...others, studio('relay-studio')] } });
+  const result = s.run('claude', '--machine', 'relay-studio');
+  assert.equal(result.status, 0, result.stderr);
+  const sent = s.calls().filter(c => !c.local);
+  assert.ok(sent.some(c => c.channel === 'runpane:sessions:create'));
+  assert.deepEqual([...new Set(sent.map(c => c.url))], ['https://relay-studio.relay.invalid']);
 });
 
 test('a Session handoff numbers the name when the target already has a Session called that', (t) => {

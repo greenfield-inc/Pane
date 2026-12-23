@@ -42,6 +42,8 @@ describe('the approval column\'s commands go to the host as remote commands', ()
   it('passes answers, undo, close, reopen, override and the reply fix through', () => {
     const answer: NotifyCommand = { type: 'answer', id: 'q11', answer: { picks: ['EUR and USD'] } };
     expect(remoteNotifyCommand(answer)).toEqual(answer);
+    // With the version the column showed, which the host checks against the item's own.
+    expect(remoteNotifyCommand({ ...answer, version: 2 })).toEqual({ ...answer, version: 2 });
     expect(remoteNotifyCommand({ type: 'undo', id: 'q11' })).toEqual({ type: 'undo', id: 'q11' });
     expect(remoteNotifyCommand({ type: 'close', id: 'q11', reason: 'not needed' })).toEqual({ type: 'close', id: 'q11', reason: 'not needed' });
     expect(remoteNotifyCommand({ type: 'reopen', id: 'q11' })).toEqual({ type: 'reopen', id: 'q11' });

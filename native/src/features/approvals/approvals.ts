@@ -1,6 +1,6 @@
 import { decisionLine, receiptLine } from '@shared/approvalReceipts';
 import { approvalHolder } from '@shared/approvalStatus';
-import type { NotifyItem, NotifyLink, NotifySharedState } from '@shared/types/notify';
+import { isTabLink, type NotifyItem, type NotifyLink, type NotifySharedState, type NotifyTabLink } from '@shared/types/notify';
 
 import { NOTIFY_KIND_LABEL } from '@/features/notify/notifyQuestions';
 
@@ -95,13 +95,13 @@ export function sessionKey(machineKey: string, sessionId: string): string {
 export interface WaitingCounts {
   /** What waits from each Session, by `sessionKey`; a Session with none isn't listed. */
   bySession: ReadonlyMap<string, number>;
-  /** Every Session's count plus what waits outside any Session: the approvals the Needs you tile counts. */
+  /** Every Session's count plus what waits outside any Session: the approvals Home's button counts. */
   total: number;
 }
 
 /**
- * Home's amber counts (D-38): what waits on you from each Session row, and the approvals the
- * Needs you tile counts. Answers held for Undo don't count; fallback items count toward their Session.
+ * Home's amber counts (D-38): what waits on you from each Session row, and the approvals
+ * Home's Approvals button counts. Answers held for Undo don't count; fallback items count toward their Session.
  */
 export function waitingCounts(entries: readonly ApprovalEntry[]): WaitingCounts {
   const bySession = new Map<string, number>();
@@ -202,35 +202,6 @@ export function approvalPosition(order: readonly string[], id: string): string |
   return index < 0 ? null : `${index + 1} of ${order.length}`;
 }
 
-/** The item after `id`, wrapping to the first; null when `id` is the only one. */
-export function nextApproval(order: readonly string[], id: string): string | null {
-  const index = order.indexOf(id);
-  const next = order[(index + 1) % order.length];
-  return next !== undefined && next !== id ? next : null;
-}
-
-/**
- * What the approval screen shows for `selected`, given the order now and the order it last showed.
- * show: it's still listed. move: it was answered or withdrawn elsewhere, so step to the one that
- * followed it (or, at the end, the one before). home: it went and nothing is left. gone: it was
- * never on screen (an old alert) and nothing else waits, so say so instead of closing at once.
- */
-export type ApprovalSelection =
-  | { kind: 'show'; id: string }
-  | { kind: 'move'; id: string }
-  | { kind: 'home' }
-  | { kind: 'gone' };
-
-export function resolveSelection(order: readonly string[], selected: string, shown: readonly string[]): ApprovalSelection {
-  if (order.includes(selected)) return { kind: 'show', id: selected };
-  const at = shown.indexOf(selected);
-  if (at < 0) return order[0] !== undefined ? { kind: 'move', id: order[0] } : { kind: 'gone' };
-  const after = shown.slice(at + 1).find(id => order.includes(id));
-  const before = shown.slice(0, at).reverse().find(id => order.includes(id));
-  const next = after ?? before ?? order[0];
-  return next !== undefined ? { kind: 'move', id: next } : { kind: 'home' };
-}
-
 /** The tabs after an approval's own: a Session's (with its orchestrator chat), or one Pane's. */
 export type ApprovalWorkspace =
   | { kind: 'session'; sessionId: string; paneId: string }
@@ -268,8 +239,25 @@ export function approvalLinkTarget(state: NotifySharedState | undefined, ref: st
   return list ? { id: ref, list } : null;
 }
 
-/** A related link's chip icon: a page, another approval, or a file. */
+/**
+ * Where a card's link to a Pane tab opens on the phone (#1975): as a tab beside the approval when
+ * the approval already shows that Pane's tabs, else on that Pane's own screen. A tab on a machine
+ * the phone isn't connected to opens from that machine.
+ */
+export type TabLinkOpen =
+  | { kind: 'tab'; panelId: string }
+  | { kind: 'pane'; paneId: string; panelId: string }
+  | { kind: 'elsewhere'; machine: string };
+
+export function tabLinkOpen(item: NotifyItem, link: NotifyTabLink): TabLinkOpen {
+  if (!summaryItemId(item)) return { kind: 'elsewhere', machine: item.machine ?? 'its machine' };
+  const workspace = approvalWorkspace(item);
+  return workspace.kind === 'pane' && workspace.paneId === link.pane ? { kind: 'tab', panelId: link.panel } : { kind: 'pane', paneId: link.pane, panelId: link.panel };
+}
+
+/** A related link's chip icon: a Pane tab, a page, another approval, or a file. */
 export function linkIcon(link: NotifyLink) {
+  if (isTabLink(link)) return { ios: 'macwindow', android: 'tab' } as const;
   if ('url' in link) return { ios: 'globe', android: 'language' } as const;
   if ('approval' in link) return { ios: 'checkmark.circle', android: 'check_circle' } as const;
   return { ios: 'doc.text', android: 'description' } as const;
@@ -298,8 +286,7 @@ export function receiptLines(item: NotifyItem): string[] {
 /** What to open from an item's connected row. Null: there's nothing on the phone to open. */
 export type ConnectedTarget =
   | { kind: 'session'; sessionId: string }
-  | { kind: 'pane'; paneId: string }
-  | { kind: 'autopilot' };
+  | { kind: 'pane'; paneId: string };
 
 export interface ConnectedLink {
   kind: 'session' | 'pane' | 'autopilot' | 'machine';
@@ -309,7 +296,7 @@ export interface ConnectedLink {
 
 /**
  * What an opened item is connected to (D-168, J32): its Session, its Pane outside a Session,
- * Autopilot, or just the machine. `machine` is the phone's saved name for the item's machine, also
+ * Autopilot (removed; its old items open nothing), or just the machine. `machine` is the phone's saved name for the item's machine, also
  * used instead of the name the host gave a machine-level item. An older machine sends no
  * `connected`, so it is read from the item's source.
  */
@@ -317,7 +304,7 @@ export function connectedLink(item: NotifyItem, machine: string): ConnectedLink 
   const connected = item.connected;
   const session = connected?.kind === 'session' ? connected : connected ? undefined : item.source.session;
   if (session) return { kind: 'session', text: `Session · ${session.name || 'Untitled'} · ${machine}`, target: { kind: 'session', sessionId: session.id } };
-  if (connected?.kind === 'autopilot' || (!connected && item.source.autopilot)) return { kind: 'autopilot', text: `Autopilot · ${machine}`, target: { kind: 'autopilot' } };
+  if (connected?.kind === 'autopilot' || (!connected && item.source.autopilot)) return { kind: 'autopilot', text: `Autopilot · ${machine}`, target: null };
   const pane = connected?.kind === 'pane' ? connected : !connected && item.source.paneId ? { id: item.source.paneId, name: item.source.name } : undefined;
   if (pane) return { kind: 'pane', text: `Pane · ${pane.name} · ${machine}`, target: { kind: 'pane', paneId: pane.id } };
   return { kind: 'machine', text: machine, target: null };
@@ -329,10 +316,6 @@ export interface OfflineMachine {
   name: string;
   /** What was waiting there when it was last read. */
   waiting: number;
-}
-
-export function machineOfflineLine(machine: string, waiting: number): string {
-  return `${machine} offline · ${waiting} waiting · they come back when ${machine} is online`;
 }
 
 /** Each Pane's Session, from the host's Session list, for permission requests (which name only their Pane). */
@@ -356,7 +339,7 @@ export function questionSubtitle(item: NotifyItem): string | undefined {
 
 /**
  * The id `notify:summary-page` takes for `item` on the machine the phone is connected to. Only
- * that machine's own approvals have a Summary there: one it shows from another saved machine
+ * that machine's own approvals have an Explainer there: one it shows from another saved machine
  * (`machineId` set to that machine) is null, and opens from that machine instead.
  */
 export function summaryItemId(item: NotifyItem): string | null {

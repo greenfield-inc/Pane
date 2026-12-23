@@ -4,7 +4,8 @@ import { hostCommand, nativeCommand } from './hostCommand';
 describe('workspace host command invocation', () => {
   it('runs Windows npm shims through cmd with literal arguments and no shell interpolation', () => {
     expect(hostCommand('C:\\Program Files\\nodejs\\npm.cmd', ['install', '--prefix', 'C:\\Users\\A B\\adapters'], 'win32')).toEqual({
-      executable: 'cmd.exe',
+      // By full path: a bare cmd.exe would be looked up in the working folder first.
+      executable: expect.stringMatching(/^[A-Z]:\\.*\\System32\\cmd\.exe$/i),
       args: ['/d', '/s', '/c', '""C:\\Program Files\\nodejs\\npm.cmd" "install" "--prefix" "C:\\Users\\A B\\adapters""'],
       windowsVerbatimArguments: true,
     });

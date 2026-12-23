@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
-import { getDockTerminalPanel } from './terminalDock';
+import { getDockTerminalPanel } from '../../../shared/utils/terminalDock';
 
 const terminal = (id: string, customState: TerminalPanelState = {}): ToolPanel => ({
   id, sessionId: 'session', type: 'terminal', title: id,
@@ -21,6 +21,7 @@ describe('getDockTerminalPanel', () => {
     { agentType: 'codex' as const },
     { agentType: 'claude' as const },
     { isCliPanel: true },
+    { command: { line: 'pnpm test' } },
   ])('never promotes a tool after deleting its shell: %j', state => {
     const agent = terminal('agent', state);
     const shell = terminal('shell');

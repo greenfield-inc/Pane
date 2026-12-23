@@ -12,6 +12,12 @@ import { classifyWorktree, removeWorktreeViaTrash, sweepWorktreeTrash, waitForPe
 import { ArchiveProgressManager } from '../archiveProgressManager';
 
 const directories: string[] = [];
+/** `git [-c key=value]... worktree remove ...`: Pane passes core.longpaths ahead of the subcommand. */
+const isWorktreeRemove = (file: string, args: readonly string[]): boolean => {
+  const subcommand = args.indexOf('worktree');
+  return file === 'git' && subcommand !== -1 && args[subcommand + 1] === 'remove';
+};
+
 const holders: ChildProcess[] = [];
 
 /**
@@ -80,6 +86,21 @@ describe('removeWorktreeViaTrash', () => {
     expect(readdirSync(join(repo, '.git', 'pane-trash'))).toEqual([]);
   }, gitSteps(13));
 
+  it('deletes a worktree whose dependency paths pass 260 characters', async () => {
+    const { repo, worktree, runner, resolver } = repositoryWithWorktree();
+    const deep = join(worktree, 'node_modules', '.pnpm', ...Array.from({ length: 6 }, (_, index) => `${'long-package-name-'.repeat(2)}${index}`), 'node_modules');
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(deep, 'index.js'), 'module.exports = 1;');
+    expect(join(deep, 'index.js').length).toBeGreaterThan(260);
+
+    await removeWorktreeViaTrash(worktree, repo, resolver, runner, { label: 'pane-deep' });
+    await waitForPendingWorktreeTrash();
+
+    expect(existsSync(worktree)).toBe(false);
+    expect(readdirSync(join(repo, '.git', 'pane-trash'))).toEqual([]);
+    expect(git(repo, 'worktree', 'list', '--porcelain')).not.toContain(worktree.replaceAll('\\', '/'));
+  }, gitSteps(13));
+
   it('reports pending after a delete failure and retries on the next sweep', async () => {
     const { repo, worktree, runner, resolver } = repositoryWithWorktree();
     const remove = vi.spyOn(fsPromises, 'rm').mockRejectedValue(new Error('file is busy'));
@@ -130,7 +151,7 @@ describe('removeWorktreeViaTrash', () => {
     expect(attempts).toBe(4);
     expect(existsSync(worktree)).toBe(false);
     expect(git(repo, 'worktree', 'list', '--porcelain')).not.toContain(worktree.replaceAll('\\', '/'));
-    expect(execFile.mock.calls.some(([file, args]) => file === 'git' && args[0] === 'worktree' && args[1] === 'remove')).toBe(false);
+    expect(execFile.mock.calls.some(([file, args]) => isWorktreeRemove(file, args))).toBe(false);
   }, gitSteps(12) + BUSY_RETRY_BUDGET_MS);
 
   it('removes a worktree a live process is still sitting in', async () => {
@@ -175,7 +196,7 @@ describe('removeWorktreeViaTrash', () => {
     });
     const realExecFile = runner.execFile.bind(runner);
     vi.spyOn(runner, 'execFile').mockImplementation(async (file, args, cwd, options) => {
-      if (file !== 'git' || args[0] !== 'worktree' || args[1] !== 'remove') {
+      if (!isWorktreeRemove(file, args)) {
         return realExecFile(file, args, cwd, options);
       }
       for (const entry of readdirSync(worktree)) rmSync(join(worktree, entry), { recursive: true, force: true });
@@ -200,7 +221,7 @@ describe('removeWorktreeViaTrash', () => {
       .mockImplementationOnce(target => realRmdir(target));
     const realExecFile = runner.execFile.bind(runner);
     vi.spyOn(runner, 'execFile').mockImplementation(async (file, args, cwd, options) => {
-      if (file !== 'git' || args[0] !== 'worktree' || args[1] !== 'remove') {
+      if (!isWorktreeRemove(file, args)) {
         return realExecFile(file, args, cwd, options);
       }
       for (const entry of readdirSync(worktree)) rmSync(join(worktree, entry), { recursive: true, force: true });
@@ -221,7 +242,7 @@ describe('removeWorktreeViaTrash', () => {
     vi.spyOn(fsPromises, 'rmdir').mockRejectedValue(busyError());
     const realExecFile = runner.execFile.bind(runner);
     vi.spyOn(runner, 'execFile').mockImplementation(async (file, args, cwd, options) => {
-      if (file !== 'git' || args[0] !== 'worktree' || args[1] !== 'remove') {
+      if (!isWorktreeRemove(file, args)) {
         return realExecFile(file, args, cwd, options);
       }
       throw new Error(`error: failed to delete '${worktree}': Permission denied`);
@@ -238,7 +259,7 @@ describe('removeWorktreeViaTrash', () => {
     vi.spyOn(fsPromises, 'rename').mockRejectedValue(busyError());
     const realExecFile = runner.execFile.bind(runner);
     vi.spyOn(runner, 'execFile').mockImplementation(async (file, args, cwd, options) => {
-      if (file === 'git' && args[0] === 'worktree' && args[1] === 'remove') {
+      if (isWorktreeRemove(file, args)) {
         throw new Error(`error: failed to delete '${worktree}': Filename too long`);
       }
       return realExecFile(file, args, cwd, options);

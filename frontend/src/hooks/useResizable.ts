@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 
 interface UseResizableOptions {
   defaultWidth: number;
@@ -39,18 +39,24 @@ export function useResizable({
     }
   }, [width, storageKey]);
 
+  // Where the pointer grabbed the edge, relative to the width. The panel need not
+  // start at the window's edge (the Layers window base frames it), so the width
+  // follows the pointer's movement rather than its position.
+  const grabOffsetRef = useRef(0);
+
   const startResize = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
+    grabOffsetRef.current = (side === 'left' ? e.clientX : window.innerWidth - e.clientX) - width;
     setIsResizing(true);
-  }, []);
+  }, [side, width]);
 
   useEffect(() => {
     if (!isResizing) return;
 
     const handleMouseMove = (e: MouseEvent) => {
-      const rawWidth = side === 'left'
+      const rawWidth = (side === 'left'
         ? e.clientX
-        : window.innerWidth - e.clientX;
+        : window.innerWidth - e.clientX) - grabOffsetRef.current;
       const newWidth = Math.max(minWidth, Math.min(maxWidth, rawWidth));
       setWidth(newWidth);
     };

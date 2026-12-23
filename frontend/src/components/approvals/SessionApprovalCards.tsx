@@ -8,14 +8,16 @@ import { openSessionApproval, useApprovalColumnStore } from '../../stores/approv
 import { relativeAge } from '../notify/notifyFormat';
 import { Tooltip } from '../ui/Tooltip';
 import { useNow } from '../notify/useNow';
-import { dockApprovals, dockKey, latestReplied, questionsOf, referenceCount, statusKey } from './approvalCard';
+import { questionsOf } from '../../../../shared/approvalReply';
+import { dockApprovals, dockKey, latestReplied, referenceCount, statusKey } from './approvalCard';
 import { useSessionApprovals } from './useSessionApprovals';
 import { ApprovalKeyTip } from './ApprovalColumn';
 import { whenShown } from './approvalKeys';
+import { APPROVAL_COLUMN } from './approvalDom';
 import { focusChatSoon } from '../../services/regionFocus';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
 import { useTodosStore } from '../../stores/todosStore';
-import { todoRefOf } from '../todos/sessionTodos';
+import { todoRefOf } from '../../../../shared/sessionTodos';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 
 /**
@@ -52,7 +54,12 @@ export function SessionApprovalCards({ sessionId, chatPanelId }: { sessionId: st
     <div ref={cardsRef} className="mx-auto flex w-full max-w-[var(--thread-max-width)] flex-col gap-2 px-6 pb-2" data-testid="session-approval-cards">
       {status}
       <CompactCard item={item} todoRef={todoRefOf(item, todoRows ?? [], sessionId)} index={index} total={pager.length} open={item.id === openId} onStep={step}
-        onOpen={(tab) => useApprovalColumnStore.getState().openApproval(`session:${sessionId}`, item.id, tab)}
+        onOpen={(tab) => {
+          const surface = `session:${sessionId}` as const;
+          useApprovalColumnStore.getState().openApproval(surface, item.id, tab);
+          // The person asked for the card beside the chat: focus (and ⌘F) goes with it.
+          whenShown(() => document.querySelector<HTMLElement>(`${APPROVAL_COLUMN}[data-surface="${CSS.escape(surface)}"][data-item-id="${CSS.escape(item.id)}"]`), (column) => column.focus({ preventScroll: true }));
+        }}
         onDismiss={() => {
           // Same as Dismiss elsewhere: no answer, it leaves the strip and keeps waiting in Approvals.
           // This chat leaves it out until it changes (a new version, reply or ready-again).
@@ -90,7 +97,7 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
     // The card open on the right gets a darker neutral outline and an "Open" label; blue stays for
     // whichever side has keyboard focus (D-336, D-343).
     // Focusable itself, for the focus Dismiss hands on from the card before it.
-    <div tabIndex={-1} className={cn('rounded-2xl bg-surface-primary px-4 pb-2.5 pt-3 shadow-card outline-none ring-1 focus-visible:ring-2 focus-visible:ring-focus-ring-subtle', open ? 'ring-text-tertiary' : item.source.autopilot ? 'ring-autopilot-border' : 'ring-border-secondary')}
+    <div tabIndex={-1} className={cn('pane-copyable rounded-2xl bg-surface-primary px-4 pb-2.5 pt-3 shadow-card outline-none ring-1 focus-visible:ring-2 focus-visible:ring-focus-ring-subtle', open ? 'ring-text-tertiary' : item.source.autopilot ? 'ring-autopilot-border' : 'ring-border-secondary')}
       data-testid="session-approval-card" data-item-id={item.id} data-open={open || undefined}>
       <div className="flex items-center gap-1.5 text-[12.5px] text-text-tertiary">
         {/* Fixed box: the icon swaps, never its size. */}
@@ -123,7 +130,7 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
         )}
         <span className="ml-auto flex min-w-0 items-center gap-1 text-text-tertiary">
           {references && <span className="truncate">{references} ·</span>}
-          <button type="button" className="shrink-0 hover:text-text-primary hover:underline" onClick={() => onOpen('summary')} data-testid="session-approval-card-summary">Summary</button>
+          <button type="button" className="shrink-0 hover:text-text-primary hover:underline" onClick={() => onOpen('summary')} data-testid="session-approval-card-summary">Explainer</button>
         </span>
         {!open && (
           // The tooltip names the key that opens it from the chat (⌥⌘A); no badge (D-381).
@@ -139,11 +146,13 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
   );
 }
 
+// The line floats over the chat's conversation in the dock, so each tint is mixed onto the card
+// surface rather than over transparent: the conversation never shows through it (T-137).
 const LINE_TONE = {
   muted: 'bg-surface-tertiary text-text-secondary',
-  warning: 'bg-status-warning/10 text-status-warning-on-tint',
-  info: 'bg-status-info/10 text-status-info-on-tint',
-  success: 'bg-status-success/10 text-status-success-on-tint',
+  warning: 'bg-[color-mix(in_srgb,var(--color-status-warning)_10%,var(--color-surface-primary))] text-status-warning-on-tint',
+  info: 'bg-[color-mix(in_srgb,var(--color-status-info)_10%,var(--color-surface-primary))] text-status-info-on-tint',
+  success: 'bg-[color-mix(in_srgb,var(--color-status-success)_10%,var(--color-surface-primary))] text-status-success-on-tint',
 } satisfies Record<ApprovalStatus['tone'], string>;
 
 /**
@@ -157,7 +166,6 @@ function ReplyStatusLine({ sessionId }: { sessionId: string }) {
   const status = item ? approvalStatus(item, true) : null;
   if (!item || !status) return null;
   const Icon = status.kind === 'reading' ? Loader2 : status.kind === 'taken' || status.kind === 'sent' ? Check : status.kind === 'ready-again' ? Sparkles : CircleAlert;
-  const fix = status.kind === 'taken' && !item.reply?.fixed ? { as: 'question' as const, label: 'It was a question' } : status.kind === 'asking' && !item.reply?.fixed ? { as: 'answer' as const, label: 'It was my answer' } : undefined;
   const dismiss = () => setDismissed((current) => new Set([...current, statusKey(item)]));
   return (
     <div className={cn('flex items-center gap-2 rounded-xl px-3.5 py-2 text-[13.5px]', LINE_TONE[status.tone])} role="status" data-testid="session-approval-status" data-kind={status.kind} data-item-id={item.id}>
@@ -165,9 +173,6 @@ function ReplyStatusLine({ sessionId }: { sessionId: string }) {
         <Icon className={cn('h-3.5 w-3.5', status.kind === 'reading' && 'animate-spin')} />
       </span>
       <span className="min-w-0 flex-1 truncate">{status.text}{status.kind === 'reading' ? '…' : ''}</span>
-      {fix && (
-        <button type="button" className="shrink-0 font-medium text-interactive hover:underline" onClick={() => runNotify({ type: 'fix-reply', id: item.id, as: fix.as })} data-testid="session-approval-status-fix">{fix.label}</button>
-      )}
       {(item.state === 'waiting' || item.state === 'answered') && (
         <button type="button" className="shrink-0 font-medium text-interactive hover:underline" data-testid="session-approval-status-reopen"
           // Opens it on the right as it stands now: waiting, or answered with its Override.

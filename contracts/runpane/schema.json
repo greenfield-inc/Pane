@@ -553,6 +553,14 @@
               "type": "string",
               "minLength": 1
             },
+            "efforts": {
+              "description": "The reasoning efforts the CLI accepts, when not all of runpane's (minimal, low, medium, high, xhigh, max).",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
             "aliases": {
               "description": "Model names the CLI accepts when it has no list command.",
               "type": "array",
@@ -614,6 +622,9 @@
             }
           }
         },
+        "naming": {
+          "$ref": "#/$defs/agentNaming"
+        },
         "ask": {
           "description": "One read-only headless turn for runpane ask: the executable, these args, the model flag, then the prompt as the last argument. An agent without it is not offered by ask.",
           "type": "object",
@@ -647,6 +658,13 @@
               ]
             }
           }
+        },
+        "compact": {
+          "description": "The agent has a /compact that summarizes the conversation, which a Session's trigger can send first. message: it takes words after it that say what to keep; plain: it takes none. Absent when it has no /compact.",
+          "enum": [
+            "message",
+            "plain"
+          ]
         },
         "tempDirs": {
           "description": "Folders that hold the CLI's per-session temp files, named after each session's working directory. {tmp} is /tmp on macOS and Linux and the OS temp folder on Windows; {uid} is the user id. Machine health attributes these folders to Panes and offers to clear those of finished work.",
@@ -740,6 +758,51 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "idFlags": {
+                  "description": "Other flags that open a conversation by id, such as aliases for `flag`.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "exitIdPattern": {
+                  "description": "Multiline regular expression whose first capture group reads the conversation id the CLI prints when its TUI exits.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "idLog": {
+                  "description": "A log the running CLI writes: Pane gives each direct launch its own log file when `flag` is set, else finds the tab's file in `dir` by its process id, and reads the open conversation's id.",
+                  "type": "object",
+                  "required": [
+                    "dir",
+                    "pidPattern",
+                    "idPattern"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "flag": {
+                      "description": "The flag that sets the log file path for one launch, as `<flag> <file>`.",
+                      "type": "string",
+                      "pattern": "^--"
+                    },
+                    "dir": {
+                      "description": "The log folder, relative to the home folder.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "pidPattern": {
+                      "description": "Multiline regular expression whose first capture group reads the process id that wrote the file.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "idPattern": {
+                      "description": "Multiline regular expression whose first capture group reads a conversation id; the last match wins.",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
                 "paneChoosesId": {
                   "description": "The flag also creates the conversation when none has the id, so Pane picks the id and every launch runs the same command.",
                   "type": "boolean"
@@ -778,6 +841,14 @@
             "command": {
               "type": "string",
               "minLength": 1
+            },
+            "fallbackPaths": {
+              "description": "Shell-expanded executable paths checked by `agents doctor` outside Windows when the CLI's default install folder is off PATH.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         },
@@ -802,6 +873,19 @@
         "chat": {
           "$ref": "#/$defs/agentChat"
         }
+      }
+    },
+    "agentNaming": {
+      "description": "One headless turn that names a new worktree from its prompt, on stdin. The model flag comes from models.flag; if the model is unavailable, the turn runs again on the CLI's default.",
+      "type": "object",
+      "required": ["model", "args", "output"],
+      "additionalProperties": false,
+      "properties": {
+        "model": { "description": "A small model. Prefer an alias that follows the newest one.", "type": "string" },
+        "args": { "description": "Flags that run one turn headless with no tools or writes.", "type": "array", "items": { "type": "string" } },
+        "output": { "description": "result-json: JSON on stdout with the reply in result. last-message-file: the reply is written to the file named after --output-last-message.", "enum": ["result-json", "last-message-file"] },
+        "settings": { "description": "Settings written to a file and passed with the flag.", "type": "object", "required": ["flag", "value"], "additionalProperties": false, "properties": { "flag": { "type": "string" }, "value": { "type": "object" } } },
+        "mcpList": { "description": "Args that list MCP servers as JSON, so each enabled one can be turned off.", "type": "array", "items": { "type": "string" } }
       }
     },
     "agentChat": {
@@ -898,6 +982,20 @@
         },
         "paneMcpHttp": {
           "description": "Chat tabs pass Pane's MCP server to the agent over HTTP in session/new, and the agent uses it in place of a user-level server of the same name.",
+          "type": "boolean"
+        },
+        "profileModel": {
+          "description": "The model of Pane's plain Agent Farm profile for this agent (pane/<agent>), which a Session started without a profile runs. Only agents Agent Farm runs (claude, codex) have one.",
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "description": "The company whose service reads this agent's conversations. A Session's switch on another computer names it before handing the agent a transcript (T-220).",
+          "type": "string",
+          "minLength": 1
+        },
+        "profileSwitchKeepsConversation": {
+          "description": "A Session switched to another Agent Farm profile of this agent keeps its conversation: the agent finds it whatever the profile. Without it, Agent Farm keeps the agent's home per profile, so a switch starts a new conversation given the transcript (T-63).",
           "type": "boolean"
         },
         "registryIds": {
@@ -1023,8 +1121,13 @@
         "panels input",
         "panels screen",
         "panels submit",
+        "reply",
+        "messages list",
+        "messages show",
+        "messages wait",
         "panels submit-composer",
         "panels wait",
+        "run",
         "panels resume",
         "panels pause",
         "panels last-message",
@@ -1061,14 +1164,6 @@
         "notify",
         "inbox",
         "inbox ack",
-        "autopilot",
-        "autopilot status",
-        "autopilot waiting",
-        "autopilot stack",
-        "autopilot stack push",
-        "autopilot answer",
-        "autopilot close",
-        "autopilot rewrite",
         "sessions",
         "sessions list",
         "sessions create",
@@ -1079,6 +1174,8 @@
         "sessions pause",
         "sessions resume",
         "sessions set-agent",
+        "sessions switch-profile",
+        "sessions reload-profile",
         "sessions associate",
         "sessions detach",
         "sessions overview",
@@ -1089,14 +1186,6 @@
         "machine",
         "machine health",
         "machine cleanup",
-        "loops",
-        "loops list",
-        "loops create",
-        "loops update",
-        "loops run",
-        "loops pause",
-        "loops resume",
-        "loops delete",
         "todos",
         "todos create",
         "todos update",
@@ -1114,7 +1203,21 @@
         "todos start",
         "todos stop",
         "todos snooze",
-        "todos wake"
+        "todos wake",
+        "sessions snooze",
+        "sessions wake",
+        "sessions send-later",
+        "sessions add-trigger",
+        "sessions remove-trigger",
+        "groups",
+        "groups list",
+        "groups show",
+        "groups create",
+        "groups edit",
+        "groups delete",
+        "groups move",
+        "groups add",
+        "groups remove"
       ],
       "properties": {
         "default": {
@@ -1369,10 +1472,25 @@
         "panels submit": {
           "$ref": "#/$defs/helpLines"
         },
+        "reply": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "messages list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "messages show": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "messages wait": {
+          "$ref": "#/$defs/helpLines"
+        },
         "panels submit-composer": {
           "$ref": "#/$defs/helpLines"
         },
         "panels wait": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "run": {
           "$ref": "#/$defs/helpLines"
         },
         "panels resume": {
@@ -1480,30 +1598,6 @@
         "inbox ack": {
           "$ref": "#/$defs/helpLines"
         },
-        "autopilot": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot status": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot waiting": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot stack": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot stack push": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot answer": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot close": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot rewrite": {
-          "$ref": "#/$defs/helpLines"
-        },
         "sessions": {
           "$ref": "#/$defs/helpLines"
         },
@@ -1520,6 +1614,12 @@
           "$ref": "#/$defs/helpLines"
         },
         "sessions set-agent": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions switch-profile": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions reload-profile": {
           "$ref": "#/$defs/helpLines"
         },
         "sessions associate": {
@@ -1550,30 +1650,6 @@
           "$ref": "#/$defs/helpLines"
         },
         "machine cleanup": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops list": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops create": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops update": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops run": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops pause": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops resume": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops delete": {
           "$ref": "#/$defs/helpLines"
         },
         "todos": {
@@ -1649,6 +1725,48 @@
           "$ref": "#/$defs/helpLines"
         },
         "pr list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions snooze": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions wake": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions send-later": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions add-trigger": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions remove-trigger": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups show": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups create": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups edit": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups delete": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups move": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups add": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups remove": {
           "$ref": "#/$defs/helpLines"
         }
       },

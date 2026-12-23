@@ -1,6 +1,6 @@
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { isOpenTodoState, type TodoListRow } from '../../../../shared/types/todos';
-import { sessionTodos } from './sessionTodos';
+import { sessionTodos } from '../../../../shared/sessionTodos';
 import { todoKeyOfRow } from '../../../../shared/todoKey';
 import { flattenGroups, groupTodos, tabCounts, type TodoEntry, type TodoGroup, type TodoListStop } from './todoList';
 

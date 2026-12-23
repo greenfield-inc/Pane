@@ -1,6 +1,6 @@
 /**
- * A loop's cron as the form's picker shows it, and the one sentence every
- * surface (the form, the Loops page, `runpane loops`) uses for a schedule.
+ * A repeating trigger's cron as the picker shows it, and the one sentence every
+ * surface (the trigger sheet, the bolt, `runpane sessions get`) uses for a schedule.
  */
 
 /** How often a loop repeats, as the form's picker shows it. */

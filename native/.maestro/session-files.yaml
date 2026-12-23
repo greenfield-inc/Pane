@@ -1,0 +1,78 @@
+# The sample Session's Files on a phone: the list and the grid, the viewer's swipe and its Next for a
+# screen reader, full size and back, then Ask about it, which fills the message box and sends nothing.
+appId: com.dcouple.pane.mobile
+name: Look through a Session's files
+---
+- runFlow: subflows/demo.yaml
+- runFlow:
+    file: subflows/home-search.yaml
+    env:
+      QUERY: Spring sale
+- tapOn:
+    id: "session-row-.*"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: session-switch
+    timeout: 20000
+- tapOn:
+    id: session-switch
+- tapOn:
+    id: switch-files
+- extendedWaitUntil:
+    visible:
+      id: "session-file-.*cover-sheet.html"
+    timeout: 10000
+
+# A list or a grid, remembered.
+- tapOn: "List"
+- assertVisible: "cover-sheet.html, Page.*"
+- tapOn: "Grid"
+
+# A swipe moves to the next file; the title follows.
+- tapOn:
+    id: "session-file-.*options.html"
+- extendedWaitUntil:
+    visible:
+      id: viewer-title
+    timeout: 10000
+- assertVisible: "options.html.*"
+- swipe:
+    start: 80%, 50%
+    end: 15%, 50%
+    duration: 300
+- waitForAnimationToEnd
+- assertNotVisible:
+    id: viewer-title
+    text: "options.html.*"
+
+# Full size has only its X, which comes back to the cards.
+- tapOn:
+    id: viewer-full
+- extendedWaitUntil:
+    visible:
+      id: viewer-close-full
+    timeout: 5000
+- assertNotVisible:
+    id: viewer-share
+- tapOn:
+    id: viewer-close-full
+- assertVisible:
+    id: viewer-share
+
+# Back is the same place in Files.
+- tapOn:
+    id: viewer-back
+- extendedWaitUntil:
+    visible:
+      id: "session-file-.*cover-sheet.html"
+    timeout: 5000
+
+# Ask about it goes to the Session, its message box filled.
+- tapOn:
+    id: "session-file-.*cover-sheet.html"
+- tapOn:
+    id: viewer-ask
+- extendedWaitUntil:
+    visible: ".*About cover-sheet.html.*"
+    timeout: 10000

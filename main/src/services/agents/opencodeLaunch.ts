@@ -1,4 +1,5 @@
 import { isAgentSessionId } from '../../../../shared/agents';
+import { PaneError, reasonOf } from '../../../../shared/paneError';
 
 const MAX_COMMAND_LENGTH = 65_536;
 const MAX_TOKEN_COUNT = 4_096;
@@ -268,4 +269,13 @@ export function resolveOpenCodeLaunchCommand(options: OpenCodeLaunchOptions): Op
     commandToRun: `${baseCommand}${separator}${selector}`,
     sessionId,
   };
+}
+
+/** The error a Session gets when its OpenCode launch command is refused. */
+export function openCodeSessionLaunchError(cause: unknown): PaneError {
+  return new PaneError(
+    'ERR_SESSION_OPENCODE_LAUNCH',
+    `OpenCode Session launch was refused: "${reasonOf(cause)}". No OpenCode terminal launch was started; saved conversation identity was kept.`,
+    'Set the Session launch command to `opencode --auto` and remove wrapped-launch/custom-resume settings, or choose the agent that matches the command.',
+  );
 }

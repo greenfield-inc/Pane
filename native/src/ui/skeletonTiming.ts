@@ -45,3 +45,15 @@ export function skeletonState(started: number, ended: number | null, now: number
     ? { skeleton: true, bones: true, reveal: false, changeAt: releaseAt }
     : { skeleton: false, bones: false, reveal: true, changeAt: null };
 }
+
+/** A skeleton fading out over its content stays mounted this long: the fade, plus a few frames' margin. */
+export const SKELETON_UNDERLAY_MS = SKELETON_REVEAL_MS + 50;
+
+/**
+ * Whether the skeleton fades out over the content that replaced it. Content laid out under bones
+ * that fade never passes through a blank frame, whatever its wrapper. Content that replaces no shown
+ * skeleton, or that the skeleton already drew part of (`fade` false), appears at once.
+ */
+export function skeletonReveal({ fade, reveal }: { fade: boolean; reveal: boolean }): boolean {
+  return fade && reveal;
+}

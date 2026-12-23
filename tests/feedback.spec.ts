@@ -42,7 +42,10 @@ async function shot(page: Page, testInfo: TestInfo, name: string) {
 
 async function collapseSidebar(page: Page) {
   const collapse = page.getByRole('button', { name: 'Collapse sidebar' });
-  if (await collapse.isVisible().catch(() => false)) await collapse.click();
+  if (await collapse.isVisible().catch(() => false)) {
+    await collapse.click();
+    await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
+  }
 }
 
 async function openSettings(page: Page) {

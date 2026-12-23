@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import path from 'path';
+import { DEFAULT_WAIT_TIMEOUT_MS } from './src/test/waitTimeout';
 
 export default defineConfig({
   plugins: [{
@@ -30,6 +31,7 @@ export default defineConfig({
     },
     include: ['src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
     setupFiles: ['./src/test/setup.ts'],
+    expect: { poll: { timeout: DEFAULT_WAIT_TIMEOUT_MS } },
     // One worker runs many files in turn; src/test/setup.ts resets modules and
     // fails any file that leaves process state behind. File order is shuffled
     // so a file that depends on another's leftovers fails too; the run prints

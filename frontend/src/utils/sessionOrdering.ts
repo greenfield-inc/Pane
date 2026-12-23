@@ -10,7 +10,8 @@ export interface PinnedSession {
   repositoryName: string;
 }
 
-function getRepositoryName(projectName: string | undefined): string {
+/** The last folder of a project's name, which is how pane rows name their repository. */
+export function getRepositoryName(projectName: string | undefined): string {
   return projectName?.split(/[\\/]/).filter(Boolean).pop() || 'Unknown';
 }
 
@@ -26,12 +27,15 @@ function pinnedAtTime(session: Session): number {
   return Number.isNaN(createdAt) ? 0 : createdAt;
 }
 
-/** Each project's listed Panes, in the order their host saved (newest first until arranged). */
+/**
+ * Each project's listed Panes, in the order their host saved (newest first until arranged).
+ * The open repository Pane is in `sessions` only so its view can read it; no host lists it.
+ */
 export function groupSessionsByProject(sessions: Session[]): Map<number, Session[]> {
   const map = new Map<number, Session[]>();
 
   sessions
-    .filter(session => !session.archived && !session.isHidden)
+    .filter(session => !session.archived && !session.isHidden && !session.isMainRepo)
     .forEach(session => {
       if (session.projectId == null) return;
       const list = map.get(session.projectId) || [];
@@ -73,7 +77,7 @@ export function getPinnedSessions(
   getProjectName?: (session: Session) => string | undefined
 ): PinnedSession[] {
   return sessions
-    .filter(session => !session.archived && !session.isHidden && session.isFavorite)
+    .filter(session => !session.archived && !session.isHidden && !session.isMainRepo && session.isFavorite)
     .map(session => {
       const projectName = getProjectName
         ? getProjectName(session)

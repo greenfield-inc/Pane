@@ -237,6 +237,8 @@ Use the PWA for phone or tablet access to remote terminals, chats, browser tabs,
 For iPhone or iPad, open the URL in Safari, tap Share, then tap `Add to Home Screen`.
 For Android, open the URL in Chrome, open the browser menu, then tap `Add to Home screen` or `Install app`.
 
+A terminal fits the screen you last used it on. Opening or typing in one on the phone fits it to the phone, and the computer shows it at that size with a line saying so. Click or type in it there to fit it to that window again; it also goes back by itself when the phone closes the tab or locks, and within 50 seconds when the phone loses its connection (up to 155 seconds for an older phone app or web client). A phone that reconnects takes the size again only once you use the terminal there. Lines an agent already wrapped at the old width stay wrapped.
+
 SSH tunnel mode is mainly useful from desktop clients. For mobile browser access, prefer Tailscale or Manual HTTPS so the phone can reach the daemon URL directly.
 
 ### Browser tabs on the phone
@@ -255,7 +257,7 @@ The phone's own copy loads through phone addresses (a host on an older Pane stre
 
 ### Files on the phone
 
-Each pane's Explorer tab shows its worktree as a tree. Tap a text file to read and edit it; Save writes it to the host. The Diff tab lists the branch's changes with their counts and opens each file to its patch, read-only; a chat's **View diff** brings it forward. Text files over 1 MB, and binary files that are not images, PDFs, video or audio, stay on the desktop. Images, PDFs, video and audio of any size preview on the phone, and video seeks without downloading the whole file. Open in Safari opens a preview outside the app.
+Each pane's Explorer tab shows its worktree as a tree. Tap a text file to read and edit it; Save writes it to the host, which merges what an agent or script changed there meanwhile. The Diff tab lists the branch's changes with their counts and opens each file to its patch, read-only; a chat's **View diff** brings it forward. Text files over 1 MB, and binary files that are not images, PDFs, video or audio, stay on the desktop. Images, PDFs, video and audio of any size preview on the phone, and video seeks without downloading the whole file. Open in Safari opens a preview outside the app.
 
 In the Pane phone app, Explorer lists the branch's changed files first, then opens one folder at a time with a path bar and search, and files are read-only: code with syntax colours, Markdown rendered or as source, and images up to 5 MB. Text over 1 MB and other binaries stay on the computer, with Copy path. Everything, images included, comes through the app's own connection, so it works over every connection the app supports. Editor tabs open their file in the same viewer. The Diff tab lists the branch's changes with their counts and shows each file's patch, and Run script tabs show the script's output live; both are read-only, so commit, revert and start or stop the script on the computer.
 
@@ -376,7 +378,7 @@ Recommended checks after connecting:
 1. Verify projects and sessions load in the client.
 2. Open a terminal-backed session and confirm output streaming works.
 3. Send terminal input and verify the remote runtime receives it.
-4. Resize a terminal and confirm the remote terminal resizes.
+4. Click in a terminal, then resize the window and confirm the remote terminal resizes.
 5. Open a file and confirm read/write works.
 6. Check git status and commit/diff flows.
 7. Run an approve-mode command and confirm the permission dialog appears on the client.
@@ -387,7 +389,12 @@ When you connect to a host (a computer's row in Settings › Remote Access ›
 Computers, Paste a connection code, the sidebar's machine menu, or Retry), the
 main area shows a checklist of
 the connection's stages. The first stage that fails shows what went wrong and a
-fix. The same checklist appears when Pane gives up reconnecting after five
+fix. A computer this desktop heard from in the last 30 seconds (its dot is
+green) connects without the checklist. If its last address stops answering,
+Pane looks the computer up and tries once more; only when that also fails does
+the checklist show. Once the workspace loads the checklist closes by itself:
+nothing on it waits for a click. Pressing another computer while a connection is still being checked
+stops that check and leaves the window where it was. The same checklist appears when Pane gives up reconnecting after five
 minutes, and from **Retry now** on the "Reconnecting to <machine>…" banner. That
 banner appears once the connection has been down for 10 seconds; until then
 the workspace dims and the host dot pulses while Pane reconnects. A computer
@@ -399,6 +406,10 @@ without one reconnects. One failed request fails only itself; three requests in
 a row that get no answer reconnect. Reconnects wait 250 ms, 750 ms and 2 s, then
 double up to 30 s between tries. A computer linked through Pane's relay is
 retried at least every 5 seconds and never given up on while Pane is open.
+After an hour without an answer a relay computer is retried about once a
+minute. A saved relay computer that is not on screen and has not answered once
+since Pane opened slows down after two minutes. Either reconnects at once when
+it comes back and reaches this computer, when you switch to it, or on Retry.
 
 | Stage | Fails when | Fix |
 |---|---|---|
@@ -406,11 +417,11 @@ retried at least every 5 seconds and never given up on while Pane is open.
 | Host reachable | The host times out or its name does not resolve; a Tailscale machine is offline | Check that both computers are on the same network or tailnet |
 | Pane daemon running / Pane open | The host refuses the connection, or a proxy such as Tailscale Serve answers 502-504 | Start it, or Copy command |
 | Signed in | The host rejects this computer's token or password | Paste new code, or Enter password |
-| Versions match | The host runs a different Pane version (a warning; the workspace still loads) | Update it, or Update Pane on this computer |
+| Versions match | Never: a host on another Pane version connects all the same. The row names the older side, and the computer's row in the machine menu and in Settings says "Update available" | Update Pane on the older side when convenient |
 | Workspace loaded | The host answered but the workspace did not restore | Retry |
 
-**Start it** and **Update it** run one fixed command on the host over your own
-SSH config. They appear only when exactly one `Host` alias in `~/.ssh/config`
+**Start it** runs one fixed command on the host over your own
+SSH config. It appears only when exactly one `Host` alias in `~/.ssh/config`
 matches the host: its Tailscale machine name, or the first label of the host
 name in its address (`devbox` for `devbox.tail1234.ts.net`). Pane runs:
 
@@ -426,7 +437,9 @@ host yourself:
 | Fix | Code host (daemon) | Tailscale machine (Pane app) |
 |---|---|---|
 | Start it | `npx --yes runpane@latest daemon repair --yes` | `open -a Pane` (macOS hosts only; otherwise open Pane there) |
-| Update it | `npx --yes runpane@latest update && npx --yes runpane@latest daemon repair --yes` | `npx --yes runpane@latest update` |
+
+To update a host, run `npx --yes runpane@latest update` on it (then
+`npx --yes runpane@latest daemon repair --yes` for a code host's daemon).
 
 `daemon repair` uses the default daemon data directory, `~/.pane_remote`. For a
 host set up with another `--pane-dir`, run `runpane daemon repair --pane-dir

@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { noteScroll, takeScroll } from '@/features/app/keptScroll';
 import { buildAllMachinesList } from '@/features/allMachines/allMachinesList';
 import { sessionKey } from '@/features/approvals/approvals';
 import { useFreshCounts } from '@/features/home/seenStore';
@@ -22,6 +23,7 @@ import { useOpenSessions } from './useOpenSessions';
 import { usePaneActions } from './usePaneActions';
 import { FocusListContext } from '@/features/controller/focusContext';
 import { useFocusList } from '@/features/controller/useFocusList';
+import { useSidebarInset } from '@/features/layout/BesideColumn';
 
 const TITLES: Record<Exclude<SidebarSection, 'pinned'>, string> = { sessions: 'Sessions', repositories: 'Repositories', archived: 'Archived' };
 
@@ -30,7 +32,7 @@ function parseSection(value: string | undefined): Exclude<SidebarSection, 'pinne
 }
 
 /**
- * Sessions, Repositories or Archived from home's All panes tile, on the machine the phone is on:
+ * Sessions, Repositories or Archived from Panes and repositories, on the machine the phone is on:
  * the same rows as before, swipes included, with a + on each repository and Restore and Delete on
  * archived ones. While the machine isn't connected, the rows stay dimmed and untouchable under the
  * connection bar, as on home.
@@ -76,10 +78,13 @@ export function SidebarSectionScreen() {
     setRefreshing(false);
   };
 
+  const sidebar = useSidebarInset();
+  const scrollKey = `section:${section}`;
+  const [initialScroll] = useState(() => takeScroll(scrollKey));
   const listRef = useRef<LegendListRef>(null);
   const focusList = useFocusList(listRef);
   return (
-    <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
+    <View style={[styles.fill, { backgroundColor: theme.colors.background }, sidebar]}>
       <Stack.Screen options={{ title: TITLES[section] }} />
       <ConnectionBar notice={notice} onRetry={retry} />
       <Dimmed dimmed={!live} style={styles.fill}>
@@ -92,6 +97,9 @@ export function SidebarSectionScreen() {
           <LegendList
             ref={listRef}
             testID={`section-list-${section}`}
+            // Back at its row when a fold's restart reopened this screen; the top otherwise.
+            initialScrollOffset={initialScroll}
+            onScroll={event => noteScroll(scrollKey, event.nativeEvent.contentOffset.y)}
             data={items}
             keyExtractor={item => item.key}
             getItemType={item => item.type}
@@ -111,6 +119,7 @@ export function SidebarSectionScreen() {
                 context={{
                   actions,
                   waitingFor: sessionId => waitingBySession.get(sessionKey(here.profile.id, sessionId)) ?? 0,
+                  onOpenWaiting: sessionId => actions.openSessionApprovals(sessionId, here.notify.data),
                   freshFor: row => ('sessionId' in row ? fresh.bySession.get(sessionKey(here.profile.id, row.sessionId)) : fresh.byPane.get(`${here.profile.id}:${row.paneId}`)) ?? 0,
                   onToggleSection: () => undefined,
                   onToggleSession: sessionId => toggleSession(here.profile.id, sessionId),

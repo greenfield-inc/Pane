@@ -83,8 +83,8 @@ final message lists:
 - what was archived;
 - what was kept and why, with the next step for each;
 - the PRs still open, as the live lookup in step 1 (or `gh pr view`) reports them;
-- how to restore a Pane (`runpane panes restore`, or the Archived section in
-  the sidebar);
+- how to restore a Pane (`runpane panes restore`, or the archive icon at the bottom
+  of the sidebar, which lists archived Sessions and Panes);
 - that the Session stays open, and the person can archive it from the
   sidebar (right-click it, or its ⋯ button) when they are done with it.
 

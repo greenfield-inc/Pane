@@ -72,6 +72,9 @@ function startSite() {
   }));
 }
 
+// Never takes focus from the app the person is in.
+if (process.platform === 'darwin') app.setActivationPolicy('accessory');
+
 app.whenReady().then(async () => {
   const port = await startSite();
   ipcMain.handle('auth-test:site', () => ({ site: `http://127.0.0.1:${port}`, popupOrigin: `http://localhost:${port}` }));

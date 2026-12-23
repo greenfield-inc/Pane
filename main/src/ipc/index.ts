@@ -19,22 +19,20 @@ import { registerFileHandlers } from './file';
 import { registerFolderHandlers } from './folders';
 import { registerUIStateHandlers } from './uiState';
 import { registerDashboardHandlers } from './dashboard';
-import { setupLogHandlers } from './logs';
 import { registerPanelHandlers } from './panels';
 import { registerTerminalPathHandlers } from './terminalPaths';
 import { registerEditorPanelHandlers } from './editorPanel';
 import { registerNimbalystHandlers } from './nimbalyst';
 import { registerSpotlightHandlers } from './spotlight';
-import { registerJourneyTimingHandlers } from './journeyTimings';
 import { registerRemoteDaemonHandlers } from './remoteDaemon';
 import { registerRunpaneHandlers } from './runpane';
 import { registerNotifyHandlers } from './notify';
-import { registerAutopilotHandlers } from './autopilot';
+import { registerLinkedFileHandlers } from './linkedFiles';
 import { registerDesktopAlertHandlers } from './desktopAlerts';
-import { registerClipboardHandlers } from './clipboard';
 import { registerResourceMonitorHandlers } from './resourceMonitor';
 import { registerOnboardingHandlers } from './onboarding';
-import { registerVoiceHandlers } from './voice';
+import { registerMicrophoneHandlers, registerVoiceHandlers } from './voice';
+import { desktopDictationStreamHost, registerDictationStreamHandlers } from './dictationStream';
 import { registerPaneChatHandlers } from './paneChat';
 import { registerSshHostHandlers } from './sshHosts';
 import { registerSshRouteHandlers } from './sshRoutes';
@@ -43,16 +41,24 @@ import { registerUsageHandlers } from './usage';
 import { registerSessionImportHandlers } from './sessionImport';
 import { registerSessionMoveHandlers } from './sessionMove';
 import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
+import { registerSessionGroupHandlers } from './sessionGroups';
 import { registerExportHandlers } from './export';
 import { registerSetupHandlers } from './setup';
-import { registerLoopHandlers } from './loops';
 import { registerTodoHandlers } from './todos';
+import { registerProfileHandlers } from './profiles';
+import { registerAgentMessageHandlers } from './agentMessages';
 import { registerMissionControlHandlers } from './missionControl';
 import { createDaemonBridgeRouter, registerDaemonBridgeHandlers } from './daemon';
 import { registerPermissionHandlers } from './permissions';
 import { registerAgentUsageHandlers } from './agentUsage';
 import { registerFeedbackHandlers } from './feedback';
 import { registerMobilePushHandlers } from './mobilePush';
+import { registerStatusHistoryHandlers } from './statusHistory';
+import { getAppDirectory } from '../utils/appDirectory';
+import { raiseWindow } from '../utils/windowActivation';
+import { panelManager } from '../services/panelManager';
+import { terminalPanelManager } from '../services/terminalPanelManager';
+import path from 'path';
 import { registerSharedCredentialHandlers } from './sharedCredentials';
 import { registerPaneSecretHandlers } from './paneSecrets';
 import { registerCustomThemeHandlers } from './customTheme';
@@ -70,7 +76,7 @@ import { registerWorkspaceAccessHandlers } from './workspaceAccess';
 import { registerBrowserHandlers } from './browser';
 import { electronBrowserHost } from '../services/browser/browserHost';
 import { registerDeviceHandlers } from './devices';
-import { readTailscaleStatus, resolveTailnetMachineUrl } from '../services/tailnetMachines';
+import { readTailscaleStatus, resolveTailnetMachineUrl, tailnetRelayKey } from '../services/tailnetMachines';
 import { startedOnFreshBoot } from '../services/freshBoot';
 
 
@@ -95,13 +101,14 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
     },
     analyticsManager: services.analyticsManager,
     resolveTailnetMachineUrl: (machine) => resolveTailnetMachineUrl(machine, readTailscaleStatus),
+    tailnetRelayKey: (machine, secret) => tailnetRelayKey(machine, secret, readTailscaleStatus),
     prepareSshRoute: ensureSshRoute,
     appVersion: services.app.getVersion(),
     freshBoot: startedOnFreshBoot,
   });
-  ipcMain.handle('remote-daemon:restore-complete', (event, restoreId: PaneCommandValue, error: PaneCommandValue) => {
-    const result = decodeBoundary({ restoreId, error }, boundary.object({ restoreId: boundary.number, error: boundary.optional(boundary.string) }));
-    remotePaneClientController.acknowledgeRestore(event.sender.id, result.restoreId, result.error);
+  ipcMain.handle('remote-daemon:restore-complete', (event, restoreId: PaneCommandValue, error: PaneCommandValue, phases: PaneCommandValue) => {
+    const result = decodeBoundary({ restoreId, error, phases }, boundary.object({ restoreId: boundary.number, error: boundary.optional(boundary.string), phases: boundary.optional(boundary.array(boundary.object({ phase: boundary.string, ms: boundary.number }))) }));
+    remotePaneClientController.acknowledgeRestore(event.sender.id, result.restoreId, result.error, result.phases);
   });
   ipcMain.on('remote-daemon:restore-ready', event => remotePaneClientController.rendererReady(event.sender.id));
   // Pause the remote connection while the system sleeps and reconnect on wake.
@@ -138,25 +145,30 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerFolderHandlers(ipcMain, services, commandRegistry);
   registerUIStateHandlers(services);
   registerDashboardHandlers(ipcMain, services);
-  setupLogHandlers(ipcMain, services.sessionManager, commandRegistry);
   registerPanelHandlers(ipcMain, services, commandRegistry);
   registerTerminalPathHandlers(ipcMain, services, commandRegistry);
   registerEditorPanelHandlers(ipcMain, services);
   registerNimbalystHandlers(ipcMain, services);
   registerSpotlightHandlers(ipcMain, services);
-  registerJourneyTimingHandlers(ipcMain, services);
   registerRemoteDaemonHandlers(ipcMain, services);
   registerWorkspaceAccessHandlers(ipcMain, services, commandRegistry);
   registerRunpaneHandlers(ipcMain, services, commandRegistry);
   registerDesktopAlertHandlers(ipcMain, services);
   const notify = registerNotifyHandlers(ipcMain, services, commandRegistry);
   services.notifyService = notify;
+  // The phone's Status board widget: this computer's last two hours, kept beside its other data.
+  const statusHistory = registerStatusHistoryHandlers(ipcMain, commandRegistry, {
+    file: path.join(getAppDirectory(), 'status-history.json'),
+    agents: terminalPanelManager,
+    notify,
+    // A terminal the manager still watches, or a chat tab that still exists.
+    stillOpen: (panelId) => terminalPanelManager.getAgentStatus(panelId) !== undefined || panelManager.getPanel(panelId)?.type === 'chat',
+  });
+  app.on('will-quit', () => statusHistory.stop());
   const raiseMainWindow = (): BrowserWindow | undefined => {
     const window = services.getMainWindow();
     if (!window || window.isDestroyed()) return undefined;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+    raiseWindow(window);
     return window;
   };
   const showMessage = (options: MessageBoxOptions) => {
@@ -191,21 +203,24 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
       getPaneEventSink().send('relay:link-opened', { link });
     },
   });
-  registerClipboardHandlers(ipcMain, services);
   registerResourceMonitorHandlers(ipcMain, services, commandRegistry);
   registerAgentUsageHandlers(ipcMain, services, commandRegistry);
   registerVoiceHandlers(ipcMain, services, commandRegistry);
+  registerMicrophoneHandlers(ipcMain);
+  registerDictationStreamHandlers(ipcMain, desktopDictationStreamHost(services.configManager));
   registerPaneChatHandlers(ipcMain, services, commandRegistry);
   registerChatTabHandlers(ipcMain, services, commandRegistry);
   registerSshHostHandlers(ipcMain, services, commandRegistry);
   registerSshRouteHandlers(ipcMain, services, commandRegistry);
   registerOrchestrationSessionHandlers(ipcMain, services, commandRegistry);
-  registerAutopilotHandlers(services, commandRegistry, notify);
+  registerSessionGroupHandlers(ipcMain, services, commandRegistry);
+  registerLinkedFileHandlers(services, commandRegistry, notify);
   registerUsageHandlers(ipcMain, commandRegistry);
   registerSessionImportHandlers(ipcMain, services, commandRegistry);
   registerSessionMoveHandlers(ipcMain, services, commandRegistry);
-  if (services.loopManager) registerLoopHandlers(ipcMain, services.loopManager, commandRegistry);
   registerTodoHandlers(ipcMain, services, commandRegistry);
+  registerProfileHandlers(ipcMain, services, undefined, commandRegistry);
+  registerAgentMessageHandlers(ipcMain, services, commandRegistry);
   registerMissionControlHandlers(ipcMain, services, commandRegistry);
   registerOnboardingHandlers(ipcMain, services);
   registerDaemonBridgeHandlers(ipcMain, bridgeRouter);

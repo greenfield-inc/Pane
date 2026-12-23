@@ -217,7 +217,7 @@ export async function restoreLaunchChat(): Promise<void> {
     dropLaunchOutline();
     return;
   }
-  focusChatSoon(chat.panelId, { untilInput: true });
+  focusChatSoon(chat.panelId, { untilInput: true, paneId: chat.paneId });
   await now.setActiveSession(chat.paneId);
   // Anything that opens another Pane or view before the chat takes over (a key, a pane:// link) drops the outline.
   const leftLaunchPane = () => useSessionStore.getState().activeSessionId !== chat.paneId || useNavigationStore.getState().activeView !== 'sessions';
@@ -301,13 +301,6 @@ export async function restoreHostNavigation(
     return;
   }
 
-  if (memory.view === 'loops') {
-    await setActiveSession(null);
-    if (!ownsRuntime()) return;
-    navigation.navigateToLoops();
-    return;
-  }
-
   if (memory.view === 'notify') {
     await setActiveSession(null);
     if (!ownsRuntime()) return;
@@ -319,6 +312,13 @@ export async function restoreHostNavigation(
     await setActiveSession(null);
     if (!ownsRuntime()) return;
     navigation.navigateToTodos({ number: memory.todoNumber ?? null });
+    return;
+  }
+
+  if (memory.view === 'profiles') {
+    await setActiveSession(null);
+    if (!ownsRuntime()) return;
+    navigation.navigateToProfiles();
     return;
   }
 

@@ -5,10 +5,13 @@ import type { AddressInfo } from 'net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, NATIVE_APP_WEBSOCKET_ORIGIN, type RemoteDaemonClientRecord, type RemoteDaemonConfig, type RemoteInvokeRequest } from '../../../shared/types/remoteDaemon';
 import { PaneCommandRegistry, teammatePaneCaller } from './commandRegistry';
-import { hashRemoteDaemonToken } from './auth';
+import { SESSION_MOVE_CHANNELS, SESSION_MOVE_TARGET_CHANNELS } from '../../../shared/types/sessionMove';
+import { hashDeviceToken, hashRemoteDaemonToken } from './auth';
+import type { WorkspaceSecretVerifier } from './workspacePassword';
 import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 import { PaneRemoteHttpApiServer, type WorkspaceAccessPolicy } from './httpApiServer';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import { RecentWrites } from './recentWrites';
 import { PairingExchange } from './relay/pairingExchange';
 import { GlassesAccess } from './glassesAccess';
@@ -295,7 +298,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1500): Promise<void
 }
 
 describe('PaneRemoteHttpApiServer', () => {
-  it.each(['mobile:push-status', 'mobile:push-register', 'mobile:push-controls', 'mobile:push-revoke', 'credentials:shared:get', 'credentials:shared:apply', 'notify:switch:get', 'notify:switch:apply', 'secrets:lease:push', 'secrets:lease:end', 'secrets:lease:list'])(
+  it.each(['mobile:push-status', 'mobile:push-register', 'mobile:push-controls', 'mobile:push-revoke', 'credentials:shared:get', 'credentials:shared:apply', 'notify:switch:get', 'notify:switch:apply', 'experimental:switches:get', 'experimental:switches:apply', 'secrets:lease:push', 'secrets:lease:end', 'secrets:lease:list'])(
     'uses the authenticated client for %s even when extra arguments forge an identity', async channel => {
       const registry = new PaneCommandRegistry();
       const handler = vi.fn(async () => ({ ok: true }));
@@ -401,7 +404,7 @@ describe('PaneRemoteHttpApiServer', () => {
     },
   );
 
-  it.each(['notify:switch:get', 'notify:switch:apply'])(
+  it.each(['notify:switch:get', 'notify:switch:apply', 'experimental:switches:get', 'experimental:switches:apply'])(
     'refuses %s when the host does not require pairing, without telling the client its connection was rejected', async channel => {
       const registry = new PaneCommandRegistry();
       const handler = vi.fn(async () => ({}));
@@ -473,6 +476,63 @@ describe('PaneRemoteHttpApiServer', () => {
       .resolves.toEqual({ statusCode: 200, body: { ok: true, result: { hostname: 'travel-laptop' } } });
     await expect(requestJson(server, 'POST', '/invoke', { channel: 'runpane:machine:info', args: [] }, 'secret-token'))
       .resolves.toMatchObject({ statusCode: 403, body: { ok: false, error: { code: 'ERR_WORKSPACE_ONLY_COMMAND' } } });
+  });
+
+  describe('the calls of a Session move', () => {
+    const calls = [...Object.values(SESSION_MOVE_CHANNELS), ...Object.values(SESSION_MOVE_TARGET_CHANNELS)];
+    const record = (token: string, extra: Partial<RemoteDaemonConfig['host']['clients'][number]>) => ({
+      id: token, label: token, createdAt: '2026-11-14T00:00:00.000Z', tokenHash: hashDeviceToken(token, extra.access), ...extra,
+    });
+    const linked = record('link-token', { kind: 'computer', computerId: 'abcdefghijklmnop' });
+    const watching = record('pane_read_link', { kind: 'computer', computerId: 'ponmlkjihgfedcba', access: 'read' });
+    const watchingPhone = record('pane_read_phone', { access: 'read' });
+
+    async function start() {
+      const ran: string[] = [];
+      const registry = new PaneCommandRegistry();
+      for (const channel of calls) registry.register(channel, async () => { ran.push(channel); return { ok: true }; });
+      registry.register('runpane:move:later', async () => { ran.push('runpane:move:later'); return { ok: true }; });
+      const config = createEnabledRemoteConfig();
+      config.host.clients.push(linked, watching, watchingPhone);
+      const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(config));
+      activeServers.push(server);
+      await server.start();
+      const call = (channel: string, token?: string) => requestJson(server, 'POST', '/invoke', { channel, args: [{}] }, token);
+      const unlink = () => { config.host.clients = config.host.clients.filter((client) => client.id !== linked.id); };
+      return { ran, call, unlink };
+    }
+
+    it('run for a computer linked with full access', async () => {
+      const { ran, call } = await start();
+      for (const channel of calls) expect(await call(channel, 'link-token')).toMatchObject({ statusCode: 200 });
+      expect(ran).toEqual(calls);
+    });
+
+    it.each([
+      ['a paired phone with full access', 'secret-token', 403, 'ERR_WORKSPACE_ONLY_COMMAND'],
+      ['a phone paired Read only', 'pane_read_phone', 409, 'ERR_READ_ONLY_ACCESS'],
+      ['a computer linked Read only', 'pane_read_link', 409, 'ERR_READ_ONLY_ACCESS'],
+      ['a token this computer never gave out', 'made-up', 403, 'ERR_REMOTE_DAEMON_AUTH_INVALID'],
+      ['a caller with no token', undefined, 401, 'ERR_REMOTE_DAEMON_AUTH_REQUIRED'],
+    ])('are refused for %s, and nothing runs', async (_who, token, statusCode, code) => {
+      const { ran, call } = await start();
+      for (const channel of calls) expect(await call(channel, token)).toMatchObject({ statusCode, body: { ok: false, error: { code } } });
+      expect(ran).toEqual([]);
+    });
+
+    it('are refused for a computer once it is unlinked, even in the middle of a move', async () => {
+      const { ran, call, unlink } = await start();
+      expect(await call(SESSION_MOVE_TARGET_CHANNELS.write, 'link-token')).toMatchObject({ statusCode: 200 });
+      unlink();
+      expect(await call(SESSION_MOVE_TARGET_CHANNELS.write, 'link-token')).toMatchObject({ statusCode: 403, body: { error: { code: 'ERR_REMOTE_DAEMON_AUTH_INVALID' } } });
+      expect(ran).toEqual([SESSION_MOVE_TARGET_CHANNELS.write]);
+    });
+
+    it('are the only ones a link opens: a new command under the same name stays closed', async () => {
+      const { ran, call } = await start();
+      expect(await call('runpane:move:later', 'link-token')).toMatchObject({ statusCode: 403, body: { error: { code: 'ERR_WORKSPACE_ONLY_COMMAND' } } });
+      expect(ran).toEqual([]);
+    });
   });
 
   describe('a paired device removed while its streams are open', () => {
@@ -651,6 +711,27 @@ describe('PaneRemoteHttpApiServer', () => {
       .resolves.toMatchObject({ statusCode: 429, body: { error: { code: 'ERR_PAIRING_LOCKED' } } });
   });
 
+  it('answers a linked computer\'s renewal at /pair/renew without a token, by POST only', async () => {
+    const asked: Array<{ body: JsonValue; source: string }> = [];
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()), {
+      pairing: {
+        exchange: async () => ({ ok: false, status: 400, code: 'ERR_PAIRING_BAD_REQUEST', message: 'no' }),
+        preview: async () => ({ ok: false, status: 400, code: 'ERR_PAIRING_BAD_REQUEST', message: 'no' }),
+        renew: async (request) => {
+          asked.push(request);
+          return { ok: true, challenge: 'fresh' };
+        },
+        forwardedClient: () => null,
+      },
+    });
+    activeServers.push(server);
+    await server.start();
+
+    await expect(requestJson(server, 'POST', '/pair/renew', {})).resolves.toEqual({ statusCode: 200, body: { ok: true, challenge: 'fresh' } });
+    expect(asked).toEqual([{ body: {}, source: expect.any(String) }]);
+    await expect(requestJson(server, 'GET', '/pair/renew')).resolves.toMatchObject({ statusCode: 405 });
+  });
+
   it('accepts browser invoke auth metadata from a simple request body', async () => {
     const registry = new PaneCommandRegistry();
     registry.register('sessions:get-all', async () => [{ id: 'session-1' }]);
@@ -700,6 +781,30 @@ describe('PaneRemoteHttpApiServer', () => {
       true,
       'remote:client-1:runtime-1:viewer:renderer-viewer-1',
     );
+  });
+
+  it.each([
+    ['a client that names its screen', { viewerId: 'page-1', claim: false, label: 'forged', force: true },
+      { viewerId: 'remote:client-1:runtime-1:viewer:page-1', claim: false, force: true }],
+    ['a client that claims the size', { viewerId: 'page-1', claim: true },
+      { viewerId: 'remote:client-1:runtime-1:viewer:page-1', claim: true, force: false }],
+    // Older clients name no screen: their connection stands for it, and every resize is a use.
+    ['an older client', undefined, { viewerId: 'remote:client-1:runtime-1', claim: true, force: false }],
+    ['an older client forcing a redraw', { force: true }, { viewerId: 'remote:client-1:runtime-1', claim: true, force: true }],
+  ])('says whose screen a resize comes from, for %s', async (_name, options, expected) => {
+    const registry = new PaneCommandRegistry();
+    const handler = vi.fn(async () => null);
+    registry.register('terminal:resize', handler);
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+
+    await requestJson(server, 'POST', '/invoke', {
+      channel: 'terminal:resize',
+      args: options ? ['panel-1', 48, 27, options] : ['panel-1', 48, 27],
+    }, 'secret-token', { 'X-Pane-Remote-Runtime-Id': 'runtime-1', 'X-Pane-Client-Device-Label': 'iPhone' });
+
+    expect(handler).toHaveBeenCalledWith('panel-1', 48, 27, { ...expected, label: 'iPhone' });
   });
 
   it('scopes terminal acknowledgements to the authenticated remote runtime', async () => {
@@ -1062,6 +1167,111 @@ describe('PaneRemoteHttpApiServer', () => {
     expect(JSON.parse(zlib.gunzipSync(compressed.raw).toString('utf8'))).toEqual({ ok: true, result: sessions });
   });
 
+  it('strips duplicate buffers from remote terminal:getState responses', async () => {
+    const registry = new PaneCommandRegistry();
+    registry.register('terminal:getState', async (panelId: string) => (
+      panelId === 'alt'
+        ? {
+            isInitialized: true,
+            isAlternateScreen: true,
+            scrollbackBuffer: 'unused-raw-scrollback',
+            alternateScreenBuffer: 'unused-raw-alt',
+            serializedBuffer: '\x1b[?1049hLIVE_FRAME',
+          }
+        : {
+            isInitialized: true,
+            isAlternateScreen: false,
+            scrollbackBuffer: 'normal-scrollback',
+            alternateScreenBuffer: 'stale-alt',
+          }
+    ));
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+
+    const altRes = await requestJson(server, 'POST', '/invoke', { channel: 'terminal:getState', args: ['alt'] }, 'secret-token');
+    expect(altRes.statusCode).toBe(200);
+    expect(altRes.body).toEqual({
+      ok: true,
+      result: {
+        isInitialized: true,
+        isAlternateScreen: true,
+        scrollbackBuffer: '',
+        alternateScreenBuffer: '',
+        serializedBuffer: '\x1b[?1049hLIVE_FRAME',
+      },
+    });
+
+    const normalRes = await requestJson(server, 'POST', '/invoke', { channel: 'terminal:getState', args: ['normal'] }, 'secret-token');
+    expect(normalRes.statusCode).toBe(200);
+    expect(normalRes.body).toEqual({
+      ok: true,
+      result: {
+        isInitialized: true,
+        isAlternateScreen: false,
+        scrollbackBuffer: 'normal-scrollback',
+        alternateScreenBuffer: '',
+      },
+    });
+  });
+
+  it('scopes SSE terminal:output to visible panels once a client reports terminal visibility', async () => {
+    const registry = new PaneCommandRegistry();
+    registry.register('terminal:setVisibility', async () => true);
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+
+    const stream = await openEventStream(server, 'secret-token', { 'X-Pane-Remote-Runtime-Id': 'scoped-runtime' });
+    expect((await stream.nextEvent()).event).toBe('ready');
+    expect((await stream.nextEvent()).event).toBe('heartbeat');
+
+    // Mark only panel-visible as visible for this runtime.
+    const vis = await requestJson(
+      server,
+      'POST',
+      '/invoke',
+      { channel: 'terminal:setVisibility', args: ['panel-visible', true, 'v1'], runtimeId: 'scoped-runtime' },
+      'secret-token',
+    );
+    expect(vis.statusCode).toBe(200);
+
+    server.getEventSink().send('terminal:output', { sessionId: 's1', panelId: 'panel-hidden', output: 'should-not-arrive' });
+    server.getEventSink().send('terminal:output', { sessionId: 's1', panelId: 'panel-visible', output: 'must-arrive' });
+
+    const received = await stream.nextEvent();
+    expect(JSON.parse(received.data.join('\n'))).toMatchObject({
+      channel: 'terminal:output',
+      args: [{ sessionId: 's1', panelId: 'panel-visible', output: 'must-arrive' }],
+    });
+    stream.close();
+  });
+
+  it('keeps a runtime\'s terminal viewers when its stale stream closes after it reconnected', async () => {
+    const clearViewers = vi.spyOn(terminalPanelManager, 'clearVisibilityViewersByPrefix').mockImplementation(() => undefined);
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+    const runtime = { 'X-Pane-Remote-Runtime-Id': 'phone-runtime' };
+
+    try {
+      // A half-open stream the phone gave up on, and the stream it reconnected with.
+      const stale = await openEventStream(server, 'secret-token', runtime);
+      const live = await openEventStream(server, 'secret-token', runtime);
+      await waitFor(() => server.getConnectedClients().length === 2);
+
+      stale.close();
+      await waitFor(() => server.getConnectedClients().length === 1);
+      expect(clearViewers).not.toHaveBeenCalled();
+
+      live.close();
+      await waitFor(() => server.getConnectedClients().length === 0);
+      expect(clearViewers.mock.calls).toEqual([['remote:client-1:phone-runtime']]);
+    } finally {
+      clearViewers.mockRestore();
+    }
+  });
+
   it('accepts browser SSE auth metadata from query params', async () => {
     const registry = new PaneCommandRegistry();
     const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
@@ -1284,6 +1494,8 @@ describe('QR-paired phones and linked computers', () => {
 
   it('lets a linked computer link computers, and "Not you? Unlink" on it revokes the links it made', async () => {
     const computer = await startComputer();
+    // Build Box says it accepts the token it is called with.
+    computer.call.mockResolvedValue({ ...BUILD_BOX, local: [] });
     const minted = await computer.mint('studio-token', BUILD_BOX);
     await expect(computer.invoke('studio-token', 'relay:client:save-link', { peer: BUILD_BOX, token: 'token-for-build-box' })).resolves.toMatchObject({ statusCode: 200 });
     await expect(computer.invoke(minted, 'runpane:machine:info')).resolves.toMatchObject({ statusCode: 200 });
@@ -1427,6 +1639,14 @@ describe('writes carrying a request id', () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
+  it('gives the first answer to a repeat on another channel, which is how a phone finds a Session whose answer it lost', async () => {
+    const { server, run, send } = await startWithWrite(async () => 'made');
+    await send('phone:1');
+    await expect(requestJson(server, 'POST', '/invoke', { channel: 'orchestration-sessions:list', args: [], requestId: 'phone:1' }, 'secret-token'))
+      .resolves.toEqual({ statusCode: 200, body: { ok: true, result: 'made' } });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('makes a repeat that arrives while the first still runs wait for its answer', async () => {
     let finish!: () => void;
     const { run, send } = await startWithWrite(() => new Promise((resolve) => { finish = () => resolve('done'); }));
@@ -1544,7 +1764,10 @@ describe('workspace identity mode', () => {
     if (password !== undefined) headers.Authorization = `Bearer ${password}`;
     return headers;
   };
-  const passwordIs = (expected: string) => (secret: string) => (secret === expected ? 'valid' as const : 'invalid' as const);
+  const passwordIs = (expected: string): WorkspaceSecretVerifier => ({
+    check: async (secret) => (secret === expected ? 'valid' : 'invalid'),
+    isProved: (secret) => secret === expected,
+  });
 
   it('takes a linked computer\'s or phone\'s token from any login (D-51), and only the linked computer runs machine commands', async () => {
     const registry = new PaneCommandRegistry();
@@ -1616,7 +1839,7 @@ describe('workspace identity mode', () => {
   });
 
   it('answers 429 once the password check is throttled for a login', async () => {
-    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: () => 'throttled' }));
+    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: { check: async () => 'throttled', isProved: () => false } }));
     const response = await requestJson(server, 'POST', invokePath, invoke, undefined, as(owner, 'any guess'));
     expect(response.statusCode).toBe(429);
     expect(JSON.stringify(response.body)).toContain('ERR_WORKSPACE_PASSWORD_THROTTLED');
@@ -1638,6 +1861,52 @@ describe('workspace identity mode', () => {
     const stream = await openEventStream(server, 'correct horse', as(owner), '/serve-secret/events');
     await expect(stream.nextEvent()).resolves.toMatchObject({ event: 'ready' });
     stream.close();
+  });
+
+  it('keeps sending events to a client whose password was proved, without checking the password again', async () => {
+    let checks = 0;
+    const verifier = passwordIs('correct horse');
+    const counted: WorkspaceSecretVerifier = { ...verifier, check: (secret, login) => { checks += 1; return verifier.check(secret, login); } };
+    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: counted }));
+    const stream = await openEventStream(server, 'correct horse', as(owner), '/serve-secret/events');
+    await stream.nextEvent();
+    await stream.nextEvent();
+    const before = checks;
+
+    server.getEventSink().send('session:created', { id: 'session-1' });
+    await expect(stream.nextEvent()).resolves.toMatchObject({ event: 'daemon-event' });
+    expect(checks).toBe(before);
+    stream.close();
+  });
+
+  it('does not keep an event client that left while its password was still being checked', async () => {
+    let finishCheck: () => void = () => {};
+    let checking = false;
+    const slow: WorkspaceSecretVerifier = {
+      check: () => new Promise((resolve) => {
+        checking = true;
+        finishCheck = () => resolve('valid');
+      }),
+      isProved: () => true,
+    };
+    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: slow }));
+    const address = server.getAddress();
+    if (!address) throw new Error('Remote HTTP API server is not listening');
+    const request = http.request({
+      host: address.host,
+      port: address.port,
+      path: '/serve-secret/events',
+      method: 'GET',
+      headers: { ...as(owner, 'correct horse') },
+    });
+    request.on('error', () => {});
+    request.end();
+    await vi.waitFor(() => expect(checking).toBe(true));
+    request.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    finishCheck();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.getConnectedClients()).toEqual([]);
   });
 
   it('counts only the owner\'s desktop as reading this computer\'s cards, never a teammate naming a machine', async () => {
@@ -1782,7 +2051,7 @@ describe('workspace identity mode', () => {
     },
   );
 
-  it.each(['notify:switch:get', 'notify:switch:apply'])(
+  it.each(['notify:switch:get', 'notify:switch:apply', 'experimental:switches:get', 'experimental:switches:apply'])(
     'lets only the owner read or set the Approvals switch over %s, even when teammates can connect', async (channel) => {
       const registry = new PaneCommandRegistry();
       const handler = vi.fn(async () => ({}));
@@ -1919,5 +2188,101 @@ describe('workspace identity mode', () => {
     const discovery = await requestJson(server, 'POST', '/invoke', { channel: 'runpane:workspaces:machines', args: [] }, 'secret-token', as(owner));
     expect(discovery.statusCode).toBe(403);
     expect(discovery.body).toMatchObject({ error: { code: 'ERR_WORKSPACE_DISCOVERY_OWNER_REQUIRED' } });
+  });
+});
+
+describe('stopping with kept-alive clients', () => {
+  const agents: http.Agent[] = [];
+  afterEach(() => {
+    for (const agent of agents.splice(0)) agent.destroy();
+  });
+
+  /** An agent that keeps every socket open until the server closes it, as a browser or Node's global agent would. */
+  function keepAliveAgent(): http.Agent {
+    const agent = new http.Agent({ keepAlive: true });
+    agents.push(agent);
+    return agent;
+  }
+
+  function send(
+    server: PaneRemoteHttpApiServer,
+    agent: http.Agent,
+    method: 'GET' | 'POST',
+    path: string,
+    body?: JsonValue,
+  ): Promise<{ statusCode: number; body: string }> {
+    const address = server.getAddress();
+    if (!address) throw new Error('Remote HTTP API server is not listening');
+    return new Promise((resolve, reject) => {
+      const headers: RequestHeaders = { Authorization: 'Bearer secret-token' };
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      const request = http.request({ host: address.host, port: address.port, path, method, headers, agent }, (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => resolve({ statusCode: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+        response.on('error', reject);
+      });
+      request.once('error', reject);
+      if (body !== undefined) request.write(JSON.stringify(body));
+      request.end();
+    });
+  }
+
+  async function timedStop(server: PaneRemoteHttpApiServer): Promise<number> {
+    const startedAt = Date.now();
+    await server.stop();
+    return Date.now() - startedAt;
+  }
+
+  it('returns promptly with a kept-alive client whose request already finished', async () => {
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));
+    await server.start();
+    const agent = keepAliveAgent();
+    await expect(send(server, agent, 'GET', '/health')).resolves.toMatchObject({ statusCode: 200 });
+
+    expect(await timedStop(server)).toBeLessThan(1000);
+  });
+
+  it('lets a request that is running when stop() starts answer, then closes its connection', async () => {
+    const registry = new PaneCommandRegistry();
+    let finish = () => {};
+    const started = new Promise<void>((resolveStarted) => {
+      registry.register('sessions:get-all', () => new Promise((resolve) => {
+        finish = () => resolve([{ id: 'session-1' }]);
+        resolveStarted();
+      }));
+    });
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    await server.start();
+    const answer = send(server, keepAliveAgent(), 'POST', '/invoke', { channel: 'sessions:get-all', args: [] });
+    await started;
+
+    const stopped = timedStop(server);
+    setTimeout(() => finish(), 100);
+    await expect(answer).resolves.toEqual({ statusCode: 200, body: JSON.stringify({ ok: true, result: [{ id: 'session-1' }] }) });
+    expect(await stopped).toBeLessThan(1000);
+  });
+
+  it('closes a connection whose request is still running once the grace period ends', async () => {
+    const registry = new PaneCommandRegistry();
+    const started = new Promise<void>((resolveStarted) => {
+      registry.register('sessions:get-all', () => {
+        resolveStarted();
+        return new Promise(() => {});
+      });
+    });
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()), { stopGraceMs: 300 });
+    await server.start();
+    const answer = send(server, keepAliveAgent(), 'POST', '/invoke', { channel: 'sessions:get-all', args: [] });
+    const outcome = answer.then(() => 'answered', () => 'cut off');
+    await started;
+
+    const stopped = timedStop(server);
+    const early = await Promise.race([outcome, new Promise((resolve) => setTimeout(() => resolve('still open'), 150))]);
+    expect(early).toBe('still open');
+    const elapsed = await stopped;
+    expect(elapsed).toBeGreaterThanOrEqual(250);
+    expect(elapsed).toBeLessThan(1500);
+    await expect(outcome).resolves.toBe('cut off');
   });
 });

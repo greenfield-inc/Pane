@@ -7,11 +7,13 @@ import { ImmediateToggle, SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import type { VersionInfo } from '../../../types/session';
 import { API } from '../../../utils/api';
-import type { HtmlFileOpenMode } from '../../../types/config';
+import type { HtmlFileOpenMode, QuitBehavior } from '../../../../../shared/types/config';
 import { htmlFileOpenModeOf } from '../../../stores/configStore';
 import { DEFAULT_BACKGROUND_ACTIVITY, type BackgroundActivityProfile } from '../../../../../shared/types/backgroundActivity';
+import { isMac } from '../../../utils/platformUtils';
 import { KeepAwakeSetting } from './KeepAwakeSetting';
 import { PauseSettings } from './PauseSettings';
+import { PortProbeSettings } from './PortProbeSettings';
 
 interface GeneralSettingsProps {
   persistence: SettingsPersistence;
@@ -44,7 +46,7 @@ export function GeneralSettings({ persistence, onUpdate, onSendFeedback }: Gener
   };
 
   return (
-    <SettingsPage title="General" description="Application startup, update, feedback, and file-opening behavior.">
+    <SettingsPage title="General" description="Application startup, quitting, update, feedback, and file-opening behavior.">
       <SettingsSection title="Updates" description="Keep Pane current. New releases download in the background.">
         <SettingRow
           settingId="automatic-updates"
@@ -97,7 +99,7 @@ export function GeneralSettings({ persistence, onUpdate, onSendFeedback }: Gener
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Startup" description="Application-wide login behavior.">
+      <SettingsSection title="Startup and quitting" description="When Pane starts, and what quitting does.">
         <SettingRow
           settingId="start-on-login"
           label="Start Pane when you log in"
@@ -108,6 +110,26 @@ export function GeneralSettings({ persistence, onUpdate, onSendFeedback }: Gener
             label="Start Pane when you log in"
             value={config.autoStartOnBoot !== false}
             onSave={(value) => persistence.saveConfig('start-on-login', { autoStartOnBoot: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="when-i-quit"
+          label="When I quit Pane"
+          description={isMac()
+            ? 'Keep running leaves Pane in the menu bar with your agents working. Ask checks with you when something is running.'
+            : 'Also applies when you close the window. Keep running leaves Pane in the system tray with your agents working. Ask checks with you when something is running.'}
+          saveState={persistence.saveStates['when-i-quit']}
+        >
+          <SegmentedControl<QuitBehavior>
+            label="When I quit Pane"
+            columns={3}
+            value={config.quitBehavior ?? 'ask'}
+            options={[
+              { id: 'ask', label: 'Ask' },
+              { id: 'keep-running', label: 'Keep running' },
+              { id: 'stop-agents', label: 'Stop agents' },
+            ]}
+            onChange={(value) => void persistence.saveConfig('when-i-quit', { quitBehavior: value })}
           />
         </SettingRow>
       </SettingsSection>
@@ -138,6 +160,10 @@ export function GeneralSettings({ persistence, onUpdate, onSendFeedback }: Gener
             onChange={(value) => void persistence.saveConfig('background-activity', { backgroundActivity: value })}
           />
         </SettingRow>
+      </SettingsSection>
+
+      <SettingsSection title="Ports" description="How the Ports list learns what each listening port serves.">
+        <PortProbeSettings persistence={persistence} />
       </SettingsSection>
 
       <SettingsSection title="Pause" description="Paused Panes stop their processes and keep their conversations until you resume them.">

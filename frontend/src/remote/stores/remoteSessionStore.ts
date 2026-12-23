@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { OrchestrationSessionRecord, OrchestrationSessionView } from '../../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary, OrchestrationSessionView } from '../../../../shared/types/orchestrationSession';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { Session } from '../../types/session';
 import type { RemoteProjectWithSessions } from '../runtime/remoteRuntimeAdapter';
@@ -25,7 +25,7 @@ interface RemoteHostState {
   selectedSessionId: string | null;
   selectedPanelId: string | null;
   panelsBySessionId: Record<string, ToolPanel[]>;
-  orchestrationSessions: OrchestrationSessionRecord[];
+  orchestrationSessions: OrchestrationSessionSummary[];
   orchestrationAvailability: RemoteOrchestrationAvailability;
   orchestrationError: string | null;
   /** The open Session, set while its workspace Pane is selected. */
@@ -40,10 +40,12 @@ interface RemoteSessionState extends RemoteHostState {
   /** Ends a pending Session restore that did not happen, showing a Pane instead. */
   cancelSessionRestore: () => void;
   setProjects: (projects: RemoteProjectWithSessions[]) => void;
+  /** Applies a single `session:updated` payload in place; returns false if the session isn't loaded yet. */
+  upsertSession: (session: Session) => boolean;
   selectSession: (sessionId: string | null) => void;
   /** Opens a Session on this client's remembered tab there, or on its chat with `showChat`. */
   openSession: (view: OrchestrationSessionView<Session>, options?: { showChat?: boolean }) => void;
-  setOrchestrationSessions: (sessions: OrchestrationSessionRecord[]) => void;
+  setOrchestrationSessions: (sessions: OrchestrationSessionSummary[]) => void;
   setOrchestrationFailure: (availability: 'unavailable' | 'error', error: string | null) => void;
   setArchivedProjects: (projects: RemoteProjectWithSessions[]) => void;
   setPanels: (sessionId: string, panels: ToolPanel[]) => void;
@@ -86,6 +88,35 @@ export const useRemoteSessionStore = create<RemoteSessionState>((set, get) => ({
     selectedSessionId: state.selectedSessionId
       ?? (state.pendingSessionId ? null : findRememberedPaneId(state.hostId, projects) ?? findFirstSessionId(projects)),
   })),
+
+  upsertSession: (updated) => {
+    let matched = false;
+    set((state) => {
+      let projectsChanged = false;
+      const nextProjects = state.projects.map(project => {
+        const list = project.sessions;
+        if (!list) return project;
+        const idx = list.findIndex(candidate => candidate.id === updated.id);
+        if (idx === -1) return project;
+        matched = true;
+        projectsChanged = true;
+        const nextSessions = list.slice();
+        nextSessions[idx] = { ...list[idx], ...updated };
+        return { ...project, sessions: nextSessions };
+      });
+      const openView = state.openOrchestrationSession;
+      const openMatches = openView?.internalSession.id === updated.id;
+      if (openMatches) matched = true;
+      if (!projectsChanged && !openMatches) return state;
+      const patch: Partial<RemoteSessionState> = {};
+      if (projectsChanged) patch.projects = nextProjects;
+      if (openMatches && openView) {
+        patch.openOrchestrationSession = { ...openView, internalSession: { ...openView.internalSession, ...updated } };
+      }
+      return patch;
+    });
+    return matched;
+  },
 
   selectSession: (sessionId) => {
     set({

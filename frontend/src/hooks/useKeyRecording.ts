@@ -19,7 +19,8 @@ const RECORDER_COPY = {
   'bare-first-step': 'The first step of a two-step key needs Ctrl/⌘',
   'reserved-by-terminal': 'Reserved by the terminal (copy, paste, clear)',
   'bare-navigation-key': 'Add a modifier — that key alone is used for navigation and typing',
-} as const satisfies Record<ChordParseFailureReason | 'modifierOnly' | 'altgr' | 'cancelled' | 'unassigned' | 'reserved-by-terminal' | 'bare-navigation-key', string>;
+  'terminal-action-two-step': 'A terminal key is one press, not two steps',
+} as const satisfies Record<ChordParseFailureReason | 'modifierOnly' | 'altgr' | 'cancelled' | 'unassigned' | 'reserved-by-terminal' | 'bare-navigation-key' | 'terminal-action-two-step', string>;
 
 /** After a first chord with Ctrl/⌘, how long the recorder waits for a second step (D-250). */
 const SECOND_STEP_WAIT_MS = 1200;
@@ -31,6 +32,8 @@ interface KeyRecordingOptions {
   recording: boolean;
   /** The command's default: recording it resets instead of storing a copy. */
   defaultChord: string | null;
+  /** The row is a terminal action, which may take the keys reserved for the terminal. */
+  terminalAction?: boolean;
   /** Ends recording with a message for the status line. */
   finish: (message: string) => void;
   setStatus: (message: string) => void;
@@ -60,8 +63,8 @@ export function useKeyRecording(options: KeyRecordingOptions): void {
     let firstStep: string | null = null;
     let waitTimer: ReturnType<typeof setTimeout> | null = null;
     const commit = (binding: string) => {
-      const { defaultChord: ownDefault, onRecord: record, onReset: reset } = latest.current;
-      const recordable = isRecordableChord(binding, { ownDefault });
+      const { defaultChord: ownDefault, terminalAction, onRecord: record, onReset: reset } = latest.current;
+      const recordable = isRecordableChord(binding, { ownDefault, terminalAction });
       if (!recordable.ok) {
         firstStep = null;
         setStatus(RECORDER_COPY[recordable.reason]);

@@ -3,6 +3,8 @@ import { CHAT_PROJECTS } from './playwright.agent-chat.config';
 import { getPlaywrightBaseURL, getPlaywrightPort, getPlaywrightServerEnv } from './playwright.shared';
 
 const devServerPort = getPlaywrightPort();
+// No GPU on CI runners.
+const CI_CHROMIUM_ARGS = ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'];
 
 // Every spec that runs against the renderer from Vite with a mocked Electron API.
 // scripts/ci-test-inventory.mjs fails CI when a spec in tests/ runs in no lane, so a
@@ -16,9 +18,9 @@ const BROWSER_SPECS = [
   'all-machines.spec.ts',
   'analytics-consent.spec.ts',
   'appearance-bootstrap.spec.ts',
+  'approval-copy-text.spec.ts',
   'approvals-system.spec.ts',
   'archive-cleanup.spec.ts',
-  'autopilot-settings.spec.ts',
   'browser-ports.spec.ts',
   'browser-saved-logins.spec.ts',
   'changes-list-perf.spec.ts',
@@ -28,9 +30,11 @@ const BROWSER_SPECS = [
   'codeless-remote.spec.ts',
   'command-palette.spec.ts',
   'controller.spec.ts',
+  'create-new.spec.ts',
   'commit-dialog.spec.ts',
   'desktop-notifications.spec.ts',
   'device-tab.spec.ts',
+  'dictation.spec.ts',
   'discord-presence.spec.ts',
   'dropdown-keyboard-nav.spec.ts',
   'feedback.spec.ts',
@@ -39,17 +43,24 @@ const BROWSER_SPECS = [
   'file-tree-selection.spec.ts',
   'file-tree-shortcuts.spec.ts',
   'find-in-tab.spec.ts',
+  'finished-command.spec.ts',
+  'former-todo-sessions.spec.ts',
+  'glass-base.spec.ts',
+  'glass-inside.spec.ts',
+  'glass-overlays.spec.ts',
   'home-usage-card.spec.ts',
   'html-editable-source.spec.ts',
   'html-explorer-open.spec.ts',
   'keyboard-navigation.spec.ts',
+  'launch-intro.spec.ts',
   'launch-outline.spec.ts',
   'launch-shortcuts.spec.ts',
   'leaderboard.spec.ts',
   'link-popover.spec.ts',
-  'loops.spec.ts',
+  'live-preview-toast.spec.ts',
   'machine-health-cards.spec.ts',
   'machine-health-resources.spec.ts',
+  'main-repo-isolation.spec.ts',
   'main-repo-push.spec.ts',
   'mermaid-preview.spec.ts',
   'mission-control.spec.ts',
@@ -63,6 +74,8 @@ const BROWSER_SPECS = [
   'pair-phone.spec.ts',
   'pane-order.spec.ts',
   'pause.spec.ts',
+  'pdf-document.spec.ts',
+  'profiles.spec.ts',
   'project-dashboard-refresh.spec.ts',
   'remote-host-switcher.spec.ts',
   'remote-network-rejection.spec.ts',
@@ -70,16 +83,17 @@ const BROWSER_SPECS = [
   'remote-pwa-browser-stream.spec.ts',
   'remote-pwa-explorer.spec.ts',
   'remote-pwa-sidebar.spec.ts',
-  'remote-pwa-todos-snooze.spec.ts',
-  'remote-pwa-todos.spec.ts',
+  'remote-pwa-terminal-size.spec.ts',
   'remote-pwa-view-state.spec.ts',
   'remote-runtime-state.spec.ts',
   'resume-selection.spec.ts',
   'review-availability.spec.ts',
+  'safe-saving.spec.ts',
+  'session-board.spec.ts',
+  'session-import-card.spec.ts',
   'session-logs.spec.ts',
+  'session-groups.spec.ts',
   'session-move-dialog.spec.ts',
-  'session-todo-dock.spec.ts',
-  'session-todos-tab.spec.ts',
   'settings.spec.ts',
   'shortcut-sheet.spec.ts',
   'shortcuts-settings.spec.ts',
@@ -95,27 +109,20 @@ const BROWSER_SPECS = [
   'terminal-dock.spec.ts',
   'terminal-file-links.spec.ts',
   'terminal-keyboard-input.spec.ts',
+  'terminal-size-owner.spec.ts',
   'terminal-selection-popover.spec.ts',
+  'terminal-shortcuts.spec.ts',
   'terminal-upload-button.spec.ts',
+  'theme-palettes.spec.ts',
   'theme-screenshots.spec.ts',
-  'todo-machine-keys.spec.ts',
-  'todo-page-machine-key.spec.ts',
-  'todo-session-approvals.spec.ts',
-  'todo-session-sidebar.spec.ts',
-  'todo-split-rule.spec.ts',
-  'todos-images.spec.ts',
-  'todos-machines.spec.ts',
-  'todos-page-frame.spec.ts',
-  'todos-session-link.spec.ts',
-  'todos-snooze-ui.spec.ts',
-  'todos-split-files.spec.ts',
-  'todos-thread.spec.ts',
   'usage-and-limits.spec.ts',
   'window-title-bar.spec.ts',
 ];
 
 export default defineConfig({
   testDir: './tests',
+  // Loads the renderer's entry pages once, so no test waits on Vite's first transform.
+  globalSetup: './tests/warmRenderer.ts',
   // Allow enough time for cold CI startup while keeping failures bounded.
   timeout: 30 * 1000,
   expect: {
@@ -148,10 +155,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     // Reduce viewport for faster rendering
     viewport: { width: 1280, height: 720 },
-    // Disable animations for faster tests
-    launchOptions: {
-      args: ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'],
-    },
+    launchOptions: { args: CI_CHROMIUM_ARGS },
   },
 
   // Configure projects for major browsers. The chat composer specs run at the
@@ -160,17 +164,11 @@ export default defineConfig({
     {
       name: 'chromium',
       testMatch: BROWSER_SPECS,
-      use: { 
-        ...devices['Desktop Chrome'],
-        // Disable GPU for CI
-        launchOptions: {
-          args: ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'],
-        },
-      },
+      use: { ...devices['Desktop Chrome'], launchOptions: { args: CI_CHROMIUM_ARGS } },
     },
     ...CHAT_PROJECTS.map((project) => ({
       ...project,
-      use: { ...devices['Desktop Chrome'], ...project.use, launchOptions: { args: ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'] } },
+      use: { ...devices['Desktop Chrome'], ...project.use, launchOptions: { args: CI_CHROMIUM_ARGS } },
     })),
   ],
 

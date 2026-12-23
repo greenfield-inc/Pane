@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Order page: 3 decisions</title>
+<style>
+/* Light colors, then dark ones. The page follows the light or dark theme of the Pane it opens in. */
+:root{color-scheme:light dark;--bg:#f5f5f7;--box:#fff;--text:#1d1d1f;--soft:#3a3a3c;--muted:#6e6e73;--line:#e5e5ea;--quiet:#f2f2f7;--shot:#fafafa;--green:#2e8b57;--green-text:#1f6b40;--green-bg:#eaf6ee}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--box:#1c1c1e;--text:#f5f5f7;--soft:#c7c7cc;--muted:#98989d;--line:#38383a;--quiet:#2c2c2e;--shot:#2c2c2e;--green:#3fb950;--green-text:#56d364;--green-bg:#12261e}}
+*{box-sizing:border-box}
+body{margin:0;font:17px/1.45 -apple-system,system-ui,sans-serif;color:var(--text);background:var(--bg)}
+main{max-width:560px;overflow-wrap:anywhere;margin:0 auto;padding:16px 14px 48px}
+h1{font-size:23px;line-height:1.25;margin:4px 0 8px}
+.lede{margin:0 0 14px;color:var(--soft)}
+.lede b,.how b,.pick b{color:var(--green-text)}
+.how{background:var(--box);border-radius:14px;padding:12px 14px;margin-bottom:18px;border:2px solid var(--green)}
+.group{font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:26px 4px 8px}
+.d{background:var(--box);border-radius:16px;padding:14px;margin-bottom:14px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.q{font-size:19px;font-weight:700;line-height:1.3;margin:0 0 10px;display:flex;align-items:flex-start}
+.q>span:last-child{flex:1;min-width:0}
+.n{flex:none;background:var(--text);color:var(--box);font-weight:700;border-radius:999px;min-width:30px;height:30px;line-height:30px;text-align:center;margin-right:8px;font-size:16px}
+figure{margin:0 0 10px}
+figure img,figure svg{width:100%;height:auto;border-radius:10px;border:1px solid var(--line);display:block;background:var(--shot)}
+figcaption{font-size:14px;color:var(--muted);margin-top:4px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.pick{background:var(--green-bg);border-left:5px solid var(--green);border-radius:10px;padding:10px 12px;margin-top:4px}
+.why{font-size:15px;color:var(--soft);margin-top:4px}
+.d>.why{margin:0 0 10px}
+.alt{font-size:15px;color:var(--muted);margin:8px 0 0;padding-left:18px}
+.alt li{margin:2px 0}
+.noshot{font-size:14px;color:var(--muted);background:var(--quiet);border-radius:10px;padding:8px 10px;margin-bottom:10px}
+.end{background:var(--box);border-radius:14px;padding:14px;margin-top:22px}
+</style></head>
+<body>
+<!--
+An example to copy when you write an approval's Explainer page. All of it is made up.
+Save it as your page, keep the style sheet as it is, and replace the words and pictures: one box per decision, in this order.
+- Say what is done, what is not and what waits. Background, such as a plan, goes after the decisions.
+- Pictures: use <img src="shot.png" alt="..."> with files beside the page, cropped on every side to the part that changes.
+  The drawings here stand in for screenshots.
+- "To decide" names only choices your card really has. This card has one labelled "Take all 3"; Pane adds no such button.
+- A single yes or no, such as "Merge this?", is one box: what changed, its picture, then the pick, which may be an action.
+  Leave out the numbers, the group headings and "To decide".
+- No recommendation? Leave out the green box and list the options.
+-->
+<main>
+<h1>Order page: 3 decisions</h1>
+<p class="lede">The new order page is built and tested. Nothing is live yet: the release waits on these 3 answers. My picks are in <b>green</b>.</p>
+<div class="how"><b>To decide:</b> scroll once. If every green pick is fine, tap <b>Take all 3</b> on the card. To change one, reply with its number and your pick, like "2: remove it now".</div>
+
+<div class="group">What customers see</div>
+
+<section class="d">
+<p class="q"><span class="n">1</span><span>Should people be able to reorder from the order page?</span></p>
+<p class="why">Today, buying the same thing again means searching for each item. Customers keep asking support for a quicker way.</p>
+<div class="pair">
+<figure><svg viewBox="0 0 320 200" role="img" aria-label="Order page today, with only a Help button"><rect x="20" y="22" width="280" height="156" rx="14" fill="var(--box)" stroke="var(--line)"/><text x="38" y="58" font-size="18" font-weight="700" fill="var(--text)">Order #1042</text><text x="38" y="84" font-size="14" fill="var(--muted)">Delivered Tuesday</text><rect x="38" y="118" width="110" height="40" rx="10" fill="var(--quiet)"/><text x="93.0" y="143" font-size="14" text-anchor="middle" fill="var(--text)">Help</text></svg><figcaption>Today</figcaption></figure>
+<figure><svg viewBox="0 0 320 200" role="img" aria-label="Order page with a Reorder button"><rect x="20" y="22" width="280" height="156" rx="14" fill="var(--box)" stroke="var(--line)"/><text x="38" y="58" font-size="18" font-weight="700" fill="var(--text)">Order #1042</text><text x="38" y="84" font-size="14" fill="var(--muted)">Delivered Tuesday</text><rect x="38" y="118" width="110" height="40" rx="10" fill="var(--text)"/><text x="93.0" y="143" font-size="14" text-anchor="middle" fill="var(--box)">Reorder</text><rect x="160" y="118" width="110" height="40" rx="10" fill="var(--quiet)"/><text x="215.0" y="143" font-size="14" text-anchor="middle" fill="var(--text)">Help</text></svg><figcaption>With Reorder</figcaption></figure>
+</div>
+<div class="pick"><b>Pick: Yes, add Reorder.</b><div class="why">One small change on this page, and it's where people look first.</div></div>
+<ul class="alt"><li>Put it in the order list instead</li><li>Leave the page as it is</li></ul>
+</section>
+
+<section class="d">
+<p class="q"><span class="n">2</span><span>Keep the old receipt link?</span></p>
+<p class="why">Receipts now open on the order page. The old link still works, but it needs a server we want to switch off.</p>
+<p class="noshot">No screen: the link is only in old emails.</p>
+<div class="pick"><b>Pick: Keep it for 90 days.</b><div class="why">About 40 people a week still open it from old emails.</div></div>
+<ul class="alt"><li>Remove it now</li></ul>
+</section>
+
+<div class="group">Releasing it</div>
+
+<section class="d">
+<p class="q"><span class="n">3</span><span>Who gets it first?</span></p>
+<p class="why">We usually release to everyone at once. This page is the one customers open most, so a mistake would show.</p>
+<div class="pick"><b>Pick: One in ten customers, then everyone after two days.</b><div class="why">A problem would reach few people, and we can switch it off.</div></div>
+<ul class="alt"><li>Everyone at once</li></ul>
+</section>
+
+<div class="end"><b>If you wait:</b> nothing breaks. The release moves to next week.</div>
+</main></body></html>

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   activePaneChords,
+  appZoomForInput,
+  applyAppZoom,
+  pageZoomForInput,
   createMenuKeyState,
   menuKeyTakenFromWindow,
   areKeyboardShortcutsEnabled,
@@ -10,6 +13,7 @@ import {
   isCommandPaletteShortcutEnabled,
   shouldForwardCommandPaletteShortcut,
 } from './keyboardShortcuts';
+import { forwardedKeydownInit } from '../../../shared/utils/forwardedKey';
 
 describe('areKeyboardShortcutsEnabled', () => {
   it('defaults to enabled for existing configurations', () => {
@@ -61,6 +65,22 @@ describe('native menu keys follow the effective bindings', () => {
     expect(isWindowCloseInput(w, 'mac')).toBe(true);
     expect(isWindowCloseInput({ ...w, meta: false, control: true }, 'other')).toBe(true);
     expect(isWindowCloseInput({ ...w, meta: false, control: true }, 'mac')).toBe(false);
+  });
+
+  // #1928 review S2: Settings › Terminal offers to give Ctrl+W back to the terminal.
+  it('still takes Ctrl+W once Close Tab was given back, and forwards it as a key a terminal can encode', () => {
+    const input = { key: 'w', code: 'KeyW', control: true, meta: false, shift: false, alt: false };
+    const config = { keyboardShortcutOverrides: { 'close-active-tab': null } };
+    // No Pane command answers to the key now, yet the window must not close on it.
+    expect(activePaneChords(config, 'other').has('mod+w')).toBe(false);
+    expect(isWindowCloseInput(input, 'other')).toBe(true);
+    // So main forwards it, with the key code xterm encodes ^W from (Electron's input has none).
+    expect(forwardedKeydownInit({
+      key: input.key, code: input.code, ctrlKey: input.control, metaKey: input.meta, shiftKey: input.shift, altKey: input.alt,
+    })).toEqual({
+      key: 'w', code: 'KeyW', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false,
+      keyCode: 87, which: 87, bubbles: true, cancelable: true,
+    });
   });
 
   it('lists the keys Pane owns, so a remap onto ⌘H or ⌘W makes the menu step aside', () => {
@@ -127,5 +147,61 @@ describe('menuKeyTakenFromWindow: macOS menu keys a Pane command owns (F-2)', ()
   it('takes nothing off macOS, where there is no menu bar', () => {
     const remapped = { keyboardShortcutOverrides: { 'toggle-sidebar': 'mod+h' } };
     expect(menuKeyTakenFromWindow({ ...cmdH, meta: false, control: true }, remapped, createMenuKeyState(), 0, 'other')).toBe(false);
+  });
+});
+
+describe('appZoomForInput: View › Zoom keys main answers on Pane\'s window (T-125)', () => {
+  const press = (code: string, keyName: string, mods: { meta?: boolean; shift?: boolean; alt?: boolean; control?: boolean } = {}) => (
+    { type: 'keyDown', key: keyName, code, control: false, meta: false, shift: false, alt: false, ...mods }
+  );
+
+  it('zooms in on a plain ⌘=, which the menu\'s CmdOrCtrl+Plus (⌘⇧=) never matched', () => {
+    expect(appZoomForInput(press('Equal', '=', { meta: true }), {}, 'mac')).toBe('in');
+    expect(appZoomForInput(press('Equal', '+', { meta: true, shift: true }), {}, 'mac')).toBe('in');
+    expect(appZoomForInput(press('NumpadAdd', '+', { meta: true }), {}, 'mac')).toBe('in');
+  });
+
+  it('zooms out on ⌘- and back to actual size on ⌘⇧0', () => {
+    expect(appZoomForInput(press('Minus', '-', { meta: true }), {}, 'mac')).toBe('out');
+    expect(appZoomForInput(press('Digit0', ')', { meta: true, shift: true }), {}, 'mac')).toBe('reset');
+  });
+
+  it('leaves ⌘0 to Focus Sidebar, key-up and plain = to the page', () => {
+    expect(appZoomForInput(press('Digit0', '0', { meta: true }), {}, 'mac')).toBeNull();
+    expect(appZoomForInput({ ...press('Equal', '=', { meta: true }), type: 'keyUp' }, {}, 'mac')).toBeNull();
+    expect(appZoomForInput(press('Equal', '='), {}, 'mac')).toBeNull();
+  });
+
+  it('works with Pane\'s keys off, and leaves a key the person bound to a Pane command to it', () => {
+    expect(appZoomForInput(press('Equal', '=', { meta: true }), { keyboardShortcutsEnabled: false }, 'mac')).toBe('in');
+    const bound = { keyboardShortcutOverrides: { 'toggle-sidebar': 'mod+=' } };
+    expect(appZoomForInput(press('Equal', '=', { meta: true }), bound, 'mac')).toBeNull();
+    expect(appZoomForInput(press('Equal', '=', { meta: true }), { ...bound, keyboardShortcutsEnabled: false }, 'mac')).toBe('in');
+  });
+
+  it('zooms nothing off macOS, where there is no View menu', () => {
+    expect(appZoomForInput(press('Equal', '=', { control: true }), {}, 'other')).toBeNull();
+  });
+
+  it('zooms a focused browser tab\'s page by the same keys, on every platform, and leaves bound keys alone', () => {
+    expect(pageZoomForInput(press('Equal', '=', { meta: true }), {}, 'mac')).toBe('in');
+    expect(pageZoomForInput(press('Minus', '-', { control: true }), {}, 'other')).toBe('out');
+    expect(pageZoomForInput(press('Digit0', ')', { control: true, shift: true }), {}, 'other')).toBe('reset');
+    // ⌘0 stays Focus Sidebar, in a browser tab too.
+    expect(pageZoomForInput(press('Digit0', '0', { meta: true }), {}, 'mac')).toBeNull();
+    const bound = { keyboardShortcutOverrides: { 'toggle-sidebar': 'mod+=' } };
+    expect(pageZoomForInput(press('Equal', '=', { meta: true }), bound, 'mac')).toBeNull();
+  });
+
+  it('steps half a zoom level like Electron\'s zoom roles, and Actual Size returns to level 0', () => {
+    let level = 0;
+    const contents = { getZoomLevel: () => level, setZoomLevel: (next: number) => { level = next; } };
+    applyAppZoom(contents, 'in');
+    applyAppZoom(contents, 'in');
+    expect(level).toBe(1);
+    applyAppZoom(contents, 'out');
+    expect(level).toBe(0.5);
+    applyAppZoom(contents, 'reset');
+    expect(level).toBe(0);
   });
 });

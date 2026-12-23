@@ -155,7 +155,8 @@ jobs:
 
     - name: Build debug APK
       working-directory: native/android
-      run: ./gradlew assembleDebug --no-daemon --build-cache -PreactNativeArchitectures=${{ matrix.abi }}
+      # The local module's unit tests ride the same Gradle run (plain Kotlin, no device).
+      run: ./gradlew assembleDebug :pane-content:testDebugUnitTest --no-daemon --build-cache -PreactNativeArchitectures=${{ matrix.abi }}
 
     - name: Check the APK carries pane-direct
       if: matrix.abi == 'arm64-v8a' || matrix.abi == 'x86_64'

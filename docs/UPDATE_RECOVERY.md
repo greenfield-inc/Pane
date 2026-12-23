@@ -12,6 +12,11 @@ leaves an npm or pip CLI as it was (`cliUpdated: false`). It returns `"phase": "
 install starts; with `--wait` it returns `"phase": "complete"` only after the relaunched Pane
 reports the new version, and fails with `ERR_UPDATE_IN_APP_TIMEOUT` after 10 minutes. Pinned versions,
 `--pane-path`, `--cli-only` and `--dry-run` still report the refusal.
+A Pane older than `runpane update` itself (it has no `runpane:update:host`
+command) cannot be updated in place or handed off to: the command fails with
+`ERR_UPDATE_HOST_UNSUPPORTED`. Update that Pane once with its own updater in
+Settings, or quit it and run `runpane install client`; `runpane update` works
+from then on.
 Run `runpane update --dry-run --json` first to see the executable, data directory,
 CLI owner and supervisor capability without starting an update.
 When Pane is not running on the machine, for example because a failed update
@@ -36,9 +41,16 @@ removed, a toast offers **Tonight**, **Later** or **Restart now**:
   Resume dialog offers it when it belongs to the active project.
 - **Later** hides the toast for 4 hours. The sidebar button stays.
 - **Tonight** restarts between 2:00 and 5:00 local time, once nothing has run for
-  an hour and the keyboard and mouse have been idle for 30 minutes. To cancel,
-  click the sidebar button (now **Restarts tonight**), then **Don't restart
-  tonight**.
+  an hour and the keyboard and mouse have been idle for 30 minutes. Before it
+  restarts, Pane also checks every terminal: a dev server or another command still
+  running puts the restart off for an hour at a time. To cancel, click the sidebar
+  button (now **Restarts tonight**), then **Don't restart tonight**.
+
+While Pane [runs in the background](KEEP_RUNNING.md), where no toast shows, a
+downloaded update restarts Pane at night as **Tonight** does, once any **Later** has
+run out, and Pane comes back without its window. The Linux AppImage is the exception:
+its update waits for you to restart Pane. **Restart to update** in the menu bar or
+tray menu does it now.
 
 Clicking the sidebar button while something runs says what is running and offers
 **Restart anyway**. A macOS install whose signature cannot be verified downloads
@@ -101,6 +113,9 @@ others in `PANE_UNSNAPSHOTTED_FOLDERS`), git checkouts, and folders Pane does
 not know are left out. Preflight lists the last two in `snapshotSkipped`, so a
 dry run shows them; back them up yourself if they matter. A test fails when the
 code writes a top-level folder that is on neither list.
+The Electron profile is copied whole except Chromium's caches (`Cache`,
+`Code Cache`, `GPUCache` and the shader caches, `PROFILE_CACHE_FOLDERS`), which
+Chromium rebuilds on the next launch.
 
 The CLI that requested an update may be answering a remote
 `runpane workspace <machine> exec` through the Pane it is about to stop. The
@@ -168,7 +183,10 @@ During downtime, preflight may fail before reaching the lock. Use `--status`
 
 Only a panel recorded as actively working, with an exact conversation ID and a
 supported resume command, is eligible to reopen. Built-in launch resolution
-covers Claude, Codex, Cursor, native OpenCode and Pi. OpenCode requires a recorded
+covers Claude, Codex, Cursor, native OpenCode, Pi and Antigravity. Antigravity has
+an id once it creates or opens a conversation: Pane gives each direct launch its own
+`--log-file` and reads the open conversation id from it while `agy` runs, before
+saving, and on the next launch. OpenCode requires a recorded
 valid `ses_…` selector and an eligible direct launch command; incompatible Session
 wrappers or custom-resume settings are refused. Custom commands use their
 effective resume profile: an explicit template containing `{sessionId}`, or the
@@ -280,7 +298,32 @@ An operation releases its locks when it ends `complete` or `failed`, or ends
 `needs-attention` after its `install` step completed (for example, a failed
 health check or panel restoration). The next `runpane update` also reclaims a
 lock left by such an operation. It runs in a new operation directory, so the
-old journal, checkpoint and snapshot stay in place.
+old journal, checkpoint and snapshot stay in place while it runs.
+
+## Removing old snapshots
+
+A snapshot is a full copy of Pane's state and Electron profile, and each
+operation keeps its own. When an update completes, its helper removes the
+operation directory and the previous app copy (for example
+`/Applications/Pane.app.before-<id>`) of every earlier operation that has ended
+and released its locks, whatever its outcome: once a newer update installed
+and passed its health checks, an older snapshot can only restore older data
+over a database the new release has migrated. The completed update keeps its
+own snapshot and previous app copy, so the newest rollback copy always stays.
+An earlier operation that may still have an installer running stays too.
+
+Pane's storage scan removes the same copies. It also removes those of an ended
+operation that the running Pane has moved past: Pane is newer than the release
+the operation installed or, when it never installed, the release it started
+from. That covers a failed `runpane update` followed by the built-in updater,
+which keeps no journal. To see and remove them yourself:
+
+```sh
+runpane machine cleanup --kind update-snapshot --json
+runpane machine cleanup --kind update-snapshot --yes --json
+```
+
+See [Machine health](MACHINE_HEALTH.md#what-pane-may-delete).
 
 A `needs-attention` operation that stopped before or during `install` keeps
 its locks, because an installer child may still be running. A lock owned by an

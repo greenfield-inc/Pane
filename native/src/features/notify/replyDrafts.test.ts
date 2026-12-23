@@ -1,0 +1,301 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { NotifyItem } from '@shared/types/notify';
+
+vi.mock('react', async () => (await import('@/testing/miniReact')).miniReact.hooks);
+vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1' } }) }));
+vi.mock('@/features/composer/composerDrafts', async () => {
+  const { DraftStore } = await import('@/features/composer/draftStore');
+  const saved = new Map<string, string>();
+  return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
+});
+
+const { cardIsOpen, restoreSentDraft, setBoxText, startLanding, addPath, addWords, useApprovalReply } = await import('./replyDrafts');
+
+let count = 0;
+let item: NotifyItem;
+const reply = () => useApprovalReply(item);
+
+beforeEach(() => {
+  item = { id: `q-${++count}`, ui: 'approve', title: 'Run the migration?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
+});
+
+it('sends the pick and the reply together, in either order (D-653)', () => {
+  setBoxText(reply().card, 'reply', 'Staging first');
+  reply().pick(0, 'Approve');
+  expect(reply().read().answer).toEqual({ picks: ['Approve'], text: 'Staging first' });
+  reply().pick(0, '');
+  expect(reply().read().answer).toEqual({ picks: [''], text: 'Staging first' });
+  reply().pick(0, 'Deny');
+  setBoxText(reply().card, 'reply', '');
+  expect(reply().read().answer).toEqual({ picks: ['Deny'] });
+});
+
+it('closes a card once its question stops waiting, but never an Override', () => {
+  const { card } = reply();
+  expect(cardIsOpen('host-1', card, [item])).toBe(true);
+  expect(cardIsOpen('host-1', card, [{ ...item, state: 'answered' }])).toBe(false);
+  expect(cardIsOpen('host-1', card, [])).toBe(false);
+  expect(cardIsOpen('host-1', useApprovalReply(item, true).card, [])).toBe(true);
+});
+
+it('keeps an open question’s reply, and a suggestion, through a new version (D-653)', () => {
+  item = { ...item, ui: 'ask', suggestions: ['Monday'] };
+  setBoxText(reply().card, 'reply', 'Yes');
+  item = { ...item, title: 'Delete the old table on production?', version: 2 };
+  expect(reply().read().answer).toEqual({ picks: [], text: 'Yes' });
+  reply().suggest('Monday');
+  expect(reply().read().answer).toEqual({ picks: [], text: 'Monday' });
+  reply().suggest('');
+  expect(reply().read().answer).toEqual({ picks: [], text: 'Yes' });
+});
+
+it('clears the picks on a new version, and keeps the words (D-653)', () => {
+  reply().pick(0, 'Approve');
+  setBoxText(reply().card, 'reply', 'after lunch');
+  item = { ...item, version: 2 };
+  expect(reply().read().answer).toEqual({ picks: [''], text: 'after lunch' });
+});
+
+/*
+ * Every order of: what stands when a recording or a file starts, what happens while it is on its way, and
+ * how it ends. A row says what Send would then send; `null` is nothing. A new version of the card clears
+ * its picks and keeps the words. Whatever a row doesn't send must still be there to see.
+ */
+const PATH = '/pane/a.png';
+/** The reply, with the pick on the question beside it. */
+const R = (text: string, pick = '') => ({ picks: [pick], text });
+const P = (pick: string) => ({ picks: [pick] });
+const said = (text: string) => ({ picks: [], text });
+type Sends = object | null;
+type Ends = [words: Sends, file: Sends, nothing: Sends];
+const retitle = (title: string) => {
+  const { versions = [], ...now } = item;
+  // SAFETY: a version carries what an item asked then; these are the fields read from it.
+  item = { ...now, title, version: (item.version ?? 1) + 1, versions: [...versions, { ...now, version: item.version ?? 1 }] as unknown as NotifyItem['versions'] };
+};
+const OLD = 'Run the migration?';
+const NEW = 'Delete the old table on production?';
+
+/** The card's reply, typed as the composer and the full approval do. */
+const typeNow = (text: string) => setBoxText(reply().card, 'reply', text);
+const begin = () => startLanding({ card: reply().card, box: 'reply' });
+const sends = (): Sends => reply().read().answer;
+
+/** Everything typed or landed is in the answer, or back once the pick or suggestion in front is taken off. */
+function expectAllThere(texts: string[]) {
+  const shown = () => JSON.stringify([reply().read().answer, reply().text]);
+  const front = shown();
+  if (item.ui === 'ask') reply().suggest('');
+  else reply().pick(0, '');
+  const behind = shown();
+  for (const text of texts) expect(front + behind).toContain(text);
+}
+
+const MEANWHILE: Record<string, { run: () => void; text?: string }> = {
+  'nothing': { run: () => undefined },
+  'a new pick': { run: () => void reply().pick(0, 'Deny') },
+  'a pick and back': { run: () => { reply().pick(0, 'Deny'); reply().pick(0, ''); } },
+  'a new suggestion': { run: () => reply().suggest('Tuesday') },
+  'the suggestion off': { run: () => reply().suggest('') },
+  'typing': { run: () => typeNow('No'), text: 'No' },
+  'typing, cleared': { run: () => { typeNow('No'); typeNow(''); } },
+  'a new title': { run: () => retitle(NEW) },
+  'a title and back': { run: () => { retitle(NEW); retitle(OLD); } },
+};
+const STARTS: Record<string, { run: () => void; text?: string }> = {
+  'nothing': { run: () => undefined },
+  'a pick': { run: () => void reply().pick(0, 'Approve') },
+  'a pick and a note': { run: () => { typeNow('older'); reply().pick(0, 'Approve'); }, text: 'older' },
+  'a suggestion': { run: () => reply().suggest('Monday') },
+  'a suggestion over words': { run: () => { typeNow('older'); reply().suggest('Monday'); }, text: 'older' },
+  'typed words': { run: () => typeNow('older'), text: 'older' },
+};
+
+const OPTIONS: Record<string, Record<string, Ends>> = {
+  'nothing': {
+    'nothing': [R('hello'), R(PATH), null],
+    'a new pick': [R('hello', 'Deny'), R(PATH, 'Deny'), P('Deny')],
+    'a pick and back': [R('hello'), R(PATH), null],
+    'typing': [R('No hello'), R(`No\n${PATH}`), R('No')],
+    'typing, cleared': [R('hello'), R(PATH), null],
+    'a new title': [R('hello'), R(PATH), null],
+    'a title and back': [R('hello'), R(PATH), null],
+  },
+  'a pick': {
+    'nothing': [R('hello', 'Approve'), R(PATH, 'Approve'), P('Approve')],
+    'a new pick': [R('hello', 'Deny'), R(PATH, 'Deny'), P('Deny')],
+    'a pick and back': [R('hello'), R(PATH), null],
+    'typing': [R('No hello', 'Approve'), R(`No\n${PATH}`, 'Approve'), R('No', 'Approve')],
+    'typing, cleared': [R('hello', 'Approve'), R(PATH, 'Approve'), P('Approve')],
+    'a new title': [R('hello'), R(PATH), null],
+    'a title and back': [R('hello'), R(PATH), null],
+  },
+  'a pick and a note': {
+    'nothing': [R('older hello', 'Approve'), R(`older\n${PATH}`, 'Approve'), R('older', 'Approve')],
+    'a new pick': [R('older hello', 'Deny'), R(`older\n${PATH}`, 'Deny'), R('older', 'Deny')],
+    'a pick and back': [R('older hello'), R(`older\n${PATH}`), R('older')],
+    'typing': [R('No hello', 'Approve'), R(`No\n${PATH}`, 'Approve'), R('No', 'Approve')],
+    'typing, cleared': [R('hello', 'Approve'), R(PATH, 'Approve'), P('Approve')],
+    'a new title': [R('older hello'), R(`older\n${PATH}`), R('older')],
+    'a title and back': [R('older hello'), R(`older\n${PATH}`), R('older')],
+  },
+  'typed words': {
+    'nothing': [R('older hello'), R(`older\n${PATH}`), R('older')],
+    'a new pick': [R('older hello', 'Deny'), R(`older\n${PATH}`, 'Deny'), R('older', 'Deny')],
+    'a pick and back': [R('older hello'), R(`older\n${PATH}`), R('older')],
+    'typing': [R('No hello'), R(`No\n${PATH}`), R('No')],
+    'typing, cleared': [R('hello'), R(PATH), null],
+    'a new title': [R('older hello'), R(`older\n${PATH}`), R('older')],
+    'a title and back': [R('older hello'), R(`older\n${PATH}`), R('older')],
+  },
+};
+const OPEN: Record<string, Record<string, Ends>> = {
+  'nothing': {
+    'nothing': [said('hello'), said(PATH), null],
+    'a new suggestion': [said('Tuesday'), said('Tuesday'), said('Tuesday')],
+    'typing': [said('No hello'), said(`No\n${PATH}`), said('No')],
+    'typing, cleared': [said('hello'), said(PATH), null],
+    'a new title': [said('hello'), said(PATH), null],
+    'a title and back': [said('hello'), said(PATH), null],
+  },
+  'a suggestion': {
+    'nothing': [said('Monday hello'), said(`Monday\n${PATH}`), said('Monday')],
+    'a new suggestion': [said('Tuesday'), said('Tuesday'), said('Tuesday')],
+    'the suggestion off': [said('hello'), said(PATH), null],
+    'typing': [said('No hello'), said(`No\n${PATH}`), said('No')],
+    'typing, cleared': [said('hello'), said(PATH), null],
+    'a new title': [said('Monday hello'), said(`Monday\n${PATH}`), said('Monday')],
+    'a title and back': [said('Monday hello'), said(`Monday\n${PATH}`), said('Monday')],
+  },
+  'a suggestion over words': {
+    'nothing': [said('Monday hello'), said(`Monday\n${PATH}`), said('Monday')],
+    'a new suggestion': [said('Tuesday'), said('Tuesday'), said('Tuesday')],
+    'the suggestion off': [said('older hello'), said(`older\n${PATH}`), said('older')],
+    'typing': [said('No hello'), said(`No\n${PATH}`), said('No')],
+    'typing, cleared': [said('hello'), said(PATH), null],
+    'a new title': [said('Monday hello'), said(`Monday\n${PATH}`), said('Monday')],
+    'a title and back': [said('Monday hello'), said(`Monday\n${PATH}`), said('Monday')],
+  },
+  'typed words': {
+    'nothing': [said('older hello'), said(`older\n${PATH}`), said('older')],
+    'a new suggestion': [said('Tuesday'), said('Tuesday'), said('Tuesday')],
+    'typing': [said('No hello'), said(`No\n${PATH}`), said('No')],
+    'typing, cleared': [said('hello'), said(PATH), null],
+    'a new title': [said('older hello'), said(`older\n${PATH}`), said('older')],
+    'a title and back': [said('older hello'), said(`older\n${PATH}`), said('older')],
+  },
+};
+
+describe.each([['a question with options', 'approve', OPTIONS], ['an open question', 'ask', OPEN]] as const)('on %s', (_name, ui, table) => {
+  beforeEach(() => { item = { ...item, ui, title: OLD, ...(ui === 'ask' ? { suggestions: ['Monday', 'Tuesday'] } : {}) }; });
+  const rows = Object.entries(table).flatMap(([start, orders]) => Object.entries(orders).flatMap(([meanwhile, ends]) => (['words', 'a file', 'nothing'] as const).map((end, at) => ({ start, meanwhile, end, sent: ends[at] }))));
+  it.each(rows)('starts with $start, then $meanwhile, and $end lands', ({ start, meanwhile, end, sent }) => {
+    STARTS[start].run();
+    const landing = begin();
+    MEANWHILE[meanwhile].run();
+    if (end === 'words') landing.land(addWords('hello'));
+    else if (end === 'a file') landing.land(addPath(PATH));
+    else landing.end();
+    expect(sends()).toEqual(sent);
+    // Typing over the box replaces what was in it.
+    const replaced = meanwhile.startsWith('typing');
+    expectAllThere([end === 'words' ? 'hello' : end === 'a file' ? PATH : '', MEANWHILE[meanwhile].text ?? '', replaced ? '' : STARTS[start].text ?? '']);
+  });
+});
+
+describe('two on their way for one question', () => {
+  it('adds to a suggestion what was started after it, and keeps apart what was started before, in either order', () => {
+    for (const order of [[0, 1], [1, 0]]) {
+      item = { ...item, id: `q-${++count}`, ui: 'ask', suggestions: ['Monday', 'Tuesday'] };
+      typeNow('older');
+      const first = begin();
+      reply().suggest('Monday');
+      const second = begin();
+      const land = [() => first.land(addPath('/first')), () => second.land(addPath('/second'))];
+      for (const at of order) land[at]();
+      expect(sends()).toEqual(said('Monday\n/second'));
+      // Another suggestion sets all of it aside, and taking that off brings all of it back.
+      reply().suggest('Tuesday');
+      expect(sends()).toEqual(said('Tuesday'));
+      reply().suggest('');
+      expect(sends()).toEqual(said('older\n/first\nMonday\n/second'));
+    }
+  });
+});
+
+it('treats a suggestion tapped off and on again as a new one', () => {
+  item = { ...item, ui: 'ask', suggestions: ['Monday'] };
+  reply().suggest('Monday');
+  const landing = begin();
+  reply().suggest('');
+  reply().suggest('Monday');
+  landing.land(addWords('hello'));
+  expect(sends()).toEqual(said('Monday'));
+  reply().suggest('');
+  expect(sends()).toEqual(said('hello'));
+});
+
+it('lands a retried file once', () => {
+  reply().pick(0, 'Approve');
+  const landing = begin();
+  landing.end();
+  landing.land(addPath('/ended'));
+  expect(sends()).toEqual(P('Approve'));
+  landing.again();
+  landing.land(addPath(PATH));
+  landing.land(addPath('/twice'));
+  expect(sends()).toEqual(R(PATH, 'Approve'));
+});
+
+it('gives back on Undo what was sent, with what landed since after it', () => {
+  typeNow('older');
+  reply().pick(0, 'Approve');
+  const { sent } = reply().read();
+  reply().clear(sent);
+  const landing = begin();
+  landing.land(addPath(PATH));
+  restoreSentDraft('host-1', item.id);
+  expect(sends()).toEqual(R(`older\n${PATH}`, 'Approve'));
+});
+
+it('adds to what was typed over a suggestion tapped since', () => {
+  item = { ...item, ui: 'ask', suggestions: ['Monday'] };
+  const landing = begin();
+  reply().suggest('Monday');
+  typeNow('Monday at noon');
+  landing.land(addWords('please'));
+  expect(sends()).toEqual(said('Monday at noon please'));
+});
+
+it('gives back an open question’s reply on Undo, with what landed since after it', () => {
+  item = { ...item, ui: 'ask' };
+  typeNow('older');
+  const { sent } = reply().read();
+  const landing = begin();
+  reply().clear(sent);
+  landing.land(addPath(PATH));
+  restoreSentDraft('host-1', item.id);
+  expect(sends()).toEqual(said(`older\n${PATH}`));
+});
+
+describe('the full approval changes the same draft while something is on its way', () => {
+  it('keeps words typed there, and adds what lands to them', () => {
+    reply().pick(0, 'Approve');
+    const [file, recording] = [begin(), begin()];
+    typeNow('No');
+    recording.end();
+    file.land(addPath(PATH));
+    expect(sends()).toEqual(R(`No\n${PATH}`, 'Approve'));
+  });
+
+  it('keeps what is typed there on an open question, and adds what lands, through a new version', () => {
+    item = { ...item, ui: 'ask', suggestions: ['Monday'] };
+    const landing = begin();
+    retitle(NEW);
+    typeNow('No');
+    landing.land(addPath(PATH));
+    expect(sends()).toEqual(said(`No\n${PATH}`));
+  });
+
+});

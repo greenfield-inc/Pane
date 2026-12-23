@@ -2,7 +2,7 @@ import type { NotificationAction } from 'expo-notifications';
 
 import { paneErrorText } from '@shared/paneError';
 import { createFetchEventStreamTransport, type RemoteFetch } from '@shared/remoteClient';
-import type { NotifyRemoteCommand } from '@shared/types/notify';
+import { NOTIFY_CHANGED_CODE, type NotifyAnswer, type NotifyAnswerCommand, type NotifyRemoteCommand } from '@shared/types/notify';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import { boundary, decodeOptionalBoundary } from '@shared/validation/boundaryDecoder';
 
@@ -62,16 +62,21 @@ export function optionsCategory(notifyId: string, labels: string[], opensApp: bo
 
 /** The answer a button or Reply sends, or null for a press that isn't one (a tap, an empty reply). */
 export function commandForAction(push: NotifyPush, actionIdentifier: string, userText?: string | null): NotifyRemoteCommand | null {
-  const id = push.notifyId;
-  if (actionIdentifier === ACTION.approve) return { type: 'answer', id, answer: { approved: true } };
-  if (actionIdentifier === ACTION.deny) return { type: 'answer', id, answer: { approved: false } };
+  // The version the alert was raised for: the computer refuses the answer if the question changed since.
+  const command = (answer: NotifyAnswer): NotifyRemoteCommand => {
+    const sent: NotifyAnswerCommand = { type: 'answer', id: push.notifyId, answer };
+    if (push.version !== undefined) sent.version = push.version;
+    return sent;
+  };
+  if (actionIdentifier === ACTION.approve) return command({ approved: true });
+  if (actionIdentifier === ACTION.deny) return command({ approved: false });
   if (actionIdentifier === ACTION.reply) {
     const text = userText?.trim();
-    return text ? { type: 'answer', id, answer: { text } } : null;
+    return text ? command({ text }) : null;
   }
   if (actionIdentifier.startsWith(ACTION.choice)) {
     const choice = push.choices[Number(actionIdentifier.slice(ACTION.choice.length))];
-    return choice ? { type: 'answer', id, answer: { choice } } : null;
+    return choice ? command({ choice }) : null;
   }
   return null;
 }
@@ -88,8 +93,12 @@ export type NotifySendResult =
   | { status: 'sent' }
   /** Not sent, and the question may still be waiting: its alert stays, so it can be pressed again. */
   | { status: 'retry'; message: string }
-  /** Not sent, and pressing again won't help: the host refused it, or this phone can't send to it. */
-  | { status: 'refused'; message: string }
+  /**
+   * Not sent, and pressing again won't help: the host refused it, or this phone can't send to it.
+   * `changed`: it refused because the question was updated since (`NOTIFY_CHANGED_CODE`), so the
+   * question still waits, with a newer version to read.
+   */
+  | { status: 'refused'; message: string; changed?: true }
   /** The host may have applied it, but its reply was lost: check the question before answering again. */
   | { status: 'unconfirmed'; message: string };
 
@@ -98,7 +107,7 @@ const SEND_TIMEOUT_MS = 15_000;
 const responseSchema = boundary.object({
   ok: boundary.boolean,
   result: boundary.optional(boundary.json),
-  error: boundary.optional(boundary.object({ message: boundary.optional(boundary.string), next: boundary.optional(boundary.string) })),
+  error: boundary.optional(boundary.object({ code: boundary.optional(boundary.string), message: boundary.optional(boundary.string), next: boundary.optional(boundary.string) })),
 });
 
 /**
@@ -121,14 +130,16 @@ export type DirectSendResult = { status: 'sent'; result: unknown } | Exclude<Not
  * in a header. It never retries: once the host may have the request, a lost reply is
  * `unconfirmed`, as with `RemoteUnconfirmedResultError` in the app's live connection. `options`
  * says what to check then, what to do when the host refuses without saying why, and how long to
- * wait for the reply (15 seconds unless `timeoutMs` says otherwise).
+ * wait for the reply (15 seconds unless `timeoutMs` says otherwise). A host runs a `requestId` once,
+ * so a command carrying one can be sent again; with one, any lost connection is `unconfirmed`, since
+ * the host may have the command already.
  */
 export async function sendDirect(
   sender: NotifySender,
   profile: RemotePaneConnectionProfile,
   channel: string,
   args: unknown[],
-  options: { unconfirmed: string; refused: string; timeoutMs?: number },
+  options: { unconfirmed: string; refused: string; timeoutMs?: number; requestId?: string },
 ): Promise<DirectSendResult> {
   const unconfirmed = { status: 'unconfirmed' as const, message: options.unconfirmed };
   const { headers, body } = createFetchEventStreamTransport(sender.fetch).invokeRequest({
@@ -137,6 +148,7 @@ export async function sendDirect(
     runtimeId: sender.runtimeId,
     clientLabel: sender.clientLabel,
     deviceLabel: sender.deviceLabel,
+    requestId: options.requestId,
   }, channel, args);
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), options.timeoutMs ?? SEND_TIMEOUT_MS);
@@ -145,7 +157,7 @@ export async function sendDirect(
       .catch(() => null);
     if (!response) {
       // A timeout may leave the request with a slow host; a failed connection is most often a host that is unreachable.
-      if (abort.signal.aborted) return unconfirmed;
+      if (abort.signal.aborted || options.requestId) return unconfirmed;
       return { status: 'retry', message: `Not sent: can't reach ${profile.label}. Try again when it reconnects.` };
     }
     if (response.status === 401 || response.status === 403) {
@@ -155,7 +167,8 @@ export async function sendDirect(
     if (!payload) return unconfirmed;
     if (payload.ok) return { status: 'sent', result: payload.result };
     // The host's own words, such as "Already answered on Parsa's MacBook. Nothing was sent."
-    return { status: 'refused', message: payload.error?.message ? paneErrorText({ message: payload.error.message, next: payload.error.next }) : options.refused };
+    const message = payload.error?.message ? paneErrorText({ message: payload.error.message, next: payload.error.next }) : options.refused;
+    return payload.error?.code === NOTIFY_CHANGED_CODE ? { status: 'refused', message, changed: true } : { status: 'refused', message };
   } finally {
     clearTimeout(timer);
   }

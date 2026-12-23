@@ -28,15 +28,7 @@ import { SwitchToChatPaletteEntry } from './SwitchToChat';
 import { CustomCommandForm } from './CustomCommandForm';
 import { AgentFarmProfileDialog } from '../chatTab/AgentFarmProfileDialog';
 import type { WorktreeFileSyncEntry } from '../../../../shared/types/worktreeFileSync';
-
-const ADD_TOOL_MENU_WIDTH = 280;
-const ADD_TOOL_MENU_VIEWPORT_MARGIN = 8;
-const MAX_CUSTOM_COMMAND_LABEL_LENGTH = 18;
-
-function truncateCustomCommandLabel(label: string): string {
-  if (label.length <= MAX_CUSTOM_COMMAND_LABEL_LENGTH) return label;
-  return `${label.slice(0, MAX_CUSTOM_COMMAND_LABEL_LENGTH - 3)}...`;
-}
+import { ADD_TOOL_MENU_VIEWPORT_MARGIN, placeAddToolMenu, truncateCustomCommandLabel } from './addToolMenuLayout';
 
 // Build prompt for setting up intelligent dev command — adapts based on Worktree File Sync config
 function buildSetupRunScriptPrompt(fileSyncEntries?: WorktreeFileSyncEntry[]): string {
@@ -44,7 +36,7 @@ function buildSetupRunScriptPrompt(fileSyncEntries?: WorktreeFileSyncEntry[]): s
   const envEnabled = fileSyncEntries?.some(e => e.path.startsWith('.env') && e.enabled) ?? true;
 
   const depsStep = nodeModulesEnabled
-    ? '3. Dependencies are pre-installed by Pane (node_modules is copied and install runs automatically in new worktrees). Just verify freshness — if the lock file has changed since node_modules was last updated, re-run the appropriate install command'
+    ? '3. Dependencies are pre-installed by Pane (it runs the install automatically in new worktrees). Just verify freshness — if the lock file has changed since node_modules was last updated, re-run the appropriate install command'
     : '3. Auto-detects if deps need installing (package.json mtime > node_modules mtime)';
 
   const envNote = envEnabled
@@ -185,24 +177,19 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
     const updatePosition = () => {
       if (!dropdownRef.current) return;
       const rect = externalAnchorRef.current ?? dropdownRef.current.getBoundingClientRect();
-      const width = Math.min(
-        ADD_TOOL_MENU_WIDTH,
-        window.innerWidth - (ADD_TOOL_MENU_VIEWPORT_MARGIN * 2),
-      );
-      const left = Math.max(
-        ADD_TOOL_MENU_VIEWPORT_MARGIN,
-        Math.min(
-          rect.left,
-          window.innerWidth - width - ADD_TOOL_MENU_VIEWPORT_MARGIN,
-        ),
-      );
+      const { left, minWidth, maxWidth } = placeAddToolMenu({
+        anchorLeft: rect.left,
+        viewportWidth: window.innerWidth,
+        menuWidth: dropdownMenuRef.current?.getBoundingClientRect().width ?? 0,
+      });
       setDropdownStyle({
         position: 'fixed',
         top: rect.bottom + 4,
         left,
         zIndex: 10000,
-        width,
-        maxWidth: `calc(100vw - ${ADD_TOOL_MENU_VIEWPORT_MARGIN * 2}px)`,
+        // The menu is as wide as its widest row (w-max) within these bounds.
+        minWidth,
+        maxWidth,
         maxHeight: Math.max(0, window.innerHeight - rect.bottom - 4 - ADD_TOOL_MENU_VIEWPORT_MARGIN),
         overflowY: 'auto',
         // Pinned under the button's left edge, so that corner is where the menu
@@ -214,9 +201,14 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
     updatePosition();
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
+    // The menu's width follows its rows (the custom command form, a renamed
+    // command), so it is placed again whenever that width changes.
+    const resizeObserver = new ResizeObserver(updatePosition);
+    if (dropdownMenuRef.current) resizeObserver.observe(dropdownMenuRef.current);
     return () => {
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
+      resizeObserver.disconnect();
     };
   }, [showDropdown]);
 
@@ -592,7 +584,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
               return (el: HTMLButtonElement | null) => { dropdownItemsRef.current[index] = el; };
             };
             const menuItemClass = "flex items-center gap-2 w-full h-7 px-2.5 rounded text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary focus:bg-bg-hover focus:text-text-primary focus:outline-none text-left";
-            const separator = <hr className="my-1 border-t border-border-primary" />;
+            const separator = <hr className="pane-glass-divider my-1 border-t border-border-primary" />;
             const otherPanelTypes = availablePanelTypes.filter(t => t !== 'terminal' && t !== 'chat' && t !== 'explorer' && t !== 'browser');
             const groupLabel = (label: string) => (
               <div role="presentation" className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-text-muted">{label}</div>
@@ -602,7 +594,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
             return createPortal(
             <div
               ref={dropdownMenuRef}
-              className="min-w-[228px] p-1 bg-surface-primary border border-border-primary rounded-lg shadow-dropdown z-50"
+              className="pane-glass w-max p-1 z-50"
               style={dropdownStyle}
               role="menu"
               onKeyDown={handleDropdownKeyDown}

@@ -1,7 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
-import { dropRemoteConnection, openConnectedRemotePwa, restoreRemoteConnection } from './remotePwaMock';
+import { dropRemoteConnection, openConnectedRemotePwa, reloadRemotePwa, restoreRemoteConnection } from './remotePwaMock';
 
 test.beforeEach(async ({ page }) => {
   await installElectronApiMock(page, {
@@ -70,6 +70,8 @@ async function openSettings(page: Page) {
   const collapseSidebarButton = page.getByRole('button', { name: 'Collapse sidebar' });
   await expect(collapseSidebarButton).toBeVisible({ timeout: 5000 });
   await collapseSidebarButton.click();
+  // The collapsed sidebar has its own Settings button: one found before the swap is gone when it is clicked.
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible({ timeout: 5000 });
 
   const settingsButton = page.getByRole('button', { name: 'Settings' }).first();
   await expect(settingsButton).toBeVisible({ timeout: 5000 });
@@ -167,7 +169,7 @@ test.describe('Smoke Tests', () => {
 
     await clickDomNode(page.getByRole('menuitem', { name: 'Project Settings' }));
 
-    await expect(page.getByText('Project Settings')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('heading', { name: 'Project Settings' })).toBeVisible({ timeout: 5000 });
     await expect(page.getByText('Worktree Folder')).toBeVisible();
 
     const worktreeFolderInput = page.getByPlaceholder('worktrees');
@@ -410,6 +412,25 @@ test('remote terminal ignores output that arrives after its panel is replaced', 
   expect(pageErrors).toEqual([]);
 });
 
+test('remote terminal tells the host it shows a tab before it reads that tab\'s snapshot', async ({ page }) => {
+  await openConnectedRemotePwa(page);
+  // A host sends a device only the output of the terminals it said it shows, so what the tab
+  // prints after a snapshot read first would reach nobody.
+  const calls: string[] = [];
+  await page.route('**/invoke', async route => {
+    const body = route.request().postDataJSON();
+    if (body.args?.[0] === 'anim-panel-1' && (body.channel === 'terminal:getState' || (body.channel === 'terminal:setVisibility' && body.args[1] === true))) {
+      calls.push(body.channel);
+    }
+    await route.fallback();
+  });
+
+  await page.getByRole('tab', { name: 'shell', exact: true }).click();
+
+  await expect.poll(() => calls).toContain('terminal:getState');
+  expect(calls[0]).toBe('terminal:setVisibility');
+});
+
 test('remote terminal starts a shell that nobody has started since the computer restarted', async ({ page }) => {
   await openConnectedRemotePwa(page);
   // The computer restarted: the shell panel exists but its process doesn't run until a viewer starts it.
@@ -439,7 +460,7 @@ test('remote terminal starts a shell that nobody has started since the computer 
 
   // Reopening the app on the shell tab mounts the terminal while the connection is still restoring.
   started = false;
-  await page.reload();
+  await reloadRemotePwa(page);
   await expect(page.getByRole('tab', { name: 'shell', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => started, { timeout: 10_000 }).toBe(true);
 });

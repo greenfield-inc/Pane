@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDeepgramLiveMessage, readResultsMetadata } from '../../../../shared/voice/deepgramLive';
+import { buildDeepgramListenUrl, parseDeepgramLiveMessage, readResultsMetadata } from '../../../../shared/voice/deepgramLive';
 
 describe('Deepgram live message decoding', () => {
   it('decodes transcript, metadata, and error messages', () => {
@@ -46,5 +46,22 @@ describe('Deepgram live message decoding', () => {
       modelName: 'nova-3',
       modelVersion: '2026-08',
     });
+  });
+});
+
+describe('Deepgram listen URL', () => {
+  const params = (url: string) => new URL(url).searchParams;
+
+  it('asks Nova-3 for multilingual code-switching unless English is chosen', () => {
+    expect(params(buildDeepgramListenUrl()).get('language')).toBe('multi');
+    expect(params(buildDeepgramListenUrl({ language: 'multi' })).get('language')).toBe('multi');
+    expect(params(buildDeepgramListenUrl({ language: 'en' })).get('language')).toBe('en-US');
+    expect(params(buildDeepgramListenUrl()).get('model')).toBe('nova-3');
+  });
+
+  it('keeps the product keyterms in both languages', () => {
+    for (const language of ['multi', 'en'] as const) {
+      expect(params(buildDeepgramListenUrl({ language })).getAll('keyterm')).toContain('Claude Opus');
+    }
   });
 });

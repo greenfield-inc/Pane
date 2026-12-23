@@ -8,6 +8,7 @@ import { panelManager } from '../services/panelManager';
 import { exec, type ExecException } from 'child_process';
 import { scriptExecutionTracker } from '../services/scriptExecutionTracker';
 import { resolveIdeCommand } from '../../../shared/utils/ideCommands';
+import { windowsShellCommand } from '../utils/windowsProgram';
 
 const DAEMON_SCRIPT_CHANNELS = [
   'sessions:has-run-script',
@@ -243,14 +244,18 @@ export function registerScriptHandlers(
 
       // Wrap exec in a Promise to wait for completion
       return new Promise((resolve) => {
+        // Use enhanced PATH that includes user's shell PATH
+        const env = { ...process.env, PATH: shellPath };
+        // On Windows the line's programs come from the PATH, not the worktree, and cmd.exe is named by full path.
+        const line = process.platform === 'win32'
+          ? windowsShellCommand(ideCommand, { cwd: session.worktreePath, path: shellPath, env, localPrograms: true })
+          : { command: ideCommand, shell: undefined, env };
         exec(
-          ideCommand,
+          line.command,
           {
             cwd: session.worktreePath,
-            env: {
-              ...process.env,
-              PATH: shellPath  // Use enhanced PATH that includes user's shell PATH
-            }
+            env: line.env,
+            shell: line.shell,
           },
           (error: ExecException | null, stdout: string, stderr: string) => {
             if (error) {

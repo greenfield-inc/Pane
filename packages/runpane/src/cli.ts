@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runGroups, runSessionTimer } from './sessionGroups';
 import { runUpdate, runUpdateHelper } from './update';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import * as os from 'node:os';
@@ -14,6 +15,8 @@ import { runAsk, runModels } from './ask';
 import { runLinksCreate } from './links';
 import { runNotify } from './notify';
 import { runTodos } from './todos';
+import { runMessages } from './messages';
+import { EXIT_NOT_RUN, runCommandInTab } from './run';
 import { isTodoCommand, todosDisabledError, todosOn } from './todosFeature';
 import { runLink } from './pairingLink';
 import { runSecretsDelete, runSecretsExec, runSecretsLease, runSecretsLeaseEnd, runSecretsList, runSecretsRequest, runSecretsSet } from './secrets';
@@ -21,8 +24,7 @@ import { BROWSER_VERBS, runBrowser } from './browser';
 import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevicesOpen, runDevicesRun, runDevicesScreenshot, runDevicesUsage } from './devices';
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
 import { runMachineCleanup, runMachineHealth } from './machine';
-import { runAutopilotAnswer, runAutopilotClose, runAutopilotRewrite, runAutopilotStack, runAutopilotStackPush, runAutopilotStatus, runAutopilotWaiting } from './autopilot';
-import { helpText, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
+import { helpText, isRunArgv, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
 import { PaneDaemonClientError, resolvePaneDirectory, routeDaemonCallsTo, routedOtherMachine, withRoutedMachine } from './daemonClient';
 import { paneIntro, renderPaneIntro } from './paneIntro';
 import { describeFailure, printFailure, RunpaneError } from './errors';
@@ -35,7 +37,8 @@ import {
   resolveExistingPanePath,
   shouldReuseExistingPane,
   spawnPane,
-  spawnPaneCaptured
+  spawnPaneCaptured,
+  unfinishedInstallError
 } from './installers';
 import {
   runAgentsDoctor,
@@ -74,12 +77,9 @@ import {
   runLockAcquire,
   runLockList,
   runLockRelease,
-  runLoopsDelete,
-  runLoopsList,
-  runLoopsRun,
-  runLoopsSave,
-  runLoopsSetEnabled,
   runSessionsSetAgent,
+  runSessionsSwitchProfile,
+  runSessionsReloadProfile,
   runSessionsUpdate,
   runSessionsPin,
   runReposAdd,
@@ -89,7 +89,8 @@ import {
   runReposUpdate,
   runWatch,
   runPrWatchCommand,
-  runWorkspaceState
+  runWorkspaceState,
+  isInteractiveShell
 } from './localControl';
 import { detectPlatform } from './platform';
 import { resolveRelease } from './releases';
@@ -168,7 +169,7 @@ export async function main(argv: string[]): Promise<number> {
 /** Commands that run on this machine only; everything else is a daemon call another machine can answer. */
 const THIS_MACHINE_ONLY = new Set<string>([
   'help', 'setup', 'install', 'update', 'version', 'doctor', 'daemon repair', 'agent-context', 'mcp',
-  'docs search', 'docs read', 'agents start', 'agents send', 'handoff', 'relay',
+  'docs search', 'docs read', 'agents start', 'handoff', 'relay',
   // These pick their own machine with --machine (or --all).
   'ask', 'models',
   // Workspace commands pick their own machine; `workspace state` is a daemon call and passes through.
@@ -217,7 +218,7 @@ type CommandHandler = (parsed: ParsedArgs, telemetryContext: WrapperTelemetryCon
 const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'help': async (parsed, _telemetryContext) => {
     if (!parsed.helpTopic) console.log(`${renderPaneIntro(paneIntro(resolvePaneDirectory(parsed.paneDir)))}\n`);
-    console.log(helpText(parsed.helpTopic, todosOn(parsed.paneDir)));
+    console.log(helpText(parsed.helpTopic, todosOn()));
     if (!parsed.helpTopic || parsed.helpTopic === 'workspace') {
       console.log(['', ...(await readWorkspaceSummary(parsed.paneDir)).lines].join('\n'));
     }
@@ -330,10 +331,25 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'sessions pin': async (parsed) => runSessionsPin(parsed, true),
   'sessions unpin': async (parsed) => runSessionsPin(parsed, false),
   'sessions pause': async (parsed) => runPause(parsed, 'session', 'pause'),
+  'sessions snooze': async (parsed) => runSessionTimer(parsed),
+  'sessions wake': async (parsed) => runSessionTimer(parsed),
+  'sessions send-later': async (parsed) => runSessionTimer(parsed),
+  'sessions add-trigger': async (parsed) => runSessionTimer(parsed),
+  'sessions remove-trigger': async (parsed) => runSessionTimer(parsed),
+  'groups list': async (parsed) => runGroups(parsed),
+  'groups show': async (parsed) => runGroups(parsed),
+  'groups create': async (parsed) => runGroups(parsed),
+  'groups edit': async (parsed) => runGroups(parsed),
+  'groups delete': async (parsed) => runGroups(parsed),
+  'groups move': async (parsed) => runGroups(parsed),
+  'groups add': async (parsed) => runGroups(parsed),
+  'groups remove': async (parsed) => runGroups(parsed),
   'sessions resume': async (parsed) => runPause(parsed, 'session', 'resume'),
   'sessions set-agent': async (parsed, _telemetryContext) => {
     return runSessionsSetAgent(parsed);
   },
+  'sessions switch-profile': async (parsed) => runSessionsSwitchProfile(parsed),
+  'sessions reload-profile': async (parsed) => runSessionsReloadProfile(parsed),
   'sessions associate': async (parsed, _telemetryContext) => {
     return runSessionsAssociate(parsed);
   },
@@ -354,13 +370,6 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   },
   'machine health': async (parsed) => runMachineHealth(parsed),
   'machine cleanup': async (parsed) => runMachineCleanup(parsed),
-  'loops list': async (parsed) => runLoopsList(parsed),
-  'loops create': async (parsed) => runLoopsSave(parsed),
-  'loops update': async (parsed) => runLoopsSave(parsed),
-  'loops run': async (parsed) => runLoopsRun(parsed),
-  'loops pause': async (parsed) => runLoopsSetEnabled(parsed, false),
-  'loops resume': async (parsed) => runLoopsSetEnabled(parsed, true),
-  'loops delete': async (parsed) => runLoopsDelete(parsed),
   'todos create': async (parsed) => runTodos(parsed),
   'todos update': async (parsed) => runTodos(parsed),
   'todos attach': async (parsed) => runTodos(parsed),
@@ -445,12 +454,17 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'panels submit': async (parsed, _telemetryContext) => {
     return runPanelsSubmit(parsed);
   },
+  'reply': async (parsed) => runMessages(parsed),
+  'messages list': async (parsed) => runMessages(parsed),
+  'messages show': async (parsed) => runMessages(parsed),
+  'messages wait': async (parsed) => runMessages(parsed),
   'panels submit-composer': async (parsed, _telemetryContext) => {
     return runPanelsSubmitComposer(parsed);
   },
   'panels wait': async (parsed, _telemetryContext) => {
     return runPanelsWait(parsed);
   },
+  'run': async (parsed) => runCommandInTab(parsed),
   'panels resume': async (parsed, _telemetryContext) => {
     return runPanelsResume(parsed);
   },
@@ -465,13 +479,6 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'notify': async (parsed) => runNotify(parsed),
   'inbox': async (parsed) => runInbox(parsed),
   'inbox ack': async (parsed) => runInboxAck(parsed),
-  'autopilot status': async (parsed) => runAutopilotStatus(parsed),
-  'autopilot waiting': async (parsed) => runAutopilotWaiting(parsed),
-  'autopilot stack': async (parsed) => runAutopilotStack(parsed),
-  'autopilot stack push': async (parsed) => runAutopilotStackPush(parsed),
-  'autopilot answer': async (parsed) => runAutopilotAnswer(parsed),
-  'autopilot close': async (parsed) => runAutopilotClose(parsed),
-  'autopilot rewrite': async (parsed) => runAutopilotRewrite(parsed),
   'agents doctor': async (parsed, _telemetryContext) => {
     return runAgentsDoctor(parsed);
   },
@@ -509,8 +516,8 @@ if (unexpectedHandlers.length) throw new Error('Unexpected command handlers: '+u
 async function dispatchParsedCommand(parsed: ParsedArgs, telemetryContext: WrapperTelemetryContext): Promise<number> {
   const handler = commandHandlers.get(parsed.command);
   if (!handler) throw new Error('Unsupported command: '+parsed.command);
-  // To-dos off (T-39): `todos …` refuses here; another machine's Pane, reached through `workspace <machine>`, decides for itself.
-  if (!routedOtherMachine() && !todosOn(parsed.paneDir)) {
+  // To-dos is removed: `todos …` refuses here; another machine's Pane, reached through `workspace <machine>`, decides for itself.
+  if (!routedOtherMachine() && !todosOn()) {
     if (isTodoCommand(parsed.command)) throw todosDisabledError();
     // An older prompt's `--todo` still lets the report, card or agent through, unlinked.
     delete parsed.todo;
@@ -610,10 +617,6 @@ async function runNoArgsEntrypoint(telemetryContext: WrapperTelemetryContext): P
   }
 
   return runInteractiveWizard(telemetryContext);
-}
-
-function isInteractiveShell(): boolean {
-  return Boolean(input.isTTY && output.isTTY && !process.env.CI);
 }
 
 async function runInteractiveWizard(telemetryContext: WrapperTelemetryContext): Promise<number> {
@@ -810,6 +813,12 @@ export async function installOrUpdate(parsed: ParsedArgs, telemetryContext?: Wra
     context.failureCategory = categorizeFailure(error);
     throw error;
   }
+  const unfinished = unfinishedInstallError(installed, { format: resolved.format, target, fileName: artifact.fileName });
+  if (unfinished) {
+    context.failureStage = 'install';
+    context.failureCategory = categorizeFailure(unfinished);
+    throw unfinished;
+  }
 
   if (target === 'daemon') {
     console.log('runpane: starting remote setup...');
@@ -878,6 +887,7 @@ if (require.main === module) {
     process.exitCode = code;
   }).catch((error) => {
     printFailure(error, wantsJsonOutput(process.argv.slice(2)));
-    process.exitCode = 1;
+    // `runpane run` keeps 1 for the command's own status.
+    process.exitCode = isRunArgv(process.argv.slice(2)) ? EXIT_NOT_RUN : 1;
   });
 }

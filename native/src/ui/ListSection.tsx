@@ -1,8 +1,9 @@
-import { Children, Fragment, isValidElement, type ReactNode } from 'react';
+import { Children, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { useTheme } from '@/theme';
 
+import { GroupedRow } from './GroupedRow';
 import { Text } from './Text';
 
 export interface ListSectionProps {
@@ -15,13 +16,12 @@ export interface ListSectionProps {
 }
 
 /**
- * A grouped card of ListRows, as in iOS Settings. A separator starts at the
- * row's text: 16 in, or 54 below a row with a `leading` icon.
+ * A grouped card of ListRows that reads as one block (Layers, muted): the rows touch with no line
+ * between them, and each takes the group's shape (GroupedRow), so a pressed middle row is square.
  */
 export function ListSection({ title, titleSuffix, footer, children }: ListSectionProps) {
   const theme = useTheme();
   const rows = Children.toArray(children);
-  const hasLeading = (row: ReactNode) => isValidElement<{ leading?: ReactNode }>(row) && Boolean(row.props.leading);
   return (
     <View>
       {title ? (
@@ -32,12 +32,7 @@ export function ListSection({ title, titleSuffix, footer, children }: ListSectio
       ) : null}
       <View style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
         {rows.map((row, index) => (
-          <Fragment key={index}>
-            {index > 0 ? (
-              <View style={[styles.separator, { marginLeft: hasLeading(rows[index - 1]) ? 54 : 16, backgroundColor: theme.colors.border }]} />
-            ) : null}
-            {row}
-          </Fragment>
+          <GroupedRow key={index} index={index} count={rows.length}>{row}</GroupedRow>
         ))}
       </View>
       {footer ? <Text variant="rowDetail" tone="muted" style={styles.footer}>{footer}</Text> : null}
@@ -49,6 +44,5 @@ const styles = StyleSheet.create({
   label: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8, paddingTop: 16, paddingHorizontal: 4, paddingBottom: 6 },
   suffix: { flexShrink: 1 },
   card: { overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
-  separator: { height: StyleSheet.hairlineWidth },
   footer: { paddingHorizontal: 4, paddingTop: 6 },
 });

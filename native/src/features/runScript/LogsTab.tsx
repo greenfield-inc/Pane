@@ -1,13 +1,13 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import type { LogsPanelState, ToolPanel } from '@shared/types/panels';
 
 import { useDaemon, useDaemonEvent, useDaemonQueryKey, useInvokeQuery } from '@/daemon';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
-import { ErrorState, Icon, SkeletonSwap, Text } from '@/ui';
+import { ErrorState, LatestButton, SkeletonSwap, Text } from '@/ui';
 
 import { TabFooter } from '../tabs/TabFooter';
 import { TerminalSkeleton } from '../terminal/TerminalSkeletons';
@@ -22,7 +22,7 @@ const AT_END_SLOP = 24;
  */
 export function LogsTab({ panel }: { panel: ToolPanel }) {
   const theme = useTheme();
-  const { colors, terminal } = theme;
+  const { terminal } = theme;
   const { profile } = useDaemon();
   const queryClient = useQueryClient();
   const state = panel.state.customState as LogsPanelState | undefined;
@@ -66,19 +66,14 @@ export function LogsTab({ panel }: { panel: ToolPanel }) {
           )}
         />
         {!following ? (
-          <Pressable
+          <LatestButton
             testID="logs-latest"
-            accessibilityRole="button"
             accessibilityLabel="Scroll to the latest output"
             onPress={() => {
               setFollowing(true);
               void list.current?.scrollToEnd({ animated: true });
             }}
-            style={[styles.latest, { borderRadius: theme.radius.md, backgroundColor: colors.surface, borderColor: colors.border }]}
-          >
-            <Icon ios="arrow.down" android="arrow_downward" size={14} color={colors.textSecondary} />
-            <Text variant="callout" tone="secondary">Latest</Text>
-          </Pressable>
+          />
         ) : null}
       </>
     );
@@ -123,7 +118,6 @@ const styles = StyleSheet.create({
   mono: { fontFamily: monoFontFamily, fontSize: 14 },
   content: { paddingHorizontal: 12, paddingVertical: 10 },
   line: { fontFamily: monoFontFamily, fontSize: 13, lineHeight: 19 },
-  latest: { position: 'absolute', bottom: 12, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, height: 36, borderWidth: 1 },
 });
 
 function atEnd({ contentOffset, contentSize, layoutMeasurement }: { contentOffset: { y: number }; contentSize: { height: number }; layoutMeasurement: { height: number } }): boolean {

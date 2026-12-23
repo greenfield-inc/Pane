@@ -33,6 +33,8 @@ export interface UpdateIdleGateOptions {
   now: () => number;
   /** What is running right now; null when nothing is. */
   readBusy: () => UpdateBusyState | null;
+  /** Whether a dev server or another command still runs, which a restart would end for good. Reads processes. */
+  programsRunning: () => Promise<boolean>;
   /** Seconds since the last keyboard or mouse input on the computer. */
   systemIdleSeconds: () => number;
   restartTonight: () => void;
@@ -53,7 +55,9 @@ export class UpdateIdleGate extends EventEmitter {
   private lastBusyAt: number;
   private snoozedUntil: number | null = null;
   private tonight = false;
+  private background = false;
   private tonightFired = false;
+  private checkingPrograms = false;
   private enabled = true;
   private published = '';
   private clock: NodeJS.Timeout | null = null;
@@ -99,6 +103,14 @@ export class UpdateIdleGate extends EventEmitter {
     this.tick();
   }
 
+  /** Pane runs without its window, where nobody sees the toast: a ready update restarts overnight, as Tonight does, unless Later is on. */
+  setBackground(background: boolean): void {
+    if (background === this.background) return;
+    this.background = background;
+    this.tonightFired = false;
+    this.tick();
+  }
+
   tick(): void {
     const now = this.options.now();
     // Leaving a busy state counts as busy: a steady agent turn reports only its start.
@@ -106,10 +118,7 @@ export class UpdateIdleGate extends EventEmitter {
     this.busy = this.options.readBusy();
     if (this.busy || wasBusy) this.lastBusyAt = now;
     if (this.snoozedUntil !== null && now >= this.snoozedUntil) this.snoozedUntil = null;
-    if (this.isTonightDue(now)) {
-      this.tonightFired = true;
-      this.options.restartTonight();
-    }
+    if (this.isTonightDue(now)) void this.restartUnlessProgramsRun();
     this.publish();
     this.syncClock();
   }
@@ -132,12 +141,32 @@ export class UpdateIdleGate extends EventEmitter {
   }
 
   private isTonightDue(now: number): boolean {
-    if (!this.enabled || !this.tonight || this.tonightFired || !this.readyVersion || this.busy) return false;
+    const wanted = this.tonight || (this.background && this.snoozedUntil === null);
+    if (!this.enabled || !wanted || this.tonightFired || !this.readyVersion || this.busy) return false;
     const hour = new Date(now).getHours();
     return hour >= this.timing.tonightStartHour
       && hour < this.timing.tonightEndHour
       && now - this.lastBusyAt >= this.timing.tonightQuietMs
       && this.options.systemIdleSeconds() * 1000 >= this.timing.tonightInputIdleMs;
+  }
+
+  /** The last look before the restart. A program found then starts the quiet hour again, so processes are read once an hour. */
+  private async restartUnlessProgramsRun(): Promise<void> {
+    if (this.checkingPrograms) return;
+    this.checkingPrograms = true;
+    let running = true;
+    try {
+      running = await this.options.programsRunning();
+    } catch (error) {
+      console.error('[RestartToUpdate] Could not tell what runs, so Pane does not restart now:', error);
+    }
+    this.checkingPrograms = false;
+    const now = this.options.now();
+    if (running) this.lastBusyAt = now;
+    else if (this.isTonightDue(now)) {
+      this.tonightFired = true;
+      this.options.restartTonight();
+    }
   }
 
   /** Ticks on a timer only while a clock can run out; with nothing pending, events drive the gate. */

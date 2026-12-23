@@ -12,6 +12,20 @@
  */
 import { create } from 'zustand';
 import { useNavigationStore } from '../stores/navigationStore';
+import { useProfilesStore } from '../stores/profilesStore';
+import { allowPageFocus } from './pageFocusGuard';
+import { holdCursorThroughSwitch, machineSwitchInFlight, releaseSwitchCursorHold } from './switchCursorHold';
+import {
+  SESSION_CURSOR_ATTRIBUTE,
+  SESSION_CURSOR_MACHINE_ATTRIBUTE,
+  cursorFollowEnabled,
+  pauseSessionCursor,
+  pendingCursorSession,
+  settleSessionCursor,
+  showSessionAtCursor,
+  windowMachineId,
+} from './sessionCursor';
+import { engageKey, engageRemoteSession, holdRemoteText, onEngageSwitch, takesTyping, useRemoteEngage } from './remoteEngage';
 import {
   sidebarListKey,
   stepStop,
@@ -98,7 +112,7 @@ function collectFocusStops(): FocusStop<HTMLElement>[] {
     stops.push(asStop(group, 'group', group.getAttribute('data-group-focused') === 'true'));
   }
   if (groups.length === 0) {
-    // A view without splits (Home, the main-repo Pane, Loops) is one stop.
+    // A view without splits (Home, the main-repo Pane) is one stop.
     const outermost = mains.find(main => !mains.some(other => other !== main && other.contains(main)));
     if (outermost) stops.push(asStop(outermost, 'main'));
   }
@@ -167,6 +181,8 @@ function focusInside(container: HTMLElement): boolean {
   for (const selector of FOCUS_TARGETS) {
     const target = Array.from(scope.querySelectorAll<HTMLElement>(selector)).find(isShown);
     if (target) {
+      // The person moves into a page with these keys: it may keep the focus.
+      if (target.tagName === 'WEBVIEW') allowPageFocus(target);
       target.focus({ preventScroll: true });
       // A focused <webview> is the document's active element too.
       if (document.activeElement === target) return true;
@@ -324,9 +340,9 @@ export function approvalColumnTabCount(column: HTMLElement): number {
 
 /**
  * The tab keys (next, previous, a number) show another of the column's tabs:
- * Decide, Summary, the references, the origin chat. Focus stays
+ * Decide, Explainer, the references, the origin chat. Focus stays
  * in the column; if it was in the tab that went away, it lands on the tab
- * just shown, so the next tab key still reaches Pane (a Summary frame or a
+ * just shown, so the next tab key still reaches Pane (an Explainer frame or a
  * page would keep it).
  */
 export function showApprovalColumnTab(column: HTMLElement, pick: (current: number, count: number) => number): void {
@@ -489,6 +505,12 @@ export function handleSidebarListKey(event: KeyboardEvent): void {
     sidebarCursor = next;
     next.focus({ preventScroll: false });
     next.scrollIntoView({ block: 'nearest' });
+    // Arrow keys open chat Sessions (T-87): the row's Session shows, and focus stays here.
+    if (cursorFollowEnabled()) {
+      const sessionId = next.getAttribute(SESSION_CURSOR_ATTRIBUTE);
+      if (sessionId) showSessionAtCursor(sessionId, next.getAttribute(SESSION_CURSOR_MACHINE_ATTRIBUTE) ?? undefined);
+      else pauseSessionCursor();
+    }
   };
 
   switch (sidebarListKey(event.key)) {
@@ -528,19 +550,33 @@ export function handleSidebarListKey(event: KeyboardEvent): void {
       if (parent) moveTo(parent);
       return;
     }
-    case 'Enter':
+    case 'Enter': {
       event.preventDefault();
       releaseCursorHold?.();
+      releaseSwitchCursorHold();
       item.click();
-      // A toggle (a project or section) stays in the list; a row opens its work.
-      if (item.hasAttribute('aria-expanded')) refocus(item);
-      else requestAnimationFrame(() => requestAnimationFrame(() => {
+      const intoWork = () => {
         focusMainArea();
         // A chat that is still loading takes focus into its message box once it shows (D-328).
         const chat = chatShownInFocusedSplit();
         if (chat !== null) focusChatSoon(chat);
-      }));
+      };
+      // A toggle (a project or section) stays in the list; a row opens its work.
+      if (item.hasAttribute('aria-expanded')) { refocus(item); return; }
+      // A row on another machine: the cursor stays in the list until the switch lands (D-6).
+      const switching = machineSwitchInFlight();
+      if (switching) {
+        holdCursorThroughSwitch({
+          switching,
+          cursor: () => sidebarCursor,
+          findByKey: key => document.querySelector<HTMLElement>(`[data-sidebar-key="${CSS.escape(key)}"]`),
+          onLanded: () => requestAnimationFrame(() => requestAnimationFrame(intoWork)),
+        });
+        return;
+      }
+      requestAnimationFrame(() => requestAnimationFrame(intoWork));
       return;
+    }
     case ' ':
       event.preventDefault();
       holdSidebarCursor();
@@ -550,16 +586,47 @@ export function handleSidebarListKey(event: KeyboardEvent): void {
     case 'Escape': {
       // In Approvals, Esc goes back to where you were before Approvals (D-251).
       if (useNavigationStore.getState().activeView === 'notify') return;
+      // On an open profile, Esc returns to the Profiles list, as it does from the tab (#1789 review F-5).
+      if (useNavigationStore.getState().activeView === 'profiles' && useProfilesStore.getState().place.level === 'profile') return;
       event.preventDefault();
       releaseCursorHold?.();
+      releaseSwitchCursorHold();
       const back = returnTarget;
       if (back?.isConnected && regionOf(back) !== 'sidebar') back.focus({ preventScroll: true });
       else focusMainArea();
       return;
     }
-    default:
+    default: {
+      // Typing on another machine's Session row starts its message (T-132): the key goes into that
+      // Session's box, which takes focus, and the Session engages there.
+      const machineId = item.getAttribute(SESSION_CURSOR_MACHINE_ATTRIBUTE);
+      const sessionId = item.getAttribute(SESSION_CURSOR_ATTRIBUTE);
+      if (event.key.length === 1 && cursorFollowEnabled() && sessionId && machineId && takesTyping({ machineId, sessionId }, windowMachineId())) {
+        event.preventDefault();
+        const target = { machineId, sessionId };
+        holdRemoteText(target, (useRemoteEngage.getState().held[engageKey(target)]?.text ?? '') + event.key);
+        engageRemoteSession(target, 'type');
+        return;
+      }
+      // Typing on the row settles what the cursor shows (T-87); the key keeps its own meaning.
+      if (event.key.length === 1 && pendingCursorSession()) settleSessionCursor();
+    }
   }
 }
+
+// A switch a 1 s rest started keeps the cursor in the list as Enter's does (D-6), and leaves it
+// there when it lands: the person was only looking (T-132).
+onEngageSwitch((cause) => {
+  if (cause !== 'rest') return;
+  const switching = machineSwitchInFlight();
+  if (!switching || !sidebarCursor?.isConnected || document.activeElement !== sidebarCursor) return;
+  holdCursorThroughSwitch({
+    switching,
+    cursor: () => sidebarCursor,
+    findByKey: key => document.querySelector<HTMLElement>(`[data-sidebar-key="${CSS.escape(key)}"]`),
+    onLanded: () => undefined,
+  });
+});
 
 // --- Enter goes to the chat (D-328) ---
 
@@ -632,9 +699,14 @@ let cancelChatWait: (() => void) | null = null;
  * a click, a key, or focus moving to a control, terminal or the sidebar. At
  * launch (`untilInput`) nobody has acted yet, so only a click, a key or a
  * dialog ends it: focus the opening Pane moves itself (its changes list) is
- * taken back.
+ * taken back. Given the opening Pane's id, a click on that Pane's own sidebar
+ * row does not end it either: it asks for the Pane already being opened
+ * (#1384).
  */
-export function focusChatSoon(panelId?: string, { untilInput = false }: { untilInput?: boolean } = {}): void {
+export function focusChatSoon(
+  panelId?: string,
+  { untilInput = false, paneId }: { untilInput?: boolean; paneId?: string } = {},
+): void {
   cancelChatWait?.();
   const landed = document.activeElement;
   // Focus on no control (the page, a region, a scroll surface) is still free to move.
@@ -661,16 +733,21 @@ export function focusChatSoon(panelId?: string, { untilInput = false }: { untilI
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     window.removeEventListener('focusin', soon, true);
-    window.removeEventListener('mousedown', cancel, true);
+    window.removeEventListener('mousedown', onMouseDown, true);
     window.removeEventListener('keydown', cancel, true);
     clearTimeout(timer);
     if (cancelChatWait === cancel) cancelChatWait = null;
+  };
+  const ownRow = paneId ? `[data-sidebar-key="pane-${CSS.escape(paneId)}"]` : null;
+  const onMouseDown = (event: MouseEvent) => {
+    if (ownRow && event.target instanceof Element && event.target.closest(ownRow)) return;
+    cancel();
   };
   const timer = setTimeout(cancel, CHAT_WAIT_MS);
   // The body, not the main area: the Pane being opened may not have mounted its main area yet.
   observer.observe(document.body, { childList: true, subtree: true });
   window.addEventListener('focusin', soon, true);
-  window.addEventListener('mousedown', cancel, true);
+  window.addEventListener('mousedown', onMouseDown, true);
   window.addEventListener('keydown', cancel, true);
   cancelChatWait = cancel;
   attempt();

@@ -15,6 +15,7 @@ import { AgentAvatar, SectionAction, SectionLabel, SubTodoRows, agoText } from '
 import { ATTACHMENT_KIND_ICON, AttachField, attachmentIsHere, openAttachmentOutside } from './TodoAttach';
 import { fileOrigin, groupTodoFiles, todoFileRows, type TodoFileRow } from './todoFiles';
 import { useAttachDrop } from './thread/useThreadSend';
+import { reportActionFailure } from '../../../stores/errorStore';
 
 export type TodoDetailsTab = 'details' | 'files';
 const TABS: readonly TodoDetailsTab[] = ['details', 'files'];
@@ -129,7 +130,7 @@ function DetailsTab({ detail, onOpenTodo }: { detail: TodoDetail; onOpenTodo: (n
         {detail.pr && (
           <Prop label="PR">
             {detail.pr.url
-              ? <LinkButton onClick={() => { if (detail.pr?.url) void window.electronAPI.openExternal(detail.pr.url); }}>{detail.pr.label}</LinkButton>
+              ? <LinkButton onClick={() => { if (detail.pr?.url) void reportActionFailure('Could not open the pull request', window.electronAPI.openExternal(detail.pr.url)); }}>{detail.pr.label}</LinkButton>
               : <span className="truncate">{detail.pr.label}</span>}
           </Prop>
         )}
@@ -179,7 +180,7 @@ function FilesTab({ detail, closedTabs, openAttachmentId, onOpen, onAttached }: 
       className={cn('-m-1.5 min-h-[120px] rounded-lg border-2 border-dashed p-1', drop.dragging ? 'border-border-interactive bg-interactive-surface' : 'border-transparent')}
       data-testid="todo-files" data-dragging={drop.dragging || undefined}>
       <div className="mb-2 flex items-center gap-1.5">
-        <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border-primary bg-surface-primary px-2 focus-within:border-border-interactive">
+        <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-transparent bg-field px-2 focus-within:border-border-interactive pane-field-edge">
           <Search className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden="true" />
           <input
             type="search"

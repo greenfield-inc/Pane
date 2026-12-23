@@ -19,7 +19,6 @@ const DAEMON_EVENT_PREFIXES = [
   'chat-tab:',
   'archive:',
   'folder:',
-  'loops:',
   'todos:',
   'panel:',
   'ports:',
@@ -32,9 +31,6 @@ const DAEMON_EVENT_PREFIXES = [
 ] as const;
 
 const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
-  // Autopilot's snapshot, so the phone's Autopilot row and walk bar follow the desktop.
-  'autopilot:changed',
-  'ssh:route-progress',
   'git-status-loading',
   // A member Pane's reports and exits, for a Session on another computer (`RemoteMemberEvents`).
   'workspace:entry',
@@ -47,14 +43,20 @@ const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
   'permission:request',
   'permission:resolved',
   'process:ended',
+  // A profile changed on this computer, so a desktop syncing with it sends the change on (T-63 PR 6).
+  'profiles:changed',
   'project-script-changed',
   'project-script-closing',
   'remote:settings-changed',
   'remote:update-intent',
   'session-log',
   'session-logs-cleared',
+  // Session Groups changed on this computer, so a desktop syncing with it copies them on.
+  'session-groups:changed',
   'script-closing',
   'script-session-changed',
+  // A chat Session's host snapshot changed (T-116): the owner's other machines read it again.
+  'session-snapshot:changed',
 ]);
 
 export function isPaneDaemonEventChannel(channel: string): boolean {
@@ -79,6 +81,11 @@ type PaneDaemonClientWrite = (clientId: string, socket: net.Socket, encodedFrame
 
 const UNIX_SOCKET_DIRECTORY_MODE = 0o700;
 const UNIX_SOCKET_FILE_MODE = 0o600;
+/**
+ * How often a running Pane checks that its Unix socket still exists, and re-creates it if not.
+ * The runpane CLIs quote this in their missing-socket error (`daemonClient.ts`, `daemon_client.py`).
+ */
+const PANE_DAEMON_SOCKET_CHECK_INTERVAL_MS = 5_000;
 const MAX_PENDING_BYTES_PER_CLIENT = 4 * 1024 * 1024;
 const daemonEventFilterRequestSchema = boundary.object({
   include: boundary.nullable(boundary.array(boundary.string)),
@@ -89,6 +96,9 @@ export class PaneDaemonServer {
   private readonly clients = new Map<string, ConnectedPaneDaemonClient>();
   private readonly endpoint: PaneDaemonEndpoint;
   private nextClientId = 1;
+  private unixSocketWatch: NodeJS.Timeout | null = null;
+  private restoringUnixSocket = false;
+  private readonly unixSocketCheckIntervalMs: number;
 
   private readonly daemonEventSink: PaneEventSink = {
     send: (channel: string, ...args: unknown[]) => {
@@ -117,8 +127,10 @@ export class PaneDaemonServer {
     appDirectory: string,
     platform: NodeJS.Platform = process.platform,
     private readonly clientWrite: PaneDaemonClientWrite = (_clientId, socket, encodedFrame) => socket.write(encodedFrame),
+    options: { unixSocketCheckIntervalMs?: number } = {},
   ) {
     this.endpoint = getPaneDaemonEndpoint(appDirectory, platform);
+    this.unixSocketCheckIntervalMs = options.unixSocketCheckIntervalMs ?? PANE_DAEMON_SOCKET_CHECK_INTERVAL_MS;
   }
 
   getEndpoint(): PaneDaemonEndpoint {
@@ -143,9 +155,7 @@ export class PaneDaemonServer {
     }
 
     if (this.endpoint.transport === 'unix') {
-      const socketDirectory = path.dirname(this.endpoint.path);
-      fs.mkdirSync(socketDirectory, { recursive: true, mode: UNIX_SOCKET_DIRECTORY_MODE });
-      fs.chmodSync(socketDirectory, UNIX_SOCKET_DIRECTORY_MODE);
+      this.createUnixSocketDirectory();
       if (fs.existsSync(this.endpoint.path)) {
         const unixSocketStatus = await probeUnixSocketPath(this.endpoint.path);
         if (unixSocketStatus === 'active') {
@@ -156,6 +166,11 @@ export class PaneDaemonServer {
       }
     }
 
+    this.server = await this.listen();
+    this.startUnixSocketWatch();
+  }
+
+  private async listen(): Promise<net.Server> {
     const server = net.createServer((socket) => {
       this.attachClient(socket);
     });
@@ -163,7 +178,6 @@ export class PaneDaemonServer {
     await new Promise<void>((resolve, reject) => {
       const handleError = (error: Error) => {
         server.removeListener('listening', handleListening);
-        this.server = null;
         reject(error);
       };
 
@@ -183,12 +197,19 @@ export class PaneDaemonServer {
     server.on('error', (error) => {
       console.error('[Pane daemon] Server error:', error);
     });
-    this.server = server;
+    return server;
+  }
+
+  private createUnixSocketDirectory(): void {
+    const socketDirectory = path.dirname(this.endpoint.path);
+    fs.mkdirSync(socketDirectory, { recursive: true, mode: UNIX_SOCKET_DIRECTORY_MODE });
+    fs.chmodSync(socketDirectory, UNIX_SOCKET_DIRECTORY_MODE);
   }
 
   async stop(): Promise<void> {
     const server = this.server;
     this.server = null;
+    this.stopUnixSocketWatch();
 
     for (const clientId of [...this.clients.keys()]) {
       this.dropClient(clientId);
@@ -206,6 +227,65 @@ export class PaneDaemonServer {
 
     if (this.endpoint.transport === 'unix' && fs.existsSync(this.endpoint.path)) {
       fs.unlinkSync(this.endpoint.path);
+    }
+  }
+
+  /**
+   * Re-creates the Unix socket, and its folder, when something deleted them while Pane runs
+   * (a cleanup of /tmp, say). The listener keeps serving the deleted file's clients, but no
+   * new client can find it, so the local runpane CLI and MCP server would fail with ENOENT
+   * until Pane restarts. Clients already connected stay connected. A file someone else put
+   * at the path, such as another Pane on this data directory, is left alone. Windows named
+   * pipes cannot be deleted this way, so they are never touched.
+   * Resolves true when it listened again.
+   */
+  async restoreUnixSocketIfMissing(): Promise<boolean> {
+    const previous = this.server;
+    if (this.endpoint.transport !== 'unix' || !previous || this.restoringUnixSocket || fs.existsSync(this.endpoint.path)) {
+      return false;
+    }
+
+    this.restoringUnixSocket = true;
+    try {
+      // Closing a Unix listener removes whatever file is at its path, so the listener on the
+      // deleted file closes before its replacement listens. Its clients keep their connections.
+      if (previous.listening) {
+        previous.close();
+      }
+      this.createUnixSocketDirectory();
+      const replacement = await this.listen();
+      if (this.server !== previous) {
+        // Stopped while this call listened.
+        replacement.close();
+        return false;
+      }
+      this.server = replacement;
+      console.warn(`[Pane daemon] Re-created the local socket at ${this.endpoint.path}: it was deleted while Pane ran.`);
+      return true;
+    } catch (error) {
+      console.error(`[Pane daemon] Could not re-create the local socket at ${this.endpoint.path}; it will try again in ${this.unixSocketCheckIntervalMs / 1000} s:`, error);
+      return false;
+    } finally {
+      this.restoringUnixSocket = false;
+    }
+  }
+
+  private startUnixSocketWatch(): void {
+    if (this.endpoint.transport !== 'unix') {
+      return;
+    }
+
+    this.unixSocketWatch = setInterval(() => {
+      void this.restoreUnixSocketIfMissing();
+    }, this.unixSocketCheckIntervalMs);
+    // The check must never keep the process alive on its own.
+    this.unixSocketWatch.unref();
+  }
+
+  private stopUnixSocketWatch(): void {
+    if (this.unixSocketWatch) {
+      clearInterval(this.unixSocketWatch);
+      this.unixSocketWatch = null;
     }
   }
 
@@ -403,18 +483,41 @@ function daemonError(
   return { type: 'response', id, ok: false, error: { message, code } };
 }
 
-async function probeUnixSocketPath(socketPath: string): Promise<'active' | 'stale'> {
+const DAEMON_PROBE_TIMEOUT_MS = 1_000;
+
+async function probeUnixSocketPath(
+  socketPath: string,
+  timeoutMs: number = DAEMON_PROBE_TIMEOUT_MS,
+): Promise<'active' | 'stale'> {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(socketPath);
+    let settled = false;
 
-    const settle = (result: 'active' | 'stale') => {
+    const cleanup = () => {
+      socket.setTimeout(0);
       socket.removeAllListeners();
+      socket.on('error', () => undefined);
       if (!socket.destroyed) {
         socket.destroy();
       }
+    };
+
+    const settle = (result: 'active' | 'stale') => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       resolve(result);
     };
 
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once('timeout', () => settle('active'));
     socket.once('connect', () => settle('active'));
     socket.once('error', (error: NodeJS.ErrnoException) => {
       if (error.code === 'ECONNREFUSED' || error.code === 'ENOENT' || error.code === 'ENOTSOCK') {
@@ -422,12 +525,10 @@ async function probeUnixSocketPath(socketPath: string): Promise<'active' | 'stal
         return;
       }
 
-      reject(error);
+      fail(error);
     });
   });
 }
-
-const DAEMON_PROBE_TIMEOUT_MS = 1_000;
 
 /**
  * Whether another Pane already serves this data directory's daemon endpoint.
@@ -436,15 +537,9 @@ const DAEMON_PROBE_TIMEOUT_MS = 1_000;
  */
 export async function isPaneDaemonListening(appDirectory: string): Promise<boolean> {
   const endpointPath = getPaneDaemonEndpoint(appDirectory).path;
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<'active'>((resolve) => {
-    timer = setTimeout(() => resolve('active'), DAEMON_PROBE_TIMEOUT_MS);
-  });
   try {
-    return await Promise.race([probeUnixSocketPath(endpointPath), timeout]) === 'active';
+    return await probeUnixSocketPath(endpointPath, DAEMON_PROBE_TIMEOUT_MS) === 'active';
   } catch {
     return true;
-  } finally {
-    clearTimeout(timer);
   }
 }
