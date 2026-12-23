@@ -16,6 +16,9 @@ const errorMessage = (error: Error) => error instanceof DiffError && error.code 
   ? 'This patch is too large to show here. Open it in desktop Pane.'
   : error.message || 'The changes could not be read.';
 
+/** The files left open in each Pane's Diff, for as long as the page is open. */
+const openFiles = new Map<string, ReadonlySet<string>>();
+
 /**
  * The PWA's Diff tab: the branch's changes, read-only, as the phone's Diff tab shows them.
  * Each file opens to its patch; the list follows the host's git status.
@@ -23,9 +26,10 @@ const errorMessage = (error: Error) => error instanceof DiffError && error.code 
 export function RemoteDiffPanel({ adapter, sessionId }: { adapter: RemoteRuntimeAdapter; sessionId: string }) {
   const [changes, setChanges] = useState<Load<ChangeList>>({ status: 'loading' });
   const [patches, setPatches] = useState<Record<string, Load<FilePatch>>>({});
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => openFiles.get(sessionId) ?? new Set());
   const openRef = useRef(open);
   openRef.current = open;
+  useEffect(() => { openFiles.set(sessionId, open); }, [sessionId, open]);
 
   const fetchPatch = useCallback((file: Pick<ChangedFileSummary, 'path' | 'previousPath'>) => {
     adapter.diff.file(sessionId, file.previousPath ? { path: file.path, previousPath: file.previousPath } : { path: file.path }).then(
@@ -67,7 +71,7 @@ export function RemoteDiffPanel({ adapter, sessionId }: { adapter: RemoteRuntime
     }
   };
 
-  return <RemoteDiffView changes={changes} patches={patches} open={open} onToggle={toggle} onRefresh={() => { setChanges({ status: 'loading' }); load(); }} />;
+  return <RemoteDiffView changes={changes} patches={patches} open={open} onToggle={toggle} onRefresh={() => { setChanges(current => current.status === 'ready' ? current : { status: 'loading' }); load(); }} />;
 }
 
 export function RemoteDiffView({ changes, patches, open, onToggle, onRefresh }: {

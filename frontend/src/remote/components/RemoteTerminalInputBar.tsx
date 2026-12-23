@@ -117,7 +117,8 @@ export function RemoteTerminalInputBar({
       // An agent reads text and Enter arriving together as a paste and keeps the Enter as a newline,
       // so the Enter is a write of its own: the client sends a bare Enter alone, after the text.
       await Promise.all([onSendInput(submitted), onSendInput('\r')]);
-      setDraft(current => current === submitted ? '' : current);
+      // What was typed after it, while it was on its way, stays.
+      setDraft(current => current.startsWith(submitted) ? current.slice(submitted.length) : current);
     } catch (error) {
       setClipboardError(error instanceof Error ? error.message : 'Delivery unknown. Check the original panel before resubmitting.');
     } finally { sending.current = false; setPending(false); }
@@ -203,8 +204,8 @@ export function RemoteTerminalInputBar({
                 if (!event.repeat) void sendDraft();
               }
             }}
+            // While the connection is away the box keeps its focus and takes typing; Send waits.
             rows={2}
-            disabled={disabled}
             readOnly={isVoicePreviewActive}
             aria-label="Command or prompt"
             placeholder="Type command or prompt..."

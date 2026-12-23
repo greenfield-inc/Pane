@@ -224,6 +224,11 @@ export class RemoteRuntimeAdapter {
     return this.invoke<void>('panels:set-active', [sessionId, panelId]);
   }
 
+  /** Says the person opened or read a Pane here, or a Session by its own Pane. */
+  markViewed(sessionId: string): Promise<void> {
+    return this.invoke<void>('sessions:mark-viewed', [sessionId]);
+  }
+
   getPwaAffordances(): Promise<RemotePwaAffordances> {
     return this.invoke<RemotePwaAffordances>('remote:pwa-affordances');
   }

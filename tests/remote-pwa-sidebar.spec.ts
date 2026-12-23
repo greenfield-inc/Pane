@@ -108,6 +108,24 @@ test('the Diff tab shows the branch\'s changes read-only, each file opening to i
   await expect(diff).toContainText('+const answer = 42;');
   await expect(diff).toContainText('-const answer = 41;');
   await expect(page.getByText('panels are visible in desktop Pane')).toHaveCount(0);
+
+  // The file is still open after a look at another tab.
+  await page.getByRole('tab', { name: 'claude', exact: true }).click();
+  await expect(diff).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Diff', exact: true }).click();
+  await expect(diff).toContainText('+const answer = 42;');
+});
+
+test('a phone\'s list of panes opens where it was scrolled to', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await openConnectedRemotePwa(page, { sessionNames: Array.from({ length: 30 }, (_, pane) => `pane-${pane}`) });
+  const row = page.getByRole('dialog').getByRole('button', { name: /pane-25/ }).first();
+  await page.getByRole('button', { name: 'Open remote panes' }).click();
+  await row.scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'Close remote panes' }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open remote panes' }).click();
+  await expect(row).toBeInViewport();
 });
 
 test('archiving a Session from its row menu asks first and can be undone from the toast', async ({ page }) => {
