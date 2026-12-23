@@ -70,8 +70,8 @@ minimumReleaseAgeExclude:
   - '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.355'
   - '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.355'
   - '@openai/codex@0.179.0 || 0.179.0-darwin-arm64 || 0.179.0-darwin-x64 || 0.179.0-linux-arm64 || 0.179.0-linux-x64 || 0.179.0-win32-arm64 || 0.179.0-win32-x64'
-  # Greenfield's own Agent Farm, bundled in Pane (bundledAgentFarm.ts), pinned exactly to the release T-177 ships (--switch-profile; 0.3.3 gives a resumed Claude the new profile's instructions; 0.3.5 puts files added to a plugin in place into snapshots).
-  - '@greenfieldco/agent-farm@0.3.5'
+  # Greenfield's own Agent Farm, bundled in Pane (bundledAgentFarm.ts), pinned exactly to the release T-177 ships (--switch-profile; 0.3.3 gives a resumed Claude the new profile's instructions; 0.3.5 puts files added to a plugin in place into snapshots; 0.3.6 moves the bundled plugins to the latest models).
+  - '@greenfieldco/agent-farm@0.3.6'
   - '@assistant-ui/react@0.15.31'
   # Native distribution matching the web runtime's core/store/tap versions.
   - '@assistant-ui/react-native@0.1.50'
