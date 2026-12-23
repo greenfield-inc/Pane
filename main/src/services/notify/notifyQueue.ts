@@ -31,6 +31,7 @@ import type { CardFields } from './cardCheck';
 import type { MachineState } from '../../../../shared/types/machineConnections';
 import type { AppConfig } from '../../types/config';
 import { PaneError } from '../../../../shared/paneError';
+import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { leadingQn } from '../../../../shared/leadingQn';
 import { answerLine, askerRef, closedLine, idTag, NOT_ANSWERED, oneLine, picksText, replyLine } from '../../../../shared/notifyTabLines';
@@ -141,7 +142,23 @@ interface TabMessage {
   paneId?: string;
   /** A close's line, `closed: <ref> <tail>`: closes waiting for the same tab with the same tail go as one line. */
   closed?: { ref: string; tail: string };
+  /** Epoch ms it was said: after a restart, lines go out in this order. */
+  at: number;
+  /** Its id among the saved lines; absent on an answer or a reply, which a restart finds on its card. */
+  savedId?: string;
 }
+
+/** Where the lines no card holds (a close, a correction) are kept until their tab takes them. */
+const SAVED_LINES_KEY = 'owed-tab-lines';
+const savedLinesSchema = boundary.array(boundary.object({
+  savedId: boundary.nonEmptyString,
+  itemId: boundary.nonEmptyString,
+  panelId: boundary.nonEmptyString,
+  paneId: boundary.optional(boundary.string),
+  text: boundary.string,
+  closed: boundary.optional(boundary.object({ ref: boundary.string, tail: boundary.string })),
+  at: boundary.number,
+}));
 
 /** A card a move held that was answered before the move took it: it stays on this machine (T-44). */
 export interface MoveStayed {
@@ -209,7 +226,7 @@ export interface NotifyQueueEnvironment {
   /** The project a Pane belongs to, filed on each new item. */
   projectOf?: (paneId: string) => string | undefined;
   /** This machine's table. Without one the queue only remembers while it runs. */
-  store?: Pick<ApprovalStore, 'saveItem' | 'claim' | 'readItem' | 'openItems' | 'recentItems' | 'prune'>;
+  store?: Pick<ApprovalStore, 'saveItem' | 'claim' | 'readItem' | 'openItems' | 'recentItems' | 'prune' | 'meta' | 'setMeta' | 'transaction'>;
   /** Why this item's asker is gone (the owning machine decides, D-145), or undefined while someone can take the answer. */
   askerGone?: (item: NotifyItem) => string | undefined;
   /**
@@ -394,13 +411,42 @@ export class NotifyQueue extends EventEmitter {
     }
     // Newest first, as it was before the restart (T-88).
     this.queue = this.byNewest(this.queue);
+    // In the order they were said: a correction read before its answer would leave the asker with the wrong one.
+    const owed: TabMessage[] = [];
+    for (const { item } of this.entries.values()) {
+      if (item.state === 'answered' && !item.delivered && !item.undelivered && item.source.panelId && !item.agentPrompt) {
+        owed.push({ itemId: item.id, panelId: item.source.panelId, paneId: item.source.paneId, text: oneLine(answerLine(item)), answer: true, at: item.resolvedAt ?? now });
+      }
+    }
+    this.tabMessages = [...owed, ...this.savedLines()].sort((a, b) => a.at - b.at);
+    this.flushTabMessages();
     for (const entry of this.entries.values()) {
       const { item } = entry;
-      if (item.state === 'answered' && !item.delivered && !item.undelivered && item.source.panelId && !item.agentPrompt) this.enqueueTabMessage(item, answerLine(item), true);
       // A reply that never reached its reader goes out once more; one already typed is never typed again.
       if (item.state === 'waiting' && item.reply?.state === 'reading' && item.reply.deliveredAt === undefined) this.routeReply(entry);
       // Delivered by an older Pane, which waited for --took: it is the answer.
       else if (item.state === 'waiting' && item.reply?.state === 'reading') this.takeAsAnswer(entry);
+    }
+  }
+
+  private savedLines(): TabMessage[] {
+    try {
+      const saved = this.env.store?.meta(SAVED_LINES_KEY);
+      return saved ? decodeBoundary(JSON.parse(saved), savedLinesSchema).map(line => ({ ...line, answer: false })) : [];
+    } catch (error) {
+      console.warn('[Notify] Could not read the lines still owed to tabs; they are not typed:', error);
+      return [];
+    }
+  }
+
+  /** Read and written as one, since another Pane process may share the table. */
+  private changeSavedLines(change: (lines: TabMessage[]) => TabMessage[]): void {
+    const { store } = this.env;
+    if (!store) return;
+    try {
+      store.transaction(() => store.setMeta(SAVED_LINES_KEY, JSON.stringify(change(this.savedLines()))));
+    } catch (error) {
+      console.warn('[Notify] Could not save a line owed to a tab; it is kept until Pane quits:', error);
     }
   }
 
@@ -637,6 +683,19 @@ export class NotifyQueue extends EventEmitter {
       if (!isOpen(entry.item) || (entry.item.id !== id && entry.item.rewrittenFrom?.id !== id)) continue;
       // The orchestrator acked the answer its relay got, but the worker took that reply as a question.
       if (keepReopened && (entry.item.reply?.state === 'question' || entry.item.revision !== undefined)) continue;
+      // Words the person typed that nobody has read yet are their answer, as a pick is: the worker still gets them.
+      const { reply } = entry.item;
+      if (reply && isUnread(reply)) {
+        // Picked since and in its Undo time, or being typed right now: it becomes the answer when that ends.
+        if (entry.item.state === 'sent' || [...this.messagesTyping].some(message => message.reply === reply.id)) continue;
+        try {
+          this.unreadAsAnswer(entry, reply);
+        } catch (error) {
+          // Another Pane process on this table ended the card first: what it saved stands.
+          console.warn('[Notify] A typed reply did not become the answer:', error);
+        }
+        continue;
+      }
       this.closeOpen(entry, { by: 'pane', reason }, closedResult(`Closed: ${reason}.`));
     }
   }
@@ -699,14 +758,11 @@ export class NotifyQueue extends EventEmitter {
       const reason = this.env.askerGone?.(item);
       // Only its tab closed, and another reader can still take a reply for it (D-258): it waits on.
       if (reason && !(reason === ASKING_TAB_CLOSED && this.fallbackReader(item, new Set()))) {
-        if (outlivesCall(item) && item.reply && (item.reply.state === 'unread' || (item.reply.state === 'reading' && item.reply.deliveredAt === undefined))) {
-          // The person had typed a reply that nobody read: it ends as an answer that never arrived, so their words can be copied.
-          item.reply = { ...item.reply, reader: undefined };
-          item.undelivered = { reason: TAB_GONE_REASONS.has(reason) ? UNDELIVERED_REASONS.gone : reason, at: now };
+        if (outlivesCall(item) && item.reply && isUnread(item.reply)) {
           // Not delivered, so no call of the asker's gets it either; a worker's call is its orchestrator's relay.
           const own = item.originKind !== 'worker';
           if (own) entry.waiter?.resolve(closedResult(`Closed: ${reason}.`));
-          this.takeAsAnswer(entry);
+          this.unreadAsAnswer(entry, item.reply);
           if (own) entry.pending = undefined;
           continue;
         }
@@ -714,7 +770,7 @@ export class NotifyQueue extends EventEmitter {
         continue;
       }
       const reply = item.reply;
-      if (reply && (reply.state === 'unread' || (reply.state === 'reading' && reply.deliveredAt === undefined)) && !this.tabMessages.some(message => message.reply === reply.id)) {
+      if (reply && isUnread(reply) && !this.tabMessages.some(message => message.reply === reply.id)) {
         // Nobody could read it earlier: try every reader again, now that one may be back.
         entry.replyTried = new Set();
         this.routeReply(entry);
@@ -997,6 +1053,15 @@ export class NotifyQueue extends EventEmitter {
    */
   took(caller: NotifyReaderCaller, ref: string, as: 'answer' | 'question'): NotifyResult {
     return { took: as, id: this.forReader(caller, ref, 'took').item.id };
+  }
+
+  /** A typed reply no reader has got becomes the answer. With its asker gone it ends undelivered, so the words can be copied. */
+  private unreadAsAnswer(entry: Entry, reply: NotifyReply): void {
+    const { item } = entry;
+    const gone = this.env.askerGone?.(item);
+    item.reply = { ...reply, reader: undefined };
+    if (gone) item.undelivered = { reason: TAB_GONE_REASONS.has(gone) ? UNDELIVERED_REASONS.gone : gone, at: Date.now() };
+    this.takeAsAnswer(entry);
   }
 
   /** Records the reply (its picks and words) as the person's answer. */
@@ -1377,10 +1442,14 @@ export class NotifyQueue extends EventEmitter {
     if (!panelId || !this.env.typeIntoTab) return;
     // The same reply is never typed twice (D-258).
     if (to?.reply && this.tabMessages.some(message => message.reply === to.reply)) return;
-    const message: TabMessage = { itemId: item.id, panelId, text: oneLine(text), answer };
+    const message: TabMessage = { itemId: item.id, panelId, text: oneLine(text), answer, at: Date.now() };
     if (!to && item.source.paneId) message.paneId = item.source.paneId;
     if (to?.reply) message.reply = to.reply;
     if (closed) message.closed = closed;
+    if (!answer && !to?.reply) {
+      message.savedId = randomUUID();
+      this.changeSavedLines(lines => [...lines, message]);
+    }
     this.tabMessages.push(message);
     this.flushTabMessages();
   }
@@ -1406,6 +1475,7 @@ export class NotifyQueue extends EventEmitter {
         if (outcome === 'busy') return;
         again = true;
         this.tabMessages = this.tabMessages.filter(other => !batch.includes(other));
+        if (message.savedId) this.changeSavedLines(lines => lines.filter(line => !batch.some(sent => sent.savedId === line.savedId)));
         const entry = this.entries.get(message.itemId);
         if (message.reply && entry) this.replyTyped(entry, message, outcome);
         if (message.answer && entry) {
@@ -2496,6 +2566,11 @@ export class NotifyQueue extends EventEmitter {
     this.revision += 1;
     this.emit('change');
   }
+}
+
+/** The person's typed words no reader has got yet. */
+function isUnread(reply: NotifyReply): boolean {
+  return reply.state === 'unread' || (reply.state === 'reading' && reply.deliveredAt === undefined);
 }
 
 /** An item's receipts naming devices as this screen's picker does. */

@@ -580,7 +580,8 @@ runs; devices read and answer it over the connection they already use, and
 nothing is copied (D-145, D-165). Open calls, the 3-second Undo hold and the
 alert timers stay in memory beside the table.
 
-An item survives a restart, and an answer reaches its asker whether or not its
+An item survives a restart, and so does a `closed:` or `correction:` line still
+waiting for its tab. An answer reaches its asker whether or not its
 call is still open: an open call returns it, and otherwise Pane types `answer:
 Q-n → <answer> (by you)` into the asking tab once, when its agent is idle at
 its prompt and in the terminal's foreground process group. A wrapper and the
@@ -744,7 +745,7 @@ An approval exists only while you can act on it and someone can take the answer
 | Situation | What happens |
 | --- | --- |
 | Its Session is closed or archived | Closes within 5 s: "closed: Session closed", "closed: Session archived". |
-| Its asker is gone: its Pane archived or deleted, its tab closed, the worker sent a newer report, or a `notify` caller from outside Pane stopped waiting | Closes within 5 s of Pane learning it, with the reason: "closed: the asking tab was closed", "closed: the worker moved on", "closed: the asker stopped waiting". A sweep every 60 seconds catches anything missed. One exception: when only its tab closed and the orchestrator that relayed it can still read a reply for it, it stays open. |
+| Its asker is gone: its Pane archived or deleted, its tab closed, the worker sent a newer report, or a `notify` caller from outside Pane stopped waiting | Closes within 5 s of Pane learning it, with the reason: "closed: the asking tab was closed", "closed: the worker moved on", "closed: the asker stopped waiting". A sweep every 60 seconds catches anything missed. A typed reply the worker hasn't read yet when it reports again becomes its answer instead, and is typed at its next prompt, as a picked button is. Another exception: when only its tab closed and the orchestrator that relayed it can still read a reply for it, it stays open. |
 | The call waiting on a question asked from a Pane tab ends (killed, timed out, stopped, the agent restarted) | Nothing: it stays open while its tab lives, and its answer is typed into that tab. |
 | Its asker withdraws it (`runpane notify --close <id\|Q-n>`, from the tab that asked) | Closes at once: "closed: its asker withdrew it". Nothing is sent to anyone. |
 | Pane restarts | Items whose asking tab still exists stay waiting. |

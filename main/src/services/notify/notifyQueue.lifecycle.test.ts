@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyCardsOnStatus, type NotifyItem, type NotifyQuestion, type NotifyResult, type NotifySource } from '../../../../shared/types/notify';
+import { receiptLine } from '../../../../shared/approvalReceipts';
 import { ApprovalStore } from '../approvals/approvalStore';
 import { cardsOnStatus, NotifyQueue, type NotifyQueueEnvironment } from './notifyQueue';
 import type { MachineState } from '../../../../shared/types/machineConnections';
@@ -51,6 +52,82 @@ describe('NotifyQueue with its store', () => {
   afterEach(() => {
     db.close();
     vi.useRealTimers();
+  });
+
+  it('a correction and a close still owed to a busy tab are typed after a restart, once, a correction after its answer', async () => {
+    const before = queueWith();
+    void before.ask({ question: ask('Q-5: which region?'), source: orchestrator, id: 'q5' });
+    void before.ask({ question: ask('Q-6: which size?'), source: worker, id: 'q6' });
+    before.dispose();
+    // Their calls ended with that Pane, so every line below goes to a tab.
+    const queue = queueWith();
+    tabState = 'busy';
+    queue.run({ type: 'answer', id: 'q5', answer: { text: 'us-east' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    queue.run({ type: 'override', id: 'q5', answer: { text: 'eu-west' } });
+    queue.run({ type: 'close', id: 'q6' });
+    await vi.advanceTimersByTimeAsync(3_000);
+    queue.dispose();
+    expect(typed).toEqual([]);
+
+    tabState = 'delivered';
+    const restarted = queueWith();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed.filter(([panelId]) => panelId === 'orch').map(([, text]) => text)).toEqual(['answer: Q-5 → us-east (by you)', 'correction: Q-5 → eu-west (by you)']);
+    expect(typed.filter(([panelId]) => panelId === 'w1').map(([, text]) => text)).toEqual(['closed: Q-6 (by you)']);
+    restarted.dispose();
+
+    typed = [];
+    queueWith().sweep();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual([]);
+  });
+
+  it('a typed reply the busy worker has not read yet is its answer when the worker reports again', async () => {
+    const queue = queueWith();
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: worker, at: Date.now() });
+    tabState = 'busy';
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'us-east, and keep a copy in eu-west' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    queue.endWorkerQuestion('in-1', 'the worker moved on');
+    expect(receiptLine(item(queue, 'in-1')!)).toBe('Answered by you · not delivered to workos-sso yet');
+
+    tabState = 'delivered';
+    queue.flushTabMessages();
+    await vi.advanceTimersByTimeAsync(3_000);
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual([['w1', 'answer: Q-1 → us-east, and keep a copy in eu-west (by you)']]);
+    expect(receiptLine(item(queue, 'in-1')!)).toBe('Answered by you');
+  });
+
+  it('an answer still in its Undo time when the worker reports again is typed, in place of an unread reply', async () => {
+    const queue = queueWith();
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: worker, at: Date.now() });
+    tabState = 'busy';
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'which is cheaper?' } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    queue.run({ type: 'answer', id: 'in-1', answer: { text: 'us-east' } });
+    queue.endWorkerQuestion('in-1', 'the worker moved on');
+    await vi.advanceTimersByTimeAsync(3_000);
+    tabState = 'delivered';
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual([['w1', 'answer: Q-1 → us-east (by you)']]);
+  });
+
+  it('a reply being typed as the worker reports again is heard once and becomes the answer', async () => {
+    let land = (_outcome: 'delivered'): void => undefined;
+    const queue = queueWith({ typeIntoTab: (panelId, text) => { typed.push([panelId, text]); return new Promise(resolve => { land = resolve; }); } });
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: worker, at: Date.now() });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'us-east' } });
+    queue.endWorkerQuestion('in-1', 'the worker moved on');
+    land('delivered');
+    await vi.advanceTimersByTimeAsync(3_000);
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual([['w1', 'reply: Q-1 → "us-east" (by you)']]);
+    expect(item(queue, 'in-1')).toMatchObject({ state: 'answered', answerSummary: 'us-east' });
   });
 
   it('a card Pane withdraws stops waiting, says why, and stays closed after a restart', async () => {

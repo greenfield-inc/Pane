@@ -2693,7 +2693,8 @@ default), a Session has one voice to the person: its orchestrator.
 - **Closing with the Session.** Closing or archiving a Session closes the
   waiting items connected to it, workers' and orchestrators' alike, within 5 s
   ("closed: Session closed", "closed: Session archived"). A worker's newer report
-  closes its older question ("closed: the worker moved on").
+  closes its older question ("closed: the worker moved on"), unless the person
+  typed a reply it hasn't read yet: that reply is the answer and is still typed.
 
 See [PANE_NOTIFY.md](PANE_NOTIFY.md) for the Approvals screen itself.
 
