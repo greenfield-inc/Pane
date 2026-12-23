@@ -132,21 +132,29 @@ describe('a button pressed on an alert', () => {
 });
 
 describe('a button pressed again after the question came back', () => {
-  it('answers once per alert: a repeat of the same press is dropped, and a press on the alert raised after an Undo is sent', async () => {
+  // Both phones keep one identifier per question, so the second alert replaces the first.
+  const pressOn = (alert: object) => native.task?.({ data: { actionIdentifier: 'approve', notification: { request: { identifier: 'tag-q-undone', ...alert } } } });
+  const raised = (notifyId: string, round: number) => ({ hostProfileId: 'host-1', notifyId, notifyUi: 'approve', notifyTag: 'tag-q-undone', eventId: `notify:${notifyId}:ask:${round}:v1`, notifyTitle: 'Claude asks', notifyBody: 'auth-refactor' });
+
+  it.each([
+    // iOS draws the alert itself and hands back what the computer sent.
+    ['iPhone', 'q-iphone', async (payload: ReturnType<typeof raised>) => ({ content: { title: 'Claude asks', data: null }, trigger: { type: 'push', payload } })],
+    ['Android', 'q-android', async (alert: ReturnType<typeof raised>) => {
+      native.schedule.mockClear();
+      await native.task?.({ data: { data: alert } });
+      return { content: native.schedule.mock.calls[0]?.[0].content, trigger: null };
+    }],
+  ])('answers once per alert on %s: a repeat of the same press is dropped, and a press on the alert raised after an Undo is sent', async (_phone, notifyId, draw) => {
     native.profiles = [{ id: 'host-1', token: 't', label: 'Work Mac', baseUrl: 'http://127.0.0.1:42157' }];
-    const question = { hostProfileId: 'host-1', notifyId: 'q-undone', notifyUi: 'approve', notifyTag: 'tag-q-undone' };
-    const press = () => native.task?.({
-      data: { actionIdentifier: 'approve', notification: { request: { identifier: 'tag-q-undone', content: { title: 'auth-refactor', data: question }, trigger: null } } },
-    });
+    const first = await draw(raised(notifyId, 1));
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, result: null }), { status: 200 })));
     try {
-      await press();
-      await press();
+      await pressOn(first);
+      await pressOn(first);
       expect(fetch).toHaveBeenCalledTimes(1);
 
-      // Undone on the computer: the question waits again, and its alert is drawn again under the same tag.
-      await native.task?.({ data: { data: { ...question, eventId: 'notify:q-undone:ask:2:v1', notifyTitle: 'Claude asks', notifyBody: 'auth-refactor' } } });
-      await press();
+      // Undone on the computer: the question waits again.
+      await pressOn(await draw(raised(notifyId, 2)));
       expect(fetch).toHaveBeenCalledTimes(2);
     } finally {
       vi.unstubAllGlobals();
