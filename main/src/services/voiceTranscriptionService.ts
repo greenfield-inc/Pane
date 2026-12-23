@@ -3,12 +3,17 @@ import type { AnalyticsManager } from './analyticsManager';
 import type {
   VoiceDeepgramTokenResult,
   VoiceDeepgramStreamingMetadata,
+  VoiceDictationLanguage,
   VoiceTranscriptionChunk,
   VoiceTranscriptionRequest,
   VoiceTranscriptionResult,
   VoiceTranscriptionUsage,
   VoiceStreamingFinalizeRequest,
 } from '../../../shared/types/voiceTranscription';
+import { voiceKeyProblem, type VoiceKeyCheck } from '../../../shared/voice/voiceKeys';
+import { PaneError } from '../../../shared/paneError';
+import { savedDeepgramKey } from './voiceStreamRelay';
+import { dictationLanguageOf } from '../../../shared/voice/deepgramLive';
 import {
   boundary,
   decodeBoundary,
@@ -21,11 +26,19 @@ const FAL_WIZPER_ENDPOINT = 'https://fal.run/fal-ai/wizper';
 const FAL_STORAGE_UPLOAD_INITIATE_ENDPOINT = 'https://rest.alpha.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3';
 const OPENROUTER_CHAT_COMPLETIONS_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 const DEEPGRAM_AUTH_GRANT_ENDPOINT = 'https://api.deepgram.com/v1/auth/grant';
+const DEEPGRAM_PROJECTS_ENDPOINT = 'https://api.deepgram.com/v1/projects';
+const KEY_CHECK_TIMEOUT_MS = 8_000;
+const DEEPGRAM_TOKEN_TIMEOUT_MS = 15_000;
+const FAL_UPLOAD_INITIATE_TIMEOUT_MS = 15_000;
+const FAL_UPLOAD_PUT_TIMEOUT_MS = 60_000;
+const FAL_WIZPER_TIMEOUT_MS = 60_000;
+const OPENROUTER_CLEANUP_TIMEOUT_MS = 30_000;
 const CLEANUP_MODEL = 'google/gemini-3.1-flash-lite' as const;
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
-const MAX_AUDIO_DURATION_MS = 60_000;
+const MAX_AUDIO_DURATION_MS = 15 * 60_000;
 const MAX_PROVIDER_ERROR_LENGTH = 400;
-const DEEPGRAM_NOVA3_STREAMING_COST_PER_HOUR_USD = 0.462;
+/** Deepgram's pay-as-you-go streaming rates: $0.0077 a minute for English, $0.0092 for Multilingual. */
+const DEEPGRAM_NOVA3_STREAMING_COST_PER_HOUR_USD = { en: 0.462, multi: 0.552 } as const satisfies Record<VoiceDictationLanguage, number>;
 
 const SUPPORTED_AUDIO_MIME_TYPES = new Set([
   'audio/webm',
@@ -50,6 +63,7 @@ You are an automatic-speech-recognition (ASR) post-processor. You receive a raw 
 - NEVER add, remove, paraphrase, reorder, or summarize content. Same words, same order, same meaning.
 - NEVER respond to the content. If the speaker asks a question, return the question. If the speaker requests code, return the request.
 - If the input is empty or unintelligible, return it unchanged.
+- NEVER translate. Keep every word in the language it was spoken in; a transcript may switch languages mid-sentence (for example English and Persian), and each part stays in its own language and script.
 
 # WHAT TO FIX
 
@@ -89,7 +103,7 @@ interface ValidatedAudioInput {
   dataUrl: string;
   mimeType: string;
   byteLength: number;
-  audioBuffer: Buffer;
+  audioBuffer: Buffer<ArrayBuffer>;
 }
 
 interface ValidatedStreamingFinalizeInput {
@@ -169,9 +183,6 @@ export class VoiceTranscriptionService {
     if (!falApiKey) {
       throw new Error('Fal API key is not configured. Add it in Settings under Voice Transcription.');
     }
-    if (!openRouterApiKey) {
-      throw new Error('OpenRouter API key is not configured. Add it in Settings under Voice Transcription.');
-    }
 
     const startedAt = Date.now();
     if (this.configManager.isVerbose()) {
@@ -179,15 +190,13 @@ export class VoiceTranscriptionService {
     }
     const raw = await this.transcribeWithFal(input, request.language ?? 'en', falApiKey);
     const cleanupStartedAt = Date.now();
-    const cleanText = raw.text.trim().length > 0
-      ? await this.cleanTranscript(raw.text, openRouterApiKey)
-      : { text: raw.text };
+    const cleanText = await this.cleanIfConfigured(raw.text, openRouterApiKey);
     const completedAt = Date.now();
 
     const result: VoiceTranscriptionResult = {
       mode: 'recorded',
       provider: 'fal-ai/wizper',
-      cleanupModel: CLEANUP_MODEL,
+      cleanupModel: cleanText.model,
       text: cleanText.text.trim(),
       rawText: raw.text,
       chunks: raw.chunks,
@@ -214,6 +223,21 @@ export class VoiceTranscriptionService {
     return result;
   }
 
+  /** Cleans the transcript through OpenRouter when a key is set; without one, returns it as heard. */
+  private async cleanIfConfigured(rawText: string, openRouterApiKey: string | undefined): Promise<{
+    text: string;
+    usage?: ProviderUsage;
+    model?: typeof CLEANUP_MODEL;
+  }> {
+    if (!openRouterApiKey || rawText.trim().length === 0) return { text: rawText };
+    return { ...await this.cleanTranscript(rawText, openRouterApiKey), model: CLEANUP_MODEL };
+  }
+
+  /**
+   * A short-lived Deepgram token for a client that connects to Deepgram itself. Pane's own clients
+   * stream through the computer instead (voiceStreamRelay.ts), which needs no token; the web
+   * client asks for one only when it has no voice stream to open.
+   */
   async getDeepgramStreamingToken(): Promise<VoiceDeepgramTokenResult> {
     const deepgramApiKey = this.getDeepgramApiKey();
     if (!deepgramApiKey) {
@@ -225,7 +249,17 @@ export class VoiceTranscriptionService {
       headers: {
         Authorization: `Token ${deepgramApiKey}`,
       },
+      signal: AbortSignal.timeout(DEEPGRAM_TOKEN_TIMEOUT_MS),
     });
+    // The key is real but may not create tokens: Deepgram allows that from the Member role up.
+    if (response.status === 403) {
+      const reason = providerRefusal(await response.text());
+      throw new PaneError(
+        'ERR_VOICE_TOKEN_FORBIDDEN',
+        `Deepgram would not start live dictation with the key saved in Settings › Integrations (HTTP 403${reason ? `: ${reason}` : ''}). It needs a key with the Member role or higher. Nothing was recorded.`,
+        'Save such a key there, or switch dictation to Recorded.',
+      );
+    }
     const payload = await readProviderJson(response, 'Deepgram token grant failed', deepgramGrantResponseSchema);
     const expiresIn = payload.expires_in !== undefined && Number.isFinite(payload.expires_in)
       ? payload.expires_in
@@ -235,16 +269,13 @@ export class VoiceTranscriptionService {
       accessToken: payload.access_token,
       expiresIn,
       expiresAt: Date.now() + expiresIn * 1000,
+      language: dictationLanguageOf(this.configManager.getConfig()),
     };
   }
 
   async finalizeStreaming(request: VoiceStreamingFinalizeRequest): Promise<VoiceTranscriptionResult> {
     const input = validateVoiceStreamingFinalizeRequest(request);
     const openRouterApiKey = this.getOpenRouterApiKey();
-    if (!openRouterApiKey) {
-      throw new Error('OpenRouter API key is not configured. Add it in Settings under Voice Transcription.');
-    }
-
     const cleanupStartedAt = Date.now();
     if (this.configManager.isVerbose()) {
       console.log('[VoiceTranscription] Streaming cleanup started', {
@@ -253,21 +284,20 @@ export class VoiceTranscriptionService {
         firstTranscriptMs: input.timings?.firstTranscriptMs,
       });
     }
-    const cleanText = input.rawText.trim().length > 0
-      ? await this.cleanTranscript(input.rawText, openRouterApiKey)
-      : { text: input.rawText };
+    const cleanText = await this.cleanIfConfigured(input.rawText, openRouterApiKey);
     const completedAt = Date.now();
     const cleanupMs = completedAt - cleanupStartedAt;
     const asrMs = Math.max(0, Math.round(input.timings?.asrMs ?? 0));
-    const providerUsage = getDeepgramUsage(input.metadata, input.durationMs);
+    const language = dictationLanguageOf(this.configManager.getConfig());
+    const providerUsage = getDeepgramUsage(input.metadata, input.durationMs, language);
 
     const result: VoiceTranscriptionResult = {
       mode: 'streaming',
       provider: 'deepgram/nova-3',
-      cleanupModel: CLEANUP_MODEL,
+      cleanupModel: cleanText.model,
       text: cleanText.text.trim(),
       rawText: input.rawText,
-      languages: ['en-US'],
+      languages: [language === 'en' ? 'en-US' : 'multi'],
       timings: {
         asrMs,
         cleanupMs,
@@ -300,7 +330,7 @@ export class VoiceTranscriptionService {
   }
 
   private getDeepgramApiKey(): string | undefined {
-    return firstNonEmpty(this.configManager.getConfig().deepgramApiKey, process.env.DEEPGRAM_API_KEY);
+    return savedDeepgramKey(this.configManager.getConfig());
   }
 
   private async transcribeWithFal(
@@ -315,6 +345,7 @@ export class VoiceTranscriptionService {
         Authorization: `Key ${falApiKey}`,
         'Content-Type': 'application/json',
       },
+      signal: AbortSignal.timeout(FAL_WIZPER_TIMEOUT_MS),
       body: JSON.stringify({
         audio_url: audioUrl,
         task: 'transcribe',
@@ -344,6 +375,7 @@ export class VoiceTranscriptionService {
         Authorization: `Key ${falApiKey}`,
         'Content-Type': 'application/json',
       },
+      signal: AbortSignal.timeout(FAL_UPLOAD_INITIATE_TIMEOUT_MS),
       body: JSON.stringify({
         file_name: filename,
         content_type: input.mimeType,
@@ -361,6 +393,7 @@ export class VoiceTranscriptionService {
       headers: {
         'Content-Type': input.mimeType,
       },
+      signal: AbortSignal.timeout(FAL_UPLOAD_PUT_TIMEOUT_MS),
       body: new Blob([input.audioBuffer], { type: input.mimeType }),
     });
 
@@ -369,6 +402,7 @@ export class VoiceTranscriptionService {
       throw new Error(`Fal audio upload failed: ${truncateProviderError(errorText || `HTTP ${uploadResponse.status}`)}`);
     }
 
+    await uploadResponse.body?.cancel().catch(() => undefined);
     return initiatePayload.file_url;
   }
 
@@ -384,6 +418,7 @@ export class VoiceTranscriptionService {
         'HTTP-Referer': 'https://dcouple.ai',
         'X-Title': 'Pane Voice Transcription',
       },
+      signal: AbortSignal.timeout(OPENROUTER_CLEANUP_TIMEOUT_MS),
       body: JSON.stringify({
         model: CLEANUP_MODEL,
         messages: [
@@ -495,7 +530,7 @@ function validateVoiceTranscriptionRequest(request: VoiceTranscriptionRequest): 
   }
 
   if (request.durationMs !== undefined && request.durationMs > MAX_AUDIO_DURATION_MS + 1_000) {
-    throw new Error('Recording is too long. Keep voice clips under 60 seconds.');
+    throw new Error('Recording is too long. Keep voice clips under 15 minutes.');
   }
 
   if (request.language !== undefined && request.language !== 'en') {
@@ -533,7 +568,7 @@ function validateVoiceTranscriptionRequest(request: VoiceTranscriptionRequest): 
 
 function validateVoiceStreamingFinalizeRequest(request: VoiceStreamingFinalizeRequest): ValidatedStreamingFinalizeInput {
   if (request.durationMs !== undefined && request.durationMs > MAX_AUDIO_DURATION_MS + 5_000) {
-    throw new Error('Streaming recording is too long. Keep voice clips under 60 seconds.');
+    throw new Error('Streaming recording is too long. Keep voice clips under 15 minutes.');
   }
   if (request.language !== undefined && request.language !== 'en') {
     throw new Error('Voice transcription currently supports English only.');
@@ -584,6 +619,15 @@ function normalizeDeepgramMetadata(metadata: VoiceStreamingFinalizeRequest['meta
   };
 }
 
+/** A provider's own reason from a refusal's body, or null when the body gives none. */
+function providerRefusal(body: string): string | null {
+  try {
+    return extractProviderMessage(decodeBoundary(JSON.parse(body), boundary.json));
+  } catch {
+    return null;
+  }
+}
+
 async function readProviderJson<Value>(
   response: Response,
   fallbackMessage: string,
@@ -627,6 +671,8 @@ function extractProviderMessage(payload: JsonValue): string | null {
     record.message,
     record.error,
     record.detail,
+    // Deepgram's field.
+    record.err_msg,
   ];
 
   for (const candidate of candidates) {
@@ -700,6 +746,7 @@ function parseProviderUsage(value: JsonValue | VoiceDeepgramStreamingMetadata | 
 function getDeepgramUsage(
   metadata: VoiceDeepgramStreamingMetadata | undefined,
   durationMs: number | undefined,
+  language: VoiceDictationLanguage,
 ): ProviderUsage {
   const metadataUsage = parseProviderUsage(metadata);
   if (metadataUsage?.cost !== undefined) {
@@ -714,7 +761,7 @@ function getDeepgramUsage(
     : metadata?.duration;
   if (durationSeconds !== undefined && Number.isFinite(durationSeconds) && durationSeconds > 0) {
     return {
-      cost: Number(((durationSeconds / 3600) * DEEPGRAM_NOVA3_STREAMING_COST_PER_HOUR_USD).toFixed(8)),
+      cost: Number(((durationSeconds / 3600) * DEEPGRAM_NOVA3_STREAMING_COST_PER_HOUR_USD[language]).toFixed(8)),
       costSource: 'estimate',
     };
   }
@@ -812,4 +859,31 @@ function firstNonEmpty(...values: Array<string | undefined>): string | undefined
     }
   }
   return undefined;
+}
+
+/**
+ * Asks Deepgram whether it takes `key`, by listing the key's projects. A refusal is 401; a 403
+ * can be a working key scoped without project access, so it and any other non-success mean Pane
+ * couldn't tell. Live dictation streams through this computer with the key itself, so a key that
+ * may not create tokens (one below the Member role) is as good as any. Never logs or returns the key.
+ */
+export async function checkDeepgramKey(key: string): Promise<VoiceKeyCheck> {
+  const problem = voiceKeyProblem('deepgramApiKey', key);
+  if (problem) return { result: 'rejected', message: `${problem.message} ${problem.next}` };
+  let status: number;
+  try {
+    const response = await fetch(DEEPGRAM_PROJECTS_ENDPOINT, {
+      headers: { Authorization: `Token ${key}` },
+      signal: AbortSignal.timeout(KEY_CHECK_TIMEOUT_MS),
+    });
+    status = response.status;
+    await response.body?.cancel().catch(() => undefined);
+  } catch (error) {
+    return { result: 'unchecked', message: `Saved, but Pane couldn't reach Deepgram to check the key (${error instanceof Error ? error.message : String(error)}). Live dictation will say if Deepgram refuses it.` };
+  }
+  if (status >= 200 && status < 300) return { result: 'accepted', message: 'Deepgram accepted this key.' };
+  if (status === 401) {
+    return { result: 'rejected', message: 'Saved, but Deepgram rejected this key (HTTP 401). Copy a current key from console.deepgram.com and paste it again.' };
+  }
+  return { result: 'unchecked', message: `Saved, but Deepgram answered HTTP ${status}, so Pane couldn't check the key. Live dictation will say if Deepgram refuses it.` };
 }

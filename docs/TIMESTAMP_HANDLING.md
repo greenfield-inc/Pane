@@ -21,28 +21,20 @@ Pane uses timestamps throughout the application for tracking session activity, p
 
 ## Utility Functions
 
-Pane provides timestamp utilities in both frontend and backend:
-
-### Backend (`main/src/utils/timestampUtils.ts`)
+Both processes import the same helpers from `shared/utils/timestampUtils.ts`:
 
 ```typescript
-import { formatForDatabase, formatForDisplay, getTimeDifference, formatDuration, isValidTimestamp } from '../utils/timestampUtils';
+import { formatForDatabase, formatForDisplay, getTimeDifference, formatDuration, isValidTimestamp, formatDistanceToNow, formatTimeAgo } from '../../../shared/utils/timestampUtils';
 
 const timestamp = formatForDatabase();            // ISO 8601 string, UTC
 const displayTime = formatForDisplay(timestamp);  // local time for display
 const durationMs = getTimeDifference(start, end); // end defaults to now
 const formatted = formatDuration(durationMs);     // "2m 34s"
+const ago = formatDistanceToNow(timestamp);       // "5 minutes ago"
+const shortAgo = formatTimeAgo(timestamp);        // "5m ago"
 ```
 
-### Frontend (`frontend/src/utils/timestampUtils.ts`)
-
-```typescript
-import { formatDistanceToNow, isValidTimestamp } from '../utils/timestampUtils';
-
-const ago = formatDistanceToNow(timestamp); // "5 minutes ago"
-```
-
-The frontend helpers call `new Date()` on their input, so pass them ISO strings
+The helpers call `new Date()` on their input, so pass them ISO strings
 with a `Z` (or `Date` objects), never raw SQLite `YYYY-MM-DD HH:MM:SS` values.
 
 ## Database Operations

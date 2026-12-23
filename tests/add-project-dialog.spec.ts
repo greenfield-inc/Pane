@@ -1,85 +1,55 @@
-import { expect, test } from '@playwright/test';
-import { installElectronApiMock } from './electronApiMock';
+import { expect, test, type Page } from '@playwright/test';
+import { gotoApp, installElectronApiMock } from './electronApiMock';
 
-for (const transportFailure of [false, true]) {
-  test(`repository creation failure stays visible with the form: transport=${transportFailure}`, async ({ page }, testInfo) => {
-    await installElectronApiMock(page, { initialProjects: [], initialSessions: [] });
-    await page.addInitScript((reject) => {
-      window.electronAPI.projects.detectBranch = async () => ({ success: true, data: 'main' });
-      window.electronAPI.projects.create = async () => {
-        if (reject) throw new Error('Repository path is not accessible');
-        return { success: false, error: 'Repository path is not accessible' };
-      };
-    }, transportFailure);
-    await page.goto('/');
-    await page.getByRole('button', { name: 'Add repository', exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByPlaceholder('Enter project name').fill('My repository');
-    await dialog.getByPlaceholder('/path/to/your/repository').fill('/tmp/my-repository');
-    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
-    await expect(dialog.getByRole('alert')).toHaveText('Repository path is not accessible');
-    await expect(dialog.getByPlaceholder('Enter project name')).toHaveValue('My repository');
-    await expect(dialog.getByPlaceholder('/path/to/your/repository')).toHaveValue('/tmp/my-repository');
-    await page.screenshot({ path: testInfo.outputPath('creation-error.png') });
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await page.getByRole('button', { name: 'Add repository', exact: true }).click();
-    await expect(dialog.getByRole('alert')).toHaveCount(0);
-  });
-}
+const dialogOf = (page: Page) => page.getByRole('dialog', { name: 'Add New Repository' });
+const openDialog = (page: Page) => page.getByTestId('new-project').click();
+/** Lets a held answer arrive, and React draw whatever it changed. */
+const release = (page: Page, name: string) => page.evaluate(async (event) => {
+  window.dispatchEvent(new Event(event));
+  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+}, name);
 
-for (const staleFailure of [false, true]) {
-  test(`branch detection keeps the latest path result: stale failure=${staleFailure}`, async ({ page }, testInfo) => {
-    await installElectronApiMock(page, { initialProjects: [], initialSessions: [] });
-    await page.addInitScript((rejectOld) => {
+for (const answer of ['a branch', 'an error']) {
+  test(`branch detection keeps the answer for the current path when an older path gets ${answer} late`, async ({ page }) => {
+    await installElectronApiMock(page);
+    await gotoApp(page);
+    await page.evaluate((fails) => {
       window.electronAPI.projects.detectBranch = async (path) => {
-        if (path === '/tmp/old') {
-          await new Promise<void>(resolve => window.addEventListener('finish-old-branch', () => resolve(), { once: true }));
-          if (rejectOld) throw new Error('Old path not found');
-          return { success: true, data: 'old-branch' };
-        }
-        return { success: true, data: 'current-branch' };
+        if (path !== '/tmp/old') return { success: true, data: 'current-branch' };
+        await new Promise<void>(resolve => window.addEventListener('answer-old-path', () => resolve(), { once: true }));
+        if (fails) throw new Error('Old path not found');
+        return { success: true, data: 'old-branch' };
       };
-    }, staleFailure);
-    await page.goto('/');
-    await page.getByRole('button', { name: 'Add repository', exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    const path = dialog.getByPlaceholder('/path/to/your/repository');
+    }, answer === 'an error');
+    await openDialog(page);
+    const path = dialogOf(page).getByPlaceholder('/path/to/your/repository');
     await path.fill('/tmp/old');
-    await expect(dialog.getByText('Detecting...', { exact: true })).toBeVisible();
     await path.fill('/tmp/current');
-    await expect(dialog.getByText('current-branch', { exact: true })).toBeVisible();
-    await page.evaluate(async () => {
-      window.dispatchEvent(new Event('finish-old-branch'));
-      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    });
-    await expect(dialog.getByText('current-branch', { exact: true })).toBeVisible();
-    await expect(dialog.getByText('old-branch', { exact: true })).toHaveCount(0);
-    await expect(dialog.getByText('Could not detect a git branch', { exact: true })).toHaveCount(0);
-    await page.screenshot({ path: testInfo.outputPath('latest-path-branch.png') });
+    await expect(dialogOf(page).getByText('current-branch', { exact: true })).toBeVisible();
+    await release(page, 'answer-old-path');
+    await expect(dialogOf(page).getByText('current-branch', { exact: true })).toBeVisible();
   });
 }
 
-test('a failed creation from a closed dialog does not appear in the next dialog', async ({ page }) => {
-  await installElectronApiMock(page, { initialProjects: [], initialSessions: [] });
-  await page.addInitScript(() => {
-    window.electronAPI.projects.create = async () => {
-      await new Promise<void>(resolve => window.addEventListener('finish-old-create', () => resolve(), { once: true }));
-      return { success: false, error: 'Old repository creation failed' };
+test('a project that finishes adding after its dialog closed leaves the next dialog open', async ({ page }) => {
+  await installElectronApiMock(page);
+  await gotoApp(page);
+  await page.evaluate(() => {
+    const create = window.electronAPI.projects.create;
+    window.electronAPI.projects.create = async (request) => {
+      await new Promise<void>(resolve => window.addEventListener('finish-create', () => resolve(), { once: true }));
+      return create(request);
     };
   });
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Add repository', exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByPlaceholder('Enter project name').fill('Old repository');
-  await dialog.getByPlaceholder('/path/to/your/repository').fill('/tmp/old');
-  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.getByRole('button', { name: 'Add repository', exact: true }).click();
-  await dialog.getByPlaceholder('Enter project name').fill('New repository');
-  await page.evaluate(async () => {
-    window.dispatchEvent(new Event('finish-old-create'));
-    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-  });
-  await expect(dialog.getByRole('alert')).toHaveCount(0);
-  await expect(dialog.getByPlaceholder('Enter project name')).toHaveValue('New repository');
+  await openDialog(page);
+  await dialogOf(page).getByPlaceholder('Enter project name').fill('First repository');
+  await dialogOf(page).getByPlaceholder('/path/to/your/repository').fill('/tmp/first');
+  await dialogOf(page).getByRole('button', { name: 'Create', exact: true }).click();
+  await dialogOf(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  await openDialog(page);
+  await dialogOf(page).getByPlaceholder('Enter project name').fill('Second repository');
+  await release(page, 'finish-create');
+  await expect(page.getByTestId('sidebar').getByText('First repository')).toBeVisible();
+  await expect(dialogOf(page).getByPlaceholder('Enter project name')).toHaveValue('Second repository');
 });

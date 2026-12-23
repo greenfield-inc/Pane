@@ -1,15 +1,20 @@
-interface TerminalCopyShortcutEvent {
-  key: string;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  shiftKey: boolean;
-  altKey: boolean;
-}
+const ACCELERATOR_KEYS = new Map([
+  ['ArrowUp', 'Up'], ['ArrowDown', 'Down'], ['ArrowLeft', 'Left'], ['ArrowRight', 'Right'], ['Escape', 'Esc'],
+]);
 
-export function isTerminalCopyShortcut(event: TerminalCopyShortcutEvent, isMac: boolean): boolean {
-  if (event.key.toLowerCase() !== 'c' || event.altKey) return false;
-  if (isMac) return event.metaKey && !event.ctrlKey && !event.shiftKey;
-  return event.ctrlKey && event.shiftKey && !event.metaKey;
+/**
+ * A terminal action's key as an Electron accelerator, for the right-click
+ * menu's labels. Undefined when the action has no key, or a two-step one.
+ */
+export function terminalActionAccelerator(chord: string | null, isMac: boolean): string | undefined {
+  if (!chord || chord.includes(' ')) return undefined;
+  return chord.split('+').map((part) => {
+    if (part === 'mod') return isMac ? 'Cmd' : 'Ctrl';
+    if (part === 'ctrl') return 'Ctrl';
+    if (part === 'alt') return 'Alt';
+    if (part === 'shift') return 'Shift';
+    return ACCELERATOR_KEYS.get(part) ?? (part.length === 1 ? part.toUpperCase() : part);
+  }).join('+');
 }
 
 export async function copyTerminalText(text: string): Promise<boolean> {
@@ -19,6 +24,30 @@ export async function copyTerminalText(text: string): Promise<boolean> {
   }
   await navigator.clipboard.writeText(text);
   return true;
+}
+
+/** What the copy key uses in a web page; `clipboard` is missing over plain http. */
+export interface PageCopy {
+  clipboard: { writeText?(text: string): Promise<void> } | undefined;
+  /** `document.execCommand('copy')`: raises a copy event, which xterm answers with its selection. */
+  execCopy(): boolean;
+}
+
+/**
+ * The copy key in the remote web terminal. A page served over plain http has
+ * no clipboard API, so there the browser's own copy command is run instead:
+ * it raises the copy event xterm fills with the selection, which is what the
+ * key did before the terminal had a key handler.
+ */
+export function copyTerminalSelectionInPage(text: string, page: PageCopy): void {
+  if (!text) return;
+  if (!page.clipboard?.writeText) {
+    page.execCopy();
+    return;
+  }
+  page.clipboard.writeText(text).catch(() => {
+    page.execCopy();
+  });
 }
 
 /**

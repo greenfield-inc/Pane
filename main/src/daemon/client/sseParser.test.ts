@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { PaneSseParser } from './sseParser';
-import { PaneSseParser as TextSseParser } from '../../../../shared/sseParser';
+import { PaneSseParser } from '../../../../shared/sseParser';
 
-describe.each([
-  ['decoded browser text', () => new TextSseParser()],
-  ['Node transport', () => new PaneSseParser()],
-] as const)('PaneSseParser (%s)', (_transport, createParser) => {
+describe('PaneSseParser', () => {
+  const createParser = () => new PaneSseParser();
+
   it('buffers partial chunks until an event boundary arrives', () => {
     const parser = createParser();
 
@@ -45,14 +43,14 @@ describe.each([
   });
 });
 
-it('preserves UTF-8 characters split across Node buffer boundaries', () => {
+it('preserves UTF-8 characters split across byte chunk boundaries', () => {
   const parser = new PaneSseParser();
   const message = 'hello 🙂';
   const encoded = Buffer.from(`event: ready\ndata: ${message}\n\n`, 'utf8');
   const splitIndex = encoded.indexOf(Buffer.from('🙂')) + 2;
 
-  expect(parser.push(encoded.subarray(0, splitIndex))).toEqual([]);
-  expect(parser.push(encoded.subarray(splitIndex))).toEqual([{
+  expect(parser.pushBytes(encoded.subarray(0, splitIndex))).toEqual([]);
+  expect(parser.pushBytes(encoded.subarray(splitIndex))).toEqual([{
     event: 'ready',
     data: message,
   }]);

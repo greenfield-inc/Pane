@@ -58,7 +58,8 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-describe('GitDiffManager asynchronous history and execution capture', () => {
+// Real-Git history capture uses the integration budget, not a latency contract.
+describe('GitDiffManager asynchronous history and execution capture', { timeout: 15000 }, () => {
   it('keeps history, graph, commit diffs, and working changes usable through the async runner', async () => {
     const cwd = repository();
     const before = head(cwd);
@@ -86,16 +87,25 @@ describe('GitDiffManager asynchronous history and execution capture', () => {
   });
 });
 
-describe('GitDiffManager manifests', () => {
+// Real-Git manifest coverage uses the integration budget, not a latency contract.
+describe('GitDiffManager manifests', { timeout: 15000 }, () => {
   it('lists the complete net session diff across 60 commits plus staged, unstaged, and untracked work', async () => {
     const cwd = repository();
-    const committedPaths: string[] = [];
-    for (let index = 1; index <= 60; index += 1) {
-      const path = `ahead-${String(index).padStart(2, '0')}.txt`;
-      committedPaths.push(path);
-      write(cwd, path, `commit ${index}\n`);
-      commitPaths(cwd, `ahead ${index}`, [path]);
-    }
+    const committedPaths = Array.from({ length: 60 }, (_, index) => `ahead-${String(index + 1).padStart(2, '0')}.txt`);
+    // One git fast-import writes the 60 commits, each adding one file, on top of the
+    // feature branch: 180 separate add/commit/rev-parse starts took ~10 s on Windows.
+    const data = (text: string): string => `data ${Buffer.byteLength(text)}\n${text}`;
+    const stream = committedPaths.map((path, index) => [
+      'commit refs/heads/feature',
+      `committer Pane Test <pane@example.test> ${1_700_000_000 + index} +0000`,
+      data(`ahead ${index + 1}\n`),
+      ...(index === 0 ? [`from ${head(cwd)}`] : []),
+      `M 100644 inline ${path}`,
+      data(`commit ${index + 1}\n`),
+    ].join('\n')).join('\n');
+    execFileSync('git', ['fast-import', '--quiet'], { cwd, input: `${stream}\n` });
+    git(cwd, 'reset', '--hard', '--quiet');
+    expect(git(cwd, 'rev-list', '--count', 'main..feature').trim()).toBe('60');
     write(cwd, 'staged.txt', 'staged\n');
     git(cwd, 'add', '--', 'staged.txt');
     write(cwd, 'tracked.txt', 'unstaged\n');
@@ -279,7 +289,8 @@ describe('GitDiffManager manifests', () => {
   });
 });
 
-describe('GitDiffManager file diffs', () => {
+// Real-Git file-state coverage uses the integration budget, not a latency contract.
+describe('GitDiffManager file diffs', { timeout: 15000 }, () => {
   it('returns isolated real-git patches for every supported file state', async () => {
     const cwd = repository();
     write(cwd, 'modified.txt', 'before modified\n');
@@ -492,7 +503,7 @@ describe('NUL parsers', () => {
   it('coalesces duplicate conflict records and prefers the unmerged kind', () => {
     expect(mergeSummaries(
       parseNameStatusZ('M\0conflict.ts\0U\0conflict.ts\0'),
-      parseNumstatZ('1\t2\tconflict.ts\0' + '3\t4\tconflict.ts\0'),
+      parseNumstatZ('1\t2\tconflict.ts\x003\t4\tconflict.ts\0'),
       [],
     )).toEqual([{
       path: 'conflict.ts',

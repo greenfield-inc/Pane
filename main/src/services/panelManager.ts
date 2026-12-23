@@ -1,5 +1,7 @@
-import { v4 as uuidv4 } from 'uuid';
-import { ToolPanel, CreatePanelRequest, PanelEventType, ToolPanelState, ToolPanelMetadata, ToolPanelType, LogsPanelState } from '../../../shared/types/panels';
+import fs from 'fs';
+import path from 'path';
+import { randomUUID } from 'crypto';
+import { ToolPanel, CreatePanelRequest, PanelEventType, PanelActivationRequest, PanelOpenPlacement, ToolPanelState, ToolPanelMetadata, ToolPanelType, LogsPanelState, TerminalPanelState, TerminalCommand, TerminalPausedMark, BrowserPanelState, commandOf } from '../../../shared/types/panels';
 import { getPaneEventSink, getPaneWebviewContextMap } from '../core/runtime';
 import { databaseService } from './database';
 import { splitPanelBufferState } from '../database/panelBuffers';
@@ -9,6 +11,16 @@ import type { AnalyticsManager } from './analyticsManager';
 import type { PaneEventArgument } from '../core/eventSink';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { assertHostBrowserFileNavigation } from './browserPanelFiles';
+import { OrchestrationSessionStore } from './orchestrationSessionStore';
+import { sessionWorkspacePath } from './sessionWorkspace';
+import { getAppDirectory } from '../utils/appDirectory';
+import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
+import { withSessionFolderAccess } from './agents/sessionFolderAccess';
+import { sessionSnapshotForTab } from './agentFarm/sessionSnapshot';
+import { profilesOn } from './agentFarm/profilesFeature';
+import { PaneError, reasonOf } from '../../../shared/paneError';
+import type { ChatPanelState } from '../../../shared/types/chatTab';
+import { teammatePaneCaller } from '../daemon/commandRegistry';
 
 function logsPanelState(panel: ToolPanel): LogsPanelState {
   // SAFETY: Callers first discriminate `panel.type === 'logs'`; this state is
@@ -17,6 +29,31 @@ function logsPanelState(panel: ToolPanel): LogsPanelState {
 }
 
 class PanelManager {
+  private readonly deletedListeners = new Set<(panelId: string) => void>();
+
+  /** Hears a tab closing for good (not a move to another Pane). */
+  onPanelDeleted(listener: (panelId: string) => void): () => void {
+    this.deletedListeners.add(listener);
+    return () => { this.deletedListeners.delete(listener); };
+  }
+
+  /**
+   * Tells `onPanelDeleted` listeners that these tabs are gone for good. A tab closed on its own
+   * calls it; so do paths that delete a Pane's rows wholesale (permanent deletion, a Pane moved
+   * to another machine), since the per-tab close never runs for them.
+   */
+  announcePanelsDeleted(panelIds: Iterable<string>): void {
+    for (const panelId of panelIds) {
+      for (const listener of this.deletedListeners) {
+        try {
+          listener(panelId);
+        } catch (err) {
+          console.error(`[PanelManager] deletion listener failed for ${panelId}`, err);
+        }
+      }
+    }
+  }
+
   private panels = new Map<string, ToolPanel>();
   // Sessions that have been archived during this process lifetime.
   // Used by getPanel / getPanelsForSession to skip re-caching from DB
@@ -33,6 +70,10 @@ class PanelManager {
 
   private sendRendererEvent(channel: string, ...args: PaneEventArgument[]): void {
     getPaneEventSink().send(channel, ...args);
+  }
+
+  private announceActivation(request: PanelActivationRequest): void {
+    this.sendRendererEvent('panel:activeChanged', request);
   }
 
   constructor() {
@@ -76,13 +117,17 @@ class PanelManager {
     });
   }
   
-  async createPanel(request: CreatePanelRequest): Promise<ToolPanel> {
+  /**
+   * `hostFileGrant` is set only by host code that has already checked a file
+   * entry URL itself (`panels:open-html-file`); requests never carry it.
+   */
+  async createPanel(request: CreatePanelRequest, options: { hostFileGrant?: boolean } = {}): Promise<ToolPanel> {
     return await withLock(`panel-creation-${request.sessionId}`, async () => {
       // When user manually creates a panel, remove it from the closed panel types list
       // This allows auto-creation to work again in the future if they close it again and create a new session
       databaseService.removeClosedPanelType(request.sessionId, request.type);
 
-      const panelId = request.id ?? uuidv4();
+      const panelId = request.id ?? randomUUID();
       const existingPanel = this.getPanel(panelId);
       if (existingPanel) {
         return existingPanel;
@@ -103,14 +148,52 @@ class PanelManager {
         hasBeenViewed: false,
         customState
       };
-      assertHostBrowserFileNavigation(request.type, state);
+      if (request.type === 'terminal') {
+        // Snapshot the association at creation, so later association does not
+        // silently change the access of an existing tab (including lazy shells).
+        // CLI launches may already carry it for prompt/staged-command preparation.
+        // SAFETY: This branch creates terminal panels; their custom state uses TerminalPanelState.
+        const terminalState = customState as TerminalPanelState;
+        if (!terminalState.orchestrationSessionId && !terminalState.sessionFolder) {
+          try {
+            const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
+            const session = sessions.find(item => item.associations.some(association => association.paneId === request.sessionId));
+            const folder = session && sessionWorkspacePath(session.id);
+            if (folder && fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
+              terminalState.sessionFolder = folder;
+              if (terminalState.initialCommand) {
+                const tool = withSessionFolderAccess({ title, command: terminalState.initialCommand, agent: 'claude', launchMode: terminalState.launchMode }, folder);
+                if (terminalState.launchCommand === terminalState.initialCommand) terminalState.launchCommand = tool.command;
+                terminalState.initialCommand = tool.command;
+              }
+            }
+          } catch (error) {
+            console.warn(`[PanelManager] Could not configure Session access for terminal ${panelId}: ${reasonOf(error)}. The terminal will open without Session access; Session storage was left unchanged. Next: Check ${path.join(getAppDirectory(), 'orchestration-sessions.json')} and the associated Session folder for invalid data or unreadable paths, repair the data or permissions, then open a new terminal tab.`);
+          }
+        }
+      }
+      // T-110 (D-2, D-4): a tab in a Session's Panes takes the Session's Agent Farm snapshot as it opens, and keeps it.
+      // SAFETY: terminal and chat custom state both carry these optional fields (TerminalPanelState, ChatPanelState).
+      const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot'>;
+      if ((request.type === 'terminal' || request.type === 'chat') && profilesOn() && tabState.agentFarmSnapshot === undefined) {
+        try {
+          const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
+          const snapshot = sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath);
+          if (snapshot) tabState.agentFarmSnapshot = snapshot;
+        } catch (error) {
+          console.warn(`[PanelManager] Tab ${panelId} opens without its Session's Agent Farm snapshot, so agent-farm in it reads the installed plugins: ${reasonOf(error)}`);
+        }
+      }
+      if (!options.hostFileGrant) assertHostBrowserFileNavigation(request.type, state);
       
       // Create metadata (merge with any provided overrides)
       const metadata: ToolPanelMetadata = {
         createdAt: new Date().toISOString(),
         lastActiveAt: new Date().toISOString(),
         position: this.getNextPosition(request.sessionId),
-        ...request.metadata // Apply any metadata overrides (like permanent flag)
+        ...request.metadata, // Apply any metadata overrides (like permanent flag)
+        // A caller may add the teammate tag (Switch to chat keeps the terminal's), never clear one.
+        teammate: teammatePaneCaller() ?? request.metadata?.teammate,
       };
       
       // Create panel object
@@ -163,6 +246,9 @@ class PanelManager {
       
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:created', panel);
+      if (shouldActivate && request.announceActivation) {
+        this.announceActivation({ sessionId: request.sessionId, panelId, placement: panel.metadata.openPlacement });
+      }
 
       // Track terminal panel creation analytics (only for new panels, not restoration)
       if (request.type === 'terminal' && this.analyticsManager) {
@@ -239,9 +325,9 @@ class PanelManager {
         const otherPanels = this.getPanelsForSession(panel.sessionId).filter(p => p.id !== panelId);
         const nextPanel = otherPanels.find(p => p.type !== 'explorer' && p.type !== 'diff') ?? otherPanels[0];
         if (nextPanel) {
-          await this.setActivePanel(panel.sessionId, nextPanel.id);
+          await this.rememberActivePanel(panel.sessionId, nextPanel.id);
         } else {
-          await this.setActivePanel(panel.sessionId, null);
+          await this.rememberActivePanel(panel.sessionId, null);
         }
       }
 
@@ -255,12 +341,14 @@ class PanelManager {
 
       // Remove from database
       databaseService.deletePanel(panelId);
+      if (panel.type === 'terminal') clearPanelSessionIdLog(panelId);
 
       // Remove from cache
       this.panels.delete(panelId);
 
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: panel.sessionId });
+      this.announcePanelsDeleted([panelId]);
 
       // Track panel closure
       if (this.analyticsManager) {
@@ -292,6 +380,30 @@ class PanelManager {
         console.warn(`[PanelManager] Panel ${panelId} not found for update`);
         return;
       }
+      if (panel.type === 'terminal' && updates.state?.customState) {
+        // Only Pause and Resume write the pause mark, only commitProgramResume writes the resume
+        // record, and only updateCommand writes the command; a stale renderer or remote snapshot
+        // keeps all three.
+        // SAFETY: This database row belongs to the terminal panel above.
+        const current = databaseService.getPanel(panelId)?.state.customState as TerminalPanelState | undefined;
+        // SAFETY: An update to a terminal panel carries terminal state.
+        const customState: TerminalPanelState = { ...(updates.state.customState as TerminalPanelState), paused: current?.paused, programResume: current?.programResume, command: current?.command };
+        updates = { ...updates, state: { ...updates.state, customState } };
+      } else if (panel.type === 'browser' && updates.state?.customState) {
+        // Only main writes who drives a tab, its page size and what agents did on it (ipc/browser.ts); the tab's own URL saves keep them.
+        // SAFETY: This database row belongs to the browser panel above.
+        const current = databaseService.getPanel(panelId)?.state.customState as BrowserPanelState | undefined;
+        const update = updates.state.customState;
+        let customState = update;
+        if (current?.driver && !('driver' in update)) customState = { ...customState, driver: current.driver };
+        if (current?.pageSize && !('pageSize' in update)) customState = { ...customState, pageSize: current.pageSize };
+        if (current?.agentUse && !('agentUse' in update)) customState = { ...customState, agentUse: current.agentUse };
+        updates = { ...updates, state: { ...updates.state, customState } };
+      } else if (panel.type === 'chat' && updates.state?.customState) {
+        // A chat tab's state belongs to the host's chat runtime (commitChatTab);
+        // a viewer's panel update must never replace it.
+        updates = { ...updates, state: { ...updates.state, customState: databaseService.getPanel(panelId)?.state.customState } };
+      }
       
       // Update in database. A refused write (state over the ceiling) is
       // already logged there with the panel, size and largest key; the cache
@@ -300,7 +412,8 @@ class PanelManager {
       const written = databaseService.updatePanel(panelId, {
         title: updates.title,
         state: updates.state,
-        metadata: updates.metadata
+        // Who created the panel stays as recorded.
+        metadata: updates.metadata && { ...updates.metadata, teammate: panel.metadata.teammate }
       });
       if (!written) return;
       
@@ -308,7 +421,7 @@ class PanelManager {
       // cached state (and the panel:updated payload) never carries them.
       if (updates.title !== undefined) panel.title = updates.title;
       if (updates.state !== undefined) panel.state = splitPanelBufferState(updates.state).state;
-      if (updates.metadata !== undefined) panel.metadata = updates.metadata;
+      if (updates.metadata !== undefined) panel.metadata = { ...updates.metadata, teammate: panel.metadata.teammate };
       
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:updated', panel);
@@ -316,8 +429,92 @@ class PanelManager {
       console.log(`[PanelManager] Updated panel ${panelId}`);
     });
   }
-  
-  async setActivePanel(sessionId: string, panelId: string | null): Promise<void> {
+
+  /** Synchronous: the chat runtime's state is durable before this returns. Only the chat tab manager calls it. */
+  commitChatTab(panelId: string, chat: ChatPanelState): void {
+    const panel = this.getPanel(panelId);
+    if (!panel || panel.type !== 'chat') throw new PaneError('CHAT_PANEL_MISSING', 'This chat tab no longer exists. Its state was not saved.', 'Open another chat tab.');
+    const state = { ...panel.state, customState: structuredClone(chat) };
+    if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('CHAT_STATE_NOT_SAVED', 'The chat tab\'s state could not be saved.', 'Check free disk space, then press Restart in the tab.');
+    panel.state = state;
+    this.sendRendererEvent('panel:updated', panel);
+  }
+
+  /**
+   * Sets or clears a tab's pause mark. Normal panel updates keep the saved mark, so a
+   * stale renderer or remote snapshot can never pause or resume a tab by accident.
+   * Pausing also clears `wasInterrupted`: the launch Resume dialog never lists a paused tab.
+   */
+  async commitPaused(panelId: string, mark: TerminalPausedMark | undefined): Promise<void> {
+    await withLock(`panel-update-${panelId}`, async () => {
+      const panel = this.getPanel(panelId);
+      if (!panel || panel.type !== 'terminal') throw new PaneError('ERR_PANEL_NOT_FOUND', `Tab ${panelId} is not a terminal tab, so it cannot be paused or resumed.`, 'List the tabs with `runpane panels list --pane <pane> --json` and pick a terminal tab.');
+      // SAFETY: The terminal panel type was checked above; customState is its persisted terminal state.
+      const previous = (panel.state.customState ?? {}) as TerminalPanelState;
+      const customState: TerminalPanelState = { ...previous, paused: mark };
+      if (mark) customState.wasInterrupted = false;
+      const state = { ...panel.state, customState };
+      if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('ERR_PANEL_PAUSE_NOT_SAVED', `Tab ${panel.title} could not be ${mark ? 'paused' : 'resumed'}: its saved state was not written.`, 'Check the Pane log for a storage error, then try again.');
+      panel.state = splitPanelBufferState(state).state;
+      this.sendRendererEvent('panel:updated', panel);
+    });
+  }
+
+  /**
+   * Saves or removes the command a program in the tab reported for resuming it (OSC 7577).
+   * Normal panel updates keep the saved record, so a snapshot taken before a program cleared
+   * its record, or before Pane used it, can never bring it back.
+   */
+  async commitProgramResume(panelId: string, record: TerminalPanelState['programResume']): Promise<void> {
+    await withLock(`panel-update-${panelId}`, async () => {
+      const panel = this.getPanel(panelId);
+      if (!panel || panel.type !== 'terminal') return;
+      // SAFETY: The terminal panel type was checked above; customState is its persisted terminal state.
+      // The database removes a key only when it is present and undefined.
+      const customState: TerminalPanelState = { ...((panel.state.customState ?? {}) as TerminalPanelState), programResume: record };
+      const state = { ...panel.state, customState };
+      if (!databaseService.updatePanel(panelId, { state })) return;
+      panel.state = splitPanelBufferState(state).state;
+    });
+  }
+
+  /**
+   * Saves how a `runpane run` tab's command stands: `change` gets the saved record and returns the
+   * new one, or nothing to leave it. Normal panel updates keep the saved record, so a stale copy of
+   * the tab can never make a finished command look unstarted. A new run clears the last run's
+   * output, so neither can be read as the other's. Throws when the record was not written: a
+   * start that isn't saved must not happen.
+   */
+  async updateCommand(panelId: string, change: (current: TerminalCommand) => TerminalCommand | undefined): Promise<void> {
+    await withLock(`panel-update-${panelId}`, async () => {
+      const panel = this.getPanel(panelId);
+      const current = panel && commandOf(panel);
+      if (!panel || !current) throw new PaneError('ERR_PANEL_NO_COMMAND', `Tab ${panelId} has no command. Nothing was saved.`, 'List the tabs with `runpane panels list --pane <pane> --json`.');
+      const command = change(current);
+      if (!command) return;
+      // SAFETY: commandOf found a command, so this is a terminal panel and customState its persisted terminal state.
+      const customState: TerminalPanelState = { ...(panel.state.customState as TerminalPanelState), command };
+      if (command.startedAt !== current.startedAt) {
+        Object.assign(customState, { scrollbackBuffer: undefined, serializedBuffer: undefined, alternateScreenBuffer: undefined, screenText: undefined } satisfies TerminalPanelState);
+      }
+      const state = { ...panel.state, customState };
+      if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('ERR_COMMAND_NOT_SAVED', `The state of the command in tab ${panel.title} could not be saved.`, 'Check the Pane log for a storage error, then try again.');
+      panel.state = splitPanelBufferState(state).state;
+      this.sendRendererEvent('panel:updated', panel);
+    });
+  }
+
+  /**
+   * Host- or agent-initiated activation: records the tab as last used and asks
+   * clients already showing this Pane to bring it forward.
+   */
+  async setActivePanel(sessionId: string, panelId: string, placement?: PanelOpenPlacement): Promise<void> {
+    await this.rememberActivePanel(sessionId, panelId);
+    this.announceActivation({ sessionId, panelId, placement });
+  }
+
+  /** A client's own tab choice: updates the host's last-used tab and moves no client. */
+  async rememberActivePanel(sessionId: string, panelId: string | null): Promise<void> {
     return await withLock(`panel-active-${sessionId}`, async () => {
       // Get current active panel for analytics
       const currentActivePanel = databaseService.getActivePanel(sessionId);
@@ -350,9 +547,6 @@ class PanelManager {
           this.panels.set(panel.id, panel);
         }
       });
-
-      // Emit IPC event to notify frontend
-      this.sendRendererEvent('panel:activeChanged', { sessionId, panelId });
 
       // Track panel switching (only if both from and to panels exist)
       if (this.analyticsManager && fromPanelType && toPanelType && fromPanelType !== toPanelType) {
@@ -468,6 +662,7 @@ class PanelManager {
 
     // Delete all from database (cascade delete should handle this too)
     databaseService.deletePanelsForSession(sessionId);
+    this.announcePanelsDeleted(panels.map(panel => panel.id));
 
     console.log(`[PanelManager] Cleaned up ${panels.length} panels for session ${sessionId}`);
   }

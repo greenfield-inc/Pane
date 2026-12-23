@@ -1,7 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
-import { installElectronApiMock } from './electronApiMock';
-import { openConnectedRemotePwa } from './remotePwaMock';
+import { gotoApp, installElectronApiMock } from './electronApiMock';
+import { dropRemoteConnection, openConnectedRemotePwa, reloadRemotePwa, restoreRemoteConnection } from './remotePwaMock';
 
 test.beforeEach(async ({ page }) => {
   await installElectronApiMock(page, {
@@ -70,6 +70,8 @@ async function openSettings(page: Page) {
   const collapseSidebarButton = page.getByRole('button', { name: 'Collapse sidebar' });
   await expect(collapseSidebarButton).toBeVisible({ timeout: 5000 });
   await collapseSidebarButton.click();
+  // The collapsed sidebar has its own Settings button: one found before the swap is gone when it is clicked.
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible({ timeout: 5000 });
 
   const settingsButton = page.getByRole('button', { name: 'Settings' }).first();
   await expect(settingsButton).toBeVisible({ timeout: 5000 });
@@ -87,6 +89,7 @@ async function openRemotePaneSettings(page: Page) {
 }
 
 async function openAdvancedRemoteSetup(page: Page) {
+  await clickDomNode(page.getByRole('tab', { name: 'Tailscale' }));
   const advancedRemoteSetupButton = page.getByTestId('settings-content').getByRole('button', { name: 'Advanced', exact: true });
   await expect(advancedRemoteSetupButton).toBeVisible({ timeout: 5000 });
   await clickDomNode(advancedRemoteSetupButton);
@@ -95,7 +98,7 @@ async function openAdvancedRemoteSetup(page: Page) {
 test.describe('Smoke Tests', () => {
   test('Application should start successfully', async ({ page }) => {
     // Navigate to the app
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await gotoApp(page);
 
     // Wait for any content to appear
     await page.waitForSelector('body', { timeout: 10000 });
@@ -110,7 +113,7 @@ test.describe('Smoke Tests', () => {
   });
 
   test('Main UI elements should be visible', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await gotoApp(page);
 
     await dismissStartupDialogs(page);
 
@@ -119,12 +122,12 @@ test.describe('Smoke Tests', () => {
     await expect(sidebar).toBeVisible({ timeout: 10000 });
 
     // The expanded sidebar's menu opens from its Home footer button.
-    const sidebarMenuButton = page.getByRole('button', { name: 'Home menu' });
+    const sidebarMenuButton = page.getByRole('button', { name: 'More', exact: true });
     await expect(sidebarMenuButton).toBeVisible();
   });
 
   test('Settings menu item is clickable', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await gotoApp(page);
 
     await dismissStartupDialogs(page);
 
@@ -135,7 +138,7 @@ test.describe('Smoke Tests', () => {
   });
 
   test('Worktree file sync custom entries remain editable while typing', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await gotoApp(page);
 
     await dismissStartupDialogs(page);
 
@@ -156,7 +159,7 @@ test.describe('Smoke Tests', () => {
   });
 
   test('Repository menu opens Project Settings with editable Worktree Folder', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await gotoApp(page);
 
     await dismissStartupDialogs(page);
 
@@ -166,7 +169,7 @@ test.describe('Smoke Tests', () => {
 
     await clickDomNode(page.getByRole('menuitem', { name: 'Project Settings' }));
 
-    await expect(page.getByText('Project Settings')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('heading', { name: 'Project Settings' })).toBeVisible({ timeout: 5000 });
     await expect(page.getByText('Worktree Folder')).toBeVisible();
 
     const worktreeFolderInput = page.getByPlaceholder('worktrees');
@@ -184,18 +187,12 @@ test.describe('Smoke Tests', () => {
       return mock?.getProjectUpdates() ?? [];
     });
 
-    expect(projectUpdates).toHaveLength(1);
-    expect(projectUpdates[0]).toMatchObject({
-      projectId: '1',
-      updates: {
-        worktree_folder: '/tmp/pane-worktrees',
-      },
-    });
+    expect(projectUpdates).toEqual([{ projectId: '1', updates: { worktree_folder: '/tmp/pane-worktrees' } }]);
     await expect(page.getByText('Something went wrong')).toHaveCount(0);
   });
 
-  test('Remote daemon settings can create a paired profile and switch modes', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+  test('Remote daemon settings can pair a device and switch modes', async ({ page }) => {
+    await gotoApp(page);
 
     await dismissStartupDialogs(page);
 
@@ -205,27 +202,28 @@ test.describe('Smoke Tests', () => {
 
     await setInputValue(page.getByLabel('Connection Label', { exact: true }), 'Office Mac mini');
     await setInputValue(page.getByLabel('Remote Base URL', { exact: true }), 'http://127.0.0.1:42137');
-    await clickDomNode(page.getByRole('button', { name: 'Create Paired Profile' }));
+    await clickDomNode(page.getByRole('button', { name: 'Pair a device' }));
 
     await expect(page.getByText('Latest generated remote token')).toBeVisible();
     await clickDomNode(page.getByRole('button', { name: 'Back to Remote Access' }));
-    await clickDomNode(page.getByRole('button', { name: 'Connections', exact: true }));
-    await expect(page.getByText('Office Mac mini').first()).toBeVisible();
+    await clickDomNode(page.getByRole('tab', { name: /^Computers/ }));
+    const host = page.getByTestId('machine-Office Mac mini');
+    await expect(host.getByLabel('Public URL', { exact: true })).toBeVisible();
 
-    await clickDomNode(page.getByRole('button', { name: 'Connect', exact: true }).first());
+    await clickDomNode(host.getByRole('button', { name: 'Switch to Office Mac mini' }));
+    await expect(host).toContainText('Agents run here');
 
-    await expect(page.getByText('Connected to Office Mac mini').first()).toBeVisible();
+    const switchBack = page.getByTestId('machine-devbox').getByRole('button', { name: 'Switch to devbox' });
+    await expect(switchBack).toBeEnabled();
+    await clickDomNode(switchBack);
 
-    const useLocalRuntimeButton = page.getByRole('button', { name: 'Use Local Runtime' }).first();
-    await expect(useLocalRuntimeButton).toBeEnabled();
-    await clickDomNode(useLocalRuntimeButton);
-
-    await expect(page.getByText('Using local runtime').first()).toBeVisible();
+    await expect(host).not.toContainText('Agents run here');
+    await expect(host.getByRole('button', { name: 'Switch to Office Mac mini' })).toBeEnabled();
     await expect(page.getByText('Something went wrong')).toHaveCount(0);
   });
 
-  test('Remote daemon settings can save an existing remote profile', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+  test('Remote daemon settings can save an existing connection', async ({ page }) => {
+    await gotoApp(page);
 
     await dismissStartupDialogs(page);
 
@@ -233,19 +231,19 @@ test.describe('Smoke Tests', () => {
     await openRemotePaneSettings(page);
     await openAdvancedRemoteSetup(page);
 
-    await setInputValue(page.getByLabel('Existing Profile Label'), 'Tunnel from laptop');
+    await setInputValue(page.getByLabel('Connection name'), 'Tunnel from laptop');
     await setInputValue(page.getByLabel('Existing Remote Base URL'), 'http://127.0.0.1:42137');
     await setInputValue(page.getByLabel('Existing Remote Token'), 'shared-host-token');
-    await clickDomNode(page.getByRole('button', { name: 'Save Remote Profile' }));
+    await clickDomNode(page.getByRole('button', { name: 'Save connection' }));
 
     await clickDomNode(page.getByRole('button', { name: 'Back to Remote Access' }));
-    await clickDomNode(page.getByRole('button', { name: 'Connections', exact: true }));
+    await clickDomNode(page.getByRole('tab', { name: /^Computers/ }));
     await expect(page.getByText('Tunnel from laptop').first()).toBeVisible();
     await expect(page.getByText('Something went wrong')).toHaveCount(0);
   });
 
   test('Remote daemon settings seed IPv6 loopback defaults with brackets', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await gotoApp(page);
 
     await dismissStartupDialogs(page);
 
@@ -265,7 +263,7 @@ test.describe('Smoke Tests', () => {
   });
 
   test('Permission dialog can approve a daemonized permission request', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await gotoApp(page);
 
     await dismissStartupDialogs(page);
 
@@ -295,11 +293,9 @@ test.describe('Smoke Tests', () => {
   });
 
   test('Remote daemon resync refreshes renderer config', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await gotoApp(page);
 
     await dismissStartupDialogs(page);
-
-    await page.waitForTimeout(250);
 
     const beforeCount = await page.evaluate(() => {
       // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
@@ -326,7 +322,7 @@ test.describe('Smoke Tests', () => {
   });
 
   test('Remote daemon resync replaces stale renderer sessions', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await gotoApp(page);
 
     await dismissStartupDialogs(page);
 
@@ -388,17 +384,13 @@ test('remote terminal ignores output that arrives after its panel is replaced', 
   const deliveries: Promise<void>[] = [];
   await page.route('**/invoke', async route => {
     const body = route.request().postDataJSON();
-    if (body.channel !== 'panels:get-output' || body.args[0] !== 'anim-panel-1') {
+    if (body.channel !== 'terminal:getState' || body.args[0] !== 'anim-panel-1') {
       await route.fallback();
       return;
     }
     reportOutputRequest();
     const delivery = outputGate.then(() => route.fulfill({
-      json: { ok: true, result: { success: true, data: [{
-        type: 'stdout',
-        data: 'Output from the replaced terminal\r\n'.repeat(50),
-        timestamp: new Date(0).toISOString(),
-      }] } },
+      json: { ok: true, result: { scrollbackBuffer: 'Output from the replaced terminal\r\n'.repeat(50) } },
     }));
     deliveries.push(delivery);
     await delivery;
@@ -418,4 +410,57 @@ test('remote terminal ignores output that arrives after its panel is replaced', 
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
   }));
   expect(pageErrors).toEqual([]);
+});
+
+test('remote terminal tells the host it shows a tab before it reads that tab\'s snapshot', async ({ page }) => {
+  await openConnectedRemotePwa(page);
+  // A host sends a device only the output of the terminals it said it shows, so what the tab
+  // prints after a snapshot read first would reach nobody.
+  const calls: string[] = [];
+  await page.route('**/invoke', async route => {
+    const body = route.request().postDataJSON();
+    if (body.args?.[0] === 'anim-panel-1' && (body.channel === 'terminal:getState' || (body.channel === 'terminal:setVisibility' && body.args[1] === true))) {
+      calls.push(body.channel);
+    }
+    await route.fallback();
+  });
+
+  await page.getByRole('tab', { name: 'shell', exact: true }).click();
+
+  await expect.poll(() => calls).toContain('terminal:getState');
+  expect(calls[0]).toBe('terminal:setVisibility');
+});
+
+test('remote terminal starts a shell that nobody has started since the computer restarted', async ({ page }) => {
+  await openConnectedRemotePwa(page);
+  // The computer restarted: the shell panel exists but its process doesn't run until a viewer starts it.
+  let started = false;
+  await page.route('**/invoke', async route => {
+    const body = route.request().postDataJSON();
+    if (body.args?.[0] !== 'anim-panel-1') {
+      await route.fallback();
+      return;
+    }
+    if (body.channel === 'panels:checkInitialized') {
+      await route.fulfill({ json: { ok: true, result: started } });
+      return;
+    }
+    if (body.channel === 'panels:initialize') started = true;
+    await route.fallback();
+  });
+
+  await page.getByRole('tab', { name: 'shell', exact: true }).click();
+  await expect.poll(() => started).toBe(true);
+
+  // The computer restarts while the phone shows the shell; the reconnect starts it again.
+  started = false;
+  await dropRemoteConnection(page);
+  await restoreRemoteConnection(page);
+  await expect.poll(() => started, { timeout: 10_000 }).toBe(true);
+
+  // Reopening the app on the shell tab mounts the terminal while the connection is still restoring.
+  started = false;
+  await reloadRemotePwa(page);
+  await expect(page.getByRole('tab', { name: 'shell', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => started, { timeout: 10_000 }).toBe(true);
 });

@@ -1,8 +1,10 @@
 import { execFileSync } from 'child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'fs';
+import { rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { gitSteps } from '../test/gitBudget';
 import { GitStatusManager } from './gitStatusManager';
 import { GitDiffManager } from './gitDiffManager';
 import type { SessionManager } from './sessionManager';
@@ -15,7 +17,7 @@ import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { registerFileHandlers } from '../ipc/file';
 import { registerGitHandlers } from '../ipc/git';
 import { detectProjectConfig } from './projectConfigDetector';
-import { forceRemoveWorktree } from './gitPerformanceConfig';
+import { forceRemoveWorktree, stopFsmonitorDaemon } from './gitPerformanceConfig';
 import { worktreePoolManager } from './worktreePoolManager';
 import { fastGetAheadBehind } from './gitPlumbingCommands';
 
@@ -30,8 +32,21 @@ beforeEach(() => {
   git('config', 'user.email', 'fixture@example.invalid');
   git('commit', '--allow-empty', '-m', 'Initial');
 });
-afterEach(() => rmSync(directory, { recursive: true, force: true }));
+afterEach(async () => {
+  // A claim replenishes the reserve after it returns, running git in the fixture; on Windows
+  // a folder a process runs in cannot be deleted.
+  await worktreePoolManager.idle();
+  // A developer's own core.fsmonitor makes Git keep a watcher daemon in each worktree.
+  // Stop them as Pane does before removing a worktree.
+  const worktrees = git('worktree', 'list', '--porcelain').split('\n')
+    .filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length));
+  const runner = new CommandRunner({ path: directory });
+  for (const worktree of worktrees) await stopFsmonitorDaemon(worktree, runner);
+  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
+// Git status starts about 11 git processes one after another; the timeout is the 15 git
+// starts counted in this test's body (see test/gitBudget.ts).
 it('counts commits relative to a literal dollar-bearing branch', async () => {
   git('branch', 'base$PANE_AUDIT_LITERAL;branch&literal');
   writeFileSync(join(directory, 'change.txt'), 'one line\n');
@@ -45,7 +60,7 @@ it('counts commits relative to a literal dollar-bearing branch', async () => {
   } as SessionManager;
   const status = await new GitStatusManager(sessions, new WorktreeManager(), new GitDiffManager()).getGitStatus('pane');
   expect(status).toMatchObject({ ahead: 1, totalCommits: 1, commitAdditions: 1, commitFilesChanged: 1 });
-});
+}, gitSteps(15));
 
 it('creates a worktree from a non-origin remote without inheriting its upstream', async () => {
   git('remote', 'add', 'upstream', directory);
@@ -139,6 +154,7 @@ it('rejects option-like checkout input without changing the checked-out branch',
 });
 
 
+// Real-Git claim and replenishment security checks use the integration budget, not a latency contract.
 it('claims a reserve with literal shell-sensitive refs and paths and no upstream', async () => {
   const base = 'base%PATH%$PANE_AUDIT_LITERAL;branch&literal';
   const target = 'claim%PATH%$PANE_AUDIT_LITERAL;path&literal';
@@ -149,20 +165,42 @@ it('claims a reserve with literal shell-sensitive refs and paths and no upstream
   const project = { path: directory };
   const runner = new CommandRunner(project);
   const resolver = new PathResolver(project);
-  await worktreePoolManager.createReserve(directory, base, undefined, resolver, runner);
-  expect(worktreePoolManager.hasReserve(directory, base)).toBe(true);
-  const claimed = await worktreePoolManager.claimReserve(directory, base, target, target, undefined, resolver, runner);
-  if (!claimed) throw new Error('Expected a claimed reserve');
-  expect(claimed.worktreePath).toBe(join(directory, 'worktrees', target));
-  expect(execFileSync('git', ['show', 'HEAD:fixture.txt'], { cwd: claimed.worktreePath, encoding: 'utf8' }))
-    .toBe('reserve content\n');
-  expect(execFileSync('git', ['branch', '--show-current'], { cwd: claimed.worktreePath, encoding: 'utf8' }).trim()).toBe(target);
-  expect(git('for-each-ref', '--format=%(upstream)', `refs/heads/${target}`)).toBe('');
-  // Replenishment is asynchronous; finish it before the temporary repository is removed.
-  await expect.poll(() => worktreePoolManager.hasReserve(directory, base)).toBe(true);
-  await forceRemoveWorktree(claimed.worktreePath, directory, runner);
-  expect(existsSync(claimed.worktreePath)).toBe(false);
-});
+  const commands: Array<ReturnType<CommandRunner['execFile']>> = [];
+  const execFile = runner.execFile.bind(runner);
+  const runnerCalls = vi.spyOn(runner, 'execFile').mockImplementation((...args) => {
+    const command = execFile(...args);
+    commands.push(command);
+    return command;
+  });
+  try {
+    await worktreePoolManager.createReserve(directory, base, undefined, resolver, runner);
+    expect(worktreePoolManager.hasReserve(directory, base)).toBe(true);
+    const replenishment = vi.spyOn(worktreePoolManager, 'createReserve');
+    try {
+      const claimed = await worktreePoolManager.claimReserve(directory, base, target, target, undefined, resolver, runner);
+      if (!claimed) throw new Error('Expected a claimed reserve');
+      expect(claimed.worktreePath).toBe(join(directory, 'worktrees', target));
+      expect(execFileSync('git', ['show', 'HEAD:fixture.txt'], { cwd: claimed.worktreePath, encoding: 'utf8' }))
+        .toBe('reserve content\n');
+      expect(execFileSync('git', ['branch', '--show-current'], { cwd: claimed.worktreePath, encoding: 'utf8' }).trim()).toBe(target);
+      expect(git('for-each-ref', '--format=%(upstream)', `refs/heads/${target}`)).toBe('');
+      expect(replenishment).toHaveBeenCalledOnce();
+      expect(replenishment).toHaveBeenCalledWith(directory, base, undefined, resolver, runner);
+      const result = replenishment.mock.results[0];
+      if (result.type !== 'return') throw result.value;
+      await result.value;
+      expect(worktreePoolManager.hasReserve(directory, base)).toBe(true);
+      await forceRemoveWorktree(claimed.worktreePath, directory, runner);
+      expect(existsSync(claimed.worktreePath)).toBe(false);
+    } finally {
+      await Promise.allSettled(replenishment.mock.results.filter(result => result.type === 'return').map(result => result.value));
+      replenishment.mockRestore();
+    }
+  } finally {
+    await Promise.allSettled(commands);
+    runnerCalls.mockRestore();
+  }
+}, 15000);
 
 
 it('tracks literal remote defaults and soft resets only commits ahead of that base', async () => {

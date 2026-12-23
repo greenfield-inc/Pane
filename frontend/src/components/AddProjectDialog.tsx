@@ -5,7 +5,9 @@ import { Button } from './ui/Button';
 import { EnhancedInput } from './ui/EnhancedInput';
 import { FieldWithTooltip } from './ui/FieldWithTooltip';
 import { Card } from './ui/Card';
+import { Skeleton, SkeletonSwap, TextBone, LoadingStatus } from './ui/Skeleton';
 import { API } from '../utils/api';
+import { showActionError } from '../stores/errorStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import type { CreateProjectRequest } from '../types/project';
 
@@ -16,17 +18,17 @@ interface AddProjectDialogProps {
 
 export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
   const [newProject, setNewProject] = useState<CreateProjectRequest>({ name: '', path: '', buildScript: '', runScript: '' });
-  const branchRequestGeneration = useRef(0);
-  const createRequestGeneration = useRef(0);
   const [detectedBranch, setDetectedBranch] = useState<string | null>(null);
   const [branchDetectionFailed, setBranchDetectionFailed] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [showValidationErrors, setShowValidationErrors] = useState(false);
+  // An answer is used only while the path, or the opening of the dialog, it was asked for is current.
+  const branchRequest = useRef(0);
+  const opening = useRef(0);
 
   const navigateToProject = useNavigationStore(s => s.navigateToProject);
 
   const detectCurrentBranch = async (path: string) => {
-    const generation = ++branchRequestGeneration.current;
+    const request = ++branchRequest.current;
     if (!path) {
       setDetectedBranch(null);
       setBranchDetectionFailed(false);
@@ -36,7 +38,7 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
     setBranchDetectionFailed(false);
     try {
       const response = await API.projects.detectBranch(path);
-      if (generation !== branchRequestGeneration.current) return;
+      if (request !== branchRequest.current) return;
       if (response.success && response.data) {
         setDetectedBranch(response.data);
         setBranchDetectionFailed(false);
@@ -45,19 +47,18 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
         setBranchDetectionFailed(true);
       }
     } catch {
-      if (generation !== branchRequestGeneration.current) return;
+      if (request !== branchRequest.current) return;
       setDetectedBranch(null);
       setBranchDetectionFailed(true);
     }
   };
 
   const handleCreateProject = async () => {
-    const generation = ++createRequestGeneration.current;
-    setError(null);
     if (!newProject.name || !newProject.path) {
       setShowValidationErrors(true);
       return;
     }
+    const openedAs = opening.current;
     try {
       const projectToCreate = {
         ...newProject,
@@ -65,41 +66,36 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
       };
 
       const response = await API.projects.create(projectToCreate);
-      if (generation !== createRequestGeneration.current) {
-        // A completed creation still belongs in the sidebar, but must not
-        // close or navigate away from a newer dialog.
-        if (response.success && response.data) window.dispatchEvent(new Event('project-changed'));
-        return;
-      }
       if (!response.success || !response.data) {
-        setError(response.error || 'Failed to create project');
+        console.error('Failed to create project:', response.error);
+        showActionError('Could not add the project', response.error);
         return;
       }
-
-      const newProjectId = response.data.id;
-
-      // Reset form state and close
-      resetAndClose();
 
       // Dispatch event for ProjectSessionList to refresh
       window.dispatchEvent(new Event('project-changed'));
 
+      // The dialog was closed, and may be open again for another project: leave it and the view alone.
+      if (openedAs !== opening.current) return;
+
+      // Reset form state and close
+      resetAndClose();
+
       // Navigate to the new project
-      navigateToProject(newProjectId);
+      navigateToProject(response.data.id);
     } catch (e) {
-      if (generation !== createRequestGeneration.current) return;
-      setError(e instanceof Error ? e.message : 'Failed to create project');
+      console.error('Failed to create project:', e);
+      showActionError('Could not add the project', e);
     }
   };
 
   const resetAndClose = () => {
-    branchRequestGeneration.current += 1;
-    createRequestGeneration.current += 1;
+    branchRequest.current += 1;
+    opening.current += 1;
     setNewProject({ name: '', path: '', buildScript: '', runScript: '' });
     setDetectedBranch(null);
     setBranchDetectionFailed(false);
     setShowValidationErrors(false);
-    setError(null);
     onClose();
   };
 
@@ -112,7 +108,6 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
       <ModalHeader title="Add New Repository" icon={<FolderPlus className="w-5 h-5" />} />
       <ModalBody>
         <div className="space-y-6">
-          {error && <div role="alert" className="text-sm text-status-error">{error}</div>}
           <FieldWithTooltip
             label="Project Name"
             tooltip="A display name for this project in the sidebar"
@@ -178,9 +173,18 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
               <Card variant="bordered" padding="md">
                 <div className="flex items-center gap-2 text-sm text-text-secondary">
                   <GitBranch className="w-4 h-4" />
-                  <span className={`font-mono ${branchDetectionFailed ? 'text-status-error' : ''}`}>
-                    {detectedBranch ?? (branchDetectionFailed ? 'Could not detect a git branch' : 'Detecting...')}
-                  </span>
+                  {branchDetectionFailed ? (
+                    <span className="font-mono text-status-error">{detectedBranch ?? 'Could not detect a git branch'}</span>
+                  ) : (
+                    <SkeletonSwap loading={detectedBranch === null} skeleton={
+                      <>
+                        <LoadingStatus label="Detecting the git branch" />
+                        <Skeleton className="font-mono"><TextBone text="main" /></Skeleton>
+                      </>
+                    }>
+                      <span className="font-mono">{detectedBranch}</span>
+                    </SkeletonSwap>
+                  )}
                 </div>
               </Card>
             </FieldWithTooltip>

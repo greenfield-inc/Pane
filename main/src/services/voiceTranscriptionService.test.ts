@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigManager } from './configManager';
 import type { AnalyticsManager } from './analyticsManager';
-import { VoiceTranscriptionService } from './voiceTranscriptionService';
+import { checkDeepgramKey, VoiceTranscriptionService } from './voiceTranscriptionService';
 import { boundary, decodeBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 
 function requestBody<Value>(init: RequestInit | undefined, schema: BoundarySchema<Value>): Value {
@@ -17,6 +17,7 @@ function partialMock<Contract>(implementation: Partial<Contract>): Contract {
 describe('VoiceTranscriptionService', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it('accepts browser audio data URLs with MIME parameters', async () => {
@@ -160,6 +161,40 @@ describe('VoiceTranscriptionService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('says the key may not create tokens, and both ways out, when Deepgram forbids the grant', async () => {
+    // What Deepgram answers a key below the Member role, word for word.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"err_code":"FORBIDDEN","err_msg":"Insufficient permissions."}', { status: 403 })));
+    const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
+      getConfig: () => ({ deepgramApiKey: 'deepgram-test-key' }),
+      isVerbose: () => false,
+    }));
+
+    await expect(service.getDeepgramStreamingToken()).rejects.toMatchObject({
+      code: 'ERR_VOICE_TOKEN_FORBIDDEN',
+      message: 'Deepgram would not start live dictation with the key saved in Settings › Integrations (HTTP 403: Insufficient permissions.). It needs a key with the Member role or higher. Nothing was recorded.',
+      next: 'Save such a key there, or switch dictation to Recorded.',
+    });
+  });
+
+  it('quotes Deepgram\'s own words for any other refusal, not its raw JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"err_code":"INVALID_AUTH","err_msg":"Invalid credentials."}', { status: 401 })));
+    const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
+      getConfig: () => ({ deepgramApiKey: 'deepgram-test-key' }),
+      isVerbose: () => false,
+    }));
+
+    await expect(service.getDeepgramStreamingToken()).rejects.toThrow('Deepgram token grant failed: Invalid credentials.');
+  });
+
+  it('accepts a key that Deepgram lists projects for, without asking whether it may create tokens', async () => {
+    // Live dictation streams through this computer with the key itself, so a key below the Member role works.
+    const fetchMock = vi.fn(async (_url: string | URL | Request) => new Response('{"projects":[]}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(checkDeepgramKey('dg-key-0123456789abcdef')).resolves.toEqual({ result: 'accepted', message: 'Deepgram accepted this key.' });
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(['https://api.deepgram.com/v1/projects']);
+  });
+
   it('requires a Deepgram API key before granting streaming tokens', async () => {
     const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
       getConfig: () => ({}),
@@ -167,6 +202,59 @@ describe('VoiceTranscriptionService', () => {
     }));
 
     await expect(service.getDeepgramStreamingToken()).rejects.toThrow('Deepgram API key is not configured');
+  });
+
+  it('returns the raw recorded transcript, trimmed, when no OpenRouter key is set', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', '');
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const urlText = String(url);
+      expect(urlText).not.toContain('openrouter.ai');
+      if (urlText.includes('/storage/upload/initiate')) {
+        return Response.json({
+          file_url: 'https://v3b.fal.media/files/test/pane-voice.webm',
+          upload_url: 'https://v3b.fal.media/files/test/pane-voice.webm?upload=1',
+        });
+      }
+      if (urlText.includes('v3b.fal.media')) return new Response(null, { status: 200 });
+      return Response.json({ text: ' we should use type script ', chunks: [], languages: ['en'] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
+      getConfig: () => ({ falApiKey: 'fal-test-key' }),
+      isVerbose: () => false,
+    }));
+
+    const result = await service.transcribe({
+      audioDataUrl: 'data:audio/webm;base64,AAAA',
+      mimeType: 'audio/webm',
+      durationMs: 1_000,
+      language: 'en',
+    });
+
+    expect(result).toMatchObject({ mode: 'recorded', text: 'we should use type script' });
+    expect(result.cleanupModel).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('returns the raw streaming transcript, trimmed, when no OpenRouter key is set', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', '');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
+      getConfig: () => ({}),
+      isVerbose: () => false,
+    }));
+
+    await expect(service.finalizeStreaming({
+      rawText: '  i use gpt five point five  ',
+      durationMs: 2_000,
+      language: 'en',
+    })).resolves.toMatchObject({
+      mode: 'streaming',
+      rawText: '  i use gpt five point five  ',
+      text: 'i use gpt five point five',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('finalizes streaming transcripts through OpenRouter cleanup and tracks Deepgram metadata', async () => {
@@ -228,7 +316,7 @@ describe('VoiceTranscriptionService', () => {
       cleanupModel: 'google/gemini-3.1-flash-lite',
       rawText: 'i use gpt five point five medium high with claude opus',
       text: 'I use GPT-5.5 medium-high with Claude Opus.',
-      languages: ['en-US'],
+      languages: ['multi'],
       timings: {
         asrMs: 1_200,
         firstTranscriptMs: 350,
@@ -240,13 +328,14 @@ describe('VoiceTranscriptionService', () => {
       mode: 'streaming',
       provider: 'deepgram/nova-3',
       asr_provider: 'deepgram/nova-3',
-      language: 'en-US',
+      language: 'multi',
       audio_duration_ms: 2_000,
       audio_seconds: 2,
       asr_ms: 1_200,
       deepgram_ms: 1_200,
       time_to_first_transcript_ms: 350,
-      deepgram_cost: expect.any(Number),
+      // 2 s of Multilingual streaming at Deepgram's $0.0092 a minute.
+      deepgram_cost: 0.00030667,
       deepgram_cost_source: 'estimate',
       provider_cost_source: 'estimate',
       deepgram_request_id: 'dg-request-1',
@@ -258,5 +347,60 @@ describe('VoiceTranscriptionService', () => {
       openrouter_completion_tokens: 12,
       openrouter_total_tokens: 123,
     }));
+  });
+
+  it('passes AbortSignal timeouts to Deepgram token grant and OpenRouter cleanup and cancels upload body', async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const uploadBodyCancel = vi.fn().mockResolvedValue(undefined);
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      signals.push(init?.signal ?? undefined);
+      const target = String(url);
+      if (target.includes('/auth/grant')) {
+        return new Response(JSON.stringify({ access_token: 'dg-tok', expires_in: 30 }), { status: 200 });
+      }
+      if (target.includes('/storage/upload/initiate')) {
+        return new Response(JSON.stringify({ upload_url: 'https://cdn.fal.example/upload', file_url: 'https://cdn.fal.example/file.webm' }), { status: 200 });
+      }
+      if (target === 'https://cdn.fal.example/upload') {
+        const response = new Response('uploaded', { status: 200 });
+        if (response.body) vi.spyOn(response.body, 'cancel').mockImplementation(uploadBodyCancel);
+        return response;
+      }
+      if (target.includes('fal-ai/wizper')) {
+        return new Response(JSON.stringify({ text: 'hello world' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: 'Hello world.' } }],
+      }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
+      getConfig: () => ({
+        deepgramApiKey: 'dg-test-key',
+        falApiKey: 'fal-test-key',
+        openRouterApiKey: 'or-test-key',
+      }),
+      isVerbose: () => false,
+    }), partialMock<AnalyticsManager>({
+      track: vi.fn(),
+      categorizeDuration: (s: number) => `${s}s`,
+      categorizeNumber: (v: number) => `${v}`,
+    }));
+
+    const token = await service.getDeepgramStreamingToken();
+    expect(token.accessToken).toBe('dg-tok');
+
+    const result = await service.transcribe({
+      audioDataUrl: `data:audio/webm;base64,${Buffer.from('fake-audio').toString('base64')}`,
+      mimeType: 'audio/webm',
+      durationMs: 1_000,
+    });
+    expect(result.text).toBe('Hello world.');
+    expect(uploadBodyCancel).toHaveBeenCalledTimes(1);
+    expect(signals.length).toBe(5);
+    for (const signal of signals) {
+      expect(signal).toBeInstanceOf(AbortSignal);
+    }
   });
 });

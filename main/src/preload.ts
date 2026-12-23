@@ -1,11 +1,28 @@
+import type { DeviceInput } from '../../shared/types/devices';
+import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
+import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
+import type { SessionGroupInput } from '../../shared/types/sessionGroups';
+import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
+import type { TestNotificationResult } from '../../shared/types/notifications';
+import type { SetupFile, SetupSectionId } from '../../shared/types/setupTransfer';
+import type { SessionImportProgress, SessionImportRunResult, SessionImportScan } from '../../shared/types/sessionImport';
+import type { ChatTabAnswer, ChatTabCreate, ChatTabEvent, ChatTabSend, ChatTabView } from '../../shared/types/chatTab';
+import type { RestartToUpdateSource, RestartToUpdateState, UpdateRestoreResult } from '../../shared/types/updater';
 import { contextBridge, ipcRenderer } from 'electron';
+import { createPreferencesApi } from '../../shared/types/preferences';
 import { isDaemonOwnedChannel } from '../../shared/types/daemon';
+import { LAUNCH_INTRO_ARG } from '../../shared/constants/launchIntro';
+import { forwardedKeydownInit, type ForwardedKey } from '../../shared/utils/forwardedKey';
+import { SESSION_LIST_SUMMARY } from '../../shared/types/orchestrationSession';
+import type { ProfileSyncStatus } from '../../shared/types/profileSync';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL } from '../../shared/types/browser';
 import {
   WINDOW_CONTROLS_OVERLAY_ARG,
   type WindowControlsOverlayColors,
 } from './utils/windowControlsOverlay';
 import type { CreateSessionRequest, Session } from './types/session';
-import type { AppConfig, UpdateConfigRequest } from './types/config';
+import type { AppConfig } from './types/config';
+import type { UpdateConfigRequest } from '../../shared/types/config';
 import type { CreateProjectRequest, UpdateProjectRequest, Project } from '../../frontend/src/types/project';
 import type {
   RemoteDaemonClientRecord,
@@ -20,25 +37,45 @@ import type {
   RemoteHostSetupResult,
   RemoteHostSetupTerminalCommandResult,
   RemotePaneConnectionState,
+  RestorePhase,
+  RemoteConnectionCheckStage,
+  RemoteHostSetupProgress,
   RemotePaneConnectionProfile,
 } from '../../shared/types/remoteDaemon';
+import type { TailnetMachineList, WorkspaceAccessSummary, WorkspaceAccessUpdate } from '../../shared/types/workspaceAccess';
+import type { GlassesAccessState, GlassesRevokeEverywhereResult } from '../../shared/types/glasses';
+import type { VoiceKeyCheck } from '../../shared/voice/voiceKeys';
 import type { HostNavigationMemory } from '../../shared/types/hostNavigation';
 import type { SessionWorkspaceLayout } from '../../shared/types/sessionWorkspaceLayout';
-import type { ToolPanel } from '../../shared/types/panels';
+import type { PanelActivationRequest, SessionPanelLayout, ToolPanel } from '../../shared/types/panels';
+import type { PaneChatAgent } from '../../shared/types/paneChat';
 import type { DiffScope, FileDiffRequest } from '../../shared/types/gitDiff';
 import type { PanelAgentStatusEvent } from '../../shared/types/agentStatus';
+import type { NotifyCommand, NotifyNavigateTarget, NotifySnapshot, NotifyWindowSize } from '../../shared/types/notify';
+import type { RemoteScreenNoticeAction, RemoteScreenNoticeState } from '../../shared/types/remoteScreenNotice';
+import type { LinkedDocument } from '../../shared/types/linkedDocument';
+import type { MachineCommand, MachineConnectionsEvent, MachineLatency, MachineReadChannel, MachineResult, MachineState } from '../../shared/types/machineConnections';
+import { MACHINE_MIRROR_CHANNELS, type MachineChatEvent, type MachineMirrorListing } from '../../shared/types/machineMirror';
+import type { SessionSnapshot } from '../../shared/types/sessionSnapshot';
 import type {
   OrchestrationAssociationInput,
   OrchestrationSessionCreateInput,
+  OrchestrationSessionArchiveSelection,
   OrchestrationSessionSelector,
+  OrchestrationSessionProfileReloadRequest, OrchestrationSessionProfileSwitchRequest,
+  SessionActivity,
   OrchestrationSessionUpdateInput,
 } from '../../shared/types/orchestrationSession';
 import type { AgentUsageSnapshot } from '../../shared/types/agentUsage';
-import type { ResourceSnapshot } from '../../shared/types/resourceMonitor';
 import type { SubmitFeedbackRequest } from '../../shared/types/feedback';
 import type { RunpanePaneFocusRequestedEvent } from '../../shared/types/runpaneOrchestration';
 import type { PaneLinkTarget } from '../../shared/types/paneLinks';
+import type { ProjectEnvVarInput } from '../../shared/types/projectEnvVars';
 import type { ArchiveProgressSnapshot } from '../../shared/types/archiveProgress';
+import type { ListeningPortsSnapshot } from '../../shared/types/listeningPorts';
+import type { RelayLinkOpenedEvent, RelayPairedEvent, RelayStatus } from '../../shared/types/relay';
+import { START_LINK_ANSWER_CHANNEL, START_LINK_PENDING_CHANNEL, START_LINK_REQUEST_CHANNEL, type StartLinkAnswer, type StartLinkRequest } from '../../shared/types/startLinks';
+import type { SshRouteProgress } from './daemon/sshRouteSetup';
 import type {
   PanePermissionRequest as PermissionRequest,
   PanePermissionResponse as PermissionResponse,
@@ -47,7 +84,10 @@ import type {
 // The main build bundles this runtime dependency into preload.js; the sandbox
 // verification step rejects any remaining require other than Electron itself.
 import { boundary, decodeBoundary, type JsonObject } from '../../shared/validation/boundaryDecoder';
-import { decodeAppearanceSnapshotArg, type Theme } from '../../shared/types/appearance';
+import { decodeAppearanceSnapshotArg, type ThemeChoice } from '../../shared/types/appearance';
+import { decodeLaunchChatArg } from '../../shared/types/hostNavigation';
+import type { CustomThemeState } from '../../shared/types/customTheme';
+import type { TerminalSizeEvent } from '../../shared/types/terminalSize';
 
 interface LogEntry {
   timestamp: string;
@@ -190,90 +230,58 @@ ipcRenderer.on('ptyHost-port', (event) => {
   ptyHostPort = port;
 });
 
-// Bridge panel events from main process to renderer window as DOM CustomEvents
-// This allows React components to listen with `window.addEventListener('panel:event', ...)`
-try {
-  ipcRenderer.on('panel:event', (_event, data) => {
+// Channels main sends that reach the page as DOM CustomEvents of the same name, with the payload
+// in `detail`: components listen with `window.addEventListener('panel:event', ...)`.
+const DOM_EVENT_CHANNELS = [
+  'panel:event',
+  'project-script-changed',
+  'project-script-closing',
+  'script-session-changed',
+  'script-closing',
+  'browser-panel:popup-requested',
+  // A call runs on a browser tab: its hidden page paints while it does (P4).
+  'browser-panel:busy',
+  // The browser tabs agents hold: their pages stay alive while hidden (P4).
+  'browser-panel:held',
+  // An agent clicked in a browser tab's page: draw its cursor there.
+  'browser-panel:agent-cursor',
+  // A browser tab's page took keyboard focus (a click inside it never reaches this DOM).
+  'browser-panel:page-focused',
+  // Escape pressed in a page (a browser tab's, an approval's) while the Pane find bar searching it is open.
+  'browser-panel:find-escape',
+  'browser-panel:file-refused',
+  // A line under a browser tab's address bar: an app link to confirm, a sign-in sent out, a download.
+  BROWSER_TAB_NOTICE_CHANNEL,
+  // View live from a browser tab's page menu.
+  BROWSER_VIEW_LIVE_CHANNEL,
+  // A browser tab's zoom changed, and a zoom key meant for its page.
+  BROWSER_PAGE_ZOOM_CHANNEL,
+  BROWSER_PAGE_ZOOM_KEY_CHANNEL,
+  // A docs page's link that opens a new window.
+  'docs:open-link',
+];
+for (const channel of DOM_EVENT_CHANNELS) {
+  ipcRenderer.on(channel, (_event, detail) => {
     try {
-      window.dispatchEvent(new CustomEvent('panel:event', { detail: data }));
+      window.dispatchEvent(new CustomEvent(channel, { detail }));
     } catch (e) {
       // Do not let event dispatch failures break the app
-      console.error('Failed to dispatch panel:event to window:', e);
+      console.error(`Failed to dispatch ${channel} to window:`, e);
     }
   });
-
-  // Bridge project script events
-  ipcRenderer.on('project-script-changed', (_event, data) => {
-    try {
-      window.dispatchEvent(new CustomEvent('project-script-changed', { detail: data }));
-    } catch (e) {
-      console.error('Failed to dispatch project-script-changed to window:', e);
-    }
-  });
-
-  ipcRenderer.on('project-script-closing', (_event, data) => {
-    try {
-      window.dispatchEvent(new CustomEvent('project-script-closing', { detail: data }));
-    } catch (e) {
-      console.error('Failed to dispatch project-script-closing to window:', e);
-    }
-  });
-
-  // Bridge session script events (for consistency)
-  ipcRenderer.on('script-session-changed', (_event, data) => {
-    try {
-      window.dispatchEvent(new CustomEvent('script-session-changed', { detail: data }));
-    } catch (e) {
-      console.error('Failed to dispatch script-session-changed to window:', e);
-    }
-  });
-
-  ipcRenderer.on('script-closing', (_event, data) => {
-    try {
-      window.dispatchEvent(new CustomEvent('script-closing', { detail: data }));
-    } catch (e) {
-      console.error('Failed to dispatch script-closing to window:', e);
-    }
-  });
-
-  ipcRenderer.on('resource-monitor:update', (_event: Electron.IpcRendererEvent, data: ResourceSnapshot) => {
-    try {
-      window.dispatchEvent(new CustomEvent('resource-monitor:update', { detail: data }));
-    } catch (e) {
-      console.error('Failed to dispatch resource-monitor:update to window:', e);
-    }
-  });
-
-  // Bridge synthetic keydown events from main process (used for Ctrl+W interception
-  // and forwarding app hotkeys from webview panels whose keyboard events don't reach
-  // the renderer's window listener).
-  ipcRenderer.on('synthetic-keydown', (_event: Electron.IpcRendererEvent, data: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }) => {
-    try {
-      const target = document.activeElement || document.body;
-      target.dispatchEvent(new KeyboardEvent('keydown', {
-        key: data.key,
-        code: data.code,
-        ctrlKey: data.ctrlKey,
-        metaKey: data.metaKey,
-        shiftKey: data.shiftKey,
-        altKey: data.altKey,
-        bubbles: true,
-        cancelable: true,
-      }));
-    } catch (e) {
-      console.error('Failed to dispatch synthetic-keydown to window:', e);
-    }
-  });
-  ipcRenderer.on('browser-panel:popup-requested', (_event: Electron.IpcRendererEvent, data: { url: string; sourceSessionId: string; sourcePanelId: string }) => {
-    try {
-      window.dispatchEvent(new CustomEvent('browser-panel:popup-requested', { detail: data }));
-    } catch (e) {
-      console.error('Failed to dispatch browser-panel:popup-requested to window:', e);
-    }
-  });
-} catch {
-  // Ignore if IPC is not available for some reason
 }
+
+// Bridge synthetic keydown events from main process (used for Ctrl+W interception
+// and forwarding app hotkeys from webview panels whose keyboard events don't reach
+// the renderer's window listener).
+ipcRenderer.on('synthetic-keydown', (_event: Electron.IpcRendererEvent, data: ForwardedKey) => {
+  try {
+    const target = document.activeElement || document.body;
+    target.dispatchEvent(new KeyboardEvent('keydown', forwardedKeydownInit(data)));
+  } catch (e) {
+    console.error('Failed to dispatch synthetic-keydown to window:', e);
+  }
+});
 
 // In development mode, capture console logs and send them to main process for Claude Code debugging
 if (process.env.NODE_ENV !== 'production') {
@@ -334,7 +342,93 @@ function invokeIpc(channel: string, ...args: unknown[]) {
   return ipcRenderer.invoke(channel, ...args);
 }
 
+/** A subscriber to one channel main sends on: it hands the payload to the callback and returns its unsubscribe. */
+function on<Args extends unknown[] = []>(channel: string) {
+  return (callback: (...args: Args) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, ...args: Args) => callback(...args);
+    ipcRenderer.on(channel, listener);
+    return () => {
+      ipcRenderer.removeListener(channel, listener);
+    };
+  };
+}
+
+/** The same for a callback that takes nothing, whatever main sends. */
+const onSignal = (channel: string) => (callback: () => void): (() => void) => on(channel)(() => callback());
+
+let machineEventListeners = 0;
+let machineMirrorListeners = 0;
+
+// Main has no network event; a reconnecting remote host retries when the renderer sees the network return.
+window.addEventListener('online', () => ipcRenderer.send('remote-daemon:network-online'));
+
 contextBridge.exposeInMainWorld('electronAPI', {
+  /** The Profiles tab (T-63): this computer's Agent Farm plugins, their files and photos. */
+  profiles: {
+    list: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:list'),
+    read: (plugin: string, file: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:read', plugin, file),
+    save: (plugin: string, changes: { path: string; content: string }[]): Promise<IPCResponse> => ipcRenderer.invoke('profiles:save', plugin, changes),
+    newProfile: (name: string, agent: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:new-profile', name, agent),
+    newFile: (plugin: string, profile: string, kind: string, name: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:new-file', plugin, profile, kind, name),
+    restore: (plugin: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:restore', plugin),
+    photos: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:photos'),
+    setPhoto: (ref: string, svg: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:set-photo', ref, svg),
+    removePhoto: (ref: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:remove-photo', ref),
+    setDetails: (plugin: string, profile: string, details: { title: string; description: string }): Promise<IPCResponse> => ipcRenderer.invoke('profiles:set-details', plugin, profile, details),
+    parseYaml: (source: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:parse-yaml', source),
+    dismissRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:dismiss-recovery', id),
+    openRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:open-recovery', id),
+    syncStatus: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-status'),
+    syncNow: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-now'),
+    /** Each computer's sync state, whenever a sync starts or ends (T-63 PR 6). */
+    onSyncStatus: on<[status: ProfileSyncStatus]>('profiles:sync-status'),
+    /** A profile changed here: a save, or one that arrived from another computer. */
+    onChanged: onSignal('profiles:changed'),
+  },
+  /** Settings → Secrets: this computer's Pane secret store. Values go in only; nothing returns one. */
+  paneSecrets: {
+    list: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:list'),
+    set: (project: string, name: string, value: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set', project, name, value, website),
+    edit: (project: string, name: string, edit: PaneSecretEdit): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:edit', project, name, edit),
+    delete: (project: string, name: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:delete', project, name),
+    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-reference', project, name, reference, website),
+    startLease: (request: SecretLeaseStartRequest): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:start-lease', request),
+    endLease: (leaseId: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-lease', leaseId),
+    endAllLeases: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-all-leases'),
+    setLeaseLength: (project: string, lengthMs: number): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-lease-length', project, lengthMs),
+    setMoveVault: (vault: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-move-vault', vault),
+    listVaults: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:list-vaults'),
+    moveToOnePassword: (project: string, name: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:move-to-1password', project, name),
+    /** Fires when leases start, renew or end here or on a machine this desktop follows. Carries no values. */
+    onChanged: onSignal('pane-secrets:changed'),
+  },
+  /** The device tab (docs/DEVICES.md): the local screen, frames, and the person's own controls. */
+  devices: {
+    input: (panelId: string, input: DeviceInput): Promise<IPCResponse> => invokeIpc('devices:input', panelId, input),
+    frame: (panelId: string, maxPx?: number): Promise<IPCResponse> => invokeIpc('devices:frame', panelId, maxPx),
+    frameRate: (panelId: string): Promise<IPCResponse> => invokeIpc('devices:frame-rate', panelId),
+    controls: (panelId: string): Promise<IPCResponse> => invokeIpc('devices:controls', panelId),
+    capture: (panelId: string, image?: string): Promise<IPCResponse> => invokeIpc('devices:capture', panelId, image),
+    stage: (panelId: string, agentPanelId: string, text: string): Promise<IPCResponse> => invokeIpc('devices:stage', panelId, agentPanelId, text),
+    record: (panelId: string, action: 'start' | 'stop'): Promise<IPCResponse> => invokeIpc('devices:record', panelId, action),
+    logs: (panelId: string, since: number): Promise<IPCResponse> => invokeIpc('devices:logs', panelId, since),
+    driver: (panelId: string, who: 'person' | 'agent'): Promise<IPCResponse> => invokeIpc('devices:driver', panelId, who),
+    visible: (panelId: string, clientId: string, visible: boolean): Promise<IPCResponse> => invokeIpc('devices:visible', panelId, clientId, visible),
+    takeOver: (panelId: string): Promise<IPCResponse> => invokeIpc('devices:take-over', panelId),
+    power: (panelId: string, action: 'boot' | 'restart' | 'shutdown'): Promise<IPCResponse> => invokeIpc('devices:power', panelId, action),
+    settings: (): Promise<IPCResponse> => ipcRenderer.invoke('device-settings:get'),
+    updateSettings: (patch: { enabled?: boolean; iosMachineId?: string | null; maxBooted?: number }): Promise<IPCResponse> => ipcRenderer.invoke('device-settings:update', patch),
+  },
+  /** Live dictation through the main process, which holds the key (main/src/ipc/dictationStream.ts). */
+  dictationStream: {
+    open: (): Promise<string> => ipcRenderer.invoke('dictation-stream:open'),
+    send: (streamId: string, data: string | Uint8Array): void => ipcRenderer.send('dictation-stream:send', streamId, data),
+    close: (streamId: string): void => ipcRenderer.send('dictation-stream:close', streamId),
+    onMessage: on<[streamId: string, text: string]>('dictation-stream:message'),
+    onClosed: on<[streamId: string]>('dictation-stream:closed'),
+  },
+  onNotesChanged: onSignal('notes:changed'),
+  preferences: createPreferencesApi(invokeIpc),
   // Generic invoke method for direct IPC calls
   invoke: (channel: string, ...args: unknown[]) => invokeIpc(channel, ...args),
   
@@ -349,11 +443,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // its first render instead of awaiting IPC and flashing the wrong layout.
   windowControlsOverlayEnabled: process.argv.includes(WINDOW_CONTROLS_OVERLAY_ARG),
   appearanceSnapshot: decodeAppearanceSnapshotArg(process.argv),
+  // The chat this launch reopens, drawn in the window's first frame (frontend/index.html).
+  launchChat: decodeLaunchChatArg(process.argv),
+  // This launch plays the first-launch animation (main decided; frontend/index.html puts up its ground).
+  launchIntro: process.argv.includes(LAUNCH_INTRO_ARG),
   setTitleBarOverlay: (colors: WindowControlsOverlayColors): Promise<IPCResponse> =>
     invokeIpc('window:set-title-bar-overlay', colors),
-  setBackgroundColor: (payload: { theme: Theme; color: string }): Promise<IPCResponse> =>
+  setBackgroundColor: (payload: { theme: ThemeChoice; color: string }): Promise<IPCResponse> =>
     invokeIpc('window:set-background-color', payload),
-  // The window stays hidden until the first render with data; see createWindow.
+  // This machine's Custom theme (custom-theme.json); never the remote host's.
+  customTheme: {
+    get: (): Promise<IPCResponse<CustomThemeState>> => ipcRenderer.invoke('custom-theme:get'),
+    reset: (): Promise<IPCResponse> => ipcRenderer.invoke('custom-theme:reset'),
+  },
+  // The first render with data: main then sends menu actions and pane:// links; see createWindow.
   notifyRendererReady: (): void => ipcRenderer.send('window:renderer-ready'),
 
   // Version checking
@@ -368,10 +471,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     installUpdate: (): Promise<IPCResponse> => invokeIpc('updater:install-update'),
     copyUpdateCommand: (): Promise<IPCResponse> => invokeIpc('updater:copy-update-command'),
     openTerminalWithCommand: (): Promise<IPCResponse> => invokeIpc('updater:open-terminal-with-command'),
+    getRestartState: (): Promise<IPCResponse<RestartToUpdateState>> => invokeIpc('updater:get-restart-state'),
+    restartToUpdate: (source: RestartToUpdateSource): Promise<IPCResponse> => invokeIpc('updater:restart-to-update', source),
+    snooze: (): Promise<IPCResponse<RestartToUpdateState>> => invokeIpc('updater:snooze'),
+    setTonight: (enabled: boolean): Promise<IPCResponse<RestartToUpdateState>> => invokeIpc('updater:set-tonight', enabled),
+    takeRestoreResult: (): Promise<IPCResponse<UpdateRestoreResult | null>> => invokeIpc('updater:take-restore-result'),
   },
 
   // System utilities
   openExternal: (url: string): Promise<IPCResponse> => invokeIpc('openExternal', url),
+  openLocalPage: (fileUrl: string, panelId?: string): Promise<IPCResponse> => invokeIpc('openLocalPage', fileUrl, panelId),
 
   feedback: {
     submit: (request: SubmitFeedbackRequest): Promise<IPCResponse> => invokeIpc('feedback:submit', request),
@@ -389,22 +498,107 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }): Promise<IPCResponse> => invokeIpc('diagnostics:renderer-fatal', payload),
   },
 
+  // Files linked from approvals and to-dos (the channel keeps its old name for older phones and machines)
+  documents: {
+    readDoc: (file: string): Promise<LinkedDocument> => invokeIpc('autopilot:read-doc', file),
+  },
+
+  chatTab: {
+    onReconnect: (callback: () => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, state: RemotePaneConnectionState) => { if (state.status === 'connected') callback(); };
+      ipcRenderer.on('remote-daemon:connection-state-changed', listener);
+      return () => ipcRenderer.removeListener('remote-daemon:connection-state-changed', listener);
+    },
+    create: (request: ChatTabCreate) => invokeIpc('chat-tab:create', request),
+    switch: (panelId: string) => invokeIpc('chat-tab:switch', panelId),
+    previewSessionSwitch: (sessionId: string) => invokeIpc('chat-tab:preview-session-switch', sessionId),
+    switchSession: (sessionId: string, panelIds: string[]) => invokeIpc('chat-tab:switch-session', sessionId, panelIds),
+    get: (panelId: string, limit?: number, options?: { start?: boolean }) => (options ? invokeIpc('chat-tab:get', panelId, limit ?? null, options) : invokeIpc('chat-tab:get', panelId, limit)),
+    history: (panelId: string, before: number, limit: number) => invokeIpc('chat-tab:history', panelId, before, limit),
+    send: (panelId: string, request: ChatTabSend) => invokeIpc('chat-tab:send', panelId, request),
+    receipt: (panelId: string, operationId: string) => invokeIpc('chat-tab:receipt', panelId, operationId).then(receipt => receipt ?? undefined),
+    unqueue: (panelId: string, operationId: string) => invokeIpc('chat-tab:unqueue', panelId, operationId),
+    sendNow: (panelId: string, operationId: string) => invokeIpc('chat-tab:send-now', panelId, operationId),
+    editQueued: (panelId: string, operationId: string, text: string) => invokeIpc('chat-tab:edit-queued', panelId, operationId, text),
+    clear: (panelId: string) => invokeIpc('chat-tab:clear', panelId),
+    stopTask: (panelId: string, taskId: string) => invokeIpc('chat-tab:stop-task', panelId, taskId),
+    configure: (panelId: string, configId: string, value: string) => invokeIpc('chat-tab:configure', panelId, configId, value),
+    cancel: (panelId: string) => invokeIpc('chat-tab:cancel', panelId),
+    permission: (panelId: string, requestId: string, optionId: string) => invokeIpc('chat-tab:permission', panelId, requestId, optionId),
+    answer: (panelId: string, questionId: string, response: ChatTabAnswer) => invokeIpc('chat-tab:answer', panelId, questionId, response),
+    restart: (panelId: string) => invokeIpc('chat-tab:restart', panelId),
+    conversations: (panelId: string) => invokeIpc('chat-tab:conversations', panelId),
+    resume: (panelId: string, sessionId: string) => invokeIpc('chat-tab:resume', panelId, sessionId),
+    dismissBanner: (panelId: string) => invokeIpc('chat-tab:dismiss-banner', panelId),
+    files: (panelId: string, query: string) => invokeIpc('chat-tab:files', panelId, query),
+    signIn: (panelId: string) => invokeIpc('chat-tab:sign-in', panelId),
+    keys: () => invokeIpc('chat-tab:keys'),
+    setKey: (agent: string, key: string | null) => invokeIpc('chat-tab:set-key', agent, key),
+    agents: () => invokeIpc('chat-tab:agents'),
+    profiles: () => invokeIpc('chat-tab:profiles'),
+    registry: (refresh?: boolean) => invokeIpc('chat-tab:registry', refresh ?? false),
+    installAgent: (id: string, options?: { allowUnverified?: boolean }) => invokeIpc('chat-tab:install-agent', id, options ?? {}),
+    removeAgent: (id: string) => invokeIpc('chat-tab:remove-agent', id),
+    onEvent: on<[event: ChatTabEvent]>('chat-tab:event'),
+    onState: (callback: (view: ChatTabView) => void) => {
+      // chat-tab:view carries every agent's view; a host from before it (remote mode) sends only
+      // chat-tab:state. A view seen on both is harmless: the viewer keeps the newest.
+      const listener = (_event: Electron.IpcRendererEvent, view: ChatTabView) => callback(view);
+      ipcRenderer.on('chat-tab:view', listener);
+      ipcRenderer.on('chat-tab:state', listener);
+      return () => {
+        ipcRenderer.removeListener('chat-tab:view', listener);
+        ipcRenderer.removeListener('chat-tab:state', listener);
+      };
+    },
+  },
   paneChat: {
     getOrCreate: (): Promise<IPCResponse> => invokeIpc('pane-chat:get-or-create'),
-    setAgent: (agent: 'claude' | 'codex' | 'cursor'): Promise<IPCResponse> => invokeIpc('pane-chat:set-agent', agent),
+    setAgent: (agent: PaneChatAgent): Promise<IPCResponse> => invokeIpc('pane-chat:set-agent', agent),
+    introOffer: (): Promise<IPCResponse<{ eligible: boolean; openingPromptAtLaunch: boolean }>> => invokeIpc('pane-chat:intro-offer'),
+  },
+  sshHosts: {
+    list: (): Promise<IPCResponse> => invokeIpc('ssh-hosts:list'),
+    open: (alias: string, newTab: boolean): Promise<IPCResponse> => invokeIpc('ssh-hosts:open', alias, newTab),
   },
 
   orchestrationSessions: {
     runtimes: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:runtimes'),
-    list: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:list'),
-    select: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:select', selector),
-    create: (input: OrchestrationSessionCreateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:create', input),
-    get: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:get', selector),
+    // The renderer's list reads summaries (T-127); a Session's activity log and profile come with `get`.
+    list: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:list', SESSION_LIST_SUMMARY),
+    select: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:select', selector, SESSION_LIST_SUMMARY),
+    create: (input: OrchestrationSessionCreateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:create', input, { chatTabs: true, chatAgents: true }),
+    get: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:get', selector, { chatTabs: true, chatAgents: true }),
+    peek: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:peek', selector, { chatTabs: true, chatAgents: true }),
+    open: (selector: OrchestrationSessionSelector, options?: { select?: boolean }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:open', selector, { chatTabs: true, chatAgents: true }, options ?? {}),
     update: (selector: OrchestrationSessionSelector, input: OrchestrationSessionUpdateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:update', selector, input),
-    setAgent: (selector: OrchestrationSessionSelector, agent: 'claude' | 'codex' | 'cursor'): Promise<IPCResponse> => invokeIpc('orchestration-sessions:set-agent', selector, agent),
+    reorder: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reorder', { sessionIds }, SESSION_LIST_SUMMARY),
+    setAgent: (selector: OrchestrationSessionSelector, agent: PaneChatAgent): Promise<IPCResponse> => invokeIpc('orchestration-sessions:set-agent', selector, agent),
+    switchProfile: (selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:switch-profile', selector, request),
+    reloadProfile: (selector: OrchestrationSessionSelector, request?: OrchestrationSessionProfileReloadRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reload-profile', selector, request),
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:associate', selector, association),
     detach: (selector: OrchestrationSessionSelector, paneId?: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:detach', selector, paneId),
     overview: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:overview', selector),
+    activityList: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:activity-list'),
+    archivePreview: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:archive-preview', selector),
+    archive: (selector: OrchestrationSessionSelector, selection: OrchestrationSessionArchiveSelection): Promise<IPCResponse> => invokeIpc('orchestration-sessions:archive', selector, selection),
+    snooze: (selector: OrchestrationSessionSelector, request: { until: number; message?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:snooze', selector, request),
+    wake: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:wake', selector),
+    saveTrigger: (selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:save-trigger', selector, input),
+    previewSchedule: (cron: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:preview-schedule', cron),
+    deleteTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:delete-trigger', selector, { id }),
+    runTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:run-trigger', selector, { id }),
+    seeTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:see-trigger', selector, { id }),
+  },
+
+  // Session Groups: the tiles above the Sessions list (docs/SESSIONS.md)
+  sessionGroups: {
+    list: (): Promise<IPCResponse> => invokeIpc('session-groups:list'),
+    create: (input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:create', input),
+    update: (group: string, input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:update', { group }, input),
+    delete: (group: string): Promise<IPCResponse> => invokeIpc('session-groups:delete', { group }),
+    reorder: (ids: string[]): Promise<IPCResponse> => invokeIpc('session-groups:reorder', { ids }),
+    assign: (sessionIds: string[], group: string | null): Promise<IPCResponse> => invokeIpc('session-groups:assign', { sessionIds, group }),
   },
 
   // Token usage, cost and rate-limit reporting
@@ -414,13 +608,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     rescan: (): Promise<IPCResponse> => invokeIpc('usage:rescan'),
   },
 
+  // Bring sessions from other agent tools into Pane
+  sessionImport: {
+    scan: (): Promise<SessionImportScan> => invokeIpc('session-import:scan'),
+    run: (keys: string[]): Promise<SessionImportRunResult> => invokeIpc('session-import:run', keys),
+    progress: (): Promise<SessionImportProgress> => invokeIpc('session-import:progress'),
+  },
+
   // Leaderboard opt-in and submission
   leaderboard: {
     getStatus: (): Promise<IPCResponse> => invokeIpc('leaderboard:get-status'),
     join: (): Promise<IPCResponse> => invokeIpc('leaderboard:join'),
     leave: (): Promise<IPCResponse> => invokeIpc('leaderboard:leave'),
     sendNow: (): Promise<IPCResponse> => invokeIpc('leaderboard:send-now'),
-    fetch: (): Promise<IPCResponse> => invokeIpc('leaderboard:fetch'),
+    fetch: (window?: '7d' | '30d'): Promise<IPCResponse> => invokeIpc('leaderboard:fetch', window),
   },
 
   // Image export (save-to-file / OS share sheet)
@@ -429,6 +630,31 @@ contextBridge.exposeInMainWorld('electronAPI', {
       invokeIpc('export:save-image', data, defaultFilename),
     shareImage: (data: string, filename: string): Promise<IPCResponse> =>
       invokeIpc('export:share-image', data, filename),
+  },
+
+  // Settings › Import & Export: always this computer's setup
+  setup: {
+    summary: (): Promise<IPCResponse> => invokeIpc('setup:summary'),
+    export: (sections: SetupSectionId[]): Promise<IPCResponse> => invokeIpc('setup:export', sections),
+    chooseImport: (): Promise<IPCResponse> => invokeIpc('setup:choose-import'),
+    preview: (file: SetupFile, fileName: string): Promise<IPCResponse> => invokeIpc('setup:preview', file, fileName),
+  },
+
+  // To-dos (D-409): every to-do on this machine
+  todos: {
+    snapshot: (): Promise<IPCResponse> => invokeIpc('todos:snapshot'),
+    detail: (number: number): Promise<IPCResponse> => invokeIpc('todos:detail', number),
+    create: (input: TodoCreateInput): Promise<IPCResponse> => invokeIpc('todos:create', input),
+    act: (action: TodoAction): Promise<IPCResponse> => invokeIpc('todos:act', action),
+  },
+  // Agent-to-agent messages (T-104): one tab's messages, sent and received, newest first
+  agentMessages: {
+    forPanel: (panelId: string, page?: { before?: string | number; limit?: number }): Promise<IPCResponse> => invokeIpc('agent-messages:for-panel', panelId, page ?? {}),
+  },
+  // Mission Control — live overview of every agent pane across all sessions
+  missionControl: {
+    listAgents: (options?: { includeArchived?: boolean }): Promise<IPCResponse> => invokeIpc('mission-control:list-agents', options),
+    snapshots: (request: { panelIds: string[]; maxLines?: number }): Promise<IPCResponse> => invokeIpc('mission-control:snapshots', request),
   },
 
   // Session management
@@ -516,6 +742,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     
     // Reorder operations
     reorder: (sessionOrders: Array<{ id: string; displayOrder: number }>): Promise<IPCResponse> => invokeIpc('sessions:reorder', sessionOrders),
+    reorderInProject: (projectId: number, paneIds: string[]): Promise<IPCResponse> => invokeIpc('sessions:reorder-in-project', { projectId, paneIds }),
+    sortPanes: (order: 'newest' | 'oldest'): Promise<IPCResponse> => invokeIpc('sessions:sort-panes', { order }),
+    getPaneOrder: (): Promise<IPCResponse> => invokeIpc('sessions:get-pane-order'),
     
     // Image operations
     saveImages: (sessionId: string, images: Array<{ name: string; dataUrl: string; type: string }>): Promise<string[]> => invokeIpc('sessions:save-images', sessionId, images),
@@ -526,7 +755,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // Log operations
     getLogs: (sessionId: string): Promise<IPCResponse> => invokeIpc('sessions:get-logs', sessionId),
     clearLogs: (sessionId: string): Promise<IPCResponse> => invokeIpc('sessions:clear-logs', sessionId),
-    addLog: (sessionId: string, entry: LogEntry): Promise<IPCResponse> => invokeIpc('sessions:add-log', sessionId, entry),
   },
 
   // Project management
@@ -561,6 +789,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
      * Used by `PanelTabBar` to start/stop the dev server for a session.
      */
     resolveRunScript: (sessionId: string): Promise<IPCResponse> => invokeIpc('projects:resolve-run-script', sessionId),
+    /** The project's environment variables. Pane secret and keychain variables carry only their reference, never the value. */
+    getEnvVars: (projectId: number): Promise<IPCResponse> => invokeIpc('projects:get-env-vars', projectId),
+    /** Replace the project's environment variables. A typed secret is stored as a Pane secret and dropped. */
+    setEnvVars: (projectId: number, variables: ProjectEnvVarInput[]): Promise<IPCResponse> => invokeIpc('projects:set-env-vars', projectId, variables),
   },
 
   // Git operations
@@ -589,9 +821,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getSessionPreferences: (): Promise<IPCResponse> => invokeIpc('config:get-session-preferences'),
     updateSessionPreferences: (preferences: AppConfig['sessionCreationPreferences']): Promise<IPCResponse> => invokeIpc('config:update-session-preferences', preferences),
     getMonospaceFonts: (): Promise<IPCResponse> => invokeIpc('config:get-monospace-fonts'),
+    chooseApnsKey: (): Promise<IPCResponse<{ privateKey: string; keyId: string | null } | null>> => invokeIpc('dialog:open-apns-key'),
+    checkDeepgramKey: (key: string): Promise<VoiceKeyCheck> => invokeIpc('config:check-deepgram-key', key),
   },
 
   remoteDaemon: {
+    restoreComplete: (restoreId: number, error?: string, phases?: RestorePhase[]): Promise<void> => ipcRenderer.invoke('remote-daemon:restore-complete', restoreId, error, phases),
+    /** The renderer now handles restorations; main resends one it sent too early. */
+    restoreReady: (): void => ipcRenderer.send('remote-daemon:restore-ready'),
     getConfig: (): Promise<IPCResponse<RemoteDaemonConfig>> => invokeIpc('remote-daemon:get-config'),
     getConnectionState: (): Promise<IPCResponse<RemotePaneConnectionState>> => invokeIpc('remote-daemon:get-connection-state'),
     getHostState: (): Promise<IPCResponse<RemoteDaemonHostRuntimeState>> => invokeIpc('remote-daemon:get-host-state'),
@@ -626,16 +863,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
       invokeIpc('remote-daemon:delete-connection-profile', profileId),
     updateClientState: (updates: Partial<Pick<RemoteDaemonClientSettings, 'activeProfileId' | 'mode'>>): Promise<IPCResponse<RemoteDaemonClientSettings>> =>
       invokeIpc('remote-daemon:update-client-state', updates),
-    onConnectionStateChanged: (callback: (state: RemotePaneConnectionState) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, state: RemotePaneConnectionState) => callback(state);
-      ipcRenderer.on('remote-daemon:connection-state-changed', wrappedCallback);
-      return () => ipcRenderer.removeListener('remote-daemon:connection-state-changed', wrappedCallback);
-    },
-    onHostStateChanged: (callback: (state: RemoteDaemonHostRuntimeState) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, state: RemoteDaemonHostRuntimeState) => callback(state);
-      ipcRenderer.on('remote-daemon:host-state-changed', wrappedCallback);
-      return () => ipcRenderer.removeListener('remote-daemon:host-state-changed', wrappedCallback);
-    },
+    getWorkspaceAccess: (): Promise<IPCResponse<WorkspaceAccessSummary>> => invokeIpc('remote-daemon:get-workspace-access'),
+    updateWorkspaceAccess: (update: WorkspaceAccessUpdate): Promise<IPCResponse<WorkspaceAccessSummary>> =>
+      invokeIpc('remote-daemon:update-workspace-access', update),
+    listTailnetMachines: (): Promise<IPCResponse<TailnetMachineList>> => invokeIpc('remote-daemon:list-tailnet-machines'),
+    getGlasses: (): Promise<IPCResponse<GlassesAccessState>> => invokeIpc('remote-daemon:get-glasses'),
+    revokeGlasses: (id: string): Promise<IPCResponse<GlassesAccessState>> => invokeIpc('remote-daemon:revoke-glasses', id),
+    revokeGlassesEverywhere: (phoneId: string): Promise<IPCResponse<GlassesRevokeEverywhereResult>> =>
+      invokeIpc('remote-daemon:revoke-glasses-everywhere', phoneId),
+    setGlassesOrigin: (update: { origin: string; allowed: boolean }): Promise<IPCResponse<GlassesAccessState>> =>
+      invokeIpc('remote-daemon:set-glasses-origin', update),
+    saveTailnetMachine: (input: { name: string; password?: string }): Promise<IPCResponse<RemotePaneConnectionProfile>> =>
+      invokeIpc('remote-daemon:save-tailnet-machine', input),
+    runCheckFix: (checkId: number, stage: RemoteConnectionCheckStage): Promise<IPCResponse<RemotePaneConnectionState>> =>
+      invokeIpc('remote-daemon:run-check-fix', { checkId, stage }),
+    cancelSwitch: (computerId: string): Promise<IPCResponse<{ cancelled: boolean; outcome?: 'cancelled' | 'committed' | 'nothing' }>> =>
+      invokeIpc('remote-daemon:cancel-switch', computerId),
+    onSetupProgress: on<[progress: RemoteHostSetupProgress]>('remote-daemon:setup-progress'),
+    onConnectionStateChanged: on<[state: RemotePaneConnectionState]>('remote-daemon:connection-state-changed'),
+    onHostStateChanged: on<[state: RemoteDaemonHostRuntimeState]>('remote-daemon:host-state-changed'),
   },
 
   // Prompts
@@ -663,31 +909,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getPending: (): Promise<IPCResponse<PermissionRequest[]>> => invokeIpc('permission:getPending'),
   },
 
-  // Stravu OAuth integration
-  stravu: {
-    getConnectionStatus: (): Promise<IPCResponse> => invokeIpc('stravu:get-connection-status'),
-    initiateAuth: (): Promise<IPCResponse> => invokeIpc('stravu:initiate-auth'),
-    checkAuthStatus: (sessionId: string): Promise<IPCResponse> => invokeIpc('stravu:check-auth-status', sessionId),
-    disconnect: (): Promise<IPCResponse> => invokeIpc('stravu:disconnect'),
-    getNotebooks: (): Promise<IPCResponse> => invokeIpc('stravu:get-notebooks'),
-    getNotebook: (notebookId: string): Promise<IPCResponse> => invokeIpc('stravu:get-notebook', notebookId),
-    searchNotebooks: (query: string, limit?: number): Promise<IPCResponse> => invokeIpc('stravu:search-notebooks', query, limit),
-  },
-
   // Dashboard
   dashboard: {
     getProjectStatus: (projectId: number): Promise<IPCResponse> => invokeIpc('dashboard:get-project-status', projectId),
     getProjectStatusProgressive: (projectId: number): Promise<IPCResponse> => invokeIpc('dashboard:get-project-status-progressive', projectId),
-    onUpdate: (callback: (data: DashboardUpdateData) => void) => {
-      const subscription = (_event: Electron.IpcRendererEvent, data: DashboardUpdateData) => callback(data);
-      ipcRenderer.on('dashboard:update', subscription);
-      return () => ipcRenderer.removeListener('dashboard:update', subscription);
-    },
-    onSessionUpdate: (callback: (data: DashboardUpdateData) => void) => {
-      const subscription = (_event: Electron.IpcRendererEvent, data: DashboardUpdateData) => callback(data);
-      ipcRenderer.on('dashboard:session-update', subscription);
-      return () => ipcRenderer.removeListener('dashboard:session-update', subscription);
-    },
+    onUpdate: on<[data: DashboardUpdateData]>('dashboard:update'),
+    onSessionUpdate: on<[data: DashboardUpdateData]>('dashboard:session-update'),
   },
 
   // Onboarding
@@ -699,17 +926,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     writeGitHubAuthTerminal: (terminalId: string, data: string): Promise<IPCResponse> => invokeIpc('onboarding:write-github-auth-pty', terminalId, data),
     resizeGitHubAuthTerminal: (terminalId: string, cols: number, rows: number): Promise<IPCResponse> => invokeIpc('onboarding:resize-github-auth-pty', terminalId, cols, rows),
     killGitHubAuthTerminal: (terminalId: string): Promise<IPCResponse> => invokeIpc('onboarding:kill-github-auth-pty', terminalId),
-    onGitHubAuthTerminalOutput: (callback: (data: { terminalId: string; data: string }) => void): (() => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { terminalId: string; data: string }) => callback(data);
-      ipcRenderer.on('onboarding:github-auth-pty-output', wrappedCallback);
-      return () => ipcRenderer.removeListener('onboarding:github-auth-pty-output', wrappedCallback);
-    },
-    onGitHubAuthTerminalExit: (callback: (data: { terminalId: string; exitCode: number; signal: number | null }) => void): (() => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { terminalId: string; exitCode: number; signal: number | null }) => callback(data);
-      ipcRenderer.on('onboarding:github-auth-pty-exit', wrappedCallback);
-      return () => ipcRenderer.removeListener('onboarding:github-auth-pty-exit', wrappedCallback);
-    },
+    onGitHubAuthTerminalOutput: on<[data: { terminalId: string; data: string }]>('onboarding:github-auth-pty-output'),
+    onGitHubAuthTerminalExit: on<[data: { terminalId: string; exitCode: number; signal: number | null }]>('onboarding:github-auth-pty-exit'),
     setupDefaultRepo: (): Promise<IPCResponse> => invokeIpc('onboarding:setup-default-repo'),
+    findRepos: (): Promise<IPCResponse> => invokeIpc('onboarding:find-repos'),
+    findWslRepos: (distro: string): Promise<IPCResponse> => invokeIpc('onboarding:find-wsl-repos', distro),
+    checkFolder: (folder: string): Promise<IPCResponse> => invokeIpc('onboarding:check-folder', folder),
+    findAgents: (): Promise<IPCResponse> => invokeIpc('onboarding:find-agents'),
+    firstSteps: (): Promise<IPCResponse> => invokeIpc('onboarding:first-steps'),
     supportProject: (): Promise<IPCResponse> => invokeIpc('onboarding:support-project'),
   },
 
@@ -720,314 +944,142 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveExpandedProjects: (projectIds: number[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-projects', projectIds),
     saveExpandedFolders: (folderIds: string[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-folders', folderIds),
     saveSessionSortAscending: (ascending: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-session-sort-ascending', ascending),
-    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories', expanded: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-sidebar-section-expanded', section, expanded),
+    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-sidebar-section-expanded', section, expanded),
+    saveExpandedSessions: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-sessions', sessionIds),
+    saveExpandedArchivedProjects: (projectIds: number[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-archived-projects', projectIds),
     // Per-host navigation memory. The caller names the host because the renderer
     // can still be showing the outgoing host while main has switched runtimes.
     getNavigationMemory: (hostId: string | null): Promise<IPCResponse> => invokeIpc('ui-state:get-navigation-memory', hostId),
     saveNavigationMemory: (hostId: string | null, memory: HostNavigationMemory): Promise<IPCResponse> => invokeIpc('ui-state:save-navigation-memory', hostId, memory),
+    // The chat tab a launch reopens, or null for Home.
+    getLaunchChat: (): Promise<IPCResponse> => invokeIpc('ui-state:get-launch-chat'),
     // Per-host Session tiling, the layout counterpart of navigation memory.
     getSessionWorkspaceLayout: (hostId: string | null): Promise<IPCResponse> => invokeIpc('ui-state:get-session-workspace-layout', hostId),
     saveSessionWorkspaceLayout: (hostId: string | null, layout: SessionWorkspaceLayout | null): Promise<IPCResponse> => invokeIpc('ui-state:save-session-workspace-layout', hostId, layout),
+    // Per-host, per-Pane split and tabs this desktop last showed.
+    getPaneLayout: (hostId: string | null, paneId: string): Promise<IPCResponse> => invokeIpc('ui-state:get-pane-layout', hostId, paneId),
+    savePaneLayout: (hostId: string | null, paneId: string, layout: SessionPanelLayout | null): Promise<IPCResponse> => invokeIpc('ui-state:save-pane-layout', hostId, paneId, layout),
   },
 
   // Event listeners for real-time updates
   events: {
-    onPermissionRequest: (callback: (request: PermissionRequest) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, request: PermissionRequest) => callback(request);
-      ipcRenderer.on('permission:request', wrappedCallback);
-      return () => ipcRenderer.removeListener('permission:request', wrappedCallback);
-    },
-    onPermissionResolved: (callback: (event: PermissionResolvedEvent) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, event: PermissionResolvedEvent) => callback(event);
-      ipcRenderer.on('permission:resolved', wrappedCallback);
-      return () => ipcRenderer.removeListener('permission:resolved', wrappedCallback);
-    },
+    /** Config changed in main (Settings, another window, or a hand edit of config.json). */
+    onCustomThemeUpdated: on<[state: CustomThemeState]>('custom-theme:updated'),
+    onConfigUpdated: on<[config: AppConfig]>('config:updated'),
+    onPermissionRequest: on<[request: PermissionRequest]>('permission:request'),
+    onPermissionResolved: on<[event: PermissionResolvedEvent]>('permission:resolved'),
     // Session events
-    onSessionCreationFailed: (callback: (failure: { name: string; error: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, failure: { name: string; error: string }) => callback(failure);
-      ipcRenderer.on('session:creation-failed', wrappedCallback);
-      return () => ipcRenderer.removeListener('session:creation-failed', wrappedCallback);
-    },
-    onSessionCreated: (callback: (session: Session) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, session: Session) => callback(session);
-      ipcRenderer.on('session:created', wrappedCallback);
-      return () => ipcRenderer.removeListener('session:created', wrappedCallback);
-    },
-    onSessionUpdated: (callback: (session: Session) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, session: Session) => callback(session);
-      ipcRenderer.on('session:updated', wrappedCallback);
-      return () => ipcRenderer.removeListener('session:updated', wrappedCallback);
-    },
-    onArchiveProgress: (callback: (progress: ArchiveProgressSnapshot) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, progress: ArchiveProgressSnapshot) => callback(progress);
-      ipcRenderer.on('archive:progress', wrappedCallback);
-      return () => ipcRenderer.removeListener('archive:progress', wrappedCallback);
-    },
-    onPaneOpenLink: (callback: (target: PaneLinkTarget) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, target: PaneLinkTarget) => callback(target);
-      ipcRenderer.on('pane:open-link', wrappedCallback);
-      return () => ipcRenderer.removeListener('pane:open-link', wrappedCallback);
-    },
-    onPaneFocusRequested: (callback: (data: RunpanePaneFocusRequestedEvent) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: RunpanePaneFocusRequestedEvent) => callback(data);
-      ipcRenderer.on('pane:focus-requested', wrappedCallback);
-      return () => ipcRenderer.removeListener('pane:focus-requested', wrappedCallback);
-    },
-    onSessionDeleted: (callback: (session: Pick<Session, 'id'>) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, session: Pick<Session, 'id'>) => callback(session);
-      ipcRenderer.on('session:deleted', wrappedCallback);
-      return () => ipcRenderer.removeListener('session:deleted', wrappedCallback);
-    },
-    onSessionsLoaded: (callback: (sessions: Session[]) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, sessions: Session[]) => callback(sessions);
-      ipcRenderer.on('sessions:loaded', wrappedCallback);
-      return () => ipcRenderer.removeListener('sessions:loaded', wrappedCallback);
-    },
-    onGitStatusUpdated: (callback: (data: GitStatusUpdateData) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: GitStatusUpdateData) => callback(data);
-      ipcRenderer.on('git-status-updated', wrappedCallback);
-      return () => ipcRenderer.removeListener('git-status-updated', wrappedCallback);
-    },
-    onGitStatusLoading: (callback: (data: { sessionId: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { sessionId: string }) => callback(data);
-      ipcRenderer.on('git-status-loading', wrappedCallback);
-      return () => ipcRenderer.removeListener('git-status-loading', wrappedCallback);
-    },
-    onSessionOutput: (callback: (output: SessionOutputData) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, output: SessionOutputData) => callback(output);
-      ipcRenderer.on('session:output', wrappedCallback);
-      return () => ipcRenderer.removeListener('session:output', wrappedCallback);
-    },
-    onSessionLog: (callback: (data: LogEntry) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: LogEntry) => callback(data);
-      ipcRenderer.on('session-log', wrappedCallback);
-      return () => ipcRenderer.removeListener('session-log', wrappedCallback);
-    },
-    onSessionLogsCleared: (callback: (data: { sessionId: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { sessionId: string }) => callback(data);
-      ipcRenderer.on('session-logs-cleared', wrappedCallback);
-      return () => ipcRenderer.removeListener('session-logs-cleared', wrappedCallback);
-    },
-    onSessionOutputAvailable: (callback: (info: { sessionId: string; hasNewOutput: boolean }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, info: { sessionId: string; hasNewOutput: boolean }) => callback(info);
-      ipcRenderer.on('session:output-available', wrappedCallback);
-      return () => ipcRenderer.removeListener('session:output-available', wrappedCallback);
-    },
-    onOrchestrationSessionsChanged: (callback: (change: { sessionId: string; kind: string; selectionChanged?: boolean }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, change: { sessionId: string; kind: string; selectionChanged?: boolean }) => callback(change);
-      ipcRenderer.on('orchestration-sessions:changed', wrappedCallback);
-      return () => ipcRenderer.removeListener('orchestration-sessions:changed', wrappedCallback);
-    },
-    onOrchestrationSessionsOverviewUpdated: (callback: (change: { panelId: string; sessionId?: string; state: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, change: { panelId: string; sessionId?: string; state: string }) => callback(change);
-      ipcRenderer.on('orchestration-sessions:overview-updated', wrappedCallback);
-      return () => ipcRenderer.removeListener('orchestration-sessions:overview-updated', wrappedCallback);
-    },
+    onSessionCreationFailed: on<[failure: { name: string; error: string }]>('session:creation-failed'),
+    onSessionCreated: on<[session: Session]>('session:created'),
+    onSessionUpdated: on<[session: Session]>('session:updated'),
+    onArchiveProgress: on<[progress: ArchiveProgressSnapshot]>('archive:progress'),
+    onListeningPortsChanged: on<[snapshot: ListeningPortsSnapshot]>('ports:changed'),
+    /** This computer's relay (QR pairing) moved to a new phase. */
+    onRelayStatusChanged: on<[status: RelayStatus]>('relay:status-changed'),
+    /** A phone or computer used this computer's pairing code or link. */
+    onRelayPaired: on<[event: RelayPairedEvent]>('relay:paired'),
+    /** A `pane://pair` link reached this Pane: the renderer shows its confirm page. */
+    onRelayLinkOpened: on<[event: RelayLinkOpenedEvent]>('relay:link-opened'),
+    /** A `pane://new` link asks the person to start an agent: the renderer shows the confirm dialog. */
+    onStartLinkRequest: on<[request: StartLinkRequest]>(START_LINK_REQUEST_CHANNEL),
+    /** A step of Add a device › SSH connecting a host. */
+    onSshRouteProgress: on<[progress: SshRouteProgress]>('ssh:route-progress'),
+    onPaneOpenLink: on<[target: PaneLinkTarget]>('pane:open-link'),
+    onRemoteSettingsChanged: onSignal('remote:settings-changed'),
+    onSessionGroupsChanged: onSignal('session-groups:changed'),
+    onTodosChanged: onSignal('todos:changed'),
+    onAgentMessagesChanged: onSignal('agent-messages:changed'),
+    onPaneFocusRequested: on<[data: RunpanePaneFocusRequestedEvent]>('pane:focus-requested'),
+    onSessionDeleted: on<[session: Pick<Session, 'id'>]>('session:deleted'),
+    onSessionsLoaded: on<[sessions: Session[]]>('sessions:loaded'),
+    onSessionFilesChanged: on<[data: { sessionId: string; paths: string[] | null }]>('session:files-changed'),
+    onGitStatusUpdated: on<[data: GitStatusUpdateData]>('git-status-updated'),
+    onGitStatusLoading: on<[data: { sessionId: string }]>('git-status-loading'),
+    onSessionOutput: on<[output: SessionOutputData]>('session:output'),
+    onSessionLog: on<[data: LogEntry]>('session-log'),
+    onSessionLogsCleared: on<[data: { sessionId: string }]>('session-logs-cleared'),
+    onSessionOutputAvailable: on<[info: { sessionId: string; hasNewOutput: boolean }]>('session:output-available'),
+    onOrchestrationSessionsChanged: on<[change: { sessionId: string; kind: string; selectionChanged?: boolean }]>('orchestration-sessions:changed'),
+    onOrchestrationSessionActivity: on<[activity: SessionActivity]>('orchestration-sessions:activity'),
+    onOrchestrationSessionsOverviewUpdated: on<[change: { sessionId?: string; panelId?: string; state?: string }]>('orchestration-sessions:overview-updated'),
     
     // Project events
-    onProjectUpdated: (callback: (project: Project) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, project: Project) => callback(project);
-      ipcRenderer.on('project:updated', wrappedCallback);
-      return () => ipcRenderer.removeListener('project:updated', wrappedCallback);
-    },
+    onProjectUpdated: on<[project: Project]>('project:updated'),
+    onProjectListChanged: onSignal('project:list-changed'),
     
     // Panel events
-    onPanelCreated: (callback: (panel: ToolPanel) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, panel: ToolPanel) => callback(panel);
-      ipcRenderer.on('panel:created', wrappedCallback);
-      return () => ipcRenderer.removeListener('panel:created', wrappedCallback);
-    },
-    onPanelUpdated: (callback: (panel: ToolPanel) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, panel: ToolPanel) => callback(panel);
-      ipcRenderer.on('panel:updated', wrappedCallback);
-      return () => ipcRenderer.removeListener('panel:updated', wrappedCallback);
-    },
-    onPanelDeleted: (callback: (data: { panelId: string; sessionId: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { panelId: string; sessionId: string }) => callback(data);
-      ipcRenderer.on('panel:deleted', wrappedCallback);
-      return () => ipcRenderer.removeListener('panel:deleted', wrappedCallback);
-    },
-    onPanelActivityStatus: (callback: (data: { panelId: string; sessionId: string; status: 'active' | 'idle'; lastActivityAt?: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { panelId: string; sessionId: string; status: 'active' | 'idle'; lastActivityAt?: string }) => callback(data);
-      ipcRenderer.on('panel:activityStatus', wrappedCallback);
-      return () => ipcRenderer.removeListener('panel:activityStatus', wrappedCallback);
-    },
-    onPanelAgentStatus: (callback: (data: PanelAgentStatusEvent) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: PanelAgentStatusEvent) => callback(data);
-      ipcRenderer.on('panel:agentStatus', wrappedCallback);
-      return () => ipcRenderer.removeListener('panel:agentStatus', wrappedCallback);
-    },
+    // The host or an agent brought a tab forward; act only when showing that Pane.
+    onPanelActivationRequested: on<[request: PanelActivationRequest]>('panel:activeChanged'),
+    onPanelCreated: on<[panel: ToolPanel]>('panel:created'),
+    onPanelUpdated: on<[panel: ToolPanel]>('panel:updated'),
+    onPanelDeleted: on<[data: { panelId: string; sessionId: string }]>('panel:deleted'),
+    onPanelActivityStatus: on<[data: { panelId: string; sessionId: string; status: 'active' | 'idle'; lastActivityAt?: string }]>('panel:activityStatus'),
+    onPanelAgentStatus: on<[data: PanelAgentStatusEvent]>('panel:agentStatus'),
     
     // Folder events
-    onFolderCreated: (callback: (folder: Folder) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, folder: Folder) => callback(folder);
-      ipcRenderer.on('folder:created', wrappedCallback);
-      return () => ipcRenderer.removeListener('folder:created', wrappedCallback);
-    },
-    onFolderUpdated: (callback: (folder: Folder) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, folder: Folder) => callback(folder);
-      ipcRenderer.on('folder:updated', wrappedCallback);
-      return () => ipcRenderer.removeListener('folder:updated', wrappedCallback);
-    },
-    onFolderDeleted: (callback: (folderId: string) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, folderId: string) => callback(folderId);
-      ipcRenderer.on('folder:deleted', wrappedCallback);
-      return () => ipcRenderer.removeListener('folder:deleted', wrappedCallback);
-    },
+    onFolderCreated: on<[folder: Folder]>('folder:created'),
+    onFolderUpdated: on<[folder: Folder]>('folder:updated'),
+    onFolderDeleted: on<[folderId: string]>('folder:deleted'),
     
     // Panel events
-    onPanelPromptAdded: (callback: (data: { panelId: string; content: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { panelId: string; content: string }) => callback(data);
-      ipcRenderer.on('panel:prompt-added', wrappedCallback);
-      return () => ipcRenderer.removeListener('panel:prompt-added', wrappedCallback);
-    },
+    onPanelPromptAdded: on<[data: { panelId: string; content: string }]>('panel:prompt-added'),
     
-    onPanelResponseAdded: (callback: (data: { panelId: string; content: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { panelId: string; content: string }) => callback(data);
-      ipcRenderer.on('panel:response-added', wrappedCallback);
-      return () => ipcRenderer.removeListener('panel:response-added', wrappedCallback);
-    },
+    onPanelResponseAdded: on<[data: { panelId: string; content: string }]>('panel:response-added'),
     
-    onTerminalOutput: (callback: (output: TerminalOutputEvent) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, output: TerminalOutputEvent) => callback(output);
-      ipcRenderer.on('terminal:output', wrappedCallback);
-      return () => ipcRenderer.removeListener('terminal:output', wrappedCallback);
-    },
+    onTerminalOutput: on<[output: TerminalOutputEvent]>('terminal:output'),
 
-    onTerminalCliReady: (callback: (data: { panelId: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { panelId: string }) => callback(data);
-      ipcRenderer.on('terminal:cliReady', wrappedCallback);
-      return () => ipcRenderer.removeListener('terminal:cliReady', wrappedCallback);
-    },
+    onTerminalRelaunched: on<[data: { sessionId: string; panelId: string }]>('terminal:relaunched'),
 
-    onTerminalExited: (callback: (data: { sessionId: string; panelId: string; exitCode: number; signal: number | null }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { sessionId: string; panelId: string; exitCode: number; signal: number | null }) => callback(data);
-      ipcRenderer.on('terminal:exited', wrappedCallback);
-      return () => ipcRenderer.removeListener('terminal:exited', wrappedCallback);
-    },
+    onTerminalSize: on<[size: TerminalSizeEvent]>('terminal:size'),
 
-    onTerminalAlternateScreen: (callback: (data: { panelId: string; active: boolean }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { panelId: string; active: boolean }) => callback(data);
-      ipcRenderer.on('terminal:alternateScreen', wrappedCallback);
-      return () => ipcRenderer.removeListener('terminal:alternateScreen', wrappedCallback);
-    },
+    onTerminalCliReady: on<[data: { panelId: string }]>('terminal:cliReady'),
+
+    onTerminalExited: on<[data: { sessionId: string; panelId: string; exitCode: number; signal: number | null }]>('terminal:exited'),
+
+    onTerminalAlternateScreen: on<[data: { panelId: string; active: boolean }]>('terminal:alternateScreen'),
 
     // Fired once per terminal spawn when the `usePtyHost` setting is on and
     // the ptyHost supervisor is live. Carries the host-allocated `ptyId` so
     // `TerminalPanel.tsx` can ack flow-control bytes over the ptyHost port.
     // Fires again on auto-reattach after a supervisor restart with the new ptyId.
-    onTerminalPtyReady: (callback: (data: { sessionId: string; panelId: string; ptyId: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { sessionId: string; panelId: string; ptyId: string }) => callback(data);
-      ipcRenderer.on('terminal:ptyReady', wrappedCallback);
-      return () => ipcRenderer.removeListener('terminal:ptyReady', wrappedCallback);
-    },
+    onTerminalPtyReady: on<[data: { sessionId: string; panelId: string; ptyId: string }]>('terminal:ptyReady'),
 
     // Spotlight events
-    onSpotlightStatusChanged: (callback: (data: { sessionId: string; projectId: number; active: boolean }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { sessionId: string; projectId: number; active: boolean }) => callback(data);
-      ipcRenderer.on('spotlight:status-changed', wrappedCallback);
-      return () => ipcRenderer.removeListener('spotlight:status-changed', wrappedCallback);
-    },
-    onSpotlightSyncError: (callback: (data: { sessionId: string; projectId: number; error: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { sessionId: string; projectId: number; error: string }) => callback(data);
-      ipcRenderer.on('spotlight:sync-error', wrappedCallback);
-      return () => ipcRenderer.removeListener('spotlight:sync-error', wrappedCallback);
-    },
-    onSpotlightTamperDetected: (callback: (data: { sessionId: string; projectId: number; message: string }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { sessionId: string; projectId: number; message: string }) => callback(data);
-      ipcRenderer.on('spotlight:tamper-detected', wrappedCallback);
-      return () => ipcRenderer.removeListener('spotlight:tamper-detected', wrappedCallback);
-    },
+    onSpotlightStatusChanged: on<[data: { sessionId: string; projectId: number; active: boolean }]>('spotlight:status-changed'),
+    onSpotlightSyncError: on<[data: { sessionId: string; projectId: number; error: string }]>('spotlight:sync-error'),
+    onSpotlightTamperDetected: on<[data: { sessionId: string; projectId: number; message: string }]>('spotlight:tamper-detected'),
 
     // Generic event cleanup
     removeAllListeners: (channel: string) => {
       ipcRenderer.removeAllListeners(channel);
     },
     
-    // Unclean shutdown detection (crash sentinel)
-    onUncleanShutdownDetected: (callback: () => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent) => callback();
-      ipcRenderer.on('app:unclean-shutdown-detected', wrappedCallback);
-      return () => ipcRenderer.removeListener('app:unclean-shutdown-detected', wrappedCallback);
-    },
-
     // Main process logging
-    onMainLog: (callback: (level: string, message: string) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, level: string, message: string) => callback(level, message);
-      ipcRenderer.on('main-log', wrappedCallback);
-      return () => ipcRenderer.removeListener('main-log', wrappedCallback);
-    },
+    onMainLog: on<[level: string, message: string]>('main-log'),
 
     // Version updates
-    onVersionUpdateAvailable: (callback: (versionInfo: VersionInfo) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, versionInfo: VersionInfo) => callback(versionInfo);
-      ipcRenderer.on('version:update-available', wrappedCallback);
-      return () => ipcRenderer.removeListener('version:update-available', wrappedCallback);
-    },
+    onVersionUpdateAvailable: on<[versionInfo: VersionInfo]>('version:update-available'),
     
     // Auto-updater events
-    onUpdaterCheckingForUpdate: (callback: () => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent) => callback();
-      ipcRenderer.on('updater:checking-for-update', wrappedCallback);
-      return () => ipcRenderer.removeListener('updater:checking-for-update', wrappedCallback);
-    },
-    onUpdaterUpdateAvailable: (callback: (info: UpdaterInfo) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, info: UpdaterInfo) => callback(info);
-      ipcRenderer.on('updater:update-available', wrappedCallback);
-      return () => ipcRenderer.removeListener('updater:update-available', wrappedCallback);
-    },
-    onUpdaterUpdateNotAvailable: (callback: (info: UpdaterInfo) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, info: UpdaterInfo) => callback(info);
-      ipcRenderer.on('updater:update-not-available', wrappedCallback);
-      return () => ipcRenderer.removeListener('updater:update-not-available', wrappedCallback);
-    },
-    onUpdaterDownloadProgress: (callback: (progressInfo: { percent: number; bytesPerSecond: number; total: number; transferred: number }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, progressInfo: { percent: number; bytesPerSecond: number; total: number; transferred: number }) => callback(progressInfo);
-      ipcRenderer.on('updater:download-progress', wrappedCallback);
-      return () => ipcRenderer.removeListener('updater:download-progress', wrappedCallback);
-    },
-    onUpdaterUpdateDownloaded: (callback: (info: UpdaterInfo) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, info: UpdaterInfo) => callback(info);
-      ipcRenderer.on('updater:update-downloaded', wrappedCallback);
-      return () => ipcRenderer.removeListener('updater:update-downloaded', wrappedCallback);
-    },
-    onUpdaterError: (callback: (error: Error) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, error: Error) => callback(error);
-      ipcRenderer.on('updater:error', wrappedCallback);
-      return () => ipcRenderer.removeListener('updater:error', wrappedCallback);
-    },
+    onUpdaterCheckingForUpdate: onSignal('updater:checking-for-update'),
+    onUpdaterUpdateAvailable: on<[info: UpdaterInfo]>('updater:update-available'),
+    onUpdaterUpdateNotAvailable: on<[info: UpdaterInfo]>('updater:update-not-available'),
+    onUpdaterDownloadProgress: on<[progressInfo: { percent: number; bytesPerSecond: number; total: number; transferred: number }]>('updater:download-progress'),
+    onUpdaterUpdateDownloaded: on<[info: UpdaterInfo]>('updater:update-downloaded'),
+    onRestartToUpdateState: on<[state: RestartToUpdateState]>('updater:restart-state'),
+    onUpdaterError: on<[error: Error]>('updater:error'),
     
-    onTerminalFontUpdated: (callback: (data: { terminalFontFamily: string; terminalFontSize: number }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { terminalFontFamily: string; terminalFontSize: number }) => callback(data);
-      ipcRenderer.on('config:terminal-font-updated', wrappedCallback);
-      return () => ipcRenderer.removeListener('config:terminal-font-updated', wrappedCallback);
-    },
-    onNativeAppearanceUpdated: (callback: (data: { prefersDark: boolean }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { prefersDark: boolean }) => callback(data);
-      ipcRenderer.on('window:appearance-native-updated', wrappedCallback);
-      return () => ipcRenderer.removeListener('window:appearance-native-updated', wrappedCallback);
-    },
+    onTerminalFontUpdated: on<[data: { terminalFontFamily: string; terminalFontSize: number }]>('config:terminal-font-updated'),
+    onNativeAppearanceUpdated: on<[data: { prefersDark: boolean }]>('window:appearance-native-updated'),
 
     // Process management events
-    onZombieProcessesDetected: (callback: (data: { count: number; processes: string[] }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, data: { count: number; processes: string[] }) => callback(data);
-      ipcRenderer.on('zombie-processes-detected', wrappedCallback);
-      return () => ipcRenderer.removeListener('zombie-processes-detected', wrappedCallback);
-    },
+    onZombieProcessesDetected: on<[data: { count: number; processes: string[] }]>('zombie-processes-detected'),
 
     // Window focus state from BrowserWindow (more reliable than document.hasFocus())
-    onAppMenuAction: (callback: (action: 'open-about' | 'open-settings') => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, action: 'open-about' | 'open-settings') => callback(action);
-      ipcRenderer.on('app:menu-action', wrappedCallback);
-      return () => ipcRenderer.removeListener('app:menu-action', wrappedCallback);
-    },
-    onWindowFocusChanged: (callback: (focused: boolean) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, focused: boolean) => callback(focused);
-      ipcRenderer.on('window:focus-changed', wrappedCallback);
-      return () => ipcRenderer.removeListener('window:focus-changed', wrappedCallback);
-    },
-    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, payload?: { hostChanged?: boolean }) => callback({ hostChanged: payload?.hostChanged === true });
+    onAppMenuAction: on<[action: 'open-about' | 'open-settings']>('app:menu-action'),
+    onWindowFocusChanged: on<[focused: boolean]>('window:focus-changed'),
+    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean; restoreId?: number; repeat?: boolean; machineId?: string }) => void) => {
+      const wrappedCallback = (_event: Electron.IpcRendererEvent, payload?: { hostChanged?: boolean; restoreId?: number; repeat?: boolean; machineId?: string }) => callback({ hostChanged: payload?.hostChanged === true, restoreId: payload?.restoreId, repeat: payload?.repeat === true, machineId: payload?.machineId });
       ipcRenderer.on('remote-daemon:resync-required', wrappedCallback);
       return () => ipcRenderer.removeListener('remote-daemon:resync-required', wrappedCallback);
     },
@@ -1037,7 +1089,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   panels: {
     createPanel: (sessionId: string, type: string, name: string, config?: JsonObject): Promise<IPCResponse> =>
       invokeIpc('panels:create', { sessionId, type, title: name, initialState: config }),
-    getSessionPanels: (sessionId: string): Promise<IPCResponse> => invokeIpc('panels:list', sessionId),
+    getSessionPanels: (sessionId: string): Promise<IPCResponse> => invokeIpc('panels:list', sessionId, { chatTabs: true, chatAgents: true }),
     deletePanel: (panelId: string): Promise<IPCResponse> => invokeIpc('panels:delete', panelId),
     renamePanel: (panelId: string, name: string): Promise<IPCResponse> => invokeIpc('panels:update', panelId, { title: name }),
     setActivePanel: (sessionId: string, panelId: string): Promise<IPCResponse> => invokeIpc('panels:set-active', sessionId, panelId),
@@ -1099,8 +1151,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Resource monitor
   resourceMonitor: {
     getSnapshot: (): Promise<IPCResponse> => invokeIpc('resource-monitor:get-snapshot'),
-    startActive: (): Promise<IPCResponse> => invokeIpc('resource-monitor:start-active'),
-    stopActive: (): Promise<IPCResponse> => invokeIpc('resource-monitor:stop-active'),
   },
 
   // Agent subscription usage
@@ -1109,9 +1159,94 @@ contextBridge.exposeInMainWorld('electronAPI', {
       invokeIpc('agent-usage:get', force),
   },
 
+  // Desktop notifications: Dictate's handoff (Pane skips its own alert) and Settings' test
+  notifications: {
+    isHandedOff: async (): Promise<boolean> => decodeBoundary(await invokeIpc('notifications:handed-off'), boundary.boolean),
+    test: (): Promise<TestNotificationResult> => invokeIpc('notifications:test'),
+    openSettings: (): Promise<void> => invokeIpc('notifications:open-settings'),
+  },
+
+  // An approval's page with scripts on, walled off (D-680): served from memory at its own pane-page:// address.
+  approvalPages: {
+    register: (html: string): Promise<string> => ipcRenderer.invoke('approval-page:register', html),
+    release: (url: string): Promise<void> => ipcRenderer.invoke('approval-page:release', url),
+  },
+
+  // Pane Notify: the queue's snapshot and the actions every surface sends back
+  notify: {
+    getSnapshot: (): Promise<NotifySnapshot> => invokeIpc('notify:snapshot'),
+    run: (command: NotifyCommand): Promise<void> => invokeIpc('notify:command', command),
+    onSnapshot: on<[snapshot: NotifySnapshot]>('notify:snapshot'),
+    /** A new question arrived and Sound is on; the main window plays the beep. */
+    onChime: onSignal('notify:chime'),
+    /** Main asks the main window to show the Notify inbox or Settings → Notify. */
+    onNavigate: on<[target: NotifyNavigateTarget]>('notify:navigate'),
+    /** The round only: fit the window to its card. */
+    resizeWindow: (size: NotifyWindowSize): void => ipcRenderer.send('notify:window-size', size),
+  },
+
+  // The notice on this Mac while a phone shows its screen: setup, then Stop
+  remoteScreenNotice: {
+    getState: (): Promise<RemoteScreenNoticeState | null> => ipcRenderer.invoke('remote-screen:notice-state'),
+    onState: on<[state: RemoteScreenNoticeState]>('remote-screen:notice-state'),
+    act: (action: RemoteScreenNoticeAction): void => ipcRenderer.send('remote-screen:notice-action', action),
+  },
+
+  // Every machine the desktop knows: this computer and each saved machine, addressed by id
+  machines: {
+    list: (): Promise<MachineState[]> => ipcRenderer.invoke('machines:list'),
+    read: (machineId: string, channel: MachineReadChannel, args: unknown[] = []): Promise<MachineResult> =>
+      ipcRenderer.invoke('machines:read', machineId, channel, args),
+    run: (machineId: string, command: MachineCommand): Promise<MachineResult> => ipcRenderer.invoke('machines:run', machineId, command),
+    retry: (machineId: string): Promise<void> => ipcRenderer.invoke('machines:retry', machineId),
+    latency: (machineId: string): Promise<MachineLatency> => ipcRenderer.invoke('machines:latency', machineId),
+    onEvent: (callback: (event: MachineConnectionsEvent) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, event: MachineConnectionsEvent) => callback(event);
+      ipcRenderer.on('machines:event', listener);
+      // Main sends these only while a listener is subscribed.
+      if (machineEventListeners++ === 0) ipcRenderer.send('machines:subscribe', true);
+      return () => {
+        ipcRenderer.removeListener('machines:event', listener);
+        if (--machineEventListeners === 0) ipcRenderer.send('machines:subscribe', false);
+      };
+    },
+  },
+
+  // The desktop mirror of the owner's other machines (T-116 PR 6), and the one remote chat this window shows.
+  machineMirror: {
+    list: (): Promise<MachineMirrorListing[]> => ipcRenderer.invoke(MACHINE_MIRROR_CHANNELS.list),
+    session: (machineId: string, sessionId: string): Promise<SessionSnapshot | null> => ipcRenderer.invoke(MACHINE_MIRROR_CHANNELS.session, machineId, sessionId),
+    onChanged: (callback: (change: { machineId: string }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, change: { machineId: string }) => callback(change);
+      ipcRenderer.on(MACHINE_MIRROR_CHANNELS.changed, listener);
+      if (machineMirrorListeners++ === 0) ipcRenderer.send(MACHINE_MIRROR_CHANNELS.subscribe, true);
+      return () => {
+        ipcRenderer.removeListener(MACHINE_MIRROR_CHANNELS.changed, listener);
+        if (--machineMirrorListeners === 0) ipcRenderer.send(MACHINE_MIRROR_CHANNELS.subscribe, false);
+      };
+    },
+    /** The chat on another machine this window shows, or null; its events then arrive on `onChatEvent`. */
+    followChat: (target: { machineId: string; panelId: string } | null): void => ipcRenderer.send(MACHINE_MIRROR_CHANNELS.followChat, target),
+    onChatEvent: on<[event: MachineChatEvent]>(MACHINE_MIRROR_CHANNELS.chatEvent),
+  },
+
   // Window state queries (invoke, not event subscriptions)
   window: {
+    consumeUncleanShutdown: async (): Promise<boolean> => decodeBoundary(await invokeIpc('app:consume-unclean-shutdown'), boundary.boolean),
+    /** More › Quit and stop agents, where Pane has no native menu: quits even when set to keep running. */
+    quitAndStopAgents: (): Promise<void> => invokeIpc('app:quit-and-stop-agents'),
     isFocused: async (): Promise<boolean> => decodeBoundary(await invokeIpc('window:is-focused'), boundary.boolean),
+    reportVisibility: (visible: boolean): void => {
+      ipcRenderer.send('window:visibility-changed', visible);
+    },
+    openPaneLink: async (link: string): Promise<void> => {
+      await invokeIpc('window:open-pane-link', link);
+    },
+    answerStartLink: async (answer: StartLinkAnswer): Promise<void> => {
+      await invokeIpc(START_LINK_ANSWER_CHANNEL, answer);
+    },
+    // SAFETY: main returns the StartLinkRequest it sent on pane:start-link-request, or null.
+    pendingStartLink: async (): Promise<StartLinkRequest | null> => (await invokeIpc(START_LINK_PENDING_CHANNEL)) as StartLinkRequest | null,
   },
 
   // ptyHost: typed wrapper over the per-window MessagePort. The raw port is

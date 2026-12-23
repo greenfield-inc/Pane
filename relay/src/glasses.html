@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Pair glasses with Pane</title>
+<style>
+:root { color-scheme: light dark; --bg: #ffffff; --fg: #18181b; --muted: #71717a; --line: #e4e4e7; --primary: #18181b; --on-primary: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f0f11; --fg: #f4f4f5; --muted: #a1a1aa; --line: #2e2e33; --primary: #f4f4f5; --on-primary: #18181b; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px 16px;
+  background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { width: 100%; max-width: 360px; text-align: center; }
+h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+p { margin: 0 0 24px; color: var(--muted); }
+a.btn { display: block; padding: 12px 16px; margin-top: 12px; border-radius: 10px; border: 1px solid var(--line);
+  color: var(--fg); text-decoration: none; font-weight: 500; }
+a.btn.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+p.note { margin: 24px 0 0; font-size: 14px; }
+p.note a { color: var(--fg); font-weight: 500; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pair your glasses</h1>
+  <p>Glasses pair through the Pane app on your phone, in Settings › Glasses.</p>
+  <a class="btn primary" id="store" href="https://apps.apple.com/app/id6808839038" hidden>Get Pane on the App Store</a>
+  <a class="btn primary" id="app" href="pane://glasses">Open in Pane app</a>
+  <p class="note" id="phone-note"><span id="phone-hint">No Pane app yet? The iPhone app is on the App Store.<br><a href="https://apps.apple.com/app/id6808839038" target="_blank" rel="noopener">Get Pane for iPhone</a></span>{{eu-line}}</p>
+</main>
+<script>
+(function () {
+  // On runpane.net an iPhone with the app opens it instead of this page. On a self-hosted
+  // relay it lands here too, and Open in Pane app works.
+  if (/iPhone|iPod/.test(navigator.userAgent)) {
+    document.getElementById("store").hidden = false;
+    document.getElementById("app").classList.remove("primary");
+    document.getElementById("phone-hint").textContent = "After installing, come back here and tap Open in Pane app, or scan the code again.";
+  }
+})();
+</script>
+</body>
+</html>

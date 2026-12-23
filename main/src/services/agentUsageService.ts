@@ -7,6 +7,7 @@ import type {
 import { getShellPath } from '../utils/shellPath';
 import { getWSLExecArgs, type WSLContext } from '../utils/wslUtils';
 import { boundary, decodeBoundary, type JsonObject, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { windowsCommandShell } from '../utils/windowsProgram';
 
 const CACHE_TTL_MS = 60_000;
 const PROBE_TIMEOUT_MS = 12_000;
@@ -188,7 +189,7 @@ export function getCodexSpawnCommand(target: AgentUsageTarget): CodexSpawnComman
 
   if (process.platform === 'win32') {
     return {
-      file: process.env.ComSpec ?? 'cmd.exe',
+      file: windowsCommandShell(),
       args: ['/d', '/s', '/c', 'codex app-server --listen stdio://'],
       cwd: target.cwd,
     };

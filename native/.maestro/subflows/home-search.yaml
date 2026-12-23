@@ -1,0 +1,8 @@
+# Searches Home's Sessions for ${QUERY}. Panes are searched in panes-search.yaml.
+appId: com.dcouple.pane.mobile
+---
+- tapOn:
+    id: sessions-search
+- eraseText: 60
+- inputText: ${QUERY}
+- hideKeyboard
