@@ -66,7 +66,7 @@ export function SnoozedSection({ sessions, profiles, onOpen, onContextMenu }: Sn
                 className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded py-1 pr-2 text-left focus:outline-none', profiles ? 'pl-2' : 'pl-1')}
               >
                 {/* Lines up with the Session rows above: the mark in a 16px box, or after the chevron column. */}
-                {!profiles && <span className="w-[18px] flex-shrink-0" aria-hidden="true" />}
+                {!profiles && <span className="w-5 flex-shrink-0" aria-hidden="true" />}
                 <span className={cn('flex flex-shrink-0 justify-center', profiles && 'w-4')}>
                   <Moon className="h-3 w-3 text-text-tertiary" aria-hidden="true" />
                 </span>

@@ -5,7 +5,7 @@ import { TriggerMark, TriggerMenuItem } from '../triggers/TriggerMark';
 import { sessionTimerCall } from '../triggers/triggerView';
 import { useSnoozeBox } from '../sessionSnooze/SnoozeBox';
 import { PausedGlyph } from '../ui/AgentStatusDot';
-import { SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
+import { SessionActivityCount, SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 import { ProfileChangedDot, SessionProfileMenuItems } from '../SessionProfileMenu';
@@ -543,9 +543,8 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
             <SessionApprovalsCount
               sessionId={session.id}
               machineId={machine.id}
-              collapseWhenEmpty={profiles}
               // While Panes work the spinner alone says so, its count on hover (T-163); else the Session's Pane count.
-              otherwise={row.workingPanes === 0 && row.panes.length > 0 && <span className="text-[12px] tabular-nums text-text-tertiary">{row.panes.length}</span>}
+              otherwise={<SessionActivityCount blocked={0} working={row.workingPanes} panes={row.panes.length} />}
             />
           </span>
         )}

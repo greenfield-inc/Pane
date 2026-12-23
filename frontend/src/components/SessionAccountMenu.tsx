@@ -134,7 +134,8 @@ interface AccountChip {
 
 /**
  * The accounts the title bar shows for a Session: those it uses in place of the computer's defaults, and
- * its own agent's default once that is low or blocked. It asks only about accounts it already shows.
+ * its own agent's default: always with two or more accounts, and with one once that is low or blocked.
+ * It asks only about accounts it already shows.
  */
 export function useSessionAccountChips(session: ChipSession | undefined): AccountChip[] {
   const { accounts, statuses } = useAccountsStore();
@@ -143,7 +144,8 @@ export function useSessionAccountChips(session: ChipSession | undefined): Accoun
     const chosen = sessionAccount(session, accounts, vendor);
     const id = chosen ?? defaultAccount(accounts, vendor);
     const usage = accountUsage(statuses[id], now);
-    if (!chosen && !(isShort(usage) && session.agent === vendor && session.runtime !== 'wsl')) return [];
+    const several = accounts.filter(account => account.vendor === vendor && !account.removed).length > 1;
+    if (!chosen && !((several || isShort(usage)) && session.agent === vendor && session.runtime !== 'wsl')) return [];
     return [{ id, vendor, usage, now, name: accounts.find(account => account.id === id)?.name ?? id.split('/')[1], alone: !chosen && accounts.filter(account => account.vendor === vendor).length === 1 }];
   });
   useFreshStatuses(shown.map(chip => chip.id));

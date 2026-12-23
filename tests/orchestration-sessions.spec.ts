@@ -671,31 +671,28 @@ test('Sessions stay collapsed until you open one, and this computer remembers it
   await gotoApp(page);
   await dismissStartupDialogs(page);
   const pinnedAlpha = page.locator('#orchestration-session-panes-pinned-alpha');
-  const listedAlpha = page.locator('#orchestration-session-panes-sessions-alpha');
   const pinnedToggle = page.locator('[aria-controls="orchestration-session-panes-pinned-alpha"]');
   const listedToggle = (name: string) => page.locator(`[aria-controls="orchestration-session-panes-sessions-${name.toLowerCase()}"]`);
 
-  // Collapsed in both lists until opened.
+  // Collapsed, pinned or not, until opened.
   await expect(listedToggle('Beta')).toHaveAttribute('aria-expanded', 'false', { timeout: 10_000 });
-  await expect(listedToggle('Alpha')).toHaveAttribute('aria-expanded', 'false');
   await expect(pinnedToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('button', { name: /^(Alpha|Beta|Charlie) worker$/ })).toHaveCount(0);
 
-  // Opening Alpha under Pinned opens it under Sessions too, and collapsing it there closes both.
+  // A pinned Session opens and collapses in place.
   await pinnedToggle.click();
   await expect(pinnedAlpha.getByText('Alpha worker')).toBeVisible();
-  await expect(listedAlpha.getByText('Alpha worker')).toBeVisible();
-  await listedToggle('Alpha').click();
+  await pinnedToggle.click();
   await expect(pinnedToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('button', { name: 'Alpha worker', exact: true })).toHaveCount(0);
 
   // Open Alpha by mouse and Beta by keyboard; a reload keeps both, and Charlie stays collapsed.
-  await listedToggle('Alpha').click();
+  await pinnedToggle.click();
   await listedToggle('Beta').press('Enter');
   await expect(listedToggle('Beta')).toHaveAttribute('aria-expanded', 'true');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await dismissStartupDialogs(page);
-  await expect(listedToggle('Alpha')).toHaveAttribute('aria-expanded', 'true', { timeout: 10_000 });
+  await expect(pinnedToggle).toHaveAttribute('aria-expanded', 'true', { timeout: 10_000 });
   await expect(listedToggle('Beta')).toHaveAttribute('aria-expanded', 'true');
   await expect(listedToggle('Charlie')).toHaveAttribute('aria-expanded', 'false');
 
@@ -726,12 +723,12 @@ test('Sessions stay collapsed until you open one, and this computer remembers it
     mock.emitRemoteDaemonResyncRequested({ hostChanged: true });
   }, profileId);
   await switchHost('host-b');
-  await expect(listedToggle('Alpha')).toHaveAttribute('aria-expanded', 'false');
+  await expect(pinnedToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(listedToggle('Beta')).toHaveAttribute('aria-expanded', 'false');
   await listedToggle('Charlie').click();
   await expect(listedToggle('Charlie')).toHaveAttribute('aria-expanded', 'true');
   await switchHost(null);
-  await expect(listedToggle('Alpha')).toHaveAttribute('aria-expanded', 'true');
+  await expect(pinnedToggle).toHaveAttribute('aria-expanded', 'true');
   await expect(listedToggle('Beta')).toHaveAttribute('aria-expanded', 'true');
   await expect(listedToggle('Charlie')).toHaveAttribute('aria-expanded', 'false');
 });
@@ -782,6 +779,8 @@ test('Sessions can be pinned, persist across reload, and unpin back to the norma
     nodes.map(node => node.getAttribute('data-testid'))
   ));
   expect(sectionOrder).toEqual(['orchestration-pinned-section-header', 'sessions-section-header']);
+  // Listed once, as in All machines.
+  await expect(alphaRow).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => {
     // SAFETY: installSessionsFixture adds this control before the app loads.
     const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationRecord: (sessionId: string) => UiSessionFixture | null } };
@@ -2231,6 +2230,26 @@ test('a Session dropped on another tiles beside it, survives a reload, and close
   await expect(page.getByTestId('orchestration-session-beta')).toBeVisible();
 });
 
+test('a focused tab has no box around it: nothing extra after a click, a soft fill from the keyboard', async ({ page }) => {
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { initialConfig: { todosEnabled: false } });
+  await gotoApp(page);
+  await page.getByTestId('orchestration-session-plans').click();
+  await openAgentPage(page, 'plans', 'plan-page', 'plan.html');
+  await openAgentPage(page, 'plans', 'notes-page', 'notes.html');
+  const look = (tab: Locator) => tab.evaluate(element => {
+    const { boxShadow, outlineStyle, outlineColor, backgroundImage } = getComputedStyle(element);
+    return { ring: /0px 0px 0px [1-9]/.test(boxShadow), outlined: outlineStyle !== 'none' && outlineColor !== 'rgba(0, 0, 0, 0)', filled: backgroundImage !== 'none' };
+  });
+  const plan = page.getByRole('tab', { name: 'plan.html' });
+  await plan.click();
+  await expect(plan).toBeFocused();
+  expect(await look(plan)).toEqual({ ring: false, outlined: false, filled: false });
+  await page.keyboard.press('ArrowRight');
+  const notes = page.getByRole('tab', { name: 'notes.html' });
+  await expect(notes).toBeFocused();
+  expect(await look(notes)).toEqual({ ring: false, outlined: false, filled: true });
+});
+
 test('dragging a Session tab to the stage edge opens a split beside the conversation', async ({ page }) => {
   await installSessionsFixture(page, [sessionFixture('tabdrag', 'Tab drag demo', '', '', new Date(0).toISOString())]);
   await gotoApp(page);
@@ -2295,6 +2314,9 @@ test('a split open in one Session holds in another, empty, so the chat stays put
   const placeholder = page.getByTestId('held-split-placeholder');
   await expect(placeholder).toHaveText('Nothing open here');
   expect(await chatColumn()).toEqual(withSplit);
+  // With no tabs its row is as tall as the chat's, so both "+" are on one line.
+  const plus = groupStrips.getByRole('button', { name: 'Add tool' });
+  expect((await layoutBox(plus.nth(1))).y).toBe((await layoutBox(plus.nth(0))).y);
   await shot('held-split-session.png');
 
   // Its "+" opens a tool there, at the same width.
@@ -3292,7 +3314,7 @@ test('Pinned Sessions reorder among themselves, and a drag across the Pinned lin
   await dragSessionOnto(page, 'orchestration-pinned-session-b', page.getByTestId('orchestration-pinned-session-d'), 'top');
 
   await expect.poll(() => listedSessions(page, 'orchestration-pinned-list')).toEqual(['Bravo', 'Delta']);
-  expect(await listedSessions(page, 'orchestration-sessions-list')).toEqual(['Alpha', 'Bravo', 'Delta', 'Charlie']);
+  expect(await listedSessions(page, 'orchestration-sessions-list')).toEqual(['Alpha', 'Charlie']);
   expect(await reorderCalls(page)).toEqual([['b', 'd']]);
 
   // Across the Pinned line, either way: no drop line, no request, no pin change.
@@ -3305,7 +3327,7 @@ test('Pinned Sessions reorder among themselves, and a drag across the Pinned lin
   await page.screenshot({ path: 'tmp/verify/session-reorder/02-pinned.png' });
   expect(await reorderCalls(page)).toHaveLength(1);
   expect(await listedSessions(page, 'orchestration-pinned-list')).toEqual(['Bravo', 'Delta']);
-  expect(await listedSessions(page, 'orchestration-sessions-list')).toEqual(['Alpha', 'Bravo', 'Delta', 'Charlie']);
+  expect(await listedSessions(page, 'orchestration-sessions-list')).toEqual(['Alpha', 'Charlie']);
 });
 
 test('a Session moves with its Panes, which stay under it as they were', async ({ page }) => {
@@ -3357,21 +3379,19 @@ test('Alt+Up and Alt+Down move a focused Session one place and say where it went
   await installSessionsFixture(page, [alpha, { ...bravo, isPinned: true }, charlie, { ...delta, isPinned: true }]);
   await gotoApp(page);
   await dismissStartupDialogs(page);
-  const bravoRow = page.getByTestId('orchestration-session-b');
-  await expect(bravoRow).toBeVisible({ timeout: 10_000 });
+  const alphaRow = page.getByTestId('orchestration-session-a');
+  await expect(alphaRow).toBeVisible({ timeout: 10_000 });
 
-  await bravoRow.focus();
+  await alphaRow.focus();
   await page.keyboard.press('Alt+ArrowDown');
-  await expect.poll(() => listedSessions(page, 'orchestration-sessions-list')).toEqual(['Alpha', 'Charlie', 'Bravo', 'Delta']);
-  await expect(bravoRow).toBeFocused();
-  await expect(page.getByRole('status').filter({ hasText: 'Moved Bravo to position 3 of 4' })).toBeAttached();
+  await expect.poll(() => listedSessions(page, 'orchestration-sessions-list')).toEqual(['Charlie', 'Alpha']);
+  await expect(alphaRow).toBeFocused();
+  await expect(page.getByRole('status').filter({ hasText: 'Moved Alpha to position 2 of 2' })).toBeAttached();
 
   // The ends do nothing.
-  const alphaRow = page.getByTestId('orchestration-session-a');
-  await alphaRow.focus();
-  await page.keyboard.press('Alt+ArrowUp');
-  await page.getByTestId('orchestration-session-d').focus();
   await page.keyboard.press('Alt+ArrowDown');
+  await page.getByTestId('orchestration-session-c').focus();
+  await page.keyboard.press('Alt+ArrowUp');
   expect(await reorderCalls(page)).toHaveLength(1);
 
   // In Pinned, the keys move among pinned Sessions only.
@@ -3389,7 +3409,7 @@ test('Alt+Up and Alt+Down move a focused Session one place and say where it went
   await page.keyboard.press('Alt+ArrowDown');
   await expect(railAlpha).toBeFocused();
   await expect.poll(() => page.locator('[data-testid^="compact-orchestration-session-"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('title'))))
-    .toEqual(['Charlie', 'Alpha', 'Delta', 'Bravo']);
+    .toEqual(['Charlie', 'Delta', 'Bravo', 'Alpha']);
 });
 
 test('a reorder the host does not save snaps back and says what to do', async ({ page }) => {
@@ -3705,6 +3725,47 @@ test('Triggers… lists a Session\'s triggers: pause, run, a failure, the agent\
   expect(await calls()).toContainEqual(['see', { id: 't3' }]);
   await page.keyboard.press('Escape');
   await expect(row).toBeFocused();
+});
+
+test('the / menu in a trigger\'s message box opens over the dialog, whole, and below the box when there is no room above', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await installSessionsFixture(page, [sessionFixture('bravo', 'Bravo', '', '', '2026-09-16T12:00:00.000Z')]);
+  await page.addInitScript(() => {
+    const commands = Array.from({ length: 12 }, (_, index) => ({ name: `skill-${index}`, description: 'A made-up skill', skill: true }));
+    Object.assign(window.electronAPI, { chatTab: { get: async () => ({ commands }), files: async () => [] } });
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-bravo').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+  const box = page.getByTestId('trigger-message');
+  await box.fill('/');
+  const menu = page.locator('.chat-commands');
+  const list = page.getByRole('listbox', { name: 'Agent commands' });
+  await expect(list).toBeVisible();
+  // Nothing clips it: its corners are its own.
+  const whole = () => menu.evaluate(element => {
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    return [[left + 12, top + 12], [right - 12, bottom - 12]].every(([x, y]) => element.contains(document.elementFromPoint(x, y)));
+  });
+  await expect.poll(whole).toBe(true);
+  const field = await layoutBox(box);
+  // It pops open, so its size settles a moment later.
+  await expect.poll(async () => (await layoutBox(menu)).width).toBe(field.width);
+  const above = await layoutBox(menu);
+  expect(above.y + above.height).toBeLessThanOrEqual(field.y);
+
+  await page.setViewportSize({ width: 1000, height: 560 });
+  await expect.poll(async () => (await layoutBox(menu)).y - (await layoutBox(box)).y).toBeGreaterThan(0);
+  await expect.poll(whole).toBe(true);
+  // Escape closes only the menu; a click picks.
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(box).toBeVisible();
+  await box.fill('');
+  await box.fill('/');
+  await list.getByRole('option').nth(1).click();
+  await expect(box).toHaveValue(/skill-1 $/);
 });
 
 test('changing a trigger\'s message keeps its schedule, whichever kind it is', async ({ page }) => {

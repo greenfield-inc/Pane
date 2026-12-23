@@ -148,6 +148,8 @@ export function OrchestrationSessionNav({
     () => activeSessions.filter(session => session.isPinned === true),
     [activeSessions],
   );
+  // A pinned Session is listed once, under Pinned, as in All machines (D-641).
+  const restSessions = useMemo(() => activeSessions.filter(session => session.isPinned !== true), [activeSessions]);
   const selectedSessionId = useOrchestrationSessionStore(state => state.selectedSessionId);
   const availability = useOrchestrationSessionStore(state => state.availability);
   const error = useOrchestrationSessionStore(state => state.error);
@@ -293,8 +295,8 @@ export function OrchestrationSessionNav({
   }, [openSessionMenu]);
 
   const listSessions = useCallback((list: SessionOrderList) => (
-    list === 'pinned' ? pinnedSessions : activeSessions
-  ), [activeSessions, pinnedSessions]);
+    list === 'pinned' ? pinnedSessions : list === 'sessions' ? restSessions : activeSessions
+  ), [activeSessions, pinnedSessions, restSessions]);
 
   /** Saves a new order; `moved` are the Sessions that moved, in list order. */
   const moveSession = useCallback(async (moved: OrchestrationSessionSummary[], order: string[]) => {
@@ -537,7 +539,7 @@ export function OrchestrationSessionNav({
         onClick={event => { if (selectOnClick(event, session, placement) || arriving) return; openApprovalsFromCount(event.target, session.id); resumeChatOnOpen(session); void openSession(session.id); }}
         onContextMenu={event => handleSessionContextMenu(event, session)}
         onKeyDown={event => handleSessionKeyDown(event, session, placement)}
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded pl-2 pr-1.5 py-1 text-left focus:outline-none"
+        className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded py-1 pr-1.5 text-left focus:outline-none', profiles ? 'pl-2' : 'pl-1.5')}
       >
         {moveLabel ? (
           <>
@@ -557,7 +559,7 @@ export function OrchestrationSessionNav({
             {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
             <ProfileChangedDot session={session} />
             <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} />
-            <SessionApprovalsCount sessionId={session.id} opensApprovals collapseWhenEmpty otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
+            <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
           </>
         ) : (
           <>
@@ -587,10 +589,10 @@ export function OrchestrationSessionNav({
             <button type="button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label} Panes`}
               aria-expanded={expanded} aria-controls={panesId}
               onClick={() => toggleSessionExpanded(session.id)}
-              className="ml-1 flex h-6 w-4 flex-shrink-0 items-center justify-center rounded hover:bg-surface-hover focus:outline-none">
+              className="ml-1 flex h-6 w-5 flex-shrink-0 items-center justify-center rounded hover:bg-surface-hover focus:outline-none">
               {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             </button>
-          ) : <span className="ml-1 h-6 w-4 flex-shrink-0" aria-hidden="true" />)}
+          ) : <span className="ml-1 h-6 w-5 flex-shrink-0" aria-hidden="true" />)}
           {session.paused && !moveLabel ? <Tooltip content={<PausedTooltipLines mark={session.paused} />} side="right">{rowButton}</Tooltip> : rowButton}
           {profiles && paneRows.length > 0 && (
             <button type="button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label} Panes`}
@@ -776,7 +778,7 @@ export function OrchestrationSessionNav({
           <p className="px-4 py-1 text-[11px] text-text-muted">Create a Session to keep intent and discussion together.</p>
         )}
         {availability === 'ready' && activeSessions.length === 0 && chosenGroupName && <EmptyGroupNote name={chosenGroupName} />}
-        {activeSessions.map(session => renderSessionRow(session, 'sessions'))}
+        {restSessions.map(session => renderSessionRow(session, 'sessions'))}
         </div>
       </div>}
       {sessionsVisible && <SnoozedSection sessions={snoozedSessions} profiles={profiles} onOpen={sessionId => void openSession(sessionId)} onContextMenu={handleSessionContextMenu} />}
