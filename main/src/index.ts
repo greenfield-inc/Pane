@@ -1038,7 +1038,7 @@ async function createWindow() {
     if (wvSession !== session.defaultSession && wvSession !== approvalPageSession() && !registeredPartitions.has(wvSession)) {
       registeredPartitions.add(wvSession);
       // A page asking the OS to open an app link (zoommtg:, slack:) waits for the person's OK in its
-      // tab (appLinks.ts). Every other permission is denied by default except safe low-risk ones.
+      // tab (appLinks.ts). Everything outside webviewPreferences.ts's list is denied.
       installWebviewSessionPermissions(wvSession, {
         onOpenExternal: (contents, externalUrl) => {
           const context = contents ? webviewContextMap.get(contents.id) : undefined;

@@ -18,16 +18,25 @@ export function hardenWebviewPreferences(webPreferences: WebPreferences): void {
   webPreferences.transparent = false;
 }
 
-/** Low-risk permissions that webview guest pages may request without exposing host capabilities. */
-const SAFE_WEBVIEW_PERMISSIONS = new Set<string>([
+/** Low-risk permissions any page may use. */
+const SAFE_PERMISSIONS = new Set<string>([
   'fullscreen',
   'clipboard-sanitized-write',
   'pointerLock',
 ]);
 
+/** Extra permissions pages in browser tabs keep: video calls, screen sharing, maps and web alerts need them. */
+const WEB_PAGE_PERMISSIONS = new Set<string>([
+  ...SAFE_PERMISSIONS,
+  'media',
+  'display-capture',
+  'geolocation',
+  'notifications',
+]);
+
 /** Extra permissions Pane's own window needs: dictation uses the microphone, and its alerts are web notifications. */
 const SAFE_APP_RENDERER_PERMISSIONS = new Set<string>([
-  ...SAFE_WEBVIEW_PERMISSIONS,
+  ...SAFE_PERMISSIONS,
   'media',
   'notifications',
 ]);
@@ -39,7 +48,7 @@ export interface AppOriginPolicy {
 }
 
 function isAllowedWebviewPermission(permission: string): boolean {
-  return SAFE_WEBVIEW_PERMISSIONS.has(permission);
+  return WEB_PAGE_PERMISSIONS.has(permission);
 }
 
 export function isAllowedAppUrl(rawUrl: string, policy: AppOriginPolicy): boolean {
@@ -105,8 +114,8 @@ export type PermissionSessionLike = Pick<
 
 /**
  * Installs deny-by-default permission handlers on a webview/browser partition session.
- * Preserves the `openExternal` app-link prompt flow while denying high-risk permissions
- * (media, clipboard-read, geolocation, notifications, usb/hid/serial, display-capture, etc.).
+ * Preserves the `openExternal` app-link prompt flow and denies everything outside
+ * `WEB_PAGE_PERMISSIONS` (clipboard-read, usb/hid/serial, MIDI, local fonts, etc.).
  */
 const permissionDetailsSchema = boundary.object({
   externalURL: boundary.optional(boundary.string),
@@ -142,7 +151,7 @@ export function installAppSessionPermissions(
   policy: AppOriginPolicy,
 ): void {
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
-    if (SAFE_WEBVIEW_PERMISSIONS.has(permission)) {
+    if (SAFE_PERMISSIONS.has(permission)) {
       callback(true);
       return;
     }
@@ -156,7 +165,7 @@ export function installAppSessionPermissions(
   });
 
   ses.setPermissionCheckHandler((contents, permission, requestingOrigin) => {
-    if (SAFE_WEBVIEW_PERMISSIONS.has(permission)) return true;
+    if (SAFE_PERMISSIONS.has(permission)) return true;
     if (SAFE_APP_RENDERER_PERMISSIONS.has(permission)) {
       const contentsUrl = contents && !contents.isDestroyed() ? contents.getURL() : undefined;
       return isAllowedAppOrigin(requestingOrigin, contentsUrl, policy);

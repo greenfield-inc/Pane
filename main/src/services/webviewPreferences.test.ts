@@ -58,27 +58,23 @@ describe('hardenWebviewPreferences', () => {
 });
 
 describe('installWebviewSessionPermissions', () => {
-  it('allows only safe low-risk permissions and denies all dangerous permissions by default', () => {
+  it('lets pages use calls, screen sharing, location and alerts, and denies other permissions', () => {
     const { ses, request, check, device } = fakeSession();
     const onOpenExternal = vi.fn();
     installWebviewSessionPermissions(ses, { onOpenExternal });
 
-    for (const allowed of ['fullscreen', 'clipboard-sanitized-write', 'pointerLock']) {
+    for (const allowed of ['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'media', 'display-capture', 'geolocation', 'notifications']) {
       expect(request(allowed)).toBe(true);
       expect(check(allowed)).toBe(true);
     }
 
     for (const denied of [
       'clipboard-read',
-      'media',
-      'geolocation',
-      'notifications',
       'hid',
       'usb',
       'serial',
       'midiSysex',
       'local-fonts',
-      'display-capture',
       'unknown-permission',
     ]) {
       expect(request(denied)).toBe(false);
