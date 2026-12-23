@@ -1,10 +1,12 @@
 import { IpcMain } from 'electron';
-import { formatForDatabase } from '../utils/timestampUtils';
+import { formatForDatabase } from '../../../shared/utils/timestampUtils';
 import type { AppServices } from './types';
 import fs from 'fs';
 import type { CommandRunner } from '../utils/commandRunner';
 import type { PathResolver } from '../utils/pathResolver';
+import { noteFetch, recordProjectFetch } from '../services/worktreeBaseRefresh';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { BRANCH_PR_LIST_LIMIT, selectBranchPullRequest } from '../services/branchPullRequest';
 
 interface MainBranchStatus {
   status: 'up-to-date' | 'behind' | 'ahead' | 'diverged';
@@ -111,13 +113,10 @@ export function registerDashboardHandlers(ipcMain: IpcMain, services: AppService
       // Send initial update
       event.sender.send('dashboard:update', { projectId, data: initialData, isPartial: true });
 
-      // Start async operations in parallel
-      const fetchPromise = ctx.commandRunner.execAsync('git fetch origin', project.path, { timeout: 15000 }).catch(error => {
-        console.warn('Failed to fetch from origin:', error);
-      });
-
-      const mainBranchPromise = getMainBranchStatusAsync(ctx, project.path, mainBranch);
+      // Remote status loading fetches each remote once. Main-branch counts must
+      // use the resulting tracking refs, not race that fetch.
       const remotesPromise = getRemoteStatuses(ctx, project.path, mainBranch);
+      const mainBranchPromise = remotesPromise.then(() => getMainBranchStatusAsync(ctx, project.path, mainBranch));
 
       // Get all sessions for this project
       const sessions = databaseService.getAllSessions(projectId);
@@ -168,7 +167,6 @@ export function registerDashboardHandlers(ipcMain: IpcMain, services: AppService
       });
 
       // Wait for all sessions to complete
-      await fetchPromise; // Ensure fetch completes
       const sessionBranches = (await Promise.all(sessionPromises)).filter(result => result !== null);
 
       // Send final complete data
@@ -234,7 +232,7 @@ export function registerDashboardHandlers(ipcMain: IpcMain, services: AppService
 
       // Fetch latest changes from remote (async to prevent blocking)
       try {
-        await ctx.commandRunner.execAsync('git fetch origin', project.path, { timeout: 15000 });
+        await ctx.commandRunner.execFile('git', ['fetch', 'origin'], project.path, { timeout: 15000 });
       } catch (error) {
         console.warn('Failed to fetch from origin:', error);
         // Continue anyway - we can still show local status
@@ -314,7 +312,7 @@ async function getRemoteStatuses(
 ): Promise<RemoteStatus[]> {
   try {
     // Get all remotes
-    const remotesResult = await ctx.commandRunner.execAsync('git remote -v', projectPath, { timeout: 5000 });
+    const remotesResult = await ctx.commandRunner.execFile('git', ['remote', '-v'], projectPath, { timeout: 5000 });
     const remoteLines = remotesResult.stdout.trim().split('\n');
 
     // Parse unique remotes
@@ -329,20 +327,22 @@ async function getRemoteStatuses(
     const remoteStatuses: RemoteStatus[] = [];
 
     // Fetch from all remotes
+    let fetchedRemotes = 0;
     for (const [remoteName, remoteUrl] of remotesMap) {
       try {
-        await ctx.commandRunner.execAsync(`git fetch ${remoteName}`, projectPath, { timeout: 10000 });
+        await ctx.commandRunner.execFile('git', ['fetch', remoteName], projectPath, { timeout: 10000 });
+        fetchedRemotes++;
       } catch (error) {
         console.warn(`Failed to fetch from ${remoteName}:`, error);
       }
 
       // Check if remote branch exists
       try {
-        await ctx.commandRunner.execAsync(`git rev-parse --verify ${remoteName}/${mainBranch}`, projectPath, { timeout: 2000 });
+        await ctx.commandRunner.execFile('git', ['rev-parse', '--verify', `${remoteName}/${mainBranch}`], projectPath, { timeout: 2000 });
 
         // Get ahead/behind status
-        const result = await ctx.commandRunner.execAsync(
-          `git rev-list --left-right --count ${mainBranch}...${remoteName}/${mainBranch}`,
+        const result = await ctx.commandRunner.execFile(
+          'git', ['rev-list', '--left-right', '--count', `${mainBranch}...${remoteName}/${mainBranch}`],
           projectPath,
           { timeout: 5000 }
         );
@@ -379,6 +379,10 @@ async function getRemoteStatuses(
       }
     }
 
+    // Only a fetch of every remote stands in for `git fetch --all` when creating a Pane.
+    if (fetchedRemotes > 0 && fetchedRemotes === remotesMap.size) recordProjectFetch(projectPath);
+    else if (fetchedRemotes > 0) noteFetch(projectPath);
+
     // Sort remotes: upstream first, then origin, then others
     remoteStatuses.sort((a, b) => {
       if (a.isUpstream) return -1;
@@ -406,7 +410,7 @@ async function getMainBranchStatusAsync(
 
     // Check if remote branch exists
     try {
-      await ctx.commandRunner.execAsync(`git rev-parse --verify ${remoteBranch}`, projectPath, { timeout: 5000 });
+      await ctx.commandRunner.execFile('git', ['rev-parse', '--verify', remoteBranch], projectPath, { timeout: 5000 });
     } catch {
       // No remote branch
       return {
@@ -416,8 +420,8 @@ async function getMainBranchStatusAsync(
     }
 
     // Get commit counts
-    const result = await ctx.commandRunner.execAsync(
-      `git rev-list --left-right --count ${mainBranch}...${remoteBranch}`,
+    const result = await ctx.commandRunner.execFile(
+      'git', ['rev-list', '--left-right', '--count', `${mainBranch}...${remoteBranch}`],
       projectPath,
       { timeout: 5000 }
     );
@@ -465,7 +469,7 @@ async function getSessionBranchInfoAsync(
     }
 
     // Get the branch name from the worktree
-    const branchResult = await ctx.commandRunner.execAsync('git branch --show-current', session.worktree_path, { timeout: 5000 });
+    const branchResult = await ctx.commandRunner.execFile('git', ['branch', '--show-current'], session.worktree_path, { timeout: 5000 });
     const branchName = branchResult.stdout.trim();
 
     if (!branchName) {
@@ -480,8 +484,8 @@ async function getSessionBranchInfoAsync(
     } else {
       // Try to find the merge-base with main
       try {
-        const mergeBaseResult = await ctx.commandRunner.execAsync(
-          `git merge-base ${branchName} ${mainBranch}`,
+        const mergeBaseResult = await ctx.commandRunner.execFile(
+          'git', ['merge-base', branchName, mainBranch],
           session.worktree_path,
           { timeout: 5000 }
         );
@@ -498,8 +502,8 @@ async function getSessionBranchInfoAsync(
 
     if (baseCommit && baseCommit !== 'unknown') {
       try {
-        const currentBaseResult = await ctx.commandRunner.execAsync(
-          `git rev-parse ${baseBranch}`,
+        const currentBaseResult = await ctx.commandRunner.execFile(
+          'git', ['rev-parse', baseBranch],
           projectPath,
           { timeout: 5000 }
         );
@@ -509,8 +513,8 @@ async function getSessionBranchInfoAsync(
 
         if (isStale) {
           // Try to get the timestamp when the base branch moved
-          const commitDateResult = await ctx.commandRunner.execAsync(
-            `git log -1 --format=%cd --date=iso-strict ${currentBaseCommit}`,
+          const commitDateResult = await ctx.commandRunner.execFile(
+            'git', ['log', '-1', '--format=%cd', '--date=iso-strict', currentBaseCommit],
             projectPath,
             { timeout: 5000 }
           );
@@ -529,8 +533,8 @@ async function getSessionBranchInfoAsync(
     let commitsBehind = 0;
 
     try {
-      const aheadBehindResult = await ctx.commandRunner.execAsync(
-        `git rev-list --left-right --count ${branchName}...${baseBranch}`,
+      const aheadBehindResult = await ctx.commandRunner.execFile(
+        'git', ['rev-list', '--left-right', '--count', `${branchName}...${baseBranch}`],
         session.worktree_path,
         { timeout: 5000 }
       );
@@ -546,8 +550,8 @@ async function getSessionBranchInfoAsync(
     // Check for associated pull request (async)
     let pullRequest: SessionBranchInfo['pullRequest'];
     try {
-      const prResult = await ctx.commandRunner.execAsync(
-        `gh pr list --head ${branchName} --state all --json number,title,state,url --limit 1`,
+      const prResult = await ctx.commandRunner.execFile(
+        'gh', ['pr', 'list', '--head', branchName, '--state', 'all', '--json', 'number,title,state,url,headRefOid', '--limit', String(BRANCH_PR_LIST_LIMIT)],
         projectPath,
         { timeout: 10000 }
       );
@@ -559,9 +563,10 @@ async function getSessionBranchInfoAsync(
           title: boundary.string,
           state: boundary.enumeration('OPEN', 'CLOSED', 'MERGED'),
           url: boundary.string,
+          headRefOid: boundary.optional(boundary.string),
         })));
-        if (prs.length > 0) {
-          const pr = prs[0];
+        const pr = await selectBranchPullRequest(prs, branchName, projectPath, ctx.commandRunner);
+        if (pr) {
           pullRequest = {
             number: pr.number,
             title: pr.title,
@@ -599,7 +604,7 @@ async function checkUncommittedChangesAsync(
   worktreePath: string
 ): Promise<boolean> {
   try {
-    const result = await ctx.commandRunner.execAsync('git status --porcelain', worktreePath, { timeout: 5000 });
+    const result = await ctx.commandRunner.execFile('git', ['status', '--porcelain'], worktreePath, { timeout: 5000 });
     return result.stdout.trim().length > 0;
   } catch {
     return false;

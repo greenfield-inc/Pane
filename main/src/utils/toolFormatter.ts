@@ -1,8 +1,8 @@
 import * as path from 'path';
 import { formatJsonForOutput } from './formatters';
-import type { ClaudeJsonMessage } from '../types/session';
+import type { ClaudeJsonMessage } from '../../../shared/types/session';
 import { boundary, decodeBoundary, type JsonObject, type JsonValue } from '../../../shared/validation/boundaryDecoder';
-import { formatForDisplay, isValidTimestamp } from './timestampUtils';
+import { formatForDisplay, isValidTimestamp } from '../../../shared/utils/timestampUtils';
 
 interface ToolCall {
   type: 'tool_use';

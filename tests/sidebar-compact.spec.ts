@@ -1,60 +1,186 @@
-import { expect, test, type Page } from '@playwright/test';
-import type { JsonObject } from '../shared/validation/boundaryDecoder';
-import { installElectronApiMock } from './electronApiMock';
-
-const projects = [
-  {
-    id: 1,
-    name: 'Alpha',
-    path: '/tmp/alpha',
-    active: true,
-    created_at: '2026-01-01T00:00:00.000Z',
-    updated_at: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 2,
-    name: 'Beta',
-    path: '/tmp/beta',
-    active: false,
-    created_at: '2026-01-02T00:00:00.000Z',
-    updated_at: '2026-01-02T00:00:00.000Z',
-  },
-];
-
-function session(
-  id: string,
-  name: string,
-  projectId: number,
-  overrides: JsonObject = {},
-) {
-  return {
-    id,
-    name,
-    projectId,
-    worktreePath: `/tmp/${id}`,
-    prompt: '',
-    status: 'stopped',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    lastActivity: '2026-01-01T00:00:00.000Z',
-    output: [],
-    jsonMessages: [],
-    permissionMode: 'ignore',
-    toolType: 'none',
-    archived: false,
-    isHidden: false,
-    isFavorite: false,
-    ...overrides,
-  };
-}
-
-async function collapseSidebar(page: Page) {
-  const collapse = page.getByRole('button', { name: 'Collapse sidebar' });
-  await expect(collapse).toBeVisible({ timeout: 10_000 });
-  await collapse.click();
-  await expect(page.getByRole('navigation', { name: 'Compact sidebar' })).toBeVisible();
-}
+import { expect, test } from '@playwright/test';
+import { installElectronApiMock, gotoApp } from './electronApiMock';
+import { dismissStartupDialogs, installSessionsFixture, layoutBox, paneFixture, sessionFixture } from './orchestrationSessionsFixture';
+import { collapseSidebar, projects, session } from './sidebarCompactFixture';
 
 test.describe('compact sidebar', () => {
+  for (const sessionProfilesEnabled of [true, false]) {
+    test(`snoozed Sessions line up with the rows above (profiles: ${sessionProfilesEnabled})`, async ({ page }) => {
+      const at = '2026-12-16T12:00:00.000Z';
+      await installSessionsFixture(page, [
+        sessionFixture('awake', 'Checkout speed', 'Goal.', 'Context.', at),
+        { ...sessionFixture('asleep', 'Invoice export', 'Goal.', 'Context.', at), snooze: { at, until: '2099-01-01T09:00:00.000Z' } },
+      ], [], { initialConfig: { theme: 'light', sessionProfilesEnabled } });
+      await gotoApp(page);
+      await dismissStartupDialogs(page);
+      await page.getByRole('button', { name: /^Snoozed/ }).click();
+      const awake = await layoutBox(page.getByTestId('sidebar').getByText('Checkout speed', { exact: true }));
+      const asleep = await layoutBox(page.getByTestId('snoozed-section').getByText('Invoice export', { exact: true }));
+      expect(asleep.x).toBe(awake.x);
+    });
+  }
+
+  test('a scrollbar in the sidebar never changes the width of its rows', async ({ playwright, launchOptions, baseURL }) => {
+    // Playwright hides scrollbars; the app does not.
+    const browser = await playwright.chromium.launch({ ...launchOptions, ignoreDefaultArgs: ['--hide-scrollbars'] });
+    const page = await browser.newPage({ baseURL, viewport: { width: 1200, height: 600 } });
+    const at = '2026-12-16T12:00:00.000Z';
+    await installSessionsFixture(page,
+      Array.from({ length: 20 }, (_, index) => sessionFixture(`s${index}`, `Session ${index}`, 'Goal.', 'Context.', at)),
+      [paneFixture('pane', 'Pane')], { initialConfig: { theme: 'light' } });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    const list = page.getByTestId('sidebar').locator('.pane-sidebar-list');
+    const measure = () => list.evaluate(element => ({ width: element.clientWidth, scrolls: element.scrollHeight > element.clientHeight }));
+    const open = await measure();
+    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await expect(page.getByTestId('orchestration-session-s0')).toBeHidden();
+    const closed = await measure();
+    expect([open.scrolls, closed.scrolls]).toEqual([true, false]);
+    expect(closed.width).toBe(open.width);
+    await browser.close();
+  });
+
+  for (const [theme, layout] of [['night-owl', 'single'], ['light', 'single'], ['night-owl', 'two-row'], ['light', 'two-row']]) {
+    test(`pane titles use the row width beneath quick actions (${theme}, ${layout})`, async ({ page }) => {
+      const title = 'pictur-pr-web-component-sidebar-action-overlay';
+      const evidence = `tmp/verify/sidebar-row-action-overlay/${theme}-${layout}`;
+      await installElectronApiMock(page, {
+        initialConfig: { theme },
+        initialPreferences: { sidebar_pane_row_layout: layout },
+        initialProjects: projects,
+        initialSessions: [
+          session('overlay', title, 1, { gitStatus: { prNumber: 123, prState: 'OPEN', additions: 12, deletions: 3 } }),
+          session('pinned-overlay', `${title}-pinned`, 1, { isFavorite: true }),
+        ],
+        initialUiState: { expandedProjects: [1], repositoriesSectionExpanded: true, pinnedSectionExpanded: true },
+      });
+      await gotoApp(page);
+      await expect(page.locator('html')).toHaveClass(new RegExp(theme));
+      const pane = page.getByRole('button', { name: title, exact: true });
+      const label = page.getByTestId('sidebar').getByText(title, { exact: true });
+      await expect(pane).toBeVisible();
+      await page.mouse.move(800, 500);
+      await page.screenshot({ path: `${evidence}-idle.png` });
+      const rowBox = await pane.boundingBox();
+      const labelBox = await label.boundingBox();
+      if (!rowBox || !labelBox) throw new Error('Pane title has no bounds');
+      expect(rowBox.x + rowBox.width - labelBox.x - labelBox.width).toBeLessThanOrEqual(9);
+      await pane.hover();
+      const archive = page.getByRole('button', { name: `Archive ${title}`, exact: true });
+      await expect(archive.locator('..')).toHaveCSS('opacity', '1');
+      const actionBox = await archive.boundingBox();
+      if (!actionBox) throw new Error('Archive has no bounds');
+      expect(actionBox.x).toBeLessThan(labelBox.x + labelBox.width);
+      const overlayBox = await archive.locator('..').boundingBox();
+      if (!overlayBox) throw new Error('Action overlay has no bounds');
+      expect(overlayBox.y).toBeLessThanOrEqual(labelBox.y);
+      expect(overlayBox.y + overlayBox.height).toBeGreaterThanOrEqual(labelBox.y + labelBox.height);
+      await page.screenshot({ path: `${evidence}-hover.png` });
+      await page.evaluate(() => {
+        // SAFETY: installElectronApiMock installs this event bridge before navigation.
+        const mock = (window as typeof window & { __paneTestElectronMock: {
+          emitPanelAgentStatus(panelId: string, sessionId: string, state: string): void;
+        } }).__paneTestElectronMock;
+        mock.emitPanelAgentStatus('overlay-agent', 'overlay', 'working');
+        mock.emitPanelAgentStatus('overlay-agent', 'overlay', 'idle');
+      });
+      await expect(label).toHaveCSS('text-decoration-style', 'dashed');
+      await page.screenshot({ path: `${evidence}-activity.png` });
+      await pane.click();
+      await expect(pane).toHaveAttribute('aria-current', 'page');
+      await page.screenshot({ path: `${evidence}-active.png` });
+      // The pinned Pane also has a row under its project; act on the Pinned group's row.
+      const pinnedGroup = page.getByRole('group', { name: 'Pinned', exact: true });
+      const unpin = pinnedGroup.getByRole('button', { name: `Unpin ${title}-pinned`, exact: true });
+      await expect(unpin).toBeAttached();
+      await page.mouse.move(800, 500);
+      const pinnedArchive = pinnedGroup.getByRole('button', { name: `Archive ${title}-pinned`, exact: true });
+      await expect(unpin.locator('..')).toHaveCSS('opacity', '1');
+      await expect(pinnedArchive.locator('..')).toHaveCSS('opacity', '0');
+      const pinBox = await unpin.boundingBox();
+      const pinSurfaceBox = await unpin.locator('..').boundingBox();
+      if (!pinBox || !pinSurfaceBox) throw new Error('Pinned action has no bounds');
+      expect(pinSurfaceBox.width).toBe(pinBox.width);
+      await page.screenshot({ path: `${evidence}-pinned-idle.png` });
+      await unpin.hover();
+      await expect(pinnedArchive.locator('..')).toHaveCSS('opacity', '1');
+      await page.mouse.move(800, 500);
+      await pinnedGroup.getByRole('button', { name: `${title}-pinned`, exact: true }).focus();
+      await page.keyboard.press('Tab');
+      await expect(pinnedArchive).toBeFocused();
+      await expect(pinnedArchive.locator('..')).toHaveCSS('opacity', '1');
+      await expect(pinnedArchive).toHaveCSS('outline-width', '2px');
+    });
+  }
+
+  test('keeps Projects + direct while the top New button opens the chooser', async ({ page }) => {
+    await installElectronApiMock(page, {
+      initialProjects: projects,
+      initialConfig: { theme: 'night-owl' },
+    });
+    await gotoApp(page);
+    const projectsToggle = page.getByRole('button', { name: 'Projects', exact: true });
+    await expect(projectsToggle).toBeVisible();
+    await page.screenshot({ path: 'tmp/verify/sidebar-affordances/projects.png' });
+    // The adjacent + stays available even when the project list is folded away.
+    await projectsToggle.click();
+    await projectsToggle.focus();
+    await page.keyboard.press('Tab');
+    const addProject = page.getByTestId('new-project');
+    await expect(addProject).toBeFocused();
+    await expect(addProject).toHaveAccessibleName('New project');
+    await expect(addProject).toHaveCSS('outline-style', 'solid');
+    await expect(addProject).toHaveCSS('outline-width', '2px');
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Add New Repository' });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText('Alpha', { exact: true })).toHaveCount(0);
+    await projectsToggle.click();
+    await addProject.click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'New', exact: true })).toBeVisible();
+    await expect(page.getByRole('radio', { name: 'Pane', exact: true })).toBeVisible();
+  });
+
+  for (const titleBar of [true, false]) {
+    test(`keeps the keyboard expand control inside the rail (title bar: ${titleBar})`, async ({ page }) => {
+      await installElectronApiMock(page, {
+        platform: 'win32',
+        windowControlsOverlayEnabled: titleBar,
+        initialProjects: projects,
+        initialConfig: { theme: 'night-owl' },
+      });
+      await gotoApp(page);
+      await collapseSidebar(page);
+      const expand = page.getByRole('button', { name: 'Expand sidebar', exact: true });
+      await expect(expand).toHaveCount(1);
+      const rail = page.getByTestId('sidebar');
+      await page.screenshot({ path: `tmp/verify/sidebar-affordances/rail-${titleBar}.png` });
+      await expect(rail.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+      const railBox = await rail.boundingBox();
+      const buttonBox = await expand.boundingBox();
+      if (!railBox || !buttonBox) throw new Error('Sidebar controls have no bounds');
+      expect(buttonBox.x).toBeGreaterThanOrEqual(railBox.x);
+      expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(railBox.x + railBox.width);
+      expect(buttonBox.y).toBeGreaterThanOrEqual(railBox.y);
+      expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(railBox.y + railBox.height);
+      // Shift-Tab back from the next control proves the toggle is in the tab order.
+      await expand.focus();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
+      await expect(expand).toBeFocused();
+      await expect(expand).toHaveCSS('outline-style', 'solid');
+      await expect(expand).toHaveCSS('outline-width', '2px');
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+    });
+  }
+
   test('collapses repositories from the full sidebar using the shared section state', async ({ page }) => {
     await installElectronApiMock(page, {
       initialConfig: { theme: 'night-owl' },
@@ -73,13 +199,15 @@ test.describe('compact sidebar', () => {
       },
     });
 
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await gotoApp(page);
 
     const pinnedToggle = page.getByRole('button', { name: 'Pinned', exact: true });
+    // The pinned row also shows its project name, so match the project header.
+    const alphaHeader = page.getByRole('button', { name: /^(Expand|Collapse) project Alpha$/ });
     const repositoriesToggle = page.getByRole('button', { name: 'Projects', exact: true });
     await expect(pinnedToggle).toBeVisible();
     await expect(repositoriesToggle).toBeVisible();
-    await expect(page.getByText('Alpha', { exact: true })).toBeVisible();
+    await expect(alphaHeader).toBeVisible();
 
     const [pinnedBox, repositoriesBox] = await Promise.all([
       pinnedToggle.boundingBox(),
@@ -88,7 +216,7 @@ test.describe('compact sidebar', () => {
     expect(repositoriesBox?.height).toBe(pinnedBox?.height);
 
     await repositoriesToggle.click();
-    await expect(page.getByText('Alpha', { exact: true })).toHaveCount(0);
+    await expect(alphaHeader).toHaveCount(0);
 
     await collapseSidebar(page);
     await expect(page.getByTestId('compact-repositories-toggle')).toHaveAttribute('aria-expanded', 'false');
@@ -110,7 +238,7 @@ test.describe('compact sidebar', () => {
       },
     });
 
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await gotoApp(page);
 
     await page.getByRole('button', { name: longPaneTitle, exact: true }).hover();
     const tooltip = page.getByRole('tooltip');
@@ -143,7 +271,7 @@ test.describe('compact sidebar', () => {
       },
     });
 
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await gotoApp(page);
 
     const repositoryButton = page.getByRole('button', { name: /project Alpha/ });
     await repositoryButton.click();
@@ -158,11 +286,12 @@ test.describe('compact sidebar', () => {
     await expect(fullSidebarPane).toHaveCSS('outline-style', 'none');
     await expect(fullSidebarPane).toHaveCSS('box-shadow', 'none');
     // A pointer press shows shading only, but keyboard focus keeps a visible ring:
-    // the rows are the one way to reach a Pane without a mouse.
+    // the rows are the one way to reach a Pane without a mouse. Sidebar rows are a
+    // keyboard list, so their ring is 1px.
     await page.keyboard.press('Tab');
     await fullSidebarPane.focus();
     await expect(fullSidebarPane).toHaveCSS('outline-style', 'solid');
-    await expect(fullSidebarPane).toHaveCSS('outline-width', '2px');
+    await expect(fullSidebarPane).toHaveCSS('outline-width', '1px');
     await fullSidebarPane.evaluate(element => element.blur());
     await page.mouse.move(640, 360);
     await page.screenshot({
@@ -198,7 +327,7 @@ test.describe('compact sidebar', () => {
       },
     });
 
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await gotoApp(page);
     await collapseSidebar(page);
 
     const regularPane = page.getByTestId('compact-repository-pane-regular');
@@ -208,6 +337,7 @@ test.describe('compact sidebar', () => {
     await expect(menu.getByRole('menuitem').nth(0)).toHaveText('Pin');
     await expect(menu.getByRole('menuitem', { name: 'Archive', exact: true })).toBeVisible();
     await menu.getByRole('menuitem', { name: 'Archive' }).click();
+    await page.getByRole('dialog', { name: 'Archive Regular work?' }).getByRole('button', { name: 'Archive', exact: true }).click();
 
     // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
     await expect.poll(() => page.evaluate(() => (
@@ -247,7 +377,7 @@ test.describe('compact sidebar', () => {
       },
     });
 
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await gotoApp(page);
     await collapseSidebar(page);
 
     await page.getByTestId('compact-repository-pane-regular').click({ button: 'right' });
@@ -299,7 +429,7 @@ test.describe('compact sidebar', () => {
       },
     });
 
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await gotoApp(page);
     await collapseSidebar(page);
 
     await page.getByTestId('compact-repository-pane-regular').hover();
@@ -343,7 +473,7 @@ test.describe('compact sidebar', () => {
       },
     });
 
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await gotoApp(page);
 
     // The icon renders beside the row's button, so scope to the innermost row container.
     const row = (name: string) => page.locator('div')
@@ -374,9 +504,9 @@ test.describe('compact sidebar', () => {
       },
     });
 
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await gotoApp(page);
     await expect(page.getByRole('button', { name: 'Projects', exact: true })).toBeVisible();
-    await expect(page.getByText('Alpha', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^(Expand|Collapse) project Alpha$/ })).toHaveCount(0);
     await collapseSidebar(page);
 
     await expect(page.getByTestId('compact-pinned-toggle')).toHaveAttribute('aria-expanded', 'true');
@@ -431,7 +561,7 @@ test.describe('compact sidebar', () => {
       },
     });
 
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await gotoApp(page);
     await collapseSidebar(page);
 
     await expect(page.getByTestId('compact-pinned-toggle')).toHaveAttribute('aria-expanded', 'false');
@@ -468,5 +598,46 @@ test.describe('compact sidebar', () => {
       path: 'test-results/compact-sidebar-short-repositories.png',
       clip: { x: 0, y: 0, width: 180, height: 360 },
     });
+  });
+
+  test('pins the Projects header only when the rail has room for a row beside it', async ({ page }) => {
+    const pinned = Array.from({ length: 12 }, (_, index) =>
+      session(`pinned-${index}`, `Pinned ${index}`, 1, {
+        isFavorite: true,
+        favoritePinnedAt: `2026-01-${String(index + 10).padStart(2, '0')}T00:00:00.000Z`,
+      }));
+    await installElectronApiMock(page, {
+      initialConfig: { theme: 'night-owl' },
+      initialProjects: projects,
+      initialSessions: pinned,
+      initialUiState: { pinnedSectionExpanded: true, repositoriesSectionExpanded: true },
+    });
+
+    await gotoApp(page);
+    await collapseSidebar(page);
+
+    const rail = page.getByRole('navigation', { name: 'Compact sidebar' });
+    const header = rail.locator('.pane-sidebar-projects-header');
+    const headerPosition = () => header.evaluate(element => getComputedStyle(element).position);
+
+    // Normal window: the pinned rows overflow, so the header rests on the rail's bottom edge.
+    expect(await headerPosition()).toBe('sticky');
+    const railBox = await rail.boundingBox();
+    const headerBox = await header.boundingBox();
+    expect(railBox && headerBox && Math.round(headerBox.y + headerBox.height)).toBe(railBox && Math.round(railBox.y + railBox.height));
+    await page.getByTestId('compact-repositories-toggle').click();
+    await expect(page.getByTestId('compact-repositories-toggle')).toHaveAttribute('aria-expanded', 'false');
+
+    // Short window: the header scrolls with the rows, so the last pinned row comes fully into view.
+    await page.setViewportSize({ width: 640, height: 360 });
+    await expect.poll(headerPosition).toBe('static');
+    const lastPinned = page.getByRole('group', { name: 'Pinned panes' }).getByRole('button').last();
+    await lastPinned.scrollIntoViewIfNeeded();
+    const lastBox = await lastPinned.boundingBox();
+    const shortRailBox = await rail.boundingBox();
+    // The rail's fixed controls leave the list less than a row here, so the list keeps one row of room.
+    expect(shortRailBox?.height).toBeGreaterThanOrEqual(36);
+    expect(lastBox && shortRailBox && lastBox.y + lastBox.height <= shortRailBox.y + shortRailBox.height).toBe(true);
+    await lastPinned.click();
   });
 });

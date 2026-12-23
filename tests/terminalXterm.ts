@@ -25,10 +25,12 @@ export interface TerminalThemeSnapshot {
 
 interface XtermOptionsLike {
   buffer: { active: XtermBufferLike };
-  options: { theme?: TerminalThemeSnapshot };
+  options: { theme?: TerminalThemeSnapshot; fontSize?: number };
 }
 
 interface XtermLike extends XtermOptionsLike {
+  cols: number;
+  rows: number;
   element?: HTMLElement;
   getSelection(): string;
   scrollLines(lines: number): void;

@@ -1,10 +1,11 @@
-import React, { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { cn } from '../../utils/cn';
 import { X } from 'lucide-react';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
 import { useScrollSurface } from '../../hooks/useScrollSurface';
 import { useCommittedRef } from '../../hooks/useCommittedRef';
+import { leaveClosingCopies } from './glassExit';
 
 export interface ModalProps {
   isOpen: boolean;
@@ -13,19 +14,19 @@ export interface ModalProps {
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
   closeOnOverlayClick?: boolean;
   closeOnEscape?: boolean;
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
   showCloseButton?: boolean;
   className?: string;
   ariaLabel?: string;
   initialFocusRef?: React.RefObject<HTMLElement | null>;
   restoreFocusOnClose?: boolean;
   /**
-   * Opens with no entrance animation at all. Set it on a surface reached by
-   * keyboard dozens or hundreds of times a day — the command palette — where an
-   * entrance is not polish, it is the gap between pressing the shortcut and
-   * being able to type. Raycast's palette has no open animation for exactly
-   * this reason.
+   * Opens and closes with no fade at all (index.css, "Floating glass motion").
+   * The controller's sheets use it: a pad press expects the sheet at once.
    */
   instant?: boolean;
+  /** `right` docks the dialog to the window's right edge at full height, as a side drawer. */
+  placement?: 'center' | 'right';
 }
 
 function canReceiveFocus(element: HTMLElement | null): element is HTMLElement {
@@ -41,14 +42,18 @@ export const Modal: React.FC<ModalProps> = ({
   size = 'md',
   closeOnOverlayClick = true,
   closeOnEscape = true,
+  onEscapeKeyDown,
   showCloseButton = true,
   className,
   ariaLabel,
   initialFocusRef,
   restoreFocusOnClose = true,
   instant = false,
+  placement = 'center',
 }) => {
   const contentRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const fadesOnUnmountRef = useCommittedRef(isOpen && !instant);
   const openerRef = useRef<HTMLElement | null>(null);
   const didRestoreRef = useRef(false);
   const restoreFocusRef = useCommittedRef(restoreFocusOnClose);
@@ -57,8 +62,12 @@ export const Modal: React.FC<ModalProps> = ({
   const restoreOpener = () => {
     if (didRestoreRef.current || !restoreFocusRef.current) return;
 
-    const activeModal = document.activeElement?.closest('[aria-modal="true"]');
+    const active = document.activeElement;
+    const activeModal = active?.closest('[aria-modal="true"]');
     if (activeModal && activeModal !== contentRef.current) return;
+    // While the dialog faded out, what it ran may have moved focus on (a command
+    // focusing a terminal): leave it there.
+    if (active && active !== document.body && active.isConnected && !contentRef.current?.contains(active)) return;
 
     const opener = openerRef.current;
     if (canReceiveFocus(opener)) {
@@ -66,6 +75,17 @@ export const Modal: React.FC<ModalProps> = ({
       opener.focus();
     }
   };
+
+  // Unmounted while open by its caller: fade out a copy, as a closing dialog does.
+  useLayoutEffect(() => () => {
+    if (fadesOnUnmountRef.current) leaveClosingCopies([overlayRef.current, contentRef.current]);
+  }, [fadesOnUnmountRef]);
+
+  // Focus goes back as the close starts, not when the fade ends. A passive
+  // effect, so Radix's focus trap (released in its own effect) has let go.
+  useEffect(() => {
+    if (!isOpen && openerRef.current) restoreOpener();
+  });
 
   useLayoutEffect(() => {
     if (!isOpen) return;
@@ -88,18 +108,28 @@ export const Modal: React.FC<ModalProps> = ({
     <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay
+          ref={overlayRef}
           className={cn(
-            'fixed inset-0 z-modal-backdrop bg-modal-overlay backdrop-blur-sm',
-            !instant && 'animate-modal-overlay-enter',
+            // One blur per overlay: the dialog's own glass, not the scrim (index.css, "Floating glass").
+            'pane-glass-scrim fixed inset-0 z-modal-backdrop bg-modal-overlay',
           )}
+          data-motion={instant ? 'instant' : undefined}
         />
         <Dialog.Content
           ref={contentRef}
-          aria-modal="true"
+          data-pane-part="dialog"
+          data-motion={instant ? 'instant' : undefined}
+          // Closing, it stays a moment while its glass fades. By then it is no
+          // longer a dialog to anything that asks (shortcuts, focus, assistive tech).
+          role={isOpen ? 'dialog' : 'presentation'}
+          aria-modal={isOpen ? 'true' : undefined}
+          aria-hidden={isOpen ? undefined : true}
           aria-describedby={undefined}
           className={cn(
-            'fixed inset-0 z-modal m-auto h-fit w-[calc(100%-2rem)] max-h-[calc(100vh-2rem)] outline-none',
-            sizeClasses[size],
+            'fixed z-modal outline-none',
+            placement === 'right'
+              ? 'inset-y-3 right-3 w-[min(28rem,calc(100%-1.5rem))]'
+              : cn('inset-0 m-auto h-fit w-[calc(100%-2rem)] max-h-[calc(100vh-2rem)]', sizeClasses[size]),
           )}
           onOpenAutoFocus={(event) => {
             const target = initialFocusRef?.current ?? null;
@@ -114,6 +144,7 @@ export const Modal: React.FC<ModalProps> = ({
           }}
           onEscapeKeyDown={(event) => {
             if (!closeOnEscape) event.preventDefault();
+            onEscapeKeyDown?.(event);
           }}
           onPointerDownOutside={(event) => {
             if (!closeOnOverlayClick) event.preventDefault();
@@ -123,8 +154,9 @@ export const Modal: React.FC<ModalProps> = ({
           <PortalContainerProvider value={portalContainer}>
             <div
               className={cn(
-                'relative bg-surface-primary border border-border-primary rounded-modal shadow-modal w-full max-h-[calc(100vh-2rem)] overflow-hidden flex flex-col',
-                !instant && 'animate-modal-enter',
+                'pane-glass pane-glass-dialog relative w-full overflow-hidden flex flex-col',
+                // mx-auto keeps a panel that a caller narrows with className centered in the positioned box.
+                placement === 'right' ? 'h-full' : 'mx-auto max-h-[calc(100vh-2rem)]',
                 className,
               )}
             >
@@ -167,7 +199,7 @@ export const ModalHeader = React.forwardRef<HTMLDivElement, ModalHeaderProps>(
       <div
         ref={ref}
         className={cn(
-          'flex items-center justify-between px-6 py-4 border-b border-border-primary',
+          'pane-glass-divider flex items-center justify-between px-6 py-4 border-b border-border-primary',
           className
         )}
         {...props}
@@ -189,7 +221,7 @@ export const ModalHeader = React.forwardRef<HTMLDivElement, ModalHeaderProps>(
                 type="button"
                 aria-label="Close modal"
                 onClick={onClose}
-                className="text-text-tertiary hover:text-text-secondary transition-colors"
+                className="text-text-tertiary hover:text-text-secondary transition-colors p-1 rounded"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -250,7 +282,7 @@ export const ModalFooter = React.forwardRef<HTMLDivElement, ModalFooterProps>(
       <div
         ref={ref}
         className={cn(
-          'px-6 py-4 border-t border-border-primary flex items-center justify-end gap-3',
+          'pane-glass-divider px-6 py-4 border-t border-border-primary flex items-center justify-end gap-3',
           className
         )}
         {...props}

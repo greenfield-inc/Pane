@@ -1,4 +1,4 @@
-import type { VoiceDeepgramStreamingMetadata } from '../types/voiceTranscription';
+import type { VoiceDeepgramStreamingMetadata, VoiceDictationLanguage } from '../types/voiceTranscription';
 import {
   boundary,
   decodeOptionalBoundary,
@@ -53,10 +53,16 @@ interface DeepgramTranscriptUpdate {
   speechFinal: boolean;
 }
 
+/**
+ * Why a Pane host ended a voice stream, sent as `code` on its Error frame: the saved key can't be
+ * one, Deepgram refused the key, or Deepgram failed otherwise. Deepgram's own Error frames have none.
+ */
+export type VoiceStreamErrorCode = 'ERR_VOICE_KEY_INVALID' | 'ERR_VOICE_KEY_REJECTED' | 'ERR_VOICE_UPSTREAM';
+
 export type DeepgramLiveMessage =
   | { type: 'transcript'; update: DeepgramTranscriptUpdate }
   | { type: 'metadata'; metadata: VoiceDeepgramStreamingMetadata }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; code?: VoiceStreamErrorCode }
   | { type: 'other' };
 
 const transcriptMessageSchema = boundary.object({
@@ -77,7 +83,14 @@ const metadataMessageSchema = boundary.object({
 const errorMessageSchema = boundary.object({
   type: boundary.literal('Error'),
   message: boundary.optional(boundary.string),
+  code: boundary.optional(boundary.string),
 });
+
+const VOICE_STREAM_ERROR_CODES: ReadonlySet<string> = new Set<VoiceStreamErrorCode>(['ERR_VOICE_KEY_INVALID', 'ERR_VOICE_KEY_REJECTED', 'ERR_VOICE_UPSTREAM']);
+
+function isVoiceStreamErrorCode(code: string | undefined): code is VoiceStreamErrorCode {
+  return code !== undefined && VOICE_STREAM_ERROR_CODES.has(code);
+}
 
 const resultsMetadataSchema = boundary.object({
   metadata: boundary.object({
@@ -89,17 +102,32 @@ const resultsMetadataSchema = boundary.object({
   }),
 });
 
-export function buildDeepgramListenUrl(keyterms = DEEPGRAM_STREAMING_KEYTERMS): string {
-  const url = new URL('wss://api.deepgram.com/v1/listen');
+/** The dictation language saved in config.json; Multilingual unless the person chose English. */
+export function dictationLanguageOf(config: { voiceDictationLanguage?: VoiceDictationLanguage }): VoiceDictationLanguage {
+  return config.voiceDictationLanguage === 'en' ? 'en' : 'multi';
+}
+
+/** Deepgram's streaming API. */
+export const DEEPGRAM_LISTEN_ENDPOINT = 'wss://api.deepgram.com/v1/listen';
+
+/**
+ * The streaming URL for live dictation. `multi` is Nova-3's code-switching mode: it transcribes
+ * any of its multilingual languages, and the language may change mid-sentence.
+ */
+export function buildDeepgramListenUrl({ endpoint = DEEPGRAM_LISTEN_ENDPOINT, language = 'multi' }: {
+  endpoint?: string;
+  language?: VoiceDictationLanguage;
+} = {}): string {
+  const url = new URL(endpoint);
   url.searchParams.set('model', 'nova-3');
-  url.searchParams.set('language', 'en-US');
+  url.searchParams.set('language', language === 'en' ? 'en-US' : 'multi');
   url.searchParams.set('smart_format', 'true');
   url.searchParams.set('punctuate', 'true');
   url.searchParams.set('interim_results', 'true');
   url.searchParams.set('endpointing', '300');
   url.searchParams.set('vad_events', 'true');
   url.searchParams.set('tag', 'pane-pwa-voice');
-  for (const term of keyterms) {
+  for (const term of DEEPGRAM_STREAMING_KEYTERMS) {
     url.searchParams.append('keyterm', term);
   }
   return url.toString();
@@ -143,10 +171,7 @@ export function parseDeepgramLiveMessage(data: string): DeepgramLiveMessage {
     const message = errorMessage.message?.trim()
       ? errorMessage.message.trim()
       : 'Deepgram live transcription failed.';
-    return {
-      type: 'error',
-      message,
-    };
+    return isVoiceStreamErrorCode(errorMessage.code) ? { type: 'error', message, code: errorMessage.code } : { type: 'error', message };
   }
 
   return { type: 'other' };

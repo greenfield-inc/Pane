@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installElectronApiMock } from './electronApiMock';
+import { installElectronApiMock, gotoApp } from './electronApiMock';
 
 const now = new Date(0).toISOString();
 const project = {
@@ -40,6 +40,14 @@ const mainRepoSession = {
   baseBranch: 'main',
 };
 
+/** A second Pane whose tabs include no terminal, so it shows no terminal dock. */
+const noTerminalSession = {
+  ...worktreeSession,
+  id: 'adaptive-no-terminal-session',
+  name: 'Adaptive pane without a terminal',
+  worktreePath: `${project.path}/worktrees/no-terminal`,
+};
+
 function panel(sessionId: string, id: string, type: string, position: number, permanent = false) {
   return {
     id,
@@ -57,6 +65,8 @@ const panels = [
   panel(worktreeSession.id, 'adaptive-files', 'explorer', 2, true),
   panel(mainRepoSession.id, 'adaptive-main-logs', 'logs', 0),
   panel(mainRepoSession.id, 'adaptive-main-files', 'explorer', 1, true),
+  panel(noTerminalSession.id, 'adaptive-no-terminal-logs', 'logs', 0),
+  panel(noTerminalSession.id, 'adaptive-no-terminal-files', 'explorer', 1, true),
 ];
 
 async function installFixture(
@@ -70,11 +80,11 @@ async function installFixture(
   }, storage);
   await installElectronApiMock(page, {
     initialProjects: [project],
-    initialSessions: [worktreeSession, mainRepoSession],
+    initialSessions: [worktreeSession, noTerminalSession, mainRepoSession],
     initialPanels: fixturePanels,
     activeProjectId: project.id,
   });
-  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await gotoApp(page);
 }
 
 async function openWorktree(page: Page): Promise<void> {
@@ -581,8 +591,8 @@ test('a separator unmounted mid-drag releases drag ownership on pointer release'
   await expect.poll(async () => (await terminalDock.boundingBox())!.height).toBeGreaterThan(260);
   expect(await page.evaluate(() => document.body.style.cursor)).toBe('row-resize');
 
-  // Keyboard still works under pointer capture: switch to the main-repository
-  // pane, which has no terminal, so the dock (and its separator) unmounts
+  // Keyboard still works under pointer capture: switch to the next Pane,
+  // which has no terminal, so the dock (and its separator) unmounts
   // while the session view stays mounted.
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Tab' : 'Control+Tab');
   await expect(terminalDock).toHaveCount(0);
@@ -786,11 +796,19 @@ test('an observed active terminal resize debounces through the existing xterm re
     // SAFETY: This test exclusively owns the optional recorder property for this page.
     const testWindow = window as typeof window & {
       __terminalResizeCalls?: Array<{ panelId: string; cols: number; rows: number }>;
+      __activationBackstopResized?: boolean;
     };
     const originalInvoke = window.electronAPI.invoke.bind(window.electronAPI);
     testWindow.__terminalResizeCalls = [];
-    // SAFETY: The wrapper preserves invoke's arguments and return value and only records one channel.
+    let backstopStarted = false;
+    // SAFETY: The wrapper preserves invoke's arguments and return value and only records two channels.
     window.electronAPI.invoke = ((channel: string, ...args: unknown[]) => {
+      if (channel === 'console:log' && JSON.stringify(args).includes('Delayed activation refresh for panel adaptive-dock')) {
+        backstopStarted = true;
+      }
+      if (channel === 'terminal:resize' && args[0] === 'adaptive-dock' && backstopStarted) {
+        testWindow.__activationBackstopResized = true;
+      }
       if (channel === 'terminal:resize') {
         testWindow.__terminalResizeCalls?.push({
           panelId: String(args[0]),
@@ -807,8 +825,12 @@ test('an observed active terminal resize debounces through the existing xterm re
   await expect(terminalDock.locator('.xterm')).toBeVisible();
   await expect(terminalDock.locator('.pane-terminal-shell-body')).not.toHaveAttribute('inert', '');
 
-  // Let mount and activation fitting settle so only the observed container change is recorded.
-  await page.waitForTimeout(700);
+  // Let mount and activation fitting settle so only the observed container change is
+  // recorded: the activation's delayed backstop refit is the last one it makes.
+  await expect.poll(() => page.evaluate(() => {
+    // SAFETY: The recorder was installed by this test earlier in the same page lifetime.
+    return (window as typeof window & { __activationBackstopResized?: boolean }).__activationBackstopResized === true;
+  })).toBe(true);
   await page.evaluate(() => {
     // SAFETY: The recorder was installed by this test earlier in the same page lifetime.
     const testWindow = window as typeof window & { __terminalResizeCalls?: unknown[] };

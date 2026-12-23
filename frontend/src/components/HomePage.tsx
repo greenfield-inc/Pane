@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { ChevronDown, ChevronUp, Terminal, X } from 'lucide-react';
+import { ChevronDown, MessageSquare, Minus, MonitorSmartphone, Plus, QrCode, Terminal, X } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 import { useConfigStore } from '../stores/configStore';
 import { useSessionStore } from '../stores/sessionStore';
@@ -8,16 +8,22 @@ import { API } from '../utils/api';
 import { Dropdown } from './ui/Dropdown';
 import { Badge } from './ui/Badge';
 import { Toggle } from './ui/Toggle';
+import { Button, IconButton } from './ui/Button';
 import { AddProjectDialog } from './AddProjectDialog';
 import { CloneFromGitHubDialog } from './CloneFromGitHubDialog';
-import { formatDistanceToNow, isValidTimestamp } from '../utils/timestampUtils';
-import { getThemeLabel, themeOptionsForSlot } from '../utils/themeOptions';
+import { formatDistanceToNow, isValidTimestamp } from '../../../shared/utils/timestampUtils';
+import { ALL_THEME_OPTIONS, getThemeLabel } from '../../../shared/theme/themeCatalog';
+import { CUSTOM_THEME_ID } from '../../../shared/types/appearance';
 import type { Project } from '../types/project';
 import type { Session } from '../types/session';
-import type { PreferredShell } from '../types/config';
+import type { PreferredShell } from '../../../shared/types/config';
 import { useHostShellSettings } from '../hooks/useHostShellSettings';
 import { capture } from '../services/posthog';
 import { DISCORD_INVITE_URL, DiscordIcon } from './DiscordIcon';
+import { HomeUsageCard } from './HomeUsageCard';
+import { PairPhoneDialog } from './PairPhoneDialog';
+import { requestOpenNewDialog } from '../utils/openNewDialog';
+import { requestOpenFirstRun } from '../utils/openFirstRun';
 
 const HIDE_DISCORD_PREFERENCE = 'hide_discord';
 
@@ -48,23 +54,6 @@ function FolderOpenIcon({ className }: { className?: string }) {
       <path d="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 2h4a2 2 0 0 1 2 2v1" />
       <path d="M20.5 16.5L21 12h-6l-.5 4.5" />
       <path d="M3 12h18l-1.5 7H4.5L3 12z" />
-    </svg>
-  );
-}
-
-function PlusIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <line x1="12" y1="5" x2="12" y2="19" />
-      <line x1="5" y1="12" x2="19" y2="12" />
     </svg>
   );
 }
@@ -177,9 +166,9 @@ function DiscordBanner() {
 
   useEffect(() => {
     let cancelled = false;
-    void window.electron?.invoke('preferences:get', HIDE_DISCORD_PREFERENCE)
-      .then((result) => {
-        if (!cancelled) setIsVisible(result?.success === true && result.data !== 'true');
+    void API.preferences.get(HIDE_DISCORD_PREFERENCE)
+      .then((value) => {
+        if (!cancelled) setIsVisible(value !== 'true');
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -187,7 +176,7 @@ function DiscordBanner() {
 
   const dismiss = useCallback(() => {
     setIsVisible(false);
-    void window.electron?.invoke('preferences:set', HIDE_DISCORD_PREFERENCE, 'true');
+    void API.preferences.set(HIDE_DISCORD_PREFERENCE, 'true').catch(() => setIsVisible(true));
   }, []);
 
   const handleJoin = useCallback(async () => {
@@ -229,15 +218,33 @@ function DiscordBanner() {
   );
 }
 
+/** Where a new person finds pairing: opens Add a device on its Phone tab, with the other device kinds one click away. */
+function PairDeviceCard() {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="flex flex-wrap items-center gap-4 rounded-2xl border border-border-secondary bg-surface-primary/70 p-6 shadow-sm">
+      <span className="flex h-11 w-11 flex-none items-center justify-center rounded-lg bg-interactive/10 text-interactive" aria-hidden="true">
+        <MonitorSmartphone className="h-5 w-5" />
+      </span>
+      <div className="min-w-0 flex-1 basis-64">
+        <h2 className="text-base font-semibold text-text-primary">Use Pane from your phone, another computer, or glasses</h2>
+        <p className="mt-1 text-sm text-text-tertiary">Scan a code or share a link to watch and steer your agents from anywhere.</p>
+      </div>
+      <Button type="button" icon={<QrCode className="h-4 w-4" />} onClick={() => setOpen(true)}>Pair a device</Button>
+      <PairPhoneDialog isOpen={open} onClose={() => setOpen(false)} />
+    </section>
+  );
+}
+
 export function HomePage() {
-  const { theme, appearance, activeSystemSlot, setTheme } = useTheme();
-  const homeThemeOptions = themeOptionsForSlot(appearance.appearanceMode === 'fixed' ? 'any' : activeSystemSlot ?? 'light');
+  const { theme, themeChoice, customTheme, setTheme } = useTheme();
   const { config, updateConfig } = useConfigStore();
   const sessions = useSessionStore(state => state.sessions);
   const setActiveSession = useSessionStore(state => state.setActiveSession);
   const navigateToSessions = useNavigationStore(s => s.navigateToSessions);
 
-  const [projects, setProjects] = useState<Project[]>([]);
+  // null until the first load, so a returning user never sees the first-run card flash.
+  const [projects, setProjects] = useState<Project[] | null>(null);
   const [showAddProject, setShowAddProject] = useState(false);
   const [showCloneDialog, setShowCloneDialog] = useState(false);
   const { shells: availableShells, preferredShell, setPreferredShell } = useHostShellSettings();
@@ -269,18 +276,20 @@ export function HomePage() {
 
   const recentSessions = useMemo(() => {
     return sessions
-      .filter((s): s is Session & { lastActivity: string } => !s.archived && isValidTimestamp(s.lastActivity))
+      .filter((s): s is Session & { lastActivity: string } => !s.archived && !s.isHidden && !s.isMainRepo && isValidTimestamp(s.lastActivity))
       .sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime())
       .slice(0, 8);
   }, [sessions]);
 
   const projectNameMap = useMemo(() => {
     const map = new Map<number, string>();
-    for (const project of projects) {
+    for (const project of projects ?? []) {
       map.set(project.id, getRepositoryName(project));
     }
     return map;
   }, [projects]);
+
+  const isFirstRun = projects?.length === 0;
 
   const handleOpenSession = (session: Session) => {
     navigateToSessions();
@@ -308,37 +317,39 @@ export function HomePage() {
               {paneAscii}
             </pre>
           </div>
-          <section className="grid gap-8 lg:grid-cols-[minmax(0,1.45fr)_minmax(320px,1fr)] lg:items-stretch">
+          <section className={`grid gap-8 lg:items-stretch ${isFirstRun ? 'lg:grid-cols-[minmax(0,1.45fr)_minmax(320px,1fr)]' : ''}`}>
+            {isFirstRun && (
             <div className="space-y-5 rounded-2xl border border-border-secondary bg-surface-primary/70 p-6 shadow-sm">
             <div>
               <h2 className="mb-2 text-lg font-semibold text-text-primary">Get Started</h2>
               <p className="text-sm text-text-tertiary">
-                Open a project, create a new one, or clone from GitHub.
+                Start a Session, open a project, or clone from GitHub.
               </p>
             </div>
             <div className="grid justify-center gap-4 sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={requestOpenNewDialog}
+                className={`needs-full-access ${actionCardClassName}`}
+              >
+                <MessageSquare className="w-8 h-8 text-interactive" strokeWidth={1.5} aria-hidden="true" />
+                <span className="text-sm font-medium text-text-primary">New</span>
+              </button>
               <OpenProjectCard
-                projects={projects}
+                projects={projects ?? []}
                 onAddProject={() => setShowAddProject(true)}
               />
               <button
                 type="button"
-                onClick={() => setShowAddProject(true)}
-                className={actionCardClassName}
-              >
-                <PlusIcon className="w-8 h-8 text-text-secondary" />
-                <span className="text-sm font-medium text-text-primary">New Project</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => setShowCloneDialog(true)}
-                className={actionCardClassName}
+                className={`needs-full-access ${actionCardClassName}`}
               >
                 <GitHubIcon className="w-8 h-8 text-text-secondary" />
                 <span className="text-sm font-medium text-text-primary">GitHub</span>
               </button>
             </div>
             </div>
+            )}
 
             <section className="space-y-4 rounded-2xl border border-border-secondary bg-surface-primary/70 p-6 shadow-sm">
               <div>
@@ -354,17 +365,20 @@ export function HomePage() {
                     type="button"
                     className="flex cursor-default items-center gap-2 rounded-md border border-border-secondary bg-surface-tertiary px-3 py-1.5 text-sm text-text-primary hover:bg-surface-hover focus:outline-none focus:ring-2 focus:ring-interactive"
                   >
-                    <span>{getThemeLabel(theme)}</span>
+                    <span>{themeChoice === CUSTOM_THEME_ID ? `${customTheme.theme?.name ?? 'Custom'} (based on ${getThemeLabel(theme)})` : getThemeLabel(theme)}</span>
                     <ChevronDown className="w-3 h-3 text-text-tertiary" />
                   </button>
                 }
-                items={homeThemeOptions.map((option) => ({
+                items={[
+                  ...(customTheme.theme ? [{ id: CUSTOM_THEME_ID, label: customTheme.theme.name ?? 'Custom', description: `Made by an agent, based on ${getThemeLabel(customTheme.theme.base)}` }] : []),
+                  ...ALL_THEME_OPTIONS,
+                ].map((option) => ({
                   id: option.id,
                   label: option.label,
                   description: option.description,
                   onClick: () => { void setTheme(option.id).catch((error) => console.error('[HomePage] theme change failed', error)); },
                 }))}
-                selectedId={theme}
+                selectedId={themeChoice}
                 position="bottom-right"
                 width="lg"
               />
@@ -373,36 +387,36 @@ export function HomePage() {
             <div className="flex items-center justify-between rounded-lg bg-surface-secondary p-4">
               <span className="text-text-primary">UI Scale</span>
               <div className="flex items-center gap-2">
-                <button
+                <IconButton
                   type="button"
                   aria-label="Decrease UI scale"
-                  onClick={() => void handleScaleChange(-0.1)}
+                  icon={<Minus className="h-4 w-4" />}
+                  variant="secondary"
+                  size="sm"
                   disabled={uiScale <= 0.8}
-                  className="rounded-md bg-surface-tertiary p-1 hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <ChevronDown className="w-4 h-4" />
-                </button>
-                <span className="w-10 text-center text-sm text-text-secondary">{uiScale.toFixed(1)}x</span>
-                <button
+                  onClick={() => void handleScaleChange(-0.1)}
+                />
+                <span className="w-10 text-center text-sm text-text-secondary tabular-nums">{uiScale.toFixed(1)}x</span>
+                <IconButton
                   type="button"
                   aria-label="Increase UI scale"
-                  onClick={() => void handleScaleChange(0.1)}
+                  icon={<Plus className="h-4 w-4" />}
+                  variant="secondary"
+                  size="sm"
                   disabled={uiScale >= 1.5}
-                  className="rounded-md bg-surface-tertiary p-1 hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <ChevronUp className="w-4 h-4" />
-                </button>
+                  onClick={() => void handleScaleChange(0.1)}
+                />
               </div>
             </div>
 
             <div
               className="flex items-center justify-between rounded-lg bg-surface-secondary p-4"
-              title="Prevents the system from idle-sleeping while any session is active. The display can still turn off; closing the lid or choosing Sleep still sleeps the machine."
+              title="Stops idle sleep while an agent is running or waiting. Choose when it applies, plugged in or on battery, in Settings → General → Power."
             >
               <span className="text-text-primary">Keep Awake</span>
               <Toggle
                 checked={config?.keepAwakeWhileSessionsActive !== false}
-                aria-label="Keep computer awake while sessions are active"
+                aria-label="Keep awake while sessions are active"
                 onChange={(value) => void updateConfig({ keepAwakeWhileSessionsActive: value }).catch(() => {})}
               />
             </div>
@@ -444,6 +458,10 @@ export function HomePage() {
             </section>
           </section>
 
+          <PairDeviceCard />
+
+          {isFirstRun && <HomeUsageCard />}
+
           {recentSessions.length > 0 && (
             <section className="rounded-2xl border border-border-secondary bg-surface-primary/70 p-6 shadow-sm">
               <h2 className="mb-4 text-lg font-semibold text-text-primary">Recent Panes</h2>
@@ -481,9 +499,17 @@ export function HomePage() {
             </section>
           )}
 
-          {recentSessions.length === 0 && projects.length === 0 && (
+          {recentSessions.length === 0 && isFirstRun && (
             <p className="text-center text-sm text-text-tertiary">
-              Select a project from the sidebar or create a new one to get started.
+              New here?{' '}
+              <button
+                type="button"
+                onClick={requestOpenFirstRun}
+                className="rounded-sm text-interactive hover:text-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive"
+              >
+                Start a Session
+              </button>
+              : it sets up Pane for you and brings in your projects and work from any agent.
             </p>
           )}
         </div>

@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_PANE_CHAT_AGENT,
-  PANE_CHAT_CODEX_PANEL_ID,
-  PANE_CHAT_CURSOR_PANEL_ID,
-  PANE_CHAT_PANEL_ID,
   getPaneChatPanelId,
   normalizePaneChatAgent,
 } from '../../../shared/types/paneChat';
@@ -13,6 +10,7 @@ describe('normalizePaneChatAgent', () => {
     expect(normalizePaneChatAgent('claude')).toBe('claude');
     expect(normalizePaneChatAgent('codex')).toBe('codex');
     expect(normalizePaneChatAgent('cursor')).toBe('cursor');
+    expect(normalizePaneChatAgent('opencode')).toBe('opencode');
     expect(normalizePaneChatAgent('aider')).toBe(DEFAULT_PANE_CHAT_AGENT);
     expect(normalizePaneChatAgent('constructor')).toBe(DEFAULT_PANE_CHAT_AGENT);
     expect(normalizePaneChatAgent('toString')).toBe(DEFAULT_PANE_CHAT_AGENT);
@@ -23,10 +21,10 @@ describe('normalizePaneChatAgent', () => {
 
 describe('getPaneChatPanelId', () => {
   it('maps each agent to a distinct permanent panel id', () => {
-    expect(getPaneChatPanelId('claude')).toBe(PANE_CHAT_PANEL_ID);
-    expect(getPaneChatPanelId('codex')).toBe(PANE_CHAT_CODEX_PANEL_ID);
-    expect(getPaneChatPanelId('cursor')).toBe(PANE_CHAT_CURSOR_PANEL_ID);
-    const ids = [PANE_CHAT_PANEL_ID, PANE_CHAT_CODEX_PANEL_ID, PANE_CHAT_CURSOR_PANEL_ID];
-    expect(new Set(ids).size).toBe(ids.length);
+    expect(getPaneChatPanelId('claude')).toBe('__pane_chat_terminal__');
+    // Existing installs keep these ids; changing one would orphan that agent's Onboarding terminal.
+    expect(getPaneChatPanelId('codex')).toBe('__pane_chat_terminal_codex__');
+    expect(getPaneChatPanelId('cursor')).toBe('__pane_chat_terminal_cursor__');
+    expect(getPaneChatPanelId('opencode')).toBe('__pane_chat_terminal_opencode__');
   });
 });

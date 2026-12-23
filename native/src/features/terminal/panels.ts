@@ -1,18 +1,108 @@
+import { menuChatAgents } from '@shared/chatAgentMenu';
 import { AGENT_LAUNCH_PRESETS } from '@shared/constants/agentLaunchPresets';
+import type { ChatAgentEntry } from '@shared/types/chatTab';
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
-import type { ToolPanel } from '@shared/types/panels';
+import type { EditorPanelState, ToolPanel, ToolPanelType } from '@shared/types/panels';
 import type { RemotePwaCustomCommand } from '@shared/types/remoteDaemon';
 
-/** The pane's terminal panels in tab order. Other panel types (diff, editor, …) are desktop-only. */
-export function terminalPanels(panels: readonly ToolPanel[]): ToolPanel[] {
-  return panels
-    .filter(panel => panel.type === 'terminal')
-    .sort((a, b) => a.metadata.position - b.metadata.position);
+/** How the phone draws a tab. A placeholder names the computer, where the tab opens. */
+export type TabView = 'terminal' | 'chat' | 'browser' | 'explorer' | 'diff' | 'editor' | 'file-diff' | 'logs' | 'device' | 'overview' | 'approvals' | 'files' | 'placeholder';
+
+export function tabView(panel: ToolPanel): TabView {
+  if (overviewSessionId(panel) !== undefined) return 'overview';
+  if (panel.id.startsWith(APPROVALS_TAB)) return 'approvals';
+  if (panel.id.startsWith(FILES_TAB)) return 'files';
+  switch (panel.type) {
+    case 'terminal':
+    case 'chat':
+    case 'browser':
+    case 'explorer':
+    case 'diff':
+    case 'logs':
+    case 'device':
+      return panel.type;
+    case 'editor':
+      return (panel.state.customState as EditorPanelState | undefined)?.diff ? 'file-diff' : 'editor';
+    default:
+      return 'placeholder';
+  }
+}
+
+const OVERVIEW_TAB = 'session-overview:';
+
+/**
+ * A Session's Overview tab. The host keeps no panel for it: the desktop draws it under this same id
+ * (`sessionOverviewTabId`), so a wide phone mirrors the desktop's split with it, and it never closes.
+ */
+function overviewPanel(session: Pick<OrchestrationSessionRecord, 'id'>, chat: ToolPanel): ToolPanel {
+  return { id: `${OVERVIEW_TAB}${session.id}`, sessionId: chat.sessionId, type: 'dashboard', title: 'Overview', state: { isActive: false }, metadata: chat.metadata };
+}
+
+/** The Session an Overview tab shows, or undefined for any other tab. */
+export function overviewSessionId(panel: Pick<ToolPanel, 'id'>): string | undefined {
+  return panel.id.startsWith(OVERVIEW_TAB) ? panel.id.slice(OVERVIEW_TAB.length) : undefined;
+}
+
+const APPROVALS_TAB = 'session-approvals:';
+
+/** Known before the Session is read, so its route can name this tab from the first press. */
+export const sessionApprovalsTabId = (sessionId: string): string => `${APPROVALS_TAB}${sessionId}`;
+
+/** A Session's Approvals on a phone: a tab only this screen draws, like the Overview. The host has no panel for it. */
+export function sessionApprovalsPanel(view: { session: Pick<OrchestrationSessionRecord, 'id'>; panel: ToolPanel }): ToolPanel {
+  return { id: sessionApprovalsTabId(view.session.id), sessionId: view.panel.sessionId, type: 'dashboard', title: 'Approvals', state: { isActive: false }, metadata: view.panel.metadata };
+}
+
+const FILES_TAB = 'session-files:';
+
+export const sessionFilesTabId = (sessionId: string): string => `${FILES_TAB}${sessionId}`;
+
+/** A Session's Files: a tab only this app draws, on a phone and beside the docked Home. The host has no panel for it. */
+export function sessionFilesPanel(view: { session: Pick<OrchestrationSessionRecord, 'id'>; panel: ToolPanel }): ToolPanel {
+  return { id: sessionFilesTabId(view.session.id), sessionId: view.panel.sessionId, type: 'dashboard', title: 'Files', state: { isActive: false }, metadata: view.panel.metadata };
+}
+
+/** The tabs this app draws by itself: the host has none to bring forward or close. */
+export function isOwnTab(panel: ToolPanel): boolean {
+  const view = tabView(panel);
+  return view === 'overview' || view === 'approvals' || view === 'files';
+}
+
+/** Strip groups, as the web phone app sorts them: agents and terminals, pages, Explorer and Diff, other tabs, desktop-only tabs. */
+const STRIP_GROUP: Record<ToolPanelType, number> = {
+  terminal: 0,
+  chat: 0,
+  browser: 1,
+  explorer: 2,
+  diff: 2,
+  editor: 3,
+  logs: 3,
+  notes: 4,
+  dashboard: 4,
+  'setup-tasks': 4,
+  device: 1,
+};
+
+/**
+ * Every tab of a pane, in strip order; each group keeps the pane's tab order. A phone paired Read
+ * only gets terminals and chats, also from a list saved before.
+ */
+export function stripPanels(panels: readonly ToolPanel[], readOnly = false): ToolPanel[] {
+  return panels.filter(panel => !readOnly || panel.type === 'terminal' || panel.type === 'chat').sort((a, b) => STRIP_GROUP[a.type] - STRIP_GROUP[b.type] || a.metadata.position - b.metadata.position);
+}
+
+/**
+ * Whether the phone moves to this tab when the computer brings it forward: only tabs on the
+ * desktop's stage that the phone draws. Explorer and Diff live in the desktop's side panel and
+ * are often reported as active, so the phone never jumps to them.
+ */
+export function followsHost(panel: ToolPanel): boolean {
+  return panel.type !== 'explorer' && panel.type !== 'diff' && tabView(panel) !== 'placeholder';
 }
 
 /**
  * The tab to show: the one picked on this phone while it still exists, else
- * the panel active on the host, else the first terminal.
+ * the host's active tab when the phone follows it there, else the first tab.
  */
 export function pickPanel(
   panels: readonly ToolPanel[],
@@ -20,22 +110,22 @@ export function pickPanel(
   hostActiveId: string | null | undefined,
 ): ToolPanel | null {
   return panels.find(panel => panel.id === selectedId)
-    ?? panels.find(panel => panel.id === hostActiveId)
+    ?? panels.find(panel => panel.id === hostActiveId && followsHost(panel))
     ?? panels[0]
     ?? null;
 }
 
 /**
- * A Session's tabs, as on desktop: its current agent's chat first, then the
- * workspace's own terminals. Chats of agents the Session no longer uses stay hidden.
+ * A Session's tabs, as on desktop: its current agent's chat first, its Overview beside it, then the
+ * workspace's own tabs. Chats of agents the Session no longer uses stay hidden.
  */
 export function sessionWorkspacePanels(
-  view: { session: Pick<OrchestrationSessionRecord, 'panelIds'>; panel: ToolPanel },
+  view: { session: Pick<OrchestrationSessionRecord, 'id' | 'panelIds'>; panel: ToolPanel },
   panels: readonly ToolPanel[],
 ): ToolPanel[] {
   const chatIds = new Set(Object.values(view.session.panelIds));
   const chat = panels.find(panel => panel.id === view.panel.id) ?? view.panel;
-  return [chat, ...panels.filter(panel => !chatIds.has(panel.id))];
+  return [chat, overviewPanel(view.session, chat), ...panels.filter(panel => !chatIds.has(panel.id))];
 }
 
 export interface NewPanelOption {
@@ -45,16 +135,29 @@ export interface NewPanelOption {
   description: string;
   /** Command the host runs when the panel starts; none opens a shell. */
   initialCommand?: string;
+  /** The agent's brand icon key (the agents config's `icon`, or the catalog entry's). */
+  iconKey?: string;
+  /** A chat tab for this agent id instead of a terminal. */
+  chat?: string;
+  /** A chat tab running an Agent Farm profile, asked for before it opens. */
+  chatProfile?: true;
 }
 
-/** The web app's Add tool menu: a shell, the agent presets, then the host's custom commands. */
-export function newPanelOptions(customCommands: readonly RemotePwaCustomCommand[]): NewPanelOption[] {
+/** The web app's Add tool menu: the chat agents, a shell, the agent presets, then the host's custom commands. */
+export function newPanelOptions(customCommands: readonly RemotePwaCustomCommand[], chatTabs = false, catalog?: readonly ChatAgentEntry[]): NewPanelOption[] {
+  // With chat tabs on (D-15), agents open as chats first; their terminal versions follow.
+  const chats: NewPanelOption[] = chatTabs ? [
+    ...menuChatAgents(catalog).map(agent => ({ id: `chat-${agent.id}`, title: agent.label, description: `Chat with ${agent.label} on the computer`, iconKey: agent.icon, chat: agent.id })),
+    { id: 'chat-profile', title: 'Agent Farm profile…', description: 'Chat with an Agent Farm profile on the computer', chatProfile: true },
+  ] : [];
   return [
+    ...chats,
     { id: 'terminal', title: 'Terminal', description: 'Start a shell on the remote host' },
     ...AGENT_LAUNCH_PRESETS.map(preset => ({
       id: preset.id,
-      title: preset.title,
+      title: chatTabs ? `${preset.title} in Terminal` : preset.title,
       description: `Run ${preset.command}`,
+      iconKey: preset.iconKey,
       initialCommand: preset.command,
     })),
     ...customCommands.map((command, index) => ({

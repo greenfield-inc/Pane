@@ -1,18 +1,11 @@
 import { GitBranch, Clock, FileText, Plus, Minus, GitPullRequest } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { Session, GitStatus } from '../types/session';
-
-function formatTimeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
-}
+import type { Session } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
+import { formatTimeAgo } from '../../../shared/utils/timestampUtils';
+import { pausedLabel, pausedReason } from '../utils/pause';
+import type { TerminalPausedMark } from '../../../shared/types/panels';
 
 interface SessionDetailTooltipProps {
   session: Session;
@@ -62,6 +55,12 @@ export function SessionDetailTooltip({ session, gitStatus, showName = true, show
 
   return (
     <div className="max-w-xs space-y-1.5">
+      {session.paused && (
+        <>
+          <PausedTooltipLines mark={session.paused} />
+          <div className="border-t border-border-primary" />
+        </>
+      )}
       {showName && (
         <>
           <p className="text-[11px] text-text-primary font-medium whitespace-pre-wrap break-words leading-snug">
@@ -168,6 +167,17 @@ export function SessionDetailTooltip({ session, gitStatus, showName = true, show
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** "Paused 2 days ago" and, for an auto-pause, the idle threshold that applied. */
+export function PausedTooltipLines({ mark }: { mark: TerminalPausedMark }) {
+  const reason = pausedReason(mark);
+  return (
+    <div className="text-[11px] leading-snug">
+      <p className="font-semibold text-text-primary">{pausedLabel(mark)}</p>
+      {reason && <p className="text-text-secondary">{reason}</p>}
     </div>
   );
 }

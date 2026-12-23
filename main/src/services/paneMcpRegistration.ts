@@ -1,3 +1,4 @@
+import { getAppExecutablePath, getClaudeConfigDir, getCodexHomeDir } from '../utils/env';
 import { execFile } from 'child_process';
 import { constants } from 'fs';
 import fs from 'fs/promises';
@@ -11,13 +12,20 @@ import { getShellPath } from '../utils/shellPath';
 import { escapeForBash, linuxToUNCPath, windowsPathToWSLMount } from '../utils/wslUtils';
 import { parse as parseToml } from 'smol-toml';
 import { syncPaneUserSkills, type UserSkillTarget } from './paneUserSkills';
+import { PANE_MCP_SERVER_NAME } from './paneMcpNames';
+import { isPanePluginEnabled } from './claudePanePlugin';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { windowsCommandShell } from '../utils/windowsProgram';
 
 const execFileAsync = promisify(execFile);
 
-const PANE_MCP_SERVER_NAME = 'pane';
-// Codex stops waiting for a tool after 60 s by default; `watch` and `panels wait` block longer.
-const CODEX_TOOL_TIMEOUT_SEC = 600;
+// Codex stops waiting for a tool after 300 s by default; `notify` waits for a person for hours.
+const CODEX_TOOL_TIMEOUT_SEC = 86_400;
+/**
+ * The calling panel, so `notify` can name its Pane and dock its card there. Claude Code passes its
+ * whole environment to MCP servers; Codex and Cursor pass only the variables their entry names.
+ */
+const PANEL_ENV_VARS = ['PANE_SESSION_ID', 'PANE_PANEL_ID'];
 const CLI_TIMEOUT_MS = 30_000;
 
 export interface PaneMcpServerEntry {
@@ -30,13 +38,19 @@ export interface PaneMcpServerEntry {
 export interface McpRegistrationTarget {
   label: string;
   server: PaneMcpServerEntry;
-  /** Present when Claude Code is installed. Writes go through its CLI, which owns ~/.claude.json. */
-  claude?: { configPath: string; run: (args: string[]) => Promise<void> };
+  /**
+   * Present when Claude Code is installed. Writes go through its CLI, which owns ~/.claude.json.
+   * `settingsPath` is its user settings.json: while Pane's Claude plugin is on there, the plugin
+   * brings the server, so Pane removes its own entry.
+   */
+  claude?: { configPath: string; settingsPath?: string; run: (args: string[]) => Promise<void> };
   /** Present when Codex is installed. */
   codex?: { configPath: string };
   /** Present when Cursor is installed. */
   cursor?: { configPath: string };
   userSkills?: UserSkillTarget[];
+  /** Skill folders where Pane removes its copy whatever the setting, because Pane's Claude plugin carries the skill. */
+  retiredUserSkills?: UserSkillTarget[];
 }
 
 type RegistrationAction = 'added' | 'updated' | 'removed' | 'unchanged' | 'skipped';
@@ -85,10 +99,11 @@ async function syncClaude(
     return { action: 'skipped', detail: `${claude.configPath} has a "pane" MCP server that Pane did not add; left it unchanged` };
   }
   const remove = ['mcp', 'remove', PANE_MCP_SERVER_NAME, '--scope', 'user'];
-  if (!enabled) {
+  const plugin = enabled && claude.settingsPath !== undefined && await isPanePluginEnabled(claude.settingsPath);
+  if (!enabled || plugin) {
     if (!current) return { action: 'unchanged' };
     await claude.run(remove);
-    return { action: 'removed' };
+    return plugin ? { action: 'removed', detail: "Pane's Claude plugin is on and brings the server" } : { action: 'removed' };
   }
   if (current && sameClaudeEntry(current, server)) return { action: 'unchanged' };
   // `claude mcp add` refuses to overwrite, so an update is remove + add, with the old entry restored on failure.
@@ -150,6 +165,11 @@ function sameClaudeEntry(entry: ClaudeEntry, server: PaneMcpServerEntry): boolea
 }
 
 async function syncCursor(configPath: string, server: PaneMcpServerEntry, enabled: boolean): Promise<Omit<RegistrationOutcome, 'client'>> {
+  // Cursor expands ${env:NAME} from the agent's environment when it starts the server.
+  const cursorServer: PaneMcpServerEntry = {
+    ...server,
+    env: { ...server.env, ...Object.fromEntries(PANEL_ENV_VARS.map(name => [name, `\${env:${name}}`])) },
+  };
   const current = await readIfExists(configPath);
   let config: JsonObject = {};
   if (current !== undefined && current.trim() !== '') {
@@ -167,11 +187,11 @@ async function syncCursor(configPath: string, server: PaneMcpServerEntry, enable
     if (!entry || entry.args?.[0] !== server.args[0]) {
       return { action: 'skipped', detail: `${configPath} has a "pane" MCP server that Pane did not add; left it unchanged` };
     }
-    if (enabled && sameClaudeEntry(entry, server) && entry.type === 'stdio') return { action: 'unchanged' };
+    if (enabled && sameClaudeEntry(entry, cursorServer) && entry.type === 'stdio') return { action: 'unchanged' };
   } else if (!enabled) return { action: 'unchanged' };
 
   const nextServers = { ...servers };
-  if (enabled) nextServers[PANE_MCP_SERVER_NAME] = { type: 'stdio', ...server };
+  if (enabled) nextServers[PANE_MCP_SERVER_NAME] = { type: 'stdio', ...cursorServer };
   else delete nextServers[PANE_MCP_SERVER_NAME];
   config.mcpServers = nextServers;
   await writeFileAtomic(configPath, `${JSON.stringify(config, null, 2)}\n`);
@@ -202,7 +222,7 @@ async function syncCodex(configPath: string, server: PaneMcpServerEntry, enabled
 }
 
 function codexEntry(server: PaneMcpServerEntry) {
-  return { command: server.command, args: server.args, env: server.env, tool_timeout_sec: CODEX_TOOL_TIMEOUT_SEC };
+  return { command: server.command, args: server.args, env: server.env, env_vars: PANEL_ENV_VARS, tool_timeout_sec: CODEX_TOOL_TIMEOUT_SEC };
 }
 
 /** The `pane` MCP entry and a JSON fingerprint of everything else, or undefined when the text is not valid TOML. */
@@ -259,6 +279,7 @@ function renderCodexTable(server: PaneMcpServerEntry): string[] {
     `command = ${JSON.stringify(entry.command)}`,
     `args = [${entry.args.map((arg) => JSON.stringify(arg)).join(', ')}]`,
     `env = { ${env} }`,
+    `env_vars = [${entry.env_vars.map((name) => JSON.stringify(name)).join(', ')}]`,
     `tool_timeout_sec = ${entry.tool_timeout_sec}`,
   ];
 }
@@ -337,13 +358,18 @@ async function buildHostTarget(host: PaneMcpHost): Promise<McpRegistrationTarget
 
   const claude = host.claudeExecutablePath || await findExecutable('claude');
   if (claude) {
+    const claudeDir = getClaudeConfigDir();
+    const settingsPath = path.join(claudeDir, 'settings.json');
     target.claude = {
-      configPath: path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json'),
+      configPath: path.join(process.env.CLAUDE_CONFIG_DIR?.trim() || os.homedir(), '.claude.json'),
+      settingsPath,
       run: (args) => runHostCli(claude, args),
     };
-    target.userSkills?.push({ client: 'Claude Code', skillsRoot: path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'skills') });
+    // Pane's Claude plugin carries this skill too, so Pane's copy steps aside while the plugin is on.
+    if (!await isPanePluginEnabled(settingsPath)) target.userSkills?.push({ client: 'Claude Code', skillsRoot: path.join(claudeDir, 'skills') });
+    else target.retiredUserSkills = [{ client: 'Claude Code', skillsRoot: path.join(claudeDir, 'skills') }];
   }
-  const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  const codexHome = getCodexHomeDir();
   if (await exists(codexHome) || await findExecutable('codex')) {
     target.codex = { configPath: path.join(codexHome, 'config.toml') };
     target.userSkills?.push({ client: 'Codex', skillsRoot: path.join(codexHome, 'skills') });
@@ -408,7 +434,7 @@ async function buildWslTarget(host: PaneMcpHost, distro: string): Promise<McpReg
 function serverEnv(paneDir: string, forWsl: boolean): PaneMcpServerEntry['env'] {
   const entries: [string, string][] = [['ELECTRON_RUN_AS_NODE', '1']];
   if (!isDefaultPaneDir(paneDir)) entries.push(['PANE_DIR', paneDir]);
-  if (forWsl) entries.push(['WSLENV', entries.map(([name]) => name).join(':')]);
+  if (forWsl) entries.push(['WSLENV', [...entries.map(([name]) => name), ...PANEL_ENV_VARS].join(':')]);
   return Object.fromEntries(entries);
 }
 
@@ -422,7 +448,7 @@ async function runHostCli(executable: string, args: string[]): Promise<void> {
     // npm installs claude as a .cmd shim, which only cmd.exe can run. Arguments are paths and
     // KEY=value pairs without quotes, so wrapping each in double quotes is enough.
     const line = [executable, ...args].map((arg) => `"${arg}"`).join(' ');
-    await execFileAsync('cmd.exe', ['/d', '/s', '/c', `"${line}"`], { env, timeout: CLI_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: true });
+    await execFileAsync(windowsCommandShell(), ['/d', '/s', '/c', `"${line}"`], { env, timeout: CLI_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: true });
     return;
   }
   await execFileAsync(executable, args, { env, timeout: CLI_TIMEOUT_MS, windowsHide: true });
@@ -498,7 +524,7 @@ async function syncRegistrations(
   if (enabled) await installRunpaneCopy(path.join(paneDir, 'mcp', 'runpane'));
   const host: PaneMcpHost = {
     // An AppImage's execPath is a per-launch mount; APPIMAGE is the stable file.
-    executable: process.env.APPIMAGE || process.execPath,
+    executable: getAppExecutablePath(),
     scriptPath,
     paneDir,
     toolsets: options.config.agentContext?.mcpToolsets,
@@ -522,6 +548,7 @@ async function syncRegistrations(
   await Promise.all(targets.map(async (target) => {
     if (!target) return;
     await syncPaneUserSkills(target.userSkills ?? [], enabled);
+    await syncPaneUserSkills(target.retiredUserSkills ?? [], false);
     for (const outcome of await syncMcpRegistration(target, enabled)) {
       if (outcome.action === 'unchanged') continue;
       const detail = outcome.detail ? `: ${outcome.detail}` : '';

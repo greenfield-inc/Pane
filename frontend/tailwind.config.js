@@ -1,5 +1,22 @@
+import defaultTheme from 'tailwindcss/defaultTheme.js';
+
+/**
+ * A status dot that stays on screen (a blocked agent, a running script) pulses
+ * this many times when it appears, then holds steady. An endless pulse keeps the
+ * GPU display clock ticking for as long as the window is in front, about 300
+ * wakeups a second.
+ */
+const ATTENTION_PULSES = 3;
+
+/**
+ * A working agent's spinner turns this many times when the agent starts working,
+ * then holds still. 6 turns of 1 s settle at the same moment as the attention
+ * pulse (3 x 2 s), so every status dot on a surface rests together.
+ */
+const WORKING_TURNS = 6;
+
 /** @type {import('tailwindcss').Config} */
-export default {
+const config = {
   darkMode: 'class',
   content: [
     "./index.html",
@@ -58,6 +75,12 @@ export default {
         },
         // Design token colors
         // Background colors
+        'device': {
+          'bezel': 'var(--color-device-bezel)',
+          'screen': 'var(--color-device-screen)',
+          'screen-text': 'var(--color-device-screen-text)',
+          'bone': 'var(--color-device-bone)',
+        },
         'bg': {
           'primary': 'var(--color-bg-primary)',
           'secondary': 'var(--color-bg-secondary)',
@@ -67,6 +90,9 @@ export default {
           'chrome': 'var(--color-bg-chrome)',
           'editor': 'var(--color-bg-editor)',
         },
+        // Inside the window (glass D2): a side column's tone, and a text field's tint.
+        'column': 'var(--color-column)',
+        'field': 'var(--color-field)',
         // Surface colors
         'surface': {
           'primary': 'var(--color-surface-primary)',
@@ -110,6 +136,7 @@ export default {
           'on-dark-focus': 'var(--color-text-interactive-on-dark-focus)',
           'surface': 'var(--color-interactive-surface)',
           'surface-hover': 'var(--color-interactive-surface-hover)',
+          'on-tint': 'var(--color-interactive-on-tint)',
           'border': 'var(--color-interactive-border)',
           'border-hover': 'var(--color-interactive-border-hover)',
         },
@@ -133,13 +160,30 @@ export default {
           'error': 'var(--color-status-error)',
           'error-hover': 'var(--color-status-error-hover)',
           'info': 'var(--color-status-info)',
+          'success-on-tint': 'var(--color-status-success-on-tint)',
+          'warning-on-tint': 'var(--color-status-warning-on-tint)',
+          'error-on-tint': 'var(--color-status-error-on-tint)',
+          'info-on-tint': 'var(--color-status-info-on-tint)',
           'neutral': 'var(--color-status-neutral)',
+          // Snoozed to-dos (round 9): violet, derived per theme.
+          'snoozed': 'var(--color-status-snoozed)',
+          'snoozed-subtle': 'var(--color-status-snoozed-subtle)',
+          'snoozed-border': 'var(--color-status-snoozed-border)',
+          'snoozed-on-tint': 'var(--color-status-snoozed-on-tint)',
+        },
+        // Autopilot's accent (violet)
+        'autopilot': {
+          'DEFAULT': 'var(--color-autopilot)',
+          'subtle': 'var(--color-autopilot-subtle)',
+          'border': 'var(--color-autopilot-border)',
+          'on-tint': 'var(--color-autopilot-on-tint)',
         },
         // Brand colors
         'discord': {
           'DEFAULT': 'var(--discord-primary, #5865F2)',
           'hover': 'var(--discord-hover, #4752C4)',
           'secondary': 'var(--discord-secondary, #7289DA)',
+          'foreground': 'var(--discord-foreground, #FFFFFF)',
         },
         // Modal colors
         'modal': {
@@ -182,6 +226,13 @@ export default {
         'input-x': 'var(--input-padding-x)',
         'input-y': 'var(--input-padding-y)',
         'modal': 'var(--modal-padding)',
+        'view-header': 'var(--view-header-height)',
+      },
+      width: {
+        'settings-control': 'var(--settings-control-width)',
+      },
+      maxWidth: {
+        '1/2': '50%',
       },
       borderRadius: {
         'button': 'var(--button-radius)',
@@ -251,7 +302,10 @@ export default {
         },
       },
       animation: {
-        shimmer: 'shimmer 2s linear infinite',
+        // Tailwind's `animate-pulse`, run a set number of times instead of forever.
+        'attention-pulse': defaultTheme.animation.pulse.replace('infinite', String(ATTENTION_PULSES)),
+        // Tailwind's `animate-spin`, run a set number of turns instead of forever.
+        'working-spin': defaultTheme.animation.spin.replace('infinite', String(WORKING_TURNS)),
         'status-working': 'status-working-sweep 1.4s ease-in-out infinite alternate',
         'in': 'in 0.2s ease-out',
         'fade-in': 'fade-in 0.2s ease-out',
@@ -261,11 +315,12 @@ export default {
         'modal-enter': 'modal-enter var(--duration-modal) var(--ease-out-strong)',
         'title-pill-enter': 'title-pill-enter var(--duration-150) var(--ease-out-strong)',
         'modal-overlay-enter': 'fade-in var(--duration-modal) var(--ease-out-strong)',
+        // A just-created to-do's row lights up once and fades to its own background.
+        'todo-flash': 'todo-flash 1.6s ease-out',
       },
       keyframes: {
-        shimmer: {
-          '0%': { transform: 'translateX(-100%)' },
-          '100%': { transform: 'translateX(100%)' },
+        'todo-flash': {
+          '0%': { backgroundColor: 'color-mix(in srgb, var(--color-interactive-primary) 22%, transparent)' },
         },
         // Vertical "loading" light that sweeps up and down the working status bar.
         'status-working-sweep': {
@@ -310,7 +365,32 @@ export default {
       ringColor: {
         'focus-ring-subtle': 'var(--color-focus-ring-subtle)',
       },
+      ringWidth: {
+        // `ring-status`: the halo that marks a status dot needing the person
+        // (a blocked agent, a waiting Notify question). It stays inside the
+        // dot's fixed box, so adding it never shifts the row.
+        status: '3px',
+      },
     },
   },
   plugins: [],
 }
+
+// Theme colors are CSS variables, which Tailwind cannot fade on its own, so an
+// opacity modifier such as bg-status-error/10 would emit no CSS at all. A class
+// with a modifier mixes the variable with transparent; every other class keeps
+// the bare variable, so computed colors still read back as rgb().
+const withAlpha = (value) => {
+  if (typeof value !== 'string') {
+    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, withAlpha(nested)]));
+  }
+  if (!value.startsWith('var(')) return value;
+  return ({ opacityValue }) => opacityValue === undefined || String(opacityValue).startsWith('var(')
+    ? value
+    : `color-mix(in srgb, ${value} calc(${opacityValue} * 100%), transparent)`;
+};
+
+config.theme.extend.colors = withAlpha(config.theme.extend.colors);
+config.theme.extend.ringColor = withAlpha(config.theme.extend.ringColor);
+
+export default config;

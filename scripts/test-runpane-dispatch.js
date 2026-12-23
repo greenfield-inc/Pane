@@ -19,6 +19,86 @@ function run(runtime, source) {
 }
 
 for (const runtime of ['npm', 'pip']) {
+  test(`${runtime}: wrapper failure reports are sanitized and respect local opt-out`, () => {
+    const result = run(runtime, runtime === 'npm' ? `
+      const fs = require('node:fs');
+      const os = require('node:os');
+      const path = require('node:path');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-telemetry-'));
+      process.env.PANE_DIR = dir;
+      delete process.env.CI;
+      delete process.env.GITHUB_ACTIONS;
+      delete process.env.RUNPANE_TELEMETRY_DISABLED;
+      const events = [];
+      global.fetch = async (_, options) => { events.push(JSON.parse(options.body)); return {}; };
+      let exit = 0;
+      const local = require('./packages/runpane/dist/localControl');
+      local.runPanesPin = async () => {
+        if (exit === 'throw') throw Object.assign(new Error('EACCES: permission denied, open secret-repo-path'), { code: 'EACCES' });
+        return exit;
+      };
+      const { main } = require('./packages/runpane/dist/cli');
+      (async () => {
+        try {
+          await main(['panes', 'pin', '--pane', 'secret-repo-path', '--yes']);
+          if (events.length !== 0) throw new Error('Successful command emitted telemetry');
+          exit = 7;
+          if (await main(['panes', 'pin', '--pane', 'secret-repo-path', '--yes']) !== 7) throw new Error('Exit code changed');
+          if (events.length !== 0) throw new Error('A result exit emitted telemetry');
+          exit = 'throw';
+          await main(['panes', 'pin', '--pane', 'secret-repo-path', '--yes']).catch(() => {});
+          fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ analytics: { enabled: false } }));
+          await main(['panes', 'pin', '--pane', 'secret-repo-path', '--yes']).catch(() => {});
+          console.log(JSON.stringify(events));
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      })().catch(error => { console.error(error); process.exitCode = 1; });
+    ` : `
+import json, os, tempfile
+import runpane.telemetry as telemetry
+import runpane.local_control as local
+events = []
+telemetry._post_telemetry = events.append
+exit_code = 0
+def pin(parsed, pinned):
+    if exit_code == 'throw':
+        error = PermissionError(13, 'Permission denied', 'secret-repo-path')
+        raise error
+    return exit_code
+local.run_panes_pin = pin
+from runpane.cli import main
+os.environ.pop('CI', None)
+os.environ.pop('GITHUB_ACTIONS', None)
+os.environ.pop('RUNPANE_TELEMETRY_DISABLED', None)
+with tempfile.TemporaryDirectory(prefix='pane-telemetry-') as directory:
+    os.environ['PANE_DIR'] = directory
+    assert main(['panes', 'pin', '--pane', 'secret-repo-path', '--yes']) == 0
+    assert events == [], 'Successful command emitted telemetry'
+    exit_code = 7
+    assert main(['panes', 'pin', '--pane', 'secret-repo-path', '--yes']) == 7
+    assert events == [], 'A result exit emitted telemetry'
+    exit_code = 'throw'
+    main(['panes', 'pin', '--pane', 'secret-repo-path', '--yes'])
+    with open(os.path.join(directory, 'config.json'), 'w') as target:
+        json.dump({'analytics': {'enabled': False}}, target)
+    main(['panes', 'pin', '--pane', 'secret-repo-path', '--yes'])
+    print(json.dumps(events))
+`);
+    assert.equal(result.status, 0, result.stderr);
+    const events = JSON.parse(result.stdout);
+    assert.equal(events.length, 1);
+    const { install_id: installId, wrapper_version: wrapperVersion, invocation, wrapper, download_source, ...properties } = events[0].properties;
+    assert.equal(events[0].event, 'runpane_wrapper_command_failed');
+    assert.match(installId, /^install_[0-9a-f-]{36}$/);
+    assert.match(wrapperVersion, /^\d+\.\d+\.\d+$/);
+    assert.equal(wrapper, runtime);
+    assert.equal(download_source, runtime);
+    assert.deepEqual(properties, {
+      command: 'panes pin', target: 'client', pane_version: 'latest', channel: 'stable',
+      format: 'auto', dry_run: false, failure_stage: 'unknown', failure_category: 'permission', error_code: 'EACCES',
+    });
+    assert.equal(JSON.stringify(events).includes('secret-repo-path'), false);
+  });
+
   test(`${runtime}: loading rejects a contract command without a handler`, () => {
     const result = run(runtime, runtime === 'npm' ? `
       const { RUNPANE_CONTRACT } = require('./packages/runpane/dist/generated/contract');
@@ -130,3 +210,37 @@ parse_args(['doctor', '--repo', 'isolated'])
     assert.match(result.stderr, /Unknown option for doctor: --repo/);
   });
 }
+
+test('npm: agents send resolves a Session by name or ID and submits to its current orchestrator', () => {
+  const result = run('npm', `
+    const assert = require('node:assert/strict');
+    const daemon = require('./packages/runpane/dist/daemonClient');
+    const session = { id: 'omni', name: 'Omni Chat + MMS', internalSessionId: 'omni-pane',
+      agent: 'claude', panelIds: { claude: 'orchestrator', codex: 'previous-orchestrator' } };
+    const calls = [];
+    daemon.invokeDaemon = async (channel, args) => {
+      calls.push([channel, args[0]]);
+      if (channel === 'runpane:sessions:get') return { ok: true, session };
+      if (channel === 'runpane:panels:submit') return { ok: true, verifiedSubmitted: true };
+      throw new Error('Unexpected daemon call: ' + channel);
+    };
+    const { main } = require('./packages/runpane/dist/cli');
+    (async () => {
+      for (const selector of [session.name, session.id]) {
+        assert.equal(await main(['agents', 'send', '--session', selector, '--text', 'Hello', '--yes', '--json']), 0);
+      }
+      assert.deepEqual(calls.map(([channel, request]) => [channel, request.sessionId ?? request.panelId]), [
+        ['runpane:sessions:get', session.name], ['runpane:panels:submit', 'orchestrator'],
+        ['runpane:sessions:get', session.id], ['runpane:panels:submit', 'orchestrator'],
+      ]);
+      // A Session's orchestrator may have exited to its shell: the submit asks Pane to type only to an agent (review F-1).
+      assert.ok(calls.filter(([channel]) => channel === 'runpane:panels:submit').every(([, request]) => request.agentOnly === true));
+      await assert.rejects(
+        async () => main(['agents', 'send', '--session', session.id, '--panel', 'different', '--text', 'Hello', '--yes']),
+        /exactly one/
+      );
+      assert.equal(calls.length, 4);
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
