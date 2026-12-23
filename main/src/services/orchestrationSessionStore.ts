@@ -1,3 +1,5 @@
+import { getAppDirectory } from '../utils/appDirectory';
+import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
 import { sessionAgentProfileSchema } from '../../../shared/types/agentFarmProfiles';
 import fs from 'fs';
@@ -21,7 +23,9 @@ import {
   type OrchestrationReport,
   type OrchestrationSessionRecord,
   type OrchestrationSessionStoreData,
+  type SessionLaterMessage,
 } from '../../../shared/types/orchestrationSession';
+import { triggerNameFrom, type SessionTrigger } from '../../../shared/types/sessionTrigger';
 import { getPaneChatPanelId, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { CONFIGURED_AGENT_IDS, agentLabel, configuredAgentSchema, type ConfiguredAgentId } from '../../../shared/agents';
 
@@ -102,6 +106,51 @@ const activitySchema: BoundarySchema<OrchestrationActivity> = boundary.object({
   panelId: boundary.optional(boundary.nonEmptyString),
 });
 
+const snoozeSchema = boundary.object({ until: timestampSchema, message: boundary.optional(boundary.string), at: timestampSchema });
+const laterSchema = boundary.object({ id: boundary.nonEmptyString, at: timestampSchema, message: boundary.nonEmptyString, due: boundary.optional(boundary.literal(true)) });
+const setBySchema = boundary.object({
+  by: boundary.enumeration('person', 'agent'),
+  at: timestampSchema,
+  agent: boundary.optional(boundary.nonEmptyString),
+  why: boundary.optional(boundary.string),
+  seen: boundary.optional(boundary.literal(true)),
+});
+const triggerSchema: BoundarySchema<SessionTrigger> = boundary.object({
+  id: boundary.nonEmptyString,
+  name: boundary.nonEmptyString,
+  prompt: boundary.nonEmptyString,
+  cron: boundary.optional(boundary.nonEmptyString),
+  at: boundary.optional(timestampSchema),
+  compact: boundary.optional(boundary.literal(true)),
+  compactMessage: boundary.optional(boundary.string),
+  enabled: boundary.boolean,
+  countedTo: timestampSchema,
+  waiting: boundary.optional(boundary.object({
+    at: timestampSchema,
+    manual: boundary.optional(boundary.literal(true)),
+    late: boundary.optional(boundary.enumeration('busy', 'away')),
+    compactedAt: boundary.optional(timestampSchema),
+  })),
+  runs: boundary.array(boundary.object({ at: timestampSchema, status: boundary.enumeration('ok', 'waited', 'skipped', 'failed'), detail: boundary.string })),
+  setBy: boundary.optional(setBySchema),
+});
+const triggerSentSchema = boundary.object({
+  text: boundary.nonEmptyString,
+  at: timestampSchema,
+  name: boundary.optional(boundary.nonEmptyString),
+  setBy: boundary.enumeration('person', 'agent'),
+  agent: boundary.optional(boundary.nonEmptyString),
+  setAt: timestampSchema,
+});
+
+/** A message that waited under Send a message later, as the stored once trigger that replaced it. */
+function laterAsTrigger(item: SessionLaterMessage): JsonObject {
+  return {
+    id: item.id, name: triggerNameFrom(item.message), prompt: item.message, at: item.at, enabled: true,
+    countedTo: new Date(Date.parse(item.at) - 1).toISOString(), runs: [], setBy: { by: 'person', at: item.at },
+  };
+}
+
 /** A Session's Agent Farm snapshot, relative to its folder (T-110). */
 const SNAPSHOT_PATH = boundary.refine(boundary.nonEmptyString, value => /^\.agent-farm\/snapshots\/[^/\\.][^/\\]*$/.test(value), 'expected .agent-farm/snapshots/<digest>');
 
@@ -112,6 +161,7 @@ const sessionSchema = boundary.object({
   move: boundary.optional(boundary.object({
     state: boundary.enumeration('arriving', 'moving', 'moved'),
     machine: boundary.nonEmptyString,
+    computerId: boundary.optional(boundary.nonEmptyString),
     moveId: boundary.nonEmptyString,
     at: boundary.string,
   })),
@@ -121,7 +171,12 @@ const sessionSchema = boundary.object({
   archived: boundary.optional(boundary.boolean),
   archivedAt: boundary.optional(boundary.string),
   isPinned: boundary.optional(boundary.boolean),
+  snooze: boundary.optional(snoozeSchema),
+  triggers: boundary.optional(boundary.array(triggerSchema)),
+  triggerSent: boundary.optional(boundary.array(triggerSentSchema)),
+  groupId: boundary.optional(boundary.nonEmptyString),
   agentRepliedAt: boundary.optional(boundary.string),
+  latestMessage: boundary.optional(boundary.object({ text: boundary.string, at: boundary.string })),
   readState: boundary.optional(boundary.object({ clock: boundary.number, viewed: boundary.number, replied: boundary.number })),
   replyCursors: boundary.optional(boundary.object({
     panelId: boundary.nonEmptyString,
@@ -135,7 +190,9 @@ const sessionSchema = boundary.object({
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
   resume: boundary.optional(boundary.nonEmptyString),
   openingPrompt: boundary.optional(boundary.nonEmptyString),
+  openingChoices: boundary.optional(boundary.object({ agent: paneChatAgentSchema, model: boundary.optional(boundary.string), effort: boundary.optional(boundary.string) })),
   profile: boundary.optional(boundary.string),
+  instructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
   agentProfile: boundary.optional(sessionAgentProfileSchema),
   startedThrough: boundary.optional(boundary.enumeration('agent-farm', 'direct')),
   agentFarmSnapshot: boundary.optional(SNAPSHOT_PATH),
@@ -180,6 +237,12 @@ export interface OrchestrationSessionMembership {
   agentPanelId: string | null;
   panelIds: string[];
   associations: Array<{ paneId: string; panelIds: string[]; machine?: OrchestrationAssociation['machine'] }>;
+}
+
+// Both terminal and chat restarts can bypass the Session manager's open path.
+export function readSessionForLaunch(id: string): OrchestrationSessionRecord | undefined {
+  return new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json'))
+    .read().sessions.find(session => session.id === id);
 }
 
 export class OrchestrationSessionStore {
@@ -444,8 +507,21 @@ function sanitizeSession(value: JsonValue, index: number, problems: string[]): O
     problems.push(`${label}: dropped the WSL distribution of a native Session`);
     delete fields.wslDistribution;
   }
+  if (fields.instructionMode !== undefined && !decodes(fields.instructionMode, boundary.enumeration(...SESSION_INSTRUCTION_MODES), `${label} instruction mode`, problems)) delete fields.instructionMode;
   // A Session whose profile can't be read starts its agent directly, as before T-63, rather than being dropped.
   if (fields.agentProfile !== undefined && !decodes(fields.agentProfile, sessionAgentProfileSchema, `${label} agent profile`, problems)) delete fields.agentProfile;
+  // A snooze, a later message, a trigger or a group that can't be read is dropped: the Session shows in the list as before.
+  if (fields.snooze !== undefined && !decodes(fields.snooze, snoozeSchema, `${label} snooze`, problems)) delete fields.snooze;
+  if (fields.triggers !== undefined) fields.triggers = keepValidEntries(fields.triggers, triggerSchema, `${label} triggers`, problems);
+  if (fields.triggerSent !== undefined) fields.triggerSent = keepValidEntries(fields.triggerSent, triggerSentSchema, `${label} sent trigger messages`, problems);
+  // Messages from Send a message later carry over as once triggers, and are saved that way with the next write.
+  if (fields.later !== undefined) {
+    const later = keepValidEntries(fields.later, laterSchema, `${label} later messages`, problems);
+    delete fields.later;
+    const carried = later.map(item => laterAsTrigger(decodeBoundary(item, laterSchema)));
+    if (carried.length > 0) fields.triggers = [...(Array.isArray(fields.triggers) ? fields.triggers : []), ...carried];
+  }
+  if (fields.groupId !== undefined && !decodes(fields.groupId, boundary.nonEmptyString, `${label} group`, problems)) delete fields.groupId;
   // A snapshot path that can't be read is dropped: the Session runs as one from before T-110 until its next Reload.
   if (fields.agentFarmSnapshot !== undefined && !decodes(fields.agentFarmSnapshot, SNAPSHOT_PATH, `${label} Agent Farm snapshot`, problems)) delete fields.agentFarmSnapshot;
   try {

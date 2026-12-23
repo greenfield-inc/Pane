@@ -70,7 +70,6 @@ def build_notify_request(parsed: Any, env: Mapping[str, str], cwd: str) -> Dict[
     }
     others = {
         "relays": parsed.notify_relays,
-        "aboutSession": parsed.notify_about_session,
         "took": parsed.notify_took,
         "tookAs": parsed.notify_took_as,
         "status": parsed.notify_status,
@@ -112,10 +111,6 @@ def build_notify_request(parsed: Any, env: Mapping[str, str], cwd: str) -> Dict[
         if not others["relays"].strip():
             raise invalid("relays", "relays must be the id of a waiting item from runpane inbox.")
         request["relays"] = others["relays"]
-    if others["aboutSession"] is not None:
-        if not others["aboutSession"].strip():
-            raise invalid("aboutSession", "aboutSession must be a Session id or name.")
-        request["aboutSession"] = others["aboutSession"]
     return request
 
 
@@ -188,7 +183,7 @@ def compact_of(given: Mapping[str, Optional[str]]) -> Optional[Dict[str, str]]:
 
 
 def parse_notify_question(given: Mapping[str, Optional[str]]) -> Dict[str, Any]:
-    """Checks a question's fields, for notify and for Autopilot's rewrite of an item. Fields left out read as not given."""
+    """Checks a question's fields for notify. Fields left out read as not given."""
     given = {field: given.get(field) for field in QUESTION_FIELDS}
     ui = given["ui"]
     if ui is None:
@@ -315,6 +310,7 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
         was = item.get("was", _MISSING) if isinstance(item, dict) else _MISSING
         short = item.get("short", _MISSING) if isinstance(item, dict) else _MISSING
         needs_text = item.get("needsText", _MISSING) if isinstance(item, dict) else _MISSING
+        image = item.get("image", _MISSING) if isinstance(item, dict) else _MISSING
         if (
             not isinstance(item, dict)
             or not is_text(item.get("label"))
@@ -323,8 +319,9 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
             or (was is not _MISSING and not is_text(was))
             or (short is not _MISSING and not isinstance(short, str))
             or (needs_text is not _MISSING and not isinstance(needs_text, bool))
+            or (image is not _MISSING and not isinstance(image, str))
         ):
-            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" and "needsText" (true or false).')
+            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text) and "recommended" (true or false); "needsText" (true or false) and "image" (text) are deprecated and still accepted.')
         if was is not _MISSING and not allow_was:
             raise invalid(field, f'{where}[{index}] has "was", the old label of a reworded choice, which only --update takes.')
         label = item["label"]
@@ -340,6 +337,8 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
             choice["short"] = short
         if needs_text is not _MISSING:
             choice["needsText"] = needs_text
+        if image is not _MISSING:
+            choice["image"] = image
         if was is not _MISSING:
             choice["was"] = was
         choices.append(choice)
@@ -512,8 +511,8 @@ def describe_notify_outcome(result: Dict[str, Any]) -> str:
     if "closed" in result:
         return f"Closed {result.get('id')}. Nothing was sent."
     if "took" in result:
-        taken = "the answer" if result["took"] == "answer" else "a question"
-        return f"Taken as {taken} (id {result.get('id')})." + (f" {result['next']}" if result.get("next") else "")
+        # Deprecated: a reply is already the answer, and --update reopens it for a question.
+        return f"Nothing changed (id {result.get('id')}): --took is deprecated. For a question, run runpane notify --update."
     if "unavailable" in result:
         return f"Unavailable: {result.get('unavailable')} {result.get('next')}"
     if "approved" in result:

@@ -30,6 +30,7 @@ export const AGENTS_CONFIG = {
       "transcriptDirs": [
         ".claude/projects"
       ],
+      "compact": "message",
       "tempDirs": [
         "{tmp}/claude-{uid}"
       ],
@@ -46,7 +47,7 @@ export const AGENTS_CONFIG = {
           "npmShimScript": "@anthropic-ai/claude-code/cli.js",
           "sessionFolderSettingsMeta": "claudeCode"
         },
-        "minimumVersion": "2.1.316",
+        "minimumVersion": "2.1.355",
         "apiKeyEnv": [
           "ANTHROPIC_API_KEY"
         ],
@@ -64,7 +65,8 @@ export const AGENTS_CONFIG = {
         "registryIds": [
           "claude-acp"
         ],
-        "profileModel": "claude-opus-5-5",
+        "profileModel": "claude-opus-5-6",
+        "provider": "Anthropic",
         "profileSwitchKeepsConversation": true
       },
       "models": {
@@ -82,6 +84,27 @@ export const AGENTS_CONFIG = {
             "status"
           ],
           "format": "json-logged-in"
+        }
+      },
+      "naming": {
+        "model": "haiku",
+        "args": [
+          "-p",
+          "--output-format",
+          "json",
+          "--permission-mode",
+          "dontAsk",
+          "--strict-mcp-config",
+          "--tools=",
+          "--disable-slash-commands",
+          "--no-session-persistence"
+        ],
+        "output": "result-json",
+        "settings": {
+          "flag": "--settings",
+          "value": {
+            "disableAllHooks": true
+          }
         }
       },
       "ask": {
@@ -122,6 +145,7 @@ export const AGENTS_CONFIG = {
         ".codex/sessions",
         ".codex/archived_sessions"
       ],
+      "compact": "plain",
       "signIn": [
         "login"
       ],
@@ -131,7 +155,7 @@ export const AGENTS_CONFIG = {
           "package": "@agentclientprotocol/codex-acp",
           "executableEnv": "CODEX_PATH"
         },
-        "minimumVersion": "0.165.0",
+        "minimumVersion": "0.179.0",
         "apiKeyEnv": [
           "OPENAI_API_KEY",
           "CODEX_API_KEY"
@@ -148,7 +172,8 @@ export const AGENTS_CONFIG = {
         "registryIds": [
           "codex-acp"
         ],
-        "profileModel": "gpt-6-astra"
+        "profileModel": "gpt-6.3-astra",
+        "provider": "OpenAI"
       },
       "models": {
         "flag": "-m",
@@ -167,6 +192,30 @@ export const AGENTS_CONFIG = {
           ],
           "format": "text"
         }
+      },
+      "naming": {
+        "model": "gpt-6-luna",
+        "args": [
+          "exec",
+          "--ephemeral",
+          "--skip-git-repo-check",
+          "-s",
+          "read-only",
+          "--config",
+          "model_reasoning_effort=low",
+          "--config",
+          "features.hooks=false",
+          "--config",
+          "features.plugins=false",
+          "--config",
+          "features.apps=false"
+        ],
+        "output": "last-message-file",
+        "mcpList": [
+          "mcp",
+          "list",
+          "--json"
+        ]
       },
       "ask": {
         "args": [

@@ -21,3 +21,13 @@ export function withSummaryPolicy(html: string): string {
   if (html.startsWith(PREFIX)) return html;
   return `${PREFIX}${html.replace(/^\uFEFF?(?:[\t\n\f\r ]*<!doctype[^>]*>)?/iu, '')}`;
 }
+
+/**
+ * The page without the policy {@link withSummaryPolicy} put first, for a screen that shows it with
+ * scripts on, walled off (D-680): there the policy comes as a response header instead
+ * (APPROVAL_PAGE_CSP). Machines put it on every page they send, so only Pane's own prefix is taken
+ * off; a policy the page wrote itself stays.
+ */
+export function withoutSummaryPolicy(html: string): string {
+  return html.startsWith(PREFIX) ? `<!doctype html>${html.slice(PREFIX.length)}` : html;
+}

@@ -760,6 +760,7 @@ test('with Profiles off, there is no Profiles row or page, and nothing reads pro
   await expect(page.getByTestId('profiles-nav')).toHaveCount(0);
   await expect(page.getByTestId('profiles-sidebar')).toHaveCount(0);
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
   await expect(page.getByTestId('compact-profiles')).toHaveCount(0);
   // SAFETY: installElectronApiMock adds this control before the app loads.
   const calls = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getProfilesCalls: () => string[] } }).__paneTestElectronMock.getProfilesCalls());

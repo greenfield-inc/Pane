@@ -8,12 +8,15 @@ import type {
 import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { useRemoteTerminal } from '../hooks/useRemoteTerminal';
 import { RemotePausedTerminal } from './RemotePausedTerminal';
+import { TerminalSizeOwnerLine } from '../../components/terminal/TerminalSizeOwnerLine';
 import { RemoteTerminalInputBar } from './RemoteTerminalInputBar';
 import { TerminalSkeleton } from '../../components/panels/TerminalSkeleton';
 import { LoadingStatus, useSkeletonHold } from '../../components/ui/Skeleton';
 import { RemoteTerminalScrollJoystick } from './RemoteTerminalScrollJoystick';
 
 interface RemoteTerminalPanelProps {
+  /** This tab is the selected one. */
+  active: boolean;
   adapter: RemoteRuntimeAdapter;
   panel: ToolPanel;
   sessionId: string;
@@ -32,6 +35,7 @@ export function RemoteTerminalPanel(props: RemoteTerminalPanelProps) {
 }
 
 function NativeRemoteTerminalPanel({
+  active,
   adapter,
   panel,
   sessionId,
@@ -50,7 +54,10 @@ function NativeRemoteTerminalPanel({
     resetTerminal,
     scrollLines,
     scrollToBottom,
+    sizeOwner,
+    claimTerminalSize,
   } = useRemoteTerminal({
+    active,
     adapter,
     panel,
     sessionId,
@@ -68,6 +75,7 @@ function NativeRemoteTerminalPanel({
           <LoadingStatus label="Opening the terminal" />
           <TerminalSkeleton />
         </div>}
+        {sizeOwner && <div className="absolute inset-x-0 bottom-0"><TerminalSizeOwnerLine touch label={sizeOwner.label} onFit={claimTerminalSize} /></div>}
         {problem && (
           <div role="alert" className="pointer-events-none absolute right-3 top-3 rounded-md bg-black/70 px-2 py-1 text-xs text-white">
             {problem}

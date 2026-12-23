@@ -181,6 +181,7 @@
 }
 
 /* Dusk Theme — softer radius, minimal shadows (Emdash-inspired) */
+:root.graphite,
 :root.dusk {
   --button-radius: var(--radius-md);      /* 6px (was 4px) */
   --card-radius: var(--radius-lg);        /* 8px (was 6px) */

@@ -8,6 +8,7 @@ import { DEVICE_ACCESS_LABELS, READ_ONLY_GRANT_HELP } from '@shared/types/access
 
 import { isReadOnlyProfile } from '@/auth/access';
 import { useHostsStore } from '@/auth/hostsStore';
+import { goBack } from '@/features/app/goBack';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
 import { Button, ListRow, ListSection, Text } from '@/ui';
 
@@ -76,7 +77,7 @@ export function RelayPairPrompt({ code, link, onPaired }: { code: string; link: 
           </ListSection>
         )}
         <Button testID="relay-pair-confirm" title={watchOnly ? `Pair ${DEVICE_ACCESS_LABELS.read}` : `Link ${join.maker}`} loading={pairing.isPending} onPress={pair} />
-        <Button testID="relay-pair-cancel" variant="secondary" title="Not mine, cancel" disabled={pairing.isPending} onPress={() => router.replace('/')} />
+        <Button testID="relay-pair-cancel" variant="secondary" title="Not mine, cancel" disabled={pairing.isPending} onPress={goBack} />
       </View>
     );
   }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { SessionPanelLayout } from '@shared/types/panels';
 
-import { besideOwnTab, expandSide, followOpen, focusedTab, homeColumn, openBeside, selectTab, sidePanelFocus, sidePanelView, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
+import { besideOwnTab, expandSide, followOpen, focusedTab, homeColumn, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
 
 const shown = new Set(['chat', 'term', 'page', 'file']);
 
@@ -236,5 +236,30 @@ describe('the side panel full screen', () => {
     expect(focusedTab(file)).toBe('file');
     // The chat picked while expanded shows alone too; shrinking brings both back.
     expect(focusedTab(selectTab(file, 'chat', 'left'))).toBe('chat');
+  });
+});
+
+describe('the Duo split', () => {
+  const split: SplitState = { left: 'chat', right: 'term', focus: 'right' };
+
+  it('a row or the rail picking the tab on the right swaps it to the left', () => {
+    expect(pickLeft(split, 'term')).toEqual({ left: 'term', right: 'chat', focus: 'left' });
+  });
+
+  it('a row picking another tab replaces the left one and keeps the right', () => {
+    expect(pickLeft(split, 'page')).toEqual({ left: 'page', right: 'term', focus: 'left' });
+    expect(pickLeft(split, 'chat')).toEqual({ left: 'chat', right: 'term', focus: 'left' });
+  });
+
+  it('keeps a column out of sight mounted, so a recording into its box carries on', () => {
+    // An approval over the right side: the left shows alone.
+    expect(splitColumns({ right: true, twoColumns: false, shownSide: 'left' })).toEqual({ left: 'shown', right: 'hidden' });
+    // The right side filling the window.
+    expect(splitColumns({ right: true, twoColumns: false, shownSide: 'right' })).toEqual({ left: 'hidden', right: 'shown' });
+    expect(splitColumns({ right: true, twoColumns: true, shownSide: 'left' })).toEqual({ left: 'shown', right: 'shown' });
+  });
+
+  it('draws no right column without a tab beside', () => {
+    expect(splitColumns({ right: false, twoColumns: false, shownSide: 'left' })).toEqual({ left: 'shown', right: null });
   });
 });

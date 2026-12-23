@@ -12,7 +12,8 @@ import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../sh
  * An approval's Explainer as one HTML page (P4): the asker's own page when it sent one, otherwise
  * the page Pane writes from the card's fields and, for a worker, its status file. Nothing is
  * stored; the page is read or written each time it's shown. Either way it is served with
- * NOTIFY_SUMMARY_CSP (no scripts, no network), and every viewer also turns scripts off.
+ * NOTIFY_SUMMARY_CSP (no scripts, no network). The desktop swaps that for its walled-off page, where
+ * inline scripts run with no network (ApprovalPageFrame, D-680); the web app and phone keep scripts off.
  */
 
 /** An Explainer page larger than this isn't shown inline; open the file instead. */

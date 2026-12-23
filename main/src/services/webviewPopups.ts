@@ -148,6 +148,8 @@ export function routeWebviewPopups(
           webPreferences: {
             contextIsolation: true,
             sandbox: true,
+            // The session's preload runs in the popup's frames too (hardenWebviewPreferences).
+            nodeIntegrationInSubFrames: true,
           },
         },
       };

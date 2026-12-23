@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runGroups, runSessionTimer } from './sessionGroups';
 import { runUpdate, runUpdateHelper } from './update';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import * as os from 'node:os';
@@ -23,7 +24,6 @@ import { BROWSER_VERBS, runBrowser } from './browser';
 import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevicesOpen, runDevicesRun, runDevicesScreenshot, runDevicesUsage } from './devices';
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
 import { runMachineCleanup, runMachineHealth } from './machine';
-import { runAutopilotAnswer, runAutopilotClose, runAutopilotRewrite, runAutopilotStack, runAutopilotStackPush, runAutopilotStatus, runAutopilotWaiting } from './autopilot';
 import { helpText, isRunArgv, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
 import { PaneDaemonClientError, resolvePaneDirectory, routeDaemonCallsTo, routedOtherMachine, withRoutedMachine } from './daemonClient';
 import { paneIntro, renderPaneIntro } from './paneIntro';
@@ -77,11 +77,6 @@ import {
   runLockAcquire,
   runLockList,
   runLockRelease,
-  runLoopsDelete,
-  runLoopsList,
-  runLoopsRun,
-  runLoopsSave,
-  runLoopsSetEnabled,
   runSessionsSetAgent,
   runSessionsSwitchProfile,
   runSessionsReloadProfile,
@@ -223,7 +218,7 @@ type CommandHandler = (parsed: ParsedArgs, telemetryContext: WrapperTelemetryCon
 const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'help': async (parsed, _telemetryContext) => {
     if (!parsed.helpTopic) console.log(`${renderPaneIntro(paneIntro(resolvePaneDirectory(parsed.paneDir)))}\n`);
-    console.log(helpText(parsed.helpTopic, todosOn(parsed.paneDir)));
+    console.log(helpText(parsed.helpTopic, todosOn()));
     if (!parsed.helpTopic || parsed.helpTopic === 'workspace') {
       console.log(['', ...(await readWorkspaceSummary(parsed.paneDir)).lines].join('\n'));
     }
@@ -336,6 +331,19 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'sessions pin': async (parsed) => runSessionsPin(parsed, true),
   'sessions unpin': async (parsed) => runSessionsPin(parsed, false),
   'sessions pause': async (parsed) => runPause(parsed, 'session', 'pause'),
+  'sessions snooze': async (parsed) => runSessionTimer(parsed),
+  'sessions wake': async (parsed) => runSessionTimer(parsed),
+  'sessions send-later': async (parsed) => runSessionTimer(parsed),
+  'sessions add-trigger': async (parsed) => runSessionTimer(parsed),
+  'sessions remove-trigger': async (parsed) => runSessionTimer(parsed),
+  'groups list': async (parsed) => runGroups(parsed),
+  'groups show': async (parsed) => runGroups(parsed),
+  'groups create': async (parsed) => runGroups(parsed),
+  'groups edit': async (parsed) => runGroups(parsed),
+  'groups delete': async (parsed) => runGroups(parsed),
+  'groups move': async (parsed) => runGroups(parsed),
+  'groups add': async (parsed) => runGroups(parsed),
+  'groups remove': async (parsed) => runGroups(parsed),
   'sessions resume': async (parsed) => runPause(parsed, 'session', 'resume'),
   'sessions set-agent': async (parsed, _telemetryContext) => {
     return runSessionsSetAgent(parsed);
@@ -362,13 +370,6 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   },
   'machine health': async (parsed) => runMachineHealth(parsed),
   'machine cleanup': async (parsed) => runMachineCleanup(parsed),
-  'loops list': async (parsed) => runLoopsList(parsed),
-  'loops create': async (parsed) => runLoopsSave(parsed),
-  'loops update': async (parsed) => runLoopsSave(parsed),
-  'loops run': async (parsed) => runLoopsRun(parsed),
-  'loops pause': async (parsed) => runLoopsSetEnabled(parsed, false),
-  'loops resume': async (parsed) => runLoopsSetEnabled(parsed, true),
-  'loops delete': async (parsed) => runLoopsDelete(parsed),
   'todos create': async (parsed) => runTodos(parsed),
   'todos update': async (parsed) => runTodos(parsed),
   'todos attach': async (parsed) => runTodos(parsed),
@@ -478,13 +479,6 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'notify': async (parsed) => runNotify(parsed),
   'inbox': async (parsed) => runInbox(parsed),
   'inbox ack': async (parsed) => runInboxAck(parsed),
-  'autopilot status': async (parsed) => runAutopilotStatus(parsed),
-  'autopilot waiting': async (parsed) => runAutopilotWaiting(parsed),
-  'autopilot stack': async (parsed) => runAutopilotStack(parsed),
-  'autopilot stack push': async (parsed) => runAutopilotStackPush(parsed),
-  'autopilot answer': async (parsed) => runAutopilotAnswer(parsed),
-  'autopilot close': async (parsed) => runAutopilotClose(parsed),
-  'autopilot rewrite': async (parsed) => runAutopilotRewrite(parsed),
   'agents doctor': async (parsed, _telemetryContext) => {
     return runAgentsDoctor(parsed);
   },
@@ -522,8 +516,8 @@ if (unexpectedHandlers.length) throw new Error('Unexpected command handlers: '+u
 async function dispatchParsedCommand(parsed: ParsedArgs, telemetryContext: WrapperTelemetryContext): Promise<number> {
   const handler = commandHandlers.get(parsed.command);
   if (!handler) throw new Error('Unsupported command: '+parsed.command);
-  // To-dos off (T-39): `todos …` refuses here; another machine's Pane, reached through `workspace <machine>`, decides for itself.
-  if (!routedOtherMachine() && !todosOn(parsed.paneDir)) {
+  // To-dos is removed: `todos …` refuses here; another machine's Pane, reached through `workspace <machine>`, decides for itself.
+  if (!routedOtherMachine() && !todosOn()) {
     if (isTodoCommand(parsed.command)) throw todosDisabledError();
     // An older prompt's `--todo` still lets the report, card or agent through, unlinked.
     delete parsed.todo;

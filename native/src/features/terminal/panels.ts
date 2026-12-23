@@ -6,10 +6,12 @@ import type { EditorPanelState, ToolPanel, ToolPanelType } from '@shared/types/p
 import type { RemotePwaCustomCommand } from '@shared/types/remoteDaemon';
 
 /** How the phone draws a tab. A placeholder names the computer, where the tab opens. */
-export type TabView = 'terminal' | 'chat' | 'browser' | 'explorer' | 'diff' | 'editor' | 'file-diff' | 'logs' | 'device' | 'overview' | 'placeholder';
+export type TabView = 'terminal' | 'chat' | 'browser' | 'explorer' | 'diff' | 'editor' | 'file-diff' | 'logs' | 'device' | 'overview' | 'approvals' | 'files' | 'placeholder';
 
 export function tabView(panel: ToolPanel): TabView {
   if (overviewSessionId(panel) !== undefined) return 'overview';
+  if (panel.id.startsWith(APPROVALS_TAB)) return 'approvals';
+  if (panel.id.startsWith(FILES_TAB)) return 'files';
   switch (panel.type) {
     case 'terminal':
     case 'chat':
@@ -39,6 +41,31 @@ function overviewPanel(session: Pick<OrchestrationSessionRecord, 'id'>, chat: To
 /** The Session an Overview tab shows, or undefined for any other tab. */
 export function overviewSessionId(panel: Pick<ToolPanel, 'id'>): string | undefined {
   return panel.id.startsWith(OVERVIEW_TAB) ? panel.id.slice(OVERVIEW_TAB.length) : undefined;
+}
+
+const APPROVALS_TAB = 'session-approvals:';
+
+/** Known before the Session is read, so its route can name this tab from the first press. */
+export const sessionApprovalsTabId = (sessionId: string): string => `${APPROVALS_TAB}${sessionId}`;
+
+/** A Session's Approvals on a phone: a tab only this screen draws, like the Overview. The host has no panel for it. */
+export function sessionApprovalsPanel(view: { session: Pick<OrchestrationSessionRecord, 'id'>; panel: ToolPanel }): ToolPanel {
+  return { id: sessionApprovalsTabId(view.session.id), sessionId: view.panel.sessionId, type: 'dashboard', title: 'Approvals', state: { isActive: false }, metadata: view.panel.metadata };
+}
+
+const FILES_TAB = 'session-files:';
+
+export const sessionFilesTabId = (sessionId: string): string => `${FILES_TAB}${sessionId}`;
+
+/** A Session's Files: a tab only this app draws, on a phone and beside the docked Home. The host has no panel for it. */
+export function sessionFilesPanel(view: { session: Pick<OrchestrationSessionRecord, 'id'>; panel: ToolPanel }): ToolPanel {
+  return { id: sessionFilesTabId(view.session.id), sessionId: view.panel.sessionId, type: 'dashboard', title: 'Files', state: { isActive: false }, metadata: view.panel.metadata };
+}
+
+/** The tabs this app draws by itself: the host has none to bring forward or close. */
+export function isOwnTab(panel: ToolPanel): boolean {
+  const view = tabView(panel);
+  return view === 'overview' || view === 'approvals' || view === 'files';
 }
 
 /** Strip groups, as the web phone app sorts them: agents and terminals, pages, Explorer and Diff, other tabs, desktop-only tabs. */

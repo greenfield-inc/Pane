@@ -1,10 +1,12 @@
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import { duoOpensApproval } from '@/features/duo/duoStore';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, Text } from '@/ui';
 
+import { useUnheldNotify } from './ArchiveUndo';
 import type { QnTarget } from './sessionApprovals';
 import { sessionApprovalsLabel, sessionApprovalToOpen, sessionPillShowsLabel, sessionWaitingApprovals } from './sessionApprovals';
 import { useSessionTodoScope } from './useSessionTodoScope';
@@ -15,9 +17,10 @@ const MAX_TEXT_SCALE = 1.3;
 /**
  * Opens one of a Session's approvals over the Session, so Back returns to it. On Waiting on you the
  * approval screen then steps through that Session's approvals alone; one the agent holds, or a stale
- * one, opens on the list that holds it.
+ * one, opens on the list that holds it. On the Duo on its side it opens beside the chat instead.
  */
 export function openSessionApproval(sessionId: string, target: QnTarget): void {
+  if (duoOpensApproval(target.id)) return;
   router.push({
     pathname: '/approval/[notifyId]',
     params: target.list === 'waiting' ? { notifyId: target.id, session: sessionId } : { notifyId: target.id, list: target.list },
@@ -35,13 +38,13 @@ export function SessionApprovalsPill({ sessionId, barWidth }: { sessionId: strin
   const theme = useTheme();
   const { colors } = theme;
   const { fontScale } = useWindowDimensions();
-  const shared = useNotifyShared();
+  const shared = useUnheldNotify(useNotifyShared().data);
   const todos = useSessionTodoScope(sessionId);
-  const count = sessionWaitingApprovals(shared.data, sessionId, todos).length;
+  const count = sessionWaitingApprovals(shared, sessionId, todos).length;
   if (count === 0) return null;
   const labelled = sessionPillShowsLabel({ barWidth, textScale: Math.min(theme.uiScale * fontScale, MAX_TEXT_SCALE) });
   const open = () => {
-    const id = sessionApprovalToOpen(shared.data, sessionId, todos);
+    const id = sessionApprovalToOpen(shared, sessionId, todos);
     if (id) openSessionApproval(sessionId, { id, list: 'waiting' });
   };
   return (

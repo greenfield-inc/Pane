@@ -33,6 +33,14 @@ export function isOsIntegrationDisabled(env: NodeJS.ProcessEnv = process.env): b
   return env.PANE_DISABLE_OS_INTEGRATION === '1';
 }
 
+/**
+ * Test and benchmark launches (PANE_TEST_NO_ACTIVATE=1) never come to the front: an agent's test
+ * run must not pull the person out of the app they are in, full screen or not.
+ */
+export function launchesWithoutFocus(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PANE_TEST_NO_ACTIVATE === '1';
+}
+
 export function isTailscaleDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PANE_DISABLE_TAILSCALE === '1';
 }
@@ -43,6 +51,10 @@ export function getClaudeConfigDir(env: NodeJS.ProcessEnv = process.env): string
 
 export function getCodexHomeDir(env: NodeJS.ProcessEnv = process.env): string {
   return nonEmpty(env.CODEX_HOME) ?? path.join(os.homedir(), '.codex');
+}
+
+export function isAppImage(env: NodeJS.ProcessEnv = process.env): boolean {
+  return nonEmpty(env.APPIMAGE) !== undefined;
 }
 
 /** An AppImage's execPath is a per-launch mount; APPIMAGE is the stable file. */

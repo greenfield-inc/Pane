@@ -31,7 +31,7 @@ opened one tab, or when the Pane has one; with several, the call fails with
 | `browser_click` | `runpane browser click --ref e12` | Clicks an element (or `--x --y`) as real mouse input, once it is visible and enabled |
 | `browser_type` | `runpane browser type --ref e7 --text "hi" [--clear] [--submit]` | Types into a field |
 | `browser_fill` | `runpane browser fill --ref e7 --project bank --name PIN` | Fills a field with a Pane secret, such as a password ([Filling secrets](#filling-secrets)) |
-| `browser_press` | `runpane browser press --key Enter` | A key or chord (`Shift+Tab`, `Meta+A`) |
+| `browser_press` | `runpane browser press --key Enter` | A key or chord (`Shift+Tab`, `Meta+A`). Copy, cut and paste are refused: this computer's clipboard is the person's |
 | `browser_select` | `runpane browser select --ref e9 --values '["Canada"]'` | Chooses options in a select |
 | `browser_scroll` | `runpane browser scroll --dy 600` | Scrolls the page, or an element by ref |
 | `browser_navigate` | `runpane browser navigate --url <url>` | Loads a URL, or `--back`, `--forward`, `--reload` |
@@ -178,7 +178,12 @@ sign-ins; nothing is copied between computers.
 An agent's call never depends on what Pane's window is doing. The window can be minimized, covered,
 hidden, on a locked screen or a disconnected desktop session, showing another Pane or another
 computer, or closed: the call runs the same on Windows, macOS and Linux. The tab never comes
-forward and nothing takes focus.
+forward and nothing takes focus. Your typing stays where you are typing: when an agent's click
+(or the page focusing itself after it) would move keyboard focus into the page, Pane gives it back
+to your chat, terminal or reply box at once, with any keys you typed in between. If you went
+somewhere else in that moment, those keys are dropped rather than typed there. Only your own
+click in the page, or your keys moving into it, puts focus there, and an agent's calls never take
+it out of a page you are in.
 
 - **A page that is already live** is the one the call uses: the tab's own view in the window, in
   view or kept in the background.
@@ -195,8 +200,8 @@ forward and nothing takes focus.
   reloads once from its URL; a tab nobody looks at sleeps instead
   ([Background tabs](#background-tabs)). A hidden page hands no links to other apps.
 - **A page main loaded whose process crashes** is closed, and the agent's next call loads a new one.
-- **Closing Pane's window** on Windows and Linux quits Pane as it always did: the pages main
-  loaded close with the window. On macOS, where Pane keeps running without a window, they stay.
+- **Closing Pane's window** hides it on macOS. On Windows and Linux it quits Pane or hides the
+  window, as **Settings → General → When I quit Pane** says. While Pane runs, its pages stay.
 
 When the window closes or comes back, each live page moves between it and a hidden window and
 reloads once from its URL.
@@ -241,7 +246,7 @@ same page).
 
 When an agent acts on the tab (a click, typing, navigation or any other action; `browser_snapshot`,
 `browser_screenshot` and `browser_wait` don't count), the screen switches to a live stream of the
-host's page, where the agent works, with the line **Live from studio-mac** under the address bar.
+host's page, where the agent works, with the line **Live from studio-mac** under the address bar (in the Pane phone app, **Live studio-mac** in the page's bar).
 The stream stays while the agent drives and while you use it (after **Take over**, your clicks, keys
 and scrolls keep it). Thirty seconds after the last input by anyone, the screen goes back to its own
 copy at the page's current URL; **Back to my copy** goes back sooner, and the agent's next action
@@ -250,10 +255,13 @@ position) stays on the host, so a page the agent typed into (`browser_type`, `br
 `browser_upload` or `browser_press`) keeps streaming until you press **Back to my copy**, the page
 loads a new document or the tab goes to sleep; a screen that opens the tab later streams it too. **View live** shows the
 host's page on any tab an agent has used, until **Back to my copy**: it sits next to the address bar
-of the own copy, in the tab's right-click menu and the page's right-click menu on a desktop, and in
-the tab's long-press menu in the Pane phone app. While you are the driver, the copy shows "You're driving" with **Hand
+of the own copy, in the tab's right-click menu and the page's right-click menu on a desktop. In the Pane phone app it is
+**Watch live**, behind the agent's icon in the page's bar, and **View live** in the tab's long-press menu. While you are the driver, the copy shows "You're driving" with **Hand
 to** the agent. Links and redirects you follow in your own copy stay in it: only an address you
-enter moves the host's page. Host files and dev servers never stream.
+enter moves the host's page. Host files and dev servers stream only
+when you choose **Watch live** on the phone. On Google's sign-in page, the phone's copy has a line
+with **Watch live** too: sign in on the computer's page, where the sign-in popup stays linked to the
+page that opened it. A link in an approval opens the copy.
 
 The stream works over whichever route the screen reaches this computer (relay, Tailscale or the
 same network). On a desktop you drive it with the mouse, wheel and keyboard: the pointer changes
@@ -263,6 +271,27 @@ phone, a tap clicks, a drag scrolls and a tap into a field opens the keyboard. T
 and file pickers open on that screen, and downloads save on this computer with a notice there.
 When this computer can't be reached, the last frame stays dimmed until it is back. A screen showing
 a computer on an older Pane keeps its own copy and says so.
+
+### Zoom
+
+The toolbar of a browser tab has zoom out, the page's zoom (click it for 100%) and zoom in, from
+100% to 800%. While the tab has focus, in its page or its toolbar, `⌘=`, `⌘-` and `⌘⇧0` (`Ctrl` on
+Windows and Linux) do the same, and a trackpad pinch over the page zooms about the pointer. Scroll
+to move around a zoomed page.
+
+Pane takes those keys before the page does, so on Windows and Linux a page never receives `Ctrl+=`,
+`Ctrl+-` or `Ctrl+Shift+0`. An editor or design tool that zooms with them has its own buttons, and a
+page that handles a pinch itself keeps it.
+
+The zoom enlarges what the page shows, as a pinch on a phone does, so it also enlarges a picture the
+page fits to the window's height. Each tab has its own; a new page starts at 100% and a reload keeps
+the zoom. `browser_click` lands on its ref at any zoom, and `browser_screenshot` shows the zoomed part
+unless it takes the full page.
+
+A streamed tab zooms on the computer that owns it, so every screen watching the page sees the zoom,
+and zooming from another screen takes over like any other input. With a phone in control the phone's
+layout sets the scale. When the owning computer runs a Pane from before zoom, the buttons are off and
+say so, and a pinch scrolls as before.
 
 ### Streaming to other screens
 
@@ -282,11 +311,11 @@ tab's route), with no new port:
   window minimized) sends no frame or state reads until it shows again. Its last watch report
   says it is off screen, and the host keeps it, and the page size it set, for 15 seconds of
   silence, so a short switch to another app leaves the page as it was.
-- **Input** (`browser:input`). Mouse, wheel, touch, keys, text, navigation, dialog answers and
+- **Input** (`browser:input`). Mouse, wheel, touch, zoom, keys, text, navigation, dialog answers and
   files for the page's file picker, applied in order. It counts as yours: it takes over from an
   agent by the 750 ms rule and revokes its refs, and the page takes that screen's size. A click
   that opens a file picker sends it to that screen's own picker, never a dialog on the host.
-- **State** (`browser:view`). The address, title, loading, back and forward, who drives, the
+- **State** (`browser:view`). The address, title, loading, back and forward, the zoom, who drives, the
   agent's last click, the pointer shape, an open dialog or file picker, downloads and whether the
   tab is asleep. A read waits until something changes.
 
@@ -365,6 +394,9 @@ small pages and 100 MB for the GitHub page, 320 MB in all, with no CPU use and a
 
 These apply to every browser tab, whoever drives it.
 
+- **User agent.** Pages see Chrome's user agent for the engine Pane runs, with no `Pane/` or
+  `Electron/` token, so sites that admit only Chrome (WhatsApp Web) load. Pane's own window keeps
+  Electron's.
 - **Apps.** When a page opens an app link, such as a Zoom meeting (`zoommtg:`), the tab asks
   first: "This page wants to open zoom.us. Open · Cancel". Only **Open** hands it to the app.
   Links that reach local files or programs (`file:`, `search-ms:`, `ms-msdt:`) never open.
@@ -377,7 +409,11 @@ These apply to every browser tab, whoever drives it.
   came in a popup or straight away, or Google's sign-in page when it came partway through one.
   A sign-in popup that reaches a refusal closes, and its opener's tab says so. The line shows once
   per page: dismissed or used, it stays away until the page loads again.
-  When a site's passkey prompt doesn't appear in a tab, use **Open in your browser**.
+- **Passkeys.** Pane's browser can't reach passkeys in 1Password, iCloud Keychain or a phone. A
+  page's passkey prompt fails after about a second, as if you had closed it, so the site offers its
+  other ways to sign in, and the tab says so with **Open this page in your browser**. A site that
+  accepts only a USB security key for your account still gets it, if the key needs no PIN; adding
+  a new key or passkey needs your own browser.
 - **Sign-in popups.** A popup a page opens to sign in (`window.open` with a size, as
   "Sign in with GitHub" does) opens as a window on the computer that runs the tab. When nobody
   would see that window (another screen watches the tab, or the host has no window), it opens

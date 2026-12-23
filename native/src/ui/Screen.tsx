@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { Children, use, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 
+import { BesideColumn, StatusColumnWidth } from '@/features/layout/BesideColumn';
 import { useTheme } from '@/theme';
 
 import { pageStyle } from './wash';
@@ -27,6 +28,8 @@ export function Screen({ children, scroll, edges = ['bottom', 'left', 'right'], 
   const theme = useTheme();
   const padding = padded ? theme.spacing.lg : 0;
   const page = pageStyle(theme.colors, grouped);
+  // On the folded iPhone Duo each block stops at the status column; the page runs on under it.
+  const column = use(StatusColumnWidth);
 
   if (scroll) {
     return (
@@ -39,14 +42,14 @@ export function Screen({ children, scroll, edges = ['bottom', 'left', 'right'], 
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={[{ padding, gap: theme.spacing.lg }, style]}
       >
-        {children}
+        {column > 0 ? Children.map(children, child => (child == null || typeof child === 'boolean' ? child : <BesideColumn style={{ gap: theme.spacing.lg }}>{child}</BesideColumn>)) : children}
       </ScrollView>
     );
   }
 
   return (
-    <SafeAreaView testID={testID} edges={edges} style={[styles.fill, page]}>
-      <View style={[styles.fill, { padding }, style]}>{children}</View>
+    <SafeAreaView testID={testID} edges={column > 0 ? edges.filter(edge => edge !== 'left' && edge !== 'right') : edges} style={[styles.fill, page]}>
+      <BesideColumn style={[styles.fill, { padding }, style]}>{children}</BesideColumn>
     </SafeAreaView>
   );
 }

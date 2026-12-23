@@ -38,6 +38,7 @@ test('the collapsed rail shows the active machine and opens the same menu', asyn
   await installElectronApiMock(page);
   await gotoApp(page);
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
 
   await saveHost(page, true);
   await page.getByRole('button', { name: 'Agents run on parsas mac pro. Switch machine', exact: true }).click();

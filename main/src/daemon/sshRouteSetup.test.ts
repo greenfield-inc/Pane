@@ -1,4 +1,5 @@
 import http from 'http';
+import net from 'net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { encodePaneRemoteConnection, normalizeRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import type { ComputerRoute } from '../../../shared/types/remoteComputers';
@@ -100,6 +101,44 @@ describe('connectSshRoute', () => {
       token: 'pairing-token-1',
       ssh: { host: 'devbox', remotePort: 42137 },
     }]);
+  });
+
+  it('fails promptly when the forwarded /health TCP server accepts and stalls', async () => {
+    const base = fakeHost({ node: 'v22.23.4', setupOutput: freshInstallOutput });
+    const sockets: net.Socket[] = [];
+    const stalledHost: SshRunner = {
+      run: base.run,
+      forward(_host, localPort): SshForward {
+        const server = net.createServer((socket) => {
+          sockets.push(socket);
+          // Accept TCP and hold open without sending HTTP headers
+        });
+        server.listen(localPort, '127.0.0.1');
+        let end = () => {};
+        const exited = new Promise<void>((resolve) => { end = resolve; });
+        const kill = () => {
+          for (const s of sockets) s.destroy();
+          server.close(() => end());
+        };
+        cleanups.push(kill);
+        return { exited, stderr: () => '', kill };
+      },
+    };
+    const saved: ComputerRoute[] = [];
+    const keeper = new SshTunnels(stalledHost);
+    cleanups.push(() => keeper.stopAll());
+
+    const started = Date.now();
+    await expect(connectSshRoute('devbox', {
+      runner: stalledHost,
+      tunnels: keeper,
+      save: async (_alias, route) => { saved.push(route); return 'ssh-devbox'; },
+      clientLabel: 'parsas-mac',
+      onProgress: () => undefined,
+      hostReadyTimeoutMs: 250,
+    })).rejects.toMatchObject({ code: 'ERR_SSH_HOST_NOT_ANSWERING' });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(saved).toEqual([]);
   });
 });
 

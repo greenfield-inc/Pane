@@ -78,6 +78,8 @@ const READS_FOR_EVENT = {
   'resource-monitor:machine-inventory-changed': [],
   // A host snapshot changed; the mirror in the main process reads it, and the sidebar lists need nothing.
   'session-snapshot:changed': [],
+  // Session Groups are the same on every computer; this computer's own list already has them.
+  'session-groups:changed': [],
 } satisfies Record<MachineEventChannel, ReadKey[]>;
 
 /** A machine as the pill menu knows it, plus whether the app is on it. */
@@ -95,7 +97,8 @@ interface OfflineNotice {
 /**
  * This computer's All machines arrangement and what is open in it. `open` holds
  * `section:sessions`, `section:projects`, `project:<project key>` and `session:<row key>`;
- * a project or Session it does not name is closed. `seeded` names the machines whose first look
+ * a project or Session it does not name is closed. The Pinned section is the other way round: open
+ * unless `open` holds `section:pinned:closed`. `seeded` names the machines whose first look
  * is in the order (see `seedArrangement`).
  */
 export interface AllMachinesLayout extends SeededArrangement {

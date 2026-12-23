@@ -1,3 +1,5 @@
+import { agentConfig, CONFIGURED_AGENT_IDS } from '@shared/agents';
+import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
 import type { AgentState } from '@shared/types/agentStatus';
 import type { NotifyItem } from '@shared/types/notify';
 import type { OrchestrationPrChecks, SessionStatusFile } from '@shared/types/orchestrationSession';
@@ -193,6 +195,20 @@ export const DEMO_SESSION_BOARD: {
     pages: [{ label: 'Launch checklist', link: 'https://example.com/launch-checklist' }],
   },
 };
+
+/** The Agent Farm profiles New Session offers on the sample computers. */
+export function demoProfiles(): AgentFarmProfileList {
+  const [first, second = first] = CONFIGURED_AGENT_IDS.filter(id => agentConfig(id)?.chat?.profileModel);
+  const profile = (ref: string, harness: string, title: string, description: string) => ({ ref, plugin: ref.split('/')[0], version: '1.0.0', harness, hidden: false, title, description });
+  return {
+    profiles: [
+      // Two variants, so New Session's model chip has a profile's variants to offer.
+      { ...profile('studio/planner', first, 'Planner', 'Turns an idea into a plan and splits up the work.'), defaultVariant: first,
+        variants: [first, second].map(agent => ({ name: agent, model: agentConfig(agent)?.chat?.profileModel ?? agent, effort: 'high' })) },
+      profile('studio/reviewer', second, 'Reviewer', 'Reads a change and lists what to fix.'),
+    ],
+  };
+}
 
 export function demoMachines(): TailnetMachine[] {
   const machine = (name: string, os: TailnetMachine['os'], state: TailnetMachine['state']): TailnetMachine => ({

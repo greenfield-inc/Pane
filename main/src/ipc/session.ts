@@ -441,8 +441,7 @@ export function registerSessionHandlers(
     await tracker.capture(archiveProcessRoots(sessionId));
     if (databaseService.getSession(sessionId)) await sessionManager.archiveSession(sessionId, { trackedTeardown: true });
     await terminalPanelManager.retireSessionTerminalsForArchive(sessionId);
-    await getChatTabManager().stopSession(sessionId);
-    await panelManager.cleanupSessionPanelsInMemory(sessionId);
+    await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
     gitStatusManager.clearSessionCache(sessionId);
     await runCommandManager.retireRunCommandsForArchive(sessionId);
     sessionImageCounters.delete(sessionId);
@@ -521,10 +520,9 @@ export function registerSessionHandlers(
         });
 
       // Chat tabs end their agents too; each keeps its own session store.
-      await getChatTabManager().stopSession(sessionId);
-      // Release in-memory panel state (does NOT hard-delete DB rows — archive-safe)
+      // Then release in-memory panel state (does NOT hard-delete DB rows — archive-safe)
       try {
-        await panelManager.cleanupSessionPanelsInMemory(sessionId);
+        await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
       } catch (err) {
         console.error(`[Session IPC] cleanupSessionPanelsInMemory failed for ${sessionId}:`, err);
       }
@@ -755,19 +753,21 @@ export function registerSessionHandlers(
         console.error(`[Session IPC] clearSessionCache failed for permanently deleted session ${sessionId}:`, err);
       }
 
-      await getChatTabManager().stopSession(sessionId);
       try {
-        await panelManager.cleanupSessionPanelsInMemory(sessionId);
+        await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
       } catch (err) {
         console.error(`[Session IPC] cleanupSessionPanelsInMemory failed for permanently deleted session ${sessionId}:`, err);
       }
 
       await cleanupPermanentDeleteFiles(session);
 
+      // The rows go with the Pane, so the per-tab close (and its notice) never runs for them.
+      const panelIds = databaseService.getPanelsForSession(sessionId).map(panel => panel.id);
       const deleted = databaseService.deleteArchivedSessionPermanently(sessionId);
       if (!deleted) {
         return { success: false, error: 'Session not found or not archived' };
       }
+      panelManager.announcePanelsDeleted(panelIds);
       await markScratchGone(sessionId);
 
       cleanupSessionLogs(sessionId);
@@ -783,6 +783,7 @@ export function registerSessionHandlers(
   commandRegistry.register('sessions:permanent-delete-archived', async () => {
     try {
       const archivedSessions = databaseService.getArchivedSessions();
+      const panelIdsBySession = new Map(archivedSessions.map(session => [session.id, databaseService.getPanelsForSession(session.id).map(panel => panel.id)]));
       for (const session of archivedSessions) {
         try {
           gitStatusManager.clearSessionCache(session.id);
@@ -800,6 +801,10 @@ export function registerSessionHandlers(
       }
 
       const deletedCount = databaseService.deleteArchivedSessionsPermanently();
+      // Some archived Panes stay (the main repo, hidden ones): announce only the tabs that went.
+      for (const [sessionId, panelIds] of panelIdsBySession) {
+        if (!databaseService.getSession(sessionId)) panelManager.announcePanelsDeleted(panelIds);
+      }
       for (const session of archivedSessions) {
         cleanupSessionLogs(session.id);
         await markScratchGone(session.id);

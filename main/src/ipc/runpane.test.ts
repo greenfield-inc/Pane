@@ -48,20 +48,11 @@ import { agentTranscripts } from '../services/agentTranscript';
 import { claudeProjectDirName } from '../services/agentTranscript/claude';
 import { watchAgainMessage } from '../services/autoContinue/wakeMessage';
 import { previewOrchestrationSessionArchive, registerRunpaneHandlers, submitOnlyToAgent, updateOrchestrationSession } from './runpane';
-import { LoopManager } from '../services/loops/loopManager';
-import { LoopRepository } from '../services/loops/loopRepository';
-import { createLoopTestDb } from '../services/loops/loopTestDb';
 import type { TaskQueue } from '../services/taskQueue';
 import { PaneError } from '../../../shared/paneError';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { TodoService } from '../services/todos/todoService';
-import { EventEmitter } from 'events';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
-import { RemoteMemberEvents } from '../services/remoteMemberEvents';
-import { SessionInbox } from '../services/sessionInbox';
-import { ApprovalStore } from '../services/approvals/approvalStore';
-import { NotifyService } from '../services/notify/notifyService';
-import { activeTodoService } from '../services/todos/todosFeature';
 import { TodoStore } from '../services/todos/todoStore';
 import { FakeHost } from '../services/todos/todoTestHost';
 import { agentTerminalCommand, configuredAgent } from '../../../shared/agents';
@@ -479,7 +470,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('starts a created Session\'s agent so a first prompt can follow without opening it', async () => {
-    const panel = { id: 'coordinator-panel' };
+    const panel = { id: 'coordinator-panel', type: 'terminal' };
     const create = vi.fn(async () => ({ session: { id: 'coordinator' }, panel, internalSession: { id: 'coordinator-owner', worktreePath: '/sessions/coordinator' } }));
     // SAFETY: This command only reaches create; the stub reports a Session result.
     const registry = createRegistry(createServices({ orchestrationSessionManager: { create } as never }));
@@ -488,7 +479,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('keeps a created Session and names the resume command when its agent cannot start', async () => {
-    const create = vi.fn(async () => ({ session: { id: 'coordinator', name: 'Coordinator' }, panel: { id: 'coordinator-panel' }, internalSession: { id: 'coordinator-owner', worktreePath: '/sessions/coordinator' } }));
+    const create = vi.fn(async () => ({ session: { id: 'coordinator', name: 'Coordinator' }, panel: { id: 'coordinator-panel', type: 'terminal' }, internalSession: { id: 'coordinator-owner', worktreePath: '/sessions/coordinator' } }));
     vi.mocked(terminalPanelManager.initializeTerminal).mockRejectedValueOnce(new Error('spawn claude ENOENT.'));
     // SAFETY: This command only reaches create; the stub reports a Session result.
     const registry = createRegistry(createServices({ orchestrationSessionManager: { create } as never }));
@@ -3723,15 +3714,8 @@ describe('runpane IPC handlers', () => {
       expect(await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'from the app', expectReport: false }])).not.toHaveProperty('messageId');
       expect(messages.list({ limit: 10 }).map(message => message.ref)).toEqual(['M-1']);
 
-      // Autopilot's relay of the person's words stays the person's (--for-person, or its relay prefix); its own lines get an id.
-      for (const input of [
-        { panelId: terminalPanel.id, input: 'Ship it', personWords: true, source: 'agent', expectReport: false },
-        { panelId: terminalPanel.id, input: '[From the person, via Autopilot] Ship it', source: 'agent', expectReport: false },
-      ]) {
-        expect(await fromAgent(input)).not.toHaveProperty('messageId');
-        expect(terminalPanelManager.writeToTerminal).toHaveBeenLastCalledWith(terminalPanel.id, `${input.input}\r`);
-      }
-      expect(await fromAgent({ panelId: terminalPanel.id, input: '[From Autopilot] Where does T-3 stand?', source: 'agent', expectReport: false })).toMatchObject({ messageId: 'M-2' });
+      // An agent's line that starts like an old Autopilot relay is an agent message like any other.
+      expect(await fromAgent({ panelId: terminalPanel.id, input: '[From the person, via Autopilot] Ship it', source: 'agent', expectReport: false })).toMatchObject({ messageId: 'M-2' });
 
       // A replayed submit (same operation id) types the same message with the same reply line.
       const first = await fromAgent({ panelId: terminalPanel.id, input: 'Retry me', operationId: 'op-1', expectReport: false });
@@ -8645,127 +8629,26 @@ describe('runpane IPC handlers', () => {
       expect((await report(false)).warnings).toContainEqual(expect.stringMatching(/^summary\.html references \.\.\/shots\/a\.png: outside/));
     });
 
-    describe('--todo on the worker\'s machine (T-51, D-4)', () => {
-      let todoDb: Database.Database;
-      afterEach(() => todoDb.close());
-
-      /** This machine with To-dos on and its own T-28, the tab's Pane in a Session here or not. */
-      async function workerMachine(inLocalSession: boolean) {
-        todoDb = new Database(':memory:');
-        const todoService = new TodoService(new TodoStore(todoDb), new FakeHost(), () => Date.UTC(2026, 10, 24, 9, 0));
-        for (let i = 1; i < 28; i += 1) await todoService.create({ title: `Filler ${i}`, startNow: false }, { kind: 'person' });
-        await todoService.create({ title: 'Phone-number sign-up, sign-in and invites', startNow: false }, { kind: 'person' });
-        // SAFETY: Only recordAgentReport and approvalSession are reached by the report handler, and both are stubbed below.
-        const orchestrationSessionManager = Object.create(OrchestrationSessionManager.prototype) as OrchestrationSessionManager;
-        vi.spyOn(orchestrationSessionManager, 'recordAgentReport').mockResolvedValue([]);
-        vi.spyOn(orchestrationSessionManager, 'approvalSession').mockReturnValue(inLocalSession ? { id: 'sess-b', name: 'Local', paneId: 'owner-b' } : undefined);
-        const services = createServices({ orchestrationSessionManager, todoService });
-        vi.mocked(services.configManager.getConfig).mockReturnValue({ machineId: 'install-b', todosEnabled: true });
-        return { registry: createRegistry(services), todoService };
+    it('lands a report that still names a to-do, without the link and whatever the number, and touches no saved to-do', async () => {
+      const todoDb = new Database(':memory:');
+      const todoService = new TodoService(new TodoStore(todoDb), new FakeHost(), () => Date.UTC(2026, 10, 24, 9, 0));
+      await todoService.create({ title: 'Saved earlier', startNow: false }, { kind: 'person' });
+      const before = todoService.require(1);
+      // SAFETY: Only recordAgentReport and approvalSession are reached by the report handler, and both are stubbed below.
+      const orchestrationSessionManager = Object.create(OrchestrationSessionManager.prototype) as OrchestrationSessionManager;
+      vi.spyOn(orchestrationSessionManager, 'recordAgentReport').mockResolvedValue([]);
+      vi.spyOn(orchestrationSessionManager, 'approvalSession').mockReturnValue({ id: 'sess-b', name: 'Local', paneId: 'owner-b' });
+      const services = createServices({ orchestrationSessionManager, todoService });
+      vi.mocked(services.configManager.getConfig).mockReturnValue({ machineId: 'install-b', todosEnabled: true });
+      const registry = createRegistry(services);
+      for (const todo of ['T-1', 'T-99', 'not a number']) {
+        const result = await registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Q-84: go?', todo }]);
+        expect(result).toMatchObject({ ok: true, report: { state: 'blocked', question: 'Q-84: go?' } });
+        expect(result.report).not.toHaveProperty('todo');
+        expect(JSON.stringify(result.warnings ?? [])).not.toMatch(/T-\d|to-do/i);
       }
-
-      it('a Pane in no Session here: the report lands with its --todo and this machine\'s install id, a warning, and this machine\'s T-28 untouched', async () => {
-        const { registry, todoService } = await workerMachine(false);
-        const before = todoService.require(28);
-        const result = await registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Q-84: go?', todo: 'T-28' }]);
-        expect(result.report).toMatchObject({ todo: 'T-28', installId: 'install-b' });
-        expect(result.warnings).toContainEqual(expect.stringContaining('T-28 was not checked on this machine'));
-        expect(todoService.require(28)).toEqual(before);
-        // A number this machine doesn't have is the Session's machine's to read, not a refusal here.
-        await expect(registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', todo: 'T-99' }])).resolves.toMatchObject({ ok: true, report: { todo: 'T-99' } });
-      });
-
-      it('a Pane in a Session here keeps D-408: a --todo with no open to-do is refused and nothing is stored', async () => {
-        const { registry } = await workerMachine(true);
-        await expect(registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', todo: 'T-99' }])).rejects.toMatchObject({ code: 'ERR_TODO_NOT_FOUND' });
-        expect(stored.state.customState).not.toHaveProperty('agentReport');
-        const result = await registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', todo: 'T-28' }]);
-        expect(result.warnings).toBeUndefined();
-        expect(result.report).toMatchObject({ todo: 'T-28', installId: 'install-b' });
-      });
-
-      it('end to end, both machines have a T-28: B\'s journaled report reaches A\'s card linked to A\'s T-28, and B\'s T-28 is untouched (review F-3)', async () => {
-        vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '1');
-        const { registry: worker, todoService: workerTodos } = await workerMachine(false);
-        const workersOwn = workerTodos.require(28);
-        const reported = await worker.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Q-84: Which sign-up flow?', todo: 'T-28' }]);
-        const memberPane = reported.paneId;
-
-        // A, the Session's machine: its own T-28, a journal, the inbox on its approvals table, and Notify.
-        const aDb = new Database(':memory:');
-        const aHost = new FakeHost();
-        aHost.installIdValue = 'install-a';
-        const aTodos = new TodoService(new TodoStore(aDb), aHost, () => Date.UTC(2026, 10, 24, 9, 0));
-        for (let i = 1; i < 28; i += 1) await aTodos.create({ title: `A filler ${i}`, startNow: false }, { kind: 'person' });
-        await aTodos.create({ title: 'Accept Google Cloud\'s HIPAA BAA', startNow: false }, { kind: 'person' });
-        const aJournal = new WorkspaceJournal();
-        const approvalStore = new ApprovalStore(aDb, 'mini');
-        const inbox = new SessionInbox(approvalStore, { sessionIdsFor: paneId => (paneId === memberPane ? ['sess-a'] : []), itemsPerSession: () => 10 });
-        inbox.attach(aJournal);
-        // B's entries reach A as RemoteMemberEvents reads them: B's own runpane:workspace:wait.
-        let cursor: { epoch: string; gen: number } | undefined;
-        const bridge = new RemoteMemberEvents({
-          machines: {
-            subscribe: () => () => {},
-            // SAFETY: a JSON round trip of B's reply is a PaneCommandValue, as the connection carries it.
-            invoke: async (_machineId, channel, args) => JSON.parse(JSON.stringify(await worker.invoke(channel, args))) as PaneCommandValue,
-          },
-          journal: aJournal,
-          members: {
-            remoteMember: paneId => (paneId === memberPane ? { machine: { id: 'macbook', label: 'tylers-macbook-pro' } } : undefined),
-            remoteMemberPaneIds: () => [memberPane],
-            remoteCursor: () => cursor,
-            saveRemoteCursor: (_machineId, next) => { cursor = next; },
-          },
-        });
-        await bridge.catchUp('macbook');
-        class FakeConfigManager extends EventEmitter {
-          getConfig(): AppConfig { return { machineId: 'install-a', todosEnabled: true }; }
-        }
-        const configManager = new FakeConfigManager();
-        const notify = new NotifyService({
-          // SAFETY: NotifyService reads only getConfig() and 'config-updated' from its ConfigManager.
-          configManager: configManager as ConfigManager,
-          getMainWindow: () => null,
-          findPane: () => undefined,
-          rendererArguments: () => [],
-          headless: true,
-          machine: 'mini',
-          publish: () => {},
-          sendToMachine: async () => {},
-          refreshMachine: async () => {},
-          memberMachine: paneId => (paneId === memberPane ? 'tylers-macbook-pro' : undefined),
-          todoOf: (panelId, explicit) => activeTodoService({ todoService: aTodos, configManager })?.todoLinkFor(panelId, explicit),
-          sessionRecord: () => ({ name: 'Firecracker Grain', paneId: 'owner-a', archived: false }),
-          inbox,
-          store: approvalStore,
-        });
-        try {
-          const card = notify.queue.snapshot().items.find(item => item.title.startsWith('Q-84'));
-          expect(card?.todo).toEqual({ number: 28, title: 'Accept Google Cloud\'s HIPAA BAA', installId: 'install-a' });
-          // The journal carried B's reference and install id to A's inbox.
-          expect(inbox.all()[0]?.report).toMatchObject({ todo: 'T-28', installId: 'install-b' });
-          expect(aDb.prepare('SELECT todo_id FROM approvals WHERE id = ?').get(card?.id)).toEqual({ todo_id: 28 });
-          expect(workerTodos.require(28)).toEqual(workersOwn);
-        } finally {
-          notify.dispose();
-          aDb.close();
-        }
-      });
-
-      it('a refused report leaves the to-do untouched; an accepted one records progress (review F-2)', async () => {
-        const { registry, todoService } = await workerMachine(true);
-        const before = todoService.require(28);
-        // The panel belongs to another Pane: refused after the to-do check.
-        await expect(registry.invoke('runpane:report', [{ paneId: 'another-pane', panelId: terminalPanel.id, state: 'ready', todo: 'T-28' }])).rejects.toThrow(/belongs to Pane/);
-        // Buttons on a report that isn't blocked: refused.
-        await expect(registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', choices: [{ label: 'A' }], todo: 'T-28' }])).rejects.toThrow();
-        expect(todoService.require(28)).toEqual(before);
-        expect(stored.state.customState).not.toHaveProperty('agentReport');
-
-        await registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', todo: 'T-28' }]);
-        expect(todoService.require(28).lastProgressAt).not.toBe(before.lastProgressAt);
-      });
+      expect(todoService.require(1)).toEqual(before);
+      todoDb.close();
     });
 
     it('stores the latest report in the panel custom state and journals an opt-in agent.report', async () => {
@@ -10877,6 +10760,39 @@ describe('runpane IPC handlers', () => {
         }, gitSteps(40));
       });
 
+      it('stops the Session\'s own agent tabs before the archive returns, so Undo right after finds them stopped', async () => {
+        const { services } = createBulkServices([], []);
+        const record = { id: 'orchestration-1', name: 'refactor', internalSessionId: 'session-pane', associations: [] };
+        // SAFETY: This test fixture supplies the Sessions manager surface the Session archive reads and writes.
+        services.orchestrationSessionManager = { get: vi.fn(async () => record), update: vi.fn(async () => ({ ...record, archived: true })) } as never;
+        const registry = createRegistry(services);
+        const agentTerminal: ToolPanel = { ...terminalPanel, id: 'agent-terminal', sessionId: 'session-pane' };
+        const agentChat: ToolPanel = { ...terminalPanel, id: 'agent-chat', type: 'chat', sessionId: 'session-pane' };
+        vi.mocked(panelManager.getPanelsForSession).mockImplementation((paneId: string) => paneId === 'session-pane' ? [agentTerminal, agentChat] : []);
+        vi.mocked(terminalPanelManager.isTerminalInitialized).mockReturnValue(true);
+        let stopTerminal: () => void = () => {};
+        const terminalPause = vi.spyOn(terminalPanelManager, 'pausePanels').mockImplementation(panelIds => new Promise(resolve => {
+          stopTerminal = () => resolve({ paused: [...panelIds], failed: [] });
+        }));
+        const chatRunning = vi.spyOn(getChatTabManager(), 'isRunning').mockReturnValue(true);
+        const chatPause = vi.spyOn(getChatTabManager(), 'pause').mockResolvedValue({ paused: ['agent-chat'], failed: [] });
+        try {
+          let returned = false;
+          const archiving = updateOrchestrationSession(services, registry, { sessionId: 'refactor' }, { archived: true }).then(() => { returned = true; });
+          await vi.waitFor(() => expect(terminalPause).toHaveBeenCalledWith(['agent-terminal'], expect.objectContaining({ by: 'manual' })));
+          expect(chatPause).toHaveBeenCalledWith(['agent-chat'], expect.objectContaining({ by: 'manual' }));
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(returned).toBe(false);
+          stopTerminal();
+          await archiving;
+          expect(returned).toBe(true);
+        } finally {
+          terminalPause.mockRestore();
+          chatRunning.mockRestore();
+          chatPause.mockRestore();
+        }
+      });
+
       it('rejects a Session archive without --merged or with --force', async () => {
         const { services } = createBulkServices([], []);
         const registry = createRegistry(services);
@@ -11754,40 +11670,10 @@ describe('runpane IPC handlers', () => {
 });
 
 describe('runpane loops', () => {
-  function loopServices(): AppServices {
-    const db = createLoopTestDb();
-    const services = createServices();
-    services.loopManager = new LoopManager({
-      repo: new LoopRepository(() => db),
-      startRun: async () => ({ sessionId: 'run-pane' }),
-      archiveRun: async () => true,
-      projectExists: id => id === 1,
-      prepareSession: async target => target,
-    });
-    return services;
-  }
-
-  it('saves, pauses and deletes a loop by request object', async () => {
-    const services = loopServices();
-    const registry = createRegistry(services);
-
-    await expect(registry.invoke('runpane:loops:save', [{ name: 'Nightly', projectId: 1, cron: '0 3 * * *', agent: 'claude', enabled: true }]))
-      .resolves.toMatchObject({ ok: true, loop: { name: 'Nightly', scheduleText: 'Daily at 3:00 AM' } });
-    const [loop] = services.loopManager?.list() ?? [];
-    if (!loop) throw new Error('runpane:loops:save stored no loop');
-
-    await expect(registry.invoke('runpane:loops:set-enabled', [{ loopId: loop.id, enabled: false }]))
-      .resolves.toMatchObject({ ok: true, loop: { id: loop.id, enabled: false, nextRunAtMs: null } });
-    await expect(registry.invoke('runpane:loops:delete', [{ loopId: loop.id }])).resolves.toEqual({ ok: true, deleted: loop.id });
-    await expect(registry.invoke('runpane:loops:list')).resolves.toEqual({ ok: true, loops: [] });
-  });
-
-  it('rejects unknown loops, bad requests, and a Pane without loops with coded errors', async () => {
-    const registry = createRegistry(loopServices());
-    await expect(registry.invoke('runpane:loops:run-now', [{ loopId: 'loop-9' }])).rejects.toMatchObject({ code: 'ERR_LOOP_NOT_FOUND' });
-    await expect(registry.invoke('runpane:loops:run-now', ['loop-9'])).rejects.toThrow('expected object');
-    await expect(registry.invoke('runpane:loops:preview', [{ cron: 'not cron' }])).resolves.toMatchObject({ ok: false });
-
-    await expect(createRegistry().invoke('runpane:loops:list')).rejects.toMatchObject({ code: 'ERR_LOOPS_UNAVAILABLE' });
+  it('says where loops went: every loop command refuses with the Session trigger to add instead', async () => {
+    const registry = createRegistry();
+    for (const channel of ['list', 'save', 'delete', 'set-enabled', 'run-now', 'preview']) {
+      await expect(registry.invoke(`runpane:loops:${channel}`, [{}])).rejects.toMatchObject({ code: 'ERR_LOOPS_REMOVED', next: expect.stringContaining('runpane sessions add-trigger') });
+    }
   });
 });

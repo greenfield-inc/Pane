@@ -196,23 +196,20 @@ runpane notify --ui options --title "Q-7: <the question>" --context "<what it is
 - A typed reply comes back as your open call's result \`{reply, picks?, id,
   next}\`, or in your tab as
   \`reply: Q-n → "<their words>" (picked: <picks>) (by you)\`; picks alone
-  stay \`answer:\`. A reply to a worker's question you relayed goes to the
+  stay \`answer:\`, and so do words typed for single questions of a card that
+  asks several (in quotes there, and as their own entries in \`answers\`). A reply to a worker's question you relayed goes to the
   worker's tab, and comes to you when the worker can't read it. If the worker
   takes it as a question, you get \`reopened: Q-n → … (by <worker>)\`: the
   answer your relay returned doesn't stand, and the answer to the new version
   comes as \`correction: Q-n → <answer> (by you)\`. Pane records
   it as the answer once its reader gets it. If it answers, act on it. If it's
-  a question, run \`runpane notify --took <id|Q-n> question\` at once (it
-  reopens the approval), find out, then run
+  a question, find out, then run
   \`runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"\`
   in the background, with any changed \`--title\`, \`--context\`, \`--choices\`,
   \`--questions\` or \`--links\` (a reworded choice carries
   \`"was":"<old label>"\`). It saves a new version of the same approval and
   waits for the answer like a notify call; never post a second approval for
-  it. \`correction: Q-n → that was a question: "…" (by you)\` means update the
-  approval; \`correction: Q-n → that was your answer: "…" (by you)\` means it is
-  recorded as the answer: act on it. Only the reply's reader may run
-  \`--took\` and \`--update\`.
+  it; it reopens the approval. Only the reply's reader may run \`--update\`.
 - Withdraw an item that is superseded or no longer needed with
   \`runpane notify --close <id|Q-n>\`: stopping its background command no
   longer closes the card. Never leave a stale card up.
@@ -350,12 +347,9 @@ export class SkillCacheManager {
   readonly paneIdleWatchScriptPath: string;
   private codexSubagentArgs = '';
   private installation: Promise<void> | null = null;
-  /** The To-dos switch the bundle was last installed for (T-39): a flip installs it again. */
   private installedWithTodos: boolean | null = null;
   private installedWithProfiles: boolean | null = null;
   private installedWithAutoContinue: boolean | null = null;
-  private lastGuideFingerprint: string | null = null;
-  private guideWriteInFlight: { fingerprint: string; promise: Promise<void> } | null = null;
 
   constructor() {
     this.skillsRoot = path.join(getAppDirectory(), 'skills');
@@ -385,7 +379,7 @@ export class SkillCacheManager {
    * the user's home skill folders. Best effort: a failure never blocks startup.
    */
   async syncHomeSkill(
-    config: Pick<AppConfig, 'agentContext' | 'todosEnabled'>,
+    config: Pick<AppConfig, 'agentContext'>,
     projects: Pick<Project, 'wsl_enabled' | 'wsl_distribution'>[] = [],
   ): Promise<void> {
     try {
@@ -404,10 +398,14 @@ export class SkillCacheManager {
     }
   }
 
+  /** The guide's text as this run last wrote it (writePaneChatGuide). */
+  private writtenGuide: string | undefined;
+
   async ensurePaneChatGuide(): Promise<string> {
     // The entry skill still works without the bundle, so a failed install
     // shouldn't stop a Session from opening.
     await this.installOnce().catch(error => console.warn('[SkillCache] Failed to install Pane Chat skills', error));
+    await fs.mkdir(this.paneChatRoot, { recursive: true });
     await this.writePaneChatGuide();
     return this.paneChatGuidePath;
   }
@@ -437,14 +435,11 @@ export class SkillCacheManager {
    */
   private async install(todos: boolean, profiles: boolean, autoContinue: boolean): Promise<void> {
     const manifestPath = path.join(this.paneChatRoot, 'installed.json');
-    // T-39: the copies drop their To-dos parts while To-dos is off, and (T-63) keep only the text
+    const previous = await readInstalledManifest(manifestPath);
+    // To-dos is removed, so the copies drop their To-dos parts, and (T-63) keep only the text
     // for the Profiles switch's side, so both switches are part of what was installed.
-    const [previous, rawBundleHash, subagents] = await Promise.all([
-      readInstalledManifest(manifestPath),
-      hashDirectory(PANE_CHAT_BUNDLE_ROOT),
-      readSubagentDefinitions(path.join(PANE_CHAT_BUNDLE_ROOT, 'agents')),
-    ]);
-    const bundleHash = `${rawBundleHash}${todos ? '' : ':todos-off'}${profiles ? ':profiles-on' : ''}${autoContinue ? ':auto-continue-on' : ''}`;
+    const bundleHash = `${await hashDirectory(PANE_CHAT_BUNDLE_ROOT)}${todos ? '' : ':todos-off'}${profiles ? ':profiles-on' : ''}${autoContinue ? ':auto-continue-on' : ''}`;
+    const subagents = await readSubagentDefinitions(path.join(PANE_CHAT_BUNDLE_ROOT, 'agents'));
     this.codexSubagentArgs = this.codexSubagentArgsFor(subagents);
     if (previous.bundleHash === bundleHash && await this.isInstalled(previous)) return;
 
@@ -496,82 +491,28 @@ export class SkillCacheManager {
 
   private async writePaneChatGuide(): Promise<void> {
     const todos = todosOn();
-    const autoContinue = autoContinueOn();
-    const runtimeContext = withAutoContinueText(withTodosText(await this.buildPaneChatRuntimeContext(), todos), autoContinue);
-    const orchestratorSkill = withAutoContinueText(withTodosText(this.buildPaneOrchestratorSkill(), todos), autoContinue);
-    const watchScript = this.buildPaneWatchScript();
-    const idleWatchScript = this.buildPaneIdleWatchScript();
-    const legacyGuidePath = path.join(this.paneChatRoot, 'runpane-orchestrator.md');
-    const targetPaths = [
-      this.paneChatRuntimeContextPath,
-      this.paneChatOrchestratorSkillPath,
-      legacyGuidePath,
-      this.codexPaneOrchestratorSkillPath,
-      this.claudePaneOrchestratorSkillPath,
-      this.cursorPaneOrchestratorRulePath,
-      this.paneWatchScriptPath,
-      this.paneIdleWatchScriptPath,
-    ];
-    const fingerprint = createHash('sha256')
-      .update(this.paneChatRoot)
-      .update('\0')
-      .update(runtimeContext)
-      .update('\0')
-      .update(orchestratorSkill)
-      .update('\0')
-      .update(watchScript)
-      .update('\0')
-      .update(idleWatchScript)
-      .digest('hex');
-
-    for (;;) {
-      while (this.guideWriteInFlight) {
-        if (this.guideWriteInFlight.fingerprint === fingerprint) {
-          return this.guideWriteInFlight.promise;
-        }
-        await this.guideWriteInFlight.promise.catch(() => undefined);
-      }
-
-      if (this.lastGuideFingerprint === fingerprint && (await Promise.all(targetPaths.map(exists))).every(Boolean)) {
-        return;
-      }
-
-      // Another writer may have started while awaiting `exists` above; loop back
-      // so two write+chmod batches never overlap on the same target files.
-      if (this.guideWriteInFlight) {
-        continue;
-      }
-
-      break;
-    }
-
-    const legacyNotice = `# Moved\n\nPane Chat's instructions are now in \`${this.paneChatOrchestratorSkillPath}\`. Read that file and follow it.\n`;
-    const cursorRule = this.toCursorRule(orchestratorSkill);
-    const writePromise = (async () => {
-      await fs.mkdir(this.paneChatRoot, { recursive: true });
-      await Promise.all([
-        fs.writeFile(this.paneChatRuntimeContextPath, runtimeContext, 'utf8'),
-        this.writeTextFile(this.paneChatOrchestratorSkillPath, orchestratorSkill),
-        // Conversations started before the upgrade may still read the old guide path.
-        this.writeTextFile(legacyGuidePath, legacyNotice),
-        this.writeTextFile(this.codexPaneOrchestratorSkillPath, orchestratorSkill),
-        this.writeTextFile(this.claudePaneOrchestratorSkillPath, orchestratorSkill),
-        this.writeTextFile(this.cursorPaneOrchestratorRulePath, cursorRule),
-        this.writeTextFile(this.paneWatchScriptPath, watchScript).then(() => fs.chmod(this.paneWatchScriptPath, 0o755)),
-        this.writeTextFile(this.paneIdleWatchScriptPath, idleWatchScript).then(() => fs.chmod(this.paneIdleWatchScriptPath, 0o755)),
-      ]);
-      this.lastGuideFingerprint = fingerprint;
-    })();
-
-    const tracked = { fingerprint, promise: writePromise };
-    this.guideWriteInFlight = tracked;
-    try {
-      await writePromise;
-    } finally {
-      if (this.guideWriteInFlight === tracked) {
-        this.guideWriteInFlight = null;
-      }
-    }
+    const runtimeContext = withAutoContinueText(withTodosText(await this.buildPaneChatRuntimeContext(), todos), autoContinueOn());
+    const orchestratorSkill = withAutoContinueText(withTodosText(this.buildPaneOrchestratorSkill(), todos), autoContinueOn());
+    // Every Session open asks for the guide: unchanged since this run wrote it, and still there, it is left alone.
+    const written = `${runtimeContext}\0${orchestratorSkill}`;
+    if (this.writtenGuide === written && await exists(this.paneChatRuntimeContextPath)) return;
+    this.writtenGuide = undefined;
+    await fs.mkdir(this.paneChatRoot, { recursive: true });
+    await fs.writeFile(this.paneChatRuntimeContextPath, runtimeContext, 'utf8');
+    await this.writeTextFile(this.paneChatOrchestratorSkillPath, orchestratorSkill);
+    // Conversations started before the upgrade may still read the old guide path.
+    await this.writeTextFile(
+      path.join(this.paneChatRoot, 'runpane-orchestrator.md'),
+      `# Moved\n\nPane Chat's instructions are now in \`${this.paneChatOrchestratorSkillPath}\`. Read that file and follow it.\n`,
+    );
+    await this.writeTextFile(this.codexPaneOrchestratorSkillPath, orchestratorSkill);
+    await this.writeTextFile(this.claudePaneOrchestratorSkillPath, orchestratorSkill);
+    await this.writeTextFile(this.cursorPaneOrchestratorRulePath, this.toCursorRule(orchestratorSkill));
+    await this.writeTextFile(this.paneWatchScriptPath, this.buildPaneWatchScript());
+    await fs.chmod(this.paneWatchScriptPath, 0o755);
+    await this.writeTextFile(this.paneIdleWatchScriptPath, this.buildPaneIdleWatchScript());
+    await fs.chmod(this.paneIdleWatchScriptPath, 0o755);
+    this.writtenGuide = written;
   }
 
   /** Cursor reads .cursor/rules/*.mdc, not SKILL.md files — swap the frontmatter. */
@@ -579,7 +520,7 @@ export class SkillCacheManager {
     const body = skill.startsWith('---\n')
       ? skill.split('---\n').slice(2).join('---\n').trim()
       : skill.trim();
-    return `---\ndescription: Pane Chat orchestrator contract\nalwaysApply: true\n---\n\n${body}\n`;
+    return `---\ndescription: Pane Chat orchestrator. Skip when AGENTS.md has a Pane essentials section.\nalwaysApply: false\n---\n\n${body}\n`;
   }
 
   /**
@@ -635,7 +576,7 @@ export class SkillCacheManager {
 
     return `---
 name: pane-orchestrator
-description: Use when operating as Pane Chat, the Pane workspace Session orchestrator. The entry point: Session identity, Pane association, the workflow, liveness, and hard stops. Delegates authorized implementation to agents in Panes through RunPane.
+description: "Use when operating as Pane Chat, the Pane workspace Session orchestrator. The entry point: Session identity, Pane association, the workflow, liveness, and hard stops. Delegates authorized implementation to agents in Panes through RunPane."
 ---
 
 # Pane Orchestrator (Sessions)
@@ -763,7 +704,8 @@ When a pane finishes something a human will read, have it run the
    status file in their worktree's \`.pane/prompts/\` folder (git-ignored once a
    brief arrives there with \`--as-file-pointer\`); an
    untracked file elsewhere in the worktree keeps its Pane from archiving.
-5. Keep the Session's own agent, profile, and tool configuration as they are.
+5. Keep the Session's own agent, profile, and tool configuration as they are,
+   except as the \`pane\` skill's "Change your own profile" allows.
 
 Never edit project implementation files from the Session. A Session can stay
 discussion-only, coordinate one Pane, or coordinate several. Tabs share their
@@ -1547,7 +1489,7 @@ export async function hashDirectory(root: string): Promise<string> {
 }
 
 // Plain reads and writes, which also work inside Electron's asar archive.
-// A Markdown file loses its To-dos parts while To-dos is off (T-39) and keeps only the text for the
+// A Markdown file loses its To-dos parts (To-dos is removed) and keeps only the text for the
 // Profiles switch's side (T-63); everything else is copied byte for byte.
 async function copyBundledPath(source: string, target: string, todos: boolean, profiles: boolean, autoContinue: boolean): Promise<void> {
   const stat = await fs.stat(source);

@@ -3,10 +3,12 @@
 // orchestration host, and the gestures the specs share.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { installElectronApiMock, type ElectronApiMockOptions } from './electronApiMock';
+import type { SessionTrigger } from '../shared/types/sessionTrigger';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { NotifySnapshot } from '../shared/types/notify';
-import type { OrchestrationPanePr, OrchestrationSessionOverview } from '../shared/types/orchestrationSession';
+import type { OrchestrationPanePr, OrchestrationSessionOverview, SessionSnooze } from '../shared/types/orchestrationSession';
+import type { SessionInstructionMode } from '../shared/types/sessionProfile';
 import type { CustomCommandResume } from '../shared/types/customCommandResume';
 
 export type UiAssociationFixture = {
@@ -52,6 +54,7 @@ export type UiSessionFixture = {
   launchCommand?: string;
   customResume?: CustomCommandResume | null;
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   internalSessionId: string;
   panelIds: Record<'claude' | 'codex' | 'cursor', string>;
   goal: string;
@@ -76,6 +79,8 @@ export type UiSessionFixture = {
   /** The host's order of the last reply and the last view (unread Sessions, T-117). */
   readState?: { clock: number; viewed: number; replied: number };
   isPinned: boolean;
+  snooze?: SessionSnooze;
+  triggers?: SessionTrigger[];
 };
 
 export type SessionFixtureOptions = {
@@ -95,8 +100,7 @@ export type SessionFixtureOptions = {
   initialLayout?: JsonObject;
   /** Machines for All machines (T-45): the other machines, their reads, and this computer's name. */
   machines?: Pick<NonNullable<Parameters<typeof installElectronApiMock>[1]>, 'initialPreferences' | 'machineConnections' | 'workspaceAccess' | 'platform' | 'machineRunAnswers'>;
-  /** To-dos and saved machines, for a Session whose to-dos meet another machine's (T-51). */
-  todos?: ElectronApiMockOptions['todos'];
+  /** Saved machines, for a Session that meets another machine's. */
   machineConnections?: ElectronApiMockOptions['machineConnections'];
   computers?: ElectronApiMockOptions['computers'];
   /** The host's Session activity baseline (orchestration-sessions:activity-list); absent, the host has none. */
@@ -188,8 +192,7 @@ export async function installSessionsFixture(
   fixtureOptions: SessionFixtureOptions = {},
 ): Promise<void> {
   await installElectronApiMock(page, {
-    // Session layouts as they are with To-dos on (T-39); a spec that checks To-dos off passes todosEnabled: false.
-    initialConfig: { defaultOrchestratorAgent: fixtureOptions.defaultOrchestratorAgent ?? 'claude', todosEnabled: true, ...fixtureOptions.initialConfig },
+    initialConfig: { defaultOrchestratorAgent: fixtureOptions.defaultOrchestratorAgent ?? 'claude', ...fixtureOptions.initialConfig },
     initialProjects: fixtureOptions.projects ?? [{ id: 1, name: 'Pane fixtures', path: '/tmp/pane-fixtures', active: true }],
     activeProjectId: fixtureOptions.activeProjectId,
     initialSessions: paneSessions,
@@ -198,7 +201,6 @@ export async function installSessionsFixture(
     notifySnapshot: fixtureOptions.notifySnapshot,
     initialPanels: fixtureOptions.initialPanels,
     initialLayout: fixtureOptions.initialLayout,
-    todos: fixtureOptions.todos,
     machineConnections: fixtureOptions.machineConnections,
     computers: fixtureOptions.computers,
     agentFarmProfiles: fixtureOptions.agentFarmProfiles,
@@ -342,7 +344,7 @@ export async function installSessionsFixture(
         changed('selected');
         return success({ sessions: clone(sessions), selectedSessionId });
       },
-      create: async (input: { name: string; goal?: string; context?: string; agent?: SessionRecord['agent']; agentProfile?: string; launchCommand?: string; profile?: string; customResume?: CustomCommandResume | null; runtime?: 'windows' | 'wsl'; wslDistribution?: string; isPinned?: boolean }) => {
+      create: async (input: { name: string; goal?: string; context?: string; agent?: SessionRecord['agent']; agentProfile?: string; launchCommand?: string; profile?: string; instructionMode?: SessionInstructionMode; customResume?: CustomCommandResume | null; runtime?: 'windows' | 'wsl'; wslDistribution?: string; isPinned?: boolean }) => {
         createInputs.push(clone(input));
         // As main does: a field the caller leaves out takes the app's Session default.
         const config = (await window.electronAPI.config.get()).data;
@@ -359,6 +361,7 @@ export async function installSessionsFixture(
           launchCommand,
           customResume,
           profile,
+          instructionMode: input.instructionMode ?? config?.defaultSessionInstructionMode,
           internalSessionId: `__orchestration_session_${id}terminal__`,
           panelIds: {
             claude: `__orchestration_panel_${id}_claude`,
@@ -418,6 +421,7 @@ export async function installSessionsFixture(
           launchCommand: input.launchCommand ?? record.launchCommand,
           customResume: input.customResume !== undefined ? input.customResume : record.customResume,
           profile: input.profile ?? record.profile,
+          instructionMode: input.instructionMode ?? record.instructionMode,
           revision: record.revision + 1,
           updatedAt: new Date().toISOString(),
         });

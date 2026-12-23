@@ -18,7 +18,7 @@ const MAX_TEXT_SCALE = 1.2;
 const COUNTS: ReadonlyArray<{ tile: BoardTile; spoken: string; color: keyof ThemeColors }> = [
   { tile: 'all', spoken: 'All panes', color: 'allPanes' },
   { tile: 'needs', spoken: 'Needs you', color: 'warning' },
-  { tile: 'working', spoken: 'Working', color: 'accent' },
+  { tile: 'working', spoken: 'Working Sessions', color: 'accent' },
   { tile: 'pinned', spoken: 'Pinned', color: 'pinned' },
 ];
 
@@ -31,13 +31,13 @@ export interface RailRecent extends RailRecentItem {
 
 /**
  * Home collapsed beside an open screen, as a place to work from rather than only to leave: expand,
- * the four counts as compact numbers (each expands Home on that list), Autopilot when a computer
- * here has it on, then what you were last in,
+ * the four counts as compact numbers (Working expands Home on its working Sessions; All panes and
+ * Pinned open Panes, and Needs you Approvals), then what you were last in,
  * Panes and Sessions as initials with a status dot, one tap each, so you can move between them without
  * opening Home. A Session's amber badge is a button of its own: it opens the Session on its newest approval. Search, + (when a machine here takes new work) and Settings stay in reach below; on a
  * short window the upper part scrolls.
  */
-export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, onSearch, onAutopilot, canCreate }: {
+export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, onSearch, canCreate }: {
   counts: Partial<Record<BoardTile, number>> | undefined;
   /** "+N" on Needs: what waits on you that the phone hasn't shown you yet. */
   fresh?: number;
@@ -46,8 +46,6 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
   onExpand: () => void;
   onSelectTile: (tile: BoardTile) => void;
   onSearch: () => void;
-  /** Opens Autopilot; absent while no computer here has it on. */
-  onAutopilot?: () => void;
   /** Some machine here takes new work (not one paired read-only). */
   canCreate: boolean;
 }) {
@@ -89,14 +87,6 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
             );
           })}
         </View>
-
-        {onAutopilot ? (
-          <RailButton testID="home-rail-autopilot" label="Autopilot" onPress={onAutopilot}>
-            <View style={[styles.autopilot, { borderRadius: theme.radius.md, backgroundColor: withAlpha(theme.colors.autopilot, 0.14) }]}>
-              <Icon ios="location" android="near_me" size={18} color={theme.colors.autopilot} />
-            </View>
-          </RailButton>
-        ) : null}
 
         {recent.length > 0 ? <>
           <Text variant="caption" tone="muted" maxScale={MAX_TEXT_SCALE} style={styles.section}>Recent</Text>
@@ -146,7 +136,7 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
         ))}
       </ScrollView>
       <View style={styles.lower}>
-        <RailButton testID="home-rail-search" label="Search panes" onPress={onSearch}>
+        <RailButton testID="home-rail-search" label="Search Sessions" onPress={onSearch}>
           <Icon ios="magnifyingglass" android="search" size={20} color={theme.colors.text} />
         </RailButton>
         {canCreate ? (
@@ -191,7 +181,6 @@ const styles = StyleSheet.create({
   button: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   counts: { gap: 4, alignItems: 'center' },
   count: { width: 52, height: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
-  autopilot: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   countMark: { width: 9, height: 9, alignItems: 'center', justifyContent: 'center' },
   countDot: { width: 7, height: 7, borderRadius: 4 },
   countNum: { fontWeight: '700', fontVariant: ['tabular-nums'] },

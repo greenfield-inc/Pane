@@ -1,13 +1,14 @@
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import { PaneError } from '../../../../shared/paneError';
-import { isTabLink, type NotifyChoice, type NotifyItem, type NotifyLink, type NotifyResult, type NotifySubQuestion, type NotifySummarySection, type NotifyTodoLink } from '../../../../shared/types/notify';
+import type { NotifyChoice, NotifyItem, NotifyLink, NotifyResult, NotifySubQuestion, NotifySummarySection, NotifyTodoLink } from '../../../../shared/types/notify';
 import {
   MOVING_TODO_STATES, TODO_AGENT_REPLY_MAX, TODO_ATTACHMENT_KINDS, TODO_SNOOZE_MAX_MS, TODO_SNOOZE_OVERDUE_MS, isOpenTodoState, parseTodoRef, todoRef,
   type LoadGateSnapshot, type TodoActivity, type TodoAttachment, type TodoAttachmentGroup, type TodoAttachmentKind,
   type TodoAttachmentSource, type TodoCreateInput, type TodoDetail, type TodoListRow, type TodoRecord, type TodoSnooze, type TodoState, type TodoStatus,
   type TodoQuestionCard, type TodoWakeAction, type TodosSnapshot,
 } from '../../../../shared/types/todos';
+import { sessionTodos } from '../../../../shared/sessionTodos';
 import { LOAD_GATE, LoadGate, pickShedTarget, type LoadSample } from './loadGate';
 import {
   acceptedText, assignedText, capacityBackText, changesText, orchestratorStartText, personChatText, personMessageText, requesterQuestionText,
@@ -15,6 +16,7 @@ import {
   type HandOver, type RequesterUpdate, type WakeLine,
 } from './todoMessages';
 import { clockText, durationText, isKnownZone, nextMorning, snoozeWhen } from './snoozeClock';
+import { linkAdded, linkTarget } from '../notify/linkOrigin';
 import { reviewLinks } from './reviewLinks';
 import { checkReviewSummary } from './reviewSummary';
 import { SUPERVISOR, dayOf, decideSupervisorAction, lastMovedAt, reminderText, attachReminderText, stuckCardText, type SupervisorInputs } from './supervisorRules';
@@ -409,6 +411,13 @@ export class TodoService extends EventEmitter {
     return this.store.attachedFiles();
   }
 
+  /** A Session's to-dos, finished ones too, and their sub-to-dos, with everything attached to them. */
+  sessionFamily(sessionId: string) {
+    const todos = sessionTodos(this.store.list().map(todo => ({ todo })), sessionId)
+      .flatMap(({ todo }) => [todo, ...this.store.children(todo.number)]);
+    return { todos, attachments: todos.flatMap(todo => this.store.attachments(todo.number)) };
+  }
+
   /** Each to-do's attachments, own and from its sub-to-dos, as the list counts them. */
   attachmentCounts(): Map<number, number> {
     const own = this.store.attachmentCounts();
@@ -679,20 +688,23 @@ export class TodoService extends EventEmitter {
 
   // ── Attachments ─────────────────────────────────────────────────────────
 
-  attach(number: number, input: { target: string; kind?: string; label?: string; note?: string; machine?: string; source?: TodoAttachmentSource }, actor: TodoActor): TodoAttachment {
+  /** `machine`: another machine, which holds the file. `addedBy`: who linked what Pane attaches here. */
+  attach(number: number, input: { target: string; kind?: string; label?: string; note?: string; machine?: string; source?: TodoAttachmentSource; addedBy?: string }, actor: TodoActor): TodoAttachment {
     const todo = this.require(number);
     const target = input.target.trim();
     if (!target) throw new PaneError('ERR_TODO_ATTACH_TARGET', 'Nothing to attach: the file or URL is empty. Nothing changed.', `Pass a file path or URL: runpane todos attach ${todo.ref} <file|url>.`);
     const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(target) && !target.startsWith('file://');
     const path = target.startsWith('file://') ? decodeURIComponent(target.slice('file://'.length)) : target;
+    const pane = input.source && input.source !== 'attached' ? 'Pane' : undefined;
     const attachment = this.store.attach({
-      todoNumber: number, kind: attachmentKindOf(path, input.kind), target: isUrl ? target : path, machine: isUrl ? undefined : input.machine ?? this.host.machineName(),
-      label: input.label?.trim() || labelOf(path), note: input.note?.trim() || undefined, addedBy: input.source && input.source !== 'attached' ? 'Pane' : this.actorName(actor),
+      todoNumber: number, kind: attachmentKindOf(path, input.kind), target: isUrl ? target : path, machine: isUrl ? undefined : input.machine ?? this.host.machineName(), elsewhere: !isUrl && input.machine !== undefined,
+      label: input.label?.trim() || labelOf(path), note: input.note?.trim() || undefined, addedBy: input.addedBy ?? pane ?? this.actorName(actor),
       addedByTab: actor.kind === 'agent' ? actor.panelId : undefined, source: input.source ?? 'attached', now: this.now(),
     });
     this.progress(todo);
     const how = { attached: '', pr: ' (its PR)', approval: ' (from an approval)', opened: ' (opened beside you)' }[attachment.source];
-    this.event(todo, `${attachment.addedBy === 'you' ? 'You' : attachment.addedBy} attached ${attachment.kind}: ${attachment.label}${how}`, actor.kind === 'person' ? 'person' : attachment.source === 'attached' ? 'agent' : 'pane', attachment.addedBy);
+    const by = pane ?? attachment.addedBy;
+    this.event(todo, `${by === 'you' ? 'You' : by} attached ${attachment.kind}: ${attachment.label}${how}`, actor.kind === 'person' ? 'person' : attachment.source === 'attached' ? 'agent' : 'pane', by);
     this.changed();
     return attachment;
   }
@@ -710,10 +722,10 @@ export class TodoService extends EventEmitter {
   }
 
   /** Pane attaches what it can see: a PR, an approval's files, a page opened beside you. Repeats are skipped. */
-  autoAttach(number: number, target: string, source: Exclude<TodoAttachmentSource, 'attached'>, label?: string): void {
+  autoAttach(number: number, target: string, source: Exclude<TodoAttachmentSource, 'attached'>, label?: string, origin: { addedBy?: string; machine?: string } = {}): void {
     const todo = this.store.get(number);
-    if (!todo || !isOpenTodoState(todo.state) || this.store.hasTarget(number, target)) return;
-    this.attach(number, { target, source, label, kind: source === 'pr' ? 'pr' : undefined }, { kind: 'agent' });
+    if (!todo || !isOpenTodoState(todo.state) || this.store.hasTarget(number, target, origin.machine !== undefined)) return;
+    this.attach(number, { target, source, label, ...origin, kind: source === 'pr' ? 'pr' : undefined }, { kind: 'agent' });
   }
 
   /** The open to-dos a tab works on: assigned to it, or orchestrated by it. */
@@ -1038,8 +1050,9 @@ export class TodoService extends EventEmitter {
     }
     // Pane attaches the files on an approval linked to the to-do.
     for (const link of item.links ?? []) {
-      if ('path' in link) this.autoAttach(number, link.path, 'approval', link.label);
-      else if ('url' in link && !isTabLink(link)) this.autoAttach(number, link.url, 'approval', link.label);
+      const target = linkTarget(link);
+      if (target === undefined) continue;
+      this.autoAttach(number, target, 'approval', link.label, { addedBy: linkAdded(item, link).by, machine: 'path' in link ? link.machine : undefined });
     }
     this.changed();
   }

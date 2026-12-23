@@ -6,7 +6,6 @@ import type { RemoteDaemonExecutableHealth } from './remoteDaemon';
 import type { TerminalGraphicsProtocol } from '../constants/terminalGraphics';
 import type { AgentState } from './agentStatus';
 import type { UsageByPane, UsagePaneCostSlice, UsageTotals } from './usage';
-import type { Loop, LoopSchedulePreview } from './loop';
 import type {
   OrchestrationSessionArchivedPanes,
   OrchestrationSessionOverview,
@@ -199,18 +198,7 @@ export type RunpaneWorkspaceEntryKind =
   | 'pr.comment'
   | 'pr.stopped'
   | 'github.unavailable'
-  | 'github.recovered'
-  /**
-   * Autopilot's kinds, delivered only when listed in kinds (a Session scope alone does not):
-   * an approval or question started waiting on the person (`itemId`, title in `reason`), or
-   * stopped waiting (answered, expired or withdrawn); a Session was created or archived
-   * (`paneId` is its own workspace Pane); a Session orchestrator finished a turn.
-   */
-  | 'item.created'
-  | 'item.answered'
-  | 'session.created'
-  | 'session.archived'
-  | 'orchestrator.turn_ended';
+  | 'github.recovered';
 
 /** The PR a `pr.*` entry reports on. */
 export interface RunpaneWorkspacePullRequest {
@@ -274,8 +262,6 @@ export interface RunpaneWorkspaceEntry {
   expectedSince?: string;
   /** The screen lines of the prompt an `agent.blocked` entry's agent is waiting on (at most 20). */
   screenLines?: string[];
-  /** The Notify item of an `item.created` or `item.answered` entry (`runpane autopilot stack push --item <id>`). */
-  itemId?: string;
   /**
    * Set on an entry a remote Session member's machine sent: that saved machine, and the entry's
    * journal epoch and generation there, so each one is recorded once.
@@ -389,10 +375,11 @@ export interface RunpaneRepoListResult {
  * panels create and sessions create honour `resume`, launching the agent's own resume for that id
  * and recording it as the tab's conversation. `session-move`: this Pane can receive a whole Session
  * from another of the owner's machines (the `runpane:move:` calls, docs/SESSIONS.md).
+ * `session-move-linked`: it takes those calls from a computer linked with full access too.
  * `chat-settings`: panels create applies a chat tab's `fullAccess`, `mode`, `model` and `effort`
  * before the first prompt; runpane refuses those flags for a Pane without it.
  */
-export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings'] as const;
+export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings', 'file-versions', 'session-move-linked'] as const;
 
 export interface RunpaneDoctorResult {
   ok: true;
@@ -913,38 +900,6 @@ export interface RunpanePaneRenameResult {
   dryRun?: true;
   pane: RunpanePaneSummary;
 }
-
-export interface RunpaneLoopListResult {
-  ok: true;
-  loops: Loop[];
-}
-
-/** `runpane:loops:save` takes a `LoopInput`; `runpane:loops:set-enabled` and `run-now` answer the loop. */
-export interface RunpaneLoopResult {
-  ok: true;
-  loop: Loop;
-}
-
-export interface RunpaneLoopRequest {
-  loopId: string;
-}
-
-export interface RunpaneLoopSetEnabledRequest {
-  loopId: string;
-  enabled: boolean;
-}
-
-export interface RunpaneLoopDeleteResult {
-  ok: true;
-  deleted: string;
-}
-
-export interface RunpaneLoopPreviewRequest {
-  cron: string;
-}
-
-/** An invalid cron answers `ok: false` with the reason, not a thrown error. */
-export type RunpaneLoopPreviewResult = LoopSchedulePreview;
 
 export interface RunpanePaneFocusRequest {
   paneId: string;
@@ -1611,8 +1566,6 @@ export interface RunpanePanelSubmitRequest {
   agentOnly?: boolean;
   /** Pane's own line (an owed answer, a to-do message, a reply): never an agent-to-agent message, so it gets no M-n reply line. */
   fromPane?: boolean;
-  /** `--for-person`: the person's own words an agent passes on (Autopilot's relay); sent as the person's, with no reply line. */
-  personWords?: boolean;
 }
 
 export type RunpanePanelVerification = 'observed' | 'unverifiable';

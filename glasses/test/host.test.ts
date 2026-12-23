@@ -498,20 +498,58 @@ describe('HostHub', () => {
     one.stop();
   });
 
-  it('reads the Panes again ten seconds after a failed read', async () => {
+  it('reads the Panes again with jittered backoff after a transient failed read', async () => {
     const a = host('https://studio.tail1.ts.net:8443');
     a.handlers.set('panels:list', ([paneId]) => ({ success: true, data: [{ id: `t-${String(paneId)}`, type: 'terminal', title: 'Terminal', state: { isActive: true, customState: { isInitialized: true } } }] }));
-    // An answer the glasses can't read fails the list read, while Notify and the stream stay up.
-    a.handlers.set('sessions:get-all-with-projects', () => ({ success: true, data: 'database is locked' }));
     const { hub: one, timers } = hub([a]);
     await until(() => one.computers()[0]?.status === 'live');
+    let fail = true;
+    const origFetch = a.fetch.bind(a);
+    a.fetch = async (reqUrl, init) => {
+      if (fail && reqUrl.endsWith('/invoke') && init?.body?.includes('sessions:get-all-with-projects')) {
+        return new Response(JSON.stringify({ ok: false, error: { message: 'busy' } }), { status: 503 });
+      }
+      return origFetch(reqUrl, init);
+    };
     a.handlers.set('sessions:get-all-with-projects', () => ({ success: true, data: [{ sessions: [{ id: 'p1', name: 'api' }] }] }));
-    timers.advance(9_999);
+    a.emit('session:created', {});
+    timers.advance(1_000);
     await flush();
+    // Advance past RemoteDaemonClient's 5 m read retry budget while keeping the SSE stream alive so loadLists catches the transient error.
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => timers.now());
+    try {
+      for (let i = 0; i < 62; i += 1) {
+        a.emit('daemon-noop', {});
+        timers.advance(5_000);
+        await flush();
+      }
+    } finally {
+      nowSpy.mockRestore();
+    }
     expect(one.computers()[0]?.entries).toEqual([]);
-    timers.advance(1);
-    await until(() => (one.computers()[0]?.entries.length ?? 0) > 0);
+    fail = false;
+    // Backed-off jittered retry recovers the list once the host answers again.
+    for (let i = 0; i < 15 && (one.computers()[0]?.entries.length ?? 0) === 0; i += 1) {
+      a.emit('daemon-noop', {});
+      timers.advance(5_000);
+      await flush();
+    }
     expect(one.computers()[0]?.entries.map((entry) => entry.name)).toEqual(['api']);
+    one.stop();
+  });
+
+  it('stops retrying list reads on permanent decode errors', async () => {
+    const a = host('https://studio.tail1.ts.net:8443');
+    let calls = 0;
+    a.handlers.set('sessions:get-all-with-projects', () => {
+      calls += 1;
+      return { success: true, data: 'unexpected-non-array' };
+    });
+    const { hub: one, timers } = hub([a]);
+    await until(() => one.computers()[0]?.status === 'live' && calls === 1);
+    timers.advance(120_000);
+    await flush();
+    expect(calls).toBe(1);
     one.stop();
   });
 
@@ -545,7 +583,8 @@ describe('HostHub', () => {
     timers.advance(20_000);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(a.seen.length).toBe(sent);
-    timers.advance(10_000);
+    // ±20% jitter around 30 s fires by 36 s.
+    timers.advance(16_000);
     await until(() => a.seen.length > sent);
     a.refuse = null;
     one.retry(a.url);
@@ -643,5 +682,45 @@ describe('HostHub', () => {
     timers.advance(1_000);
     await until(() => one.computers()[0]?.status === 'live');
     one.stop();
+  });
+
+  it('passes an AbortSignal timeout in pairComputers and honors Retry-After headers on 429 lockout', async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const url = 'https://studio.tail1.ts.net:8443';
+    const code = encodeGlassesPairingCode({ v: 1, expiresAt: '2026-10-28T00:10:00Z', computers: [{ name: 'studio-mac', url, secret: 'pgs_studio' }] });
+    const outcome = await pairComputers(code, {
+      fetch: async (_input, init) => {
+        signals.push(init?.signal ?? undefined);
+        const abortErr = new Error('The operation was aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      },
+      runtimeId: 'runtime-1',
+      clientLabel: 'Pane glasses',
+      origin: 'https://even.example',
+    });
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(outcome.failed[0]?.code).toBe('ERR_GLASSES_NO_ANSWER');
+
+    // Verify Retry-After header takes precedence over text fallback.
+    const a = host('https://retry-after.tail1.ts.net:8443');
+    const origFetch = a.fetch.bind(a);
+    a.fetch = async (reqUrl, init) => {
+      if (reqUrl.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({ ok: false, error: { code: 'ERR_GLASSES_LOCKED_OUT', message: 'Locked out for 30 s.' } }),
+          { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '90' } },
+        );
+      }
+      return origFetch(reqUrl, init);
+    };
+    const { hub: one, timers } = hub([a]);
+    await until(() => one.computers()[0]?.refusal?.code === 'ERR_GLASSES_LOCKED_OUT');
+    expect(one.computers()[0]?.refusal?.retryAt).toBe(timers.now() + 90_000);
+    // Calling stop() cancels the zero-delay disconnect timer cleanly without throwing.
+    one.stop();
+    timers.advance(0);
+    await flush();
   });
 });

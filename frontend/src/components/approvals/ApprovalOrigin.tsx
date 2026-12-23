@@ -18,7 +18,7 @@ import { besideOf } from './approvalGroups';
 import { LoadingStatus } from '../ui/Skeleton';
 
 /**
- * The column's origin tab in a Session and in Autopilot (D-289): the chat where it was asked,
+ * The column's origin tab in a Session (D-289): the chat where it was asked,
  * live, as the Approvals screen shows it. An orchestrator's item shows its Session; a worker's or
  * a standalone Pane's item shows the asking tab itself; another machine's item says where it is.
  */

@@ -18,8 +18,10 @@ import { SessionApprovalCards } from '../approvals/SessionApprovalCards';
 import { referencedFile } from './chatReferences';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import ChatTabPanel from './ChatTabPanel';
+import { useDraftPlace } from './useKeptDraft';
 import type { ChatRendering } from './chatRendering';
 import { useChatPhoto } from './useChatPhoto';
+import { usePlacedSession, useTriggerLines } from '../triggers/triggerView';
 
 /** A path the agent reported, relative to the tab's worktree when it is inside it. */
 function worktreeRelative(file: string, cwd: string | undefined): string {
@@ -45,6 +47,7 @@ export function ChatTabRoute({ panel }: { panel: ToolPanel }) {
   const saveFile = useMemo<SaveChatFile>(() => (file, onProgress, signal) => uploadFileToHost({
     invoke: (channel, args) => window.electronAPI.invoke(channel, ...args), file, sessionId: panel.sessionId, keepName: true, onProgress, signal,
   }), [panel.sessionId]);
+  const draftPlace = useDraftPlace(panel.id, panel.sessionId);
   // Stable, so a re-render here does not re-render every turn of the chat.
   const cwd = state?.cwd;
   // The Pane's device tabs, so device cards follow their device's state; other tabs' changes keep `actions` as it is.
@@ -71,12 +74,16 @@ export function ChatTabRoute({ panel }: { panel: ToolPanel }) {
     },
   }), [cwd, root, panel.id, panel.sessionId, deviceTabs]);
   // Links in the chat open beside it, in this Pane (Settings > Links).
-  const rendering = useMemo<ChatRendering>(() => ({ paneId: panel.sessionId }), [panel.sessionId]);
+  // A message a trigger sent says so under it.
+  const triggerSent = usePlacedSession(sessionId ? { sessionId } : null)?.triggerSent;
+  const fromTrigger = useTriggerLines(triggerSent);
+  const rendering = useMemo<ChatRendering>(() => ({ paneId: panel.sessionId, fromTrigger }), [panel.sessionId, fromTrigger]);
   // The agent's photo beside its replies, or at the top of a narrow chat (T-63 round 5; Profiles on only).
   const photo = useChatPhoto(state);
   return <ChatTabPanel
     rendering={rendering}
     saveFile={saveFile}
+    draftPlace={draftPlace}
     workers={workers}
     panelId={panel.id}
     client={window.electronAPI.chatTab}
