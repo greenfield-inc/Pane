@@ -4,6 +4,7 @@ import {
   type RemoteDaemonConnectedClient,
   type RemoteDaemonHostConfig,
   type RemoteDaemonHostRuntimeState,
+  type RemoteHostTailnetNotice,
 } from '../../../shared/types/remoteDaemon';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { getAppDirectory } from '../utils/appDirectory';
@@ -53,6 +54,7 @@ export class RemoteHostRuntimeStateStore extends EventEmitter {
       lastError: null,
       connectedClients: [],
       executableHealth: this.state.executableHealth,
+      tailnetNotice: this.state.tailnetNotice,
       updatedAt: new Date().toISOString(),
     });
   }
@@ -66,11 +68,13 @@ export class RemoteHostRuntimeStateStore extends EventEmitter {
       lastError: null,
       connectedClients: this.state.status === 'live' ? this.state.connectedClients : [],
       executableHealth: this.state.executableHealth,
+      tailnetNotice: this.state.tailnetNotice,
       updatedAt: new Date().toISOString(),
     });
   }
 
-  setError<ErrorValue>(config: RemoteDaemonHostConfig | null | undefined, error: ErrorValue): void {
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Runtime startup errors are narrowed before conversion to a display message.
+  setError(config: RemoteDaemonHostConfig | null | undefined, error: unknown): void {
     this.setState({
       enabled: config?.enabled === true,
       status: 'error',
@@ -79,8 +83,21 @@ export class RemoteHostRuntimeStateStore extends EventEmitter {
       lastError: getErrorMessage(error, 'Remote listener failed'),
       connectedClients: [],
       executableHealth: this.state.executableHealth,
+      tailnetNotice: this.state.tailnetNotice,
       updatedAt: new Date().toISOString(),
     });
+  }
+
+  getTailnetNotice(): RemoteHostTailnetNotice | null {
+    return this.state.tailnetNotice;
+  }
+
+  setTailnetNotice(tailnetNotice: RemoteHostTailnetNotice | null): void {
+    if (JSON.stringify(tailnetNotice) === JSON.stringify(this.state.tailnetNotice)) {
+      return;
+    }
+    this.state = { ...this.state, tailnetNotice, updatedAt: new Date().toISOString() };
+    this.emit('state-changed', this.getState());
   }
 
   setConnectedClients(connectedClients: RemoteDaemonConnectedClient[]): void {
@@ -111,7 +128,8 @@ export class RemoteHostRuntimeStateStore extends EventEmitter {
   }
 }
 
-function getErrorMessage<ErrorValue>(error: ErrorValue, fallback: string): string {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- This error boundary accepts caught values and decodes the supported message forms.
+function getErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message.trim().length > 0) {
     return error.message;
   }

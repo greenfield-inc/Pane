@@ -1,0 +1,13 @@
+# From Home, opens the machine menu's Panes and repositories, then its ${SECTION} row (sessions,
+# repositories or archived). Those rows show with one machine listed, not on All machines.
+appId: com.dcouple.pane.mobile
+---
+- runFlow: open-panes.yaml
+# Recent and Pinned sit above these rows.
+- scrollUntilVisible:
+    element:
+      id: home-open-${SECTION}
+    timeout: 10000
+- tapOn:
+    id: home-open-${SECTION}
+- waitForAnimationToEnd

@@ -1,8 +1,8 @@
 import { clipboard, IpcMain, IpcMainInvokeEvent } from 'electron';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { existsSync } from 'fs';
 import { mkdir } from 'fs/promises';
-import { exec, execFile, execSync, spawn, type ExecSyncOptionsWithStringEncoding } from 'child_process';
+import { exec, execFile, execFileSync, execSync, spawn, type ExecFileSyncOptionsWithStringEncoding, type ExecSyncOptionsWithStringEncoding } from 'child_process';
 import { randomUUID } from 'crypto';
 import { promisify } from 'util';
 import * as pty from '@lydell/node-pty';
@@ -12,6 +12,15 @@ import { CommandRunner } from '../utils/commandRunner';
 import { getShellPath } from '../utils/shellPath';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { toPaneDaemonError } from '../../../shared/paneError';
+import type { PaneDaemonError } from '../../../shared/types/daemon';
+import type { FirstRunAgent, FirstStepsState } from '../../../shared/types/onboarding';
+import { agentPresetsForPlatform } from '../../../shared/constants/agentLaunchPresets';
+import { getDefaultWSLDistribution } from '../utils/wslUtils';
+import { checkRepoFolder, findHostRepoContext, findWslRepos } from '../services/repoFinder';
+import { samePath } from '../services/paneChatMigrateOffer';
+import { configuredAgent } from '../../../shared/agents';
+import { windowsCommandShell, windowsProgramToStart } from '../utils/windowsProgram';
 
 /** Returns exec options that include the user's full shell PATH (Homebrew, nvm, etc.). */
 function shellExecOpts<Options extends object>(extra: Options): Options & { env: NodeJS.ProcessEnv } {
@@ -25,7 +34,19 @@ const execAsync = promisify(exec);
  * environment on launch, and gh may wait on the network.
  */
 async function runProbe(command: string, timeout?: number): Promise<string> {
-  return (await execAsync(command, shellExecOpts({ encoding: 'utf-8', timeout }))).stdout;
+  return (await execAsync(command, shellExecOpts({ encoding: 'utf-8', timeout, windowsHide: true }))).stdout;
+}
+
+/** The agents the first-run screen offers on this platform, and whether a login shell finds each CLI. */
+async function findFirstRunAgents(): Promise<FirstRunAgent[]> {
+  const presets = agentPresetsForPlatform(process.platform)
+    .filter(preset => configuredAgent(preset.id).onboarding);
+  return Promise.all(presets.map(async preset => {
+    const binary = preset.command.split(' ')[0];
+    const found = await runProbe(process.platform === 'win32' ? `where $PATH:${binary}` : `command -v ${binary}`, 10_000)
+      .then(output => output.trim().length > 0, () => false);
+    return { id: preset.id, found };
+  }));
 }
 
 const PANE_REPO = 'greenfield-inc/Pane';
@@ -209,6 +230,8 @@ function spawnDetached(command: string, args: string[]): Promise<void> {
       detached: true,
       stdio: 'ignore',
       env: { ...process.env, PATH: getShellPath() },
+      // It opens a terminal the person types in, so its window is wanted.
+      windowsHide: false,
     });
 
     child.once('error', reject);
@@ -303,11 +326,11 @@ async function openGitHubAuthTerminal(command: string): Promise<boolean> {
   }
 
   if (process.platform === 'win32') {
-    await spawnDetached('cmd.exe', [
+    await spawnDetached(windowsCommandShell(), [
       '/c',
       'start',
       'GitHub CLI Setup',
-      'cmd.exe',
+      windowsCommandShell(),
       '/k',
       buildWindowsInteractiveCommand(command),
     ]);
@@ -337,7 +360,7 @@ async function openGitHubAuthTerminal(command: string): Promise<boolean> {
 
 function starPaneRepo(): boolean {
   try {
-    execSync(`gh api -X PUT /user/starred/${PANE_REPO}`, shellExecOpts({ stdio: 'ignore', timeout: 15000 }));
+    execSync(`gh api -X PUT /user/starred/${PANE_REPO}`, shellExecOpts({ stdio: 'ignore', timeout: 15000, windowsHide: true }));
     return true;
   } catch {
     return false;
@@ -346,7 +369,7 @@ function starPaneRepo(): boolean {
 
 function followSupportUser(): boolean {
   try {
-    execSync(`gh api -X PUT /user/following/${SUPPORT_GITHUB_USER}`, shellExecOpts({ stdio: 'ignore', timeout: 15000 }));
+    execSync(`gh api -X PUT /user/following/${SUPPORT_GITHUB_USER}`, shellExecOpts({ stdio: 'ignore', timeout: 15000, windowsHide: true }));
     return true;
   } catch {
     return false;
@@ -357,19 +380,21 @@ function followSupportUser(): boolean {
 function isPaneRepo(repoPath: string): boolean {
   if (!existsSync(join(repoPath, '.git'))) return false;
   try {
-    execSync('git rev-parse --is-inside-work-tree', shellExecOpts({ cwd: repoPath, stdio: 'ignore' }));
-    const execOpts = shellExecOpts({ cwd: repoPath, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] } satisfies ExecSyncOptionsWithStringEncoding);
+    // The clone is a repository like any other: git comes from the PATH, never from inside it.
+    const git = windowsProgramToStart('git', { cwd: repoPath, path: getShellPath() });
+    execFileSync(git, ['rev-parse', '--is-inside-work-tree'], shellExecOpts({ cwd: repoPath, stdio: 'ignore' }));
+    const execOpts = shellExecOpts({ cwd: repoPath, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] } satisfies ExecFileSyncOptionsWithStringEncoding);
     const canonicalPattern = /[/:](?:greenfield-inc|dcouple|dcouple-inc)\/pane(\.git)?$/i;
     // Fork pattern: any GitHub-hosted repo named exactly "Pane" (gh repo clone sets origin to user's fork)
     const forkPattern = /github\.com[/:][\w.-]+\/pane(\.git)?$/i;
 
     // Check origin — accept canonical or any GitHub fork named "Pane"
-    const origin = execSync('git remote get-url origin', execOpts).trim();
+    const origin = execFileSync(git, ['remote', 'get-url', 'origin'], execOpts).trim();
     if (canonicalPattern.test(origin) || forkPattern.test(origin)) return true;
 
     // Also check upstream remote (gh sometimes sets this for forks)
     try {
-      const upstream = execSync('git remote get-url upstream', execOpts).trim();
+      const upstream = execFileSync(git, ['remote', 'get-url', 'upstream'], execOpts).trim();
       if (canonicalPattern.test(upstream)) return true;
     } catch {
       // No upstream remote
@@ -381,8 +406,68 @@ function isPaneRepo(repoPath: string): boolean {
   }
 }
 
+/** Pane's own sample repo, cloned by the first screen's sample link. */
+function sampleRepoPath(): string {
+  return join(getAppDirectory(), 'projects', 'Pane');
+}
+
+/** The IPC answer for a failure: the message and its next step read as one sentence pair in the dialog. */
+function failure(error: PaneDaemonError & { code: string }) {
+  return { success: false, code: error.code, error: [error.message, error.next].filter(Boolean).join(' ') };
+}
+
 export function registerOnboardingHandlers(ipcMain: IpcMain, services: AppServices): void {
   const { databaseService, sessionManager, analyticsManager } = services;
+
+  ipcMain.handle('onboarding:find-repos', async () => {
+    try {
+      const data = await findHostRepoContext({ excluded: [sampleRepoPath()], getDefaultWslDistro: () => getDefaultWSLDistribution() });
+      return { success: true, data };
+    } catch (error) {
+      console.error('[Onboarding] Failed to find repos:', error);
+      return failure(toPaneDaemonError(error, 'ONBOARDING_FIND_REPOS_FAILED'));
+    }
+  });
+
+  ipcMain.handle('onboarding:find-wsl-repos', async (_event: IpcMainInvokeEvent, distro: PaneCommandValue) => {
+    try {
+      return { success: true, data: await findWslRepos(decodeBoundary(distro, boundary.nonEmptyString)) };
+    } catch (error) {
+      console.error('[Onboarding] Failed to find WSL repos:', error);
+      return failure(toPaneDaemonError(error, 'ONBOARDING_FIND_WSL_REPOS_FAILED'));
+    }
+  });
+
+  // Home's "Your first steps" and the first-archive Support prompt ignore the sample repo, as Pane Chat's migrate offer does.
+  ipcMain.handle('onboarding:first-steps', () => {
+    try {
+      const sample = sampleRepoPath();
+      const sampleProjectIds = databaseService.getAllProjects().filter(project => samePath(project.path, sample)).map(project => project.id);
+      // Two archived Panes are enough to tell none, the first, and more.
+      const data: FirstStepsState = { sampleProjectIds, archivedPaneIds: databaseService.getArchivedSessionIds(2, sampleProjectIds) };
+      return { success: true, data };
+    } catch (error) {
+      console.error('[Onboarding] Failed to read first steps:', error);
+      return failure(toPaneDaemonError(error, 'ONBOARDING_FIRST_STEPS_FAILED'));
+    }
+  });
+
+  ipcMain.handle('onboarding:find-agents', async () => {
+    try {
+      return { success: true, data: await findFirstRunAgents() };
+    } catch (error) {
+      console.error('[Onboarding] Failed to find agents:', error);
+      return failure(toPaneDaemonError(error, 'ONBOARDING_FIND_AGENTS_FAILED'));
+    }
+  });
+
+  ipcMain.handle('onboarding:check-folder', async (_event: IpcMainInvokeEvent, folder: PaneCommandValue) => {
+    try {
+      return { success: true, data: await checkRepoFolder(decodeBoundary(folder, boundary.nonEmptyString)) };
+    } catch (error) {
+      return failure(toPaneDaemonError(error, 'ONBOARDING_CHECK_FOLDER_FAILED'));
+    }
+  });
 
   // Detect git/gh environment
   ipcMain.handle('onboarding:detect-environment', async () => {
@@ -525,8 +610,8 @@ export function registerOnboardingHandlers(ipcMain: IpcMain, services: AppServic
   // Fork+clone or clone the Pane repo, register as project
   ipcMain.handle('onboarding:setup-default-repo', async () => {
     try {
-      const projectsDir = join(getAppDirectory(), 'projects');
-      const clonePath = join(projectsDir, 'Pane');
+      const clonePath = sampleRepoPath();
+      const projectsDir = dirname(clonePath);
 
       // Ensure projects directory exists
       await mkdir(projectsDir, { recursive: true });
@@ -568,7 +653,7 @@ export function registerOnboardingHandlers(ipcMain: IpcMain, services: AppServic
                 const jqFilter = `.[] | select(.parent.nameWithOwner == \\"${PANE_REPO}\\") | .nameWithOwner`;
                 const forkName = execSync(
                   `gh repo list --fork --limit 1000 --json nameWithOwner,parent --jq "${jqFilter}"`,
-                  shellExecOpts({ encoding: 'utf-8', timeout: 30000 } satisfies ExecSyncOptionsWithStringEncoding)
+                  shellExecOpts({ encoding: 'utf-8', timeout: 30000, windowsHide: true } satisfies ExecSyncOptionsWithStringEncoding)
                 ).trim();
 
                 if (forkName) {
@@ -631,6 +716,7 @@ export function registerOnboardingHandlers(ipcMain: IpcMain, services: AppServic
             projectId: existingPaneProject.id,
             projectPath: clonePath,
             wasAlreadyRegistered: true,
+            wasAlreadyCloned: alreadyCloned,
           }
         };
       }
@@ -653,13 +739,7 @@ export function registerOnboardingHandlers(ipcMain: IpcMain, services: AppServic
       // Set as active project
       databaseService.setActiveProject(project.id);
       sessionManager.setActiveProject(project);
-
-      // Track onboarding
-      if (analyticsManager) {
-        analyticsManager.track('onboarding_completed', {
-          was_already_cloned: alreadyCloned,
-        });
-      }
+      sessionManager.emit('project:list-changed');
 
       return {
         success: true,
@@ -667,6 +747,7 @@ export function registerOnboardingHandlers(ipcMain: IpcMain, services: AppServic
           projectId: project.id,
           projectPath: clonePath,
           wasAlreadyRegistered: false,
+          wasAlreadyCloned: alreadyCloned,
         }
       };
     } catch (error) {
@@ -675,7 +756,7 @@ export function registerOnboardingHandlers(ipcMain: IpcMain, services: AppServic
 
       // Provide user-friendly error for common cases
       if (errorMsg.includes('Could not resolve host') || errorMsg.includes('Connection timed out')) {
-        return { success: false, error: 'Network error — please check your internet connection and try again.' };
+        return { success: false, error: "Pane couldn't reach GitHub" };
       }
 
       return { success: false, error: errorMsg };

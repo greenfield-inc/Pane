@@ -1,0 +1,350 @@
+import { expect, test, type Page } from '@playwright/test';
+import { connectAnotherRemoteClient, dropRemoteConnection, emitRemoteHostEvent, openConnectedRemotePwa, restoreRemoteConnection } from './remotePwaMock';
+
+// Each phone or browser keeps its own Pane and tab. It brings a tab forward
+// only when the host asks for the Pane it is showing, and it remembers its
+// place across reloads.
+
+const P = 'anim-remote-0';
+const S = '__orchestration_session_mock-0__';
+const Q = 'anim-remote-1';
+const paneButton = (page: Page, name: string) => page.getByRole('button', { name: new RegExp(`^${name}`) });
+const shownPane = (page: Page) => page.locator('[aria-current="page"]');
+const selectedTab = (page: Page) => page.getByRole('tab', { selected: true });
+
+/** A reload reconnects to the saved host on its own. */
+async function reconnected(page: Page) {
+  await page.getByRole('tablist', { name: 'Remote tool panels' }).waitFor({ state: 'attached' });
+}
+
+test('follows a host activation only on the Pane it shows', async ({ page }) => {
+  const host = await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'] });
+  await expect(shownPane(page)).toHaveText(/^Pane P/);
+  await expect(selectedTab(page)).toHaveText('claude');
+
+  // An agent opens a page in P: this phone is on P, so it shows it.
+  host.activePanelIds[P] = 'anim-panel-1';
+  await emitRemoteHostEvent(page, 'panel:activeChanged', { sessionId: P, panelId: 'anim-panel-1', placement: 'split' });
+  await expect(selectedTab(page)).toHaveText('shell');
+
+  // This phone remembers claude in Q; then an agent brings shell forward in Q.
+  await paneButton(page, 'Pane Q').click();
+  await page.getByRole('tab', { name: 'claude', exact: true }).click();
+  await paneButton(page, 'Pane P').click();
+  host.activePanelIds[Q] = `${Q}-panel-1`;
+  await emitRemoteHostEvent(page, 'panel:activeChanged', { sessionId: Q, panelId: `${Q}-panel-1` });
+  await expect(shownPane(page)).toHaveText(/^Pane P/);
+  await expect(selectedTab(page)).toHaveText('shell');
+
+  // Opening Q later shows this phone's own tab there.
+  await paneButton(page, 'Pane Q').click();
+  await expect(shownPane(page)).toHaveText(/^Pane Q/);
+  await expect(selectedTab(page)).toHaveText('claude');
+});
+
+test('stays on its tab when the host brings forward a tab phones cannot show, and never remembers one', async ({ page }, testInfo) => {
+  const host = await openConnectedRemotePwa(page, {
+    sessionNames: ['Pane P', 'Pane Q'],
+    panelTitles: ['claude', 'shell', 'notes.md'],
+    panelTypes: ['terminal', 'terminal', 'editor'],
+  });
+  await page.getByRole('tab', { name: 'shell', exact: true }).click();
+
+  // An agent opens an editor in P. Events arrive in order, so the rename landing means the activation was handled.
+  host.activePanelIds[P] = 'anim-panel-2';
+  await emitRemoteHostEvent(page, 'panel:activeChanged', { sessionId: P, panelId: 'anim-panel-2', placement: 'split' });
+  await emitRemoteHostEvent(page, 'panel:updated', {
+    id: 'anim-panel-0', sessionId: P, type: 'terminal', title: 'claude (renamed)',
+    state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+  });
+  await expect(page.getByRole('tab', { name: 'claude (renamed)', exact: true })).toBeVisible();
+  await expect(selectedTab(page)).toHaveText('shell');
+  const screenshot = testInfo.outputPath('phone-stays-on-terminal.png');
+  await page.screenshot({ path: screenshot });
+  await testInfo.attach('phone-stays-on-terminal.png', { path: screenshot, contentType: 'image/png' });
+
+  // Another browser tab of this profile moves to Q. Tapping the editor here shows its desktop-only card;
+  // a reload returns to this Pane and the last tab the phone can show.
+  const second = await page.context().newPage();
+  await connectAnotherRemoteClient(second, host);
+  let releasePanels: () => void = () => {};
+  host.held['panels:getActive'] = new Promise<void>(resolve => { releasePanels = resolve; });
+  const pendingQ = second.waitForRequest(request => {
+    const body = request.postDataJSON();
+    return body?.channel === 'panels:getActive' && body?.args?.[0] === Q;
+  });
+  await paneButton(second, 'Pane Q').click();
+  await pendingQ;
+  await expect(shownPane(second)).toHaveText(/^Pane Q/);
+  await page.getByRole('tab', { name: 'notes.md', exact: true }).click();
+  await expect(selectedTab(page)).toHaveText('notes.md');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('pane.remotePwa.view@anim-host') ?? '{}').paneId)).toBe(P);
+  releasePanels();
+  delete host.held['panels:getActive'];
+  await expect(selectedTab(second)).toHaveText('claude');
+  await page.reload();
+  await reconnected(page);
+  await expect(shownPane(page)).toHaveText(/^Pane P/);
+  await expect(selectedTab(page)).toHaveText('shell');
+});
+
+test('remembers its Pane and tab across a reload and a dropped connection', async ({ page }) => {
+  const host = await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'] });
+  await paneButton(page, 'Pane Q').click();
+  await page.getByRole('tab', { name: 'shell', exact: true }).click();
+  // Another client then picks claude in Q, so the host's last-used tab differs.
+  host.activePanelIds[Q] = `${Q}-panel-0`;
+
+  await page.reload();
+  await reconnected(page);
+  await expect(shownPane(page)).toHaveText(/^Pane Q/);
+  await expect(selectedTab(page)).toHaveText('shell');
+
+  await dropRemoteConnection(page);
+  // The status bar is busy while the phone reconnects.
+  await expect(page.locator('[aria-busy="true"]')).toBeAttached();
+  // A change made while this phone was away shows that the reconnect resync has run.
+  host.panes[1].name = 'Pane Q renamed';
+  await restoreRemoteConnection(page);
+  await expect(shownPane(page)).toHaveText(/^Pane Q renamed/);
+  await expect(selectedTab(page)).toHaveText('shell');
+});
+
+for (const timing of ['before', 'during'] as const) {
+  test(`a background refresh preserves a same-Pane tab chosen ${timing} its request`, async ({ page, context }) => {
+    const host = await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'] });
+    const second = await context.newPage();
+    await connectAnotherRemoteClient(second, host);
+    // A title restored by panels:list gives us an observable completion barrier.
+    await emitRemoteHostEvent(second, 'panel:updated', {
+      id: 'anim-panel-0', sessionId: P, type: 'terminal', title: 'claude (before refresh)',
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    });
+    await expect(selectedTab(second)).toHaveText('claude (before refresh)');
+    if (timing === 'before') await page.getByRole('tab', { name: 'shell', exact: true }).click();
+
+    let releasePanels = () => {};
+    host.held['panels:getActive'] = new Promise<void>(resolve => { releasePanels = resolve; });
+    await dropRemoteConnection(second);
+    const pendingPanels = second.waitForRequest(request => {
+      const body = request.postDataJSON();
+      return body?.channel === 'panels:getActive' && body?.args?.[0] === P;
+    });
+    await restoreRemoteConnection(second);
+    await pendingPanels;
+    if (timing === 'during') await page.getByRole('tab', { name: 'shell', exact: true }).click();
+    await expect(selectedTab(page)).toHaveText('shell');
+
+    releasePanels();
+    delete host.held['panels:getActive'];
+    await expect(selectedTab(second)).toHaveText('claude');
+    await page.reload();
+    await reconnected(page);
+    await expect(shownPane(page)).toHaveText(/^Pane P/);
+    await expect(selectedTab(page)).toHaveText('shell');
+  });
+}
+
+test('caches the initial host default before another client changes the host tab', async ({ page }) => {
+  const host = await openConnectedRemotePwa(page, { activePanelIndex: 1 });
+  await expect(selectedTab(page)).toHaveText('shell');
+  host.activePanelIds[P] = 'anim-panel-0';
+
+  await page.reload();
+  await reconnected(page);
+  await expect(selectedTab(page)).toHaveText('shell');
+});
+
+test('two browser tabs of one profile stay independent and a reload restores the last one used', async ({ page, context }) => {
+  const host = await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'] });
+  const second = await context.newPage();
+  await connectAnotherRemoteClient(second, host);
+
+  await page.getByRole('tab', { name: 'shell', exact: true }).click();
+  await paneButton(second, 'Pane Q').click();
+  await second.getByRole('tab', { name: 'shell', exact: true }).click();
+  host.activePanelIds[Q] = `${Q}-panel-0`;
+  await expect(shownPane(page)).toHaveText(/^Pane P/);
+  await expect(selectedTab(page)).toHaveText('shell');
+
+  await page.reload();
+  await reconnected(page);
+  await expect(shownPane(page)).toHaveText(/^Pane Q/);
+  await expect(selectedTab(page)).toHaveText('shell');
+});
+
+test('falls back to the first Pane when the remembered Pane is gone', async ({ page }) => {
+  const host = await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'] });
+  await paneButton(page, 'Pane Q').click();
+  await expect(shownPane(page)).toHaveText(/^Pane Q/);
+  host.archivedPanes.push(...host.panes.filter(pane => pane.id === Q));
+  host.panes = host.panes.filter(pane => pane.id !== Q);
+
+  await page.reload();
+  await reconnected(page);
+  await expect(shownPane(page)).toHaveText(/^Pane P/);
+});
+
+test('works without remembering when browser storage is blocked', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    // Private windows and blocked site data throw on every storage call this app makes for its view.
+    const getItem = Storage.prototype.getItem;
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.getItem = function (key: string) {
+      if (key.startsWith('pane.remotePwa.view')) throw new DOMException('blocked', 'SecurityError');
+      return getItem.call(this, key);
+    };
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith('pane.remotePwa.view')) throw new DOMException('blocked', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    };
+  });
+  await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'] });
+  await paneButton(page, 'Pane Q').click();
+  await page.getByRole('tab', { name: 'shell', exact: true }).click();
+  await expect(selectedTab(page)).toHaveText('shell');
+
+  await page.reload();
+  await reconnected(page);
+  await expect(shownPane(page)).toHaveText(/^Pane P/);
+  expect(errors).toEqual([]);
+});
+
+test('reopens the Session it had open after a reload', async ({ page }) => {
+  await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'], orchestrationSessionNames: ['Release prep'] });
+  await page.getByRole('button', { name: 'Open Session Release prep' }).click();
+  await expect(page.getByRole('tab', { name: 'Claude', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+  await page.reload();
+  await reconnected(page);
+  await expect(page.getByRole('tab', { name: 'Claude', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(shownPane(page)).toHaveCount(0);
+});
+
+test('moves to a neighbouring tab when another client closes the one it shows, and remembers it', async ({ page }) => {
+  await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'], panelTitles: ['claude', 'shell', 'logs'] });
+  await page.getByRole('tab', { name: 'shell', exact: true }).click();
+
+  await emitRemoteHostEvent(page, 'panel:deleted', { sessionId: P, panelId: 'anim-panel-1' });
+  await expect(selectedTab(page)).toHaveText('logs');
+
+  // A background tab opened on any Pane afterwards moves nobody.
+  for (const sessionId of [Q, P]) {
+    await emitRemoteHostEvent(page, 'panel:created', {
+      id: `${sessionId}-background`, sessionId, type: 'terminal', title: 'background',
+      state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 9 },
+    });
+  }
+  await expect(page.getByRole('tab', { name: 'background', exact: true })).toBeVisible();
+  await expect(selectedTab(page)).toHaveText('logs');
+
+  await page.reload();
+  await reconnected(page);
+  await expect(selectedTab(page)).toHaveText('logs');
+});
+
+test('reopens a remembered Session even when a Pane loads first during startup', async ({ page }) => {
+  const host = await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'], orchestrationSessionNames: ['Release prep'] });
+  await page.getByRole('button', { name: 'Open Session Release prep' }).click();
+  await expect(selectedTab(page)).toHaveText('Claude');
+
+  // The Session list answers last, after the Panes have loaded.
+  let release = () => {};
+  host.held['orchestration-sessions:list'] = new Promise<void>(resolve => { release = resolve; });
+  await page.reload();
+  await reconnected(page);
+  await page.waitForTimeout(1000);
+  release();
+  delete host.held['orchestration-sessions:list'];
+
+  await expect(selectedTab(page)).toHaveText('Claude');
+  await expect(shownPane(page)).toHaveCount(0);
+});
+
+test('keeps the tool tab it chose in a Session across reopening and reload', async ({ page }) => {
+  const host = await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'], orchestrationSessionNames: ['Release prep'] });
+  host.sessionTools[S] = [{ id: `${S}tool-a`, title: 'Tool A' }, { id: `${S}tool-b`, title: 'Tool B' }];
+  await page.getByRole('button', { name: 'Open Session Release prep' }).click();
+  await page.getByRole('tab', { name: 'Tool A', exact: true }).click();
+
+  await paneButton(page, 'Pane P').click();
+  await expect(shownPane(page)).toHaveText(/^Pane P/);
+  await page.getByRole('button', { name: 'Open Session Release prep' }).click();
+  await expect(selectedTab(page)).toHaveText('Tool A');
+
+  await page.reload();
+  await reconnected(page);
+  await expect(selectedTab(page)).toHaveText('Tool A');
+});
+
+test('moves to the next visible Session tab when another client closes the one it shows', async ({ page }) => {
+  const host = await openConnectedRemotePwa(page, { sessionNames: ['Pane P'], orchestrationSessionNames: ['Release prep'] });
+  host.sessionTools[S] = [{ id: `${S}tool-a`, title: 'Tool A' }, { id: `${S}tool-b`, title: 'Tool B' }];
+  await page.getByRole('button', { name: 'Open Session Release prep' }).click();
+  // The host keeps Codex's chat between Tool A and Tool B; the strip hides it.
+  await expect(page.getByRole('tab')).toHaveText(['Claude', 'Tool A', 'Tool B']);
+  await page.getByRole('tab', { name: 'Tool A', exact: true }).click();
+
+  await emitRemoteHostEvent(page, 'panel:deleted', { sessionId: `${S}terminal__`, panelId: `${S}tool-a` });
+  await expect(selectedTab(page)).toHaveText('Tool B');
+
+  await page.reload();
+  await reconnected(page);
+  await expect(selectedTab(page)).toHaveText('Tool B');
+});
+
+test.describe('phone terminal', () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 568 } });
+
+  test('shortcuts and Paste edit the draft while a control key explains itself and sends immediately', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { readText: async () => ' --short' } });
+    });
+    await openConnectedRemotePwa(page, { shortcuts: [{ id: 'status', key: 'g', label: 'Check changes', text: 'git status' }] });
+    const writes: string[] = [];
+    await page.route('http://anim-pane.test/**/invoke', route => {
+      // SAFETY: this fixture intercepts the PWA's JSON invoke envelope for terminal:input(panelId, data).
+      const { channel, args } = route.request().postDataJSON() as { channel: string; args: string[] };
+      if (channel === 'terminal:input') writes.push(args[1]);
+      return route.fallback();
+    });
+
+    const draft = page.getByRole('textbox', { name: 'Command or prompt' });
+    await page.getByRole('button', { name: 'Shortcuts' }).tap();
+    await page.getByRole('button', { name: /Check changes/ }).tap();
+    await page.getByRole('button', { name: 'Paste clipboard into input' }).tap();
+    await expect(draft).toHaveValue('git status --short');
+    await page.getByRole('button', { name: 'Up', exact: true }).tap();
+    await expect.poll(() => writes).toEqual(['\x1b[A']);
+    await expect(page.getByRole('tooltip')).toHaveText('Send Up Arrow');
+    await expect(draft).toHaveValue('git status --short');
+
+    await page.getByRole('button', { name: 'Send input' }).tap();
+    await expect(page.getByRole('tooltip')).toBeHidden();
+    await expect(draft).toHaveValue('');
+    expect(writes).toEqual(['\x1b[A', 'git status --short', '\r']);
+  });
+});
+
+test('keeps a phone draft and identifies unknown delivery without replaying it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openConnectedRemotePwa(page);
+  let submissions = 0;
+  await page.route('http://anim-pane.test/**/invoke', async route => {
+    // SAFETY: this fixture intercepts the PWA's JSON invoke request envelope.
+    const body = route.request().postDataJSON() as { channel?: string };
+    if (body.channel !== 'terminal:input') return route.fallback();
+    submissions += 1;
+    await route.abort('failed');
+  });
+  const draft = page.getByPlaceholder('Type command or prompt...');
+  await draft.fill('do this once');
+  await draft.press('Enter');
+  await expect(page.getByText(/Delivery unknown/).last()).toBeVisible();
+  await expect(draft).toHaveValue('do this once');
+  await expect.poll(() => submissions).toBe(1);
+  await expect(draft).toBeEnabled();
+  expect(submissions).toBe(1);
+});

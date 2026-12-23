@@ -12,9 +12,12 @@ import type { Session } from '../types/session';
 import type { GitCommit, GitGraphCommit } from '../services/gitDiffManager';
 import { CommandRunner } from '../utils/commandRunner';
 import { getShellPath } from '../utils/shellPath';
+import { recordProjectFetch } from '../services/worktreeBaseRefresh';
 import { parseWSLPath, validateWSLAvailable } from '../utils/wslUtils';
 import { boundary, decodeBoundary, type JsonObject } from '../../../shared/validation/boundaryDecoder';
 import { registerGitDiffRequestHandlers } from './gitDiffRequests';
+import type { RebaseConflictCheck } from '../services/worktreeManager';
+import { withTimeout } from '../utils/withTimeout';
 
 // Interface for generic error objects with git-related properties
 interface ErrorWithGitContext {
@@ -598,15 +601,13 @@ export function registerGitHandlers(
       const ctx = sessionManager.getProjectContext(sessionId);
       if (!ctx) throw new Error('Project context not found for session');
 
-      const comparisonBranch = await Promise.race([
+      const comparisonBranch = await withTimeout(
         worktreeManager.getSessionComparisonBranch(session, ctx),
-        new Promise<string>((_, reject) => setTimeout(() => reject(new Error('getSessionComparisonBranch timeout')), 30000))
-      ]);
+        30_000,
+        'getSessionComparisonBranch timeout',
+      );
 
-      // Check for conflicts before attempting rebase
-      const conflictCheck = await worktreeManager.checkForRebaseConflicts(session.worktreePath, comparisonBranch, ctx.commandRunner);
-
-      if (conflictCheck.hasConflicts) {
+      const reportConflicts = (conflictCheck: RebaseConflictCheck) => {
 
         // Build detailed error message
         let errorMessage = `Rebase would result in conflicts. Cannot proceed automatically.\n\n`;
@@ -664,7 +665,11 @@ export function registerGitHandlers(
             conflictingCommits: conflictCheck.conflictingCommits
           }
         };
-      }
+      };
+
+      // Check for conflicts before attempting rebase
+      const conflictCheck = await worktreeManager.checkForRebaseConflicts(session.worktreePath, comparisonBranch, ctx.commandRunner);
+      if (conflictCheck.hasConflicts) return reportConflicts(conflictCheck);
 
       // Emit git operation started event to all sessions in project
       const startMessage = `🔄 GIT OPERATION\nRebasing from ${comparisonBranch}...`;
@@ -673,10 +678,13 @@ export function registerGitHandlers(
         comparisonBranch
       });
 
-      await Promise.race([
-        worktreeManager.rebaseMainIntoWorktree(session.worktreePath, comparisonBranch, ctx.commandRunner),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('rebaseMainIntoWorktree timeout')), 120000))
-      ]);
+      // The check compares branch tips; replaying an intermediate commit can still conflict, and the rebase then aborts.
+      const rebaseResult = await withTimeout(
+        worktreeManager.rebaseMainIntoWorktree(session.worktreePath, comparisonBranch, ctx.pathResolver, ctx.commandRunner),
+        120_000,
+        'rebaseMainIntoWorktree timeout',
+      );
+      if (rebaseResult.hasConflicts) return reportConflicts(rebaseResult);
 
       // Emit git operation completed event to all sessions in project
       const successMessage = `✓ Successfully rebased ${comparisonBranch} into worktree`;
@@ -745,24 +753,14 @@ export function registerGitHandlers(
       const ctx = sessionManager.getProjectContext(sessionId);
       if (!ctx) throw new Error('Project context not found for session');
 
-      const comparisonBranch = await worktreeManager.getSessionComparisonBranch(session, ctx);
-
-      // Check if we're actually in a rebase state (could have been pre-detected conflicts)
-      // Try to abort any existing rebase, but don't fail if there isn't one
-      try {
-        const statusOutput = (await ctx.commandRunner.execAsync('git status --porcelain=v1', session.worktreePath)).stdout;
-        if (statusOutput.includes('rebase')) {
-          await worktreeManager.abortRebase(session.worktreePath, ctx.commandRunner);
-
-          // Emit git operation event about aborting the rebase
-          const abortMessage = `🔄 GIT OPERATION\nAborted rebase successfully`;
-          emitGitOperationToProject(sessionId, 'git:operation_completed', abortMessage, {
-            operation: 'abort_rebase'
-          });
-        }
-      } catch {
-        // Not in a rebase state or already clean - that's fine
+      if (await worktreeManager.isRebaseInProgress(session.worktreePath, ctx.pathResolver, ctx.commandRunner)) {
+        await worktreeManager.abortRebase(session.worktreePath, ctx.commandRunner);
+        emitGitOperationToProject(sessionId, 'git:operation_completed', '🔄 GIT OPERATION\nAborted rebase successfully', {
+          operation: 'abort_rebase'
+        });
       }
+      // Abort restores the branch from detached HEAD before choosing its comparison target.
+      const comparisonBranch = await worktreeManager.getSessionComparisonBranch(session, ctx);
 
       // Use session-based Claude to handle the rebase and conflicts
       const prompt = `Please rebase ${comparisonBranch} into this branch and resolve all conflicts`;
@@ -838,10 +836,11 @@ export function registerGitHandlers(
       // operation that runs `git checkout <branch>` in the project repo, and
       // checking out a remote ref like `origin/main` produces detached HEAD
       // and silently fast-forwards detached HEAD instead of the local target.
-      const localBaseBranch = await Promise.race([
+      const localBaseBranch = await withTimeout(
         worktreeManager.getSessionLocalBaseBranch(session, ctx),
-        new Promise<string>((_, reject) => setTimeout(() => reject(new Error('getSessionLocalBaseBranch timeout')), 30000))
-      ]);
+        30_000,
+        'getSessionLocalBaseBranch timeout',
+      );
 
       // Emit git operation started event to all sessions in project
       const startMessage = `🔄 GIT OPERATION\nSquashing commits and merging to ${localBaseBranch}...\nCommit message: ${commitMessage.split('\n')[0]}${commitMessage.includes('\n') ? '...' : ''}`;
@@ -851,10 +850,11 @@ export function registerGitHandlers(
         commitMessage: commitMessage.split('\n')[0]
       });
 
-      await Promise.race([
+      await withTimeout(
         worktreeManager.squashAndMergeWorktreeToMain(project.path, session.worktreePath, localBaseBranch, commitMessage, ctx.commandRunner),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('squashAndMergeWorktreeToMain timeout')), 180000))
-      ]);
+        180_000,
+        'squashAndMergeWorktreeToMain timeout',
+      );
 
       // Emit git operation completed event to all sessions in project
       const successMessage = `✓ Successfully squashed and merged worktree to ${localBaseBranch}`;
@@ -1253,6 +1253,7 @@ export function registerGitHandlers(
         output: result.output
       });
 
+      recordProjectFetch(ctx.project.path);
       // Refresh git status after fetch (may show new commits behind)
       await refreshGitStatusForSession(sessionId);
 

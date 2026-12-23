@@ -1,4 +1,6 @@
 import os from 'os';
+import { EventEmitter } from 'events';
+import type { spawn } from 'child_process';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { GitFileWatcher } from '../gitFileWatcher';
 import type { CommandRunner } from '../../utils/commandRunner';
@@ -11,6 +13,7 @@ interface GitFileWatcherInternals {
   transitionToPolling(sessionId: string, worktreePath: string, err: Error): Promise<void>;
   pollStatusSnapshot(sessionId: string): Promise<void>;
   handleWatcherFailure(sessionId: string, err: Error): void;
+  handleFileChange(sessionId: string, filename: string, eventType: string): void;
   watchedSessions: Map<string, { mode: string; watcherErrorLogged: boolean; lastStatusSnapshot?: string }>;
 }
 
@@ -69,6 +72,23 @@ describe('GitFileWatcher pure logic', () => {
     expect(internals.watchedSessions.size).toBe(0);
     expect(exec).not.toHaveBeenCalled();
     expect(logger.warns[0]).toContain('home directory');
+  });
+
+  it('names the files that changed, together, and says when it can\'t', async () => {
+    build();
+    internals.watchedSessions.set('pane', { mode: 'native', watcherErrorLogged: false });
+    const changes: Array<string[] | null> = [];
+    watcher.on('files-changed', (_sessionId: string, paths: string[] | null) => changes.push(paths));
+    internals.handleFileChange('pane', 'src\\a.ts', 'change');
+    internals.handleFileChange('pane', 'src\\a.ts', 'change');
+    internals.handleFileChange('pane', 'b.md', 'rename');
+    expect(changes).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    internals.handleFileChange('pane', 'b.md', 'change');
+    internals.handleFileChange('pane', '', 'change');
+    internals.handleFileChange('pane', 'c.md', 'change');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(changes).toEqual([['src/a.ts', 'b.md'], null]);
   });
 
   describe('isIgnoredEventPath', () => {
@@ -227,6 +247,121 @@ describe('GitFileWatcher pure logic', () => {
       build();
       internals.handleWatcherFailure('ghost', new Error('EMFILE'));
       expect(logger.warns).toHaveLength(0);
+      expect(internals.watchedSessions.size).toBe(0);
+    });
+  });
+
+  describe('WSL native watcher', () => {
+    const originalPlatform = process.platform;
+    type FakeStream = EventEmitter & { setEncoding: () => void };
+    let child: EventEmitter & { stdout: FakeStream; stderr: FakeStream; kill: () => void };
+    let spawnMock: ReturnType<typeof vi.fn<(file: string, args: string[]) => typeof child>>;
+
+    function makeStream(): FakeStream {
+      return Object.assign(new EventEmitter(), { setEncoding: () => {} });
+    }
+
+    beforeEach(() => {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      child = Object.assign(new EventEmitter(), { stdout: makeStream(), stderr: makeStream(), kill: vi.fn() });
+      spawnMock = vi.fn(() => child);
+    });
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    });
+
+    function buildWsl(exec: (command: string) => string = () => ''): void {
+      const runner = partialMock<CommandRunner>({
+        execAsync: async (command) => ({ stdout: exec(command), stderr: '' }),
+        wslContext: { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/me/repo' },
+      });
+      // SAFETY: the fake child implements every ChildProcess member the WSL watcher touches.
+      watcher = new GitFileWatcher(logger, runner, undefined, partialMock<typeof spawn>(spawnMock));
+      internals = watcherInternals(watcher);
+    }
+
+    it('execs bash directly so the script and worktree path reach it verbatim', async () => {
+      buildWsl();
+      await watcher.startWatching('s1', '/home/me/repo');
+
+      // `wsl.exe -- …` re-parses the command line through the distro's login
+      // shell, which expands "$1" and "$(git status …)" before our bash runs:
+      // the watcher then cd's nowhere and never reports a change.
+      const [file, args] = spawnMock.mock.calls[0];
+      expect(file).toBe('wsl.exe');
+      expect(args.slice(0, 4)).toEqual(['-d', 'Ubuntu', '--exec', 'bash']);
+      expect(args).not.toContain('--');
+      expect(args.slice(-2)).toEqual(['pane-wsl-watch', '/home/me/repo']);
+      expect(internals.watchedSessions.get('s1')?.mode).toBe('wsl');
+    });
+
+    it('reports a change printed by the in-distro watcher', async () => {
+      buildWsl((command) => (command.startsWith('git ls-files --others') ? 'new.txt\n' : ''));
+      const emits: string[] = [];
+      watcher.on('needs-refresh', (sid: string) => emits.push(sid));
+      await watcher.startWatching('s1', '/home/me/repo');
+
+      child.stdout.emit('data', '__PANE_WSL_POLL__\n');
+      await vi.advanceTimersByTimeAsync(1_500);
+
+      expect(emits).toEqual(['s1']);
+    });
+
+    it('asks for fresh status when a change leaves the worktree clean', async () => {
+      buildWsl();
+      const emits: string[] = [];
+      watcher.on('needs-refresh', (sid: string) => emits.push(sid));
+      await watcher.startWatching('s1', '/home/me/repo');
+
+      child.stdout.emit('data', '__PANE_WSL_POLL__\n');
+      await vi.advanceTimersByTimeAsync(1_500);
+
+      expect(emits).toEqual(['s1']);
+    });
+
+    it('reports a fetch from the git dir, as the in-distro watcher prints it, and ignores the git dir\'s other files', async () => {
+      buildWsl();
+      const fetched: string[] = [];
+      const emits: string[] = [];
+      watcher.on('fetched', (_sid: string, fetchHeadPath: string) => fetched.push(fetchHeadPath));
+      watcher.on('needs-refresh', (sid: string) => emits.push(sid));
+      await watcher.startWatching('s1', '/home/me/repo');
+
+      // A main checkout prints its git dir as ./.git; a linked worktree's by its own path.
+      child.stdout.emit('data', './.git/FETCH_HEAD\n/home/me/repo/.git/worktrees/b/FETCH_HEAD\n./.git/objects/zz\n./.git/packed-refs.lock\n');
+      await vi.advanceTimersByTimeAsync(1_500);
+
+      expect(fetched).toEqual([
+        '\\\\wsl.localhost\\Ubuntu\\home\\me\\repo\\.git\\FETCH_HEAD',
+        '\\\\wsl.localhost\\Ubuntu\\home\\me\\repo\\.git\\worktrees\\b\\FETCH_HEAD',
+      ]);
+      expect(emits).toEqual([]);
+    });
+
+    it('degrades to git status polling when the in-distro watcher dies', async () => {
+      let status = '';
+      buildWsl((command) => (command.startsWith('git status') ? status : ''));
+      const emits: string[] = [];
+      watcher.on('needs-refresh', (sid: string) => emits.push(sid));
+      await watcher.startWatching('s1', '/home/me/repo');
+
+      child.emit('exit', 1, null);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(internals.watchedSessions.get('s1')?.mode).toBe('polling');
+      expect(emits).toEqual(['s1']);
+
+      status = '?? new.txt\n';
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(emits).toEqual(['s1', 's1']);
+    });
+
+    it('does not degrade when the watcher was stopped on purpose', async () => {
+      buildWsl();
+      await watcher.startWatching('s1', '/home/me/repo');
+      watcher.stopWatching('s1');
+      child.emit('exit', null, 'SIGTERM');
+      await vi.advanceTimersByTimeAsync(0);
       expect(internals.watchedSessions.size).toBe(0);
     });
   });

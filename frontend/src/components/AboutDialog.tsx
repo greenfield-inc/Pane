@@ -3,6 +3,7 @@ import { Download, Check, Loader2, Github } from 'lucide-react';
 import { usePaneLogo } from '../hooks/usePaneLogo';
 import { Modal } from './ui/Modal';
 import { LiveRegion } from './ui/LiveRegion';
+import { Skeleton, SkeletonSwap, TextBone } from './ui/Skeleton';
 
 interface VersionInfo {
   current: string;
@@ -110,7 +111,7 @@ export function AboutDialog({ isOpen, onClose, onUpdate }: AboutDialogProps) {
       onClose={onClose}
       size="sm"
       restoreFocusOnClose={!isHandingOff}
-      className="mx-auto !w-[360px] max-w-full !rounded-xl border border-border-primary !bg-surface-primary !shadow-2xl"
+      className="!w-[360px] max-w-full"
     >
         <LiveRegion>
           {isChecking
@@ -122,9 +123,7 @@ export function AboutDialog({ isOpen, onClose, onUpdate }: AboutDialogProps) {
               : ''}
         </LiveRegion>
         <div className="min-h-0 flex-1 overflow-y-auto">
-        {/* Main content */}
         <div className="px-8 pt-10 pb-8">
-          {/* Logo and branding */}
           <div className="flex flex-col items-center mb-8">
             <img
               src={paneLogo}
@@ -143,11 +142,12 @@ export function AboutDialog({ isOpen, onClose, onUpdate }: AboutDialogProps) {
             </p>
           </div>
 
-          {/* Version */}
           <div className="flex items-center justify-center gap-3 mb-6">
-            <span className="select-text text-sm text-text-secondary font-mono">
-              v{versionInfo?.current || '...'}
-            </span>
+            <SkeletonSwap loading={!versionInfo?.current} skeleton={<Skeleton className="text-sm font-mono"><TextBone text="v0.0.000" /></Skeleton>}>
+              <span className="select-text text-sm text-text-secondary font-mono">
+                v{versionInfo?.current}
+              </span>
+            </SkeletonSwap>
             {!versionInfo?.hasUpdate && versionInfo?.current && !isChecking && (
               <span className="flex items-center gap-1 text-xs text-status-success">
                 <Check aria-hidden="true" className="w-3 h-3 text-status-success" />
@@ -156,16 +156,15 @@ export function AboutDialog({ isOpen, onClose, onUpdate }: AboutDialogProps) {
             )}
           </div>
 
-          {/* Update available banner */}
           {versionInfo?.hasUpdate && (
             <div className="mb-6 p-3 rounded-lg bg-interactive/10 border border-interactive/20">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm font-medium text-interactive">
+                  <p className="text-sm font-medium text-text-primary">
                     v{versionInfo.latest} available
                   </p>
                   {versionInfo.publishedAt && (
-                    <p className="text-xs text-interactive/70 mt-0.5">
+                    <p className="text-xs text-text-primary mt-0.5">
                       {formatDate(versionInfo.publishedAt)}
                     </p>
                   )}
@@ -180,7 +179,6 @@ export function AboutDialog({ isOpen, onClose, onUpdate }: AboutDialogProps) {
             </div>
           )}
 
-          {/* Action buttons */}
           <div className="space-y-2 mb-6">
             <button
               type="button"
@@ -216,12 +214,11 @@ export function AboutDialog({ isOpen, onClose, onUpdate }: AboutDialogProps) {
           </div>
 
           {error && (
-            <div role="alert" className="mb-6 p-2 bg-status-error/10 border border-status-error/20 rounded text-xs text-status-error text-center">
+            <div role="alert" className="mb-6 p-2 bg-status-error/10 border border-status-error/20 rounded text-xs text-text-primary text-center">
               {error}
             </div>
           )}
 
-          {/* Links - minimal style */}
           <div className="flex items-center justify-center gap-4 text-xs text-text-tertiary">
             <a
               href="https://github.com/greenfield-inc/Pane"
@@ -253,8 +250,7 @@ export function AboutDialog({ isOpen, onClose, onUpdate }: AboutDialogProps) {
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="px-8 py-4 bg-surface-secondary/50 border-t border-border-primary">
+        <div className="pane-glass-divider px-8 py-4 bg-surface-secondary/50 border-t border-border-primary">
           <p className="text-[10px] text-text-tertiary text-center leading-relaxed">
             Made by <a href="https://dcouple.ai" target="_blank" rel="noopener noreferrer" className="hover:text-text-secondary">Dcouple</a> · macOS, Windows & Linux
           </p>

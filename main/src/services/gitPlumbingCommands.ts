@@ -1,4 +1,5 @@
 import { commandExecutor } from '../utils/commandExecutor';
+import type { CommandRunner } from '../utils/commandRunner';
 import * as fs from 'fs';
 import { WSLContext, linuxToUNCPath } from '../utils/wslUtils';
 
@@ -142,9 +143,10 @@ export async function fastGetAheadBehind(cwd: string, baseBranch: string, wslCon
   }
 }
 
+/** Commits reachable from HEAD but from none of `excludeRefs` (refs or rev-list options such as `--remotes`). */
 export async function listCommitsAhead(
   cwd: string,
-  baseBranch: string,
+  excludeRefs: string[],
   wslContext?: WSLContext | null,
 ): Promise<GitCommitSummary[]> {
   if (!await directoryExists(cwd, wslContext)) {
@@ -152,7 +154,7 @@ export async function listCommitsAhead(
   }
 
   const output = (await commandExecutor.execFileAsync(
-    'git', ['log', '--format=%H%x00%s', '-z', `${baseBranch}..HEAD`, '--'],
+    'git', ['log', '--format=%H%x00%s', '-z', 'HEAD', '--not', ...excludeRefs, '--'],
     { cwd, silent: true },
     wslContext,
   )).stdout;
@@ -163,7 +165,7 @@ export async function listCommitsAhead(
     const sha = fields[index];
     const subject = fields[index + 1];
     if (!sha || subject === undefined) {
-      throw new Error(`Could not parse commit evidence for ${baseBranch}`);
+      throw new Error(`Could not parse commit evidence against ${excludeRefs.join(' ')}`);
     }
     commits.push({ sha, subject });
   }
@@ -205,4 +207,16 @@ export async function fastGetDiffStats(cwd: string, wslContext?: WSLContext | nu
   } catch {
     return { additions: 0, deletions: 0, filesChanged: 0 };
   }
+}
+
+/**
+ * Untracked files other than agent setup (.codex/, .claude/, .agent-farm/), which agents
+ * recreate and which never count as the person's work.
+ */
+export async function hasUntrackedWork(cwd: string, runner: Pick<CommandRunner, 'execFile'>): Promise<boolean> {
+  const { stdout } = await runner.execFile('git', [
+    'ls-files', '--others', '--exclude-standard', '-z',
+    '--exclude=/.codex/', '--exclude=/.claude/', '--exclude=/.agent-farm/',
+  ], cwd, { silent: true, timeout: 10_000 });
+  return stdout.length > 0;
 }

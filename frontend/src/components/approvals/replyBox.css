@@ -1,0 +1,25 @@
+/* An approval's reply boxes (ReplyBox.tsx): the chat composer drawn as one line that grows. */
+.agent-chat.chat-tab.reply-box { display:flex; flex-direction:column; gap:4px; height:auto; background:transparent; }
+.chat-tab.reply-box .chat-composer { gap:6px; padding:6px; border-radius:15px; }
+.reply-box-row { display:flex; align-items:flex-end; gap:4px; min-width:0; }
+.reply-box-row > .chat-input-box { flex:1 1 auto; min-width:0; }
+.reply-box-row .chat-icon,.reply-box-row .chat-send { width:30px; height:30px; }
+.reply-box-row .chat-dictation-recording { height:30px; }
+.chat-tab.reply-box .chat-input { min-height:30px; padding:3px 8px; }
+/* Closing (ApprovalColumn's Close…): the same box, tinted and ringed in the warning color. */
+.reply-box[data-closing] { --chat-ring:var(--color-status-warning); }
+.reply-box[data-closing] .chat-composer { background:color-mix(in oklab,var(--color-status-warning) 9%,var(--chat-surface)); border-color:color-mix(in srgb,var(--color-status-warning) 45%,var(--chat-border)); }
+.reply-box-cancel,.reply-box-close { flex:none; height:30px; padding:0 10px; border-radius:9px; font-size:12.5px; font-weight:500; white-space:nowrap; }
+.reply-box-cancel { color:var(--color-text-secondary); }
+.reply-box-cancel:hover { background:var(--color-surface-hover); color:var(--color-text-primary); }
+.reply-box-close { background:var(--color-status-warning); color:var(--color-text-on-status-warning); }
+.reply-box-close:hover:not(:disabled) { background:var(--color-status-warning-hover); }
+@media (pointer:coarse) {
+  .chat-tab.reply-box .chat-composer { padding:3px; border-radius:18px; }
+  .reply-box-row { gap:0; }
+  .reply-box-row .chat-icon,.reply-box-row .chat-send { width:44px; height:44px; }
+  .reply-box-cancel,.reply-box-close { height:44px; }
+  .reply-box-row .chat-send { padding:7px; border-radius:16px; background-clip:content-box; }
+  .reply-box-row .chat-dictation-recording { height:44px; }
+  .chat-tab.reply-box .chat-input { min-height:44px; padding:10px 8px; font-size:16px; }
+}

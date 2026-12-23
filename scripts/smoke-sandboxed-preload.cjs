@@ -81,6 +81,9 @@ async function run() {
   window.destroy();
 }
 
+// Never takes focus from the app the person is in.
+if (process.platform === 'darwin') app.setActivationPolicy('accessory');
+
 app.whenReady()
   .then(run)
   .then(() => {

@@ -171,6 +171,48 @@ export function addPanelToGroup(
 }
 
 /**
+ * Where a tab created outside this client's own menu goes, without showing it. A tab that replaces
+ * another (Switch to chat) goes right after it, so it holds that tab's slot once that tab closes.
+ */
+export function placeCreatedPanel(root: PanelLayoutNode, focusedGroupId: string, panel: Pick<ToolPanel, 'id' | 'metadata'>): PanelLayoutNode {
+  if (panel.metadata?.openPlacement === 'split') return placePanelInSplit(root, panel.id, false);
+  const replaced = panel.metadata?.replacesPanelId;
+  const group = replaced ? findGroupContainingPanel(root, replaced) : null;
+  if (!replaced || !group || allPanelIds(root).includes(panel.id)) return addPanelToGroup(root, focusedGroupId, panel.id, { activate: false });
+  const insert = (node: PanelLayoutNode): PanelLayoutNode => {
+    if (node.type !== 'group') return { ...node, children: node.children.map(insert) };
+    if (node.id !== group.id) return node;
+    const panelIds = [...node.panelIds];
+    panelIds.splice(panelIds.indexOf(replaced) + 1, 0, panel.id);
+    return { ...node, panelIds };
+  };
+  return insert(root);
+}
+
+/**
+ * A saved layout can still name a tab that has since been replaced (Switch to chat): the
+ * replacement takes that tab's slot and selection instead of being appended at the end.
+ */
+export function applyPanelReplacements(root: PanelLayoutNode, panels: ReadonlyArray<Pick<ToolPanel, 'id' | 'metadata'>>): PanelLayoutNode {
+  const live = new Set(panels.map(panel => panel.id));
+  let next = root;
+  for (const panel of panels) {
+    const replaced = panel.metadata?.replacesPanelId;
+    if (!replaced || live.has(replaced) || !allPanelIds(next).includes(replaced)) continue;
+    const swap = (node: PanelLayoutNode): PanelLayoutNode => {
+      if (node.type !== 'group') return { ...node, children: node.children.map(swap) };
+      return {
+        ...node,
+        panelIds: node.panelIds.filter(id => id !== panel.id).map(id => id === replaced ? panel.id : id),
+        activePanelId: node.activePanelId === replaced ? panel.id : node.activePanelId,
+      };
+    };
+    next = swap(next);
+  }
+  return next;
+}
+
+/**
  * Open a panel beside the primary group: as a tab in the last other group, or
  * in a new right-hand group when the layout has only one. Idempotent like
  * addPanelToGroup.
@@ -182,6 +224,56 @@ export function placePanelInSplit(root: PanelLayoutNode, panelId: string, activa
   return side
     ? addPanelToGroup(root, side.id, panelId, { activate })
     : splitGroup(root, primary.id, panelId, 'row', true);
+}
+
+/**
+ * The id that asks a Session to show its Overview, which has no panel record: it opens the Session's sidebar there.
+ * Layouts saved when the Overview was a tab in the split still hold it; `reconcile` drops it.
+ */
+export function sessionOverviewTabId(sessionId: string): string {
+  return `session-overview:${sessionId}`;
+}
+
+/**
+ * Put a tab first in the right split (the top group of the last column of a side-by-side
+ * root), keeping the tab selected there; with no right split, open one beside the primary
+ * group showing it. When the right split holds `besideId` (the conversation, moved right),
+ * open one right of that group instead, so the tab is not hidden behind it.
+ * A tab already in the layout stays where the person put it.
+ */
+export function placeLeadingSideTab(root: PanelLayoutNode, panelId: string, besideId?: string): PanelLayoutNode {
+  if (allPanelIds(root).includes(panelId)) return root;
+  const right = root.type === 'split' && root.direction === 'row' ? root.children.at(-1) : undefined;
+  const side = right ? allGroups(right)[0] : undefined;
+  if (!side) return splitGroup(root, primaryGroup(root).id, panelId, 'row', true);
+  if (besideId && side.panelIds.includes(besideId)) return splitGroup(root, side.id, panelId, 'row', true);
+  const insert = (node: PanelLayoutNode): PanelLayoutNode => {
+    if (node.type !== 'group') return { ...node, children: node.children.map(insert) };
+    if (node.id !== side.id) return node;
+    return { ...node, panelIds: [panelId, ...node.panelIds], activePanelId: node.activePanelId ?? panelId };
+  };
+  return insert(root);
+}
+
+/** A Session's To-dos tab (T-23): a permanent tab in its right split, with no panel record. */
+export function sessionTodosTabId(sessionId: string): string {
+  return `session-todos:${sessionId}`;
+}
+
+/**
+ * Show a panel beside the primary group for an agent's split request. Unlike
+ * placePanelInSplit, a tab already in the primary group moves out to the side
+ * group (shown there), unless it is that group's only tab. A tab already in a
+ * side group stays where it is.
+ */
+export function showPanelInSplit(root: PanelLayoutNode, panelId: string): PanelLayoutNode {
+  const primary = primaryGroup(root);
+  if (!primary.panelIds.includes(panelId)) return placePanelInSplit(root, panelId);
+  if (primary.panelIds.length === 1) return root;
+  const side = allGroups(root).filter(group => group.id !== primary.id).pop();
+  return side
+    ? movePanel(root, panelId, { groupId: side.id, index: side.panelIds.length })
+    : movePanel(root, panelId, { groupId: primary.id, edge: 'right' });
 }
 
 // ---------------------------------------------------------------------------
@@ -440,7 +532,7 @@ export function reconcile(
   for (const id of unassigned) {
     if (!splitPanelIds.has(id)) continue;
     changed = true;
-    root = placePanelInSplit(root, id);
+    root = placePanelInSplit(root, id, false);
   }
   if (orphans.length > 0) {
     changed = true;
@@ -571,13 +663,4 @@ export function findGroupInDirection(
   dir: 'left' | 'right' | 'up' | 'down',
 ): string | null {
   return findLeafInDirection<PanelGroupNode>(root, fromGroupId, dir);
-}
-
-/** Only a new, explicitly focused reopen request may change the selected tab. */
-export function shouldActivateReopenedPanel(panel: ToolPanel, previous?: ToolPanel): boolean {
-  const state = panel.state.customState;
-  const before = previous?.state.customState;
-  return !!state && 'reopenedAt' in state && !!state.reopenedAt
-    && 'reopenedWithFocus' in state && state.reopenedWithFocus === true
-    && (!before || !('reopenedAt' in before) || before.reopenedAt !== state.reopenedAt);
 }

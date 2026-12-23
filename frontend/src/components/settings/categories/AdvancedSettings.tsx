@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../../ui/Button';
 import { Textarea } from '../../ui/Input';
+import { Skeleton, SkeletonSwap, TextBone, LoadingStatus } from '../../ui/Skeleton';
 import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
+import { autoContinueEnabled } from '../../../../../shared/autoContinue';
+import { isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isSessionGroupsEnabled } from '../../../stores/configStore';
 import type { Journey, JourneyTimingSummary } from '../../../../../shared/types/journeyTimings';
 import type { IPCResponse } from '../../../utils/api';
 
@@ -49,7 +52,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
   };
 
   return (
-    <SettingsPage title="Advanced" description="Application diagnostics, terminal backend isolation, and process environment.">
+    <SettingsPage title="Advanced" description="Application diagnostics, terminal backend isolation, process environment, and experimental features.">
       <SettingsSection title="Diagnostics">
         <SettingRow
           settingId="verbose-logging"
@@ -64,47 +67,63 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
           />
         </SettingRow>
         <SettingRow
-          settingId="developer-mode"
-          label="Developer mode"
-          description="Show raw agent JSON messages in an additional pane tab."
-          saveState={persistence.saveStates['developer-mode']}
-        >
-          <ImmediateToggle
-            label="Developer mode"
-            value={config.devMode === true}
-            onSave={(value) => persistence.saveConfig('developer-mode', { devMode: value })}
-          />
-        </SettingRow>
-        <SettingRow
           settingId="journey-timings"
           label="Journey timings"
           description="Time from your action to the result on screen, over the last 200 runs of each. Never leaves this device."
           align="start"
         >
-          {journeyTimings?.length ? (
-            <table className="text-xs text-text-secondary tabular-nums">
-              <thead className="text-text-tertiary">
-                <tr>
-                  <th className="pr-4 text-left font-medium">Journey</th>
-                  <th className="px-2 text-right font-medium">p50</th>
-                  <th className="px-2 text-right font-medium">p75</th>
-                  <th className="pl-2 text-right font-medium">Runs</th>
-                </tr>
-              </thead>
-              <tbody>
-                {journeyTimings.map((timing) => (
-                  <tr key={timing.journey}>
-                    <td className="pr-4">{JOURNEY_LABELS[timing.journey]}</td>
-                    <td className="px-2 text-right">{formatDuration(timing.p50Ms)}</td>
-                    <td className="px-2 text-right">{formatDuration(timing.p75Ms)}</td>
-                    <td className="pl-2 text-right">{timing.count}</td>
+          <SkeletonSwap loading={!journeyTimings} skeleton={
+            <>
+              <Skeleton>
+                <table className="text-xs tabular-nums">
+                  <thead>
+                    <tr>
+                      <th className="pr-4 text-left font-medium"><TextBone text="Journey" /></th>
+                      <th className="px-2 text-right font-medium"><TextBone text="p50" /></th>
+                      <th className="px-2 text-right font-medium"><TextBone text="p75" /></th>
+                      <th className="pl-2 text-right font-medium"><TextBone text="Runs" /></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.values(JOURNEY_LABELS).map((label) => (
+                      <tr key={label}>
+                        <td className="pr-4"><TextBone text={label} /></td>
+                        <td className="px-2 text-right"><TextBone text="000 ms" /></td>
+                        <td className="px-2 text-right"><TextBone text="000 ms" /></td>
+                        <td className="pl-2 text-right"><TextBone text="000" /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </Skeleton>
+              <LoadingStatus label="Loading journey timings" />
+            </>
+          }>
+            {journeyTimings?.length ? (
+              <table className="text-xs text-text-secondary tabular-nums">
+                <thead className="text-text-tertiary">
+                  <tr>
+                    <th className="pr-4 text-left font-medium">Journey</th>
+                    <th className="px-2 text-right font-medium">p50</th>
+                    <th className="px-2 text-right font-medium">p75</th>
+                    <th className="pl-2 text-right font-medium">Runs</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <span className="text-xs text-text-tertiary">{journeyTimings ? 'No timings yet' : 'Loading'}</span>
-          )}
+                </thead>
+                <tbody>
+                  {journeyTimings.map((timing) => (
+                    <tr key={timing.journey}>
+                      <td className="pr-4">{JOURNEY_LABELS[timing.journey]}</td>
+                      <td className="px-2 text-right">{formatDuration(timing.p50Ms)}</td>
+                      <td className="px-2 text-right">{formatDuration(timing.p75Ms)}</td>
+                      <td className="pl-2 text-right">{timing.count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <span className="text-xs text-text-tertiary">No timings yet</span>
+            )}
+          </SkeletonSwap>
         </SettingRow>
       </SettingsSection>
 
@@ -144,6 +163,95 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
               <Button type="button" size="sm" disabled={!dirty} onClick={applyPaths}>Apply</Button>
             </div>
           </div>
+        </SettingRow>
+      </SettingsSection>
+
+      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone' : ''} and Attention inbox, which stay as set on each computer.`}>
+        <SettingRow
+          settingId="mission-control"
+          label="Mission Control"
+          description="Add a sidebar view that shows every agent pane in one live grid."
+          saveState={persistence.saveStates['mission-control']}
+        >
+          <ImmediateToggle
+            label="Mission Control"
+            value={isMissionControlEnabled(config)}
+            onSave={(value) => persistence.saveConfig('mission-control', { missionControlEnabled: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="notes"
+          label="Notes"
+          description="Add Notes tabs and the terminal's Add to notes action, and let agents read the notes scoped to their Pane. New terminals pick up the change. Turning it off hides Notes and keeps every saved note."
+          saveState={persistence.saveStates.notes}
+        >
+          <ImmediateToggle
+            label="Notes"
+            value={isNotesEnabled(config)}
+            onSave={(value) => persistence.saveConfig('notes', { notesEnabled: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="session-groups"
+          label="Session Groups"
+          description="Show group tiles above your Sessions, on this computer and on phones paired to it: filter by group, drag Sessions onto a group, and give each group instructions for its agents. Turning it off hides groups and keeps them, with the Sessions in them."
+          saveState={persistence.saveStates['session-groups']}
+        >
+          <ImmediateToggle
+            label="Session Groups"
+            value={isSessionGroupsEnabled(config)}
+            onSave={(value) => persistence.saveConfig('session-groups', { sessionGroupsEnabled: value })}
+          />
+        </SettingRow>
+        {platform === 'darwin' && (
+          <SettingRow
+            settingId="remote-screen"
+            label="Use this Mac from your phone (experimental)"
+            description="Phones linked with Full access get a screen button that shows this Mac full screen, to tap, type and scroll. Turning it off ends a screen in use. It applies to this Mac only, never to your other computers, since it hands control of this Mac to your phone."
+            saveState={persistence.saveStates['remote-screen']}
+          >
+            <ImmediateToggle
+              label="Use this Mac from your phone"
+              value={config.remoteScreenEnabled === true}
+              onSave={(value) => persistence.saveConfig('remote-screen', { remoteScreenEnabled: value })}
+            />
+          </SettingRow>
+        )}
+        <SettingRow
+          settingId="auto-continue"
+          label="Auto-continue Sessions"
+          description={`Pane continues a Session's orchestrator when a worker finishes, asks or stops, or when a pull request needs a look. Each update starts a turn on your agent's plan. It applies to the Sessions on this computer whose orchestrator is in a chat tab, or is Claude Code or Codex in a terminal, and stays as set on this computer, never on your other computers, since it starts turns here.${platform === 'win32' ? ' Orchestrators in Windows and WSL terminals keep their own watch for now; chat tabs continue.' : config.usePtyHost ? ' While the isolated PTY host is on, orchestrators in terminals keep their own watch; chat tabs continue.' : ''}`}
+          saveState={persistence.saveStates['auto-continue']}
+        >
+          <ImmediateToggle
+            label="Auto-continue Sessions"
+            value={autoContinueEnabled(config)}
+            onSave={(value) => persistence.saveConfig('auto-continue', { autoContinueSessions: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="profiles"
+          label="Profiles"
+          description="Run agents through Pane's own Agent Farm: the agent-farm command in Pane's terminals, chat tab profiles and Session moves use the copy bundled with Pane, with its own profiles. Its telemetry stays off until you turn it on in AI & Agents. Turning it off puts back the agent-farm on your PATH and Agent Farm's own telemetry setting; your profiles and settings are kept, and so is a telemetry setting you made before. The next command in an open terminal, and new tabs and Sessions, pick up the change; in a login Bash or Git Bash terminal that already ran agent-farm, run hash -r or open a new terminal."
+          saveState={persistence.saveStates.profiles}
+        >
+          <ImmediateToggle
+            label="Profiles"
+            value={isProfilesEnabled(config)}
+            onSave={(value) => persistence.saveConfig('profiles', { sessionProfilesEnabled: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="attention-inbox"
+          label="Attention inbox"
+          description="List only the Panes that need you in the sidebar: waiting on you, finished, or errored. Running Panes are counted below the list, and Show all lists every Pane."
+          saveState={persistence.saveStates['attention-inbox']}
+        >
+          <ImmediateToggle
+            label="Attention inbox"
+            value={persistence.preferences.sidebarAttentionInbox}
+            onSave={(value) => persistence.savePreference('sidebarAttentionInbox', value)}
+          />
         </SettingRow>
       </SettingsSection>
     </SettingsPage>
