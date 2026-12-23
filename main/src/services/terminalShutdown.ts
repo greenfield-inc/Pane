@@ -39,8 +39,8 @@ export async function markTerminalPanelsInterrupted(
 
     try {
       const customState = interruptedTerminalState(panel.state?.customState);
-      // An agent that already ended on purpose has nothing to resume; one saved before the mark existed does.
-      if (!customState || customState.agentLive === false) continue;
+      // `agentLive` is not consulted: an agent restarted by hand can run as `node`, which never gets the mark back.
+      if (!customState) continue;
 
       panel.state.customState = customState;
       await updatePanel(panelId, { state: panel.state });
@@ -57,7 +57,7 @@ export async function markTerminalPanelsInterrupted(
 }
 
 /**
- * Marks every live agent tab, and its Pane, interrupted for Pane's quit. Runs first, before anything
+ * Marks every open agent tab, and its Pane, interrupted for Pane's quit. Runs first, before anything
  * that can stall, so a quit cut short by its safety timeout still leaves them resumable; it runs
  * again after the terminals are saved to refresh the marks. Returns the Panes marked.
  */
