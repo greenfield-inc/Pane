@@ -28,6 +28,7 @@ export function useArchivedSessions() {
   const [hasLoadedArchived, setHasLoadedArchived] = useState(false);
   const [orchestrationRestoreError, setOrchestrationRestoreError] = useState<string | null>(null);
   const loadedAt = useRef(0);
+  const deletingAll = useRef(false);
 
   const setActiveSession = useSessionStore(s => s.setActiveSession);
   const activeSessionId = useSessionStore(s => s.activeSessionId);
@@ -49,21 +50,26 @@ export function useArchivedSessions() {
   /** Archived Panes and Sessions, once the Panes have loaded. */
   const archivedCount = hasLoadedArchived ? archivedPaneCount + archivedOrchestrationSessions.length : null;
 
-  const loadArchivedSessions = useCallback(async () => {
+  /** Resolves to the list it loaded, or null when the load failed. */
+  const loadArchivedSessions = useCallback(async (): Promise<ArchivedProject[] | null> => {
     try {
       setIsLoadingArchived(true);
       const response = await API.sessions.getArchivedWithProjects();
       if (response.success && response.data) {
         // SAFETY: The named IPC/API channel contract establishes this response payload type.
-        setArchivedProjects(response.data as ArchivedProject[]);
+        const projects = response.data as ArchivedProject[];
+        setArchivedProjects(projects);
         loadedAt.current = Date.now();
+        return projects;
       }
+      console.error('Failed to load archived sessions:', response.error);
     } catch (e) {
       console.error('Failed to load archived sessions:', e);
     } finally {
       setIsLoadingArchived(false);
       setHasLoadedArchived(true);
     }
+    return null;
   }, []);
 
   /** Loads both lists; with `ifStale`, only when the last load is old. */
@@ -139,31 +145,44 @@ export function useArchivedSessions() {
   };
 
   const permanentDeleteAll = async () => {
-    if (archivedPaneCount === 0) return;
-
-    const confirmed = window.confirm(
-      `Permanently delete all ${archivedPaneCount} archived panes?\n\nThis removes them from Pane history and cannot be undone.`,
-    );
-    if (!confirmed) return;
-
+    if (deletingAll.current) return;
+    deletingAll.current = true;
     try {
-      const response = await API.sessions.permanentDeleteArchived();
-      if (!response.success) {
-        showActionError('Could not delete the archived Panes', response.error);
+      // The list on screen can be old, so the question counts what is archived now.
+      const projects = await loadArchivedSessions();
+      if (!projects) {
+        showActionError('Could not delete the archived Panes', 'Pane could not load the list of archived Panes.');
         return;
       }
-      for (const project of archivedProjects) for (const session of project.sessions) paneDeletedForGood(session.id);
-      const deletedActiveSession = archivedProjects.some(project =>
-        project.sessions.some(session => session.id === activeSessionId),
+      const sessionIds = projects.flatMap(project => project.sessions.map(session => session.id));
+      if (sessionIds.length === 0) return;
+
+      const confirmed = window.confirm(
+        `Permanently delete all ${sessionIds.length} archived panes?\n\nThis removes them from Pane history and cannot be undone.`,
       );
-      if (deletedActiveSession) {
-        await setActiveSession(null);
-        navigateToSessions();
+      if (!confirmed) return;
+
+      // Only the Panes just confirmed go: one archived since then stays, and the host refuses one restored since then.
+      const failures = new Set<string>();
+      for (const sessionId of sessionIds) {
+        try {
+          const response = await API.sessions.permanentDelete(sessionId);
+          if (!response.success) throw new Error(response.error);
+          paneDeletedForGood(sessionId);
+        } catch (e) {
+          console.error('Failed to permanently delete session:', e);
+          failures.add(ipcErrorMessage(e, 'Pane did not say why.'));
+          continue;
+        }
+        if (useSessionStore.getState().activeSessionId === sessionId) {
+          await setActiveSession(null);
+          navigateToSessions();
+        }
       }
+      if (failures.size > 0) showActionError('Could not delete every archived Pane', [...failures].join('\n'));
       void loadArchivedSessions();
-    } catch (e) {
-      console.error('Failed to permanently delete archived sessions:', e);
-      showActionError('Could not delete the archived Panes', e);
+    } finally {
+      deletingAll.current = false;
     }
   };
 
