@@ -22,6 +22,8 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
   const [remoteBranches, setRemoteBranches] = useState<string[]>([]);
   const [showSetTrackingDialog, setShowSetTrackingDialog] = useState(false);
   const [showCommitDialog, setShowCommitDialog] = useState(false);
+  /** The commit that failed, which comes back with its message. */
+  const [failedCommit, setFailedCommit] = useState<{ sessionId: string; message: string } | null>(null);
   const isRemoteMode = useConfigStore((state) => state.config?.remoteDaemon?.client.mode === 'remote');
 
   const refreshStashState = useCallback(async () => {
@@ -114,12 +116,18 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
     void runOperation(API.sessions.gitSoftReset, 'Failed to undo commit');
   }, [runOperation]);
   const handleCommit = useCallback((message: string) => {
+    if (!sessionId) return;
     setShowCommitDialog(false);
+    setFailedCommit(null);
     void runOperation(
       (activeSessionId) => API.sessions.gitStageAndCommit(activeSessionId, message),
       'Failed to commit changes',
-    );
-  }, [runOperation]);
+    ).then((success) => {
+      if (success) return;
+      setFailedCommit({ sessionId, message });
+      if (currentSessionId.current === sessionId) setShowCommitDialog(true);
+    });
+  }, [runOperation, sessionId]);
 
   const handleOpenSetTracking = useCallback(async () => {
     if (!sessionId) return;
@@ -240,6 +248,7 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
     actionsBusy,
     currentUpstream,
     error,
+    failedCommit: failedCommit && failedCommit.sessionId === sessionId ? { message: failedCommit.message, error: error ?? 'Failed to commit changes' } : null,
     gitCommands,
     handleCommit,
     handleOpenIDE,

@@ -56,6 +56,8 @@ export const useSessionView = (
   const [hasStash, setHasStash] = useState<boolean>(false);
   const [showCommitMessageDialog, setShowCommitMessageDialog] = useState(false);
   const [commitMessage, setCommitMessage] = useState('');
+  /** Commits that failed, by Pane. */
+  const [failedCommits, setFailedCommits] = useState<Readonly<Record<string, { message: string; error: string }>>>({});
   const [dialogType, setDialogType] = useState<'rebase' | 'squash' | 'commit'>('rebase');
   const [showGitErrorDialog, setShowGitErrorDialog] = useState(false);
   const [gitErrorDetails, setGitErrorDetails] = useState<GitErrorDetails | null>(null);
@@ -293,6 +295,10 @@ export const useSessionView = (
     
     // Force reset any stuck loading state when switching sessions
     forceResetLoadingState();
+
+    // A commit dialog and a Git error belong to the Pane they came up in: open, the dialog would commit this one.
+    setShowCommitMessageDialog(false);
+    setMergeError(null);
     
     // View mode and activity tracking removed - handled by panels
     
@@ -1057,15 +1063,23 @@ export const useSessionView = (
 
   const handleGitStageAndCommit = async (message: string) => {
     if (!activeSession) return;
+    const paneId = activeSession.id;
     setIsMerging(true);
     setMergeError(null);
+    setFailedCommits(({ [paneId]: _, ...others }) => others);
+    // The message comes back with the reason, in the Pane it was for: now if it is still open, else with its next Commit.
+    const failed = (error: string) => {
+      setMergeError(error);
+      setFailedCommits(commits => ({ ...commits, [paneId]: { message, error } }));
+      if (previousSessionIdRef.current !== paneId) return;
+      setDialogType('commit');
+      setShowCommitMessageDialog(true);
+    };
     try {
-      const response = await API.sessions.gitStageAndCommit(activeSession.id, message);
-      if (!response.success) {
-        setMergeError(response.error || 'Failed to commit changes');
-      }
+      const response = await API.sessions.gitStageAndCommit(paneId, message);
+      if (!response.success) failed(response.error || 'Failed to commit changes');
     } catch (error) {
-      setMergeError(error instanceof Error ? error.message : 'Failed to commit changes');
+      failed(error instanceof Error ? error.message : 'Failed to commit changes');
     } finally {
       setIsMerging(false);
     }
@@ -1539,6 +1553,7 @@ export const useSessionView = (
     showCommitMessageDialog,
     setShowCommitMessageDialog,
     commitMessage,
+    failedCommit: activeSession ? failedCommits[activeSession.id] : undefined,
     setCommitMessage,
     dialogType,
     setDialogType,

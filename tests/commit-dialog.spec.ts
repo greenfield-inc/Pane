@@ -63,15 +63,16 @@ async function capture(page: Page, testInfo: TestInfo, name: string): Promise<vo
   await testInfo.attach(name, { path, contentType: 'image/png' });
 }
 
-test('main repository commit dialog submits title and description with Ctrl+Enter', async ({ page }, testInfo) => {
-  const mainSession = createSession({
-    id: 'commit-dialog-main',
-    name: 'Commit dialog fixture (Main)',
-    worktreePath: project.path,
-    isMainRepo: true,
-  });
+const mainSession = createSession({
+  id: 'commit-dialog-main',
+  name: 'Commit dialog fixture (Main)',
+  worktreePath: project.path,
+  isMainRepo: true,
+});
 
+async function openMainCommitDialog(page: Page, mockOptions: Pick<ElectronApiMockOptions, 'gitCommitResults'> = {}) {
   await installElectronApiMock(page, {
+    ...mockOptions,
     initialProjects: [project],
     initialSessions: [mainSession],
     activeProjectId: project.id,
@@ -80,8 +81,28 @@ test('main repository commit dialog submits title and description with Ctrl+Ente
   await page.getByRole('button', { name: `Project actions for ${project.name}`, exact: true }).click();
   await page.getByText('Open session on main', { exact: true }).click();
   await page.locator('.pane-detail-panel-vertical').getByRole('button', { name: 'Commit 1 file', exact: true }).click();
+  return page.getByRole('dialog');
+}
 
-  const dialog = page.getByRole('dialog');
+test('a commit that fails brings its message back with the reason, and a click beside the dialog does not close it', async ({ page }, testInfo) => {
+  const dialog = await openMainCommitDialog(page, { gitCommitResults: [{ success: false, error: 'pre-commit hook failed: 2 lint errors' }] });
+  await dialog.getByLabel('Title').fill('Refine commit workflow');
+  await dialog.getByLabel('Description (optional)').fill('Keep the words.');
+  await page.mouse.click(5, 400);
+  await expect(dialog.getByLabel('Title')).toHaveValue('Refine commit workflow');
+
+  await dialog.getByRole('button', { name: 'Commit', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('pre-commit hook failed: 2 lint errors');
+  await expect(dialog.getByLabel('Title')).toHaveValue('Refine commit workflow');
+  await expect(dialog.getByLabel('Description (optional)')).toHaveValue('Keep the words.');
+  await capture(page, testInfo, '00-commit-failed-keeps-its-message.png');
+
+  await dialog.getByRole('button', { name: 'Commit', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test('main repository commit dialog submits title and description with Ctrl+Enter', async ({ page }, testInfo) => {
+  const dialog = await openMainCommitDialog(page);
   const title = dialog.getByLabel('Title');
   const description = dialog.getByLabel('Description (optional)');
   await expect(title).toBeVisible();
