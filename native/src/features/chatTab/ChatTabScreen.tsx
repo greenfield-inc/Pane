@@ -532,7 +532,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
         {/* A recording keeps the box it was started in, and its keys. */}
         <View>
         {voice.phase === 'idle' && !live && offline ? offline : <>
-        {uploads ? <UploadReceipts receipts={uploads.receipts.filter(receipt => receipt.target?.box === panelId)} onCancel={uploads.cancel} onRetry={uploads.retry} /> : null}
+        {uploads ? <UploadReceipts receipts={uploads.receipts.filter(receipt => receipt.target.box === panelId)} onCancel={uploads.cancel} onRetry={uploads.retry} /> : null}
         <ChatCommandList chat={chat} panelId={panelId} trigger={menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
         <ChatTabComposer box={box} agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}

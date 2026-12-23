@@ -4,6 +4,8 @@ export interface DraftSnapshot {
   readonly revision: number;
   /** The text is on its way and the host hasn't confirmed it yet. */
   readonly sending?: boolean;
+  /** Why the last send failed, and whether it may have arrived. Kept while the app runs, so it is there on coming back to the tab. */
+  readonly notice?: string;
 }
 interface Storage { read(key: string): string; write(key: string, text: string): void }
 const empty: DraftSnapshot = { key: null, text: '', revision: 0 };
@@ -61,6 +63,13 @@ export class DraftStore {
     } finally {
       this.setSending(key, false);
     }
+  }
+
+  /** Says something beside the text, or nothing. */
+  note(key: string | null, notice?: string): void {
+    if (!key) return;
+    this.drafts.set(key, { ...this.read(key), notice });
+    this.notify(key);
   }
 
   private setSending(key: string, sending: boolean): void {

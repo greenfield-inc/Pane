@@ -51,6 +51,23 @@ it('keeps the text when the send fails, and sends it on the next tap', async () 
   expect(store.read('host/pane/A').text).toBe('');
 });
 
+it('keeps what went wrong with a send beside its text, through a failed send and edits, until it is cleared', async () => {
+  const { store, saved } = storeWith({ 'host/pane/A': 'fix the build' });
+  const write = pendingWrite();
+  const sending = store.send('host/pane/A', write.deliver);
+  write.fail(new Error('offline'));
+  await expect(sending).rejects.toThrow('offline');
+  store.note('host/pane/A', 'This may have reached the terminal.');
+  store.update('host/pane/A', 'fix the build now');
+
+  // Read again, as the tab does when it is opened again.
+  expect(store.read('host/pane/A')).toMatchObject({ text: 'fix the build now', notice: 'This may have reached the terminal.' });
+  expect(store.read('host/pane/B').notice).toBeUndefined();
+  store.note('host/pane/A');
+  expect(store.read('host/pane/A').notice).toBeUndefined();
+  expect(saved.get('host/pane/A')).toBe('fix the build now');
+});
+
 it('clears only the sent draft: an edit made while sending and other tabs stay', async () => {
   const { store, saved } = storeWith({ 'host/pane/A': 'send A', 'host/pane/B': 'keep B' });
   const write = pendingWrite();

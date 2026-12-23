@@ -68,7 +68,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
   const uploads = useReplyUploads(reply.card, item.source.paneId);
-  const receipts = uploads.receipts.filter(receipt => receipt.target?.box === target.box);
+  const receipts = uploads.receipts.filter(receipt => receipt.target.box === target.box);
   const [attaching, setAttaching] = useState(false);
   const dictating = voice.phase !== 'idle';
   const closing = target.box === CLOSE_BOX;

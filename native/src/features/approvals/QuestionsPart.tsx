@@ -50,7 +50,7 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt, cl
   const asked = questionsOf(item)[at];
   const several = placed.length > 1;
   // The composer shows the files of the box it is typing into.
-  const receipts = uploads.receipts.filter(receipt => target?.itemId !== item.id || target.box !== receipt.target?.box);
+  const receipts = uploads.receipts.filter(receipt => target?.itemId !== item.id || target.box !== receipt.target.box);
   if (!question) return null;
   const title = item.questions?.length ? asked?.title : undefined;
   const noted = Boolean(item.readyAgain || replyStatus(item) || mainTabLink(item.links));

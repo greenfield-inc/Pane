@@ -14,6 +14,9 @@ export function useComposerDraft(key: string | null) {
     selection: selection.key === key ? selection.moveTo : undefined,
     /** The draft is on its way; Send waits until the host confirms it. */
     sending: draft.sending === true,
+    /** What went wrong with the last send. */
+    notice: draft.notice,
+    setNotice: (notice?: string) => composerDraftStore.note(key, notice),
     /** Delivers the draft once; the text stays until `deliver` resolves. See DraftStore.send. */
     send: (deliver: (text: string) => Promise<void>) => composerDraftStore.send(key, deliver),
     setDraft: (next: SetStateAction<string>) => {
