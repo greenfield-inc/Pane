@@ -50,6 +50,19 @@ function readParseContext(raw: string | null | undefined): CodexContextSnapshot 
   }
 }
 
+function rowToFileCursor(row: UsageFileRow): UsageFileCursor {
+  return {
+    path: row.path,
+    provider: row.provider === 'codex' ? 'codex' : 'claude',
+    sizeBytes: row.size_bytes,
+    mtimeMs: row.mtime_ms,
+    offsetBytes: row.offset_bytes,
+    lastScannedMs: row.last_scanned_ms,
+    parserVersion: row.parser_version ?? 0,
+    parseContext: readParseContext(row.parse_context),
+  };
+}
+
 /**
  * Persistence for the transcript index.
  *
@@ -58,25 +71,82 @@ function readParseContext(raw: string | null | undefined): CodexContextSnapshot 
  * uses for its sweeps.
  */
 export class UsageRepository {
+  private readStatements: ReturnType<UsageRepository['prepareReadStatements']> | null = null;
+  private writeStatements: ReturnType<UsageRepository['prepareWriteStatements']> | null = null;
+
   constructor(private db: Database) {}
+
+  private prepareReadStatements() {
+    return {
+      selectFileCursor: this.db.prepare('SELECT * FROM usage_files WHERE path = ?'),
+      selectAllFileCursors: this.db.prepare('SELECT * FROM usage_files'),
+    };
+  }
+
+  private prepareWriteStatements() {
+    return {
+      insertEvent: this.db.prepare(`
+        INSERT OR IGNORE INTO usage_events (
+          id, provider, timestamp_ms, model,
+          input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+          cache_creation_1h_tokens, agent_session_id, cwd, source_path
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+      deleteSmaller: this.db.prepare(`
+        DELETE FROM usage_events
+        WHERE id = ? AND (
+          output_tokens < ?
+          OR input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens < ?
+        )
+      `),
+      deleteFileEvents: this.db.prepare('DELETE FROM usage_events WHERE source_path = ?'),
+      upsertFile: this.db.prepare(`
+        INSERT INTO usage_files (
+          path, provider, size_bytes, mtime_ms, offset_bytes, last_scanned_ms,
+          parser_version, parse_context
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(path) DO UPDATE SET
+          provider = excluded.provider,
+          size_bytes = excluded.size_bytes,
+          mtime_ms = excluded.mtime_ms,
+          offset_bytes = excluded.offset_bytes,
+          last_scanned_ms = excluded.last_scanned_ms,
+          parser_version = excluded.parser_version,
+          parse_context = excluded.parse_context
+      `),
+    };
+  }
+
+  private preparedReads() {
+    if (!this.readStatements) {
+      this.readStatements = this.prepareReadStatements();
+    }
+    return this.readStatements;
+  }
+
+  private preparedWrites() {
+    if (!this.writeStatements) {
+      this.writeStatements = this.prepareWriteStatements();
+    }
+    return this.writeStatements;
+  }
 
   getFileCursor(path: string): UsageFileCursor | null {
     // SAFETY: The fixed SELECT * projection matches the usage_files schema.
-    const row = this.db
-      .prepare('SELECT * FROM usage_files WHERE path = ?')
-      .get(path) as UsageFileRow | undefined;
-    if (!row) return null;
+    const row = this.preparedReads().selectFileCursor.get(path) as UsageFileRow | undefined;
+    return row ? rowToFileCursor(row) : null;
+  }
 
-    return {
-      path: row.path,
-      provider: row.provider === 'codex' ? 'codex' : 'claude',
-      sizeBytes: row.size_bytes,
-      mtimeMs: row.mtime_ms,
-      offsetBytes: row.offset_bytes,
-      lastScannedMs: row.last_scanned_ms,
-      parserVersion: row.parser_version ?? 0,
-      parseContext: readParseContext(row.parse_context),
-    };
+  /** Load all stored file cursors in one query for full-scan passes. */
+  getAllFileCursors(): Map<string, UsageFileCursor> {
+    // SAFETY: The fixed SELECT * projection matches the usage_files schema.
+    const rows = this.preparedReads().selectAllFileCursors.all() as UsageFileRow[];
+    const cursors = new Map<string, UsageFileCursor>();
+    for (const row of rows) {
+      cursors.set(row.path, rowToFileCursor(row));
+    }
+    return cursors;
   }
 
   /**
@@ -96,76 +166,66 @@ export class UsageRepository {
     nowMs: number,
     { replaceExisting = false } = {}
   ): number {
-    const insert = this.db.prepare(`
-      INSERT OR IGNORE INTO usage_events (
-        id, provider, timestamp_ms, model,
-        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-        cache_creation_1h_tokens, agent_session_id, cwd, source_path
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const deleteSmaller = this.db.prepare(`
-      DELETE FROM usage_events
-      WHERE id = ? AND (
-        output_tokens < ?
-        OR input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens < ?
-      )
-    `);
+    return this.commitFiles([{ cursor, events, nowMs, replaceExisting }]);
+  }
 
-    const upsertFile = this.db.prepare(`
-      INSERT INTO usage_files (
-        path, provider, size_bytes, mtime_ms, offset_bytes, last_scanned_ms,
-        parser_version, parse_context
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(path) DO UPDATE SET
-        provider = excluded.provider,
-        size_bytes = excluded.size_bytes,
-        mtime_ms = excluded.mtime_ms,
-        offset_bytes = excluded.offset_bytes,
-        last_scanned_ms = excluded.last_scanned_ms,
-        parser_version = excluded.parser_version,
-        parse_context = excluded.parse_context
-    `);
+  /**
+   * Persist a batch of scanned files and their cursors in a single SQLite
+   * transaction so cold scans avoid per-file fsync overhead while keeping each
+   * file's events and cursor strictly atomic.
+   */
+  commitFiles(
+    entries: ReadonlyArray<{
+      cursor: UsageFileCursor;
+      events: Array<{ event: UsageEvent; byteOffset: number }>;
+      nowMs: number;
+      replaceExisting?: boolean;
+    }>,
+  ): number {
+    if (entries.length === 0) return 0;
+    const { insertEvent: insert, deleteSmaller, deleteFileEvents, upsertFile } = this.preparedWrites();
 
     const run = this.db.transaction(() => {
-      if (replaceExisting) this.db.prepare('DELETE FROM usage_events WHERE source_path = ?').run(cursor.path);
       let inserted = 0;
-      for (const { event, byteOffset } of events) {
-        const id = usageEventId(event, cursor.path, byteOffset);
-        const replaced = event.messageId
-          ? deleteSmaller.run(
-              id,
-              event.outputTokens,
-              event.inputTokens + event.outputTokens + event.cacheReadTokens + event.cacheCreationTokens
-            ).changes
-          : 0;
-        const result = insert.run(
-          id,
-          event.provider,
-          event.timestampMs,
-          event.model,
-          event.inputTokens,
-          event.outputTokens,
-          event.cacheReadTokens,
-          event.cacheCreationTokens,
-          event.cacheCreation1hTokens ?? 0,
-          event.agentSessionId,
-          event.cwd,
-          cursor.path
-        );
-        inserted += result.changes - replaced;
-      }
+      for (const { cursor, events, nowMs, replaceExisting = false } of entries) {
+        if (replaceExisting) deleteFileEvents.run(cursor.path);
+        for (const { event, byteOffset } of events) {
+          const id = usageEventId(event, cursor.path, byteOffset);
+          const replaced = event.messageId
+            ? deleteSmaller.run(
+                id,
+                event.outputTokens,
+                event.inputTokens + event.outputTokens + event.cacheReadTokens + event.cacheCreationTokens
+              ).changes
+            : 0;
+          const result = insert.run(
+            id,
+            event.provider,
+            event.timestampMs,
+            event.model,
+            event.inputTokens,
+            event.outputTokens,
+            event.cacheReadTokens,
+            event.cacheCreationTokens,
+            event.cacheCreation1hTokens ?? 0,
+            event.agentSessionId,
+            event.cwd,
+            cursor.path
+          );
+          inserted += result.changes - replaced;
+        }
 
-      upsertFile.run(
-        cursor.path,
-        cursor.provider,
-        cursor.sizeBytes,
-        cursor.mtimeMs,
-        cursor.offsetBytes,
-        nowMs,
-        cursor.parserVersion,
-        cursor.parseContext ? JSON.stringify(cursor.parseContext) : null
-      );
+        upsertFile.run(
+          cursor.path,
+          cursor.provider,
+          cursor.sizeBytes,
+          cursor.mtimeMs,
+          cursor.offsetBytes,
+          nowMs,
+          cursor.parserVersion,
+          cursor.parseContext ? JSON.stringify(cursor.parseContext) : null
+        );
+      }
 
       return inserted;
     });
