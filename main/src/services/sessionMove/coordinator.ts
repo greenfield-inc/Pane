@@ -415,7 +415,11 @@ export class MoveCoordinator {
     checks.push(...this.heldBackChecks(record), ...await this.leftOutChecks(record));
     // Tabs as the person counts them: terminals and chats (Explorer and Diff come along on their own).
     const tabCount = manifest.panes.reduce((sum, pane) => sum + pane.tabs.filter(tab => tab.type === 'terminal' || tab.type === 'chat').length, 0);
-    const bytes = await this.estimate(manifest);
+    const { bytes, missing } = await this.estimate(manifest, record);
+    if (missing.length > 0) {
+      const one = missing.length === 1;
+      checks.push({ id: 'conversations', level: 'warning', title: `${missing.join(', ')} ${one ? 'starts' : 'start'} without ${one ? 'its' : 'their'} conversation on ${target}`, detail: `Pane found no conversation on this computer that a move can carry for ${one ? 'this tab' : 'these tabs'}, which ${one ? 'runs' : 'run'} through a profile. A conversation ${one ? 'it has' : 'they have'} stays here.` });
+    }
     return { target, ready: !checks.some(check => check.level === 'block'), checks, paneCount: manifest.panes.filter(pane => pane.role === 'member').length, tabCount, bytes };
   }
 
@@ -436,8 +440,10 @@ export class MoveCoordinator {
     return checks.flat();
   }
 
-  private async estimate(manifest: MoveManifest): Promise<number> {
+  /** What the move will send, and the tabs run through a profile whose conversation isn't found. */
+  private async estimate(manifest: MoveManifest, record: OrchestrationSessionRecord): Promise<{ bytes: number; missing: string[] }> {
     let bytes = 0;
+    const missing: string[] = [];
     const add = async (file: string) => { bytes += await fs.promises.stat(file).then(stat => stat.size, () => 0); };
     for (const relative of manifest.sessionFolder.files) await add(path.join(manifest.sessionFolder.root, ...relative.split('/')));
     for (const pane of manifest.panes) {
@@ -446,9 +452,10 @@ export class MoveCoordinator {
         if (!id || !isFileStoreAgent(agent)) continue;
         const located = await locateConversation(agent, id, pane.worktreePath, 'x').catch(() => undefined);
         for (const source of located?.sources.values() ?? []) await add(source);
+        if (!located && tabAgentFarmLaunch(tab.state, manifest.sessionFolder.root, record.agentFarmSnapshot, { chats: profilesOn() })) missing.push(tab.title);
       }
     }
-    return bytes;
+    return { bytes, missing };
   }
 
   async fix({ sessionId, target, computerId, fix }: FixRequest): Promise<SessionMovePreflight> {
