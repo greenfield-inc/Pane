@@ -132,7 +132,7 @@ async function startPane({ archiveCleanup = false } = {}) {
     waker = createSessionWakerHost(services, agentCommands, orchestrationSessionManager);
     const started = registerNotifyHandlers(ipcMain, { configManager, sessionManager, getMainWindow: () => null, databaseService, approvalStore, orchestrationSessionManager }, registry);
     setupEventListeners(stub<AppServices>({
-      sessionManager, orchestrationSessionManager, claudeCodeManager: silent(), runCommandManager: silent(), gitStatusManager: silent(),
+      sessionManager, orchestrationSessionManager, claudeCodeManager: silent(), runCommandManager: silent(), gitStatusManager: stub<AppServices['gitStatusManager']>(Object.assign(new EventEmitter(), { getCachedStatus: () => null })),
     }));
     return started;
   };
