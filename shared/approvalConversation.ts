@@ -58,10 +58,22 @@ export function approvalRounds(item: NotifyItem): ApprovalRound[] {
   });
 }
 
-/** The rounds and everything said between them, oldest first. Words a version answered show in its round. */
+/**
+ * The rounds and everything said between them, oldest first. Words a version answered show in its round.
+ * A round needs no `putAs` where the person's own words since the round before are there to read.
+ */
 export function approvalTimeline(item: NotifyItem): Array<{ at: number; round: ApprovalRound } | { at: number; said: NotifyTalkEntry }> {
   const said = (item.talk ?? []).filter(entry => entry.version === undefined).map(entry => ({ at: entry.at, said: entry }));
-  return [...approvalRounds(item).map(round => ({ at: round.at, round })), ...said].sort((a, b) => a.at - b.at);
+  const timeline = [...approvalRounds(item).map(round => ({ at: round.at, round })), ...said].sort((a, b) => a.at - b.at);
+  let commented = false;
+  for (const entry of timeline) {
+    if ('said' in entry) commented ||= entry.said.by === undefined && entry.said.text !== '';
+    else {
+      if (commented) delete entry.round.putAs;
+      commented = false;
+    }
+  }
+  return timeline;
 }
 
 function currentVersion(item: NotifyItem): NotifyVersion {

@@ -669,7 +669,8 @@ surface: the round sends anything typed as a reply too,
 except on a permission prompt, whose note stays a note.
 
 **Comment, or submit and move on.** On a card its agent can answer in words, the
-column has a box with **Comment** (or ↩) and, under it, **Submit** (or ⌘↩):
+column has **Add a comment** under the last options, which opens a box with
+**Comment** (or ↩), and **Submit** (or ⌘↩) in the bar at the bottom:
 
 - A comment is typed as `comment: Q-20 → "…" [not an answer; reply: runpane
   notify --update Q-20 --what-changed "…"] (by you)`, or returned by the open
@@ -769,7 +770,7 @@ before versions were sent.
 | Waiting, no reply | Waiting |
 | Reply waiting for a busy reader | "<reader> is reading your reply…", naming the reader for every kind ("okta-sso-account", "The Doozy orchestrator") |
 | Reply delivered | "Taken as your answer" |
-| Updated | A short conversation under the options (`shared/approvalConversation.ts`): what you typed, the asker's What changed lines, and "Changed 2 options and 1 file · See what changed", which lists the differences. When Pane has no words of yours, the asker's `--asked` shows as the asker's, never as a quote. Earlier updates are behind "Show N earlier updates" (the phone's Activity). Only the list row says "Updated · ready again". A new version clears what was picked and keeps what was typed (D-653) |
+| Updated | A short conversation under the options (`shared/approvalConversation.ts`): what you typed, the asker's What changed lines, and "Changed 2 options and 1 file · See what changed", which lists the differences. When there are no words of yours to read above an answer, the asker's `--asked` shows as the asker's, never as a quote. On the computer one line runs from the options through each comment and change to "Add a comment", and a talk longer than six messages folds the older ones behind "Show N earlier comments" (the phone's Activity). Only the list row says "Updated · ready again". A new version clears what was picked and keeps what was typed (D-653) |
 | No reader | "No agent can read replies right now. You can still pick an option." |
 | A chat tab's built-in question | "Sent to <agent>": the typed reply is its answer |
 | A chat tab's built-in question that takes only its choices | "Sent to <agent>": words that name no choice skip the question and go to the chat as your message; beside a pick, the pick answers and the words follow as a message |

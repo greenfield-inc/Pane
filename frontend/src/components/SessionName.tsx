@@ -17,7 +17,7 @@ export function SessionName({ name, session, className }: SessionNameProps) {
   return (
     <span
       data-unread={unread || undefined}
-      className={cn('min-w-0 flex-1 truncate text-[length:var(--pane-sidebar-row-text,13px)] text-text-primary', unread && 'font-semibold', className)}
+      className={cn('min-w-0 flex-1 truncate text-text-primary', unread && 'font-semibold', className)}
     >
       {name}
     </span>

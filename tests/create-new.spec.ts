@@ -32,7 +32,7 @@ const PROFILES = { profiles: [
 const modelControl = (...options: Array<[string, string]>) => ({ model: { id: 'model', name: 'Model', category: 'model', currentValue: options[1][0], options: options.map(([value, name]) => ({ value, name })) } });
 const MODELS = {
   claude: modelControl(['default', 'Default (recommended)'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 5.5']),
-  codex: modelControl(['gpt-6-astra', 'GPT-6 Astra'], ['gpt-6-sol', 'GPT-6 Sol']),
+  codex: modelControl(['gpt-6.3-astra', 'GPT-6.3 Astra'], ['gpt-6-sol', 'GPT-6 Sol']),
 };
 
 const createInputs = (page: Page) => page.evaluate(() => {
@@ -451,14 +451,14 @@ test('a Session row shows its profile\'s avatar at the row\'s padding, and a spi
   await expect(row('plain').getByTestId('profile-avatar')).toHaveAttribute('aria-label', 'Codex, no profile');
   // A Session from before profiles shows its agent's logo.
   await expect(row('older').getByTestId('profile-avatar')).toHaveAttribute('aria-label', 'Claude, no profile');
-  // No reserved left slot: the avatar starts at the row's 8px padding and the name 8px after it.
+  // No reserved left slot: the avatar starts at the row's 8px padding and the name 6px after it, as in All machines.
   for (const id of ['profiled', 'plain', 'older']) {
     const button = await layoutBox(row(id));
     const name = await layoutBox(row(id).locator('span.truncate').first());
     const avatar = await layoutBox(row(id).getByTestId('profile-avatar'));
     expect(avatar.x - button.x).toBe(8);
     expect(avatar.width).toBe(16);
-    expect(name.x - button.x).toBe(8 + 16 + 8);
+    expect(name.x - button.x).toBe(8 + 16 + 6);
   }
   await expect(row('profiled').getByTestId('session-activity-icon')).toHaveAttribute('data-state', 'working');
   await expect(row('plain').getByTestId('session-activity-icon')).toHaveCount(0);
@@ -1164,7 +1164,7 @@ test('the model is picked in the composer\'s own menu, by agent, and reaches the
   await expect(shownModel(page)).toHaveText('Sonnet 5.5');
   await to(page).fill('codex');
   await to(page).press('Enter');
-  await expect(shownModel(page)).toHaveText('GPT-6 Astra');
+  await expect(shownModel(page)).toHaveText('GPT-6.3 Astra');
   await to(page).fill('claude');
   await to(page).press('Enter');
   await expect(shownModel(page)).toHaveText('Sonnet 5.5');
@@ -1196,7 +1196,7 @@ test('a linked computer offers its own models, and an older Pane there says to u
   await pickModel(page, 'Sonnet 5.5');
   await pickRunOn(page, 'old-box');
   const label = dialog(page).getByTestId('create-new-model');
-  await expect(label).toHaveText('Opus 5.5');
+  await expect(label).toHaveText('Opus 5.6');
   await label.hover();
   await expect(page.getByRole('tooltip')).toContainText('Update Pane on old-box');
   await pickRunOn(page, 'build-box');

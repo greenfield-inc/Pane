@@ -46,7 +46,7 @@ const snapshot: NotifySnapshot = {
 };
 useNotifyStore.setState({ snapshot });
 // SAFETY: a fixture config with the fields this screen reads.
-useConfigStore.setState({ config: { ...appearance, remoteDaemon: createDefaultRemoteDaemonConfig(), analytics: { enabled: false }, customCommands: [], defaultOrchestratorAgent: 'claude' } as AppConfig });
+useConfigStore.setState({ config: { ...appearance, remoteDaemon: createDefaultRemoteDaemonConfig(), analytics: { enabled: false, ...(params.get('git') !== 'none' && { gitUserName: 'Mara Ruiz' }) }, customCommands: [], defaultOrchestratorAgent: 'claude' } as AppConfig });
 
 const change = (id: string, next: Partial<NotifyItem>) => {
   const now = useNotifyStore.getState().snapshot!;

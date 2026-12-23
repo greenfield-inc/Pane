@@ -291,7 +291,7 @@ Chat tabs don't run in WSL projects or on SSH hosts.
 ## Adapters and versions
 
 The adapters ship inside Pane as exact dependencies in `package.json`:
-`claude-agent-acp` 0.100.0 and `codex-acp` 2.5.0. Nothing is downloaded.
+`claude-agent-acp` 0.119.2 and `codex-acp` 2.17.0. Nothing is downloaded.
 `scripts/verify-chat-adapters.js` fails a packaged build unless each bundled
 adapter starts and answers ACP `initialize`. A build missing its
 adapter says to reinstall Pane.
@@ -305,12 +305,16 @@ Predictions are live only. Reopening a conversation never replays one.
 Before a chat tab starts, `checkAgentCli`
 (`main/src/services/agentChat/adapterSetup.ts`) checks that the installed CLI
 it will run, in the tab's folder and environment, is at least the agent's
-`chat.minimumVersion`: Claude Code 2.1.316, Codex 0.165.0, Cursor 2026.10.22,
+`chat.minimumVersion`: Claude Code 2.1.355, Codex 0.179.0, Cursor 2026.10.22,
 OpenCode 1.18.14. An older one stops the tab with the command that updates it.
 Change an adapter pin only with its agent's `chat.minimumVersion`, and after
 running the chat tab suites against it.
 
 ## Full access
+
+A new Claude chat starts in the `permissions.defaultMode` of your Claude settings.
+With none set, it starts in **Auto** when the model supports it, as `claude` does in a
+terminal.
 
 Full access lets the agent act without asking (D-16). The agents config says
 how each agent gets it:
@@ -470,10 +474,10 @@ composer marks it in amber like a mode that never asks.
   **✓** stand where the mic was. ✕ throws the words away. ✓, the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on
   Windows and Linux) or Esc ends the recording, and the cleaned-up text joins the draft, unsent. Send, Queue or Enter pressed while it listens or cleans up the text
   ends the recording, and the message goes once its words are in the box; the button spins until then. When
-  no words come back, nothing is sent and the line above the box says why. With no voice key the mic reads **Set up dictation** and opens
-  Settings › Integrations; its **×** hides it on this device for good
+  no words come back, nothing is sent and the line above the box says why. With no voice key the mic has an amber dot and opens
+  Settings › Integrations; **Hide on this device** in its right-click menu takes it away
   (`pane-dictation-setup-hidden:v1` in local storage), and the mic comes back by itself once this
-  computer has a voice key. Where that label doesn't fit, it is the plain mic with an amber dot and no **×**. A message about the microphone or the voice service shows on a line above
+  computer has a voice key. A message about the microphone or the voice service shows on a line above
   the box, with the button that fixes it before **Dismiss**: **Open Settings** for a voice key, or the
   system's own settings for a microphone that did not open
   ([Microphone permission](CONTROLLERS.md#microphone-permission)). Right-click the mic for Live or Recorded and **Send when I stop** (off by default). Switching

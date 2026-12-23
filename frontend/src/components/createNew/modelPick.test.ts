@@ -31,8 +31,8 @@ describe('the model menu of a new Session', () => {
   });
 
   it('says why there is no menu: an older Pane, no chat yet, or an agent with no model Pane knows', () => {
-    expect(modelMenu({ ...target, runtimes: { distributions: [] } }, 'sonnet')).toMatchObject({ label: 'Opus 5.5', note: expect.stringContaining('Update Pane on build-box') });
-    expect(modelMenu({ ...target, agent: 'codex' }, 'sonnet')).toMatchObject({ label: 'GPT-6 Astra', note: expect.stringContaining('once a Codex chat has run') });
+    expect(modelMenu({ ...target, runtimes: { distributions: [] } }, 'sonnet')).toMatchObject({ label: 'Opus 5.6', note: expect.stringContaining('Update Pane on build-box') });
+    expect(modelMenu({ ...target, agent: 'codex' }, 'sonnet')).toMatchObject({ label: 'GPT-6.3 Astra', note: expect.stringContaining('once a Codex chat has run') });
     expect(modelMenu({ ...target, agent: 'cursor' }, undefined)).toBeUndefined();
   });
 });

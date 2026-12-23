@@ -1,12 +1,10 @@
 import { ListTodo } from 'lucide-react';
 import { cn } from '../../utils/cn';
+import { SIDEBAR_NAV_ROW } from '../sidebarRow';
 import { TodoStatusIcon } from './TodoStatusIcon';
 import { toggleTodos } from './todosNavigation';
 import { useTodosNav } from './useTodoEntries';
 import { useTodosEnabled } from '../../stores/todosStore';
-
-/** The sidebar row classes ProjectSessionList's other entries use (Approvals). */
-const ROW = 'mx-2 flex w-[calc(100%-1rem)] items-center gap-2 px-2 text-left transition-colors h-[var(--pane-sidebar-row-height,1.75rem)] my-[var(--pane-sidebar-row-gap,0px)] rounded-md text-[length:var(--pane-sidebar-row-text,13px)] hover:bg-surface-hover hover:text-text-primary';
 
 /**
  * Opens To-dos, and clicked again returns to the view you left (D-409). The Working spinner shows
@@ -27,7 +25,7 @@ export function TodosNavRow() {
       aria-label={nav.label}
       title={nav.label}
       onClick={toggleTodos}
-      className={cn(ROW, nav.open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary')}
+      className={cn(SIDEBAR_NAV_ROW, nav.open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary')}
     >
       <ListTodo className="h-3.5 w-3.5" aria-hidden="true" />
       <span>To-dos</span>

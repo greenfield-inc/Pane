@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
 import { dismissStartupDialogs, installSessionsFixture, layoutBox, paneFixture, sessionFixture } from './orchestrationSessionsFixture';
+import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import { collapseSidebar, projects, session } from './sidebarCompactFixture';
 
 test.describe('compact sidebar', () => {
@@ -640,4 +641,66 @@ test.describe('compact sidebar', () => {
     expect(lastBox && shortRailBox && lastBox.y + lastBox.height <= shortRailBox.y + shortRailBox.height).toBe(true);
     await lastPinned.click();
   });
+});
+
+test('rows and section headers are the same size with one computer and in All machines, and New keeps its gap', async ({ context }) => {
+  const at = '2026-12-16T12:00:00.000Z';
+  const sessions = [
+    sessionFixture('pinned', 'Spring launch', '', '', at, [], false, true),
+    ...Array.from({ length: 20 }, (_, index) => sessionFixture(`s${index}`, `Session ${index}`, '', '', at)),
+    { ...sessionFixture('asleep', 'Invoice export', '', '', at), snooze: { at, until: '2099-01-01T09:00:00.000Z' } },
+  ];
+  const project = { id: 1, name: 'book-shelf', path: '/code/book-shelf', active: true, created_at: at, updated_at: at };
+  const reads = (data: { projects: JsonObject[]; sessions: typeof sessions }) => ({
+    'sessions:get-all-with-projects': { success: true, data: data.projects },
+    'orchestration-sessions:list': { success: true, data: { sessions: data.sessions } },
+    'panels:agent-statuses': { success: true, data: [] },
+    'permission:getPending': { success: true, data: [] },
+    'notify:remote-snapshot': null,
+  });
+  const measureView = async (allMachines: boolean, headers: string[]) => {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1200, height: 700 });
+    await installSessionsFixture(page, sessions, [], {
+      projects: [project],
+      initialConfig: { theme: 'light', sessionProfilesEnabled: true },
+      computers: [{ id: 'build', label: 'build-box', routes: [{ id: 'public:https://build.test', kind: 'public', source: 'manual', baseUrl: 'https://build.test', token: 't' }] }],
+      machines: { initialPreferences: { sidebar_all_machines: String(allMachines) }, machineConnections: {
+        machines: [
+          { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
+          { id: 'build', label: 'build-box', kind: 'remote', status: 'online', offlineSince: null },
+        ],
+        reads: { local: reads({ projects: [{ ...project, sessions: [] }], sessions }), build: reads({ projects: [], sessions: [] }) },
+      } },
+    });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    const sidebar = page.getByTestId('sidebar');
+    const newRow = sidebar.getByRole('button', { name: 'New', exact: true });
+    if (allMachines) await expect(page.getByTestId('all-machines-sidebar')).toBeVisible();
+    const rows: Record<string, JsonObject> = {};
+    for (const name of ['New', 'Session 0', 'Session 1', 'book-shelf']) {
+      rows[name] = await sidebar.getByText(name, { exact: true }).first().evaluate(label => {
+        const row = label.closest('.h-9');
+        if (!row) throw new Error('The name is not in a sidebar row');
+        return { height: row.getBoundingClientRect().height, left: label.getBoundingClientRect().left, font: getComputedStyle(label).fontSize };
+      });
+    }
+    const carets: number[] = [];
+    for (const name of headers) {
+      const header = sidebar.getByRole('button', { name, exact: true });
+      carets.push((await layoutBox(header.locator('[data-section-caret]'))).x);
+    }
+    const list = sidebar.locator('.pane-sidebar-list');
+    const button = await layoutBox(newRow);
+    const gap = (await layoutBox(list)).y - (button.y + button.height);
+    return { rows, carets: [...new Set(carets)], gap };
+  };
+  const one = await measureView(false, ['Pinned', 'Sessions', 'Snoozed 1', 'Projects']);
+  expect(one.rows['Session 0']).toMatchObject({ height: 36, font: '14.5px' });
+  expect(one.carets).toHaveLength(1);
+  // The list scrolls under New, so its own edge keeps the gap at every scroll position.
+  expect(one.gap).toBe(8);
+
+  expect(await measureView(true, ['Pinned', 'Sessions', 'Projects'])).toEqual(one);
 });

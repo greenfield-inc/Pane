@@ -855,9 +855,7 @@ export class ConfigManager extends EventEmitter {
     return path.join(this.configDir, 'sessions.db');
   }
 
-  getAnthropicApiKey(): string | undefined {
-    return this.config.anthropicApiKey;
-  }
+
 
   getSystemPromptAppend(): string | undefined {
     return this.config.systemPromptAppend;
