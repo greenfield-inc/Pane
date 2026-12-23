@@ -451,14 +451,14 @@ test('a Session row shows its profile\'s avatar at the row\'s padding, and a spi
   await expect(row('plain').getByTestId('profile-avatar')).toHaveAttribute('aria-label', 'Codex, no profile');
   // A Session from before profiles shows its agent's logo.
   await expect(row('older').getByTestId('profile-avatar')).toHaveAttribute('aria-label', 'Claude, no profile');
-  // No reserved left slot: the avatar starts at the row's 8px padding and the name 8px after it.
+  // No reserved left slot: the avatar starts at the row's 8px padding and the name 6px after it, as in All machines.
   for (const id of ['profiled', 'plain', 'older']) {
     const button = await layoutBox(row(id));
     const name = await layoutBox(row(id).locator('span.truncate').first());
     const avatar = await layoutBox(row(id).getByTestId('profile-avatar'));
     expect(avatar.x - button.x).toBe(8);
     expect(avatar.width).toBe(16);
-    expect(name.x - button.x).toBe(8 + 16 + 8);
+    expect(name.x - button.x).toBe(8 + 16 + 6);
   }
   await expect(row('profiled').getByTestId('session-activity-icon')).toHaveAttribute('data-state', 'working');
   await expect(row('plain').getByTestId('session-activity-icon')).toHaveCount(0);
