@@ -26,7 +26,7 @@ import { PromoteChatButton } from './PromoteChatButton';
 import { focusChatSoon } from '../../services/regionFocus';
 import { SwitchToChatPaletteEntry } from './SwitchToChat';
 import { CustomCommandForm } from './CustomCommandForm';
-import type { CustomCommand } from '../../types/config';
+import type { CustomCommand } from '../../../../shared/types/config';
 import { AgentFarmProfileDialog } from '../chatTab/AgentFarmProfileDialog';
 import type { WorktreeFileSyncEntry } from '../../../../shared/types/worktreeFileSync';
 import { ADD_TOOL_MENU_VIEWPORT_MARGIN, placeAddToolMenu, truncateCustomCommandLabel } from './addToolMenuLayout';
