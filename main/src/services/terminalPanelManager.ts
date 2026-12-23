@@ -4013,6 +4013,19 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   /**
+   * For a terminal whose foreground can't be read (readForegroundAgent is undefined): whether an agent still seems
+   * to be at its prompt. Its input box is on screen and the shell Pane started is running something. A WSL shell's
+   * programs run inside the distro, out of Pane's sight, so there the last screen of an agent that quit passes too.
+   */
+  async seemsAtAgentPrompt(panelId: string): Promise<boolean> {
+    const terminal = this.terminals.get(panelId);
+    if (!terminal || terminal.destroying || !this.showsInputBox(terminal)) return false;
+    if (terminal.isWSL) return true;
+    // A process table that can't be read says nothing either way.
+    return this.listShellPrograms(terminal.pty.pid).then(programs => programs.length > 0, () => true);
+  }
+
+  /**
    * The program in the foreground of a panel's PTY. Undefined on Windows, WSL
    * and ptyHost terminals, where node-pty cannot name it.
    */

@@ -2,6 +2,7 @@ import type { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { chatRefused, typeIntoLocalTab } from '../ipc/notify';
 import { chatPausedMarkOf, pausedMarkOf, type TerminalPausedMark } from '../../../shared/types/panels';
 import { reasonOf } from '../../../shared/paneError';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { AgentMessageHost } from './agentMessages/agentMessageService';
 import { getChatTabManager } from './chatTabs';
 import type { OrchestrationSessionManager } from './orchestrationSessionManager';
@@ -11,6 +12,8 @@ import { terminalPanelManager } from './terminalPanelManager';
 
 /** How long after a run went out its agent may still read as idle. */
 const SETTLE_MS = 10_000;
+
+const resumedSchema = boundary.object({ readiness: boundary.optional(boundary.object({ ok: boundary.boolean })) });
 
 /** Binds triggers to the running Pane: they reach a Session's agent the way Send later does. */
 export function createTriggerHost(
@@ -26,6 +29,15 @@ export function createTriggerHost(
   const agentPanel = (sessionId: string) => {
     const panelId = sessions.todoSessionInfo(sessionId)?.orchestratorPanelId;
     return panelId ? panelManager.getPanel(panelId) : undefined;
+  };
+
+  /**
+   * Windows, WSL and the PTY host can't say what runs in a tab. A run goes there the way Loops sent theirs: once
+   * the agent is ready at its own input box, waiting up to 30 seconds for it.
+   */
+  const readyInTab = async (panelId: string): Promise<boolean> => {
+    const { readiness } = decodeBoundary(await commandRegistry.invoke('runpane:panels:resume', [{ panelId, waitReady: true }]), resumedSchema);
+    return readiness?.ok === true && terminalPanelManager.seemsAtAgentPrompt(panelId);
   };
 
   return {
@@ -60,10 +72,12 @@ export function createTriggerHost(
           : { state: 'sent' };
       }
       // `wanted` keeps it out of a composer that holds the person's own unsent text.
-      const typed = await typeIntoLocalTab(commandRegistry, panel.id, text, { wanted: () => true });
+      const wanted = () => true;
+      let typed = await typeIntoLocalTab(commandRegistry, panel.id, text, { wanted });
+      if (typed === 'unsupported' && await readyInTab(panel.id)) typed = await typeIntoLocalTab(commandRegistry, panel.id, text, { wanted, foregroundUnread: true });
       if (typed === 'delivered') return { state: 'sent' };
       if (typed === 'gone') return { state: 'failed', reason: 'This Session has no agent tab.' };
-      if (typed === 'unsupported') return { state: 'failed', reason: 'Pane can\'t see whether an agent is at its prompt in this terminal, so it typed nothing.' };
+      if (typed === 'unsupported') return { state: 'failed', reason: 'Pane saw no agent ready at its prompt in this terminal, so it typed nothing. Open the Session and start its agent there again.' };
       return { state: 'busy' };
     },
 

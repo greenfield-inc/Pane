@@ -1045,6 +1045,26 @@ describe('program status reports (OSC 7501)', () => {
     expect((await claude.terminal.screenEmulator.refresh()).programStatus).toBeNull();
   });
 
+  it('where the foreground can\'t be read, an agent seems at its prompt only while its input box shows and its shell runs something', async () => {
+    let programs = [4242];
+    access.listShellPrograms = async () => programs;
+    const fixture = attach('claude');
+    const box = '─'.repeat(40);
+    fixture.data(`\x1b[2J\x1b[H${box}\r\n❯ \r\n${box}\r\n  ? for shortcuts`);
+    await pollAgentStatus();
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+
+    // Claude quit, and its last frame is still on screen.
+    programs = [];
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(false);
+    // The programs of a WSL tab run inside the distro, where Pane can't list them.
+    Object.assign(fixture.terminal, { isWSL: true });
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+    fixture.data('\x1b[2J\x1b[Huser@pc:~/repo$ ');
+    await pollAgentStatus();
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(false);
+  });
+
   it('on Windows, ends a running record once the shell is running nothing', async () => {
     let descendants = [4242];
     const listed = vi.fn(async () => descendants);

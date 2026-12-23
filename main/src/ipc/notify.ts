@@ -416,9 +416,10 @@ const CHAT_POLL_MS = 100;
  * A command left running in the background can keep the agent's status at working after its turn
  * ends. `busy` means try again later. Pane checks `wanted` again right before the send
  * and before each Enter (submitOnlyToAgent). With it, a chat send the agent
- * refuses at once is `busy` too.
+ * refuses at once is `busy` too. `foregroundUnread` also types where Pane can't see what runs in the tab;
+ * only a caller that checked the tab some other way passes it.
  */
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted }: { wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted, foregroundUnread = false }: { wanted?: () => boolean; foregroundUnread?: boolean } = {}): Promise<TabTypeOutcome> {
   const panel = panelManager.getPanel(panelId);
   // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
   if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
@@ -431,9 +432,9 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     const status = reported === 'working' && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : reported;
     if (status !== 'idle') return 'busy';
     const agentInForeground = await terminalPanelManager.readForegroundAgent(panelId);
-    // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it never types (F-7).
-    if (agentInForeground === undefined) return 'unsupported';
-    if (!tabTakesText(status, agentInForeground)) return 'busy';
+    // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it types no answer or reply (F-7).
+    if (agentInForeground === undefined && !foregroundUnread) return 'unsupported';
+    if (!tabTakesText(status, agentInForeground ?? true)) return 'busy';
     // The Session waker checks its own staged text. Other messages need an empty prompt.
     if (reported === 'working' && !wanted && composerFor(panelId, undefined) !== 'empty') return 'busy';
   }
