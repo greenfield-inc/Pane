@@ -256,32 +256,30 @@ export function connectedOf(item: NotifyItem): NotifyConnected {
   return { kind: 'machine', id: item.machineId ?? 'local', name: source.name };
 }
 
-/** What shows beside the selected item. */
-export type Beside =
-  | { kind: 'session'; sessionId: string; paneId: string; name: string }
-  | { kind: 'pane'; paneId: string; panelId?: string; name: string }
-  | { kind: 'machine'; machineId: string; machine: string; connected: NotifyConnected }
-  | { kind: 'none'; name?: string };
+/** The Session or Pane an approval was asked in, and the tab that asked. */
+export interface ApprovalPlace {
+  kind: 'session' | 'pane';
+  id: string;
+  name: string;
+  /** The Pane that holds its tabs: a Session's hidden one, or the Pane itself. */
+  paneId: string;
+  panelId?: string;
+}
 
 /**
- * An orchestrator's item (and an older machine's mirror of a worker's question) shows its Session,
- * as does an old Autopilot item about one; a worker's question or a standalone Pane's shows the asking
- * Pane. An item from any machine other than the one the app is on (`activeMachineId`, `local` for
- * this computer) shows that machine's context instead, in both directions, and never mounts a
- * terminal here.
+ * Where an approval came from, on whichever machine that is: a worker's or a standalone Pane's is its Pane,
+ * any other its Session. None when no tab asked it, Autopilot did, or its asker is gone.
  */
-export function besideOf(item: NotifyItem, activeMachineId: string): Beside {
-  const machineId = item.machineId ?? 'local';
-  const connected = connectedOf(item);
-  if (machineId !== activeMachineId) return { kind: 'machine', machineId, machine: item.machine ?? 'this computer', connected };
-  // Pane closed it because its asker is gone, or Autopilot (now removed) asked it: there is no Session or Pane to mount.
-  if (item.closed?.by === 'pane' || connected.kind === 'autopilot') return { kind: 'none', name: connected.name };
+export function approvalPlace(item: NotifyItem): ApprovalPlace | undefined {
   const { source } = item;
-  const orchestrator = source.session?.orchestrator || item.originKind === 'orchestrator';
-  if (source.paneId && !source.autopilot && !orchestrator && !item.relay) return { kind: 'pane', paneId: source.paneId, panelId: source.panelId, name: source.name };
-  if (connected.kind === 'session') return { kind: 'session', sessionId: connected.id, paneId: connected.paneId, name: todoPlace(item) ?? connected.name };
-  if (connected.kind === 'pane') return { kind: 'pane', paneId: connected.id, name: connected.name };
-  return { kind: 'none', name: connected.name };
+  if (!source.panelId || source.autopilot || item.summaryOf || item.closed?.by === 'pane') return undefined;
+  const connected = connectedOf(item);
+  const inSession = source.session?.orchestrator || item.originKind === 'orchestrator' || item.relay || source.paneId === source.session?.paneId;
+  if (source.paneId && !inSession) return { kind: 'pane', id: source.paneId, name: source.name, paneId: source.paneId, panelId: source.panelId };
+  // An older machine's mirror is asked by its worker, whose tab isn't one of the Session's.
+  if (connected.kind === 'session') return { kind: 'session', id: connected.id, name: todoPlace(item) ?? connected.name, paneId: connected.paneId, panelId: item.relay ? undefined : source.panelId };
+  if (connected.kind === 'pane') return { kind: 'pane', id: connected.id, name: connected.name, paneId: connected.id, panelId: source.panelId };
+  return undefined;
 }
 
 /** An older machine's mirror of a worker's question: it says where the answer goes, in one line. */

@@ -198,11 +198,9 @@ function focusInside(container: HTMLElement): boolean {
 /**
  * The focused tile of the Session layout, if Sessions are shown. Focus that
  * enters any other tile selects that tile's Session, so whatever Enter or a
- * tab key moves focus to is looked for only inside this one. A Session shown
- * beside something else (an approval's origin, `data-session-inline`) is not
- * a layout tile.
+ * tab key moves focus to is looked for only inside this one.
  */
-const LAYOUT_TILE = '[data-session-tile]:not([data-session-inline])';
+const LAYOUT_TILE = '[data-session-tile]';
 
 function focusedSessionTile(): HTMLElement | null {
   return queryShown(`${LAYOUT_TILE}[data-session-focused="true"]`)[0] ?? null;
@@ -340,8 +338,7 @@ export function approvalColumnTabCount(column: HTMLElement): number {
 
 /**
  * The tab keys (next, previous, a number) show another of the column's tabs:
- * Decide, Explainer, the references, the origin chat. Focus stays
- * in the column; if it was in the tab that went away, it lands on the tab
+ * Decide, Explainer, the references. Focus stays in the column; if it was in the tab that went away, it lands on the tab
  * just shown, so the next tab key still reaches Pane (an Explainer frame or a
  * page would keep it).
  */

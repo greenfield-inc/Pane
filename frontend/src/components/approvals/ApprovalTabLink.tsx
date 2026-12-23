@@ -6,7 +6,7 @@ import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { viewLive } from '../../../../shared/utils/streamChoice';
 import { isMachineDimmed, useAllMachinesStore } from '../../stores/allMachinesStore';
 import { showActionError } from '../../stores/errorStore';
-import { AskingTab } from './ApprovalOrigin';
+import { AskingTab } from './AskingTab';
 import { openTabInPane, openTabOnMachine, tabLinkPlace, tabLinkTarget } from './tabLinkOpen';
 
 /**
@@ -69,7 +69,7 @@ export function ApprovalTabLink({ item, link }: { item: NotifyItem; link: Notify
   const shownMachine = activeMachineId === LOCAL_MACHINE_ID ? undefined : machine;
   return (
     <div className="absolute inset-0 flex flex-col" data-testid="approval-tab-link" data-panel-id={link.panel}>
-      <AskingTab paneId={link.pane} panelId={link.panel} exact machine={shownMachine} header={(name, panel) => <TabLinkHeader link={link} name={name} panel={panel} machine={shownMachine} />} />
+      <AskingTab paneId={link.pane} panelId={link.panel} machine={shownMachine} header={(name, panel) => <TabLinkHeader link={link} name={name} panel={panel} machine={shownMachine} />} />
     </div>
   );
 }

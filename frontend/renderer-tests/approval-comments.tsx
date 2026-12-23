@@ -73,5 +73,5 @@ function Hotkeys() {
 }
 useNavigationStore.setState({ activeView: 'notify' });
 createRoot(document.getElementById('root')!).render(
-  <ThemeProvider><Hotkeys /><div className="flex h-screen"><ApprovalsView paneView={null} /></div></ThemeProvider>,
+  <ThemeProvider><Hotkeys /><div className="flex h-screen"><ApprovalsView /></div></ThemeProvider>,
 );

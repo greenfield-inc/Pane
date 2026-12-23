@@ -1951,6 +1951,10 @@ export const SessionView = memo(() => {
     return <SshView />;
   }
 
+  if (activeView === 'notify') {
+    return <ApprovalsView />;
+  }
+
   if (activeView === 'todos' && todosOn) {
     return <TodosView />;
   }
@@ -1980,7 +1984,6 @@ export const SessionView = memo(() => {
     </div>
     : null;
 
-  // The Pane's own shell: the main area, or Approvals' right side beside a worker's or a standalone Pane's item.
   const paneShell = activeSession && !paneLoading ? (
     <div className="pane-session-shell flex-1 flex flex-col overflow-hidden bg-bg-primary">
       <LiveRegion mode={activeSession.status === 'error' ? 'assertive' : 'polite'}>
@@ -2320,7 +2323,6 @@ export const SessionView = memo(() => {
     </div>
   ) : null;
 
-  if (activeView === 'notify') return <ApprovalsView paneView={paneLoading ?? paneShell} />;
   if (paneLoading) return paneLoading;
   if (!paneShell) return <HomePage />;
   return paneShell;

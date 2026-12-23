@@ -5,7 +5,7 @@ import type { OrchestrationSessionSummary } from '../../../../shared/types/orche
 import { streamChoices } from '../../../../shared/utils/streamChoice';
 import { usePanelStore } from '../../stores/panelStore';
 import type { MachineOpenOutcome } from '../../utils/machineRowActions';
-import { openTabInPane, openTabOnMachine, tabLinkPlace, tabLinkTarget } from './tabLinkOpen';
+import { openApprovalPlace, openTabInPane, openTabOnMachine, tabLinkPlace, tabLinkTarget } from './tabLinkOpen';
 
 const link = tabLink('Open Stripe sign-in', 'worker', 'signin-tab', true);
 
@@ -58,6 +58,15 @@ describe("where a card's tab link opens (#1975)", () => {
     expect(usePanelStore.getState().activationRequests.worker).toBeUndefined();
     usePanelStore.getState().setPanels('worker', [{ id: 'signin-tab', sessionId: 'worker', type: 'browser', title: 'Stripe sign-in', state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } }]);
     expect(usePanelStore.getState().activationRequests.worker).toMatchObject({ sessionId: 'worker', panelId: 'signin-tab' });
+  });
+
+  it("goes to another machine's Session or Pane on that machine, then to the tab that asked", async () => {
+    const open = vi.fn(() => Promise.resolve<MachineOpenOutcome>({ kind: 'opened' }));
+    await openApprovalPlace({ ...target, paneId: 'worker', panelId: 'signin-tab' }, 'studio', LOCAL_MACHINE_ID, open);
+    expect(open).toHaveBeenCalledWith('studio', target);
+    expect(usePanelStore.getState().activationRequests.worker).toBeUndefined();
+    usePanelStore.getState().setPanels('worker', [{ id: 'signin-tab', sessionId: 'worker', type: 'browser', title: 'Stripe sign-in', state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } }]);
+    expect(usePanelStore.getState().activationRequests.worker).toMatchObject({ panelId: 'signin-tab' });
   });
 
   it('brings nothing forward when the switch fails', async () => {

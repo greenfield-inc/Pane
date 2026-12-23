@@ -63,7 +63,9 @@ export function isHardToUndo(item: Pick<NotifyItem, 'hardToUndo' | 'title' | 'ch
 export function answersFirst(item: NotifyItem, picks: readonly string[], text: string): string | null {
   const picked = picks.find(Boolean);
   if (!item.takesComments || !picked || submitsAnswer(item, text) || !isHardToUndo(item)) return null;
-  return `${wordsReader(item)} answers your comment before acting on “${picked}”.`;
+  return text.trim()
+    ? `Submits your comment. ${wordsReader(item)} answers it before acting on “${picked}”.`
+    : `${wordsReader(item)} answers your comment before acting on “${picked}”.`;
 }
 
 /** What the person hears once a submission with words is in. */

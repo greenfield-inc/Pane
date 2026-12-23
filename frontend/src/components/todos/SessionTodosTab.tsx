@@ -11,7 +11,6 @@ import { cn } from '../../utils/cn';
 import { relativeAge } from '../notify/notifyFormat';
 import { useNow } from '../notify/useNow';
 import { ApprovalColumn } from '../approvals/ApprovalColumn';
-import { ApprovalOrigin } from '../approvals/ApprovalOrigin';
 import { NewTodoDialog } from './NewTodoDialog';
 import { TodoPage } from './page/TodoPage';
 import { TodoStatusIcon } from './TodoStatusIcon';
@@ -453,7 +452,6 @@ function TodoApproval({ sessionId, itemId, order, inChat, onSelect, onBack }: To
         order={order}
         onSelect={onSelect}
         inChat={inChat}
-        renderOrigin={(item) => <ApprovalOrigin item={item} />}
         onDone={onBack}
       />
     </div>

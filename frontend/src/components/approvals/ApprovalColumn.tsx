@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
-import { AppWindow, ArrowLeft, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitPullRequest, Globe, Loader2, Sparkles, X } from 'lucide-react';
+import { AppWindow, ArrowLeft, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitBranch, GitPullRequest, Globe, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
 import { isTabLink, mainTabLink, notifyAnswerCommand, type NotifyCommand, type NotifyItem, type NotifyLink } from '../../../../shared/types/notify';
 import { ApprovalTabLink } from './ApprovalTabLink';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
@@ -21,7 +21,8 @@ import { openImageViewer } from './imageViewer/imageViewerStore';
 import { SUMMARY_TAB_KEY, linkTabKey } from './imageViewer/useApprovalImages';
 import { linkedFileReadsHere } from './machineDoc';
 import { ItemCloseForm, NotifyCard } from '../notify/NotifyCard';
-import { relayReadOnlyLine } from './approvalGroups';
+import { approvalPlace, relayReadOnlyLine, type ApprovalPlace } from './approvalGroups';
+import { openApprovalPlace } from './tabLinkOpen';
 import { relativeAge } from '../notify/notifyFormat';
 import { Tooltip } from '../ui/Tooltip';
 import { Kbd } from '../ui/Kbd';
@@ -64,8 +65,8 @@ import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './
 
 /**
  * The approval column (P3, D-243): one tabbed column, shared by a Session and the
- * Approvals screen. Decide first, with the pager and one reply box; then Explainer,
- * each reference, and the chat where it was asked.
+ * Approvals screen. Decide first, with the pager and one reply box; then Explainer
+ * and each reference. Go to Session, or Go to Pane, opens the place it came from.
  */
 export interface ApprovalColumnProps {
   surface: ApprovalSurface;
@@ -77,10 +78,8 @@ export interface ApprovalColumnProps {
   /** ✕'s words ("Back to doozy-overhaul", "Close split", "Back to the Stack"); none: no ✕. */
   closeLabel?: string;
   onClose?: () => void;
-  /** The panel the person is already in: its origin tab is left out. */
+  /** The panel the person is already in: an approval it asked has nowhere to go to. */
   inChat?: string;
-  /** The chat where it was asked, for the origin tab. */
-  renderOrigin?: (item: NotifyItem) => ReactNode;
   /**
    * Beside a split (a Session's column): whether keyboard focus is in it. Its active tab then
    * carries the accent only while it has focus, like a split's (D-249, D-335). Unset: always.
@@ -162,7 +161,7 @@ const TONE_BOX = {
   info: 'bg-status-info/10',
 } satisfies Record<ReplyLine['tone'], string>;
 
-export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, onClose, inChat, renderOrigin, focused, items: given, onDone }: ApprovalColumnProps) {
+export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, onClose, inChat, focused, items: given, onDone }: ApprovalColumnProps) {
   const stored = useNotifyStore((state) => state.snapshot?.items);
   const items = given ?? stored;
   const byId = useMemo(() => new Map((items ?? []).map((item) => [item.id, item])), [items]);
@@ -171,7 +170,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, o
   const openNested = useApprovalColumnStore((state) => state.openNested);
   const item = byId.get(itemId);
   const nested = open?.itemId === itemId && open.nested ? byId.get(open.nested) : undefined;
-  const allTabs = useMemo(() => (item ? cardTabs(item, inChat) : []), [item, inChat]);
+  const allTabs = useMemo(() => (item ? cardTabs(item) : []), [item]);
   const tab = allTabs.find((candidate) => candidate.key === (open?.itemId === itemId ? open.tab : 'qa')) ?? allTabs[0];
   const files = allTabs.filter((candidate): candidate is LinkCardTab => candidate.kind === 'link');
   const shownTabs = headerTabs(allTabs, item?.todo?.moreAttachments);
@@ -243,10 +242,12 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, o
     );
   }
 
+  const place = approvalPlace(item);
   return (
     // Focusable, so its ← → keys belong to it alone; clicking anywhere in it gives it focus.
     <div ref={rootRef} role="region" aria-label={`Approval: ${item.title}`} tabIndex={-1} data-focus-entry={focused !== undefined || undefined} onKeyDown={cardKey} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg-primary outline-none" data-testid={APPROVAL_COLUMN_ID} data-surface={surface} data-item-id={item.id} data-narrow={narrow || undefined}>
-      <ColumnHeader narrow={narrow} index={index} total={pager.length} closeLabel={closeLabel} onClose={onClose} onStep={step}>
+      <ColumnHeader narrow={narrow} index={index} total={pager.length} closeLabel={closeLabel} onClose={onClose} onStep={step}
+        goTo={place && place.panelId !== inChat ? { place, onGo: () => void openApprovalPlace(place, item.machineId ?? activeMachineId, activeMachineId) } : undefined}>
         <TabBar tabs={shownTabs} active={grouped && tab?.kind === 'link' ? 'files' : tab?.key ?? 'qa'} focused={focused} narrow={narrow} onPick={pickTab} menuFor={menuFor} trailing={expandId && <ExpandButton id={expandId} className="mr-1 self-center" />} />
       </ColumnHeader>
       {grouped && tab?.kind === 'link' && <FileChips item={item} files={files} active={tab.key} onPick={pickTab} menuFor={menuFor} />}
@@ -268,7 +269,6 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, o
         {tab?.kind === 'link' && 'approval' in tab.link && <LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={resolveApprovalLink(items ?? [], item, tab.link.approval)} onOpenApproval={(id) => openNested(surface, itemId, id)} />}
         {tab?.kind === 'link' && isTabLink(tab.link) && <ApprovalTabLink key={tab.key} item={item} link={tab.link} />}
         {tab?.kind === 'link' && !('approval' in tab.link) && expandId && <ExpandableRegion id={expandId} label={tab.label}><LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} />{expandedBar}{expanded && <ApprovalImageViewer item={item} />}</ExpandableRegion>}
-        {tab?.kind === 'origin' && (renderOrigin?.(item) ?? <p className="p-6 text-[13px] text-text-tertiary">Asked in {item.source.name}.</p>)}
       </ApprovalCardMotion>
       {/* Pane's image viewer covers the approval's own split; inside an expanded page, the page (D-680). */}
       {!expanded && <ApprovalImageViewer item={item} />}
@@ -329,12 +329,15 @@ function Chip({ chip, testId }: { chip: NonNullable<CardChip>; testId?: string }
 export { Chip as ApprovalChip, KeyTip as ApprovalKeyTip, SentBefore as ApprovalSentBefore };
 
 /** The one row above the card: its place among the others, its tabs, and the way out. */
-function ColumnHeader({ index, total, closeLabel, onClose, onStep, narrow = false, children }: {
-  index: number; total: number; closeLabel?: string; onClose?: () => void; onStep: (direction: 1 | -1) => void; narrow?: boolean; children?: ReactNode;
+function ColumnHeader({ index, total, closeLabel, onClose, onStep, goTo, narrow = false, children }: {
+  index: number; total: number; closeLabel?: string; onClose?: () => void; onStep: (direction: 1 | -1) => void; goTo?: { place: ApprovalPlace; onGo: () => void }; narrow?: boolean; children?: ReactNode;
 }) {
+  const goLabel = goTo?.place.kind === 'session' ? 'Go to Session' : 'Go to Pane';
+  const GoIcon = goTo?.place.kind === 'session' ? MessageSquare : GitBranch;
+  const headerButton = 'my-2 inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded px-1.5 text-text-secondary hover:bg-surface-hover hover:text-text-primary';
   const stepButton = cn('inline-flex h-7 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-40', narrow ? 'w-6' : 'w-7');
   return (
-    <div className="flex shrink-0 items-start border-b border-border-primary px-2.5 text-[13px]" data-testid="approval-column-header">
+    <div className="flex shrink-0 items-start border-b border-border-primary px-2.5 text-[13px] [container-type:inline-size]" data-testid="approval-column-header">
       <div className={cn('flex h-11 shrink-0 items-center', narrow ? 'mr-1' : 'mr-3 gap-0.5')}>
         <Tooltip content={<KeyTip label="Previous approval" keys="←" />} side="bottom">
           <button type="button" className={stepButton} aria-label="Previous approval" disabled={total < 2} onClick={() => onStep(-1)} {...approvalStepProps('previous')}><ChevronLeft className="h-4 w-4" aria-hidden="true" /></button>
@@ -345,9 +348,15 @@ function ColumnHeader({ index, total, closeLabel, onClose, onStep, narrow = fals
         </Tooltip>
       </div>
       {children}
+      {goTo && (
+        <button type="button" onClick={goTo.onGo} aria-label={goLabel} title={`${goLabel}: ${goTo.place.name}`} className={cn(headerButton, 'ml-auto')} data-testid="approval-go-to">
+          <GoIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="hidden [@container(min-width:440px)]:inline">{goLabel}</span>
+        </button>
+      )}
       {onClose && closeLabel && (
         <button type="button" onClick={onClose} aria-label={closeLabel} title={closeLabel}
-          className="my-2 ml-auto inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded px-1.5 text-text-secondary hover:bg-surface-hover hover:text-text-primary" data-testid="approval-column-close">
+          className={cn(headerButton, !goTo && 'ml-auto')} data-testid="approval-column-close">
           <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           {!narrow && <span className="max-w-[180px] truncate">{closeLabel}</span>}
         </button>
@@ -645,7 +654,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     <Tooltip content={<KeyTip label={attach.copying ? 'Submit, once the files are copied' : 'Submit'} keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />} side="top">
       <button type="button" disabled={submitDisabled} onClick={() => void say(true)}
         className="inline-flex h-8 shrink-0 items-center rounded-lg bg-interactive px-4 text-[13.5px] font-medium text-text-on-interactive hover:bg-interactive-hover disabled:opacity-50" data-testid="approval-submit">
-        Submit
+        {questions.length > 0 && going.trim() ? 'Submit with comment' : 'Submit'}
       </button>
     </Tooltip>
   );
@@ -761,8 +770,9 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
           )}
           {waiting && closing && !composing && <ItemCloseForm item={item} onCommand={(command) => { void closeItem(command); }} onCancel={() => setClosing(false)} className="mt-2" />}
           {waiting && !closing && (
-            <div className={cn('flex items-center gap-3', !(composing && talks) && 'mt-2')}>
-              <p className="min-w-0 flex-1 text-[12.5px] text-text-tertiary" role="status" data-testid="approval-reply-hint">
+            <div className={cn('flex flex-wrap items-center justify-end gap-x-3 gap-y-2', !(composing && talks) && 'mt-2')}>
+              {/* A column too narrow for the line beside the buttons gives it a row of its own. */}
+              <p className="min-w-0 flex-1 basis-[160px] text-[12.5px] text-text-tertiary" role="status" data-testid="approval-reply-hint">
                 {!hasAnswer && item.agentPrompt ? 'A permission prompt takes one of its options.' : !hasAnswer && item.optionsOnly ? 'This question takes one of its options.'
                   : first ? first
                   : hasAnswer || (talks && open) ? <>{sendKeys ? <><Kbd size="xs">{formatKeyDisplay(sendKeys)}</Kbd> {talks ? 'submits' : 'sends'}</> : talks ? 'Submits' : 'Sends'} {sendingWords(item, picks, talks && open ? 'open' : going) ?? 'your comment'}</>
