@@ -1,0 +1,27 @@
+/* The talk under an approval's options (ApprovalConversation.tsx): one line down the left, broken around each mark. */
+.talk-row { display:grid; grid-template-columns:26px minmax(0,1fr); column-gap:12px; --mark-size:26px; --mark-drop:0px; --talk-line:color-mix(in srgb,var(--color-text-primary) 30%,var(--color-bg-primary)); }
+.talk-row[data-small] { --mark-size:22px; }
+.talk-row:has(> .talk-body > .talk-box) { --mark-drop:6px; }
+.talk-body { min-width:0; padding-top:16px; }
+/* An answer's name is centred on its mark. */
+.talk-body > .talk-words { padding-top:2px; }
+.talk-rail { display:flex; flex-direction:column; align-items:center; gap:4px; }
+.talk-rail::before,.talk-row:not(:last-of-type) > .talk-rail::after { content:''; width:2px; background:var(--talk-line); }
+.talk-rail::before { flex:none; height:calc(12px + var(--mark-drop)); }
+.talk-rail::after { flex:1; }
+.talk-mark { display:flex; flex:none; align-items:center; justify-content:center; width:26px; height:var(--mark-size); }
+/* Add a comment: at rest a plus and plain words; in use, the person's badge and the box. */
+.talk-add { --mark-drop:9px; }
+.talk-add .talk-plus { display:none; border:1px dashed var(--talk-line); }
+.talk-add:has(.reply-box[data-resting]:not(:focus-within)) { --mark-drop:2px; }
+.talk-add:has(.reply-box[data-resting]:not(:focus-within)) .talk-mark { display:none; }
+.talk-add:has(.reply-box[data-resting]:not(:focus-within)) .talk-plus { display:flex; }
+.reply-box[data-resting]:not(:focus-within) .chat-composer { padding:0; border-color:transparent; border-width:0; background:transparent; box-shadow:none; }
+.reply-box[data-resting]:not(:focus-within) .reply-box-row > :not(.chat-input-box) { display:none; }
+.chat-tab.reply-box[data-resting]:not(:focus-within) .chat-input { padding-inline:0; font-size:14px; font-weight:500; cursor:pointer; }
+.reply-box[data-resting]:not(:focus-within) .chat-input::placeholder { color:var(--color-text-secondary); }
+.reply-box[data-resting]:not(:focus-within) .chat-input:hover::placeholder { color:var(--color-text-primary); }
+@media (pointer:coarse) {
+  .talk-add { --mark-drop:13px; }
+  .talk-add:has(.reply-box[data-resting]:not(:focus-within)) { --mark-drop:9px; }
+}

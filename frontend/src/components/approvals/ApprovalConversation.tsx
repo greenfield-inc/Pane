@@ -1,24 +1,30 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { CircleAlert, Clock, LoaderCircle, Pencil, User } from 'lucide-react';
+import { ChevronsUpDown, CircleAlert, Clock, LoaderCircle, MessageSquare, Pencil, Plus, User } from 'lucide-react';
 import type { NotifyItem, NotifyTalkEntry } from '../../../../shared/types/notify';
 import { approvalTimeline, type ApprovalRound, type VersionChange } from '../../../../shared/approvalConversation';
 import { isSubmission, speakerName, talkLine, type TalkLine } from '../../../../shared/approvalTalk';
 import { cn } from '../../utils/cn';
+import { initialsOf } from '../../utils/initials';
 import { runPauseAction } from '../../utils/pause';
+import { useConfigStore } from '../../stores/configStore';
 import { relativeAge } from '../notify/notifyFormat';
 import { getCliBrandIcon } from '../ui/brandIconRegistry';
 import '../agentChat/agentChat.css';
+import './approvalTalk.css';
+
+/** A longer talk folds the messages before these. */
+const SHOWN_MESSAGES = 6;
 
 /**
- * Under an approval's options: what the person said, what the agent answered, what each new version
- * changed, and where the person's last words stand. Nothing when nobody said or changed anything.
- * Updates before the latest one fold away at first. `saying` is a comment still on its way to the host.
+ * Under an approval's options, on one line that starts at them: what the person said, what the agent
+ * answered, what each new version changed, where the person's last words stand, and `add`, the box for
+ * the next comment. Nothing when there is none of these. `saying` is a comment still on its way to the host.
  */
-export function ApprovalConversation({ item, now, saying }: { item: NotifyItem; now: number; saying?: string }) {
+export function ApprovalConversation({ item, now, saying, add }: { item: NotifyItem; now: number; saying?: string; add?: ReactNode }) {
   const [showAll, setShowAll] = useState(false);
   const timeline = approvalTimeline(item);
   // New words keep the end of the talk in view: always one's own, an agent's only when it was in view.
-  const end = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLSpanElement>(null);
   const height = useRef(0);
   useEffect(() => {
     const scroller = end.current?.closest('[data-testid="approval-qa"]');
@@ -30,15 +36,18 @@ export function ApprovalConversation({ item, now, saying }: { item: NotifyItem; 
   // What an older screen sent as a reply, until the version that answers it.
   const pending = item.state === 'waiting' && !isSubmission(item) ? item.reply : undefined;
   const status = saying ? { text: `Sending to ${item.source.agent}`, moving: true, tone: 'muted' as const } : talkLine(item);
-  if (timeline.length === 0 && !pending?.text && !saying) return null;
-  const latest = timeline.reduce((last, entry, at) => ('round' in entry ? at : last), 0);
-  const hidden = showAll ? 0 : latest;
+  if (timeline.length === 0 && !pending?.text && !saying && !add) return null;
+  const messages = (entries: typeof timeline) => entries.reduce((total, entry) => total + ('round' in entry && entry.round.said ? 2 : 1), 0);
+  const hidden = showAll ? 0 : Math.max(0, timeline.findIndex((_, at) => at === timeline.length - 1 || messages(timeline.slice(at)) <= SHOWN_MESSAGES));
+  const earlier = messages(timeline.slice(0, hidden));
   return (
-    <section aria-label="Conversation" className="mt-5 flex flex-col gap-3.5 border-t border-border-primary pt-4" data-testid="approval-conversation">
+    <section aria-label="Conversation" className={cn(item.ui === 'ask' && 'mt-3')} data-testid="approval-conversation">
       {hidden > 0 && (
-        <button type="button" onClick={() => setShowAll(true)} className="self-start text-[13px] text-interactive-on-tint hover:underline" data-testid="approval-conversation-earlier">
-          Show {hidden} earlier {hidden === 1 ? 'update' : 'updates'}
-        </button>
+        <TalkRow small mark={<ChevronsUpDown className="h-4 w-4" />}>
+          <button type="button" onClick={() => setShowAll(true)} className="text-[14px] leading-[22px] text-interactive-on-tint hover:underline" data-testid="approval-conversation-earlier">
+            Show {earlier} earlier {earlier === 1 ? 'comment' : 'comments'}
+          </button>
+        </TalkRow>
       )}
       {timeline.slice(hidden).map((entry) => ('round' in entry
         ? <Round key={`v${entry.round.version}`} round={entry.round} item={item} now={now} />
@@ -46,23 +55,61 @@ export function ApprovalConversation({ item, now, saying }: { item: NotifyItem; 
       {pending?.text && <You at={relativeAge(pending.at, now)}>{pending.text}</You>}
       {saying && <You>{saying}</You>}
       {status && <TalkStatus line={status} item={item} />}
-      <div ref={end} className="-mt-3.5" aria-hidden="true" />
+      {add}
+      <span ref={end} aria-hidden="true" />
     </section>
+  );
+}
+
+/** One stop on the line: its mark, and what it says beside it. `small` marks have no badge. */
+function TalkRow({ mark, small, testId, children }: { mark: ReactNode; small?: boolean; testId?: string; children: ReactNode }) {
+  return (
+    <div className="talk-row" data-small={small} data-testid={testId}>
+      <div className="talk-rail text-text-tertiary" aria-hidden="true">{small ? <span className="talk-mark">{mark}</span> : mark}</div>
+      <div className="talk-body">{children}</div>
+    </div>
+  );
+}
+
+/** The person: their initials from the git name Pane keeps, else a person. */
+function PersonBadge() {
+  const initials = initialsOf(useConfigStore((state) => state.config?.analytics?.gitUserName));
+  return <span className="talk-mark rounded-full bg-interactive/[0.16] text-[11px] font-semibold text-interactive-on-tint" data-testid="approval-person">{initials || <User className="h-3.5 w-3.5" />}</span>;
+}
+
+function AgentMark({ item }: { item: NotifyItem }) {
+  return <span className="talk-mark rounded-[7px] bg-[var(--color-text-primary)] text-[var(--color-bg-primary)]">{getCliBrandIcon(item.source.agent, 'h-4 w-4') ?? <MessageSquare className="h-3.5 w-3.5" />}</span>;
+}
+
+/** The line's end: a plus until the box is used, then the person's badge beside it. */
+export function AddComment({ onOpen, children }: { onOpen: () => void; children: ReactNode }) {
+  return (
+    <div className="talk-row talk-add" data-testid="approval-add-comment">
+      <div className="talk-rail" aria-hidden="true">
+        <button type="button" tabIndex={-1} onClick={onOpen} className="talk-mark talk-plus rounded-full text-text-secondary"><Plus className="h-3.5 w-3.5" /></button>
+        <PersonBadge />
+      </div>
+      <div className="talk-body">{children}</div>
+    </div>
   );
 }
 
 function You({ at, children, note }: { at?: string; children: ReactNode; note?: string }) {
   return (
-    <Message icon={<User className="h-3.5 w-3.5" />} name="You" at={at} testId="approval-said">
-      {children && <p className="whitespace-pre-wrap">{children}</p>}
-      {note && <p className="text-[13px] text-text-secondary">{note}</p>}
-    </Message>
+    <TalkRow mark={<PersonBadge />} testId="approval-said">
+      <div className="talk-box rounded-xl border border-border-primary bg-surface-secondary px-3.5 py-2">
+        <Words name="You" at={at}>
+          {children && <p className="whitespace-pre-wrap">{children}</p>}
+          {note && <p className="text-[13px] text-text-secondary">{note}</p>}
+        </Words>
+      </div>
+    </TalkRow>
   );
 }
 
 function Said({ said, item, now }: { said: NotifyTalkEntry; item: NotifyItem; now: number }) {
   const at = relativeAge(said.at, now);
-  if (said.by) return <Message icon={agentIcon(item)} name={speakerName(item, said.by)} at={at} testId="approval-answered"><p className="whitespace-pre-wrap">{said.text}</p></Message>;
+  if (said.by) return <Answer item={item} by={said.by} at={at}><p className="whitespace-pre-wrap">{said.text}</p></Answer>;
   const picks = said.picks?.filter(Boolean) ?? [];
   return <You at={at} note={said.submitted && (picks.length > 0 ? `Submitted with ${picks.map(pick => `“${pick}”`).join(' and ')}` : 'Submitted')}>{said.text}</You>;
 }
@@ -72,12 +119,9 @@ function TalkStatus({ line, item }: { line: TalkLine; item: NotifyItem }) {
   const Icon = line.moving ? LoaderCircle : line.tone === 'warning' ? CircleAlert : Clock;
   const start = item.elsewhere || item.unreachable ? undefined : line.start;
   return (
-    <div className="grid grid-cols-[22px_1fr] gap-x-2.5" data-testid="approval-talk-status" data-moving={line.moving} role="status">
-      <span className="flex h-[22px] w-[22px] items-center justify-center text-text-tertiary" aria-hidden="true">
-        <Icon className={cn('h-4 w-4', line.moving && 'chat-spin', line.tone === 'warning' && 'text-status-warning-on-tint')} />
-      </span>
-      <div className={cn('min-w-0 text-[14px] leading-[22px]', line.tone === 'warning' ? 'text-status-warning-on-tint' : 'text-text-secondary')}>
-        <p>{line.text}</p>
+    <TalkRow mark={<AgentMark item={item} />}>
+      <div className={cn('text-[14px] leading-[26px]', line.tone === 'warning' ? 'text-status-warning-on-tint' : 'text-text-secondary')} data-testid="approval-talk-status" data-moving={line.moving} role="status">
+        <p>{line.text} <span className="ml-1 inline-flex h-4 w-4 items-center justify-center align-[-3px]" aria-hidden="true"><Icon className={cn('h-3.5 w-3.5', line.moving && 'chat-spin')} /></span></p>
         {start && (
           <button type="button" onClick={() => void runPauseAction({ kind: 'panel', id: start }, false)} data-testid="approval-start-agent"
             className="mt-1.5 inline-flex h-8 items-center rounded-lg border border-border-secondary px-3 text-[13px] font-medium text-text-primary hover:bg-surface-hover">
@@ -85,12 +129,8 @@ function TalkStatus({ line, item }: { line: TalkLine; item: NotifyItem }) {
           </button>
         )}
       </div>
-    </div>
+    </TalkRow>
   );
-}
-
-function agentIcon(item: NotifyItem): ReactNode {
-  return getCliBrandIcon(item.source.agent, 'h-3.5 w-3.5') ?? <Pencil className="h-3 w-3" />;
 }
 
 function Round({ round, item, now }: { round: ApprovalRound; item: NotifyItem; now: number }) {
@@ -100,14 +140,13 @@ function Round({ round, item, now }: { round: ApprovalRound; item: NotifyItem; n
   return (
     <>
       {said && <You>{said}</You>}
-      <Message icon={agentIcon(item)} name={speakerName(item, round.by)} at={at} testId="approval-answered">
+      <Answer item={item} by={round.by} at={at}>
         {putAs && <p className="text-[13px] text-text-secondary" data-testid="approval-put-as">On your question, as the agent put it: {putAs}</p>}
         {lines.length === 1 ? <p>{lines[0]}</p> : <ul className="list-disc pl-5">{lines.map((line, index) => <li key={index}>{line}</li>)}</ul>}
-      </Message>
+      </Answer>
       {summary && (
-        <div className="grid grid-cols-[22px_1fr] gap-x-2.5 text-[13px] leading-5 text-text-tertiary" data-testid="approval-changes">
-          <span className="flex h-5 items-center justify-center" aria-hidden="true"><Pencil className="h-3.5 w-3.5" /></span>
-          <div className="min-w-0">
+        <TalkRow small mark={<Pencil className="h-4 w-4" />} testId="approval-changes">
+          <div className="text-[14px] leading-[22px] text-text-secondary">
             {summary} · <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="text-interactive-on-tint hover:underline" data-testid="approval-see-changes">{open ? 'Hide' : 'See'} what changed</button>
             {open && (
               <div className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-text-secondary" data-testid="approval-diff">
@@ -115,7 +154,7 @@ function Round({ round, item, now }: { round: ApprovalRound; item: NotifyItem; n
               </div>
             )}
           </div>
-        </div>
+        </TalkRow>
       )}
     </>
   );
@@ -132,14 +171,15 @@ function Change({ change: { kind, label, was, words } }: { change: VersionChange
   );
 }
 
-function Message({ icon, name, at, testId, children }: { icon: ReactNode; name: string; at?: string; testId: string; children: ReactNode }) {
+function Answer({ item, by, at, children }: { item: NotifyItem; by: string; at: string; children: ReactNode }) {
+  return <TalkRow mark={<AgentMark item={item} />} testId="approval-answered"><Words name={speakerName(item, by)} at={at}>{children}</Words></TalkRow>;
+}
+
+function Words({ name, at, children }: { name: string; at?: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[22px_1fr] gap-x-2.5" data-testid={testId}>
-      <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-surface-tertiary text-text-secondary" aria-hidden="true">{icon}</span>
-      <div className="min-w-0 break-words text-[14px] leading-[1.55] text-text-primary">
-        <p className="text-[13px] font-semibold leading-[22px]">{name}{at && <span className="ml-1.5 font-normal text-text-tertiary">{at}</span>}</p>
-        {children}
-      </div>
+    <div className="talk-words break-words text-[14px] leading-[22px] text-text-primary">
+      <p className="font-semibold">{name}{at && <span className="ml-1.5 font-normal text-text-tertiary">{at}</span>}</p>
+      {children}
     </div>
   );
 }

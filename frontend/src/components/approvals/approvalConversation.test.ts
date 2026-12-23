@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { approvalRounds } from '../../../../shared/approvalConversation';
+import { approvalRounds, approvalTimeline } from '../../../../shared/approvalConversation';
 import { sendingWords } from '../../../../shared/approvalReply';
 
 const card: NotifyItem = {
@@ -43,6 +43,21 @@ describe('approvalRounds', () => {
     expect(folded.changes).toEqual([]);
     expect(folded.summary).toBeUndefined();
     expect(approvalRounds({ ...card, version: 1, versions: undefined, revision: undefined })).toEqual([]);
+  });
+});
+
+describe('approvalTimeline', () => {
+  const asked: NotifyItem = { ...card, revision: { ...card.revision!, asked: 'Can it fold?', at: 9 } };
+  const putAs = (item: NotifyItem) => approvalTimeline(item).flatMap(entry => ('round' in entry ? [entry.round.putAs] : []));
+  it("repeats the question only where the person's own comment isn't above the answer", () => {
+    expect(putAs(asked)).toEqual(['Can it fold?']);
+    expect(putAs({ ...asked, talk: [{ id: 'c', text: 'can it fold??', at: 5, state: 'delivered', ended: 'answered' }, { id: 'a', text: 'Looking.', at: 6, by: 'checkout' }] })).toEqual([undefined]);
+    // A pick sent with no words says nothing to read.
+    expect(putAs({ ...asked, talk: [{ id: 'c', text: '', submitted: true, picks: ['Bar'], at: 5 }] })).toEqual(['Can it fold?']);
+    // A comment an earlier version answered isn't about this one.
+    const { revision, ...first } = asked;
+    const three: NotifyItem = { ...first, version: 3, revision: { ...revision!, asked: 'And on a tablet?', at: 20 }, versions: [...card.versions!, { version: 2, title: card.title, at: 9, revision }], talk: [{ id: 'c', text: 'can it fold??', at: 5 }] };
+    expect(putAs(three)).toEqual([undefined, 'And on a tablet?']);
   });
 });
 
