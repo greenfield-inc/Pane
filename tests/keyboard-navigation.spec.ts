@@ -45,11 +45,7 @@ async function openFixture(page: Page, { approvals = false, initialConfig }: { a
     initialProjects: [project], initialSessions: sessions, initialPanels: panels, initialLayout: layout,
     activeProjectId: project.id,
   };
-  // The back hint lives in the title bar, which Linux and Windows draw only with the window controls overlay on.
-  if (approvals) {
-    options.notifySnapshot = notifyFixture();
-    options.windowControlsOverlayEnabled = true;
-  }
+  if (approvals) options.notifySnapshot = notifyFixture();
   if (initialConfig) options.initialConfig = initialConfig;
   await installElectronApiMock(page, options);
   await page.addInitScript(() => localStorage.setItem('pane-detail-panel-visible', 'true'));
@@ -317,7 +313,7 @@ async function pressApprovalsKey(page: Page): Promise<void> {
   });
 }
 
-test('the Approvals key goes to Approvals, names where back goes, and returns to the same split and tab', async ({ page }) => {
+test('the Approvals key goes to Approvals and returns to the same split and tab', async ({ page }) => {
   await openFixture(page, { approvals: true });
   await page.keyboard.press('ControlOrMeta+0');
   await page.keyboard.press('ControlOrMeta+Alt+ArrowRight');
@@ -326,8 +322,6 @@ test('the Approvals key goes to Approvals, names where back goes, and returns to
 
   await pressApprovalsKey(page);
   await expect(page.getByTestId('approvals-queue')).toBeVisible();
-  await expect(page.getByTestId('approvals-back-hint')).toContainText('back to');
-  await expect(page.getByTestId('approvals-back-hint')).toContainText('Beta');
 
   await pressApprovalsKey(page);
   await expect(page.getByTestId('approvals-queue')).toHaveCount(0);

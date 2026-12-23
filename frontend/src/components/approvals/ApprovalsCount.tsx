@@ -11,13 +11,11 @@ import { useSessionTodoScope } from '../../stores/todosStore';
  * opens the Session's newest ready-again approval, or its first waiting one (J15); the row's own
  * click opens the Session.
  */
-export function SessionApprovalsCount({ sessionId, machineId, otherwise, opensApprovals = false, collapseWhenEmpty = false }: {
+export function SessionApprovalsCount({ sessionId, machineId, otherwise, opensApprovals = false }: {
   sessionId: string;
   machineId?: string;
   otherwise: ReactNode;
   opensApprovals?: boolean;
-  /** Hidden when empty, so it takes no flex gap and a working spinner reaches the row's end (T-63, Profiles on). */
-  collapseWhenEmpty?: boolean;
 }) {
   // Its to-dos' approvals (their own hidden Sessions' too) count on its row, each once (T-22).
   const todos = useSessionTodoScope(sessionId, machineId);
@@ -25,7 +23,7 @@ export function SessionApprovalsCount({ sessionId, machineId, otherwise, opensAp
   const waiting = useSessionApprovals(sessionId, machineId);
   const ready = readyCount(waiting);
   return (
-    <span className={`pointer-events-none ml-auto inline-flex h-[18px] shrink-0 items-center justify-end gap-1.5${collapseWhenEmpty ? ' empty:hidden' : ''}`} data-testid="session-approvals-slot">
+    <span className="pointer-events-none ml-auto inline-flex h-[18px] shrink-0 items-center justify-end gap-1.5" data-testid="session-approvals-slot">
       {count > 0 && ready > 0 && (
         <span className="flex h-2 w-2 items-center justify-center" aria-label={`${ready} ready again`} data-testid="session-approvals-ready-dot">
           <span className="h-1.5 w-1.5 rounded-full bg-status-info" />

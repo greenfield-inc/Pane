@@ -158,7 +158,7 @@ span.chat-model { color:var(--color-text-secondary,var(--chat-foreground)); back
 .chat-attach-alert > div { flex:1; align-self:stretch; min-width:0; max-height:min(20vh,10rem); overflow-y:auto; white-space:pre-line; overflow-wrap:anywhere; }
 @media (max-width:480px), (pointer:coarse) {
   /* At the popover's initial .96 scale a 46px row still offers a 44px target. */
-  .composer-menu button:not([role=switch]),.chat-composer .chat-commands [role=option] { min-height:46px; }
+  .composer-menu button:not([role=switch]),.chat-commands [role=option] { min-height:46px; }
   .composer-menu.terminal-shortcuts button { min-width:46px; }
   .chat-input { font-size:16px; }
   .chat-composer-actions:not([data-layout]) :is(.chat-model,.chat-plus,.chat-send) { min-width:44px; min-height:44px; }
@@ -208,9 +208,9 @@ span.chat-model { color:var(--color-text-secondary,var(--chat-foreground)); back
   .composer-chevron {
     transition:transform var(--composer-menu) var(--composer-glide) !important;
   }
-  .composer-menu[data-side=top],.chat-composer .chat-commands { --composer-offset:4px; }
-  .chat-composer .chat-commands { transform-origin:bottom left; }
-  .composer-menu[data-side][data-state=open],.composer-menu[role=listbox],.chat-composer .chat-commands {
+  .composer-menu[data-side=top],.chat-commands { --composer-offset:4px; }
+  .chat-commands { transform-origin:bottom left; }
+  .composer-menu[data-side][data-state=open],.composer-menu[role=listbox],.chat-commands {
     animation:composer-pop var(--composer-menu) var(--composer-glide);
   }
   .composer-menu.pane-glass[data-state=closed] { animation-timing-function:var(--composer-glide); }

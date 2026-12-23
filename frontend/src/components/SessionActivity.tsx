@@ -141,5 +141,5 @@ export function SessionActivityCount({ blocked, working, panes }: { blocked: num
   if (blocked > 0) return <span className="pr-1 text-[10px] tabular-nums text-status-error">{blocked} need{blocked === 1 ? 's' : ''} input</span>;
   if (working > 0) return null;
   if (panes === 0) return null;
-  return <span className="pr-1 text-[10px] tabular-nums text-text-muted">{panes}</span>;
+  return <span className="text-[12px] tabular-nums text-text-tertiary">{panes}</span>;
 }
