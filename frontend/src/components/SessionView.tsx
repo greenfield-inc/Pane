@@ -1521,6 +1521,7 @@ export const SessionView = memo(() => {
   }, []);
 
   const hook = useSessionView(activeSession);
+  const activeSessionIdRef = useCommittedRef(activeSession?.id);
 
   // Handler to open set tracking dialog
   const handleOpenSetTracking = async () => {
@@ -1531,8 +1532,8 @@ export const SessionView = memo(() => {
         API.sessions.getRemoteBranches(activeSession.id),
         API.sessions.getUpstream(activeSession.id)
       ]);
-      // Guard against stale responses if session changed during async call
-      if (activeSession.id !== sessionIdAtStart) return;
+      // The person may have opened another Pane while Git answered.
+      if (activeSessionIdRef.current !== sessionIdAtStart) return;
       if (branchesResponse.success && branchesResponse.data) {
         setRemoteBranches(branchesResponse.data);
       }
@@ -1547,9 +1548,10 @@ export const SessionView = memo(() => {
 
   const handleSelectUpstream = async (branch: string) => {
     if (!activeSession) return;
+    const sessionIdAtStart = activeSession.id;
     setShowSetTrackingDialog(false);
     const success = await hook.handleSetUpstream(branch);
-    if (success) {
+    if (success && activeSessionIdRef.current === sessionIdAtStart) {
       setCurrentUpstream(branch);
     }
   };
