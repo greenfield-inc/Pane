@@ -1,0 +1,37 @@
+# Answer a Notify question from Home's Approvals, on its approval screen. Before running, ask one
+# on the dev host and leave it waiting: `PANE_SESSION_ID=<pane-id> node
+# packages/runpane/dist/cli.js notify --pane-dir <pane-dir> --ui approve
+# --title "Run the migration?"` (see native/README.md).
+appId: com.dcouple.pane.mobile
+name: Answer a Notify question
+---
+- runFlow: subflows/signed-in.yaml
+- tapOn:
+    id: home-approvals
+- extendedWaitUntil:
+    visible:
+      id: approvals-section
+    timeout: 20000
+- tapOn:
+    id: "notify-row-[^-]+(-[^-]+){4}"
+- extendedWaitUntil:
+    visible:
+      id: approval-card
+    timeout: 10000
+- assertVisible:
+    id: notify-title
+- assertVisible:
+    id: approval-position
+- tapOn:
+    id: notify-approve
+- tapOn:
+    id: notify-reply-send
+- assertVisible:
+    id: notify-sent
+# It stays, showing what was sent, until the person goes on; nothing else waits here.
+- tapOn:
+    id: approval-back
+- extendedWaitUntil:
+    notVisible:
+      id: "notify-row-.*"
+    timeout: 15000

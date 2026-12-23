@@ -11,8 +11,11 @@ import type {
   PanelSplitNode,
   PanelLayoutNode,
   SessionPanelLayout,
+  ToolPanel,
 } from '../../../shared/types/panels';
 import {
+  applyPanelReplacements,
+  placeCreatedPanel,
   primaryGroup,
   allGroups,
   allPanelIds,
@@ -33,6 +36,8 @@ import {
   subsetInsertIndex,
   mergeAllGroups,
   placePanelInSplit,
+  showPanelInSplit,
+  placeLeadingSideTab,
 } from './panelLayout';
 
 // ---------------------------------------------------------------------------
@@ -413,12 +418,85 @@ describe('placePanelInSplit', () => {
   });
 });
 
+describe('placeLeadingSideTab', () => {
+  it('opens a split to the right of a lone conversation, with the tab shown', () => {
+    const root = requireSplit(placeLeadingSideTab(group('g1', ['agent']), 'overview'));
+    expect(root.direction).toBe('row');
+    expect(allGroups(root).map(g => [g.panelIds, g.activePanelId])).toEqual([[['agent'], 'agent'], [['overview'], 'overview']]);
+  });
+
+  it('goes first in the right split, keeping the tab already selected there', () => {
+    const root = placeLeadingSideTab(split('s1', 'row', [group('g1', ['agent']), group('g2', ['plan', 'report'], 'report')]), 'overview');
+    expect(findGroup(root, 'g1')?.panelIds).toEqual(['agent']);
+    expect(findGroup(root, 'g2')).toMatchObject({ panelIds: ['overview', 'plan', 'report'], activePanelId: 'report' });
+  });
+
+  it('goes into the top group of a right split that is itself split', () => {
+    const root = placeLeadingSideTab(split('s1', 'row', [group('g1', ['agent']), split('s2', 'column', [group('g2', ['plan']), group('g3', ['notes'])])]), 'overview');
+    expect(findGroup(root, 'g2')?.panelIds).toEqual(['overview', 'plan']);
+    expect(findGroup(root, 'g3')?.panelIds).toEqual(['notes']);
+  });
+
+  it('opens a right split beside the conversation when the layout is only split top and bottom', () => {
+    const root = placeLeadingSideTab(split('s1', 'column', [group('g1', ['agent']), group('g2', ['plan'])]), 'overview');
+    expect(findGroupContainingPanel(root, 'overview')?.panelIds).toEqual(['overview']);
+    expect(findGroup(root, 'g2')?.panelIds).toEqual(['plan']);
+  });
+
+  it('opens a split right of the conversation when the person moved it to the right', () => {
+    const root = placeLeadingSideTab(split('s1', 'row', [group('g1', ['plan']), group('g2', ['agent'])]), 'overview', 'agent');
+    expect(allGroups(root).map(g => [g.panelIds, g.activePanelId])).toEqual([[['plan'], 'plan'], [['agent'], 'agent'], [['overview'], 'overview']]);
+  });
+
+  it('leaves the tab where the person put it', () => {
+    const root = group('g1', ['agent', 'overview']);
+    expect(placeLeadingSideTab(root, 'overview')).toBe(root);
+  });
+});
+
+describe('showPanelInSplit', () => {
+  it('moves a reopened page out of the conversation group into a new side group', () => {
+    const root = showPanelInSplit(group('g1', ['agent', 'notes'], 'agent'), 'notes');
+    expect(allGroups(root).map(g => [g.panelIds, g.activePanelId])).toEqual([[['agent'], 'agent'], [['notes'], 'notes']]);
+    expect(requireSplit(root).direction).toBe('row');
+  });
+
+  it('moves it into the existing side group as the shown tab', () => {
+    const root = showPanelInSplit(split('s1', 'row', [group('g1', ['agent', 'notes']), group('g2', ['plan'])]), 'notes');
+    expect(allGroups(root).map(g => [g.id, g.panelIds, g.activePanelId])).toEqual([
+      ['g1', ['agent'], 'agent'],
+      ['g2', ['plan', 'notes'], 'notes'],
+    ]);
+  });
+
+  it('leaves a page already in a side group where it is', () => {
+    const root = split('s1', 'row', [group('g1', ['agent']), group('g2', ['plan', 'notes'], 'plan')]);
+    expect(showPanelInSplit(root, 'notes')).toBe(root);
+  });
+
+  it('leaves the only tab of the conversation group in place rather than emptying it', () => {
+    const root = split('s1', 'row', [group('g1', ['notes']), group('g2', ['plan'])]);
+    expect(showPanelInSplit(root, 'notes')).toBe(root);
+  });
+
+  it('places a page missing from the layout beside the conversation', () => {
+    const root = showPanelInSplit(group('g1', ['agent']), 'page');
+    expect(allGroups(root).map(g => g.panelIds)).toEqual([['agent'], ['page']]);
+  });
+});
+
 describe('reconcile', () => {
   it('opens orphans marked for split beside the primary group', () => {
     const { layout: result, changed } = reconcile(layoutOf(group('g1', ['agent'])), ['agent', 'tab', 'page'], new Set(['page']));
     expect(changed).toBe(true);
     const groups = allGroups(result.root);
     expect(groups.map(g => g.panelIds)).toEqual([['agent', 'tab'], ['page']]);
+  });
+
+  it('adds a page opened elsewhere to the side group without replacing its tab', () => {
+    const layout = layoutOf(split('s1', 'row', [group('g1', ['agent']), group('g2', ['v'], 'v')]));
+    const { layout: result } = reconcile(layout, ['agent', 'v', 'page'], new Set(['page']));
+    expect(allGroups(result.root).map(g => [g.panelIds, g.activePanelId])).toEqual([[['agent'], 'agent'], [['v', 'page'], 'v']]);
   });
 
   it('rebuilds an empty layout with agent-opened pages beside the conversation', () => {
@@ -429,6 +507,17 @@ describe('reconcile', () => {
   it('uses the first page as the primary group when only split panels remain', () => {
     const { layout: result } = reconcile(createSingleGroupLayout([], null), ['plan', 'report'], new Set(['plan', 'report']));
     expect(allGroups(result.root).map(g => g.panelIds)).toEqual([['plan'], ['report']]);
+  });
+
+  it('places never-placed agent pages in a remembered layout without moving placed tabs or focus', () => {
+    // The person dragged 'old' (an agent page) into the conversation group and focused the side group.
+    const remembered = layoutOf(split('s1', 'row', [group('g1', ['agent', 'old'], 'agent'), group('g2', ['v'], 'v')]), { focusedGroupId: 'g2' });
+    const { layout: result } = reconcile(remembered, ['agent', 'old', 'v', 'page'], new Set(['old', 'page']));
+    expect(allGroups(result.root).map(g => [g.id, g.panelIds, g.activePanelId])).toEqual([
+      ['g1', ['agent', 'old'], 'agent'],
+      ['g2', ['v', 'page'], 'v'],
+    ]);
+    expect(result.focusedGroupId).toBe('g2');
   });
 
   it('reports no change for a layout matching the live panels', () => {
@@ -641,5 +730,58 @@ describe('dropZoneFor', () => {
   it('picks the closest edge in a corner', () => {
     expect(dropZoneFor(5, 20, rect)).toBe('left');
     expect(dropZoneFor(20, 5, rect)).toBe('top');
+  });
+});
+
+describe('placing a chat tab that replaces a terminal tab (D-191)', () => {
+  const panel = (id: string, metadata: Partial<ToolPanel['metadata']> = {}): Pick<ToolPanel, 'id' | 'metadata'> => ({ id, metadata: { createdAt: '', lastActiveAt: '', position: 0, ...metadata } });
+
+  it('goes right after the tab it replaces, so closing that tab leaves it in the exact slot', () => {
+    const { root } = createSingleGroupLayout(['term', 'file-a', 'file-b'], 'term');
+    const placed = placeCreatedPanel(root, primaryGroup(root).id, panel('chat', { replacesPanelId: 'term' }));
+    expect(primaryGroup(placed).panelIds).toEqual(['term', 'chat', 'file-a', 'file-b']);
+    expect(primaryGroup(placed).activePanelId).toBe('term');
+    expect(primaryGroup(removePanelFromLayout(placed, 'term')!).panelIds).toEqual(['chat', 'file-a', 'file-b']);
+  });
+
+  it('stays in the replaced tab\'s group, not the focused one', () => {
+    const { root: left } = createSingleGroupLayout(['term', 'file-a'], 'term');
+    const split = splitGroup(left, primaryGroup(left).id, 'file-a', 'row');
+    const other = allGroups(split).find(group => group.panelIds.includes('file-a'))!;
+    const placed = placeCreatedPanel(split, other.id, panel('chat', { replacesPanelId: 'term' }));
+    expect(findGroupContainingPanel(placed, 'chat')?.panelIds).toEqual(['term', 'chat']);
+  });
+
+  it('still appends every other new tab, and a replacement whose tab is not in this layout', () => {
+    const { root } = createSingleGroupLayout(['a'], 'a');
+    const group = primaryGroup(root).id;
+    expect(primaryGroup(placeCreatedPanel(root, group, panel('b'))).panelIds).toEqual(['a', 'b']);
+    expect(primaryGroup(placeCreatedPanel(root, group, panel('c', { replacesPanelId: 'gone' }))).panelIds).toEqual(['a', 'c']);
+    expect(primaryGroup(placeCreatedPanel(root, group, panel('b'))).activePanelId).toBe('a');
+  });
+});
+
+describe('a saved layout that still names the tab a chat replaced (D-191)', () => {
+  const panel = (id: string, replacesPanelId?: string): Pick<ToolPanel, 'id' | 'metadata'> => ({ id, metadata: { createdAt: '', lastActiveAt: '', position: 0, replacesPanelId } });
+
+  it('gives the chat that tab\'s slot and selection', () => {
+    const { root } = createSingleGroupLayout(['term', 'docs'], 'term');
+    const next = applyPanelReplacements(root, [panel('chat', 'term'), panel('docs')]);
+    expect(primaryGroup(next).panelIds).toEqual(['chat', 'docs']);
+    expect(primaryGroup(next).activePanelId).toBe('chat');
+  });
+
+  it('moves a chat already appended at the end into that slot', () => {
+    const { root } = createSingleGroupLayout(['term', 'docs', 'chat'], 'docs');
+    const next = applyPanelReplacements(root, [panel('chat', 'term'), panel('docs')]);
+    expect(primaryGroup(next).panelIds).toEqual(['chat', 'docs']);
+    expect(primaryGroup(next).activePanelId).toBe('docs');
+  });
+
+  it('leaves the layout alone while the replaced tab is still open, or once it has left the layout', () => {
+    const { root } = createSingleGroupLayout(['term', 'chat', 'docs'], 'term');
+    expect(applyPanelReplacements(root, [panel('term'), panel('chat', 'term'), panel('docs')])).toBe(root);
+    const { root: later } = createSingleGroupLayout(['docs', 'chat'], 'docs');
+    expect(applyPanelReplacements(later, [panel('chat', 'term'), panel('docs')])).toBe(later);
   });
 });

@@ -1,7 +1,7 @@
-import { detailBranchLabel, detailIdeItems, remoteIdeTooltip } from './detail-panel-options';
 import React, { useMemo } from 'react';
 import { AlertTriangle, ArrowLeftRight, Code2, GitBranch, Link, Settings } from 'lucide-react';
 import { useSession } from '../contexts/SessionContext';
+import { ideMenuItems } from '../utils/ideMenuItems';
 import { useNavigationStore } from '../stores/navigationStore';
 import { DetailPanelGitActions } from './DetailPanelGitActions';
 import { GitHistoryGraph } from './GitHistoryGraph';
@@ -13,9 +13,19 @@ import { useScrollSurface } from '../hooks/useScrollSurface';
 import { InspectorTabs, type InspectorTab } from './InspectorTabs';
 import { PanelContainer } from './panels/PanelContainer';
 import type { ToolPanel } from '../../../shared/types/panels';
+import { RestoreRegionButton } from './RestoreRegionButton';
+import { useRegionActions } from '../hooks/useRegionNavigation';
 import { OuterResizeSeparator, type OuterResizeSeparatorProps } from './ui/OuterResizeSeparator';
 
 interface DetailPanelProps {
+  /**
+   * Spread across the Pane's work area (P4). The panel keeps its width in the
+   * row, so the splits and terminal keep their size underneath and never refit.
+   */
+  maximized?: boolean;
+  onToggleMaximize?: () => void;
+  /** ⌘⇧M with focus here: hide the panel. */
+  onMinimize?: () => void;
   isVisible: boolean;
   onToggle: () => void;
   width: number;
@@ -29,7 +39,8 @@ interface DetailPanelProps {
   onToggleCollapse?: () => void;
   onSwapLayout?: () => void;
   terminalShortcuts?: React.ReactNode;
-  onCommitClick?: (hash: string) => void;
+  /** A history row was clicked; olderHash is set for a shift-click range. */
+  onCommitClick?: (hash: string, olderHash?: string) => void;
   /** Inspector tab state; Files and Changes host the Explorer and Review panels. */
   inspectorTab?: InspectorTab;
   onInspectorTabChange?: (tab: InspectorTab) => void;
@@ -39,7 +50,8 @@ interface DetailPanelProps {
   isMainRepo?: boolean;
 }
 
-const sidebarButtonClass = 'w-full !h-7 justify-start !rounded-md !px-2 !py-0 !text-[12px] !font-medium !text-text-secondary hover:!bg-surface-hover hover:!text-text-primary focus:!ring-0';
+const sidebarButtonClass = 'w-full !h-7 justify-start !rounded-md !px-2 !py-0 !text-[12px] !font-medium !text-text-secondary enabled:hover:!bg-surface-hover enabled:hover:!text-text-primary focus-visible:!ring-inset focus-visible:!ring-offset-0';
+const remoteIdeTooltip = 'Open in IDE is only available in local mode. Switch this client back to the local runtime to use your desktop IDE.';
 
 function SectionHeader({ children }: { children: React.ReactNode }) {
   return <h3 className="mb-1 px-2 text-[10px] font-semibold uppercase leading-4 tracking-wider text-text-tertiary">{children}</h3>;
@@ -55,6 +67,9 @@ function DetailSection({ title, children }: { title: string; children: React.Rea
 }
 
 export function DetailPanel({
+  maximized = false,
+  onToggleMaximize,
+  onMinimize,
   isVisible,
   width,
   height,
@@ -78,6 +93,7 @@ export function DetailPanel({
   const sessionContext = useSession();
   const immersiveMode = useNavigationStore(state => state.immersiveMode);
   const detailPanelRef = React.useRef<HTMLDivElement>(null);
+  useRegionActions(detailPanelRef, { toggleMaximize: onToggleMaximize, minimize: onMinimize });
   const detailScrollSurfaceRef = useScrollSurface<HTMLDivElement>({
     id: `detail:${sessionContext?.session.id ?? 'unavailable'}`,
     sessionId: sessionContext?.session.id,
@@ -85,10 +101,10 @@ export function DetailPanel({
     priority: 30,
     ownerElement: () => detailPanelRef.current,
   });
-  const ideItems = useMemo(
-    () => detailIdeItems(sessionContext?.configuredIDECommand, sessionContext?.onOpenIDEWithCommand),
-    [sessionContext?.configuredIDECommand, sessionContext?.onOpenIDEWithCommand],
-  );
+  const ideItems = useMemo(() => {
+    if (!sessionContext?.onOpenIDEWithCommand) return [];
+    return ideMenuItems(sessionContext.configuredIDE, sessionContext.onOpenIDEWithCommand);
+  }, [sessionContext?.configuredIDE, sessionContext?.onOpenIDEWithCommand]);
 
   if (!sessionContext) return null;
   if (orientation === 'horizontal') {
@@ -110,6 +126,9 @@ export function DetailPanel({
         changesPanel={changesPanel}
         changesCount={changesCount}
         isMainRepo={isMainRepo}
+        maximized={maximized}
+        onToggleMaximize={onToggleMaximize}
+        onMinimize={onMinimize}
       />
     );
   }
@@ -135,16 +154,26 @@ export function DetailPanel({
   return (
     <div
       ref={detailPanelRef}
-      className={`pane-detail-panel pane-detail-panel-vertical flex-shrink-0 min-w-0 bg-surface-primary flex flex-col overflow-visible relative ${isVisible && !immersiveMode && width > 0 ? 'border-l border-border-primary' : ''}`}
+      data-focus-region="right-panel"
+      data-expand-keep
+      data-region-open={contentActive}
+      className={`pane-detail-panel pane-detail-panel-vertical flex-shrink-0 min-w-0 bg-column flex flex-col overflow-visible ${maximized ? '' : 'relative'} ${isVisible && !immersiveMode && width > 0 ? 'border-l border-border-primary' : ''}`}
       style={{ width: isVisible && !immersiveMode ? `${width}px` : '0px' }}
     >
-      {resizeSeparator && !immersiveMode && <OuterResizeSeparator {...resizeSeparator} />}
+      {resizeSeparator && !immersiveMode && !maximized && <OuterResizeSeparator {...resizeSeparator} />}
 
       <div
-        className="pane-detail-panel-inner flex flex-col h-full min-h-0 overflow-hidden"
+        className={maximized
+          ? 'pane-detail-panel-inner absolute inset-0 z-20 flex flex-col min-h-0 overflow-hidden bg-column'
+          : 'pane-detail-panel-inner flex flex-col h-full min-h-0 overflow-hidden'}
         aria-hidden={!contentActive}
         inert={!contentActive ? true : undefined}
       >
+        {maximized && onToggleMaximize && (
+          <div className="absolute right-2 top-1 z-10">
+            <RestoreRegionButton onRestore={onToggleMaximize} />
+          </div>
+        )}
         {onInspectorTabChange && (
           <InspectorTabs
             tab={showDetails ? 'details' : inspectorTab}
@@ -173,7 +202,7 @@ export function DetailPanel({
             <GitBranch className="w-3.5 h-3.5 text-text-tertiary flex-shrink-0" />
             <span className="flex flex-col leading-tight min-w-0 flex-1">
               <span className="truncate text-[12px] font-semibold text-text-primary">
-                {detailBranchLabel(gitCommands?.currentBranch, session.baseBranch)}
+                {gitCommands?.currentBranch?.trim() || session.baseBranch?.replace(/^origin\//, '') || 'unknown'}
               </span>
               {session.baseBranch && gitCommands?.currentBranch
                 && gitCommands.currentBranch !== session.baseBranch.replace(/^origin\//, '') && (
@@ -256,7 +285,7 @@ export function DetailPanel({
                       </Button>
                     )}
                     items={ideItems}
-                    footer={onConfigureIDE ? <DropdownMenuItem icon={Settings} label="Configure..." onClick={onConfigureIDE} /> : undefined}
+                    footer={onConfigureIDE ? <DropdownMenuItem icon={Settings} label="Configure…" onClick={onConfigureIDE} /> : undefined}
                     position="auto"
                     width="sm"
                   />
@@ -270,7 +299,7 @@ export function DetailPanel({
               <div className="p-2 bg-status-error/10 border border-status-error/30 rounded-md">
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 text-status-error flex-shrink-0 mt-0.5" />
-                  <p className="text-xs text-status-error">{mergeError}</p>
+                  <p className="text-xs text-text-primary">{mergeError}</p>
                 </div>
               </div>
             </div>
@@ -295,7 +324,7 @@ export function DetailPanel({
         {!gitUnavailable && session.worktreePath && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <div className="px-2 pt-2 flex-shrink-0"><SectionHeader>History</SectionHeader></div>
-            <div ref={detailScrollSurfaceRef} role="region" tabIndex={0} aria-label="Commit history" className="flex-1 min-h-0 overflow-y-auto px-2 pb-2">
+            <div ref={detailScrollSurfaceRef} role="region" tabIndex={0} aria-label="Commit history" className="flex-1 min-h-0 overflow-y-auto px-2 pb-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus">
               <GitHistoryGraph
                 sessionId={session.id}
                 baseBranch={session.baseBranch || 'main'}

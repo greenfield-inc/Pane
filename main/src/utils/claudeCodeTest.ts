@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import { getShellPath, findExecutableInPath } from './shellPath';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { commandExecutor } from './commandExecutor';
 
 const execAsync = promisify(exec);
 
@@ -193,10 +194,12 @@ export async function testClaudeCodeInDirectory(directory: string, customClaudeP
     const claudeCommand = customClaudePath || 'claude';
     
     console.log(`[ClaudeTest] Running '${claudeCommand} --help' in ${directory} with timeout ${timeout}ms...`);
-    const { stdout, stderr } = await execAsync(`"${claudeCommand}" --help`, { 
+    // Through the executor, so Windows finds claude on the PATH and never in the directory under test.
+    const { stdout, stderr } = await commandExecutor.execAsync(`"${claudeCommand}" --help`, {
       cwd: directory,
       timeout,
-      env
+      env,
+      silent: true,
     });
     console.log('[ClaudeTest] Directory test successful');
     return { success: true, output: stdout + stderr };

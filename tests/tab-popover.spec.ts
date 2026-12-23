@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { installElectronApiMock } from './electronApiMock';
+import { installElectronApiMock, gotoApp } from './electronApiMock';
 
 const now = new Date(0).toISOString();
 const project = { id: 513, name: 'Popover', path: '/tmp/tab-popover', active: true, created_at: now, updated_at: now };
@@ -14,11 +14,16 @@ const panel = {
   state: { isActive: true, hasBeenViewed: true, customState: { isInitialized: false } },
   metadata: { createdAt: now, lastActiveAt: now, position: 0, permanent: true },
 };
+// The host's chat agent catalog (chat-tab:agents): Claude is installed and its terminal tabs can switch.
+const claudeCatalog = [{
+  id: 'claude', label: 'Claude', icon: 'claude', source: 'config', installed: true, fullAccess: 'agent', switchFromTerminal: { ok: true },
+}];
+
 test('add-tool popover supports keyboard navigation and dismissal', async ({ page }, testInfo) => {
   await installElectronApiMock(page, {
     platform: 'darwin', initialProjects: [project], initialSessions: [session], initialPanels: [panel], activeProjectId: project.id,
   });
-  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await gotoApp(page);
   await page.getByRole('button', { name: /^Expand project Popover$/ }).click();
   await page.getByRole('button', { name: 'Tool menu', exact: true }).click();
 
@@ -45,7 +50,7 @@ test('Explorer in the add-tool menu creates a missing panel and opens the Files 
     platform: 'darwin', initialProjects: [project], initialSessions: [session],
     initialPanels: [panel], activeProjectId: project.id,
   });
-  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await gotoApp(page);
   await page.getByRole('button', { name: /^Expand project Popover$/ }).click();
   await page.getByRole('button', { name: 'Tool menu', exact: true }).click();
 
@@ -60,7 +65,7 @@ test('agent presets create JSON-valid terminal state without a resume profile', 
     platform: 'darwin', initialProjects: [project], initialSessions: [session],
     initialPanels: [panel], activeProjectId: project.id,
   });
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await gotoApp(page);
   await page.getByRole('button', { name: /^Expand project Popover$/ }).click();
   await page.getByRole('button', { name: 'Tool menu', exact: true }).click();
   await page.getByRole('button', { name: 'Add tool', exact: true }).click();
@@ -82,7 +87,7 @@ test('custom profiles keep their names and commands when renamed and launched', 
     platform: 'darwin', initialProjects: [project], initialSessions: [session],
     initialPanels: [panel], activeProjectId: project.id,
   });
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await gotoApp(page);
   await page.getByRole('button', { name: /^Expand project Popover$/ }).click();
   await page.getByRole('button', { name: 'Tool menu', exact: true }).click();
   const trigger = page.getByRole('button', { name: 'Add tool', exact: true });
@@ -153,7 +158,7 @@ test('chat promotion sends the selected chat and preserves it when the move is r
       return original(channel, ...args);
     };
   });
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await gotoApp(page);
   await page.getByRole('button', { name: /^Expand project Popover$/ }).click();
   await page.getByRole('button', { name: 'Tool menu', exact: true }).click();
   await page.getByRole('button', { name: 'Move chat to Session', exact: true }).click();
@@ -166,4 +171,91 @@ test('chat promotion sends the selected chat and preserves it when the move is r
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('button', { name: 'Move chat to Session', exact: true })).toBeVisible();
   expect(await page.evaluate(async () => (await window.electronAPI.panels.getSessionPanels('tab-popover-session')).data?.map(item => item.id))).toContain(panel.id);
+});
+
+test('inspector arrows move selection and focus through every tab', async ({ page }, testInfo) => {
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [session], activeProjectId: project.id,
+    initialPanels: [panel, ...['explorer', 'diff'].map((type, index) => ({
+      ...panel, id: `inspector-${type}`, type, title: type,
+      metadata: { ...panel.metadata, position: index + 1 },
+    }))],
+  });
+  await gotoApp(page);
+  await page.getByRole('button', { name: /^Expand project Popover$/ }).click();
+  await page.getByRole('button', { name: 'Tool menu', exact: true }).click();
+  const tabs = page.getByRole('tablist', { name: 'Inspector' });
+  await tabs.getByRole('tab', { name: 'Details' }).click();
+  for (const name of ['Files', 'Changes', 'Details']) {
+    await page.keyboard.press('ArrowRight');
+    await expect(tabs.getByRole('tab', { name })).toBeFocused();
+    await expect(tabs.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.locator('[tabindex="0"]')).toHaveCount(1);
+  }
+  await page.keyboard.press('ArrowLeft');
+  await expect(tabs.getByRole('tab', { name: 'Changes' })).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('inspector-keyboard.png') });
+});
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`a terminal agent tab switches to chat from its right-click menu, with no button in the tab bar (${scheme})`, async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await installElectronApiMock(page, {
+      platform: 'darwin', initialProjects: [project], initialSessions: [session], activeProjectId: project.id,
+      initialConfig: { chatTabsEnabled: true, appearanceMode: 'system' },
+      initialPanels: [{ ...panel, title: 'Claude', metadata: { ...panel.metadata, permanent: false }, state: { ...panel.state, customState: { agentType: 'claude', agentSessionId: 'conv-1' } } }],
+    });
+    await page.addInitScript((catalog) => {
+      const switched: string[] = [];
+      Object.assign(window.electronAPI, { chatTab: {
+        agents: async () => catalog,
+        switch: async (panelId: string) => { switched.push(panelId); return { panelId: 'chat-1', terminalKept: false }; },
+      } });
+      Object.assign(window, { __switchedToChat: switched });
+    }, claudeCatalog);
+    await gotoApp(page);
+    await page.getByRole('button', { name: /^Expand project Popover$/ }).click();
+    await page.getByRole('button', { name: 'Tool menu', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Switch to chat' })).toHaveCount(0);
+
+    await page.getByRole('tab', { name: 'Claude' }).click({ button: 'right' });
+    await expect(page.getByRole('menuitem', { name: 'Switch to chat…' })).toBeVisible();
+    // The menu slides in; shoot it where it settles.
+    await page.getByRole('menu').evaluate(menu => Promise.all(menu.getAnimations({ subtree: true }).map(animation => animation.finished)));
+    await page.screenshot({ path: testInfo.outputPath(`tab-switch-to-chat-menu-${scheme}.png`) });
+    await page.getByRole('menuitem', { name: 'Switch to chat…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Switch to chat' });
+    await dialog.getByRole('button', { name: 'Switch to chat' }).click();
+    await expect(dialog).toBeHidden();
+    // SAFETY: the init script above defines it.
+    expect(await page.evaluate(() => (window as typeof window & { __switchedToChat: string[] }).__switchedToChat)).toEqual([panel.id]);
+  });
+}
+
+test('a terminal agent tab shows Switch to chat with chat tabs off, disabled, and Turn on brings it back (D-337)', async ({ page }, testInfo) => {
+  await installElectronApiMock(page, {
+    platform: 'darwin', initialProjects: [project], initialSessions: [session], activeProjectId: project.id,
+    initialConfig: { chatTabsEnabled: false, appearanceMode: 'system' },
+    initialPanels: [{ ...panel, title: 'Claude', metadata: { ...panel.metadata, permanent: false }, state: { ...panel.state, customState: { agentType: 'claude', agentSessionId: 'conv-1' } } }],
+  });
+  await page.addInitScript((catalog) => {
+    Object.assign(window.electronAPI, { chatTab: { agents: async () => catalog } });
+  }, claudeCatalog);
+  await gotoApp(page);
+  await page.getByRole('button', { name: /^Expand project Popover$/ }).click();
+  await page.getByRole('button', { name: 'Tool menu', exact: true }).click();
+
+  await page.getByRole('tab', { name: 'Claude' }).click({ button: 'right' });
+  const item = page.getByRole('menuitem', { name: /^Switch to chat…/ });
+  await expect(item).toContainText('Chat tabs are off on this machine');
+  await expect(item).toBeDisabled();
+  await page.getByRole('menu').evaluate(menu => Promise.all(menu.getAnimations({ subtree: true }).map(animation => animation.finished)));
+  await page.screenshot({ path: testInfo.outputPath('tab-switch-to-chat-off.png') });
+
+  // Turn on closes the menu, so nothing slides under the pointer; reopened, the item is enabled.
+  await page.getByRole('menuitem', { name: 'Turn on chat tabs' }).click();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Claude' }).click({ button: 'right' });
+  await expect(item).toBeEnabled();
+  await expect(page.getByRole('menuitem', { name: 'Turn on chat tabs' })).toHaveCount(0);
 });

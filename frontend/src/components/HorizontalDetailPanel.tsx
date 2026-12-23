@@ -1,7 +1,7 @@
-import { detailBranchLabel, detailIdeItems, remoteIdeTooltip } from './detail-panel-options';
 import React, { useMemo } from 'react';
 import { AlertTriangle, ArrowLeftRight, ChevronDown, ChevronUp, Code2, GitBranch, Link, Settings } from 'lucide-react';
 import { useSession } from '../contexts/SessionContext';
+import { ideMenuItems } from '../utils/ideMenuItems';
 import { useNavigationStore } from '../stores/navigationStore';
 import { Button } from './ui/Button';
 import { Dropdown, DropdownMenuItem } from './ui/Dropdown';
@@ -11,6 +11,8 @@ import { useScrollSurface } from '../hooks/useScrollSurface';
 import { InspectorTabs, type InspectorTab } from './InspectorTabs';
 import { PanelContainer } from './panels/PanelContainer';
 import type { ToolPanel } from '../../../shared/types/panels';
+import { RestoreRegionButton } from './RestoreRegionButton';
+import { useRegionActions } from '../hooks/useRegionNavigation';
 import { OuterResizeSeparator, type OuterResizeSeparatorProps } from './ui/OuterResizeSeparator';
 
 interface HorizontalDetailPanelProps {
@@ -23,13 +25,19 @@ interface HorizontalDetailPanelProps {
   onToggleCollapse?: () => void;
   onSwapLayout?: () => void;
   terminalShortcuts?: React.ReactNode;
-  onCommitClick?: (hash: string) => void;
+  /** A history row was clicked; olderHash is set for a shift-click range. */
+  onCommitClick?: (hash: string, olderHash?: string) => void;
   inspectorTab?: InspectorTab;
   onInspectorTabChange?: (tab: InspectorTab) => void;
   filesPanel?: ToolPanel;
   changesPanel?: ToolPanel;
   changesCount?: number;
   isMainRepo?: boolean;
+  /** Spread over the work area above it (P4); that area keeps its size underneath. */
+  maximized?: boolean;
+  onToggleMaximize?: () => void;
+  /** ⌘⇧M with focus here: collapse the panel to its strip. */
+  onMinimize?: () => void;
 }
 
 export function HorizontalDetailPanel({
@@ -49,12 +57,16 @@ export function HorizontalDetailPanel({
   changesPanel,
   changesCount,
   isMainRepo = false,
+  maximized = false,
+  onToggleMaximize,
+  onMinimize,
 }: HorizontalDetailPanelProps) {
   const hostedPanel = inspectorTab === 'files' ? filesPanel : inspectorTab === 'changes' ? changesPanel : undefined;
   const showDetails = inspectorTab === 'details' || !hostedPanel;
   const sessionContext = useSession();
   const immersiveMode = useNavigationStore(state => state.immersiveMode);
   const detailPanelRef = React.useRef<HTMLDivElement>(null);
+  useRegionActions(detailPanelRef, { toggleMaximize: onToggleMaximize, minimize: onMinimize });
   const detailScrollSurfaceRef = useScrollSurface<HTMLDivElement>({
     id: `detail:${sessionContext?.session.id ?? 'unavailable'}`,
     sessionId: sessionContext?.session.id,
@@ -62,10 +74,11 @@ export function HorizontalDetailPanel({
     priority: 30,
     ownerElement: () => detailPanelRef.current,
   });
-  const ideItems = useMemo(
-    () => detailIdeItems(sessionContext?.configuredIDECommand, sessionContext?.onOpenIDEWithCommand),
-    [sessionContext?.configuredIDECommand, sessionContext?.onOpenIDEWithCommand],
-  );
+  const remoteIdeTooltip = 'Open in IDE is only available in local mode. Switch this client back to the local runtime to use your desktop IDE.';
+  const ideItems = useMemo(() => {
+    if (!sessionContext?.onOpenIDEWithCommand) return [];
+    return ideMenuItems(sessionContext.configuredIDE, sessionContext.onOpenIDEWithCommand);
+  }, [sessionContext?.configuredIDE, sessionContext?.onOpenIDEWithCommand]);
 
   if (!sessionContext) return null;
 
@@ -89,7 +102,10 @@ export function HorizontalDetailPanel({
   return (
     <div
       ref={detailPanelRef}
-      className={`pane-detail-panel pane-detail-panel-horizontal flex-shrink-0 bg-surface-primary flex flex-col overflow-visible relative ${immersiveMode ? '' : 'border-t border-border-primary'}`}
+      data-focus-region="right-panel"
+      data-expand-keep
+      data-region-open={contentActive && !isCollapsed}
+      className={`pane-detail-panel pane-detail-panel-horizontal flex-shrink-0 bg-column flex flex-col overflow-visible ${maximized ? '' : 'relative'} ${immersiveMode ? '' : 'border-t border-border-primary'}`}
       style={immersiveMode
         ? { height: '0px' }
         : isCollapsed
@@ -99,13 +115,20 @@ export function HorizontalDetailPanel({
             }
           : { height: `${height ?? 200}px` }}
     >
-      {resizeSeparator && !immersiveMode && <OuterResizeSeparator {...resizeSeparator} />}
+      {resizeSeparator && !immersiveMode && !maximized && <OuterResizeSeparator {...resizeSeparator} />}
 
       <div
-        className="pane-detail-panel-inner flex flex-col h-full min-h-0 overflow-hidden"
+        className={maximized
+          ? 'pane-detail-panel-inner absolute inset-0 z-20 flex flex-col min-h-0 overflow-hidden bg-column'
+          : 'pane-detail-panel-inner flex flex-col h-full min-h-0 overflow-hidden'}
         aria-hidden={!contentActive}
         inert={!contentActive ? true : undefined}
       >
+        {maximized && onToggleMaximize && (
+          <div className="absolute right-2 top-1 z-10">
+            <RestoreRegionButton onRestore={onToggleMaximize} />
+          </div>
+        )}
         {onInspectorTabChange && bodyActive && !isCollapsed && (
           <InspectorTabs
             tab={showDetails ? 'details' : inspectorTab}
@@ -143,7 +166,7 @@ export function HorizontalDetailPanel({
 
             <GitBranch className="w-3.5 h-3.5 text-text-tertiary flex-shrink-0" />
             <span className="text-sm text-text-primary font-medium truncate max-w-[150px]">
-              {detailBranchLabel(gitCommands?.currentBranch, session.baseBranch)}
+              {gitCommands?.currentBranch?.trim() || session.baseBranch?.replace(/^origin\//, '') || 'unknown'}
             </span>
 
             {!isProject && gitStatus && (
@@ -203,7 +226,7 @@ export function HorizontalDetailPanel({
                   </Tooltip>
                 )}
                 items={ideItems}
-                footer={onConfigureIDE ? <DropdownMenuItem icon={Settings} label="Configure..." onClick={onConfigureIDE} /> : undefined}
+                footer={onConfigureIDE ? <DropdownMenuItem icon={Settings} label="Configure…" onClick={onConfigureIDE} /> : undefined}
                 position="auto"
                 width="sm"
               />
@@ -232,7 +255,7 @@ export function HorizontalDetailPanel({
             role="region"
             tabIndex={0}
             aria-label="Commit history"
-            className="flex-1 min-h-0 overflow-y-auto px-2 py-2"
+            className="flex-1 min-h-0 overflow-y-auto px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus"
           >
             <GitHistoryGraph
               sessionId={session.id}

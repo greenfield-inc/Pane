@@ -3,13 +3,12 @@ import { useRef } from 'react';
 
 import type { PanelAgentStatusEvent } from '@shared/types/agentStatus';
 import type { PanePermissionRequest, PanePermissionResponse } from '@shared/types/permissions';
-import type { RunpanePaneCreateRequest, RunpanePaneCreateResult, RunpaneWorkspaceStateResult } from '@shared/types/runpaneOrchestration';
+import type { RunpanePauseResult, RunpaneWorkspaceStateResult } from '@shared/types/runpaneOrchestration';
 
-import { invokeChannel, useDaemon, useDaemonEvent, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
+import { invokeChannel, useDaemon, useDaemonEvent, useDaemonQueryKey, useInvokeMutation, useInvokeQuery, useScreenReads } from '@/daemon';
 
 import { agentStatusFromWorkspace, applyAgentStatusEvent, markSeen, type AgentStatusSnapshot } from './agentStatus';
-import type { BranchInfo } from './createPane';
-import { removePane, toggleFavorite, type ProjectWithPanes } from './paneList';
+import { removePane, setPanePaused, toggleFavorite, type ProjectWithPanes } from './paneList';
 
 const PANES = 'sessions:get-all-with-projects';
 const ARCHIVED = 'sessions:get-archived-with-projects';
@@ -50,7 +49,9 @@ export function useAgentStatuses() {
   const queryKey = useDaemonQueryKey(WORKSPACE);
   // Events that arrive while a snapshot is in flight may be newer than it.
   const eventsDuringFetch = useRef<PanelAgentStatusEvent[] | null>(null);
+  const screen = useScreenReads(queryKey);
   const statuses = useQuery<AgentStatusSnapshot>({
+    ...screen,
     queryKey,
     queryFn: async () => {
       eventsDuringFetch.current = [];
@@ -111,6 +112,26 @@ export function useToggleFavorite() {
 }
 
 /**
+ * Pauses or resumes every terminal tab of a Pane. The row grays out (or back) at once; the host's
+ * update replaces the guess, and a failure refetches the real state.
+ */
+export function useSetPanePaused() {
+  const queryClient = useQueryClient();
+  const queryKey = useDaemonQueryKey(PANES);
+  const pause = useInvokeMutation<[{ paneId: string }], RunpanePauseResult>('runpane:panes:pause', { invalidates: [PANES, WORKSPACE] });
+  const resume = useInvokeMutation<[{ paneId: string }], RunpanePauseResult>('runpane:panes:resume', { invalidates: [PANES, WORKSPACE] });
+  return async (paneId: string, paused: boolean) => {
+    await queryClient.cancelQueries({ queryKey });
+    queryClient.setQueryData<ProjectWithPanes[]>(queryKey, projects =>
+      projects && setPanePaused(projects, paneId, paused ? { at: new Date().toISOString(), by: 'manual' } : undefined));
+    const result = await (paused ? pause : resume).mutateAsync([{ paneId }]);
+    if (!result.ok) throw new Error(result.message);
+    // Pause leaves chat tabs running (D-187): what the person must know, for the caller to show.
+    return result.chatTabsNotPaused ? result.message : undefined;
+  };
+}
+
+/**
  * `sessions:delete` archives: it stops the agents, removes the worktree and
  * keeps the history. The row leaves the list at once; a failure brings it back.
  */
@@ -136,13 +157,4 @@ function useOptimisticRemoval(channel: string, list: string, invalidates: string
     queryClient.setQueryData<ProjectWithPanes[]>(queryKey, projects => projects && removePane(projects, paneId));
     await mutation.mutateAsync([paneId]);
   };
-}
-
-export function useBranches(projectId: number | undefined) {
-  return useInvokeQuery<BranchInfo[]>('projects:list-branches', [String(projectId)], { enabled: projectId !== undefined });
-}
-
-/** Creates the worktree and starts the agent in one host call. */
-export function useCreatePane() {
-  return useInvokeMutation<[RunpanePaneCreateRequest], RunpanePaneCreateResult>('runpane:panes:create', { invalidates: [PANES, WORKSPACE] });
 }

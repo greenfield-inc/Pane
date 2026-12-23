@@ -10,7 +10,8 @@ import {
 import { getRemoteDaemonHostConfigValidationError } from '../../../shared/types/remoteDaemon';
 import type { RemoteDaemonHostConfig } from '../../../shared/types/remoteDaemon';
 import type { PaneCommandRegistry } from './commandRegistry';
-import { PaneRemoteHttpApiServer } from './httpApiServer';
+import { PaneRemoteHttpApiServer, type PairingRoute } from './httpApiServer';
+import type { GlassesAccess } from './glassesAccess';
 import { remoteHostRuntimeStateStore } from './remoteHostRuntimeState';
 import { getMobilePushSender, type MobilePushSender } from './mobilePushSender';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -50,6 +51,8 @@ export class PaneRemoteTransportController {
           sessionId: boundary.nonEmptyString,
           state: boundary.enumeration('blocked', 'working', 'idle', 'unknown'),
           reason: boundary.nullable(boundary.string),
+          agentType: boundary.optional(boundary.string),
+          workedVisibly: boundary.optional(boundary.boolean),
         }));
         if (event) void this.mobilePushSender.observeStatus(event).catch(() => {
           console.warn('[Pane mobile push] Could not persist attention state');
@@ -62,6 +65,10 @@ export class PaneRemoteTransportController {
     private readonly commandRegistry: PaneCommandRegistry,
     private readonly configManager: RemoteTransportConfigProvider,
     private readonly analyticsManager?: Pick<AnalyticsManager, 'track'>,
+    private readonly isForwardedPort?: (port: number) => boolean | Promise<boolean>,
+    private readonly paneVersion?: string,
+    private readonly pairing?: PairingRoute,
+    private readonly glasses?: GlassesAccess,
   ) {
     this.mobilePushSender = getMobilePushSender(configManager);
   }
@@ -125,6 +132,10 @@ export class PaneRemoteTransportController {
 
       const remoteHttpApiServer = new PaneRemoteHttpApiServer(this.commandRegistry, this.configManager, {
         analyticsSink: createRemotePaneAnalyticsSink(this.analyticsManager),
+        isForwardedPort: this.isForwardedPort,
+        paneVersion: this.paneVersion,
+        pairing: this.pairing,
+        glasses: this.glasses,
       });
       try {
         await remoteHttpApiServer.start();
