@@ -1037,7 +1037,7 @@ export function RemotePwaApp() {
     reloadSessions: () => void refreshOrchestrationSessions(adapter),
     loadArchived: () => void loadArchived(adapter),
     refresh: () => { setActionError(null); void resyncHost(adapter); },
-  }), [adapter, cancelRequest, closeTodos, loadArchived, loadArchivedIfShown, openCreateOrchestrationSession, openCreateSession, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, requestView, resyncHost, runSidebarAction, selectRemoteSession]);
+  }), [adapter, cancelRequest, closeTodos, loadArchived, loadArchivedIfShown, openCreateOrchestrationSession, openCreateSession, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, requestView, resyncHost, runSidebarAction, selectRemoteSession, setActionError]);
 
   // Links in a chat: Open in Pane opens a tab on the host, as the desktop does; the browser and clipboard are this device's.
   const linkActions = useMemo<LinkActions | null>(() => adapter && ({
