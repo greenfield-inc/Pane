@@ -640,7 +640,7 @@ export async function rowMarkColumns(rows: Locator): Promise<{ dots: number[]; c
 
 /**
  * Every pair of neighbouring rows is one distance apart, New and the rows under it as much as the Sessions, and
- * all share New's left and right edges, whether or not the list is long enough to scroll.
+ * all share New's left and right edges, as do Search and the group tiles above it, whether or not the list is long enough to scroll.
  */
 export async function expectEvenRows(page: Page): Promise<void> {
   const window = page.viewportSize()!;
@@ -653,11 +653,13 @@ export async function expectEvenRows(page: Page): Promise<void> {
       const boxes = (selector: string) => [...sidebar.querySelectorAll(selector)].map(row => row.getBoundingClientRect());
       const nav = boxes('[data-sidebar-key="new"], [data-testid="approvals-nav"], [data-testid="todos-nav"], [data-testid="profiles-nav"], [data-testid="mission-control-nav"]');
       const sessions = boxes('[data-sidebar-row]');
+      const above = boxes('[data-sidebar-key="search"], [data-testid="session-group-tiles"] > :first-child');
       const round = (value: number) => Math.round(value * 10) / 10;
       const steps = (rows: DOMRect[]) => rows.slice(1).map((row, index) => round(row.y - rows[index].y));
       // A step past two rows is a section heading, which keeps its own space.
-      return { nav: nav.length, steps: [...steps(nav), ...steps(sessions).filter(step => step < 80)], edges: [...nav, ...sessions].map(row => `${round(row.left)}-${round(row.right)}`) };
+      return { above: above.length, nav: nav.length, steps: [...steps(nav), ...steps(sessions).filter(step => step < 80)], edges: [...above, ...nav, ...sessions].map(row => `${round(row.left)}-${round(row.right)}`) };
     });
+    expect(lists.above).toBeGreaterThan(0);
     expect(lists.nav).toBeGreaterThan(1);
     expect(lists.steps.length).toBeGreaterThan(lists.nav);
     expect(new Set(lists.steps), `rows ${lists.steps.join(', ')} apart`).toEqual(new Set([39]));
