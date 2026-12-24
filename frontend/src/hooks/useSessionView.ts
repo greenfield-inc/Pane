@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useSessionStore } from '../stores/sessionStore';
 import { useTheme } from '../contexts/ThemeContext';
-import { useErrorStore } from '../stores/errorStore';
+import { showActionError, useErrorStore } from '../stores/errorStore';
+import { ipcErrorMessage } from '../utils/ipcErrorMessage';
 import { API, GitErrorResponse } from '../utils/api';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -1340,19 +1341,20 @@ export const useSessionView = (
       }
 
       // Archive all sessions in the folder
+      const kept: string[] = [];
       for (const session of sessionsInFolder) {
         try {
           const archiveResponse = await API.sessions.delete(session.id);
-          if (!archiveResponse.success) {
-            console.error(`[handleArchiveEntireFolder] Archive failed for session ${session.id}:`, archiveResponse.error);
-          }
+          if (!archiveResponse.success) kept.push(`${session.name}: ${archiveResponse.error}`);
         } catch (archiveError) {
-          console.error(`[handleArchiveEntireFolder] Archive error for session ${session.id}:`, archiveError);
+          kept.push(`${session.name}: ${ipcErrorMessage(archiveError, 'Pane did not say why.')}`);
         }
       }
+      if (kept.length > 0) showActionError('Some Panes were not archived, so their folder stays', kept.join(' '));
+      for (const session of sessionsInFolder) useSessionStore.getState().removeDeletingSessionId(session.id);
 
       // Delete the folder after archiving all sessions
-      try {
+      if (kept.length === 0) try {
         await API.folders.delete(folderArchiveFolderId);
       } catch (folderError) {
         console.error('[handleArchiveEntireFolder] Folder delete error:', folderError);

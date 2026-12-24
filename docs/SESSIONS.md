@@ -967,6 +967,19 @@ only, checks `archivePaneIds` again (one that became unsafe stays open),
 archives `forcePaneIds` as chosen, and returns the same `archivedPaneIds`,
 `keptPanes` and `failedPanes` for the toast and Undo.
 
+`sessions:delete`, which archives one Pane, checks first for work Restore can't
+bring back though the files look clean: changes in a git submodule,
+or commits in one that Pane can't find on a remote (its history goes with the worktree), a rebase in progress,
+commits that are on no branch, or another git worktree inside it with any of these or with uncommitted changes. It then archives nothing and answers with the
+code `ERR_ARCHIVE_WOULD_LOSE_WORK` and the reason, also when git can't answer. The
+desktop and the phone show the reason and offer **Archive anyway**, which sends the
+call again with `{ checked: true }`. `runpane panes archive` refuses such a Pane
+without `--force`.
+
+Deleting an archived Pane for good leaves a folder at its path alone: archiving removed
+the Pane's own, so that one is newer. Deleting a project keeps such a folder too, and
+names it.
+
 List results retain archived records, in the saved order; active navigation
 filters them. An archived Session keeps its place, so Undo or Restore puts it
 back where it was.

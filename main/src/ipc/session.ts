@@ -10,6 +10,8 @@ import { bringBackIgnoredFiles } from '../services/sessionMove/ignoredFiles';
 
 import type { IpcMain } from 'electron';
 import { cleanupSessionLogs, clearSessionLogs, getSessionLogs } from '../services/session-logs';
+import { workOnlyHere } from '../services/gitPlumbingCommands';
+import { ARCHIVE_WOULD_LOSE_WORK } from '../../../shared/constants/archiveCheck';
 import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
 import * as path from 'path';
 import * as fs from 'fs/promises';
@@ -105,6 +107,8 @@ type DatabaseSession = {
 interface SessionDeleteOptions {
   /** Also remove an adopted (externally owned) worktree. Pane-managed worktrees are always removed. */
   removeExternalWorktree?: boolean;
+  /** Archive even when that deletes work git can't bring back: the person read why, or the caller checked it. */
+  checked?: boolean;
 }
 
 const paneOrderRequestSchema = boundary.object({
@@ -173,46 +177,15 @@ export function registerSessionHandlers(
       console.error(`[Session IPC] stopRunCommands failed during permanent delete for ${sessionId}:`, err);
     }
 
-    // Normally a no-op: the session was archived, which already killed its
-    // panels. It still has to be awaited, because a panel process that
-    // outlived that teardown would keep the worktree removal below from
-    // succeeding on Windows.
+    // Normally a no-op: the session was archived, which already killed its panels.
     try {
       await terminalPanelManager.terminateSessionTerminals(sessionId);
     } catch (err) {
       console.error(`[Session IPC] terminateSessionTerminals failed during permanent delete for ${sessionId}:`, err);
     }
 
-    try {
-      const worktreeName = dbSession.worktree_name || '';
-      const projectId = dbSession.project_id;
-      const worktreePath = dbSession.worktree_path || '';
-      if (ownsRemovableWorktree(dbSession) && projectId && worktreePath) {
-        const project = databaseService.getProject(projectId);
-        const ctx = sessionManager.getProjectContextByProjectId(projectId);
-        if (project && ctx) {
-          const sessionCreatedAt = dbSession.created_at ? new Date(dbSession.created_at) : undefined;
-          console.log(`[WorktreeAudit] remove_requested source="session-delete" permanentDelete=true sessionId=${JSON.stringify(sessionId)} projectId=${projectId} projectPath=${JSON.stringify(project.path)} worktreeName=${JSON.stringify(worktreeName)} worktreePath=${JSON.stringify(worktreePath)}`);
-          await worktreeManager.removeWorktree(
-            project.path,
-            worktreeName,
-            project.worktree_folder || undefined,
-            sessionCreatedAt,
-            ctx.pathResolver,
-            ctx.commandRunner,
-            {
-              source: 'session-delete',
-              sessionId,
-              projectId,
-            },
-          );
-        } else {
-          console.warn(`[WorktreeAudit] remove_skipped source="session-delete" permanentDelete=true sessionId=${JSON.stringify(sessionId)} projectId=${projectId} worktreeName=${JSON.stringify(worktreeName)} reason="missing_project_or_context"`);
-        }
-      }
-    } catch (err) {
-      console.error(`[Session IPC] Failed to remove worktree during permanent delete for ${sessionId}:`, err);
-    }
+    // Its worktree went when it was archived (a cleanup that failed keeps its own job and Retry), so a
+    // folder at its path now is a newer one, made by hand or by an agent, and stays.
 
     const artifactsDir = getAppSubdirectory('artifacts', sessionId);
     if (existsSync(artifactsDir)) {
@@ -448,6 +421,13 @@ export function registerSessionHandlers(
   };
   services.archiveCleanupManager?.setTeardownHandler(teardownArchivedSession);
 
+  /** Why archiving this Pane would delete work Restore can't bring back, or that Pane can't tell. */
+  const archiveLoss = async (pane: { project_id?: number | null; worktree_path?: string | null }): Promise<string | undefined> => {
+    const ctx = pane.project_id ? sessionManager.getProjectContextByProjectId(pane.project_id) : null;
+    if (!ctx || !pane.worktree_path || !existsSync(ctx.pathResolver.toFileSystem(pane.worktree_path))) return undefined;
+    return workOnlyHere(pane.worktree_path, ctx.commandRunner).catch(error => `Pane couldn't check it for work that archiving would lose (${reasonOf(error)}).`);
+  };
+
   commandRegistry.register('sessions:delete', async (sessionId: string, options?: SessionDeleteOptions) => {
     try {
       // Get database session details before archiving (includes worktree_name and project_id)
@@ -464,6 +444,11 @@ export function registerSessionHandlers(
       // Check if session is already archived
       if (dbSession.archived) {
         return { success: false, error: 'Session is already archived' };
+      }
+
+      if (removesWorktree && options?.checked !== true) {
+        const loss = await archiveLoss(dbSession);
+        if (loss) return { success: false, code: ARCHIVE_WOULD_LOSE_WORK, error: `${loss} Nothing was archived.` };
       }
 
       // Add a message to session output about archiving
@@ -732,7 +717,7 @@ export function registerSessionHandlers(
       return { success: true };
     } catch (error) {
       console.error('Failed to delete session:', error);
-      return { success: false, error: 'Failed to delete session' };
+      return { success: false, error: `Pane couldn't archive it: ${reasonOf(error)}` };
     }
   });
 

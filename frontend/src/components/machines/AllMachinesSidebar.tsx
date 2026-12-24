@@ -274,7 +274,7 @@ function RowActionsMenu({ menu, onClose: closeMenu, onRename, onMove, onReviewPe
         <div className="pane-glass-divider my-1 border-t border-border-primary" />
         <PopoverButton role="menuitem" variant="danger" onClick={() => {
           if (!menu) return;
-          const archive = () => runOnMachine(machineId, { type: 'archive', target: ref }, `Could not archive the ${noun}`);
+          const archive = (checked: boolean) => commandOnMachine(machineId, { type: 'archive', target: ref, ...(checked && { checked }) });
           confirmMachineArchive(pane ? { kind: 'pane', pane: pane.pane } : { kind: 'session', session: session?.session ?? { name: '' } }, menu.machine.name, archive, opener.current);
           onClose();
         }}>

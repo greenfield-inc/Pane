@@ -1,6 +1,8 @@
 import { commandExecutor } from '../utils/commandExecutor';
 import type { CommandRunner } from '../utils/commandRunner';
 import * as fs from 'fs';
+import path from 'path';
+import { archivePathKey } from './archiveCleanupFilesystem';
 import { WSLContext, linuxToUNCPath } from '../utils/wslUtils';
 
 /**
@@ -190,6 +192,111 @@ export async function fastGetDiffStats(cwd: string, wslContext?: WSLContext | nu
   } catch {
     return { additions: 0, deletions: 0, filesChanged: 0 };
   }
+}
+
+type GitRunner = Pick<CommandRunner, 'execFile' | 'wslContext'>;
+
+/** A path in this worktree's own git folder, which goes with the worktree. */
+async function ownGitPath(cwd: string, name: string, runner: GitRunner): Promise<string> {
+  // Resolved here: `--path-format=absolute` needs git 2.31.
+  const { stdout } = await runner.execFile('git', ['rev-parse', '--git-path', name], cwd, { silent: true, timeout: 10_000 });
+  return (runner.wslContext ? path.posix : path).resolve(cwd, stdout.trim());
+}
+
+/** The git folders of the submodules under `folder`, also of ones whose checkout was removed. */
+async function submoduleGitFolders(folder: string, runner: GitRunner): Promise<string[]> {
+  if (!await directoryExists(folder, runner.wslContext)) return [];
+  const entries = await fs.promises.readdir(runner.wslContext ? linuxToUNCPath(folder, runner.wslContext.distribution) : folder, { withFileTypes: true });
+  if (entries.some(entry => entry.name === 'HEAD')) return [folder, ...await submoduleGitFolders(`${folder}/modules`, runner)];
+  return (await Promise.all(entries.filter(entry => entry.isDirectory()).map(entry => submoduleGitFolders(`${folder}/${entry.name}`, runner)))).flat();
+}
+
+/**
+ * What the submodules in this worktree hold that is nowhere else, as a sentence, or undefined. Their
+ * history lives in the worktree's own git folder, or in the submodule's folder, and goes with the
+ * worktree, and git's checks of the worktree itself leave them out. Rejects when git can't answer.
+ */
+async function submoduleWork(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  const run = async (args: string[], at = cwd) => (await runner.execFile('git', args, at, { silent: true, timeout: 30_000 })).stdout.trim();
+  // Commits on any branch, stash or detached HEAD that no remote has.
+  const onlyHere = async (args: string[], at?: string) => await run([...args, 'rev-list', '--max-count=1', 'HEAD', '--all', '--not', '--remotes'], at) !== '';
+  // Read from the index: `git submodule` fails in a repository with one that .gitmodules doesn't name.
+  const { stdout: index } = await runner.execFile('git', ['ls-files', '--stage', '-z'], cwd, { silent: true, timeout: 30_000 });
+  for (const entry of index.split('\0')) {
+    const name = entry.slice(entry.indexOf('\t') + 1);
+    const folder = `${cwd}/${name}`;
+    if (!entry.startsWith('160000 ') || !await directoryExists(`${folder}/.git`, runner.wslContext)) continue;
+    if (await run(['status', '--porcelain', '--untracked-files=normal'], folder)) return `The git submodule ${name} in it has uncommitted changes.`;
+    if (await onlyHere([], folder)) return `Pane can't find the latest commits of the git submodule ${name} in it on a remote.`;
+    const inside = await submoduleWork(folder, runner);
+    if (inside) return inside;
+  }
+  for (const folder of await submoduleGitFolders(await ownGitPath(cwd, 'modules', runner), runner)) {
+    if (await onlyHere([`--git-dir=${folder}`])) return 'Pane can\'t find the latest commits of a git submodule that was set up in it on a remote.';
+  }
+  return undefined;
+}
+
+/** Every worktree git has a record of in this repository, as git writes their paths. */
+export async function listWorktreePaths(cwd: string, runner: Pick<CommandRunner, 'execFile'>): Promise<string[]> {
+  // Without `-z`, which needs git 2.36.
+  const { stdout } = await runner.execFile('git', ['worktree', 'list', '--porcelain'], cwd, { silent: true, timeout: 30_000 });
+  return stdout.split(/\r?\n/).filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length));
+}
+
+/** Work in one worktree's own git folder, which goes with it, as a sentence, or undefined. */
+async function gitFolderWork(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  const submodule = await submoduleWork(cwd, runner);
+  if (submodule) return submodule;
+  if (await directoryExists(await ownGitPath(cwd, 'rebase-merge', runner), runner.wslContext) || await directoryExists(await ownGitPath(cwd, 'rebase-apply', runner), runner.wslContext)) {
+    return 'A rebase is in progress in it. Archiving ends the rebase and deletes any changes git set aside for it.';
+  }
+  return undefined;
+}
+
+/** Says so when this worktree is on a commit that no branch or other reference holds. */
+async function commitsOnNoBranch(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  const run = async (args: string[]) => (await runner.execFile('git', args, cwd, { silent: true, timeout: 30_000 })).stdout.trim();
+  // On a branch, the branch holds the commit.
+  if (await run(['branch', '--show-current']) || await run(['for-each-ref', '--count=1', '--contains', 'HEAD'])) return undefined;
+  return 'Its latest commits are on no branch, so Restore can\'t bring them back.';
+}
+
+/**
+ * Why removing this worktree would delete work that Restore can't bring back though its files look
+ * clean, as a sentence for the person, or undefined. Rejects when git can't answer.
+ */
+export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  const run = async (args: string[], at = cwd) => (await runner.execFile('git', args, at, { silent: true, timeout: 30_000 })).stdout.trim();
+  const own = await gitFolderWork(cwd, runner);
+  if (own) return own;
+  // Such as the ones Claude Code makes for its own agents in `.claude/worktrees`.
+  const top = await run(['rev-parse', '--show-toplevel']);
+  for (const inside of await listWorktreePaths(cwd, runner)) {
+    if (!inside.startsWith(`${top}/`) || !await directoryExists(inside, runner.wslContext)) continue;
+    const name = inside.slice(top.length + 1);
+    if (await run(['status', '--porcelain', '--untracked-files=normal'], inside)) return `Another git worktree inside it, ${name}, has uncommitted changes.`;
+    const work = await gitFolderWork(inside, runner) ?? await commitsOnNoBranch(inside, runner);
+    if (work) return `Another git worktree inside it, ${name}, is deleted with it. ${work}`;
+  }
+  return commitsOnNoBranch(cwd, runner);
+}
+
+/**
+ * Drops git's record of a worktree whose folder is gone, and of the worktrees that were inside it.
+ * `git worktree prune` would drop every worktree git can't see right now, such as those on a drive that
+ * is unplugged, and break them. A folder that is still there keeps its record: git would delete the folder.
+ */
+export async function forgetWorktree(worktreePath: string, projectPath: string, runner: Pick<CommandRunner, 'execFile'>): Promise<void> {
+  const gone = (folder: string) => fs.promises.lstat(folder).then(() => false, error => error.code === 'ENOENT' || error.code === 'ENOTDIR');
+  const forget = async (folder: string) => { await runner.execFile('git', ['worktree', 'remove', '--force', '--', folder], projectPath, { silent: true, timeout: 30_000 }); };
+  if (!await gone(worktreePath)) return;
+  const parent = path.dirname(worktreePath);
+  const inside = archivePathKey(path.join(await fs.promises.realpath(parent).catch(() => parent), path.basename(worktreePath))) + path.sep;
+  for (const folder of await listWorktreePaths(projectPath, runner)) {
+    if (archivePathKey(folder).startsWith(inside) && await gone(folder)) await forget(folder).catch(error => console.warn(`[GitPlumbing] git kept its record of ${folder}:`, error));
+  }
+  await forget(worktreePath);
 }
 
 /**

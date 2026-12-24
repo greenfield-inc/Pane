@@ -55,7 +55,7 @@ import type { ProjectEnvVar } from '../../../shared/types/projectEnvVars';
 import { ensureProjectAgentContext } from '../services/agentContextManager';
 import { getPaneEventSink } from '../core/runtime';
 import { syncPaneHomeSkill } from '../services/paneHomeSkill';
-import { fastCheckWorkingDirectory, hasUntrackedWork, listCommitsAhead } from '../services/gitPlumbingCommands';
+import { fastCheckWorkingDirectory, hasUntrackedWork, listCommitsAhead, workOnlyHere } from '../services/gitPlumbingCommands';
 import { assertNewBranchName } from '../services/worktreeManager';
 import { queuedSetupMessage, type TaskQueue } from '../services/taskQueue';
 import { assessComposerEvidence, firstNonEmptyLine, hasConfiguredCodexScreen, isSlashCommandInput, looksLikePendingComposer } from './runpaneComposerEvidence';
@@ -1405,7 +1405,7 @@ export function registerRunpaneHandlers(
         }
       }
 
-      const cleanup = await archivePaneAndRemoveWorktree(services, commandRegistry, pane, worktreeCleanupApplicable);
+      const cleanup = await archivePaneAndRemoveWorktree(services, commandRegistry, pane, worktreeCleanupApplicable, Boolean(normalized.force));
       const success: RunpanePaneArchiveSuccessResult = {
         ok: isArchiveCleanupOk(cleanup.worktreeCleanup),
         paneId: normalized.paneId,
@@ -6977,7 +6977,7 @@ async function archiveSessionPanesWith(
         result.keptPanes.push({ paneId: pane.id, name: pane.name, code: check.blockCode });
         continue;
       }
-      const { worktreeCleanup } = await archivePaneAndRemoveWorktree(services, commandRegistry, pane, check.worktreeCleanupApplicable);
+      const { worktreeCleanup } = await archivePaneAndRemoveWorktree(services, commandRegistry, pane, check.worktreeCleanupApplicable, force);
       if (isArchiveCleanupOk(worktreeCleanup)) result.archivedPaneIds.push(pane.id);
       else result.failedPanes.push({ paneId: pane.id, name: pane.name, error: 'Pane was archived but its worktree could not be removed.' });
     } catch (error) {
@@ -7111,6 +7111,8 @@ async function computeArchiveSafety(
     // and read git plumbing directly: a safety gate must see the current state.
     // The commit checks run first because they may wait on the network; the
     // working-directory check runs last, closest to the removal it guards.
+    // What `sessions:delete` itself would refuse (a submodule, a rebase in progress, ...): the counts below can't vouch for it.
+    if (await workOnlyHere(pane.worktreePath, ctx.commandRunner)) return { performed: false, reason: 'git-error' };
     const commits = await computeUnpublishedCommits(services, pane, ctx, fetchedRemotes);
     const workingDirectory = await fastCheckWorkingDirectory(pane.worktreePath, ctx.commandRunner.wslContext);
     const hasUncommittedChanges = workingDirectory.hasModified || workingDirectory.hasStaged || workingDirectory.hasConflicts;
@@ -7288,14 +7290,15 @@ async function archivePaneAndRemoveWorktree(
   commandRegistry: PaneCommandRegistry,
   pane: Session,
   removesWorktree: boolean,
+  force = false,
 ): Promise<WorktreeCleanupOutcome> {
   const cleanupWait = removesWorktree && services.archiveProgressManager
     ? waitForArchiveProgressCompletion(services.archiveProgressManager, pane.id, DEFAULT_ARCHIVE_CLEANUP_TIMEOUT_MS)
     : null;
 
-  const deleteArgs: PaneCommandValue[] = removesWorktree && pane.worktreeOwnership === 'external'
-    ? [pane.id, { removeExternalWorktree: true }]
-    : [pane.id];
+  // The archive checks once more, right before it deletes; --force is the person's word to go on anyway.
+  const options = { ...(removesWorktree && pane.worktreeOwnership === 'external' && { removeExternalWorktree: true }), ...(force && { checked: true }) };
+  const deleteArgs: PaneCommandValue[] = Object.keys(options).length > 0 ? [pane.id, options] : [pane.id];
   const deleteResult = decodeBoundary(
     await commandRegistry.invoke('sessions:delete', deleteArgs),
     boundary.object({
@@ -7583,13 +7586,19 @@ function withBusyAgents(check: RunpanePaneArchiveSafetyCheck, paneId: string): R
 
 /** Record the Pane's tabs holding unsent or unsaved input; archiving would lose it. */
 async function withUnsentInput(check: RunpanePaneArchiveSafetyCheck, paneId: string): Promise<RunpanePaneArchiveSafetyCheck> {
+  const unsentInput = await paneUnsentInput(paneId);
+  if (unsentInput.length > 0) check.unsentInput = unsentInput;
+  return check;
+}
+
+/** The Pane's tabs holding input the person typed that archiving would lose. */
+export async function paneUnsentInput(paneId: string): Promise<RunpanePaneArchiveUnsentInput[]> {
   const unsentInput: RunpanePaneArchiveUnsentInput[] = [];
   for (const panel of panelManager.getPanelsForSession(paneId)) {
     const kind = panelUnsentInput(panel, await livePanelScreen(panel));
     if (kind) unsentInput.push({ panelId: panel.id, title: panel.title, kind });
   }
-  if (unsentInput.length > 0) check.unsentInput = unsentInput;
-  return check;
+  return unsentInput;
 }
 
 function describeUnsentInput(check: RunpanePaneArchiveSafetyCheck): string {
@@ -7644,7 +7653,7 @@ function describeBulkArchiveBlock(code: RunpanePaneArchiveBlockCode, check: Runp
       return `The worktree has ${unpushedPhrase} on no remote or base branch. ${kept}, since removing the worktree would lose them. Push them, then rerun the sweep; to discard them instead, run ${discard}.`;
     case 'status-unknown':
     default:
-      return `Git could not confirm the worktree's work is saved (${check.reason ?? 'unknown error'}; for example the fetch failed or the worktree is unreadable). ${kept}. Fix the git check, for example by restoring network access, then rerun the sweep.`;
+      return `Git could not confirm the worktree's work is saved (${check.reason ?? 'unknown error'}; for example the fetch failed, a rebase is in progress, or a submodule or another worktree inside it has work of its own). ${kept}. Fix the git check, for example by restoring network access, then rerun the sweep.`;
   }
 }
 
@@ -7664,7 +7673,7 @@ function describeArchiveBlock(code: RunpanePaneArchiveBlockCode, check: RunpaneP
       return `Pane has ${unpushedPhrase} not pushed to any remote. Archiving would remove the worktree and discard this work. Rerun with --force to archive anyway.`;
     case 'status-unknown':
     default:
-      return 'Could not determine whether the pane has uncommitted or unpushed changes. Refusing to archive without --force.';
+      return 'Could not determine whether the pane has uncommitted or unpushed changes (for example the fetch failed, a rebase is in progress, or a submodule or another worktree inside it has work of its own). Refusing to archive without --force.';
   }
 }
 
