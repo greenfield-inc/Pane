@@ -9,6 +9,7 @@ import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore'
 import React, { useCallback, useEffect, useState, useRef, useMemo, useSyncExternalStore } from 'react';
 import { Pause, Pencil, Play, Radio, Square, X } from 'lucide-react';
 import { cn } from '../../utils/cn';
+import { isImeComposing } from '../../utils/ime';
 import { ToolPanel, LogsPanelState, commandOf, pausedMarkOf, type BrowserPanelState } from '../../../../shared/types/panels';
 import { offersViewLive, streamChoices, streamingKey, viewLive } from '../../../../shared/utils/streamChoice';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
@@ -181,6 +182,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
   }, []);
 
   const handleRenameKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e)) return;
     if (e.key === 'Enter') {
       handleRenameSubmit();
     } else if (e.key === 'Escape') {

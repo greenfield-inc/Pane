@@ -2,6 +2,7 @@ import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, Sun, X, Zap } from 'lucide-react';
 import { TriggerMark } from '../triggers/TriggerMark';
+import { runPauseAction } from '../../utils/pause';
 import { sessionTimerCall, useTriggerSheet } from '../triggers/triggerView';
 import { useSnoozeBox } from '../sessionSnooze/SnoozeBox';
 import { PausedGlyph } from '../ui/AgentStatusDot';
@@ -194,7 +195,12 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         <PopoverButton role="menuitem" onClick={() => act(() => runOnMachine(machineId, { type: 'pin', target: ref, pinned: !pinned }, `Could not pin or unpin the ${noun}`))}>
           <span className="flex items-center gap-2"><Pin className="h-4 w-4 rotate-45" />{pinned ? 'Unpin' : 'Pin'}</span>
         </PopoverButton>
-        <PopoverButton role="menuitem" onClick={() => act(() => runOnMachine(machineId, { type: paused ? 'resume' : 'pause', target: ref }, `Could not ${paused ? 'resume' : 'pause'} the ${noun}`))}>
+        <PopoverButton role="menuitem" onClick={() => {
+          opener.current?.focus();
+          act(() => onThisMachine
+            ? runPauseAction(ref, !paused)
+            : runOnMachine(machineId, { type: paused ? 'resume' : 'pause', target: ref }, `Could not ${paused ? 'resume' : 'pause'} the ${noun}`));
+        }}>
           <span className="flex items-center gap-2">{paused ? <Play className="h-4 w-4 fill-current" /> : <Pause className="h-4 w-4" />}{paused ? 'Resume' : 'Pause'}{pane ? '' : ' Session'}</span>
         </PopoverButton>
         {session && (session.session.snooze ? (

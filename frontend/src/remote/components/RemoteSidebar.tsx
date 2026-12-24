@@ -7,6 +7,7 @@ import type { Session } from '../../types/session';
 import { RemoteDesktopLink } from './RemoteDesktopLink';
 import { Dropdown } from '../../components/ui/Dropdown';
 import { SessionActivityDot, SessionActivitySummary } from '../../components/SessionActivity';
+import { SessionApprovalsCount } from '../../components/approvals/ApprovalsCount';
 import { SessionStatusBadge } from '../../components/SessionStatusBadge';
 import { PausedGlyph } from '../../components/ui/AgentStatusDot';
 import { pausedLabel, pausedReason } from '../../utils/pause';
@@ -197,7 +198,7 @@ export const RemoteSidebar = memo(function RemoteSidebar({
                 </span>
               )}
             </span>
-            {paused ? null : <SessionActivitySummary session={session} paneIds={paneIds} />}
+            <SessionApprovalsCount sessionId={session.id} collapseWhenEmpty otherwise={paused ? null : <SessionActivitySummary session={session} paneIds={paneIds} />} />
           </button>
           <span className="flex shrink-0 items-center gap-0.5 py-1.5 md:py-2">
             <button

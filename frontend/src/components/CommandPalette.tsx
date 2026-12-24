@@ -32,6 +32,7 @@ import { formatKeyDisplay } from '../utils/hotkeyUtils';
 import { formatTimeAgo } from '../../../shared/utils/timestampUtils';
 import { API } from '../utils/api';
 import { cn } from '../utils/cn';
+import { isImeComposing } from '../utils/ime';
 import { MachineRowMark, machineMarkTitle } from './machines/MachineMark';
 import { useAllMachinesTree } from '../hooks/useAllMachinesTree';
 import { isAllMachinesOn, useAllMachinesStore } from '../stores/allMachinesStore';
@@ -473,6 +474,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e)) return;
     const count = selectable.length;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (count === 0) return;

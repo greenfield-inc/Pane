@@ -546,6 +546,8 @@ export function OrchestrationSessionNav({
           <>
             {leading(<PausedGlyph size="sm" className="flex-shrink-0" />)}
             <span className="min-w-0 flex-1 truncate text-[13px] text-text-muted">{label}</span>
+            {/* Its triggers still run while it is paused. */}
+            <TriggerMark session={session} covered />
           </>
         ) : profiles ? (
           <>
@@ -921,6 +923,7 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
           </span>
         </PopoverButton>
         <PopoverButton role="menuitem" onClick={() => {
+          menu?.returnFocusTo?.focus();
           if (menu) void runPauseAction({ kind: 'session', id: menu.sessionId }, !menu.isPaused);
           onClose();
         }}>
