@@ -50,7 +50,7 @@ export function SessionApprovalsCountButton({ sessionId, onOpenSession }: { sess
       }}
       aria-label={`Open ${waiting.length} ${waiting.length === 1 ? 'approval' : 'approvals'}`}
       title="Open its approvals"
-      className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning hover:bg-status-warning-hover"
+      className="inline-flex shrink-0 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning hover:bg-status-warning-hover"
       data-testid="session-approvals-count-button"
     >
       {waiting.length}

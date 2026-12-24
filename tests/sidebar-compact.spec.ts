@@ -643,7 +643,7 @@ test.describe('compact sidebar', () => {
   });
 });
 
-test('rows and section headers are the same size with one computer and in All machines, and New keeps its gap', async ({ context }) => {
+test('rows and section headers are the same size with one computer and in All machines', async ({ context }) => {
   const at = '2026-12-16T12:00:00.000Z';
   const sessions = [
     sessionFixture('pinned', 'Spring launch', '', '', at, [], false, true),
@@ -676,7 +676,6 @@ test('rows and section headers are the same size with one computer and in All ma
     await gotoApp(page);
     await dismissStartupDialogs(page);
     const sidebar = page.getByTestId('sidebar');
-    const newRow = sidebar.getByRole('button', { name: 'New', exact: true });
     if (allMachines) await expect(page.getByTestId('all-machines-sidebar')).toBeVisible();
     const rows: Record<string, JsonObject> = {};
     for (const name of ['New', 'Session 0', 'Session 1', 'book-shelf']) {
@@ -691,16 +690,11 @@ test('rows and section headers are the same size with one computer and in All ma
       const header = sidebar.getByRole('button', { name, exact: true });
       carets.push((await layoutBox(header.locator('[data-section-caret]'))).x);
     }
-    const list = sidebar.locator('.pane-sidebar-list');
-    const button = await layoutBox(newRow);
-    const gap = (await layoutBox(list)).y - (button.y + button.height);
-    return { rows, carets: [...new Set(carets)], gap };
+    return { rows, carets: [...new Set(carets)] };
   };
   const one = await measureView(false, ['Pinned', 'Sessions', 'Snoozed 1', 'Projects']);
   expect(one.rows['Session 0']).toMatchObject({ height: 36, font: '14.5px' });
   expect(one.carets).toHaveLength(1);
-  // The list scrolls under New, so its own edge keeps the gap at every scroll position.
-  expect(one.gap).toBe(8);
 
   expect(await measureView(true, ['Pinned', 'Sessions', 'Projects'])).toEqual(one);
 });

@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
-import { dismissStartupDialogs, dragSessionOntoTile, installSessionsFixture, layoutBox, paneFixture, sessionFixture, sessionRowParts, triggerFixture, type UiPaneOverviewFixture, type UiSessionFixture } from './orchestrationSessionsFixture';
+import { dismissStartupDialogs, dragSessionOntoTile, expectEvenRows, installSessionsFixture, layoutBox, paneFixture, ROW_MARK_VIEWS, rowMarkColumns, sessionFixture, sessionRowParts, triggerFixture, waitingApprovals, type UiPaneOverviewFixture, type UiSessionFixture } from './orchestrationSessionsFixture';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { PanelActivationRequest, PanelLayoutNode, SessionPanelLayout, ToolPanel } from '../shared/types/panels';
 import type { TailnetMachine } from '../shared/types/workspaceAccess';
@@ -3891,6 +3891,83 @@ for (const profilesOn of [false, true]) {
     await expect(row.getByTestId('session-trigger')).toBeHidden();
     expect(await sessionRowParts(row)).toEqual(parts);
   });
+}
+
+for (const { zoom, sidebar } of ROW_MARK_VIEWS) {
+  test(`one computer's Session rows keep the changed-profile dot in one column, whatever else they show (zoom ${zoom}, sidebar ${sidebar})`, async ({ browser }, testInfo) => {
+    const page = await browser.newPage({ viewport: { width: Math.round(1280 / zoom), height: Math.round(1000 / zoom) }, deviceScaleFactor: 2 * zoom });
+    await page.addInitScript(width => localStorage.setItem('pane-sidebar-width', String(width)), sidebar);
+    const at = '2026-09-16T12:00:00.000Z';
+    const paneIds = Array.from({ length: 21 }, (_, index) => `p${index}`);
+    const row = (id: string, name: string, panes: string[] = [], rest: Partial<UiSessionFixture> = {}): UiSessionFixture => ({
+      ...sessionFixture(id, name, '', '', at, panes.map(paneId => ({ paneId, panelIds: [], attachedAt: at }))),
+      agentProfile: { ref: 'acme/planner', hash: 'h' }, agentProfileChanged: true, ...rest,
+    });
+    await installSessionsFixture(page, [
+      row('three', 'Spring sale launch', paneIds.slice(0, 3), { isPinned: true }),
+      row('none', 'Checkout copy'),
+      row('many', 'Search tuning', paneIds.slice(3, 20), { triggers: [triggerFixture('t1', 'weekly-notes')] }),
+      row('badge', 'Invoice export'),
+      row('wide', 'Price import'),
+      row('ready', 'Login page'),
+      row('input', 'Release notes', paneIds.slice(20)),
+    ], paneIds.map(id => paneFixture(id, `Pane ${id}`)), {
+      sessionActivity: ['wide', 'ready'].map(sessionId => ({ sessionId, state: 'working', workingPanes: 0 })),
+      notifySnapshot: { settings: { ...DEFAULT_NOTIFY_SETTINGS }, history: [], items: [
+        ...waitingApprovals({ id: 'badge', name: 'Invoice export' }, 1), ...waitingApprovals({ id: 'wide', name: 'Price import' }, 12), ...waitingApprovals({ id: 'ready', name: 'Login page' }, 2, true),
+      ] },
+      initialConfig: { sessionProfilesEnabled: true },
+    });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    await page.evaluate(() => {
+      // SAFETY: installElectronApiMock adds these controls before the app loads.
+      const mockWindow = window as typeof window & { __paneTestElectronMock: { emitPanelAgentStatus: (panelId: string, sessionId: string, state: string, reason: string) => void } };
+      mockWindow.__paneTestElectronMock.emitPanelAgentStatus('agent', 'p20', 'blocked', 'live_selection_menu');
+    });
+    const rows = page.locator('[data-sidebar-row]').filter({ has: page.getByTestId('session-profile-changed') });
+    await expect(rows).toHaveCount(7);
+    await expect(rows.filter({ hasText: 'Release notes' })).toContainText('1 needs input');
+    await expect(rows.getByTestId('session-approvals-count')).toHaveText(['1', '12', '2']);
+    await expect(rows.getByTestId('session-approvals-ready-dot')).toHaveCount(1);
+    await page.mouse.move(900, 600);
+    await page.screenshot({ path: testInfo.outputPath('row-marks.png'), clip: { x: 0, y: 0, width: sidebar + 8, height: 800 } });
+    const { dots, counts } = await rowMarkColumns(rows);
+    expect(dots).toHaveLength(7);
+    expect(new Set(dots), `dots at ${dots.join(', ')}`).toHaveProperty('size', 1);
+    expect(counts).toHaveLength(5);
+    expect(new Set(counts), `counts at ${counts.join(', ')}`).toHaveProperty('size', 1);
+    // Hovering a row, which swaps its bolt for the …, moves no dot.
+    for (const hovered of await rows.all()) {
+      await hovered.hover({ position: { x: 60, y: 10 } });
+      expect((await rowMarkColumns(rows)).dots).toEqual(dots);
+    }
+    // On hover the badge becomes a button, in the same place.
+    const wide = rows.filter({ hasText: 'Price import' });
+    await wide.hover({ position: { x: 60, y: 10 } });
+    expect(await layoutBox(wide.getByTestId('session-approvals-count-button'))).toEqual(await layoutBox(wide.getByTestId('session-approvals-count')));
+    await page.close();
+  });
+}
+
+for (const profilesOn of [false, true]) {
+  for (const zoom of [1, 1.1]) {
+    test(`New, the rows under it and the Sessions are evenly spaced, with the same edges, on one computer (Profiles ${profilesOn ? 'on' : 'off'}, zoom ${zoom})`, async ({ browser }) => {
+      const page = await browser.newPage({ viewport: { width: Math.round(1280 / zoom), height: Math.round(900 / zoom) }, deviceScaleFactor: 2 * zoom });
+      const names = ['Spring sale launch', 'Checkout copy', 'Search tuning', 'Invoice export', 'Price import', 'Login page'];
+      await installSessionsFixture(page, names.map((name, index) => sessionFixture(`e${index}`, name, '', '', '2026-09-16T12:00:00.000Z', [], false, index < 2)), [], {
+        notifySnapshot: { settings: { ...DEFAULT_NOTIFY_SETTINGS }, history: [], items: [] },
+        initialConfig: { sessionProfilesEnabled: profilesOn, missionControlEnabled: true },
+      });
+      await gotoApp(page);
+      await dismissStartupDialogs(page);
+      await expect(page.locator('[data-sidebar-row]')).toHaveCount(6);
+      await expect(page.getByTestId('approvals-nav')).toBeVisible();
+      await expect(page.getByTestId('mission-control-nav')).toBeVisible();
+      await expectEvenRows(page);
+      await page.close();
+    });
+  }
 }
 
 type TriggerCallsWindow = Window & typeof globalThis & { triggerCalls: Array<[string, JsonObject]> };

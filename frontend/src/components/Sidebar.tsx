@@ -1054,19 +1054,21 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
         {/* Session Groups: tiles under Search; New below them starts a Session in the chosen group. */}
         {sessionGroupsOn && <div className="mx-2 mt-1.5 flex-shrink-0"><SessionGroupTiles /></div>}
 
-        <button
-          type="button"
-          data-sidebar-item
-          data-sidebar-key="new"
-          onClick={() => setShowNewDialog(true)}
-          // Profiles on, New is a page in the main area (T-63 round 6): the row reads as where you are.
-          aria-current={showNewDialog && profilesRailOn ? 'page' : undefined}
-          // It stays put while the list scrolls under it, so the gap below it is its own.
-          className={`${allMachines ? '' : 'needs-full-access '}${SIDEBAR_ROW} mb-2 mt-1 flex-shrink-0 gap-2 px-2 font-medium hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive ${showNewDialog && profilesRailOn ? 'bg-surface-selected text-text-primary' : 'bg-surface-hover text-text-secondary'}`}
-        >
-          <Plus className="h-3.5 w-3.5 flex-shrink-0" />
-          <span>New</span>
-        </button>
+        {/* It stays put while the list scrolls under it, and keeps the list's scrollbar gutter, so its edges match the rows'. */}
+        <div className="mt-1 flex-shrink-0 overflow-hidden [scrollbar-gutter:stable]">
+          <button
+            type="button"
+            data-sidebar-item
+            data-sidebar-key="new"
+            onClick={() => setShowNewDialog(true)}
+            // Profiles on, New is a page in the main area (T-63 round 6): the row reads as where you are.
+            aria-current={showNewDialog && profilesRailOn ? 'page' : undefined}
+            className={`${allMachines ? '' : 'needs-full-access '}${SIDEBAR_ROW} gap-2 px-2 font-medium hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive ${showNewDialog && profilesRailOn ? 'bg-surface-selected text-text-primary' : 'bg-surface-hover text-text-secondary'}`}
+          >
+            <Plus className="h-3.5 w-3.5 flex-shrink-0" />
+            <span>New</span>
+          </button>
+        </div>
 
         <div className="pane-sidebar-list flex-1 overflow-y-auto overflow-x-hidden min-h-0">
           {allMachines ? <AllMachinesSidebar onNew={() => setShowNewDialog(true)} /> : <ProjectSessionList
