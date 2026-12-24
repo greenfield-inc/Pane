@@ -4118,11 +4118,11 @@ test('a Session with no triggers opens on a new one, and When says what it under
   await page.getByTestId('orchestration-session-bravo').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Triggers…' }).click();
   const form = page.getByRole('dialog', { name: 'New trigger' });
-  await expect(form.getByTestId('trigger-message')).toBeFocused();
+  await expect(form.getByLabel('Name')).toBeFocused();
   await expect(form.getByRole('button', { name: 'Back to Triggers' })).toHaveCount(0);
   const schedule = form.getByRole('button', { name: 'Schedule', exact: true });
   await expect(schedule).toBeDisabled();
-  await page.keyboard.type('Post the numbers.');
+  await form.getByTestId('trigger-message').fill('Post the numbers.');
   // Enter with no time goes to the When box.
   await page.keyboard.press('Enter');
   const when = form.getByLabel('When');
@@ -4271,30 +4271,176 @@ test('a trigger that stopped folds away with why, leaves the bolt dark and start
   expect((await calls()).at(-1)).toEqual(['save', expect.objectContaining({ id: 't2', enabled: true, limit: null })]);
 });
 
-test('a new trigger keeps its unsent message after Esc and Back, until it is scheduled', async ({ page }) => {
-  await installSessionsFixture(page, [{ ...sessionFixture('bravo', 'Bravo', '', '', '2026-09-16T12:00:00.000Z'), triggers: [triggerFixture('t1', 'weekly-notes')] }]);
-  await recordTriggerCalls(page);
+/** Two Sessions, one with a saved trigger, and ways to open its triggers and answer Pane's question about leaving. */
+async function openTriggerForms(page: Page) {
+  const at = '2026-09-16T12:00:00.000Z';
+  await installSessionsFixture(page, [
+    { ...sessionFixture('bravo', 'Bravo', '', '', at), triggers: [triggerFixture('t1', 'weekly-notes', { compact: true })] },
+    sessionFixture('delta', 'Delta', '', '', at),
+  ], [], { initialConfig: { missionControlEnabled: true } });
+  const calls = await recordTriggerCalls(page);
   await gotoApp(page);
   await dismissStartupDialogs(page);
-  const message = page.getByTestId('trigger-message');
-  const openNew = async () => {
+  const list = page.getByRole('dialog', { name: 'Triggers' });
+  const openList = async () => {
     await page.getByTestId('orchestration-session-bravo').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Triggers…' }).click();
-    await page.getByRole('button', { name: 'New trigger' }).click();
+    await expect(list).toBeVisible();
   };
+  return {
+    calls, list, openList,
+    openNew: async () => { await openList(); await list.getByRole('button', { name: 'New trigger' }).click(); },
+    openSaved: async () => { await openList(); await list.getByRole('button', { name: /^weekly-notes/ }).click(); },
+    message: page.getByTestId('trigger-message'),
+    expanded: page.getByRole('region', { name: 'Trigger, expanded' }),
+    discardNew: page.getByRole('dialog', { name: 'Discard this trigger?' }),
+    discardEdits: page.getByRole('dialog', { name: 'Discard your changes?' }),
+  };
+}
+
+test('a new trigger opens with focus in Name, in the dialog and over the main area; a saved one in its message', async ({ page }) => {
+  const { openNew, openSaved, message, expanded } = await openTriggerForms(page);
   await openNew();
-  await message.fill('Import the price list');
+  await expect(page.getByRole('dialog', { name: 'New trigger' }).getByLabel('Name')).toBeFocused();
+  await page.getByRole('button', { name: /^Expand/ }).click();
+  await expect(expanded.getByLabel('Name')).toBeFocused();
+  await expanded.getByRole('button', { name: 'Close modal' }).click();
+  await expect(expanded).toHaveCount(0);
+  await openSaved();
+  await expect(message).toBeFocused();
+});
+
+for (const [way, leave] of [
+  ['Close', async (page: Page) => { await page.getByRole('button', { name: 'Close modal' }).first().click(); }],
+  ['Escape', async (page: Page) => { await page.keyboard.press('Escape'); }],
+  ['a click outside', async (page: Page) => { await page.mouse.click(4, 400); }],
+  ['Back', async (page: Page) => { await page.getByRole('button', { name: 'Back to Triggers' }).click(); }],
+] as const) {
+  test(`${way} asks before it drops what was typed in a trigger, and not when nothing was`, async ({ page }) => {
+    const { list, openNew, openSaved, message, discardNew, discardEdits } = await openTriggerForms(page);
+    const left = async () => {
+      if (way === 'Back') { await expect(list).toBeVisible(); await page.keyboard.press('Escape'); }
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(page.getByTestId('orchestration-session-bravo')).toBeFocused();
+    };
+    for (const [open, question, before] of [[openNew, discardNew, ''], [openSaved, discardEdits, 'Do it.']] as const) {
+      await open();
+      const saved = await message.inputValue();
+      if (before === '') expect(saved).toBe('');
+      await leave(page);
+      await left();
+
+      await open();
+      await message.fill('Import the price list');
+      await leave(page);
+      await expect(question.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(question).toHaveCount(0);
+      await expect(message).toHaveValue('Import the price list');
+      await leave(page);
+      await page.keyboard.press('Enter');
+      await expect(question).toHaveCount(0);
+      await expect(message).toHaveValue('Import the price list');
+      await leave(page);
+      await question.getByRole('button', { name: 'Discard', exact: true }).click();
+      await left();
+      // Discarded is gone.
+      await open();
+      await expect(message).toHaveValue(saved);
+      await leave(page);
+      await left();
+    }
+  });
+}
+
+test('any field typed back to what it was is not a change, and What to keep is asked about too', async ({ page }) => {
+  const { openSaved, message, discardEdits } = await openTriggerForms(page);
+  await openSaved();
+  const dialog = page.getByRole('dialog', { name: 'Edit trigger' });
+  for (const field of [dialog.getByLabel('Name'), dialog.getByLabel('When'), message]) {
+    const before = await field.inputValue();
+    await field.fill('mondays at 8');
+    await field.fill(before);
+  }
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await openSaved();
+  await dialog.getByRole('button', { name: 'What to keep' }).click();
+  await page.getByRole('textbox', { name: 'What to keep' }).fill('The supplier names.');
+  await page.getByRole('button', { name: 'Close modal' }).click();
+  await expect(discardEdits).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(discardEdits).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'What to keep' })).toHaveValue('The supplier names.');
+});
+
+test('saving, and going between the dialog and the main area, never ask', async ({ page }) => {
+  const { calls, list, openNew, openSaved, message, expanded } = await openTriggerForms(page);
   await openNew();
-  await expect(message).toHaveValue('Import the price list');
-  await page.getByRole('button', { name: 'Back to Triggers' }).click();
-  await page.getByRole('button', { name: 'New trigger' }).click();
+  await message.fill('Import the price list');
+  await page.getByRole('button', { name: /^Expand/ }).click();
+  await expect(expanded.getByTestId('trigger-message')).toHaveValue('Import the price list');
+  await expanded.getByRole('button', { name: /^Collapse/ }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
   await expect(message).toHaveValue('Import the price list');
   await page.getByLabel('When').fill('weekdays at 9');
   await page.getByRole('button', { name: 'Schedule', exact: true }).click();
-  await page.getByRole('button', { name: 'New trigger' }).click();
-  await expect(message).toHaveValue('');
+  await expect(list).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await openSaved();
+  await message.fill('Import the price list');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(list).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  expect((await calls()).filter(([name]) => name === 'save')).toHaveLength(2);
+});
+
+test('leaving a trigger over the main area for somewhere else asks first, once', async ({ page }) => {
+  const { list, openNew, openSaved, message, expanded, discardNew, discardEdits } = await openTriggerForms(page);
+  const expand = async () => { await page.getByRole('button', { name: /^Expand/ }).click(); await expect(expanded).toBeVisible(); };
+  const delta = page.getByTestId('orchestration-session-delta');
+  // Nothing typed: it goes at once.
+  await openNew();
+  await expand();
+  await delta.click();
+  await expect(expanded).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  for (const [open, question, away] of [
+    [openNew, discardNew, () => delta.click()],
+    [openSaved, discardEdits, () => page.getByTestId('mission-control-nav').click()],
+    // A Session's list of triggers, from its bolt.
+    [openNew, discardNew, () => page.getByTestId('session-trigger').press('Enter')],
+  ] as const) {
+    await open();
+    await expand();
+    await message.fill('Import the price list');
+    await away();
+    await expect(question).toBeVisible();
+    await question.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(expanded.getByTestId('trigger-message')).toHaveValue('Import the price list');
+    await away();
+    await question.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(question).toHaveCount(0);
+    await expect(expanded).toHaveCount(0);
+    if (await list.isVisible()) await page.keyboard.press('Escape');
+  }
+
+  // Esc from the sidebar goes back to the dialog, with what was typed; Close on the page asks.
+  await openNew();
+  await expand();
+  await message.fill('Import the price list');
+  await delta.focus();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'New trigger' })).toBeVisible();
+  await expect(message).toHaveValue('Import the price list');
+  await expand();
+  await expanded.getByRole('button', { name: 'Close modal' }).click();
+  await discardNew.getByRole('button', { name: 'Discard', exact: true }).click();
+  await expect(expanded).toHaveCount(0);
 });
 
 test('on a computer shown read-only, Enter in When sends nothing', async ({ page }) => {

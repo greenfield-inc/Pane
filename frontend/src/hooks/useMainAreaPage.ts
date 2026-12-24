@@ -85,7 +85,10 @@ export function useLeaveMainAreaPage(options: LeaveMainAreaPage): void {
     }
     const leaveOnMove = () => {
       if (latest.current.staysOpen?.() || leavingApprovals) { opened = where(); return; }
-      if (where() !== opened) latest.current.onClose();
+      if (where() === opened) return;
+      // A page that asks before it closes may stay: it is asked once for each move.
+      opened = where();
+      latest.current.onClose();
     };
     const unsubscribe = [useNavigationStore.subscribe(leaveOnMove), useSessionStore.subscribe(leaveOnMove), useOrchestrationSessionStore.subscribe(leaveOnMove)];
     return () => {

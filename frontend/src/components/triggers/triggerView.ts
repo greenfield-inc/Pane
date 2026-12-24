@@ -33,10 +33,33 @@ interface TriggerSheetRequest extends TriggerPlace {
   triggerId: string | null;
 }
 
-export const useTriggerSheet = create<{ request: TriggerSheetRequest | null; open: (request: TriggerSheetRequest) => void; close: () => void }>(set => ({
+interface TriggerSheetState {
+  request: TriggerSheetRequest | null;
+  /** Where the person was going when Pane asked whether to discard what they typed; null when it isn't asking. */
+  leaving: (() => void) | null;
+  open: (request: TriggerSheetRequest) => void;
+  close: () => void;
+  /** Leaves the trigger that is open, with `then`. Asks first when something in it isn't saved. */
+  leave: (then: () => void) => void;
+  keepEditing: () => void;
+}
+
+export const useTriggerSheet = create<TriggerSheetState>((set, get) => ({
   request: null,
-  open: request => set({ request }),
-  close: () => set({ request: null }),
+  leaving: null,
+  open: request => set({ request, leaving: null }),
+  close: () => set({ request: null, leaving: null }),
+  leave: then => {
+    const { request, leaving } = get();
+    const go = () => {
+      if (request?.triggerId) forgetTriggerDraft(request, request.triggerId);
+      then();
+    };
+    // One click can leave twice, as a sidebar row and as a move: the first is asked about.
+    if (!request?.triggerId || !triggerDraftChanged(request, request.triggerId)) go();
+    else if (!leaving) set({ leaving: go });
+  },
+  keepEditing: () => set({ leaving: null }),
 }));
 
 /** The rows in a Session's list: its triggers, and its Claude checking back. */
@@ -46,7 +69,8 @@ export function triggerCount(session: Pick<OrchestrationSessionSummary, 'trigger
 
 /** Opens a Session's list, or straight on a new trigger when the list would be empty. */
 export function openTriggers(session: OrchestrationSessionSummary, machineId?: string): void {
-  useTriggerSheet.getState().open({ sessionId: session.id, machineId, triggerId: triggerCount(session) > 0 ? null : NEW_TRIGGER });
+  const { open, leave } = useTriggerSheet.getState();
+  leave(() => open({ sessionId: session.id, machineId, triggerId: triggerCount(session) > 0 ? null : NEW_TRIGGER }));
 }
 
 /** What is typed for a trigger and not saved. */
@@ -63,23 +87,32 @@ export interface TriggerDraft {
 }
 
 /**
- * Drafts by Session and trigger, kept outside the form so expanding and going back lose nothing. A new
- * trigger's stays until it is scheduled; another's until the form is left. Each is also the `draftOwner` of
- * the references picked in it.
+ * Drafts by Session and trigger, each with what it started from, kept outside the form so expanding loses
+ * nothing. One stays until it is saved or discarded. Each is also the `draftOwner` of the references picked in it.
  */
-const drafts = new Map<string, TriggerDraft>();
+const drafts = new Map<string, { draft: TriggerDraft; start: TriggerDraft }>();
 const draftKey = (place: TriggerPlace, triggerId: string) => `${place.machineId ?? windowMachineId()}:${place.sessionId}:${triggerId}`;
 
 export function triggerDraft(place: TriggerPlace, trigger: SessionTrigger | undefined): TriggerDraft {
   const key = draftKey(place, trigger?.id ?? NEW_TRIGGER);
   // A once trigger named from its message shows no name of its own.
   const named = trigger && (trigger.cron !== undefined || trigger.name !== triggerNameFrom(trigger.prompt));
-  const kept = drafts.get(key) ?? {
+  const kept = drafts.get(key);
+  if (kept) return kept.draft;
+  const start: TriggerDraft = {
     name: named ? trigger.name : '', prompt: trigger?.prompt ?? '', when: null, alternate: 0,
     compact: trigger?.compact === true, compactMessage: trigger?.compactMessage ?? '', keeping: false,
   };
-  drafts.set(key, kept);
-  return kept;
+  const draft = { ...start };
+  drafts.set(key, { draft, start });
+  return draft;
+}
+
+function triggerDraftChanged(place: TriggerPlace, triggerId: string): boolean {
+  const kept = drafts.get(draftKey(place, triggerId));
+  if (!kept) return false;
+  const { draft, start } = kept;
+  return (['name', 'prompt', 'when', 'alternate', 'compact', 'compactMessage'] as const).some(field => draft[field] !== start[field]);
 }
 
 export function forgetTriggerDraft(place: TriggerPlace, triggerId: string): void {

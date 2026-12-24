@@ -82,9 +82,9 @@ export function SessionGroupTiles() {
 
   return (
     <div data-testid="session-group-tiles">
-      <div className="-mx-1 flex">
+      <div className="-mt-1 flex">
         <div ref={rowRef} role="tablist" aria-label="Session Groups"
-          className={cn('flex min-w-0 overflow-x-auto pt-1 [scrollbar-width:none]', more && '[mask-image:linear-gradient(to_right,black_calc(100%-32px),transparent)]')}>
+          className={cn('flex min-w-0 overflow-x-auto pt-2 [scrollbar-width:none]', more && '[mask-image:linear-gradient(to_right,black_calc(100%-32px),transparent)]')}>
           <Tile label="All" keyId="switch-group-all" selected={chosen === null} onClick={() => choose(null)} {...dropOn(ALL)}>
             <LayoutGrid className="h-[18px] w-[18px] text-text-secondary" aria-hidden="true" />
           </Tile>
@@ -102,7 +102,7 @@ export function SessionGroupTiles() {
             </Tile>
           ))}
         </div>
-        <div className={cn(TILE_COLUMN, 'pt-1')}>
+        <div className={cn(TILE_COLUMN, 'pt-2')}>
           <button type="button" data-testid="session-group-new" aria-label="New group" aria-expanded={creating} onClick={() => setCreating(true)}
             data-bare data-chosen={creating || undefined}
             className={cn(TILE, 'text-text-secondary')}>
@@ -127,7 +127,7 @@ interface TileProps {
   keyId?: SwitchGroupId;
   selected: boolean;
   dropping: boolean;
-  /** Cards waiting on you from its Sessions: any shows the amber dot. */
+  /** Cards waiting on you from its Sessions: their count, on the tile's corner. */
   waiting?: number;
   testId?: string;
   children: React.ReactNode;
@@ -152,7 +152,8 @@ function Tile({ label, keyId, selected, dropping, waiting = 0, testId, children,
             {children}
           </button>
         </Tooltip>
-        {waiting > 0 && <span aria-hidden="true" className="pointer-events-none absolute right-[3px] top-[3px] h-[7px] w-[7px] rounded-full bg-status-warning" />}
+        {/* As the Session rows' count looks (SessionApprovalsCount). It ends above the icon, so more digits grow over the tile's edge only. */}
+        {waiting > 0 && <span aria-hidden="true" data-testid="session-group-waiting" className="pointer-events-none absolute -right-2 -top-2 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning">{waiting}</span>}
         {onMore && (
           <button type="button" aria-label={`Open ${label}`} onClick={onMore}
             className="absolute -bottom-1 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-surface-primary text-text-secondary opacity-0 shadow ring-1 ring-border-primary hover:text-text-primary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-interactive group-hover/tile:opacity-100">
