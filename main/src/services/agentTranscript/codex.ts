@@ -20,6 +20,7 @@ const META_READ_BYTES = 64 * 1024;
 
 interface RolloutChat {
   cwd: string;
+  /** When Codex opened the chat. The file appears with the first message, which can be much later. */
   startedMs: number;
 }
 
@@ -148,7 +149,9 @@ async function rolloutChat(file: string): Promise<RolloutChat | null> {
     const match = isMeta ? head.match(/"cwd":("(?:[^"\\]|\\.)*")/u) : null;
     if (match && !NOT_A_TABS_CHAT.test(head)) {
       const cwd = decodeOptionalBoundary(JSON.parse(match[1]), boundary.string);
-      const startedMs = timestampMs(head.match(/"timestamp":"([^"]+)"/u)?.[1]) ?? 0;
+      // The payload's time is when the chat was opened, the line's own when it was written: with the first message.
+      const opened = head.match(/"payload":\{.*?"timestamp":"([^"]+)"/u) ?? head.match(/"timestamp":"([^"]+)"/u);
+      const startedMs = timestampMs(opened?.[1]) ?? 0;
       if (cwd) chat = { cwd, startedMs };
     }
   } catch {
@@ -167,7 +170,7 @@ async function canonicalPath(file: string): Promise<string> {
   }
 }
 
-/** How soon after its tab opened a Codex started with a message begins its chat. */
+/** How soon after its tab opened a Codex opens its first chat, slow starts and update questions included. */
 const FIRST_CHAT_WINDOW_MS = 3 * 60_000;
 
 /** Chats that may be this tab's or another's: `files` are those, all begun since the tab opened. */

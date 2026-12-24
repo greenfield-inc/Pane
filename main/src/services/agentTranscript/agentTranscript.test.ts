@@ -303,6 +303,25 @@ describe('lastAssistantMessage', () => {
       await expect(answer('18:30', [{ openedAt: '18:00' }])).rejects.toThrow('more than one Codex tab');
     });
 
+    it('dates a chat by when it was opened, not by its first message', async () => {
+      // Codex writes the file, and the line's own time, with the first message.
+      const typedLater = (id: string, openedAt: string, typedAt: string, reply: string) => chat(id, typedAt, reply, { timestamp: at(openedAt) });
+      fs.utimesSync(chat('builder', '18:01', 'Done, PR 12'), new Date(at('18:05')), new Date(at('18:05')));
+      typedLater('after-new', '18:20', '18:31', 'Started over');
+      // The tab opened at 18:30 is still at its empty input box.
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).resolves.toBeUndefined();
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).resolves.toBe('Started over');
+      typedLater('reviewer', '18:31', '18:40', 'Do not merge');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).resolves.toBe('Do not merge');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).resolves.toBe('Started over');
+    });
+
+    it('dates a chat by its first line when the header names no opening time', async () => {
+      writeCodex('builder', [{ timestamp: at('18:01'), type: 'session_meta', payload: { id: 'thread', cwd: worktree } }, codex.assistant('Done, PR 12', at('18:02'))]);
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).resolves.toBe('Done, PR 12');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).resolves.toBeUndefined();
+    });
+
     it('knows that a chat begun with the text Pane sent took it, whichever tabs are open', async () => {
       chat('one', '18:31', 'On it');
       const tab: TranscriptLocator = { ...codexLocator(), notBeforeMs: Date.parse(at('18:30')), otherTabs: [{ createdMs: Date.parse(at('18:00')) }] };
