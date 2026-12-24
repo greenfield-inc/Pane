@@ -1069,7 +1069,11 @@ Pane then packs, sends and rebuilds the Session:
   copied; setup rebuilds them there, and the done screen lists what stayed
   behind on this machine;
 - conversations (Claude, Codex and Cursor tabs, and chat tabs) are copied byte
-  for byte into that machine's agent stores, never edited. A copy there that was
+  for byte into that machine's agent stores, never edited. A Codex chat on a profile
+  keeps its conversation in that profile's own folder, whose name differs on each
+  machine: Pane finds it there, and puts it in the right one when the chat starts.
+  The check before the move names a tab on a profile whose conversation it can't
+  find, such as a Codex profile in a terminal. A copy there that was
   continued after an earlier move is never overwritten: the move stops instead;
 - the Session folder is copied with its text files rewritten for that machine's
   paths. `moved.json` in the folder records the path map, for anything that
