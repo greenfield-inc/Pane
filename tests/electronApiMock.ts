@@ -1109,6 +1109,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       },
       run: (machineId: string, command: MachineCommand) => {
         machineRuns.push({ machineId, command: clone(command) });
+        // A file for a machine's Pane goes there in pieces, as one for this computer does.
+        if (command.type === 'upload') return invoke(command.channel, ...command.args).then((data) => ({ machineId, data }));
         const answer = mockOptions.machineRunAnswers?.[machineId]?.[command.type];
         return Promise.resolve({ machineId, data: clone(answer ?? { success: true }) });
       },
