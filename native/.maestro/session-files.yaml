@@ -1,5 +1,6 @@
 # The sample Session's Files on a phone: the list and the grid, the viewer's swipe and its Next for a
-# screen reader, full size and back, then Ask about it, which fills the message box and sends nothing.
+# screen reader, full size and back, leaving the Session and coming back to Files, then Ask about it, which
+# fills the message box and sends nothing.
 appId: com.dcouple.pane.mobile
 name: Look through a Session's files
 ---
@@ -67,6 +68,16 @@ name: Look through a Session's files
     visible:
       id: "session-file-.*cover-sheet.html"
     timeout: 5000
+
+# Left on Files, the Session comes back on Files.
+- runFlow: subflows/go-back.yaml
+- tapOn:
+    id: "session-row-.*"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: "session-file-.*cover-sheet.html"
+    timeout: 10000
 
 # Ask about it goes to the Session, its message box filled.
 - tapOn:

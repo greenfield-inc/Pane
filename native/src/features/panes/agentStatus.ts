@@ -74,6 +74,11 @@ export function paneDisplayStatus(snapshot: AgentStatusSnapshot, paneId: string)
   return toAgentDisplayStatus(rawState(snapshot, paneId), Boolean(snapshot.unseen[paneId]));
 }
 
+/** A Pane's tabs whose agent waits for the person: at a prompt in its terminal, or for a permission. */
+export function waitingTabs(snapshot: AgentStatusSnapshot, paneId: string): string[] {
+  return Object.keys(snapshot.agentStatus).filter(id => snapshot.agentStatus[id] === 'blocked' && snapshot.agentStatusSession[id] === paneId);
+}
+
 export function paneAgent(snapshot: AgentStatusSnapshot, paneId: string): string | undefined {
   return snapshot.agentType[paneId];
 }

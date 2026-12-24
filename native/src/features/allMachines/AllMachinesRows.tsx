@@ -47,7 +47,7 @@ export function openRecentRow(row: RecentRow, currentKey: string, actions: Pick<
   const here = row.machineKey === currentKey;
   if (row.type === 'pane') {
     if (here) actions.openPane(row.pane.id);
-    else router.push({ pathname: '/open', params: { host: row.machineKey, paneId: row.pane.id } });
+    else openPaneThere(row.machineKey, row.pane.id, row.pane.waitingTab);
   } else if (here) {
     actions.openSession(row.session.id);
   } else {
@@ -67,8 +67,13 @@ export function openWaitingRow(row: WaitingRow, list: ApprovalList, currentKey: 
   } else if (here) {
     router.push({ pathname: '/pane/[paneId]/permission', params: { paneId: row.request.sessionId, requestId: row.request.id } });
   } else {
-    router.push({ pathname: '/open', params: { host: row.machineKey, paneId: row.request.sessionId } });
+    openPaneThere(row.machineKey, row.request.sessionId, row.waitingTab);
   }
+}
+
+/** Opens a Pane of another machine, on the tab that waits for the person when one does. */
+function openPaneThere(host: string, paneId: string, waitingTab: string | undefined) {
+  router.push({ pathname: '/open', params: { host, paneId, ...(waitingTab ? { panelId: waitingTab } : {}) } });
 }
 
 /** Says a stale row's machine is offline, with Retry. */
