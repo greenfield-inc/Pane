@@ -63,11 +63,15 @@ install heartbeat. It is off when any of these holds:
 - `DO_NOT_TRACK` is set to anything but `0` or `false`, or
   `RUNPANE_TELEMETRY_DISABLED` is not empty, in Pane's own environment or in
   what the login shell exports. A Pane opened by its icon has no shell
-  environment, so `main/src/utils/environmentOptOut.ts` asks the login shell
-  once at startup, as an interactive shell so that `.zshrc` counts. Until it
-  answers, analytics is off and main-process events wait; a shell that gives no
-  answer in 10 seconds leaves it off until Pane restarts. A
-  `DO_NOT_TRACK` in Pane's own environment outranks the shell's.
+  environment, so `main/src/utils/environmentOptOut.ts` asks the shell Pane's
+  terminals use, once at startup, as an interactive login shell so that
+  `.zshrc` counts. Until it answers, analytics is off and main-process events
+  wait (a crash that ends Pane before then is not reported); a shell that gives
+  no answer in 10 seconds, or that a startup file replaces with another program,
+  leaves it off until Pane restarts. A `DO_NOT_TRACK` in Pane's own environment
+  outranks both of the shell's. The leaderboard, which a person joins by hand,
+  sends nothing while `DO_NOT_TRACK` is set; `RUNPANE_TELEMETRY_DISABLED` and a
+  shell that gave no answer don't stop it.
   The config the renderer receives then says `enabled: false` with
   `disabledByEnvironment` (`rendererConfig` in `main/src/ipc/config.ts`): its
   value is `opted-out`, `asking` or `unanswered`. The renderer sends nothing,

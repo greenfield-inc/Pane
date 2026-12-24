@@ -3,6 +3,10 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+/** A real shell on a busy test machine can take this long, so no test here depends on how fast it is. */
+const PATIENT_MS = 60_000;
+vi.setConfig({ testTimeout: PATIENT_MS });
+
 /** A real bash (Git Bash on Windows), whose startup file is `startup` in a home folder of its own. */
 const BASH = process.platform === 'win32'
   ? { path: path.join(process.env.PROGRAMFILES ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe'), name: 'gitbash' }
@@ -15,7 +19,8 @@ async function load(startup: string, shell = BASH) {
   vi.resetModules();
   const { ShellDetector } = await import('./shellDetector');
   const getDefaultShell = vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ ...shell, args: [] });
-  return { ...await import('./environmentOptOut'), getDefaultShell };
+  const optOut = await import('./environmentOptOut');
+  return { ...optOut, ask: (timeoutMs = PATIENT_MS) => optOut.askEnvironmentOptOut('auto', timeoutMs), getDefaultShell };
 }
 
 beforeEach(() => {
@@ -31,7 +36,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 20 });
 });
 
 describe('what the login shell says about analytics', () => {
@@ -45,29 +50,47 @@ describe('what the login shell says about analytics', () => {
     const optOut = await load(startup);
 
     expect(optOut.environmentOptOut()).toBe('asking');
-    await optOut.askEnvironmentOptOut();
+    await optOut.ask();
 
     expect(optOut.environmentOptOut()).toBe(expected);
     expect(await optOut.isDoNotTrackSet()).toBe(stopsLeaderboard);
-    // A `runpane` that Pane starts sees it too.
-    expect(process.env.RUNPANE_TELEMETRY_DISABLED).toBe(expected === 'opted-out' ? '1' : '');
+
+    // A `runpane` that Pane starts has Pane's environment, and so does a Pane that restarts itself after an update.
+    const restarted = await load(startup);
+    expect(restarted.environmentOptOut()).toBe(expected === 'opted-out' ? 'opted-out' : 'asking');
+    if (stopsLeaderboard) expect(await restarted.isDoNotTrackSet()).toBe(true);
+  });
+
+  it('asks the shell for the leaderboard when only RUNPANE_TELEMETRY_DISABLED is in Pane\'s own environment', async () => {
+    vi.stubEnv('RUNPANE_TELEMETRY_DISABLED', '1');
+    const optOut = await load('export DO_NOT_TRACK=1');
+
+    expect(optOut.environmentOptOut()).toBe('opted-out');
+    expect(await optOut.isDoNotTrackSet()).toBe(true);
+  });
+
+  it('asks the shell that Pane\'s terminals use', async () => {
+    const optOut = await load('');
+    await optOut.askEnvironmentOptOut('pwsh', PATIENT_MS);
+
+    expect(optOut.getDefaultShell).toHaveBeenCalledWith('pwsh');
   });
 
   it('answers while something the startup file started still runs', async () => {
-    const optOut = await load('export DO_NOT_TRACK=1\nsleep 4 &');
-    const started = Date.now();
-    await optOut.askEnvironmentOptOut();
+    // It holds the shell's output open for longer than Pane waits.
+    const optOut = await load('export DO_NOT_TRACK=1\n(cd / && exec sleep 30) &');
+    await optOut.ask(25_000);
 
     expect(optOut.environmentOptOut()).toBe('opted-out');
-    expect(Date.now() - started).toBeLessThan(4_000);
   });
 
   it.each([
-    ['ends without answering', 'exit 3', BASH],
-    ['is missing', '', { ...BASH, path: path.join(os.tmpdir(), 'no-such-shell') }],
-  ])('never allows analytics when the shell %s', async (_name, startup, shell) => {
+    ['ends without answering', 'exit 3', BASH, PATIENT_MS],
+    ['is missing', '', { ...BASH, path: path.join(os.tmpdir(), 'no-such-shell') }, PATIENT_MS],
+    ['takes too long', 'cd /; sleep 20', BASH, 200],
+  ])('never allows analytics when the shell %s', async (_name, startup, shell, timeoutMs) => {
     const optOut = await load(startup, shell);
-    await optOut.askEnvironmentOptOut();
+    await optOut.ask(timeoutMs);
 
     expect(optOut.environmentOptOut()).toBe('unanswered');
     expect(await optOut.isDoNotTrackSet()).toBe(false);
@@ -77,7 +100,7 @@ describe('what the login shell says about analytics', () => {
     'asks no shell when Pane itself has DO_NOT_TRACK=%s', async (value, expected) => {
       vi.stubEnv('DO_NOT_TRACK', value);
       const optOut = await load('export DO_NOT_TRACK=1');
-      await optOut.askEnvironmentOptOut();
+      await optOut.ask();
 
       expect(optOut.environmentOptOut()).toBe(expected);
       expect(optOut.getDefaultShell).not.toHaveBeenCalled();

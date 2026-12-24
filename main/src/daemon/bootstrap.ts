@@ -210,10 +210,10 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const headlessWebviewContextMap = new Map<number, PaneWebviewContext>();
   const getWebviewContextMap = options.getWebviewContextMap ?? (() => headlessWebviewContextMap);
 
-  // Asked while the services start, so analytics has its answer by the time there is something to send.
-  void askEnvironmentOptOut();
   const configManager = new ConfigManager();
   await configManager.initialize();
+  // Asked while the services start, so analytics has its answer by the time there is something to send.
+  void askEnvironmentOptOut(configManager.getPreferredShell());
   readAutoContinueFrom({
     config: () => configManager.getConfig(),
     tabType: panelId => {

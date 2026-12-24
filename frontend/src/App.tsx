@@ -686,9 +686,11 @@ function App() {
     window.electronAPI.window?.reportVisibility?.(windowVisible);
   }, [windowVisible]);
 
-  // Check if onboarding should be shown after analytics defaults are resolved.
+  // Check if onboarding should be shown after analytics defaults are resolved. A slow login shell holds
+  // only analytics back: what onboarding captures stays queued until the shell has answered.
+  const environmentAsking = appConfig?.analytics?.disabledByEnvironment === 'asking';
   useEffect(() => {
-    if (hasCheckedOnboarding || onboardingCheckStarted.current || !hasCheckedAnalyticsDefault) return;
+    if (hasCheckedOnboarding || onboardingCheckStarted.current || (!hasCheckedAnalyticsDefault && !environmentAsking)) return;
     onboardingCheckStarted.current = true;
     let cancelled = false;
 
@@ -721,7 +723,7 @@ function App() {
       cancelled = true;
       onboardingCheckStarted.current = false;
     };
-  }, [hasCheckedOnboarding, hasCheckedAnalyticsDefault]);
+  }, [hasCheckedOnboarding, hasCheckedAnalyticsDefault, environmentAsking]);
 
   useEffect(() => {
     // Show the welcome screen intelligently based on user state, once, on this window's own first
