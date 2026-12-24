@@ -9,6 +9,7 @@ import { ipcErrorCode, stripIpcWrapper } from './utils/ipcErrorMessage';
 import { READ_ONLY_ACCESS_CODE } from '../../shared/types/accessLevel';
 import { showActionError } from './stores/errorStore';
 import { startCaretRest } from './services/caretRest';
+import { startComputerKeyboard } from './services/computerKeyboard';
 import { startLaunchOutlineFallback } from './utils/launchOutline';
 import './styles/markdown-preview.css';
 import './styles/notebook-preview.css';
@@ -50,6 +51,8 @@ function reportRendererFatal(payload: {
 export function mountDesktopRenderer(): void {
   if (mounted) return;
   mounted = true;
+  // First, so no other key listener sees a key that goes to another computer.
+  startComputerKeyboard();
   startCaretRest();
   startLaunchOutlineFallback();
 

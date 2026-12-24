@@ -146,6 +146,7 @@ export type SettingsSettingId =
   | 'session-groups'
   | 'session-workers'
   | 'remote-screen'
+  | 'remote-screen-computers'
   | 'auto-continue'
   | 'profiles'
   | 'usage-leaderboard';

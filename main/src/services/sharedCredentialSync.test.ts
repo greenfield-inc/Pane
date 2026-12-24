@@ -576,7 +576,7 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     return { a: a.configManager, b: b.configManager };
   }
 
-  it('keeps two real machines on the same Experimental switches, newest change winning both ways, and never shares Use this Mac from your phone', async () => {
+  it('keeps two real machines on the same Experimental switches, newest change winning both ways, and never shares Use this Mac from your phone or another Mac', async () => {
     const { a, b } = await pairedMachines();
 
     await a.updateConfig({ sessionGroupsEnabled: true });
@@ -590,9 +590,10 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     expect(a.getConfig().sessionGroupsEnabled).toBe(false);
     expect(a.getConfig().notesEnabled).toBe(true);
 
-    await a.updateConfig({ remoteScreenEnabled: true });
+    await a.updateConfig({ remoteScreenEnabled: true, remoteScreenComputersEnabled: true });
     await settled();
     expect(b.getConfig().remoteScreenEnabled).toBe(false);
+    expect(b.getConfig().remoteScreenComputersEnabled).toBe(false);
     expect(a.getConfig().remoteScreenEnabled).toBe(true);
   });
 

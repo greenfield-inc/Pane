@@ -27,6 +27,8 @@ export interface DropdownItem {
   shortcut?: string;
   /** Draws a divider above this item. */
   separatorBefore?: boolean;
+  /** A small heading above this item, for the items from here on. */
+  groupLabel?: string;
   /** Overrides the menu's `closeOnSelect` for this item. */
   closeOnSelect?: boolean;
   /**
@@ -63,6 +65,8 @@ export interface DropdownProps {
   
   // Optional footer content (e.g., settings button)
   footer?: ReactNode | ((controls: { close: () => void }) => ReactNode);
+  /** The submenu one of the items opened, as a `TerminalPopover` with `submenu`. */
+  submenu?: (controls: { close: () => void }) => ReactNode;
   /** Accessible name for a footer-only form; exposes a nonmodal dialog. */
   formLabel?: string;
   
@@ -119,6 +123,7 @@ export function Dropdown({
   contextMenu = false,
   menuLabel,
   footer,
+  submenu,
   formLabel,
   className,
   menuClassName,
@@ -344,7 +349,8 @@ export function Dropdown({
     const handleClickOutside = (event: MouseEvent) => {
       if (event.target && event.target instanceof Node) {
         const inTrigger = dropdownRef.current?.contains(event.target);
-        const inContent = contentRef.current?.contains(event.target);
+        const inContent = contentRef.current?.contains(event.target)
+          || (event.target instanceof Element && event.target.closest('[data-terminal-popover-submenu]') !== null);
         if (!inTrigger && !inContent) {
           handleClose();
         }
@@ -511,6 +517,7 @@ export function Dropdown({
                     ) : separateVariants && index > 0 && items[index - 1].variant !== item.variant && (
                       <div className="h-2" />
                     )}
+                    {item.groupLabel && <div role="presentation" className="px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.04em] text-text-tertiary">{item.groupLabel}</div>}
 
                     {item.trailing !== undefined ? (
                       <div className="group/item relative">
@@ -532,6 +539,7 @@ export function Dropdown({
                   {footer instanceof Function ? footer({ close: handleClose }) : footer}
                 </>
               )}
+              {!menu.closing && submenu?.({ close: handleClose })}
             </div>
         </div>,
         portalContainer ?? document.body
