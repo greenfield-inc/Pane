@@ -4005,6 +4005,48 @@ describe('runpane IPC handlers', () => {
       expect(await send(() => written.length === 0)).toMatchObject({ ok: false });
       expect(written).toEqual([notice]);
     });
+
+    describe('or any other sender types', () => {
+      const codex = (held: string) => `› ${held || 'Ask Codex to do anything'}\n\n  100% context left`;
+      const approval = '  Would you like to run the following command?\n\n  $ touch made-by-codex.txt\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel';
+      const submit = async (input = notice) => {
+        vi.useFakeTimers();
+        const pending = createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input }]);
+        await vi.advanceTimersByTimeAsync(40_000);
+        return pending;
+      };
+
+      it.each([['claude', claude(''), menu], ['codex', codex(''), approval]] as const)('gets no Enter when %s opened a prompt after it was typed', async (agent, empty, prompt) => {
+        const written = tab(keys => keys.length === 0 ? empty : prompt, agent);
+        expect(await submit()).toMatchObject({
+          ok: false, inputBytes: Buffer.byteLength(notice), blocked: { kind: 'composer-unknown', message: expect.stringContaining('did not press Enter') },
+        });
+        expect(written).toEqual([notice]);
+      });
+
+      it('gets no second Enter when the prompt opens after the first', async () => {
+        // The first Enter was dropped. The prompt opens between Pane's last look at the held text and its next Enter.
+        let lookedAt = 0;
+        const written = tab(keys => {
+          if (keys.length < 2) return claude(keys.length === 0 ? '' : notice);
+          const again = lookedAt === Date.now();
+          lookedAt = Date.now();
+          return again ? menu : claude(notice);
+        });
+        expect(await submit()).toMatchObject({ ok: false, blocked: { kind: 'composer-unknown' } });
+        expect(written).toEqual([notice, '\r']);
+      });
+
+      it.each([
+        ['claude, mid-turn, with an old question on screen', 'claude', (held: string) => `⏺ Do you want to proceed? Yes or no [y/n]\n✻ Working… (esc to interrupt)\n${claude(held)}`],
+        ['codex, with an old question on screen', 'codex', (held: string) => `• Do you want to run them? Say yes. [y/n]\n\n${codex(held)}`],
+      ] as const)('still reaches %s', async (_name, agent, draw) => {
+        const message = 'Do you want to proceed? Yes, go on.';
+        const written = tab(keys => draw(keys.length === 1 ? message : ''), agent);
+        expect(await submit(message)).toMatchObject({ ok: true });
+        expect(written).toEqual([message, '\r']);
+      });
+    });
   });
 
   it('stages text before submitting an idle Codex composer', async () => {
@@ -7363,6 +7405,8 @@ describe('runpane IPC handlers', () => {
       .mockReturnValue(2);
     vi.mocked(terminalPanelManager.getLastOutputAt).mockReturnValue('2026-01-01T00:01:59.300Z');
     vi.mocked(terminalPanelManager.getTerminalSnapshot)
+      .mockReturnValueOnce(terminalSnapshot('› /do TM-x\n\n  gpt-5.6 high\n  ? for shortcuts\n', 'idle'))
+      .mockReturnValueOnce(terminalSnapshot('› /do TM-x\n\n  gpt-5.6 high\n  ? for shortcuts\n', 'idle'))
       .mockReturnValueOnce(terminalSnapshot('› /do TM-x\n\n  gpt-5.6 high\n  ? for shortcuts\n', 'idle'))
       .mockReturnValueOnce(terminalSnapshot('› /do TM-x\n\n  gpt-5.6 high\n  ? for shortcuts\n', 'idle'))
       .mockReturnValueOnce(terminalSnapshot('› /do TM-x\n\n  gpt-5.6 high\n  ? for shortcuts\n', 'idle'))
