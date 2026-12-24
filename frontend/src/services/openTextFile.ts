@@ -45,8 +45,8 @@ const keeping = new Set<OpenTextFile>();
 const notKept: Array<(draftKey: string) => boolean> = [];
 
 /**
- * Deletes the unsaved text of the files whose draft key `matches`, and lets no open editor write it again.
- * An editor on screen keeps what it shows. With `keepNoMore`, neither does one opened later in this window.
+ * Deletes the unsaved text of the files whose draft key `matches`, and lets no open editor write it again before it
+ * is `reconnected`. An editor keeps what it shows. With `keepNoMore`, nothing in this window writes it from here on.
  */
 export function forgetUnsavedText(matches: (draftKey: string) => boolean, keepNoMore: boolean): void {
   if (keepNoMore) notKept.push(matches);
@@ -117,7 +117,7 @@ export class OpenTextFile {
     globalThis.window?.addEventListener('pagehide', this.keepDraft);
   }
 
-  /** From here on nothing typed here is kept in this browser, if its file is one that `matches`. */
+  /** Nothing typed here is kept in this browser until it is `reconnected`, if its file is one that `matches`. */
   forget(matches: (draftKey: string) => boolean): void {
     if (matches(this.options.draftKey)) this.keeps = false;
   }
@@ -221,6 +221,11 @@ export class OpenTextFile {
    */
   async reconnected(host = this.host): Promise<void> {
     this.host = host;
+    if (!this.keeps) {
+      // Signed out of and in again on the same page: what is typed here is kept again.
+      this.keeps = !notKept.some(matches => matches(this.options.draftKey));
+      this.keepDraft();
+    }
     await this.refresh();
     await this.autosave();
     await this.inTurn(() => this.takeBack());
