@@ -1,4 +1,5 @@
 import { messageRef, type AgentMessageParty } from '../../../../shared/types/agentMessages';
+import { EVENTS_NOTICE } from '../../../../shared/paneNotice';
 import type { SessionEvent, SessionEventKind } from '../../../../shared/types/sessionEvents';
 import type { AgentMessageStore, StoredMessage } from '../agentMessages/agentMessageStore';
 import type { SessionWakerHost } from '../autoContinue/sessionWaker';
@@ -13,7 +14,7 @@ export const HANDED_MS = 10_000;
  * shows exactly what Pane typed, and a box shows as little as three rows of a longer text, or a paste
  * marker that says nothing about it. This fits any tab, and is known again after a failed Enter.
  */
-export const NOTICE = '[From Pane] New events: run runpane next';
+export const NOTICE = EVENTS_NOTICE;
 /** One event's text, as `next` prints it. */
 const MAX_TEXT = 2_000;
 /**

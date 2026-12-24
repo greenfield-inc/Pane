@@ -170,6 +170,15 @@ function PaneLine({ text, actions }: { text: string; actions: ChatRowActions }) 
   </Pressable>;
 }
 
+/** Pane's notice that events wait: the same quiet line, and nothing to copy, since the agent got other text. */
+function NewsLine({ text }: { text: string }) {
+  const color = useTheme().chat.mutedForeground;
+  return <View testID="chat-news-line" accessible accessibilityLabel={`Pane ${text}`} style={styles.paneLine}>
+    <View style={styles.stepIcon}><Icon ios="bell" android="notifications" size={15} color={color} /></View>
+    <Text variant="rowDetail" style={{ color, flexShrink: 1 }}><Text variant="rowDetail" style={{ color, fontWeight: '600' }}>Pane </Text>{text}</Text>
+  </View>;
+}
+
 const NO_SKILLS: ReadonlySet<string> = new Set();
 
 /** A sent message's text with its references marked; a tap on a file opens it. */
@@ -256,6 +265,7 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
       return <UserBubble message={row.message} at={row.at} sending={row.sending} actions={actions} />;
     }
     case 'pane': return <PaneLine text={row.text} actions={actions} />;
+    case 'news': return <NewsLine text={row.text} />;
     case 'text': return <Markdown text={row.text} copy={row.copy} actions={actions} />;
     case 'time': return <Text testID="chat-turn-time" accessibilityLabel={row.full} variant="footnote" style={{ color: theme.chat.mutedForeground }}>{row.short}</Text>;
     case 'thought': return <Text variant="footnote" style={{ color: theme.chat.mutedForeground }} numberOfLines={3}>Thinking: {row.text}</Text>;

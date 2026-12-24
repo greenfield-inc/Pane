@@ -3895,7 +3895,7 @@ async function createPaneItem(
     // Checked again under the creation lock; this early check keeps a bad or
     // taken branch name from reaching the queue and its failure toast.
     if (!item.existingBranch) await validateRequestedBranch(services, repo, item.branch);
-    // One budget covers the Pane's creation and an unqueued setup, as when setup ran inside the job.
+    // How long to wait for an unqueued setup, counted from here. Creation itself is always waited for.
     const createDeadline = Date.now() + (options.timeoutMs ?? DEFAULT_PANE_CREATE_TIMEOUT_MS);
     const sessionResult = await taskQueue.createSessionAndWait({
       prompt: item.sessionPrompt ?? '',
@@ -3908,7 +3908,6 @@ async function createPaneItem(
       startPinned: item.pinned,
       activateOnCreate: options.activate !== false,
     }, {
-      timeoutMs: options.timeoutMs,
       onSessionCreated: (sessionId) => { createdSessionId = sessionId; },
     });
 
@@ -8036,14 +8035,11 @@ function createFailureItem(
 ): RunpanePaneCreateFailureItem {
   const label = item.name ? `Pane "${item.name}"` : `pane ${index}`;
   const reason = reasonOf(cause);
-  // Claim "no Pane" only when that is established: a timed-out wait does not cancel the queued job.
   const message = sessionId
     ? keptArchived
       ? `Could not create ${label}: ${reason}. Pane ${sessionId} was created, then archived to roll back, but could not be deleted, so it still holds this worktree. Open it under Archived Panes in Pane to restore or delete it before retrying.`
       : `Could not create ${label}: ${reason}. Pane ${sessionId} was created before the failure and was kept. Check it with \`runpane panes list --json\` before retrying, so you do not create a duplicate.`
-    : cause instanceof PaneError && cause.code === 'ERR_PANE_CREATE_TIMEOUT'
-      ? `Could not confirm that ${label} was created: ${reason}. Creation may still finish in the background. Check \`runpane panes list --json\` for it before retrying, so you do not create a duplicate.`
-      : `Could not create ${label}: ${reason}. No Pane was created.`;
+    : `Could not create ${label}: ${reason}. No Pane was created.`;
   return {
     ok: false,
     index,

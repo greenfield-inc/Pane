@@ -11,6 +11,8 @@ const STATUSES = {
   'claude/main': { state: 'signed-in', plan: 'Max', limitsAt: from(0), fiveHour: { leftPercent: 35, resetsAt: from(2) }, week: { leftPercent: 4, resetsAt: from(55) } },
   'claude/work': { state: 'signed-in', plan: 'Pro', limitsAt: from(0), fiveHour: { leftPercent: 80, resetsAt: from(4) }, week: { leftPercent: 62, resetsAt: from(140) } },
   'claude/side': { state: 'signed-out' },
+  'claude/spare': { state: 'signed-in', plan: 'Max', limitsAt: from(0), week: { leftPercent: 0, resetsAt: from(24 * 9) } },
+  'claude/mute': { state: 'signed-in', plan: 'Pro' },
   'codex/main': { state: 'signed-in', plan: 'Plus' },
 } satisfies Record<string, AgentAccountStatus>;
 
@@ -20,6 +22,9 @@ const PROMPT = `Opening browser to sign in…\r\nIf the browser didn't open, vis
 declare global {
   interface Window {
     /** The mock's running sign-in: a test sets what the tool does next and reads what reached it. */
+    /** Accounts whose tool still works on its answer, until `answerNow`. */
+    slowAccounts?: string[];
+    answerNow?: () => void;
     signInMock: { next: Partial<AccountSignIn>; first: Partial<AccountSignIn>; started: string[]; stopped: string[]; typed: string; tabs: string[]; opened: string[]; leftBehind: string[]; changed: () => void; refusesTab?: boolean };
     letItStart?: () => void;
   }
@@ -35,7 +40,10 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
     const answer = <T,>(data: T) => Promise.resolve({ success: true, data });
     Object.assign(window.electronAPI, { accounts: {
       list: () => answer(current),
-      status: (id: string) => answer(Object.entries(statuses).find(([known]) => known === id)?.[1] ?? { state: 'signed-out' }),
+      status: async (id: string) => {
+        if (window.slowAccounts?.includes(id)) await new Promise<void>(resolve => { window.answerNow = resolve; });
+        return answer(Object.entries(statuses).find(([known]) => known === id)?.[1] ?? { state: 'signed-out' });
+      },
       add: (vendor: 'claude' | 'codex', name: string) => {
         const added = { id: `${vendor}/${name}` as const, vendor, name, isDefault: false, folder: `/made/up/${vendor}/${name}` };
         current = [...current, added];
@@ -135,6 +143,30 @@ test('with two or more accounts the title bar names the default in use, with wha
   await expect(chip).toHaveText('work·62% left');
   await page.evaluate(() => window.electronAPI.accounts.setDefault('claude/side'));
   await expect(chip).toHaveText('side project');
+});
+
+test('the menu and Settings say of every account what is left, that it is being checked, or that it is not known, without choosing it', async ({ page }) => {
+  await page.addInitScript(() => { window.slowAccounts = ['claude/spare']; });
+  await open(page, [...ORIGINAL, account('claude', 'spare', 'spare'), account('claude', 'mute', 'studio')]);
+  await openMenu(page);
+  await page.getByTestId('session-account').click();
+  const menu = page.getByTestId('session-account-menu');
+  await expect(menu.getByRole('menuitemradio', { name: 'personal 4% left' })).toHaveAttribute('aria-checked', 'true');
+  await expect(menu.getByRole('menuitemradio', { name: 'spare Checking…' })).toBeVisible();
+  await expect(menu.getByRole('menuitemradio', { name: 'studio Not known' })).toBeVisible();
+  if (process.env.PANE_VERIFY_DIR) await page.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/accounts-menu-1.png` });
+  await page.evaluate(() => window.answerNow?.());
+  await expect(menu.getByRole('menuitemradio', { name: /^spare Blocked until / })).toBeVisible();
+  await expect(menu.getByRole('menuitemradio', { name: /personal/ })).toHaveAttribute('aria-checked', 'true');
+  if (process.env.PANE_VERIFY_DIR) await page.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/accounts-menu-2.png` });
+
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ControlOrMeta+Comma');
+  await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+  await expect(page.locator('[data-account="claude/spare"]')).toContainText('Blocked until');
+  await expect(page.locator('[data-account="claude/mute"]')).toContainText('Not known');
+  if (process.env.PANE_VERIFY_DIR) await page.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/accounts-settings.png` });
 });
 
 const createInput = (page: Page) => page.evaluate(() => {

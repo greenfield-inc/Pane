@@ -6417,7 +6417,7 @@ describe('runpane IPC handlers', () => {
       toolType: 'none',
       startPinned: true,
       activateOnCreate: false,
-    }, expect.objectContaining({ timeoutMs: 1234 }));
+    }, { onSessionCreated: expect.any(Function) });
     expect(panelManager.createPanel).toHaveBeenCalledWith({
       sessionId: session.id,
       type: 'terminal',
@@ -6810,34 +6810,6 @@ describe('runpane IPC handlers', () => {
         error: {
           code: 'ERR_RUNPANE_PANE_CREATE_FAILED',
           message: 'Could not create Pane "slow-setup-pane": Timed out waiting for session creation job 7. Pane session-created-early was created before the failure and was kept. Check it with `runpane panes list --json` before retrying, so you do not create a duplicate.',
-        },
-      }],
-    });
-  });
-
-  it('says creation may still finish when the wait times out before the Pane exists', async () => {
-    const services = createServices({
-      // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
-      taskQueue: {
-        createSessionAndWait: vi.fn(async () => {
-          throw new PaneError('ERR_PANE_CREATE_TIMEOUT', 'Timed out waiting for session creation job 8');
-        }),
-      } as never,
-    });
-
-    const result = await createRegistry(services).invoke('runpane:panes:create', [{
-      repo: 'active',
-      panes: [{ name: 'queued-pane', tool: { agent: 'claude' } }],
-    }]);
-
-    expect(result).toMatchObject({
-      ok: false,
-      items: [{
-        ok: false,
-        sessionId: undefined,
-        error: {
-          code: 'ERR_RUNPANE_PANE_CREATE_FAILED',
-          message: 'Could not confirm that Pane "queued-pane" was created: Timed out waiting for session creation job 8. Creation may still finish in the background. Check `runpane panes list --json` for it before retrying, so you do not create a duplicate.',
         },
       }],
     });

@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Pencil, X, Zap } from 'lucide-react';
 import type { ChatTabQueuedPrompt } from '../../../../shared/types/chatTab';
 import { messageReferences } from '../../../../shared/composerMentions';
+import { isQueuedEventsNotice, newsText } from '../../../../shared/paneNotice';
 import { ComposerHighlight } from './ComposerHighlight';
 import { sendNowEffect } from './chatKeys';
 import { isImeComposing } from '../../utils/ime';
@@ -20,6 +21,8 @@ export interface ChatQueueProps {
   disabled: boolean;
   /** The tab's skills, marked in the edit box as in a sent message. */
   skills?: ReadonlySet<string>;
+  /** The agent's name, for Pane's own notice to it. */
+  agent?: string;
   /** Shown instead of the text, such as Pane's own lines; such a line is not editable. */
   label?: (text: string) => ReactNode | undefined;
   onRemove: (operationId: string) => void;
@@ -31,7 +34,7 @@ export interface ChatQueueProps {
  * Messages waiting for the agent, in the order they will be sent (D-211): each can be
  * edited, removed, or sent now (see sendNowEffect).
  */
-export function ChatQueue({ queue, working, steers, disabled, skills = NO_SKILLS, label, onRemove, onSendNow, onEdit }: ChatQueueProps) {
+export function ChatQueue({ queue, working, steers, disabled, skills = NO_SKILLS, agent = 'the agent', label, onRemove, onSendNow, onEdit }: ChatQueueProps) {
   const [editing, setEditing] = useState<{ operationId: string; text: string }>();
   const input = useRef<HTMLTextAreaElement>(null);
   if (!queue.length) return null;
@@ -41,7 +44,7 @@ export function ChatQueue({ queue, working, steers, disabled, skills = NO_SKILLS
   };
   return <ol className="chat-queue" aria-label="Queued messages">
     {queue.map((item, index) => {
-      const shown = label?.(item.text);
+      const shown = isQueuedEventsNotice(item) ? `Pane ${newsText(agent)}` : label?.(item.text);
       const cut = item.text.length >= PREVIEW_LIMIT;
       const editable = shown === undefined && !cut;
       const order = index === 0 ? 'Sends next' : 'Queued';

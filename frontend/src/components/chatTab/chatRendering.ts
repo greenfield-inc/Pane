@@ -12,6 +12,8 @@ export interface ChatRendering {
   queued?: (text: string) => string | undefined;
   /** The line under a person's message that a trigger sent ("Trigger, scheduled by you on Wednesday"), or undefined. */
   fromTrigger?: (text: string, startedAt?: string) => string | undefined;
+  /** The agent's name, for what Pane says about it ("Pane told Claude there's news"). */
+  agent?: string;
   /** The Pane the chat's web links open in (LinkPopover, Settings > Links); without one they open in the system browser. */
   paneId?: string;
 }

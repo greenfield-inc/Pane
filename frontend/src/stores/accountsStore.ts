@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { accountTitle, isAccountId, originalAccount, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../shared/types/agentAccounts';
+import { accountUsage } from '../../../shared/accountLimits';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
 import { ipcErrorMessage } from '../utils/ipcErrorMessage';
@@ -82,7 +83,10 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
   },
   loadStatuses: async asks => {
     const asked = computer;
-    await Promise.all(get().accounts.filter(account => !account.removed && (!asks || asks(account))).map(async ({ id }) => {
+    const due = get().accounts.filter(account => !account.removed && (!asks || asks(account)));
+    // Without a number that still holds, a signed-in account is being checked, not unknown.
+    set(({ statuses }) => ({ statuses: { ...statuses, ...Object.fromEntries(due.filter(({ id }) => statuses[id]?.state === 'signed-in' && !accountUsage(statuses[id], Date.now())).map(({ id }) => [id, undefined])) } }));
+    await Promise.all(due.map(async ({ id }) => {
       askedAt.set(id, Date.now());
       let status: AgentAccountStatus;
       try {

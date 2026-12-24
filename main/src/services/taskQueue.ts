@@ -19,7 +19,6 @@ import { detectProjectConfig } from './projectConfigDetector';
 import { emitFolderCreatedEvent } from './folderEvents';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { withLock } from '../utils/mutex';
-import { PaneError } from '../../../shared/paneError';
 import type { RunpanePaneBase } from '../../../shared/types/runpaneOrchestration';
 import { COMMAND_OUTPUT_LIMIT } from '../utils/commandExecutor';
 
@@ -767,9 +766,10 @@ export class TaskQueue {
     return job;
   }
 
+  /** Waits for the job however long it takes: its steps have their own limits, and a caller that left early would create a Pane without its agent. */
   async createSessionAndWait(
     data: CreateSessionJob,
-    options: { timeoutMs?: number; onSessionCreated?: (sessionId: string) => void } = {},
+    options: { onSessionCreated?: (sessionId: string) => void } = {},
   ): Promise<CreateSessionQueueResult> {
     const job = await this.createSession(data);
     const jobId = String(job.id);
@@ -777,7 +777,7 @@ export class TaskQueue {
       this.sessionCreatedListeners.set(jobId, options.onSessionCreated);
     }
     try {
-      return await this.waitForSessionCreationJob(job, options.timeoutMs ?? 120_000);
+      return await this.waitForSessionCreationJob(job);
     } finally {
       this.sessionCreatedListeners.delete(jobId);
     }
@@ -797,7 +797,6 @@ export class TaskQueue {
 
   private async waitForSessionCreationJob(
     job: SessionCreationJob,
-    timeoutMs = 120_000,
   ): Promise<CreateSessionQueueResult> {
     const simpleJob = job;
     if (simpleJob.status === 'completed') {
@@ -808,7 +807,7 @@ export class TaskQueue {
     }
 
     let cleanup: () => void = () => {};
-    return this.withTimeout(new Promise<CreateSessionQueueResult>((resolve, reject) => {
+    return new Promise<CreateSessionQueueResult>((resolve, reject) => {
       const handleCompleted = (completedJob: SessionCreationJob, result: CreateSessionQueueResult) => {
         const completedJobId = this.getQueueJobId(completedJob);
         if (completedJobId !== String(simpleJob.id)) {
@@ -838,7 +837,7 @@ export class TaskQueue {
 
       this.sessionQueue.on('completed', handleCompleted);
       this.sessionQueue.on('failed', handleFailed);
-    }), timeoutMs, `Timed out waiting for session creation job ${simpleJob.id}`, cleanup);
+    });
   }
 
   private parseSessionCreationResult(result: CreateSessionQueueResult | undefined, jobId: string | number): CreateSessionQueueResult {
@@ -847,28 +846,6 @@ export class TaskQueue {
     } catch {
       throw new Error(`Session creation job ${jobId} completed without a sessionId`);
     }
-  }
-
-  private withTimeout<T>(
-    promise: Promise<T>,
-    timeoutMs: number,
-    message: string,
-    onTimeout?: () => void,
-  ): Promise<T> {
-    let timeout: ReturnType<typeof setTimeout> | null = null;
-    const timeoutPromise = new Promise<never>((_resolve, reject) => {
-      timeout = setTimeout(() => {
-        onTimeout?.();
-        // The job keeps running; only this wait ends.
-        reject(new PaneError('ERR_PANE_CREATE_TIMEOUT', message));
-      }, timeoutMs);
-    });
-
-    return Promise.race([promise, timeoutPromise]).finally(() => {
-      if (timeout) {
-        clearTimeout(timeout);
-      }
-    });
   }
 
   private getQueueJobId(job: { id: string | number }): string {

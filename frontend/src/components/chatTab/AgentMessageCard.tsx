@@ -1,8 +1,9 @@
 import { useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Check, Clock, CornerUpLeft, ListChecks, ArrowDownLeft, ArrowUp, ArrowUpRight, Zap, AlertCircle, ChevronDown, ChevronRight, MessageSquareReply } from 'lucide-react';
+import { Check, Clock, CornerUpLeft, ListChecks, ArrowDownLeft, ArrowUp, ArrowUpRight, Bell, Zap, AlertCircle, ChevronDown, ChevronRight, MessageSquareReply } from 'lucide-react';
 import type { AgentMessageRecord } from '../../../../shared/types/agentMessages';
 import { messageStatus, ownWorkerExchange, senderInitials, senderOfName, sentGroupOf, sentGroupSummary, sentRuns, threadReplies, threadRoot, type ChatAgentLine, type ChatSender, type MessageStatus } from '../../../../shared/agentMessagePresentation';
 import { messageTime } from '../../../../shared/chatTabPresentation';
+import { newsText } from '../../../../shared/paneNotice';
 import { ChatCopyButton } from './ChatCopyButton';
 import { AgentMessagesContext } from './agentMessagesContext';
 import { setAgentMessageGroupOpen, setAgentMessageOpen, useAgentMessageGroupOpen, useAgentMessageOpen } from './agentMessageOpenState';
@@ -359,6 +360,14 @@ function PaneLine({ anchorId, text, title }: { anchorId: string; text: string; t
     <span className="chat-pane-line-who">Pane</span>
     <span className="chat-pane-line-text">{text}</span>
     <span className="chat-message-actions"><ChatCopyButton label="Copy message" text={() => text} /></span>
+  </div>;
+}
+
+/** Pane's notice that events wait, in words for the person: the agent got other text (shared/paneNotice.ts). */
+export function NewsLine({ anchorId, agent = 'the agent', startedAt }: { anchorId: string; agent?: string; startedAt?: string }) {
+  return <div className="chat-pane-line" data-pane-part="chat-message" data-anchor-id={anchorId} data-testid="pane-news-line" title={messageTime(startedAt)?.full}>
+    <span className="chat-pane-line-icon" aria-hidden="true"><Bell /></span>
+    <span className="chat-pane-line-text"><span className="chat-pane-line-who">Pane</span> {newsText(agent)}</span>
   </div>;
 }
 
