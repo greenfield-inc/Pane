@@ -180,7 +180,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
           <OptionRow
             testID={`answer-reply-${item.id}`}
             approval={item.id}
-            choice={{ label: typed ? `“${typed}”` : item.ui === 'ask' ? 'Type your answer' : 'Comment, or ask about it' }}
+            choice={{ label: typed ? `“${typed}”` : item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it' }}
             own
             on={Boolean(typed) || typing('reply')}
             last

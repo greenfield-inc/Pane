@@ -103,7 +103,7 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt, cl
             choice={choice} on={choice.on} last={!row && index === question.options.length - 1} disabled={busy} onPress={() => pick(choice.label, choice.on)} />
         ))}
         {row ? (
-          <OptionRow testID="notify-reply-row" approval={item.id} choice={{ label: typed ? `“${typed}”` : item.ui === 'ask' ? 'Type your answer' : 'Comment, or ask about it' }} own on={Boolean(typed)} last disabled={busy} onPress={() => setTarget({ itemId: item.id, at: question.at, box: 'reply' })}
+          <OptionRow testID="notify-reply-row" approval={item.id} choice={{ label: typed ? `“${typed}”` : item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it' }} own on={Boolean(typed)} last disabled={busy} onPress={() => setTarget({ itemId: item.id, at: question.at, box: 'reply' })}
             // The row's mic records into the reply with no keyboard; without a voice key, the composer's own mic sets one up.
             onMic={() => {
               const startNow = micState({ phase: rowVoice.phase, loaded: rowVoice.loaded, available: rowVoice.available, blocked: false, recordingElsewhere: rowVoice.recordingElsewhere }).press === 'start';

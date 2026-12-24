@@ -34,11 +34,11 @@ describe('several questions', () => {
   it('takes one reply for the card, with any picks beside it (D-653)', () => {
     const replied = placedQuestions(several, [], { text: 'Not yet' });
     expect(replied.map(question => question.answered)).toEqual([true, true]);
-    expect(sendState(several, [], 'Not yet')).toEqual({ line: 'Sends your comment', ready: true });
+    expect(sendState(several, [], 'Not yet')).toEqual({ line: 'Sends your reply', ready: true });
     expect(draftAnswer(several, [], { text: 'Not yet' })).toEqual({ picks: ['', ''], text: 'Not yet' });
     // A pick on one question and the reply: both go, the other question left open.
     expect(draftAnswer(several, ['Message'], { text: 'Not yet' })).toEqual({ picks: ['Message', ''], text: 'Not yet' });
-    expect(sendState(several, ['Message'], 'Not yet')).toEqual({ line: 'Sends 1 of 2 answers and your comment', ready: true });
+    expect(sendState(several, ['Message'], 'Not yet')).toEqual({ line: 'Sends 1 of 2 answers, with your words as a note', ready: true });
     expect(draftAnswer(several, ['Message', 'Row'], { text: 'Also this' })).toEqual({ picks: ['Message', 'Row'], text: 'Also this' });
   });
 

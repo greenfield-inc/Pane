@@ -163,7 +163,7 @@ it('keeps an open question’s reply when the question is reworded, and sends it
 
 it('has one reply row for the whole card, which goes with any picks (D-653)', () => {
   expect(card().filter(element => String(element.props.testID).startsWith('answer-own'))).toEqual([]);
-  expect(words(`answer-reply-${item.id}`)).toBe('Comment, or ask about it');
+  expect(words(`answer-reply-${item.id}`)).toBe('Reply, or ask about it');
   press('answer-option-0-0');
   setBoxText(`approval/host-1/${item.id}`, 'reply', 'Announce it Monday');
   expect(words(`answer-reply-${item.id}`)).toBe('“Announce it Monday”');
