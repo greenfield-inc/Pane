@@ -8,7 +8,7 @@ import { DatabaseService } from '../database/database';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { ArchiveCleanupManager } from '../services/archiveCleanupManager';
 import { ArchiveProgressManager } from '../services/archiveProgressManager';
-import { forgetWorktree } from '../services/gitPlumbingCommands';
+import { forgetWorktree, workOnlyHere } from '../services/gitPlumbingCommands';
 import { SessionManager } from '../services/sessionManager';
 import { WorktreeManager } from '../services/worktreeManager';
 import type { AppServices } from './types';
@@ -25,6 +25,15 @@ let registry: PaneCommandRegistry;
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'protocol.file.allow=always', '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim();
 /** Sets the submodule up in the Pane's worktree, on the commit its remote has. */
 const submodule = () => { git(worktree, 'submodule', 'update', '-q', '--init'); return path.join(worktree, 'lib'); };
+/** A worktree inside the Pane's, such as Claude Code makes for its own agents, in a folder git ignores. */
+const agentWorktree = (...on: string[]) => {
+  const inside = path.join(worktree, '.claude', 'worktrees', 'agent');
+  fs.writeFileSync(path.join(repo, '.git', 'info', 'exclude'), '.claude/\n');
+  git(worktree, 'worktree', 'add', '-q', ...on, inside);
+  return inside;
+};
+/** Stops in the middle of a rebase, with nothing changed. */
+const pauseRebase = (folder: string) => { git(folder, 'commit', '-q', '--allow-empty', '-m', 'second'); git(folder, '-c', 'sequence.editor=echo break >', 'rebase', '-q', '-i', '--keep-empty', 'HEAD~1'); };
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pane-archive-checks-')));
@@ -95,12 +104,14 @@ describe('deleting an archived Pane for good', { timeout: 30_000 }, () => {
 describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
   it.each([
     ['has changes in a submodule', () => fs.writeFileSync(path.join(submodule(), 'draft.txt'), 'draft'), 'The git submodule lib in it has uncommitted changes.'],
-    ['has a commit in a submodule that is on no remote', () => { git(submodule(), 'commit', '-q', '--allow-empty', '-m', 'only here'); }, 'The git submodule lib in it has commits that are on no remote.'],
-    ['has a stash in a submodule', () => { const lib = submodule(); fs.writeFileSync(path.join(lib, 'draft.txt'), 'draft'); git(lib, 'stash', '-q', '-u'); }, 'The git submodule lib in it has commits that are on no remote.'],
-    ['has such a commit in a submodule whose folder was removed', () => { git(submodule(), 'commit', '-q', '--allow-empty', '-m', 'only here'); git(worktree, 'submodule', 'deinit', '-q', '-f', 'lib'); }, 'A git submodule that was set up in it has commits that are on no remote.'],
-    ['has a nested repository added by mistake', () => { git(worktree, 'init', '-q', 'nested'); git(path.join(worktree, 'nested'), 'commit', '-q', '--allow-empty', '-m', 'inner'); git(worktree, 'add', 'nested'); git(worktree, 'commit', '-qm', 'Add nested'); }, 'The git submodule nested in it has commits that are on no remote.'],
-    ['is in the middle of a rebase', () => { git(worktree, 'commit', '-q', '--allow-empty', '-m', 'second'); git(worktree, '-c', 'sequence.editor=echo break >', 'rebase', '-q', '-i', '--keep-empty', 'HEAD~1'); }, 'A rebase is in progress in it.'],
-    ['has a worktree inside it with uncommitted changes', () => { const inside = path.join(worktree, '.claude', 'worktrees', 'agent'); fs.writeFileSync(path.join(repo, '.git', 'info', 'exclude'), '.claude/\n'); git(worktree, 'worktree', 'add', '-q', '-b', 'agent', inside); fs.writeFileSync(path.join(inside, 'draft.txt'), 'draft'); }, 'Another git worktree inside it, .claude/worktrees/agent, has uncommitted changes.'],
+    ['has a commit in a submodule that is on no remote', () => { git(submodule(), 'commit', '-q', '--allow-empty', '-m', 'only here'); }, 'Pane can\'t find the latest commits of the git submodule lib in it on a remote.'],
+    ['has a stash in a submodule', () => { const lib = submodule(); fs.writeFileSync(path.join(lib, 'draft.txt'), 'draft'); git(lib, 'stash', '-q', '-u'); }, 'Pane can\'t find the latest commits of the git submodule lib in it on a remote.'],
+    ['has such a commit in a submodule whose folder was removed', () => { git(submodule(), 'commit', '-q', '--allow-empty', '-m', 'only here'); git(worktree, 'submodule', 'deinit', '-q', '-f', 'lib'); }, 'Pane can\'t find the latest commits of a git submodule that was set up in it on a remote.'],
+    ['has a nested repository added by mistake', () => { git(worktree, 'init', '-q', 'nested'); git(path.join(worktree, 'nested'), 'commit', '-q', '--allow-empty', '-m', 'inner'); git(worktree, 'add', 'nested'); git(worktree, 'commit', '-qm', 'Add nested'); }, 'Pane can\'t find the latest commits of the git submodule nested in it on a remote.'],
+    ['is in the middle of a rebase', () => pauseRebase(worktree), 'A rebase is in progress in it.'],
+    ['has a worktree inside it with uncommitted changes', () => fs.writeFileSync(path.join(agentWorktree('-b', 'agent'), 'draft.txt'), 'draft'), 'Another git worktree inside it, .claude/worktrees/agent, has uncommitted changes.'],
+    ['has a worktree inside it with commits that are on no branch', () => { git(agentWorktree('--detach'), 'commit', '-q', '--allow-empty', '-m', 'only here'); }, 'Another git worktree inside it, .claude/worktrees/agent, is deleted with it. Its latest commits are on no branch'],
+    ['has a worktree inside it in the middle of a rebase', () => pauseRebase(agentWorktree('-b', 'agent')), 'Another git worktree inside it, .claude/worktrees/agent, is deleted with it. A rebase is in progress in it.'],
     ['has commits that are on no branch', () => { git(worktree, 'checkout', '-q', '--detach'); git(worktree, 'commit', '-q', '--allow-empty', '-m', 'only here'); }, 'Its latest commits are on no branch'],
     // git hides .git on Windows, which refuses to overwrite a hidden file.
     ['is a folder git can\'t read', () => { fs.rmSync(path.join(worktree, '.git')); fs.writeFileSync(path.join(worktree, '.git'), 'gitdir: /nowhere'); }, 'Pane couldn\'t check it'],
@@ -118,9 +129,27 @@ describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
     ['whose submodule has nothing of its own', () => { submodule(); }],
     ['with a submodule .gitmodules doesn\'t name, never set up', () => { git(worktree, 'rm', '-q', '--cached', '.gitmodules'); fs.rmSync(path.join(worktree, '.gitmodules')); git(worktree, 'commit', '-qm', 'Forget .gitmodules'); }],
     ['on a commit a branch holds', () => { git(worktree, 'checkout', '-q', '--detach'); }],
+    ['with a worktree inside it whose commits are on a branch', () => { git(agentWorktree('-b', 'agent'), 'commit', '-q', '--allow-empty', '-m', 'kept by its branch'); }],
   ])('archives one %s without asking', async (_name, prepare) => {
     prepare();
     expect(await registry.invoke('sessions:delete', ['pane'])).toEqual({ success: true });
     expect(db.getSession('pane')?.archived).toBeTruthy();
+  });
+
+  it('checks with an older git too, such as the 2.25 of Ubuntu 20.04', async () => {
+    const { commandRunner } = manager.getProjectContext('pane')!;
+    // `worktree list -z` came with git 2.36. Before 2.31, `rev-parse` prints `--path-format` back instead of using it.
+    const oldGit: Parameters<typeof workOnlyHere>[1] = {
+      wslContext: commandRunner.wslContext,
+      execFile: async (file, args, cwd, options) => {
+        if (args[0] === 'worktree' && args.includes('-z')) throw new Error('error: unknown switch `z\'');
+        const unknown = args.filter(arg => arg.startsWith('--path-format'));
+        const answer = await commandRunner.execFile(file, args.filter(arg => !unknown.includes(arg)), cwd, options);
+        return { ...answer, stdout: [...unknown, answer.stdout].join('\n') };
+      },
+    };
+    expect(await workOnlyHere(worktree, oldGit)).toBeUndefined();
+    pauseRebase(worktree);
+    expect(await workOnlyHere(worktree, oldGit)).toContain('A rebase is in progress in it.');
   });
 });
