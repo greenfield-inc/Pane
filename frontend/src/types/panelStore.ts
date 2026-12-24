@@ -10,6 +10,7 @@ export interface PanelStore {
   agentStatusSession: Record<string, string>; // panelId -> sessionId (so status rolls up without panels loaded)
   agentStatusReason: Record<string, string | null>; // panelId -> rule id behind the last status event
   agentStatusSnapshotVersion: number; // Snapshots and terminal endings silently rebaseline notification subscribers
+  lastFinish: { panelId: string } | null; // The last tab whose agent worked and went idle: a new object each time
   lastActivityAt: Record<string, string>;     // panelId -> last PTY output timestamp
   unviewedCompletedActivity: Record<string, string>; // sessionId -> completion timestamp
 

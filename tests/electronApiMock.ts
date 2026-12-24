@@ -2719,8 +2719,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         emitPanelActivation(request: JsonObject) {
           emit('panel:activeChanged', clone(request));
         },
-        emitPanelAgentStatus(panelId: string, sessionId: string, state: string, reason?: string) {
-          emit('panel:agent-status', { panelId, sessionId, state, reason });
+        emitPanelAgentStatus(panelId: string, sessionId: string, state: string, reason?: string, workedVisibly?: boolean) {
+          emit('panel:agent-status', { panelId, sessionId, state, reason, workedVisibly });
         },
         emitPanelDeleted(panelId: string, sessionId: string) {
           emit('panel:deleted', { panelId, sessionId });

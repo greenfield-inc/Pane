@@ -46,7 +46,7 @@ describe('agentStatusFromWorkspace', () => {
 
   it('keeps an unseen finish across a refetch while the pane is still idle', () => {
     let snapshot = agentStatusFromWorkspace(workspace([{ paneId: 'a', panels: [{ panelId: 'p', agentType: 'claude', agentState: 'working' }] }]));
-    snapshot = applyAgentStatusEvent(snapshot, { panelId: 'p', sessionId: 'a', state: 'idle', reason: null });
+    snapshot = applyAgentStatusEvent(snapshot, { panelId: 'p', sessionId: 'a', state: 'idle', reason: null, workedVisibly: true });
 
     const refetched = agentStatusFromWorkspace(
       workspace([{ paneId: 'a', panels: [{ panelId: 'p', agentType: 'claude', agentState: 'idle' }] }]),
@@ -79,10 +79,16 @@ describe('applyAgentStatusEvent', () => {
     let snapshot = applyAgentStatusEvent(emptyAgentStatus, { panelId: 'p', sessionId: 'a', state: 'working', reason: null });
     expect(paneDisplayStatus(snapshot, 'a')).toBe('working');
 
-    snapshot = applyAgentStatusEvent(snapshot, { panelId: 'p', sessionId: 'a', state: 'idle', reason: null });
+    snapshot = applyAgentStatusEvent(snapshot, { panelId: 'p', sessionId: 'a', state: 'idle', reason: null, workedVisibly: true });
     expect(paneDisplayStatus(snapshot, 'a')).toBe('done');
 
     snapshot = markSeen(snapshot, 'a');
+    expect(paneDisplayStatus(snapshot, 'a')).toBe('idle');
+  });
+
+  it('does not call a pane ready when its terminal only printed something (#1028)', () => {
+    let snapshot = applyAgentStatusEvent(emptyAgentStatus, { panelId: 'p', sessionId: 'a', state: 'working', reason: null });
+    snapshot = applyAgentStatusEvent(snapshot, { panelId: 'p', sessionId: 'a', state: 'idle', reason: null, workedVisibly: false });
     expect(paneDisplayStatus(snapshot, 'a')).toBe('idle');
   });
 

@@ -10,6 +10,7 @@ const agentStatusSchema = boundary.object({
   sessionId: boundary.string,
   state: boundary.enumeration('blocked', 'working', 'idle', 'unknown'),
   reason: boundary.optional(boundary.nullable(boundary.string)),
+  workedVisibly: boundary.optional(boundary.boolean),
 });
 const activityStatusSchema = boundary.object({
   panelId: boundary.string,

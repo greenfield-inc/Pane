@@ -16,6 +16,7 @@ export const usePanelStore = create<PanelStore>()(
     agentStatusSession: {},
     agentStatusReason: {},
     agentStatusSnapshotVersion: 0,
+    lastFinish: null,
     lastActivityAt: {},
     unviewedCompletedActivity: {},
     layouts: {},

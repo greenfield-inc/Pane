@@ -67,11 +67,12 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
     const store = usePanelStore.getState();
     const prevState = store.agentStatus[data.panelId];
     store.setAgentStatus(data.panelId, data.sessionId, data.state, data.reason);
-    // Visible work before idle is a real turn; startup and stray output are not.
-    if (data.state === 'idle' && data.workedVisibly) {
-      useAttentionInboxStore.getState().markFinished(data.sessionId);
-    }
-    if (data.state === 'idle' && (prevState === 'working' || isReportedFinish(data.reason))) {
+    // Visible work before idle is a real turn. Startup, stray output and a plain command are not,
+    // though they read as working while they print (#1028).
+    if (data.state !== 'idle' || !data.workedVisibly) return;
+    useAttentionInboxStore.getState().markFinished(data.sessionId);
+    if (prevState === 'working') usePanelStore.setState({ lastFinish: { panelId: data.panelId } });
+    if (prevState === 'working' || isReportedFinish(data.reason)) {
       const next = usePanelStore.getState();
       const viewedSessionId = source.viewedSessionId();
       const sessionSettled = rollupSessionAgentState(next.agentStatus, next.agentStatusSession, data.sessionId) === 'idle';

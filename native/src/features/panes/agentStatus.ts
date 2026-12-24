@@ -58,7 +58,8 @@ export function applyAgentStatusEvent(snapshot: AgentStatusSnapshot, event: Pane
   };
   const after = rawState(next, event.sessionId);
   if (after !== 'idle') delete next.unseen[event.sessionId];
-  else if (before === 'working') next.unseen[event.sessionId] = true;
+  // Output alone reads as working too (a new terminal, a plain command): only an agent seen at work finishes (#1028).
+  else if (before === 'working' && event.workedVisibly) next.unseen[event.sessionId] = true;
   return next;
 }
 
