@@ -930,8 +930,8 @@ function SessionContextMenu({ menu, onClose: closeMenu, onArchive, onPin, onMove
       x={menu?.x ?? 0}
       y={menu?.y ?? 0}
       onClose={onClose}
-      // Wider with Profiles on, so Reload profile's note fits beside it.
-      className={cn(profiles && 'w-60')}
+      // Wider with Profiles on, so Reload profile's note fits beside it, and wide enough for Pause's note when it shows.
+      className={profiles ? 'w-60' : onlyChatTabs ? undefined : 'w-48'}
     >
       <div ref={menuRef} role="menu" aria-label={`${choosingGroup ? 'Groups' : 'Session actions'} for ${menu?.sessionName ?? 'Session'}`} onKeyDown={handleMenuKeyDown}>
         {choosingGroup ? <MoveToGroupList groupId={menuSession?.groupId} onPick={moveToGroup} onBack={() => {
