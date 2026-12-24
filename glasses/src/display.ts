@@ -172,8 +172,12 @@ export class Display {
   private shown: Shown | null = null;
   private pending: Page | null = null;
   private busy: Promise<void> | null = null;
-  /** When the last write to the glasses finished; the input router ignores phantom scrolls right after it. */
+  /** When the last write to the glasses finished; the input router ignores phantom scrolls and list presses right after it. */
   lastWriteAt = 0;
+  /** Whether a page is on its way: until it lands, the lenses still show the one before. */
+  get writing(): boolean {
+    return this.busy !== null;
+  }
   lastWrite: WriteSummary = { rebuilt: false, texts: 0, images: 0 };
   onPage: (page: Page) => void = () => {};
 

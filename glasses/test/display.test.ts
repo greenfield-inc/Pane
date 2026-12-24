@@ -46,6 +46,20 @@ describe('Display', () => {
     expect(display.lastWriteAt).toBe(5_000);
   });
 
+  it('says it is writing until the glasses have the page', async () => {
+    const bridge = new FakeBridge();
+    const display = new Display(bridge);
+    await display.show(page('1/2', 'first'));
+    expect(display.writing).toBe(false);
+    let land = () => {};
+    bridge.rebuildPageContainer = () => new Promise<boolean>((resolve) => { land = () => resolve(true); });
+    const shown = display.show(listPage);
+    expect(display.writing).toBe(true);
+    land();
+    await shown;
+    expect(display.writing).toBe(false);
+  });
+
   it('redraws a whole new screen at once, so no frame mixes the old body with the new header', async () => {
     const bridge = new FakeBridge();
     const display = new Display(bridge);

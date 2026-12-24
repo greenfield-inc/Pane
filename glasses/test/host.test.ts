@@ -360,6 +360,8 @@ describe('HostHub', () => {
     await expect(one.key(a.url, 'panel-1', 'enter')).rejects.toMatchObject(refused);
     await expect(one.submit(a.url, 'panel-1', 'yes')).rejects.toMatchObject(refused);
     await expect(one.answer(card, { picks: [''], text: 'yes' })).rejects.toMatchObject(refused);
+    // The look before a key or words is refused at once too, not after a wait.
+    await expect(one.screen(a.url, 'panel-1', 1_000)).rejects.toMatchObject(refused);
     // Nor does it seem to listen: the words would be lost.
     await expect(one.dictate(a.url, () => {})).rejects.toMatchObject({ code: 'ERR_GLASSES_NOT_CONNECTED' });
     a.unreachable = false;

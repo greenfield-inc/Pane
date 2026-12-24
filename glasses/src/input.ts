@@ -1,6 +1,7 @@
 // Adapted from GlanceCode (https://github.com/sousyllc/glancecode), MIT License, Copyright (c) 2026 Sousy LLC. See LICENSE.
 // Turns Even Hub events into the gesture map: swipe, press, double press, hold and release.
 import { OsEventTypeList, type EvenHubEvent } from '@evenrealities/even_hub_sdk';
+import type { Display } from './display';
 
 export type Gesture =
   | { type: 'press' }
@@ -20,6 +21,8 @@ export type Gesture =
 const SWIPE_QUIET_MS = 300;
 /** Text updates can make the firmware report a boundary scroll right after a write. */
 const PHANTOM_SCROLL_MS = 120;
+/** A list press this soon after a redraw was meant for the page before it: a new question could take its answer. */
+const REDRAWN_PRESS_MS = 500;
 /** The release of a long press can also arrive as a click. */
 const RELEASE_CLICK_MS = 500;
 
@@ -37,7 +40,7 @@ export class InputRouter {
 
   constructor(
     private readonly emit: (gesture: Gesture) => void,
-    private readonly lastDisplayWrite: () => number = () => 0,
+    private readonly display: Pick<Display, 'lastWriteAt' | 'writing'>,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -56,7 +59,7 @@ export class InputRouter {
     switch (type) {
       case OsEventTypeList.SCROLL_TOP_EVENT:
       case OsEventTypeList.SCROLL_BOTTOM_EVENT: {
-        if (now - this.lastDisplayWrite() < PHANTOM_SCROLL_MS) return;
+        if (now - this.display.lastWriteAt < PHANTOM_SCROLL_MS) return;
         const dir = type === OsEventTypeList.SCROLL_TOP_EVENT ? 'up' : 'down';
         const sameSwipe = this.lastScroll.dir === dir && now - this.lastScroll.at < SWIPE_QUIET_MS;
         this.lastScroll = { dir, at: now };
@@ -90,6 +93,7 @@ export class InputRouter {
         this.emit({ type: 'exit' });
         return;
       case OsEventTypeList.CLICK_EVENT:
+        if (event.listEvent && (this.display.writing || now - this.display.lastWriteAt < REDRAWN_PRESS_MS)) return;
         if (now - this.releasedAt < RELEASE_CLICK_MS || !this.debounce('press', 250, now)) return;
         // A list press names its row; row 0 arrives without an index (protobuf omits 0).
         if (event.listEvent) this.emit({ type: 'select', index: event.listEvent.currentSelectItemIndex ?? 0 });

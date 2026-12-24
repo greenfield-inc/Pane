@@ -494,7 +494,8 @@ Notify answers) carries an ID. An action issued while the connection is
 reconnecting waits for it; one whose answer is lost is resent with the same ID
 until the host answers or five minutes pass since it was issued. Terminal
 input keeps its order per terminal. Typing into a dimmed terminal is not queued.
-Keys, answers and spoken words from the glasses carry no ID: they are sent once, and refused while the connection is away.
+Keys, answers and words spoken to a terminal or a card on the glasses carry no ID: they are sent once, and refused while the connection is away.
+A new Session started from the glasses waits for the connection like other writes.
 
 Delivery is unknown only when no answer arrives in that time: inspect the
 current panes or terminal before submitting it again. An action that was never

@@ -83,14 +83,12 @@ function sessionRequest(transcript: string): SessionRequest {
 }
 
 const menuKey = (menu: Menu) => menu.identity;
-/** How many of a prompt's last rows tell it from another when no menu was found in it. */
-const PROMPT_ROWS = 12;
 /** What a terminal asks, to tell one question from the next. */
 interface Asked {
   menu: string | null;
   /** Whether its agent needs you. */
   needsYou: boolean;
-  /** The last rows without the cursor: what a prompt with no menu reads like. */
+  /** Every row read, without the cursor: what a prompt with no menu reads like. One taller than the screen can differ only near its top. */
   rows: string;
 }
 const NOTHING_ASKED: Asked = { menu: null, needsYou: false, rows: '' };
@@ -99,7 +97,7 @@ function askedBy({ lines, status }: Pick<TerminalScreen, 'lines' | 'status'>): A
   return {
     menu: menu && menuKey(menu),
     needsYou: status === 'needs you',
-    rows: lines.map((row) => row.replace(/^(\s*)[❯>›]/u, '$1 ').trim()).filter(Boolean).slice(-PROMPT_ROWS).join('\n'),
+    rows: lines.map((row) => row.replace(/^(\s*)[❯>›]/u, '$1 ').trim()).filter(Boolean).join('\n'),
   };
 }
 /** The same menu; or, with none, the same rows, which only matter while the agent needs you. */

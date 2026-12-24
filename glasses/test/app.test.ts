@@ -793,6 +793,19 @@ describe('a key or spoken answer never lands on another question', () => {
     expect(source.keys).toEqual(['enter']);
   });
 
+  it('Enter sends nothing when only the first row of a tall prompt without a menu changed', async () => {
+    const { source, press, text } = await openScriptedRow([paneRow('fix-login')], 0, 'needs you');
+    const tall = (first: string) => [first, ...Array.from({ length: 15 }, (_, row) => `  && echo step ${row}`), 'Run this? [y/N]'];
+    source.screenLines = tall('rm -rf ./dist');
+    await press({ type: 'press' });
+    await settle();
+    source.screenLines = tall('rm -rf ./src');
+    await press({ type: 'press' });
+    await settle();
+    expect(source.keys).toEqual([]);
+    expect(text().at(-1)).toBe('The menu changed, so nothing was sent');
+  });
+
   it('dictated words are not sent once the terminal asks something else', async () => {
     const { source, press, text } = await openScriptedRow([paneRow('fix-login')], 0);
     source.dictation = 'add a test for it';

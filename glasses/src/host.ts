@@ -820,7 +820,7 @@ export class HostConnection {
       // Still inside its reconnect budget: a later read can succeed, so this is no problem yet.
       const state = this.client.getState().status;
       if (!this.refusal && (state === 'reconnecting' || state === 'connecting' || state === 'restoring')) {
-        throw new GlassesError(SCREEN_RECONNECTING, `Lost the connection to ${this.paired.name}. Reconnecting.`, 'Wait: the screen comes back by itself.');
+        throw new GlassesError(SCREEN_RECONNECTING, `Lost the connection to ${this.paired.name}. Reconnecting.`, withinMs === undefined ? 'Wait: the screen comes back by itself.' : 'Try again once it is back.');
       }
       throw error;
     }
