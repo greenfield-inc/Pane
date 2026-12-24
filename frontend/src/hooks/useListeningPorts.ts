@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PORTS_QUIET_INTERVAL_MS, type ListeningPortsSnapshot } from '../../../shared/types/listeningPorts';
+import { useNewPortsAsked } from './useNewPortsAsked';
+
+const windowHasFocus = () => document.hasFocus();
 
 /**
  * The host's listening ports, kept current by the host's `ports:changed` event. Null until the first read.
  * While its terminals are quiet the host reads ports only when asked: `refresh` asks now, and `onScreen`
  * asks when it turns on, when the window becomes visible, and once a minute while it is visible, so a
- * shown list finds ports opened outside Pane. Only `listed` (the Ports list itself is on screen) and
- * `refresh` (it opens) also have the host find out which of those are web pages: a program that waits
- * for one connection, such as a sign-in, would take that as its answer. For the same reason a list that
- * stays on screen has them checked again only while this window has focus, and when it gets focus back:
- * someone who left it may be signing in to that program.
+ * shown list finds ports opened outside Pane. Only `listed` (the Ports list itself is on screen) also has
+ * the host find out which of those are web pages: a program that waits for one connection, such as a
+ * sign-in, would take that as its answer. For the same reason a list that stays on screen has new ones
+ * checked only while this window has focus, and when it gets focus back: someone who left it may be
+ * signing in to that program.
  */
 export function useListeningPorts({ onScreen = false, listed = false }: { onScreen?: boolean; listed?: boolean } = {}) {
   const [snapshot, setSnapshot] = useState<ListeningPortsSnapshot | null>(null);
@@ -65,6 +68,7 @@ export function useListeningPorts({ onScreen = false, listed = false }: { onScre
 
   useEffect(() => { mounted.current = true; }, []);
 
-  const refresh = useCallback(() => loadRef.current('all'), []);
-  return { snapshot, refresh };
+  const askAll = useCallback(() => loadRef.current('all'), []);
+  useNewPortsAsked(snapshot, listed, windowHasFocus, askAll);
+  return snapshot;
 }
