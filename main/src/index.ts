@@ -1,6 +1,8 @@
 // Answer --version before any import below logs or touches the database.
 import { getViteDevPort, isOsIntegrationDisabled, launchesWithoutFocus } from './utils/env';
 import './versionQuery';
+// Before anything spawns: drop the AppImage runtime's variables that children must not inherit.
+import './appImageEnv';
 // Run a script given as the first argument as Node, before the app can open a window.
 import './scriptLaunch';
 // Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.

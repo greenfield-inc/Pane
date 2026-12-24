@@ -18,7 +18,8 @@ import { PowerSaveManager } from './powerSaveManager';
 import { databaseService } from './database';
 import { panelManager as panelManagerMock } from '../test/setup';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
-import { MAX_RESTORE_PAYLOAD_SIZE, TerminalPanelManager } from './terminalPanelManager';
+import { SessionManager } from './sessionManager';
+import { MAX_RESTORE_PAYLOAD_SIZE, TerminalPanelManager, terminalPanelManager } from './terminalPanelManager';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { getAppDirectory } from '../utils/appDirectory';
 import { sessionWorkspacePath } from './sessionWorkspace';
@@ -1376,6 +1377,26 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       vi.clearAllTimers();
       vi.useRealTimers();
     }
+  });
+
+  it('Resume after a restart reopens a Claude tab on its own conversation', async () => {
+    vi.useFakeTimers();
+    databaseService.createSession({ id: 'interrupted', name: 'interrupted', initial_prompt: '', worktree_name: 'interrupted', worktree_path: tempDir, project_id: null, tool_type: 'none' });
+    databaseService.updateSession('interrupted', { status: 'interrupted' });
+    databaseService.createPanel({
+      id: 'interrupted-claude', sessionId: 'interrupted', type: 'terminal', title: 'Claude',
+      state: { isActive: false, customState: { agentType: 'claude', initialCommand: 'claude', agentSessionId: '22222222-2222-4222-8222-222222222222', hasClaudeSessionId: true, wasInterrupted: true } },
+    });
+    panelManagerMock.getPanel.mockImplementation((panelId: string) => databaseService.getPanel(panelId));
+    const manager = new TerminalPanelManager(inProcessEmulatorHost);
+    managers.push(manager);
+    vi.spyOn(terminalPanelManager, 'initializeTerminal').mockImplementation((panel, cwd) => manager.initializeTerminal(panel, cwd));
+
+    expect(await new SessionManager(databaseService).resumeInterruptedSessions(['interrupted'])).toEqual({ failedSessionIds: [] });
+    const shell = ptyHost.latest();
+    shell.emit('$ ');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(shell.written).toContain('claude --resume "22222222-2222-4222-8222-222222222222"\r');
   });
 
   describe('a panel held by an update', () => {

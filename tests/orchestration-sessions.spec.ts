@@ -3571,6 +3571,54 @@ test('Tab stops once on a Session\'s trigger, on the bolt that shows, and New Tr
   // It opens on Once, in the When box.
   await expect(sheet.getByLabel('When')).toBeFocused();
   await expect(sheet.getByRole('button', { name: 'Schedule' })).toBeVisible();
+
+  // Esc keeps the message for next time; Cancel drops it.
+  const reopen = async () => {
+    await expect(sheet).toHaveCount(0);
+    await row.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'New Trigger…' }).click();
+  };
+  await sheet.getByTestId('trigger-message').fill('Import the price list');
+  await page.keyboard.press('Escape');
+  await reopen();
+  await expect(sheet.getByTestId('trigger-message')).toHaveValue('Import the price list');
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await reopen();
+  await expect(sheet.getByTestId('trigger-message')).toHaveValue('');
+});
+
+test('archiving a Session says which triggers it pauses, and Undo resumes only those', async ({ page }) => {
+  const at = '2026-09-16T12:00:00.000Z';
+  const trigger = { prompt: 'Draft the notes.', cron: '0 9 * * 1', countedTo: at, runs: [], scheduleText: 'Mondays at 9:00 AM' };
+  await installSessionsFixture(page, [{ ...sessionFixture('alpha', 'Alpha', 'Goal.', 'Context.', at), triggers: [
+    { ...trigger, id: 't1', name: 'weekly notes', enabled: true, nextRunAt: '2099-01-05T09:00:00.000Z' },
+    { ...trigger, id: 't2', name: 'daily check', enabled: true, nextRunAt: '2099-01-05T09:00:00.000Z' },
+    { ...trigger, id: 't3', name: 'old report', enabled: false },
+  ] }]);
+  // The host resumes one trigger and refuses the other.
+  await page.addInitScript(() => {
+    const saved: Array<[string | undefined, boolean | undefined]> = [];
+    Object.assign(window, { __savedTriggers: saved });
+    window.electronAPI.orchestrationSessions.saveTrigger = async (_selector, input) => {
+      saved.push([input.id, input.enabled]);
+      return input.id === 't1' ? { success: true } : { success: false, error: 'The host is busy.' };
+    };
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-alpha');
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Archive Session', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Archive Alpha?' });
+  await expect(dialog).toContainText('Its triggers “weekly notes” and “daily check” will be paused, and stay paused if you restore the Session later.');
+  await dialog.getByRole('button', { name: 'Archive', exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('status').filter({ hasText: 'Archived Alpha' }).getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(row).toBeVisible();
+  // SAFETY: the init script above defines this list before the app loads.
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { __savedTriggers: Array<[string, boolean]> }).__savedTriggers)).toEqual([['t1', true], ['t2', true]]);
+  // A trigger that could not be resumed is named, with where to resume it.
+  await expect(page.getByText('Pane could not resume daily check (The host is busy.)')).toBeVisible();
 });
 
 test('Move to machine… lists only machines that can take the Session, and Hand off with a note asks its agent', async ({ page }) => {

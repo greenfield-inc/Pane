@@ -13,6 +13,8 @@ import type { ListeningPortsSnapshot } from '../shared/types/listeningPorts';
 export interface RemotePwaMockOptions {
   /** Panes the mock host reports, in sidebar order. */
   sessionNames?: string[];
+  /** Enable one voice mode without a real transcription service. */
+  voiceMode?: 'streaming' | 'recorded';
   /** Panels the selected pane reports, in host order. */
   panelTitles?: string[];
   /** Each panel's type, by index into panelTitles; terminal when absent. */
@@ -175,8 +177,8 @@ function buildFixtures(options: RemotePwaMockOptions) {
     ],
     sessionAgents: { agents: ['claude', 'codex'], defaultAgent: 'codex' },
     voiceTranscription: {
-      availableModes: [],
-      defaultMode: 'streaming',
+      availableModes: options.voiceMode ? [options.voiceMode] : [],
+      defaultMode: options.voiceMode ?? 'streaming',
       configured: {
         cleanup: false, recorded: false, streaming: false,
         fal: false, deepgram: false, openRouter: false,
@@ -341,6 +343,13 @@ function installClientMocks(profile: typeof PROFILE): void {
     },
   });
 
+  Object.defineProperty(window, '__paneRemoteHeartbeat', {
+    configurable: true,
+    value: (timestamp: string) => {
+      for (const listener of live?.listeners.get('heartbeat') ?? []) listener(new MessageEvent('heartbeat', { data: JSON.stringify({ timestamp }) }));
+    },
+  });
+
   // Lets the next retry through, and opens the one already waiting so the
   // recovery does not have to sit out another backoff interval.
   Object.defineProperty(window, '__paneRemoteRestoreConnection', {
@@ -495,6 +504,8 @@ declare global {
   interface Window {
     /** Installed by `openConnectedRemotePwa`; see `dropRemoteConnection`. */
     __paneRemoteDropConnection?: () => void;
+    /** Installed by `openConnectedRemotePwa`: one heartbeat on the live stream. */
+    __paneRemoteHeartbeat?: (timestamp: string) => void;
     /** Installed by `openConnectedRemotePwa`; see `restoreRemoteConnection`. */
     __paneRemoteRestoreConnection?: () => void;
     /** Installed by `openConnectedRemotePwa`; see `emitRemoteHostEvent`. */

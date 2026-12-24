@@ -13,7 +13,7 @@ import type { GitCommit } from './services/gitDiffManager';
 import type { Project } from './database/models';
 import type { GitStatus } from '../../shared/types/session';
 import type { PaneEventArgument } from './core/eventSink';
-import type { AgentState } from '../../shared/types/agentStatus';
+import type { AgentState, PanelAgentStatusEvent } from '../../shared/types/agentStatus';
 import type { SessionActivity } from '../../shared/types/orchestrationSession';
 
 function isArchivedSessionOutputValidation(validation: { error?: string; sessionId?: string }): boolean {
@@ -67,6 +67,11 @@ export function setupEventListeners(services: AppServices): void {
     void orchestrationSessionManager?.notifyLiveActivity(change.panelId, change.state, change).catch(error => {
       console.error('[Sessions] Failed to persist live activity:', error);
     });
+  });
+  // Only the Pane on screen has a file watcher. Another Pane whose git status is shown reads it again when an agent ends a turn there.
+  terminalPanelManager.on('agent-status', (event: PanelAgentStatusEvent) => {
+    if (event.state !== 'idle' || !event.workedVisibly || !gitStatusManager.getCachedStatus(event.sessionId)) return;
+    void gitStatusManager.refreshSessionGitStatus(event.sessionId);
   });
   terminalPanelManager.on('conversation-changed', (panelId: string) => {
     void orchestrationSessionManager?.forgetLatestMessage(panelId).catch(error => {
