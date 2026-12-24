@@ -11,6 +11,7 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } fro
 import { readOnlyPaneCaller } from '../../daemon/commandRegistry';
 import { withTimeoutFallback } from '../../utils/withTimeout';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
+import { REMOVED_FROM_QUEUE } from '../../../../shared/chatTabQueue';
 import type { AgentCommand } from './agentProcess';
 import { ChatTabRuntime, chatFailure, isAuthRequired, type RuntimeExit } from './runtime';
 import { ChatTranscript, type TurnMarker } from './transcript';
@@ -714,6 +715,7 @@ export class ChatTabManager {
 
   /** Replaces a queued message's text and keeps its images. Its receipt is unchanged, so a retried send of the original still finds it. */
   editQueued(panelId: string, operationId: string, text: string): void {
+    this.refuseDelivering(panelId, operationId);
     const item = this.queued(panelId, operationId);
     const body = item.stored ? this.bodies.read(panelId, operationId) : { text: item.text, images: item.images };
     if (!body) throw new PaneError('CHAT_QUEUED_COPY_MISSING', 'The saved copy of this queued message is missing, so it was not changed.', 'Remove it from the queue and send it again.');
@@ -773,15 +775,21 @@ export class ChatTabManager {
   }
 
   unqueue(panelId: string, operationId: string): void {
-    const state = this.required(panelId);
-    if (!state.queue?.some(item => item.operationId === operationId)) throw new PaneError('CHAT_NOT_QUEUED', 'That message is no longer waiting; it was already sent or removed.', 'Look at the conversation for it.');
+    this.refuseDelivering(panelId, operationId);
+    this.queued(panelId, operationId);
     this.update(panelId, current => ({
       ...current,
       queue: current.queue?.filter(item => item.operationId !== operationId),
-      receipts: current.receipts?.map(receipt => receipt.operationId === operationId ? { ...receipt, state: 'failed', error: 'Removed from the queue before it was sent.' } : receipt),
+      receipts: current.receipts?.map(receipt => receipt.operationId === operationId ? { ...receipt, state: 'failed', error: REMOVED_FROM_QUEUE } : receipt),
     }));
     this.bodies.remove(panelId, operationId);
     this.publish(panelId);
+  }
+
+  /** Send now leaves a message in the queue until the agent answers: by then it may have it, so it can't be taken back or changed. */
+  private refuseDelivering(panelId: string, operationId: string): void {
+    if (this.tabs.get(panelId)?.steering !== operationId) return;
+    throw new PaneError('CHAT_NOT_QUEUED', 'That message is no longer waiting; it is being sent to the agent now.', 'Look at the conversation for it. If it is still in the queue, try again.');
   }
 
   private queued(panelId: string, operationId: string): ChatTabQueuedPrompt {
