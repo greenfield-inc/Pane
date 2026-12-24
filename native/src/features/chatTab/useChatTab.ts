@@ -10,6 +10,7 @@ import type { ChatAgentEntry, ChatTabClient } from '@shared/types/chatTab';
 import { useDaemon, useDaemonQueryKey } from '@/daemon';
 
 import { chatDrafts } from './chatDraftFiles';
+import { chatPlaces } from './chatPlaces';
 import { chatTabClient } from './chatTabClient';
 import { paintChatAhead } from './chatsAhead';
 
@@ -31,6 +32,11 @@ export function chatTabViewerFor(hostId: string, panelId: string, client: Remote
   const viewer = chatDrafts.viewer(hostId, panelId, chat);
   paintChatAhead(hostId, viewer);
   return { chat, viewer };
+}
+
+/** Has a chat open at its newest message, wherever it was left scrolled up: an alert is about what came in last. */
+export function openChatAtNewest(hostId: string, panelId: string, client: RemoteDaemonClient): void {
+  chatPlaces.leave(chatTabViewerFor(hostId, panelId, client).viewer, undefined);
 }
 
 /** One chat tab's host state on this phone. Leaving the screen never stops the agent. */

@@ -1,17 +1,20 @@
-import { createElement, useEffect, useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
+import { createElement, useEffect, useImperativeHandle, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { ChatTabViewer } from '@shared/chatTabViewer';
 import type { AgentChatMessage } from '@shared/types/agentChat';
+import type { ChatTabClient, ChatTabView } from '@shared/types/chatTab';
 
 import { drawTouchable, tap } from '@/testing/touch';
 
-/** The real `ChatTabScreen`, with its list and box stood in for: what is left of a chat after a look at another tab. */
+/** The real `ChatTabScreen` and the viewer that holds its messages, with the list and box stood in for: what is left of a chat after a look at another tab. */
 interface ListProps {
   data: { key: string; kind: string; open?: boolean }[];
   initialScrollAtEnd?: boolean;
   initialScrollIndex?: { index: number; viewOffset: number };
   onLoad: () => void;
   onScroll: (event: object) => void;
+  onContentSizeChange: (width: number, height: number) => void;
   renderItem: (row: { item: object }) => ReactNode;
 }
 const phone = vi.hoisted(() => ({
@@ -20,9 +23,10 @@ const phone = vi.hoisted(() => ({
   /** What the list stands at. */
   at: { data: [] as object[], start: 0, scroll: 0, positionAtIndex: (index: number) => index * 500, isWithinMaintainScrollAtEndThreshold: true },
   toEnd: vi.fn(),
+  /** What the phone's keyboard tells, by event. */
+  keyboard: new Map<string, () => void>(),
   voice: { phase: 'idle', preview: '', audio: null, error: null },
-  snapshot: {} as object,
-  draft: '',
+  viewer: undefined as ChatTabViewer | undefined,
   /** Whether the arrow to the newest message shows. */
   latest: false,
   /** What the agent was answered. */
@@ -34,12 +38,15 @@ const Latest = vi.hoisted(() => () => {
   useEffect(() => { phone.latest = true; return () => { phone.latest = false; }; }, []);
   return null;
 });
-const viewer = vi.hoisted(() => ({ snapshot: () => ({ draft: phone.draft }), setDraft: (draft: string) => { phone.draft = draft; }, setError: () => undefined }));
 
-vi.mock('react-native', async () => ({
-  Platform: { OS: 'ios' }, Pressable: (await import('@/testing/touch')).Pressable, View: Children, TextInput: Nothing, Image: Nothing, ActivityIndicator: Nothing, Linking: {},
-  Keyboard: { addListener: () => ({ remove: () => undefined }) }, StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
-}));
+vi.mock('react-native', async () => {
+  const { Pressable } = await import('@/testing/touch');
+  return {
+    Platform: { OS: 'ios' }, View: Children, TextInput: Nothing, Image: Nothing, ActivityIndicator: Nothing, Linking: {},
+    Pressable: ({ testID, accessibilityLabel, ...props }: { testID?: string; accessibilityLabel?: string }) => createElement(Pressable, { testID: testID ?? accessibilityLabel, ...props }),
+    Keyboard: { addListener: (event: string, tell: () => void) => { phone.keyboard.set(event, tell); return { remove: () => undefined }; } }, StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
+  };
+});
 vi.mock('react-native-reanimated', () => ({ useSharedValue: (value: unknown) => ({ value }) }));
 vi.mock('react-native-marked', () => ({ useMarkdown: () => [] }));
 vi.mock('expo-haptics', () => ({ selectionAsync: () => Promise.resolve() }));
@@ -88,17 +95,40 @@ vi.mock('./pickChatImages', () => ({}));
 vi.mock('./chatThread', () => ({ restorableAttachments: () => [] }));
 vi.mock('./chatDraftAdditions', () => ({ onChatDraftAdded: () => () => undefined, takeChatDraftAddition: () => ({ images: [] }) }));
 vi.mock('./chatDraftFiles', () => ({ chatDrafts: { takePhotos: () => [], keepPhotos: () => undefined } }));
-vi.mock('./useChatTab', () => ({ useChatAgents: () => undefined, useChatTab: () => ({ chat: { answer: (_panel: string, _question: string, answer: object) => { phone.answers.push(answer); return Promise.resolve(); } }, viewer, snapshot: { ...phone.snapshot, draft: phone.draft } }) }));
+vi.mock('./useChatTab', () => ({
+  useChatAgents: () => undefined,
+  useChatTab: () => {
+    const viewer = phone.viewer!;
+    return { chat, viewer, snapshot: useSyncExternalStore(viewer.subscribe, viewer.snapshot, viewer.snapshot) };
+  },
+}));
 
 const { ChatTabScreen } = await import('./ChatTabScreen');
 
 const say = (id: string, role: 'user' | 'assistant'): AgentChatMessage => ({ id, role, parts: [{ type: 'text', text: id }] });
-const tool: AgentChatMessage = { id: 'tool', role: 'assistant', parts: [{ type: 'tool', id: 'tool', title: 'Run', status: 'completed', kind: 'execute', input: { command: 'git fetch' } }] };
+const tool: AgentChatMessage = { id: 'tool', role: 'assistant', parts: [{ type: 'tool', id: 'tool', title: 'Run', status: 'completed', kind: 'execute', input: { command: 'git fetch' }, output: 'From origin' }] };
 const conversation = [say('ask', 'user'), tool, say('reply', 'assistant'), say('more', 'user'), say('done', 'assistant')];
-const question = { id: 'q1', generation: 1, message: 'Before I start', schema: { properties: Object.fromEntries(['When?', 'Where?'].map(title => [title, { title, type: 'string', enum: [`${title}-a`, `${title}-b`] }])), required: ['When?', 'Where?'] } };
-const holds = (messages: AgentChatMessage[], questions: object[] = []) => {
-  phone.snapshot = { transcript: { messages, start: 0, generation: 1 }, view: { status: 'idle', agent: 'claude', queue: [], questions, permissions: [], controls: [], commands: [] } };
-};
+const talk = (count: number) => Array.from({ length: count }, (_, index) => say(`new-${index}`, index % 2 ? 'assistant' : 'user'));
+const question: ChatTabView['questions'][number] = { id: 'q1', generation: 1, message: 'Before I start', schema: { type: 'object', properties: Object.fromEntries(['When?', 'Where?'].map(title => [title, { title, type: 'string', enum: [`${title}-a`, `${title}-b`] }])), required: ['When?', 'Where?'] } };
+
+/** The chat on the computer, and what a read of it waits for. */
+const computer = { messages: [] as AgentChatMessage[], questions: [] as ChatTabView['questions'], revision: 0, answers: Promise.resolve() };
+const holds = (messages: AgentChatMessage[], questions: ChatTabView['questions'] = []) => { Object.assign(computer, { messages, questions, revision: computer.revision + 1 }); };
+// SAFETY: the parts of the chat's client that the viewer and this screen call here.
+const chat = {
+  get: async (_panel: string, limit: number): Promise<ChatTabView> => {
+    await computer.answers;
+    const { messages, questions, revision } = computer;
+    const start = Math.max(0, messages.length - limit);
+    return {
+      panelId: 'chat', agent: 'claude', generation: 1, status: 'idle', canAttachImages: false, controls: [], commands: [], permissions: [], questions, queue: [], messageCount: messages.length,
+      transcript: { panelId: 'chat', generation: 1, revision, start, messages: messages.slice(start) },
+    };
+  },
+  history: async (_panel: string, before: number, limit: number) => computer.messages.slice(Math.max(0, before - limit), before),
+  answer: async (_panel: string, _question: string, answer: object) => { phone.answers.push(answer); },
+  onEvent: () => () => undefined, onState: () => () => undefined,
+} as unknown as ChatTabClient;
 
 let open = false;
 function Phone() {
@@ -117,36 +147,58 @@ const scrollTo = async (y: number) => {
   phone.list!.onScroll({ nativeEvent: { contentOffset: { y }, contentSize: { height: 4_000 }, layoutMeasurement: { height: 600 } } });
   await settle();
 };
+/** The person scrolls up to 1120 pt, and says which row is at the top there. */
+const scrollUp = async () => {
+  await scrollTo(3_400);
+  await scrollTo(1_120);
+  return phone.list!.data[2].key;
+};
 const row = (key: string) => phone.list!.data.findIndex(item => item.key === key);
+const NEWEST = { initialScrollAtEnd: true, initialScrollIndex: undefined };
 
 beforeEach(async () => {
   vi.useFakeTimers();
   open = false;
-  phone.draft = '';
+  phone.viewer = new ChatTabViewer(chat, 'chat');
   phone.answers.length = 0;
+  phone.toEnd.mockClear();
   Object.assign(phone.voice, { phase: 'idle', preview: '' });
+  computer.answers = Promise.resolve();
   holds(conversation);
   drawTouchable(createElement(Phone));
   await settle();
 });
 afterEach(async () => {
-  // Back at its newest message, as the next test finds it.
-  if (open) { await scrollTo(3_400); await lookAway(); }
+  if (open) await lookAway();
   vi.useRealTimers();
 });
 
 it('opens a chat scrolled up where it was left, with what came in since below it', async () => {
   await openChat();
-  await scrollTo(3_400);
-  await scrollTo(1_120);
-  const left = phone.list!.data[2].key;
+  const left = await scrollUp();
   await lookAway();
   holds([...conversation, say('next', 'user'), say('new', 'assistant')]);
   phone.toEnd.mockClear();
   await openChat();
   // 1120 pt down, under the list's own 14 pt of padding, is 106 into the row at 1000.
   expect(phone.list).toMatchObject({ initialScrollAtEnd: false, initialScrollIndex: { index: row(left), viewOffset: -106 } });
+  expect(phone.latest).toBe(true);
+  // Nor does the keyboard take the reader to the end.
+  phone.keyboard.get('keyboardWillShow')!();
+  phone.list!.onContentSizeChange(390, 4_200);
   expect(phone.toEnd).not.toHaveBeenCalled();
+});
+
+it('opens a chat left among earlier messages there, when they were loaded by hand', async () => {
+  holds(talk(260));
+  await openChat();
+  await phone.viewer!.loadEarlier();
+  await settle();
+  const left = await scrollUp();
+  expect(left).toMatch(/^turn:new-[0-4]:/);
+  await lookAway();
+  await openChat();
+  expect(phone.list!.initialScrollIndex).toEqual({ index: row(left), viewOffset: -106 });
   expect(phone.latest).toBe(true);
 });
 
@@ -157,18 +209,57 @@ it('opens a chat left at its newest message at the newest', async () => {
   await lookAway();
   holds([...conversation, say('next', 'user')]);
   await openChat();
-  expect(phone.list).toMatchObject({ initialScrollAtEnd: true, initialScrollIndex: undefined });
+  expect(phone.list).toMatchObject(NEWEST);
   expect(phone.latest).toBe(false);
+});
+
+it.each([['after the list has drawn', true], ['before the list has drawn', false]])('goes to the newest message when so much came in that the place is gone, read %s', async (_, first) => {
+  await openChat();
+  await scrollUp();
+  await lookAway();
+  holds([...conversation, ...talk(200)]);
+  let answer = () => undefined as void;
+  computer.answers = new Promise(resolve => { answer = resolve; });
+  await show(true);
+  if (first) phone.list!.onLoad();
+  phone.toEnd.mockClear();
+  answer();
+  await vi.waitFor(() => expect(row('turn:new-0:user')).toBe(0));
+  if (!first) phone.list!.onLoad();
+  await vi.waitFor(() => expect(phone.toEnd).toHaveBeenCalled());
+  await vi.waitFor(() => expect(phone.latest).toBe(false));
+  await lookAway();
+  await openChat();
+  expect(phone.list).toMatchObject(NEWEST);
+});
+
+it('forgets a place that wasn\'t in the messages a visit opened on', async () => {
+  // Other chats took its place among those kept.
+  phone.viewer!.setKeepOnClose(false);
+  const all = [...conversation, ...talk(200)];
+  await openChat();
+  await scrollUp();
+  await lookAway();
+  holds(all);
+  await openChat();
+  expect(phone.list).toMatchObject(NEWEST);
+  await phone.viewer!.loadEarlier();
+  phone.viewer!.setKeepOnClose(true);
+  phone.viewer!.readingUp = true;
+  await lookAway();
+  await openChat();
+  expect(row('turn:ask:user')).toBeGreaterThanOrEqual(0);
+  expect(phone.list).toMatchObject(NEWEST);
 });
 
 it('keeps the turn and the step that were opened', async () => {
   await openChat();
-  await press('chat-fold');
   const steps = () => phone.list!.data.filter(item => item.kind === 'steps').map(item => item.open);
-  expect(steps()).toEqual([false]);
+  await press('chat-fold', 'Ran git fetch');
+  expect(steps()).toEqual([true]);
   await lookAway();
   await openChat();
-  expect(steps()).toEqual([false]);
+  expect(steps()).toEqual([true]);
 });
 
 it('keeps a half-answered question, and the step it was on', async () => {
@@ -182,12 +273,12 @@ it('keeps a half-answered question, and the step it was on', async () => {
 });
 
 it('keeps the words being spoken in the box', async () => {
-  phone.draft = 'Fix the';
+  phone.viewer!.setDraft('Fix the');
   await openChat();
   Object.assign(phone.voice, { phase: 'listening', preview: 'login page' });
   phone.redraw();
   await settle();
   await lookAway();
   // With the space the next word needs, as when a recording is stopped.
-  expect(phone.draft).toBe('Fix the login page ');
+  expect(phone.viewer!.snapshot().draft).toBe('Fix the login page ');
 });

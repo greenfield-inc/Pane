@@ -397,12 +397,25 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   /** The list has drawn and stands where it opened; before that it finds its own place. */
   const placed = useRef(false);
   /** Where the list opens, settled as it comes on screen: where the person left it scrolled up, or its newest message. */
-  const [opening, setOpening] = useState<{ at?: ReturnType<typeof openingAt> }>();
+  const [opening, setOpening] = useState<{ at?: ReturnType<typeof openingAt>; on: typeof snapshot.transcript }>();
   if ((body === 'messages') !== !!opening) {
     const at = body === 'messages' ? openingAt(rows, chatPlaces.left(viewer)) : undefined;
-    setOpening(body === 'messages' ? { at } : undefined);
+    setOpening(body === 'messages' ? { at, on: snapshot.transcript } : undefined);
     setAway(!!at);
   }
+  /** The opening whose messages were read again. */
+  const reread = useRef<typeof opening>(undefined);
+  // A chat opens on the messages it kept, then reads them again: after a long run, or a restart, the place can be gone from them.
+  const keepPlace = useEffectEvent(() => {
+    if (!opening || reread.current === opening) return;
+    if (snapshot.transcript !== opening.on) reread.current = opening;
+    const place = chatPlaces.left(viewer);
+    if (!place || openingAt(rows, place)) return;
+    chatPlaces.leave(viewer, undefined);
+    setAway(false);
+    if (placed.current) jumpToLatest();
+  });
+  useEffect(() => keepPlace(), [opening, snapshot.transcript]);
   /** What the list draws before its first row, besides its padding. */
   const headerHeight = useRef(0);
   const onNewRun = useEffectEvent(() => { if (placed.current && !follow.held()) jumpToLatest(); });
@@ -509,7 +522,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
             contentContainerStyle={[styles.rows, { paddingTop: listTop }, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd={!opening?.at} initialScrollIndex={opening?.at}
             onLoad={() => {
               placed.current = true;
-              if (opening?.at) follow.openedUp();
+              if (opening?.at && chatPlaces.left(viewer)) follow.openedUp();
               // Always: messages that came in while it first drew can leave it partway up, and nobody has scrolled yet.
               else jumpToLatest();
             }}
