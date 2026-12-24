@@ -1,7 +1,7 @@
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
 import { confirmMutation } from './daemonActions';
-import { invokeDaemon, routedOtherMachine } from './daemonClient';
+import { invokeDaemon, PANE_CREATE_TIMEOUT_MS, routedOtherMachine } from './daemonClient';
 import { RunpaneError } from './errors';
 import { buildPaneLink } from './links';
 import { describeReport } from './watchLines';
@@ -74,7 +74,7 @@ export async function runAgentsStart(parsed: ParsedArgs): Promise<number> {
   if (parsed.todo !== undefined) request.todo = parsed.todo;
   const created = await invokeDaemon('runpane:panes:create', [request], paneCreateResultSchema, {
     paneDir: parsed.paneDir,
-    timeoutMs: (parsed.timeoutMs ?? 120_000) + (parsed.readyTimeoutMs ?? 30_000) + 10_000,
+    timeoutMs: (parsed.timeoutMs ?? PANE_CREATE_TIMEOUT_MS) + (parsed.readyTimeoutMs ?? 30_000) + 10_000,
   });
   const item = created.items[0];
   const setupWait = item?.ok ? item.setupQueue ?? item.setupPending : undefined;

@@ -5,7 +5,7 @@ import type { Readable } from 'node:stream';
 import { stdin as input, stdout as output } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { boundary, decodeBoundary } from './boundaryDecoder';
-import { invokeDaemon, PaneDaemonClientError, routedOtherMachine } from './daemonClient';
+import { invokeDaemon, PANE_CREATE_TIMEOUT_MS, PaneDaemonClientError, routedOtherMachine } from './daemonClient';
 import { confirmMutation } from './daemonActions';
 import { RunpaneError, describeFailure } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
@@ -3317,7 +3317,7 @@ export async function runPanesCreate(parsed: ParsedArgs): Promise<number> {
 
   const result = await invokeDaemon('runpane:panes:create', [request], paneCreateResultSchema, {
     paneDir: parsed.paneDir,
-    timeoutMs: (parsed.timeoutMs ?? 120_000) + (parsed.readyTimeoutMs ?? 30_000) + 10_000,
+    timeoutMs: (parsed.timeoutMs ?? PANE_CREATE_TIMEOUT_MS) + (parsed.readyTimeoutMs ?? 30_000) + 10_000,
   });
   if (joinSession && remoteMachine) await joinRemoteMembers(parsed, result, joinSession, remoteMachine);
   if (parsed.waitForResult) {

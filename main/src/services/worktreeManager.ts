@@ -1,4 +1,4 @@
-import { appendFile, lstat, mkdir, readFile, realpath, stat } from 'fs/promises';
+import { appendFile, lstat, mkdir, readFile, realpath, rm, stat } from 'fs/promises';
 import path from 'path';
 import { withLock } from '../utils/mutex';
 import type { ConfigManager } from './configManager';
@@ -19,6 +19,9 @@ import { PANE_SCRATCH_FOLDER } from '../../../shared/constants/paneFolders';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 
 type WorktreeAuditSource = 'session-delete' | 'project-delete' | 'create-cleanup';
+
+/** A big repository on a busy computer needs minutes to check out; the file copy after it gets as long. */
+const CHECKOUT_TIMEOUT_MS = 600_000;
 
 const folderStillOnDisk = (folder: string): Promise<boolean> => lstat(folder).then(() => true, () => false);
 
@@ -427,7 +430,7 @@ export class WorktreeManager {
 
       if (branchExists) {
         // Use existing branch
-        await commandRunner.execFile('git', ['worktree', 'add', '--', worktreePath, branchName], projectPath, { timeout: 60000 });
+        await this.checkOutWorktree(projectPath, worktreePath, branchName, undefined, pathResolver, commandRunner);
 
         // Get the commit this branch is based on
         baseCommit = (await commandRunner.execFile('git', ['rev-parse', '--verify', '--end-of-options', branchName], projectPath)).stdout.trim();
@@ -451,7 +454,9 @@ export class WorktreeManager {
         baseCommit = (await commandRunner.execFile('git', ['rev-parse', '--verify', '--end-of-options', baseRef], projectPath)).stdout.trim();
 
         // A workspace branch must not inherit the base branch's upstream.
-        await commandRunner.execFile('git', ['worktree', 'add', '-b', branchName, '--no-track', '--', worktreePath, baseRef], projectPath, { timeout: 60000 });
+        // Made on its own, so a failed checkout knows the branch is this attempt's to delete.
+        await commandRunner.execFile('git', ['branch', '--no-track', '--', branchName, baseRef], projectPath);
+        await this.checkOutWorktree(projectPath, worktreePath, branchName, baseCommit, pathResolver, commandRunner);
       }
       
       console.log(`[WorktreeManager] Worktree created successfully at: ${worktreePath}`);
@@ -467,9 +472,41 @@ export class WorktreeManager {
       return { worktreePath, baseCommit, baseBranch: actualBaseBranch };
       } catch (error) {
         console.error(`[WorktreeManager] Failed to create worktree:`, error);
+        if (error instanceof PaneError) throw error;
         throw new Error(`Failed to create worktree: ${error instanceof Error ? error.message : String(error)}`);
       }
     }));
+  }
+
+  /**
+   * `git worktree add` for a branch that exists. A failure leaves nothing that
+   * blocks another try with the same name: the folder goes unless it was there
+   * before, and so does the branch when `newBranchAt` says this attempt made it
+   * at that commit and it still points there.
+   */
+  private async checkOutWorktree(projectPath: string, worktreePath: string, branchName: string, newBranchAt: string | undefined, pathResolver: PathResolver, commandRunner: CommandRunner): Promise<void> {
+    const folder = pathResolver.toFileSystem(worktreePath);
+    const folderWasThere = await folderStillOnDisk(folder);
+    try {
+      // Quiet: git otherwise writes a progress line per percent, and they all end up in the error.
+      await commandRunner.execFile('git', ['worktree', 'add', '--quiet', '--', worktreePath, branchName], projectPath, { timeout: CHECKOUT_TIMEOUT_MS });
+    } catch (error) {
+      const warn = (cause: Error) => console.warn(`[WorktreeManager] Cleaning up after a failed checkout of ${worktreePath}:`, cause);
+      if (!folderWasThere) {
+        await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(warn);
+        // Forced twice: a checkout that was stopped leaves its registration locked. Git may have removed it already.
+        await commandRunner.execFile('git', ['worktree', 'remove', '--force', '--force', '--', worktreePath], projectPath, { silent: true }).catch(warn);
+      }
+      if (newBranchAt) {
+        await commandRunner.execFile('git', ['update-ref', '-d', `refs/heads/${branchName}`, `${newBranchAt}^{commit}`], projectPath).catch(warn);
+      }
+      // SAFETY: execFile rejects with Node's error, which has `killed` when its timeout stopped the program.
+      if ((error as { killed?: boolean }).killed) {
+        throw new PaneError('ERR_WORKTREE_CHECKOUT_TIMEOUT',
+          `Checking out this repository's files took longer than ${CHECKOUT_TIMEOUT_MS / 60_000} minutes, so Pane stopped it; try again when the computer is less busy.`);
+      }
+      throw error;
+    }
   }
 
   /**

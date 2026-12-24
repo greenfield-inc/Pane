@@ -414,6 +414,28 @@ describe('pane creation name reuse', () => {
     expect((await pending).sessionId).toBe(reportedId);
   });
 
+  it('keeps waiting for a checkout that takes minutes, so its caller can start the agent', async () => {
+    let checkedOut: () => void = () => {};
+    const resolved = { worktreePath: '/tmp/slow', baseCommit: undefined, baseBranch: 'main' };
+    vi.spyOn(WorktreeManager.prototype, 'resolveWorkingDirectory')
+      .mockImplementation(() => new Promise(resolve => { checkedOut = () => resolve(resolved); }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const settled = vi.fn();
+      const pending = queue.createSessionAndWait({
+        projectId: project.id, worktreeTemplate: 'Slow', prompt: '', toolType: 'none', baseBranch: 'main',
+      });
+      void pending.then(settled, settled);
+      await vi.advanceTimersByTimeAsync(9 * 60_000);
+      expect(settled).not.toHaveBeenCalled();
+      vi.useRealTimers();
+      await vi.waitFor(() => { checkedOut(); expect(settled).toHaveBeenCalled(); });
+      expect(database.getSession((await pending).sessionId)?.name).toBe('Slow');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('tells a whenSessionCreated listener about the Pane before its setup finishes', async () => {
     withoutCheckout();
     let finishBuild: (result: { success: boolean }) => void = () => {};
