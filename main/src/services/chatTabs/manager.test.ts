@@ -494,7 +494,7 @@ describe('chat tab manager', () => {
     launcher.resolve = async (...args) => ({ ...await resolve(...args), mode: 'bypassPermissions' });
     store.add('p1', { ...newTab(directory), launch: { kind: 'agent', mode: 'bypassPermissions' } });
     await manager.ensure('p1');
-    expect(manager.view('p1')).toMatchObject({ status: 'idle', notice: expect.stringMatching(/don't allow full access, so this chat started in its "[^"]+" mode\.$/) });
+    expect(manager.view('p1')).toMatchObject({ status: 'idle', notice: expect.stringMatching(/doesn't allow full access on this computer, so this chat started in its "[^"]+" mode\.$/) });
     expect(manager.composerSettings('p1')).toMatchObject({ fullAccess: false, mode: 'default' });
 
     store.add('p2', { ...newTab(directory), launch: { kind: 'agent', fullAccess: true }, initialInput: 'permission' });
@@ -506,7 +506,7 @@ describe('chat tab manager', () => {
     store.add('p3', { ...newTab(directory), launch: { kind: 'agent', fullAccess: true }, initialInput: 'hello' });
     await manager.ensure('p3');
     await expect.poll(() => store.state('p3')?.receipts?.[0]?.state).toBe('completed');
-    expect(manager.view('p3').notice).toContain('don\'t allow full access');
+    expect(manager.view('p3').notice).toContain('doesn\'t allow full access');
     manager.send('p3', { operationId: 'typed', text: 'thanks' });
     await expect.poll(() => store.state('p3')?.receipts?.at(-1)).toMatchObject({ operationId: 'typed', state: 'completed' });
     expect(manager.view('p3').notice).toBeUndefined();

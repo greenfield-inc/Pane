@@ -18113,7 +18113,7 @@ const CONTRACT_SECTION_16 = {
           }
         },
         "additionalProperties": false,
-        "description": "Set with --full-access: whether the new chat tab has the composer's Full access. When applied is false the first prompt has not been sent, and chat.reason says why."
+        "description": "Set with --full-access: whether the new chat tab has the composer's Full access. When applied is false, chat.reason says why and what became of the first prompt. The tab stopped while starting (ok is false): it was not sent. The tab is still starting: Pane sends it once the settings are applied. The agent does not allow full access on this computer (ok is true): the chat runs without it and the prompt was sent, so do not send it again."
       },
       "chat": {
         "type": "object",
@@ -18132,7 +18132,7 @@ const CONTRACT_SECTION_16 = {
           },
           "reason": {
             "type": "string",
-            "description": "Why a requested setting is not applied: the tab stopped while starting, or is still starting."
+            "description": "Why a requested setting is not applied: the tab stopped while starting, is still starting, or runs without full access because the agent does not allow it on this computer. In that last case it ends with \"The first prompt was sent.\" when there was one."
           }
         },
         "additionalProperties": false,
@@ -26778,7 +26778,7 @@ const CONTRACT_SECTION_17 = {
         "For agent-created panels, prefer --source agent or --no-focus to avoid stealing focus from the user or implementation tab.",
         "With --tool-command, --agent names the agent the command runs (a wrapper such as `agent-farm run`): Pane launches the command unchanged and treats the panel as that agent. Without --agent, Pane detects Claude Code, Codex and Cursor from the foreground process or the agent's screen, and --wait-ready waits for the detected agent's input box; a command that never shows a supported agent is not ready and nothing is typed into it.",
         "`--chat` or `--agent-farm` creates a chat tab: --initial-input is its first prompt, sent once when the conversation starts; --wait-ready waits for the agent to start. `panels submit`, `wait`, `screen`, `output`, `last-message`, `report` and `resume` work on chat tabs; `panels input` and `submit-composer` do not.",
-        "`--full-access`, `--mode`, `--model` and `--effort` set a new chat tab's composer settings before its first prompt, and the call waits for the agent to start (up to --ready-timeout-ms) so it can say what happened. `fullAccess` is `{requested: true, applied}`; `chat` repeats it with the `mode`, `model` and `effort` the composer now shows. Applied false comes with `chat.reason`: the tab stopped while starting (`ok` false, exit 1, the first prompt not sent; an unknown choice lists the ones the agent offers) or is still starting. Before a tab exists the call fails with `ERR_RUNPANE_CHAT_SETTINGS_PROFILE` for --agent-farm (a profile sets its own), `CHAT_FULL_ACCESS_MODE_CONFLICT` when --full-access and --mode name the same setting (Claude, Codex), and `ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT` without --chat. A Pane older than these flags would ignore them, so the CLI first reads `daemon.features` from Pane and, without `chat-settings`, fails with `ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED` before a tab is created or a prompt sent. `agents start --pane <id> --chat` takes the same four flags with the same check; `panes create` and `agents start --repo`, which open a terminal agent, refuse them with `ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT` before a Pane is created.",
+        "`--full-access`, `--mode`, `--model` and `--effort` set a new chat tab's composer settings before its first prompt, and the call waits for the agent to start (up to --ready-timeout-ms) so it can say what happened. `fullAccess` is `{requested: true, applied}`; `chat` repeats it with the `mode`, `model` and `effort` the composer now shows. Applied false comes with `chat.reason`: the tab stopped while starting (`ok` false, exit 1, the first prompt not sent; an unknown choice lists the ones the agent offers), is still starting, or runs without full access because the agent does not allow it on this computer (`ok` true, exit 0; the first prompt was sent, so do not send it again). Before a tab exists the call fails with `ERR_RUNPANE_CHAT_SETTINGS_PROFILE` for --agent-farm (a profile sets its own), `CHAT_FULL_ACCESS_MODE_CONFLICT` when --full-access and --mode name the same setting (Claude, Codex), and `ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT` without --chat. A Pane older than these flags would ignore them, so the CLI first reads `daemon.features` from Pane and, without `chat-settings`, fails with `ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED` before a tab is created or a prompt sent. `agents start --pane <id> --chat` takes the same four flags with the same check; `panes create` and `agents start --repo`, which open a terminal agent, refuse them with `ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT` before a Pane is created.",
         "With `--source agent`, Pane records this tab as opened by an agent (and by the calling tab from PANE_PANEL_ID), so `panels close` can close it later."
       ]
     },

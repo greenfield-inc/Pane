@@ -4250,7 +4250,7 @@ async function createRunpaneChatTab(services: AppServices, paneId: string, reque
     active: activate, focused: activate,
     tool: { title: panel?.title ?? view.agent, command: chat.profile ? `agent-farm ${chat.profile} (chat)` : `${view.agent} (chat)`, agent: isConfiguredAgent(view.agent) ? view.agent : undefined },
     expectedReport: services.expectedReportTracker?.expectation(created.panelId),
-    ...(settingsAsked && chatSettingsResult(manager, created.panelId, view, chat.fullAccess === true)),
+    ...(settingsAsked && chatSettingsResult(manager, created.panelId, view, chat.fullAccess === true, Boolean(chat.initialInput))),
     // A stopped tab says why in `panels wait` (blocked.message) and restarts with `panels resume`.
     nextCommand: view.status === 'stopped' ? `runpane panels wait --panel ${created.panelId} --json` : chat.initialInput ? `runpane panels wait --panel ${created.panelId} --for idle --json` : `runpane panels submit --panel ${created.panelId} --text "<message>" --json`,
   };
@@ -4259,17 +4259,17 @@ async function createRunpaneChatTab(services: AppServices, paneId: string, reque
 /**
  * What became of the settings `panels create --chat` asked for. A started tab has them all: its start
  * sets full access and each choice before the first prompt, and stops with the prompt unsent when one fails.
- * Only full access that the agent's own settings forbid is left out instead, and said.
+ * Only full access that the agent does not allow here is left out instead, and said: the prompt is sent then.
  */
-function chatSettingsResult(manager: Pick<ChatTabManager, 'composerSettings'>, panelId: string, view: Pick<ChatTabView, 'status' | 'problem' | 'agent'>, fullAccessAsked: boolean): Pick<RunpanePanelCreateResult, 'fullAccess' | 'chat'> {
+function chatSettingsResult(manager: Pick<ChatTabManager, 'composerSettings'>, panelId: string, view: Pick<ChatTabView, 'status' | 'problem' | 'agent'>, fullAccessAsked: boolean, hasPrompt: boolean): Pick<RunpanePanelCreateResult, 'fullAccess' | 'chat'> {
   const started = view.status !== 'starting' && view.status !== 'stopped';
   const { mode, model, effort } = manager.composerSettings(panelId);
   const shown = { ...(mode && { mode }), ...(model && { model }), ...(effort && { effort }) };
-  // An agent whose own settings forbid full access starts without it (ChatTabManager's start).
+  // An agent that does not allow full access here starts without it (ChatTabManager's start).
   const fullAccessMode = agentConfig(view.agent)?.chat?.fullAccess?.mode;
   const refused = fullAccessAsked && started && fullAccessMode !== undefined && mode !== undefined && mode !== fullAccessMode;
   const fullAccess = fullAccessAsked ? { requested: true as const, applied: started && !refused } : undefined;
-  const reason = refused ? `The agent's own settings on this computer do not allow full access, so it started in mode "${mode}".`
+  const reason = refused ? `The agent does not allow full access on this computer, so it started in mode "${mode}".${hasPrompt ? ' The first prompt was sent.' : ''}`
     : started ? undefined
     : view.status === 'stopped' ? `${view.problem?.message ?? 'The chat tab stopped while starting.'} The settings were not applied and the first prompt was not sent.`
     : 'The chat tab is still starting. Pane applies the settings before it sends the first prompt; panels list shows them once it has.';

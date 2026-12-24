@@ -1261,7 +1261,7 @@ export class ChatTabManager {
       else if (withoutFullAccess) {
         const mode = arrangeComposerControls(runtime.controls()).mode;
         const shown = mode?.options.find(option => option.value === mode.currentValue)?.name;
-        tab.notice = `${this.name(state.agent)}'s own settings on this computer don't allow full access, so this chat started ${shown ? `in its "${shown}" mode` : 'without it'}.`;
+        tab.notice = `${this.name(state.agent)} doesn't allow full access on this computer, so this chat started ${shown ? `in its "${shown}" mode` : 'without it'}.`;
         // An opening message's turn starts by itself, so its end must not take the notice away unseen.
         const { initialInput, initialInputSentAt } = this.required(panelId);
         if (initialInput && !initialInputSentAt) tab.noticeAfterOpening = tab.notice;

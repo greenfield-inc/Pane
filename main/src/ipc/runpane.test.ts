@@ -3307,7 +3307,10 @@ describe('runpane IPC handlers', () => {
       // Claude's own settings forbid full access: it started, asking first (#1658).
       view.mockReturnValue({ ...shown, agent: 'claude', status: 'working' });
       await expect(created({ agent: 'claude', fullAccess: true, initialInput: 'Fix it' })).resolves.toMatchObject({
-        ok: true, fullAccess: { requested: true, applied: false }, chat: { mode: 'default', reason: expect.stringContaining('do not allow full access') },
+        ok: true, fullAccess: { requested: true, applied: false }, chat: { mode: 'default', reason: expect.stringMatching(/does not allow full access.*The first prompt was sent\.$/) },
+      });
+      await expect(created({ agent: 'claude', fullAccess: true })).resolves.toMatchObject({
+        ok: true, fullAccess: { requested: true, applied: false }, chat: { reason: expect.not.stringContaining('first prompt') },
       });
       // Refused before a tab exists: a profile sets its own, and Claude's full access is its mode.
       const before = vi.mocked(panelManager.createPanel).mock.calls.length;
