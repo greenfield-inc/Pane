@@ -221,9 +221,9 @@ export function initPostHog(config: PostHogConfig, options: PostHogInitOptions =
 
   identifyUser(config);
 
-  if (config.enabled && options.flushPendingEvents !== false) {
-    flushPendingEvents();
-  }
+  // What waited for a yes is not sent after a no, nor when the person turns analytics on later.
+  if (!config.enabled) discardPendingEvents();
+  else if (options.flushPendingEvents !== false) flushPendingEvents();
 }
 
 export function queuePendingEvent(event: PendingAnalyticsEvent): void {
@@ -318,6 +318,8 @@ export async function captureAndOptOut(
 }
 
 export function capture(eventName: string, properties?: AnalyticsProperties): void {
+  // The SDK drops what it gets before init, which waits until Pane knows whether it may send anything.
+  if (!currentApiKey) return queuePendingEvent({ eventName, properties });
   try {
     posthog.capture(eventName, compactProperties({
       ...contextProperties(),

@@ -66,8 +66,9 @@ install heartbeat. It is off when any of these holds:
   environment, so `main/src/utils/environmentOptOut.ts` asks the shell Pane's
   terminals use, once at startup, as an interactive login shell so that
   `.zshrc` counts; bash is also told to read `.bashrc`, which a login bash
-  skips. Until it answers, analytics is off and main-process events
-  wait (a crash that ends Pane before then is not reported); a shell that gives
+  skips. Until it answers, analytics is off and events wait: main's, and what
+  the renderer captures, such as `onboarding_started`. A yes sends them and a no
+  throws them away (a crash that ends Pane before then is not reported). A shell that gives
   no answer in 10 seconds, or that a startup file replaces with another program,
   leaves it off until Pane restarts. A `DO_NOT_TRACK` in Pane's own environment
   outranks both of the shell's. The leaderboard, which a person joins by hand,

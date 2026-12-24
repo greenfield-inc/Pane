@@ -262,9 +262,9 @@ for (const [name, analyticsConsentShown] of [
 });
 
 test('nothing is sent while the shell is asked about DO_NOT_TRACK, and onboarding does not wait for it', async ({ page }) => {
-  const requests: string[] = [];
+  const requests: CapturedPostHogRequest[] = [];
   await page.route(`${POSTHOG_HOST}/**`, async (route) => {
-    requests.push(route.request().url());
+    requests.push({ url: route.request().url(), body: route.request().postDataBuffer() ?? Buffer.alloc(0) });
     await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
   const analytics = { posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST };
@@ -279,13 +279,13 @@ test('nothing is sent while the shell is asked about DO_NOT_TRACK, and onboardin
   await expect(page.getByRole('dialog', { name: /Which agent do you use|Open your project/ })).toBeVisible();
   expect(requests).toEqual([]);
 
-  // The shell exports nothing: main sends the config again, and what waited goes out.
+  // The shell exports nothing: main sends the config again, and what onboarding captured meanwhile goes out.
   await page.evaluate((allowed) => {
     // SAFETY: installElectronApiMock installs __paneTestElectronMock before navigation.
     const mockWindow = window as typeof window & { __paneTestElectronMock: { emitConfigUpdated(updates: JsonObject): void } };
     mockWindow.__paneTestElectronMock.emitConfigUpdated({ analytics: allowed });
   }, { ...analytics, enabled: true });
-  await expect.poll(() => requests.length).toBeGreaterThan(0);
+  await expect.poll(() => parseCapturedEvents(requests).map((event) => event.event)).toContain('onboarding_started');
 });
 
 test('DO_NOT_TRACK in the environment sends nothing and locks the Settings switch off', async ({ page }) => {
