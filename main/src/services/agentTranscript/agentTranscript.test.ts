@@ -32,10 +32,10 @@ const claude = {
 };
 
 const codex = {
-  meta: (cwd: string, timestamp: string) => ({
+  meta: (cwd: string, timestamp: string, extra: JsonObject = {}) => ({
     timestamp,
     type: 'session_meta',
-    payload: { id: 'thread', timestamp, cwd, originator: 'codex-tui', base_instructions: { text: 'x'.repeat(2_000) } },
+    payload: { id: 'thread', timestamp, cwd, originator: 'codex-tui', source: 'cli', ...extra, base_instructions: { text: 'x'.repeat(2_000) } },
   }),
   user: (text: string, timestamp: string) => ({
     timestamp,
@@ -261,6 +261,83 @@ describe('lastAssistantMessage', () => {
 
     await expect(lastAssistantMessage(codexLocator())).resolves.toBe('QUEUED');
     await expect(lastAssistantMessage(claudeLocator())).resolves.toBeUndefined();
+  });
+
+  describe('with several Codex tabs in one folder', () => {
+    const at = (time: string) => `2026-09-27T${time}:00.000Z`;
+    const chat = (id: string, startedAt: string, reply: string, extra: JsonObject = {}) =>
+      writeCodex(id, [codex.meta(worktree, at(startedAt), extra), codex.user('Go', at(startedAt)), codex.assistant(reply, at(startedAt))]);
+    let asked = 0;
+    /** What a tab opened at `openedAt` answers with; every question is a new one to the reader's one-second cache. */
+    const answer = (openedAt: string, others: Array<{ openedAt: string; closedAt?: string; threadId?: string }>) => lastAssistantMessage({
+      ...codexLocator(),
+      notBeforeMs: Date.parse(at(openedAt)) + (asked += 1),
+      otherTabs: others.map(other => ({ createdMs: Date.parse(at(other.openedAt)), closedMs: other.closedAt ? Date.parse(at(other.closedAt)) : undefined, threadId: other.threadId })),
+    });
+
+    it('gives each tab its own chat, also while the other still writes', async () => {
+      chat('builder', '18:01', 'Done, PR 12');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).resolves.toBe('Done, PR 12');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).resolves.toBeUndefined();
+      chat('reviewer', '18:31', 'Do not merge');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).resolves.toBe('Done, PR 12');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).resolves.toBe('Do not merge');
+      // One of them starts a third chat: it can be either's.
+      chat('new', '18:40', 'Hello');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).rejects.toThrow('more than one Codex tab');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).rejects.toThrow('more than one Codex tab');
+    });
+
+    it('does not take the only chat when a tab that has none may own it', async () => {
+      chat('one', '18:31', 'Do not merge');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).rejects.toThrow('more than one Codex tab');
+      // The other tab's chat is known by its id, or that tab closed before this one started.
+      await expect(answer('18:00', [{ openedAt: '18:30', threadId: 'one' }])).resolves.toBeUndefined();
+      await expect(answer('18:00', [{ openedAt: '17:00', closedAt: '17:30' }])).resolves.toBe('Do not merge');
+    });
+
+    it('does not give a chat to a tab left at its empty input box', async () => {
+      chat('builder', '18:01', 'Done, PR 12');
+      chat('after-new', '19:10', 'Hello');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).rejects.toThrow('more than one Codex tab');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).rejects.toThrow('more than one Codex tab');
+    });
+
+    it('knows that a chat begun with the text Pane sent took it, whichever tabs are open', async () => {
+      chat('one', '18:31', 'On it');
+      const tab: TranscriptLocator = { ...codexLocator(), notBeforeMs: Date.parse(at('18:30')), otherTabs: [{ createdMs: Date.parse(at('18:00')) }] };
+      await expect(findUserTurnSince(tab, Date.parse(at('18:30')), 'Go')).resolves.toMatchObject({ state: 'taken' });
+      await expect(findUserTurnSince(tab, Date.parse(at('18:30')), 'Something else')).rejects.toThrow('more than one Codex tab');
+      await expect(findUserTurnSince(tab, Date.parse(at('18:50')), 'Go')).rejects.toThrow('more than one Codex tab');
+    });
+
+    it('does not take the chat of a tab that was closed', async () => {
+      chat('builder', '18:01', 'Done, PR 12');
+      chat('reviewer', '18:31', 'Do not merge');
+      await expect(answer('18:00', [{ openedAt: '18:30', closedAt: '18:45' }])).resolves.toBe('Done, PR 12');
+    });
+  });
+
+  it('reads the newest chat of the only Codex tab in a folder', async () => {
+    const only = (): TranscriptLocator => ({ ...codexLocator(), notBeforeMs: Date.parse('2026-09-27T18:00:00.000Z') });
+    // Resumed by hand: the chat is older than the tab.
+    const resumed = writeCodex('older', [codex.meta(worktree, '2026-09-26T09:00:00.000Z'), codex.assistant('Resumed', '2026-09-27T18:10:00.000Z')]);
+    await expect(lastAssistantMessage(only())).resolves.toBe('Resumed');
+    // Codex stopped without a word and was started again: a second chat.
+    fs.utimesSync(resumed, new Date('2026-09-27T18:10:00.000Z'), new Date('2026-09-27T18:10:00.000Z'));
+    writeCodex('newer', [codex.meta(worktree, '2026-09-27T18:20:00.000Z'), codex.assistant('Started again', '2026-09-27T18:21:00.000Z')]);
+    // A new question to the reader's one-second cache.
+    await expect(lastAssistantMessage({ ...only(), notBeforeMs: Date.parse('2026-09-27T18:00:00.001Z'), otherTabs: [] })).resolves.toBe('Started again');
+  });
+
+  it.each<[string, JsonObject]>([
+    ['codex exec', { originator: 'codex_exec', source: 'exec' }],
+    ['a run under another client name', { originator: 'my-script', source: 'exec' }],
+    ['an MCP run', { source: 'mcp' }],
+    ['a sub-agent', { source: { subagent: { thread_spawn: { depth: 1 } } } }],
+  ])('skips %s, which is no tab\'s chat', async (_name, meta) => {
+    writeCodex('run', [codex.meta(worktree, '2026-09-27T18:25:00.000Z', meta), codex.assistant('No findings', '2026-09-27T18:26:00.000Z')]);
+    await expect(lastAssistantMessage(codexLocator())).resolves.toBeUndefined();
   });
 });
 

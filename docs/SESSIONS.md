@@ -720,7 +720,8 @@ How Pane knows a turn ended with text:
   the clock: a turn still working never counts, and an empty turn never takes
   the next turn's reply. If the transcript lands a moment after the turn ends,
   Pane reads it again for a few seconds, and a reply counts only once a second
-  read agrees. With no transcript, the turn doesn't bold the Session. Pane saves
+  read agrees. With no transcript, or with two Codex tabs in one folder whose
+  chats Pane can't tell apart, the turn doesn't bold the Session. Pane saves
   where it stopped reading with the Session, for each of the last 8 transcript
   files, so a restart, or going back to an earlier conversation after `/clear`,
   picks up there. A transcript made since Pane started and not read before (a

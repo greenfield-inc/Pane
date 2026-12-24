@@ -310,10 +310,11 @@ export const CODEX_MANIFEST: AgentManifest = {
       regex: [/enter continue · esc (?:back|quit)\s*$/i],
     },
     {
+      // Only a question still open on the last line: a reply that quotes one, such as a script's [y/N], is no question.
       id: 'weak_blocker',
       state: 'blocked',
       priority: 600,
-      region: 'whole_recent',
+      region: 'bottom_non_empty_lines(1)',
       any: [
         { contains: ['[y/n]'] },
         { contains: ['yes (y)'] },

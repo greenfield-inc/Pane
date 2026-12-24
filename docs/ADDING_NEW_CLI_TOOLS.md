@@ -348,9 +348,12 @@ from the agent's own transcript when Pane can find it
   it reads the worktree's recently written transcripts. A taken turn is a
   `type: "user"` entry. A message sent while Claude works is first a
   `queue-operation` `enqueue` entry, then a `user` entry once taken.
-- Codex: the newest rollout under `~/.codex/sessions/YYYY/MM/DD/` whose
-  `session_meta.cwd` is the worktree, or the rollout named by the thread id once
-  Pane knows it. A taken turn is a `response_item` user message. Codex writes a
+- Codex: the rollout named by the thread id once Pane knows it. Until then, the
+  newest rollout under `~/.codex/sessions/YYYY/MM/DD/` whose `session_meta.cwd`
+  is the worktree, leaving out `codex exec`, MCP and sub-agent runs. With other
+  Codex tabs in that folder, open or closed, a chat counts for the tab that was
+  open when it started; when that can be more than one, Pane reads none of them
+  and says so. A taken turn is a `response_item` user message. Codex writes a
   queued message only once it takes it, so `queued` comes from its screen
   (`Messages to be submitted after next tool call` / `↳ <message>`).
 

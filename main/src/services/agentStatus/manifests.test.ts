@@ -462,6 +462,11 @@ describe('CODEX_MANIFEST', () => {
     expect(r.state).toBe('working');
   });
 
+  it('reads a finished reply that quotes a [y/N] as finished', () => {
+    const reply = '• The script now asks first:\n    read -p "Deploy? [y/N] " ok\n  Do you want to keep that? Yes is the default.\n\n› Ask Codex to do anything\n\n  gpt-5.5 high · 98% left';
+    expect(detectAgentState(CODEX_MANIFEST, screen(reply, 'project')).state).toBe('idle');
+  });
+
   it('classifies a [y/n] weak blocker as blocked', () => {
     const r = detectAgentState(CODEX_MANIFEST, screen('Continue? [y/n]'));
     expect(r.state).toBe('blocked');
