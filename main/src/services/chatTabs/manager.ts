@@ -122,6 +122,8 @@ interface Tab {
   /** When the agent began a turn of its own. */
   ownTurnStartedAt?: string;
   notice?: string;
+  /** The notice that stays up when the turn of the opening message ends. */
+  noticeAfterOpening?: string;
   published?: AgentState;
   launch?: ResolvedLaunch;
   /** /clear is replacing the agent with a fresh conversation; it has not stopped. */
@@ -1101,6 +1103,7 @@ export class ChatTabManager {
     tab.transcript?.dispose();
     tab.transcript = undefined;
     tab.notice = undefined;
+    tab.noticeAfterOpening = undefined;
     // A new agent process runs none of the old one's tool calls (one that died mid-call never ended them).
     tab.toolsRunning = undefined;
     const generation = tab.generation;
@@ -1229,7 +1232,17 @@ export class ChatTabManager {
         this.queueTranscript(panelId, handed, `${this.name(state.agent)} couldn't continue this Session's conversation after its profile changed, so Pane started a new one.`);
       };
       await open();
-      if (launch.mode) await runtime.setMode(launch.mode);
+      let withoutFullAccess = false;
+      if (launch.mode) {
+        await runtime.setMode(launch.mode).catch(error => {
+          // The person's or their company's agent settings can forbid full access (#1658). The chat goes on
+          // with the agent asking first. Any other mode may be the stricter one, so without it the tab stops.
+          const forbidden = error instanceof PaneError && error.code === 'CHAT_MODE_UNAVAILABLE' && launch.mode === agentConfig(state.agent)?.chat?.fullAccess?.mode;
+          if (!forbidden) throw error;
+          console.log(`[ChatTabs] ${panelId} starts without full access: ${reasonOf(error)}`);
+          withoutFullAccess = true;
+        });
+      }
       await this.applySettings(panelId, runtime);
       await this.applyInitialChoices(panelId, runtime);
       const interrupted = this.required(panelId).turn;
@@ -1245,6 +1258,14 @@ export class ChatTabManager {
       if (tab.run !== generation) return;
       const { notice } = this.required(panelId);
       if (notice) tab.notice = notice;
+      else if (withoutFullAccess) {
+        const mode = arrangeComposerControls(runtime.controls()).mode;
+        const shown = mode?.options.find(option => option.value === mode.currentValue)?.name;
+        tab.notice = `${this.name(state.agent)}'s own settings on this computer don't allow full access, so this chat started ${shown ? `in its "${shown}" mode` : 'without it'}.`;
+        // An opening message's turn starts by itself, so its end must not take the notice away unseen.
+        const { initialInput, initialInputSentAt } = this.required(panelId);
+        if (initialInput && !initialInputSentAt) tab.noticeAfterOpening = tab.notice;
+      }
       tab.held = undefined;
       tab.activeAt = Date.now();
       this.update(panelId, current => ({ ...current, status: 'idle', notice: undefined }));
@@ -1382,7 +1403,8 @@ export class ChatTabManager {
       if (!this.options.store.state(panelId)) return;
       const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason, startedAt, endedAt: new Date().toISOString() });
       if (marker) this.options.send('chat-tab:event', marker);
-      tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : undefined;
+      tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : tab.noticeAfterOpening;
+      tab.noticeAfterOpening = undefined;
       this.update(panelId, current => ({
         ...current, turn: undefined, status: current.status === 'stopped' ? 'stopped' : 'idle',
         receipts: current.receipts?.map(receipt => receipt.operationId === next.operationId ? { ...receipt, state: outcome, error: error?.message } : receipt),

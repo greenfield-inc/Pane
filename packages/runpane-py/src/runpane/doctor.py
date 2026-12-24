@@ -86,7 +86,8 @@ def prepare_doctor_failure_report(parsed, doctor: Dict[str, Any]) -> Dict[str, A
         },
         "remoteSetup": doctor["remoteSetup"],
     }
-    diagnostics_text = json.dumps(without_none(diagnostics), indent=2)
+    # Plain letters, as the redaction below looks for: json's own escapes would hide a name such as José from it.
+    diagnostics_text = json.dumps(without_none(diagnostics), indent=2, ensure_ascii=False)
     fence = markdown_fence(requested_title, evidence, diagnostics_text)
     raw = "\n".join([
         "# RunPane watcher failure report",
@@ -135,7 +136,32 @@ def prepare_doctor_failure_report(parsed, doctor: Dict[str, Any]) -> Dict[str, A
     }
 
 
+# A home folder of any account, as Windows, Git Bash, WSL, macOS or Linux writes it: the folder is the account's name.
+# A name with spaces ends at the next slash or at the quote that ends the text.
+ACCOUNT_HOME = (
+    r"(?<![a-z0-9_.~-])(?:(?:[a-z]:|/mnt/[a-z]|/[a-z])?[\\/]+Users|(?:[\\/]{2,}wsl(?:\$|\.localhost)[\\/]+[^\\/\s\"]+)?[\\/]+home)"
+    r"[\\/]+(?:[^\\/\r\n\"`<>|:*?,;=+[\]]+(?=[\\/\"])|[^\\/\s\"'`<>|:*?,;)]+)"
+)
+
+
+def home_folder(home: str) -> Optional[str]:
+    """The home folder with either slash, and with the doubled backslashes JSON writes; not another folder whose name starts the same."""
+    parts = [re.escape(part) for part in re.split(r"[\\/]+", home) if part]
+    if not parts:
+        return None
+    return (r"[\\/]+" if home[0] in "\\/" else "") + r"[\\/]+".join(parts) + r"(?![^\\/\s\"'`<>|:*?,;)])"
+
+
+def json_text_end(value: str) -> str:
+    """A secret inside a longer JSON text: the quote that ends the text is not part of it."""
+    if len(re.findall(r'(?<!\\)"', value)) % 2 == 0:
+        return ""
+    match = re.search(r'"[\]},\s]*$', value)
+    return match.group(0) if match else ""
+
+
 def redact_doctor_report(value: str, home: Optional[str] = None):
+    """Take the account's name and secrets out of a report, leaving its JSON readable. Keep `redactDoctorReport` the same."""
     text = value
     count = 0
 
@@ -151,8 +177,9 @@ def redact_doctor_report(value: str, home: Optional[str] = None):
         text = re.sub(pattern, apply, text, flags=re.IGNORECASE | re.MULTILINE)
 
     home = os.path.expanduser("~") if home is None else home
-    if home:
-        replace(re.escape(home), lambda _match: "~")
+    for folder in (home_folder(home), ACCOUNT_HOME):
+        if folder:
+            replace(folder, lambda _match: "~")
     replace(
         r"\b(authorization|proxy-authorization|cookie|set-cookie)(\s*:\s*)[^\r\n]*",
         lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]",
@@ -161,12 +188,13 @@ def redact_doctor_report(value: str, home: Optional[str] = None):
         r"([\"']?)((?:[a-z][a-z0-9_-]*?)?(?:token|password|passwd|secret|api[_-]?key|access[_-]?key)|authorization|proxy-authorization|cookie|set-cookie)\1(\s*[=:]\s*)([^\r\n]*)",
         lambda match: (
             f"{match.group(1)}{match.group(2)}{match.group(1)}{match.group(3)}"
-            f"{match.group(1)}[REDACTED]{match.group(1)}"
-            if match.group(1) else f"{match.group(2)}{match.group(3)}[REDACTED]"
+            f"{match.group(1)}[REDACTED]{match.group(1)}{',' if match.group(4).rstrip().endswith(',') else ''}"
+            if match.group(1) else f"{match.group(2)}{match.group(3)}[REDACTED]{json_text_end(match.group(4))}"
         ),
         lambda match: re.fullmatch(r"([\"']?)\[REDACTED\]\1", match.group(4).strip(), re.IGNORECASE) is None,
     )
-    replace(r"([?&][^=\s&]+)=([^&#\s]*)", lambda match: f"{match.group(1)}=[REDACTED]")
+    # Pane's download address says only which build it is for.
+    replace(r"([?&](?!(?:platform|arch|format|version|channel|source)=)[^=\s&]+)=(?:[^&#\s\"\\]|\\(?!\"))*", lambda match: f"{match.group(1)}=[REDACTED]")
     return text, count
 
 

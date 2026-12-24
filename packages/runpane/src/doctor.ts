@@ -353,11 +353,30 @@ export function prepareDoctorFailureReport(parsed: ParsedArgs, doctor: DoctorRep
   };
 }
 
+/**
+ * A home folder of any account, as Windows, Git Bash, WSL, macOS or Linux writes it: the folder is the account's name.
+ * A name with spaces ends at the next slash or at the quote that ends the text.
+ */
+const ACCOUNT_HOME = /(?<![a-z0-9_.~-])(?:(?:[a-z]:|\/mnt\/[a-z]|\/[a-z])?[\\/]+Users|(?:[\\/]{2,}wsl(?:\$|\.localhost)[\\/]+[^\\/\s"]+)?[\\/]+home)[\\/]+(?:[^\\/\r\n"`<>|:*?,;=+[\]]+(?=[\\/"])|[^\\/\s"'`<>|:*?,;)]+)/giu;
+
+/** The home folder with either slash, and with the doubled backslashes JSON writes; not another folder whose name starts the same. */
+function homeFolder(home: string): RegExp | undefined {
+  const parts = home.split(/[\\/]+/u).filter(Boolean);
+  if (parts.length === 0) return undefined;
+  const lead = /^[\\/]/u.test(home) ? '[\\\\/]+' : '';
+  return new RegExp(`${lead}${parts.map(escapeRegExp).join('[\\\\/]+')}(?![^\\\\/\\s"'\`<>|:*?,;)])`, 'giu');
+}
+
+/**
+ * Takes the account's name and secrets out of a report. It works on text, and leaves the JSON in it
+ * readable: a value it replaces keeps its closing quote and comma. Keep `redact_doctor_report` the same.
+ */
 export function redactDoctorReport(value: string, home = os.homedir()): RedactedDoctorReport {
   let text = value;
   let count = 0;
-  if (home) {
-    text = text.replace(new RegExp(escapeRegExp(home), 'g'), () => {
+  for (const folder of [homeFolder(home), ACCOUNT_HOME]) {
+    if (!folder) continue;
+    text = text.replace(folder, () => {
       count += 1;
       return '~';
     });
@@ -374,11 +393,14 @@ export function redactDoctorReport(value: string, home = os.homedir()): Redacted
     (match, quote: string, key: string, separator: string, value: string) => {
       if (/^(["']?)\[REDACTED\]\1$/iu.test(value.trim())) return match;
       count += 1;
-      const redactedValue = quote ? `${quote}[REDACTED]${quote}` : '[REDACTED]';
+      // A secret inside a longer JSON text: the quote that ends the text is not part of it.
+      const textEnd = (value.match(/(?<!\\)"/gu)?.length ?? 0) % 2 === 1 ? /"[\]},\s]*$/u.exec(value)?.[0] ?? '' : '';
+      const redactedValue = quote ? `${quote}[REDACTED]${quote}${value.trimEnd().endsWith(',') ? ',' : ''}` : `[REDACTED]${textEnd}`;
       return `${quote}${key}${quote}${separator}${redactedValue}`;
     },
   );
-  text = text.replace(/([?&][^=\s&]+)=([^&#\s]*)/gu, (_match, prefix: string) => {
+  // Pane's download address says only which build it is for.
+  text = text.replace(/([?&](?!(?:platform|arch|format|version|channel|source)=)[^=\s&]+)=(?:[^&#\s"\\]|\\(?!"))*/giu, (_match, prefix: string) => {
     count += 1;
     return `${prefix}=[REDACTED]`;
   });

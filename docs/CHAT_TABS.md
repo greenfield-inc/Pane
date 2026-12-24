@@ -333,6 +333,11 @@ how each agent gets it:
   the tab runs; a reopened conversation's history comes from the agent and has
   none). Switching it takes effect at once.
 
+Claude's settings can forbid its mode (`permissions.disableBypassPermissionsMode`).
+A chat saved with full access then starts in the mode Claude's own settings give
+it, and the tab says which. `runpane panels create --full-access` reports
+`fullAccess.applied: false` with the reason.
+
 Full access can't change during a turn. While Pane's Full access is on, the
 composer marks it in amber like a mode that never asks.
 

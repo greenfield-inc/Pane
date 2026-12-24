@@ -4390,7 +4390,8 @@ export async function runPanelsResume(parsed: ParsedArgs): Promise<number> {
     readyTimeoutMs: parsed.readyTimeoutMs,
   }], panelResumeResultSchema, {
     paneDir: parsed.paneDir,
-    timeoutMs: (parsed.readyTimeoutMs ?? 30_000) + 10_000,
+    // A chat tab's agent starts first, then the wait for it to be ready begins.
+    timeoutMs: (parsed.readyTimeoutMs ?? 30_000) + 40_000,
   });
 
   if (parsed.json) {
