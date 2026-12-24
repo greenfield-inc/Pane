@@ -3,10 +3,11 @@ import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { File } from 'expo-file-system';
-import { StyleSheet, View, type TextInput } from 'react-native';
+import { Alert, StyleSheet, View, type TextInput } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 
 import { chatAgentLabel } from '@shared/chatAgentMenu';
+import { isClearCommand, isResumeCommand } from '@shared/chatCommands';
 import { arrangeComposerControls, choiceName, isRiskyMode, paneFullAccessOn, triggerLabels } from '@shared/chatComposerControls';
 import { applyPick, commandText, composerPlaceholder, fileReference, messageReferences, moveMarks, skillNames, type ComposerMark } from '@shared/composerMentions';
 import { chatTurns, waitingToolIds, type ChatWorkerLine } from '@shared/chatTabPresentation';
@@ -228,10 +229,27 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     // The conversation shows it within moments of the answer; if not, it waits in the queue.
     setTimeout(() => setLeaving(current => current === request ? undefined : current), SHOWS_WITHIN_MS);
   };
+  /** /clear, as on the desktop: a fresh conversation in this tab. While a turn runs it asks first. */
+  const requestClear = () => {
+    const clear = () => void act(() => chat.clear(panelId));
+    if (!working) return clear();
+    Alert.alert('Clear the conversation?', `${agent} is working. Clearing stops this turn and starts a fresh conversation.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Clear', style: 'destructive', onPress: clear },
+    ]);
+  };
   /** The composer's send. It emptied the box; a message that can't go goes back in. */
   const send = async (composed: AppendMessage) => {
     setMenu(CLOSED_MENU);
     const text = composedText(composed);
+    // Pane's own commands, never sent to the agent.
+    if (!disabled && !pending && !composed.attachments?.length && (isClearCommand(text) || isResumeCommand(text))) {
+      emptiedBy.current = { text, at: Date.now() };
+      viewer.setDraft('');
+      if (isClearCommand(text)) requestClear();
+      else { failureHaptic(); viewer.setError('The phone can’t list past conversations yet. Type /resume in this chat on your computer or in the web app.'); }
+      return;
+    }
     let request: ChatTabSend | undefined;
     try { request = chatSendFromComposer(chatDrafts.operationId(viewer, text) ?? newOperationId(), composed); }
     catch (error) { failureHaptic(); viewer.setError(errorText(error)); }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isClearCommand, isResumeCommand, menuCommands, RESUME_COMMAND } from './chatCommands';
+import { isClearCommand, isResumeCommand, menuCommands, RESUME_COMMAND } from '../../../../shared/chatCommands';
 
 describe('composer commands', () => {
   it('offers Pane\'s own commands beside the agent\'s, once each', () => {

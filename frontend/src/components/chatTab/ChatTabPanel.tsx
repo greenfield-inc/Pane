@@ -27,7 +27,7 @@ import { ChatComposerMenu } from './ChatComposerMenu';
 import { ChatReferencesContext, type ChatReferences } from './chatReferences';
 import { ComposerHighlight } from './ComposerHighlight';
 import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, DictationRecording, dictationPlaceholder, hasDictationWords, usePanelDictation, type PanelDictation } from '../dictation/DictationMic';
-import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
+import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from '../../../../shared/chatCommands';
 import { bulletKey, typeBulletEdit } from './composerBullets';
 import { useComposerMenu } from './useComposerMenu';
 import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../../shared/composerMentions';
