@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { panelApi } from '../services/panelApi';
-import { countsAsWaiting, selectNotifyItems, useNotifyStore } from '../stores/notifyStore';
+import { selectNotifyItems, useNotifyStore } from '../stores/notifyStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { isReadOnlyHost } from '../stores/readOnlyHostStore';
 import type { TerminalPausedMark } from '../../../shared/types/panels';
@@ -11,7 +11,7 @@ import { useConfigStore } from '../stores/configStore';
 import { formatDistanceToNow } from '../../../shared/utils/timestampUtils';
 
 /** What Pause and Resume act on: one tab, a Pane (its terminal tabs), or a Session (the terminal tabs of its chat and Panes). */
-export type PauseTarget = { kind: 'panel' | 'pane' | 'session'; id: string };
+export type PauseTarget = { kind: 'panel' | 'pane' | 'session'; id: string; /** A tab that runs one command: it stops, and nothing resumes it. */ command?: true };
 
 /** "Paused 2 days ago", or for a tab its Session's move stopped, "Moving to studio-b" / "Arriving from studio-b". */
 export function pausedLabel(mark: TerminalPausedMark): string {
@@ -66,13 +66,17 @@ export const usePauseConfirmStore = create<{ request: { target: PauseTarget; nou
 /**
  * How many waiting questions a pause takes back, by the host's rule (`pause-changed` in main/src/ipc/notify.ts):
  * those from the terminal tabs it stops, unless their Session has a repeating trigger on, whose next run reads the answer.
+ * One nobody answered for days (`staleSince`) goes too, and a Session is the Panes it has now, not when they asked.
  */
 async function questionsTakenBack(target: PauseTarget): Promise<number> {
   const { sessions } = useOrchestrationSessionStore.getState();
   const asked = selectNotifyItems(useNotifyStore.getState()).filter(item => {
-    const { panelId, paneId, session } = item.source;
-    return countsAsWaiting(item) && { panel: panelId, pane: paneId, session: session?.id }[target.kind] === target.id
-      && !sessions.find(record => record.id === session?.id)?.triggers?.some(trigger => trigger.enabled && trigger.cron !== undefined);
+    const { panelId, paneId } = item.source;
+    if (item.state !== 'waiting' || item.unreachable) return false;
+    const session = sessions.find(record => !record.archived
+      && (record.internalSessionId === paneId || record.associations.some(association => association.paneId === paneId)));
+    return { panel: panelId, pane: paneId, session: session?.id }[target.kind] === target.id
+      && !session?.triggers?.some(trigger => trigger.enabled && trigger.cron !== undefined);
   });
   const paneIds = [...new Set(asked.flatMap(item => item.source.paneId ?? []))];
   const tabs = (await Promise.all(paneIds.map(paneId => panelApi.loadPanelsForSession(paneId)))).flat();

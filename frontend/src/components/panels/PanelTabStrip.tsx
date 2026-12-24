@@ -426,7 +426,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
           ...(panel.type === 'terminal' && !movePaused ? [command?.finishedAt
             ? { id: 'run-again', label: 'Run again', icon: FilledPlay, onClick: () => void runCommandAgain(panel) }
             : command
-            ? { id: 'pause', label: 'Stop command', icon: Square, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id }, true) }
+            ? { id: 'pause', label: 'Stop command', icon: Square, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id, command: true }, true) }
             : isPaused
             ? { id: 'resume', label: 'Resume tab', icon: FilledPlay, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id }, false) }
             : { id: 'pause', label: 'Pause tab', icon: Pause, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id }, true) }] : []),
