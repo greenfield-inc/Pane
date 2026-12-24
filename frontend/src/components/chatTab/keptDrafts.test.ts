@@ -142,6 +142,37 @@ describe('unsent chat messages kept through a restart', () => {
     expect([...disk.drafts.keys()]).toEqual([]);
   });
 
+  it('does not bring back what another window sent since this one read it, nor save it again', async () => {
+    const one = run(disk);
+    const here = await one.open();
+    here.setDraft('deploy to production');
+    await saved();
+    const other = run(disk);
+    await saved();
+    here.setDraft('');
+    one.drafts.sent(here);
+
+    expect((await other.open()).snapshot().draft).toBe('');
+    await saved();
+    expect(disk.drafts.size).toBe(0);
+  });
+
+  it('brings back a message the disk had no room for, while Pane runs', async () => {
+    const { open, place, drafts } = run(disk);
+    const chat = await open();
+    chat.setDraft('one');
+    await saved();
+    disk.full = 'all';
+    disk.drafts.clear();
+    chat.setDraft('one and more');
+    await saved();
+    drafts.show(chat, place({ machine: 'server' }));
+    await saved();
+    drafts.show(chat, place());
+    await saved();
+    expect(chat.snapshot().draft).toBe('one and more');
+  });
+
   it('writes once for a burst of typing, and at once when the page goes', async () => {
     const { drafts, open } = run(disk);
     const chat = await open();

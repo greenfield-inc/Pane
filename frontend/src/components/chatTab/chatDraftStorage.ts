@@ -61,7 +61,7 @@ export interface SavedDraft {
 }
 
 /** A draft nobody touched for this long goes; its chat may have been closed while this computer was away. */
-const KEPT_MS = 90 * 24 * 60 * 60 * 1000;
+export const KEPT_MS = 90 * 24 * 60 * 60 * 1000;
 
 /** A draft read back from disk; undefined for one that can't be read or is too old to keep. */
 function readSavedDraft(value: JsonValue | SavedDraft, now = Date.now()): SavedDraft | undefined {
