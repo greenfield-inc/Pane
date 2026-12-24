@@ -2045,9 +2045,11 @@ runpane lock release --name testing-account --json
 - **Acquire.** Succeeds when the lock is free, expired, or already held by the
   same owner, which renews the TTL (`renewed: true`). Otherwise it returns
   `ok: false` with `heldBy` and `expiresAt` and exits 1. With `--wait` the call
-  blocks in the daemon, which grants the lock to the oldest waiter as soon as it
-  is released or expires; the CLI chains daemon calls of up to 120 seconds for
-  longer waits.
+  blocks in the daemon, which grants the lock to whoever has waited longest as
+  soon as it is released or expires. The CLI chains daemon calls of up to 120
+  seconds for longer waits, and a wait keeps its place when its next call comes
+  within 30 seconds; after a longer stop it starts again at the back. If Pane
+  restarts, the command fails, and a new one starts at the back.
 - **Release.** Only the owner can release a lock. `--force` releases another
   owner's lock, for example a stuck worker's; add `--session <id|name>` to
   name a Session-scoped lock from outside that Session.
@@ -2062,8 +2064,10 @@ runpane lock release --name testing-account --json
   and `sessions overview` includes `locks`: those scoped to the Session plus
   those its Panes hold.
 
-If a worker interrupts a waiting `lock acquire`, the daemon may still grant it
-the lock for up to two minutes; release it, or let the TTL expire.
+If a worker interrupts a waiting `lock acquire`, its wait ends, and its place is
+kept for 30 seconds in case it asks again. A wait on another machine
+(`runpane workspace <machine> lock acquire`) can't tell: that daemon may still
+grant it the lock for up to two minutes; release it, or let the TTL expire.
 
 ## Orchestrator guide
 
