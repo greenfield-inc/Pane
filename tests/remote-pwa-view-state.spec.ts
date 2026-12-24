@@ -214,6 +214,32 @@ test('says so when what it shows is archived elsewhere, and opens nothing in its
   await expect(shownPane(page)).toHaveCount(0);
 });
 
+test('opens no other Pane while a Session is still opening from the page that says one is gone', async ({ page }) => {
+  const host = await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'], orchestrationSessionNames: ['Release prep'] });
+  await paneButton(page, 'Pane Q').click();
+  await expect(shownPane(page)).toHaveText(/^Pane Q/);
+  host.panes = host.panes.filter(pane => pane.id !== Q);
+  await emitRemoteHostEvent(page, 'session:deleted', { id: Q });
+  await expect(page.getByText('“Pane Q” was archived or removed.')).toBeVisible();
+
+  // The host takes its time: it may have to start the Session's agent first.
+  let answer = () => undefined as void;
+  const answers = new Promise<void>(resolve => { answer = resolve; });
+  let asked = 0;
+  await page.route('http://anim-pane.test/**', async route => {
+    if (route.request().postData()?.includes('"orchestration-sessions:get"')) { asked += 1; await answers; }
+    await route.fallback();
+  });
+  await page.getByRole('button', { name: 'Open Session Release prep' }).click();
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  await emitRemoteHostEvent(page, 'project:updated', {});
+  await page.waitForTimeout(300);
+  await expect(shownPane(page)).toHaveCount(0);
+  await expect(page.getByText('“Pane Q” was archived or removed.')).toBeVisible();
+  answer();
+  await expect(selectedTab(page)).toHaveText('Claude');
+});
+
 test('shows what was archived again once it is restored', async ({ page }) => {
   const host = await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'], orchestrationSessionNames: ['Release prep'] });
   await paneButton(page, 'Pane Q').click();

@@ -468,8 +468,9 @@ export function RemotePwaApp() {
   const openRemoteOrchestrationSession = useCallback(async (sessionId: string, runtime: RemoteRuntimeAdapter | null = adapter): Promise<boolean> => {
     if (!runtime) return false;
     const request = ++navigationRequestRef.current;
-    // What was archived under this page no longer waits to come back (`refreshOrchestrationSessions`).
-    useRemoteSessionStore.setState({ gone: null });
+    // What was archived under this page no longer waits to come back (`refreshOrchestrationSessions`). The page
+    // that says so stays until the Session opens: without it, a refresh meanwhile would open some Pane.
+    useRemoteSessionStore.setState(({ gone }) => ({ gone: gone && { ...gone, id: '' } }));
     try {
       const view = await runtime.openOrchestrationSession(sessionId);
       if (runtime !== activeRuntimeRef.current || request !== navigationRequestRef.current) return true;
