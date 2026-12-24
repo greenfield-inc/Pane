@@ -819,6 +819,124 @@ describe('a key or spoken answer never lands on another question', () => {
     expect(text()[0]).toBe('fix-login · keys not sent');
   });
 
+  it('a key refused in one terminal waits for your pick in another, and holds nothing up', async () => {
+    const { source, press, text, clock } = await openScriptedRow([paneRow('slow'), paneRow('fix-login')], 0);
+    let refuse: (error: Error) => void = () => {};
+    source.keyDelays = [new Promise<void>((_resolve, reject) => { refuse = reject; })];
+    await press({ type: 'press' });
+    await press({ type: 'down' });
+    await press({ type: 'double' });
+    await press({ type: 'double' });
+    source.screenLines = permission(0);
+    source.onKey = () => { source.screenLines = ['done']; };
+    await press({ type: 'down' });
+    await press({ type: 'press' });
+    expect(text()[0]).toBe('fix-login · pick one · double = dismiss');
+    await press({ type: 'select', index: 0 });
+    refuse(new GlassesError('ERR_GLASSES_NOT_CONNECTED', "studio-mac isn't connected right now, so nothing was sent."));
+    await settle();
+    await clock.advance(1_100);
+    await settle();
+    expect(source.keys).toEqual(['1']);
+    expect(text()[0]).toBe('slow · keys not sent');
+    await press({ type: 'double' });
+    expect(text()[0]).toBe('fix-login · shell · idle');
+    await press({ type: 'press' });
+    expect(text()[0]).toBe('KEYS · swipe ↑↓ · press Enter · hold Esc/Tab');
+  });
+
+  it('a refused Enter is reported even when you then say nothing', async () => {
+    const { source, press, text } = await keysOnMenu();
+    let refuse: (error: Error) => void = () => {};
+    source.keyDelays = [new Promise<void>((_resolve, reject) => { refuse = reject; })];
+    source.dictation = '';
+    await press({ type: 'press' });
+    await press({ type: 'hold' });
+    refuse(new GlassesError('ERR_GLASSES_NOT_CONNECTED', "studio-mac isn't connected right now, so nothing was sent."));
+    await settle();
+    expect(text()[0]).toBe('fix-login · listening');
+    await press({ type: 'release' });
+    await settle();
+    expect(text()[0]).toBe('fix-login · keys not sent');
+  });
+
+  it('words spoken right after Enter go out once the menu it answered is gone, and not to the next one', async () => {
+    for (const { next, submitted } of [{ next: ['working on it'], submitted: ['then run the tests'] }, { next: otherCommand(), submitted: [] }]) {
+      const { source, press } = await keysOnMenu();
+      let land = () => {};
+      source.keyDelays = [new Promise<void>((resolve) => { land = resolve; })];
+      source.onKey = () => { source.screenLines = next; };
+      source.dictation = 'then run the tests';
+      await press({ type: 'press' });
+      await press({ type: 'hold' });
+      land();
+      await settle();
+      await press({ type: 'release' });
+      await settle();
+      expect(source.keys).toEqual(['enter']);
+      expect(source.submitted).toEqual(submitted);
+    }
+  });
+
+  it('words at a prompt go out when only the status changed while you spoke', async () => {
+    const { source, press, clock } = await openScriptedRow([paneRow('fix-login')], 0, 'idle');
+    source.screenLines = ['Remove dist? [y/N]'];
+    await clock.advance(1_100);
+    source.dictation = 'yes';
+    await press({ type: 'hold' });
+    source.screenStatus = 'needs you';
+    await press({ type: 'release' });
+    await settle();
+    expect(source.submitted).toEqual(['yes']);
+  });
+
+  it('an answer that fails while you speak elsewhere is told afterwards, and your words still go out', async () => {
+    const { source, press, text } = startScripted({ cards: [card('a', 1)] });
+    source.rows = [paneRow('fix-login')];
+    source.changed();
+    let fail: (error: Error) => void = () => {};
+    source.answer = () => new Promise<void>((_resolve, reject) => { fail = reject; });
+    source.dictation = 'run the tests';
+    await press({ type: 'down' });
+    await press({ type: 'hold' });
+    await press({ type: 'release' });
+    expect(text()[0]).toBe('Replied to pane-a: "run the tests"');
+    await press({ type: 'press' });
+    await press({ type: 'hold' });
+    fail(new GlassesError('ERR_GLASSES_NOT_CONNECTED', "studio-mac isn't connected right now, so nothing was sent."));
+    await settle();
+    expect(text()[0]).toBe('fix-login · listening');
+    await press({ type: 'release' });
+    await settle();
+    expect(source.submitted).toEqual(['run the tests']);
+    expect(text()[0]).toBe('pane-a · not answered');
+  });
+
+  it('reads the terminal again when a problem page closes', async () => {
+    const { source, press, text } = await openScriptedRow([paneRow('fix-login')], 0, 'idle');
+    source.dictation = 'run the tests';
+    source.submit = async () => { throw new GlassesError(SEND_UNCONFIRMED, "studio-mac didn't confirm it, so it may or may not have arrived."); };
+    await press({ type: 'hold' });
+    await press({ type: 'release' });
+    await settle();
+    expect(text()[0]).toBe('fix-login · check the terminal');
+    source.screenLines = permission(0);
+    await press({ type: 'double' });
+    await settle();
+    expect(text()[0]).toBe('fix-login · pick one · double = dismiss');
+  });
+
+  it('says that words were not heard when the computer was never ready to listen', async () => {
+    const { source, press, text, clock } = await openScriptedRow([paneRow('fix-login')], 0, 'idle');
+    source.dictate = () => new Promise(() => {});
+    await press({ type: 'hold' });
+    await clock.advance(2_000);
+    await press({ type: 'release' });
+    await settle();
+    expect(text()[0]).toBe('fix-login · not sent');
+    expect(text()[1]?.replace(/ \/ /g, ' ')).toContain("The glasses weren't listening yet, so your words were not heard.");
+  });
+
   it('a card comes back when nobody could read your reply, or when it asks again', async () => {
     const asked = { ...card('a', 1), version: 1 };
     const { source, press, text } = startScripted({ cards: [asked] });

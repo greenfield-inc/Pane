@@ -904,7 +904,9 @@ export class HostConnection {
   }
 
   async dictate(onPreview: (text: string) => void): Promise<Dictation> {
-    const affordances = await this.invoke('remote:pwa-affordances', [], affordancesSchema);
+    // Said at once: words spoken while this waited for the connection would be lost.
+    if (!this.live) throw new GlassesError('ERR_GLASSES_NOT_CONNECTED', `${this.paired.name} isn't connected right now, so it can't hear you.`, 'Try again once it is back.');
+    const affordances = decodeBoundary(await this.client.read('remote:pwa-affordances', [], { timeoutMs: KEY_WAIT_MS }), affordancesSchema);
     const mode = voiceMode(affordances.voiceTranscription);
     if (!mode) {
       throw new GlassesError('ERR_GLASSES_VOICE_UNAVAILABLE', `${this.paired.name} can't turn speech into text.`, 'Add a Deepgram key (live) or a fal key (recorded) in Pane on that computer: Settings › Integrations › Voice transcription.');

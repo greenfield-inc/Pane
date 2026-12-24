@@ -541,8 +541,8 @@ export class RemoteDaemonClient {
         const message = payload?.ok
           ? `Remote request failed with ${response.status}`
           : paneErrorText({ message: failure?.message ?? 'Remote request failed', next: failure?.next });
-        // A de-duplicating host's own error envelope is the write's answer; a repeat would replay it.
-        if (!isRetryableResponse(response.status) || (requestId !== undefined && payload?.ok === false && failure?.code !== REMOTE_WRITES_BUSY_CODE)) {
+        // A de-duplicating host's own error envelope is the write's answer; a repeat would replay it. So is one to invokeOnce, which never repeats.
+        if (!isRetryableResponse(response.status) || ((requestId !== undefined || (once && attemptTimeoutMs !== undefined)) && payload?.ok === false && failure?.code !== REMOTE_WRITES_BUSY_CODE)) {
           throw new RemoteRequestError(message, response.status, failure?.code ?? null);
         }
         lastError = new Error(message);

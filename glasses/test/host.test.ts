@@ -30,6 +30,8 @@ class FakeHost {
   originRemoved = false;
   /** Commands this host's Pane doesn't let glasses run, as an older Pane refuses them. */
   readonly refusedChannels = new Set<string>();
+  /** Commands that fail on this host, with what it answers. */
+  readonly failing = new Map<string, { code: string; message: string }>();
   /** When set, the host runs each request id once and says so, as a current Pane does: writes are then resent through a drop. */
   deduplicates = false;
   private streams: Array<ReadableStreamDefaultController<Uint8Array>> = [];
@@ -62,6 +64,8 @@ class FakeHost {
     if (this.refusedChannels.has(request.channel)) {
       return Response.json({ ok: false, error: { message: `Glasses can't run ${request.channel}.`, code: 'ERR_GLASSES_CHANNEL_REFUSED' } }, { status: 403 });
     }
+    const failure = this.failing.get(request.channel);
+    if (failure) return Response.json({ ok: false, error: failure }, { status: 500 });
     const handler = this.handlers.get(request.channel);
     if (!handler) return Response.json({ ok: false, error: { message: `no ${request.channel}`, code: 'ERR_TEST' } }, { status: 403 });
     return Response.json({ ok: true, result: handler(request.args) });
@@ -356,6 +360,8 @@ describe('HostHub', () => {
     await expect(one.key(a.url, 'panel-1', 'enter')).rejects.toMatchObject(refused);
     await expect(one.submit(a.url, 'panel-1', 'yes')).rejects.toMatchObject(refused);
     await expect(one.answer(card, { picks: [''], text: 'yes' })).rejects.toMatchObject(refused);
+    // Nor does it seem to listen: the words would be lost.
+    await expect(one.dictate(a.url, () => {})).rejects.toMatchObject({ code: 'ERR_GLASSES_NOT_CONNECTED' });
     a.unreachable = false;
     for (let step = 0; step < 60 && one.computers()[0]?.status !== 'live'; step += 1) {
       timers.advance(1_000);
@@ -382,6 +388,20 @@ describe('HostHub', () => {
       await flush();
     }
     expect(sent).toBe(1);
+    one.stop();
+  });
+
+  it("says why the computer refused, rather than that it may have arrived", async () => {
+    const a = host('https://studio.tail1.ts.net:8443', [item('a1', 100)]);
+    a.deduplicates = true;
+    for (const channel of ['runpane:panels:submit', 'notify:remote-command']) a.failing.set(channel, { code: 'ERR_TEST', message: 'This question changed. Nothing was sent.' });
+    const { hub: one } = hub([a]);
+    await until(() => one.cards().length === 1);
+    const [card] = one.cards();
+    if (!card) throw new Error('no card');
+    const refused = { code: 'ERR_TEST', message: 'This question changed. Nothing was sent.' };
+    await expect(one.answer(card, { picks: [''], text: 'yes' })).rejects.toMatchObject(refused);
+    await expect(one.submit(a.url, 'panel-1', 'yes')).rejects.toMatchObject(refused);
     one.stop();
   });
 

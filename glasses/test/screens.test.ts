@@ -128,6 +128,11 @@ describe('card (C3)', () => {
     expect(cardRows({ ...question, ui: 'approve' }).map((row) => row.label)).toEqual(['Approve', 'Not yet', 'Reply (hold to say it)']);
   });
 
+  it('sends you to a bigger screen for several questions that take only their choices', () => {
+    const questions = ['Which cache?', 'Which region?'].map((title) => ({ title, choices: [{ label: 'One' }, { label: 'Two' }] }));
+    expect(cardRows({ ...question, choices: [], questions, optionsOnly: true }).map((row) => row.label)).toEqual(['Answer on your phone or computer']);
+  });
+
   it('offers no spoken answer where only the choices count', () => {
     expect(cardRows({ ...question, optionsOnly: true }).map((row) => row.label)).toEqual(['Stub the clock', 'Loosen retry']);
     expect(cardRows({ ...question, ui: 'approve', agentPrompt: { yes: 'Yes', no: 'No' } }).map((row) => row.label)).toEqual(['Approve', 'Not yet']);
