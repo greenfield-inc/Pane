@@ -112,7 +112,7 @@ export function cardRows(card: Card): CardRow[] {
   const voice = card.ui === 'approve' ? 'Reply (hold to say it)' : card.ui === 'ask' ? 'Say it (hold)' : 'Something else (hold to say it)';
   if (spokenAnswer(card, voice)) rows.push({ kind: 'voice', label: voice });
   // Several questions that take only their own choices: the glasses can't pick through them.
-  if (rows.every((row) => row.kind === 'read-all')) rows.push({ kind: 'elsewhere', label: 'Answer on your phone or computer' });
+  if (!rows.some((row) => row.kind !== 'read-all')) rows.unshift({ kind: 'elsewhere', label: 'Answer on your phone or computer' });
   return rows;
 }
 
