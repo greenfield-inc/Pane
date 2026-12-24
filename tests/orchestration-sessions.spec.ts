@@ -4,6 +4,8 @@ import { dismissStartupDialogs, dragSessionOntoTile, expectEvenRows, installSess
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { PanelActivationRequest, PanelLayoutNode, SessionPanelLayout, ToolPanel } from '../shared/types/panels';
 import type { TailnetMachine } from '../shared/types/workspaceAccess';
+import { QUOTES, quoteForDay } from '../frontend/src/utils/dailyQuote';
+import { DEFAULT_BROWSER_SETTINGS } from '../shared/types/browser';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../shared/types/notify';
 
 for (const theme of ['light', 'night-owl']) {
@@ -2489,7 +2491,7 @@ test('the empty right side: its buttons show their names and its agents are thos
   expect(await page.getByRole('menuitem').allInnerTexts()).toEqual(all.filter(name => !['Notes', 'Terminal', 'Browser'].includes(name)));
 });
 
-test('the empty right side: the quote changes after midnight, and a view-only connection keeps only it', async ({ page }) => {
+test('the empty right side: the quote changes after midnight, and a view-only connection keeps it without the tools', async ({ page }) => {
   await page.clock.install({ time: new Date(2026, 11, 23, 23, 58) });
   const side = await openEmptySide(page);
   const quote = side.getByRole('blockquote');
@@ -2503,8 +2505,54 @@ test('the empty right side: the quote changes after midnight, and a view-only co
     const mockWindow = window as typeof window & { __paneTestElectronMock: { setConnectionState: (state: { mode: 'remote'; status: 'connected'; access: 'read' }) => void } };
     mockWindow.__paneTestElectronMock.setConnectionState({ mode: 'remote', status: 'connected', access: 'read' });
   });
-  await expect(side.getByRole('button')).toHaveCount(0);
+  await expect(side.getByRole('button', { name: 'Browser', exact: true })).toHaveCount(0);
   await expect(quote).toBeVisible();
+});
+
+test('the empty right side: the arrows go through every quote and nothing but the words moves', async ({ page }) => {
+  // The tallest quotes are in the narrowest split.
+  await page.setViewportSize({ width: 900, height: 720 });
+  const side = await openEmptySide(page);
+  const quote = side.getByRole('blockquote');
+  const first = await quote.innerText();
+  await side.getByRole('button', { name: 'Previous quote' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(quote).not.toHaveText(first);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(side.getByRole('button', { name: 'Next quote' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(quote).toHaveText(first);
+
+  const seen = await side.evaluate(async element => {
+    const places = new Set<string>();
+    const texts = new Set<string>();
+    const next = element.querySelector<HTMLButtonElement>('[aria-label="Next quote"]')!;
+    do {
+      texts.add(element.querySelector('blockquote')!.textContent!);
+      places.add(JSON.stringify([...element.querySelectorAll('button')].map(button => { const { x, y } = button.getBoundingClientRect(); return [x, y]; })));
+      if (element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth) places.add('overflows');
+      next.click();
+      await new Promise(requestAnimationFrame);
+    } while (!texts.has(element.querySelector('blockquote')!.textContent!));
+    return { places: [...places], texts: texts.size };
+  });
+  expect(seen).toEqual({ places: [expect.any(String)], texts: QUOTES.length });
+  await expect(quote).toHaveText(first);
+});
+
+test('the empty right side: the name opens the person’s X page like any other link', async ({ page }) => {
+  await page.clock.install({ time: new Date(2026, 11, 23, 12) });
+  const side = await openEmptySide(page, { initialConfig: { browser: { ...DEFAULT_BROWSER_SETTINGS, openLinksIn: 'system' } } });
+  const { who, handle } = quoteForDay(new Date(2026, 11, 23, 12).getTime());
+  const link = side.getByRole('link', { name: `${who} on X` });
+  await expect(link).toHaveAttribute('href', `https://x.com/${handle}`);
+  await page.evaluate(() => {
+    window.qaOpened = [];
+    window.electronAPI.openExternal = url => { window.qaOpened.push(url); return Promise.resolve({ success: true }); };
+  });
+  await link.click();
+  await expect.poll(() => page.evaluate(() => window.qaOpened)).toEqual([`https://x.com/${handle}`]);
 });
 
 test('the empty right side: waiting approvals take the quote’s place, and the button opens the first', async ({ page }) => {

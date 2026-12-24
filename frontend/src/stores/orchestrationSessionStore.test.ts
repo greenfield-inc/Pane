@@ -20,18 +20,43 @@ async function setup() {
 }
 beforeEach(() => { vi.clearAllMocks(); });
 
-it('does not acknowledge required restoration when a newer Session refresh is still pending', async () => {
-  const first = deferred<ReturnType<typeof reply>>();
-  const newer = deferred<ReturnType<typeof reply>>();
-  list.mockReturnValueOnce(first.promise).mockReturnValueOnce(newer.promise);
-  const store = await setup();
-  const required = store.getState().refresh({ throwOnError: true });
-  const rejection = expect(required).rejects.toThrow('Session list changed during restoration');
-  const background = store.getState().refresh();
-  first.resolve(reply('a'));
-  await rejection;
-  newer.resolve(reply('b'));
-  await background;
+describe('required restoration while newer refreshes keep starting', () => {
+  it('finishes on its own answer when a newer refresh is still pending, which then replaces it', async () => {
+    const first = deferred<ReturnType<typeof reply>>();
+    const newer = deferred<ReturnType<typeof reply>>();
+    list.mockReturnValueOnce(first.promise).mockReturnValueOnce(newer.promise);
+    const store = await setup();
+    const required = store.getState().refresh({ throwOnError: true });
+    const background = store.getState().refresh();
+    first.resolve({ success: true, data: { sessions: [sessions[0]], selectedSessionId: 'a' } });
+    await required;
+    expect(store.getState().sessions).toHaveLength(1);
+    newer.resolve(reply('a'));
+    await background;
+    expect(store.getState().sessions).toHaveLength(2);
+  });
+
+  it('keeps a newer list that answered first, and still selects the host\'s Session', async () => {
+    const first = deferred<ReturnType<typeof reply>>();
+    list.mockReturnValueOnce(first.promise).mockResolvedValueOnce(reply('b'));
+    const store = await setup();
+    store.getState().invalidateHost();
+    const required = store.getState().refresh({ adoptServerSelection: true, throwOnError: true });
+    await store.getState().refresh();
+    first.resolve({ success: true, data: { sessions: [sessions[1]], selectedSessionId: 'b' } });
+    await required;
+    expect(store.getState().sessions).toHaveLength(2);
+    expect(store.getState().selectedSessionId).toBe('b');
+  });
+
+  it('still fails when the host cannot be read', async () => {
+    list.mockResolvedValue({ success: false, error: 'Remote connection interrupted' });
+    const store = await setup();
+    const required = store.getState().refresh({ throwOnError: true });
+    const background = store.getState().refresh();
+    await expect(required).rejects.toThrow('Remote connection interrupted');
+    await background;
+  });
 });
 
 describe('Session intent ownership', () => {

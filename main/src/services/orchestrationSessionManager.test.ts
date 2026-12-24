@@ -4590,4 +4590,44 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
     expect(execAsync).toHaveBeenCalledTimes(2);
     expect(execAsync.mock.calls.map(([, cwd]) => cwd).sort()).toEqual([detachedRepo, reftableRepo].sort());
   });
+
+  it('reads WSL worktrees through their Windows share without a command, and never runs one for an archived Pane', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-head-wsl-'));
+    temporaryDirectories.push(root);
+    // The distribution's files live under `root`; git and Pane name them by their Linux paths.
+    const admin = path.join(root, 'repo/.git/worktrees/wt');
+    fs.mkdirSync(admin, { recursive: true });
+    fs.writeFileSync(path.join(admin, 'HEAD'), 'ref: refs/heads/feat/wsl\n', 'utf8');
+    for (const name of ['live', 'kept', 'detached']) fs.mkdirSync(path.join(root, name));
+    for (const name of ['live', 'kept']) fs.writeFileSync(path.join(root, name, '.git'), 'gitdir: /repo/.git/worktrees/wt\n', 'utf8');
+
+    const fixture = createFixture();
+    const created = await fixture.manager.create({ name: 'WSL branches', agent: 'claude' });
+    const panes = [
+      paneFixture(fixture, 'wsl-live', { worktreePath: '/live' }),
+      paneFixture(fixture, 'wsl-detached', { worktreePath: '/detached' }),
+      paneFixture(fixture, 'wsl-archived-kept', { worktreePath: '/kept' }),
+      paneFixture(fixture, 'wsl-archived-gone', { worktreePath: '/gone' }),
+    ];
+    for (const pane of panes) await fixture.manager.associate({ sessionId: created.session.id }, { paneId: pane.id });
+    panes[2].archived = true;
+    panes[3].archived = true;
+
+    const execAsync = vi.fn(async () => ({ stdout: 'from-git\n', stderr: '' }));
+    // SAFETY: The test supplies only the path and command surface exercised by readCurrentBranch.
+    vi.mocked(fixture.sessionManager.getProjectContext).mockReturnValue({
+      project: { id: 1, name: 'p', path: '/repo' },
+      pathResolver: { environment: 'wsl', toFileSystem: (stored: string) => path.join(root, stored) },
+      commandRunner: { wslContext: { enabled: true, distribution: 'Ubuntu', linuxPath: '/repo' }, execAsync },
+    } as never);
+
+    const overview = await fixture.manager.overview({ sessionId: created.session.id });
+    expect(overview.panes.map(pane => [pane.paneId, pane.branch])).toEqual([
+      ['wsl-live', 'feat/wsl'],
+      ['wsl-detached', 'from-git'],
+      ['wsl-archived-kept', 'feat/wsl'],
+      ['wsl-archived-gone', undefined],
+    ]);
+    expect(execAsync).toHaveBeenCalledOnce();
+  });
 });

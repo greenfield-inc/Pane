@@ -78,6 +78,8 @@ interface GetAllOptions {
 }
 
 interface HotkeyStore {
+  /** How many pages cover the workspace now (the New Session page). */
+  workspaceCovers: number;
   hotkeys: Map<string, EffectiveHotkeyDefinition>;
   register: (def: HotkeyDefinition) => void;
   unregister: (id: string) => void;
@@ -180,21 +182,18 @@ function rebuildIndex(hotkeys: Map<string, EffectiveHotkeyDefinition>): RebuiltH
   return { next, index };
 }
 
-/** How many surfaces cover the workspace now (the New Session page). */
-let workspaceCovers = 0;
-
 /**
  * A page covering the workspace (the New Session page, T-63) turns off the
  * commands that act on what it covers: the tab, Pane and terminal commands. The
  * sidebar's and the app's own commands keep working. Returns the release.
  */
 export function coverWorkspace(): () => void {
-  workspaceCovers += 1;
+  useHotkeyStore.setState(state => ({ workspaceCovers: state.workspaceCovers + 1 }));
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    workspaceCovers -= 1;
+    useHotkeyStore.setState(state => ({ workspaceCovers: state.workspaceCovers - 1 }));
   };
 }
 
@@ -205,7 +204,7 @@ function actsOnWorkspace(id: HotkeyId): boolean {
 }
 
 function isGloballyAllowed(id: HotkeyId): boolean {
-  if (workspaceCovers > 0 && actsOnWorkspace(id)) return false;
+  if (useHotkeyStore.getState().workspaceCovers > 0 && actsOnWorkspace(id)) return false;
   const config = useConfigStore.getState().config;
   return areKeyboardShortcutsEnabled(config)
     || (id === 'open-command-palette' && isCommandPaletteShortcutEnabled(config));
@@ -477,6 +476,7 @@ function detachListener(): void {
 
 export const useHotkeyStore = create<HotkeyStore>((set, get) => ({
   hotkeys: new Map(),
+  workspaceCovers: 0,
 
   register: (definition) => {
     set(state => {
