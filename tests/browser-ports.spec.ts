@@ -7,11 +7,11 @@ const snapshot = (...ports: number[]): ListeningPortsSnapshot => ({
   ports: ports.map(port => ({ port, pid: port, process: 'node', group: 'other', kind: 'web' })),
 });
 
-async function openBrowserPanel(page: Page, url = '', viewedLive = false): Promise<void> {
+async function openBrowserPanel(page: Page, url = '', shown?: 'live' | 'offersLive'): Promise<void> {
   const fixture = await bundleFixture('browser-ports');
   // A real origin: the panel's stores read localStorage, which about:blank denies.
   await page.route('https://pane.test/', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><div id="root" style="height: 100vh"></div>' }));
-  await page.goto(`https://pane.test/#${new URLSearchParams({ url, ...(viewedLive && { live: '1' }) })}`);
+  await page.goto(`https://pane.test/#${new URLSearchParams({ url, ...(shown && { [shown]: '1' }) })}`);
   await page.addScriptTag({ content: fixture });
 }
 
@@ -505,8 +505,22 @@ test.describe('the bar', () => {
     await expect(page.getByTitle("This page runs on devbox, reached through Pane's connection")).toHaveText('on devbox');
   });
 
+  test('offers View live and the file in the editor only where they apply', async ({ page }) => {
+    await openBrowserPanel(page, 'file:///repo/docs/plan.html', 'offersLive');
+    await loadConfig(page, 'local');
+    await expect(shortAddress(page)).toHaveText('plan.html in repo/docs');
+    await (await openMore(page)).getByRole('menuitem', { name: "View live from the agent's computer" }).click();
+    expect(await page.evaluate(() => window.portsTest.viewedLive)).toBe(1);
+    await (await openMore(page)).getByRole('menuitem', { name: 'Open file in the editor' }).click();
+    await expect.poll(() => page.evaluate(() => window.portsTest.openedInEditor)).toEqual(['docs/plan.html']);
+    await expect(page.getByText('No editor here')).toBeVisible();
+
+    await guestEvent(page, 'did-navigate', shop, { canGoBack: true });
+    await expect((await openMore(page)).getByRole('menuitem', { name: 'Open file in the editor' })).toHaveCount(0);
+  });
+
   test('has only what works on a page viewed live from another computer', async ({ page }) => {
-    await openBrowserPanel(page, shop, true);
+    await openBrowserPanel(page, shop, 'live');
     await expect(shortAddress(page)).toHaveText('example.com/shop/spring-sale?ref=newsletter');
     await expect((await openMore(page)).getByRole('menuitem')).toHaveText(['Copy address']);
     await page.getByTestId('browser-zoom-in').click();

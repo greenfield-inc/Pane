@@ -5,6 +5,8 @@ import type { ToolPanel } from '../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../shared/types/listeningPorts';
 import type { RemotePaneConnectionState } from '../../shared/types/remoteDaemon';
 import { useConfigStore } from '../../frontend/src/stores/configStore';
+import { useSessionStore } from '../../frontend/src/stores/sessionStore';
+import type { Session } from '../../frontend/src/types/session';
 import type { AppConfig } from '../../shared/types/config';
 import type { BrowserInput, BrowserTabView } from '../../shared/types/browserStream';
 
@@ -53,6 +55,10 @@ export interface PortsTest {
   devToolsWidth: number;
   /** What a tab viewed live sent to its host's page, in order. */
   sentToHost: BrowserInput[];
+  /** How often the tab was asked to show its host's live page. */
+  viewedLive: number;
+  /** Files the editor was asked to open. */
+  openedInEditor: string[];
   /** Whether the panel listens for this event on this `<webview>` now. */
   listensTo(webview: Element, type: string): boolean;
 }
@@ -107,6 +113,8 @@ const portsTest: PortsTest = {
   devToolsOpenedFor: [],
   devToolsWidth: 0,
   sentToHost: [],
+  viewedLive: 0,
+  openedInEditor: [],
   listensTo: (webview, type) => (webviewListeners.get(webview)?.get(type) ?? 0) > 0,
 };
 
@@ -150,6 +158,12 @@ Object.assign(window, {
       if (channel === 'browser-panel:prepare-file') return Promise.resolve({ partition: null });
       return Promise.resolve(undefined);
     },
+    panels: {
+      createPanel: async (_sessionId: string, _type: string, _title: string, initialState: { customState: { filePath: string } }) => {
+        portsTest.openedInEditor.push(initialState.customState.filePath);
+        return { success: false, error: 'No editor here' };
+      },
+    },
     events: {
       onListeningPortsChanged: (callback: typeof emitPorts) => {
         emitPorts = callback;
@@ -175,6 +189,8 @@ const panel: ToolPanel = {
   state: { isActive: true, customState: { currentUrl: url } },
   metadata: { createdAt: '', lastActiveAt: '', position: 0 },
 };
+// SAFETY: the panel reads only where its Pane's worktree is.
+useSessionStore.setState({ sessions: [{ id: 'session-1', worktreePath: '/repo' } as Session] });
 createRoot(document.getElementById('root')!).render(params.has('live')
   ? <StreamedBrowserPanel panel={panel} isActive ownCopy={() => null} hostOnly />
-  : <BrowserPanel panel={panel} isActive />);
+  : <BrowserPanel panel={panel} isActive onViewLive={params.has('offersLive') ? () => { portsTest.viewedLive += 1; } : undefined} />);
