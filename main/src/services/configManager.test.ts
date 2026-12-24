@@ -605,6 +605,18 @@ describe('ConfigManager analytics gate', () => {
     expect(told).toEqual([{ path: configPath, reason: expect.any(String), neverRead: false }, undefined]);
   });
 
+  it('keeps a held change when the window reads the fixed file before Pane looks at it again', async () => {
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
+    const manager = await load();
+    const good = await fs.readFile(configPath, 'utf8');
+    await fs.writeFile(configPath, `${good},`);
+    await manager.updateConfig({ theme: 'light' });
+
+    await fs.writeFile(configPath, JSON.stringify({ ...JSON.parse(good), verbose: true }));
+    expect(await manager.reloadFromDisk()).toMatchObject({ theme: 'light', verbose: true });
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ theme: 'light', verbose: true });
+  });
+
   it('names the line of the mistake, never the text around it, which may be an API key', async () => {
     await fs.writeFile(configPath, '{\n  "theme": "folio",\n  "openaiKey": sk-made-up-key-1234\n}');
     const { reason } = (await load()).getFileProblem()!;

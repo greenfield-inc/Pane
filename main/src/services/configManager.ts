@@ -591,6 +591,8 @@ export class ConfigManager extends EventEmitter {
    * may have modified the config file. Emits 'config-updated' when it changed.
    */
   async reloadFromDisk(): Promise<AppConfig> {
+    // Changes held while the file did not parse go into it now, before it replaces Pane's copy.
+    if (this.pendingKeys.size > 0) return this.updateConfigWith(() => ({}));
     const { changed } = await this.enqueueConfigWrite(() => this.initializeFromDisk(false));
     if (changed) {
       console.log('[ConfigManager] Reloaded config from disk');
