@@ -60,7 +60,11 @@ const hubDevicesSchema = boundary.object({
   emulators: boundary.array(boundary.object({ id: boundary.string, name: boundary.string, version: boundary.optional(boundary.string), booted: boundary.boolean, serial: boundary.optional(boundary.string) })),
 });
 
-interface HubDevice extends DeviceRecord { os: string; serial?: string; model?: string }
+interface HubDevice extends DeviceRecord {
+  os: string; serial?: string; model?: string;
+  /** Just made for this open: the hub boots a device as it makes it, so it runs already and the boot is Pane's. */
+  created?: true;
+}
 
 /** Every device Pane may boot is held by another Pane. */
 export class DeviceBusyError extends PaneError {
@@ -200,7 +204,7 @@ export class DeviceService {
           throw this.busy(chosen, holder);
         }
         if (holder === caller.paneId) return { chosen, fresh: false };
-        this.lifecycle.lease(caller.paneId, chosen.id, chosen.platform, { bootedByPane: !chosen.booted });
+        this.lifecycle.lease(caller.paneId, chosen.id, chosen.platform, { bootedByPane: !chosen.booted || chosen.created === true });
         this.saveBooted();
         this.options.onChange?.({ kind: 'held', id: chosen.id, paneId: caller.paneId });
         return { chosen, fresh: true };
@@ -212,11 +216,13 @@ export class DeviceService {
     try {
       const previousPane = this.markUsed(chosen.id, caller.paneId);
       const booting = !chosen.booted || this.needsSlim(chosen, capabilities);
+      let bootedHere = false;
       if (booting) {
         onPhase?.('booting');
-        await this.boot(chosen, capabilities);
+        bootedHere = await this.boot(chosen, capabilities);
       }
-      if (!chosen.booted) await this.recordBoot(chosen);
+      if (chosen.created || (bootedHere && !chosen.booted)) await this.recordBoot(chosen);
+      else if (!chosen.booted) this.leaveRunning(chosen.id, 'it came up while Pane\'s own boot of it failed');
       // A pooled device moves between Panes: the next Pane gets it without the last one's apps (D-84).
       if (previousPane && previousPane !== caller.paneId) {
         await this.wipeApps(chosen, capabilities).catch((cause) => this.options.log?.(`[devices] clearing apps on ${chosen.id} failed: ${reasonOf(cause)}`));
@@ -310,14 +316,19 @@ export class DeviceService {
     this.writeState(state);
     const device = (await this.devices({ inventory: true })).find(candidate => candidate.platform === platform && candidate.id === id);
     if (!device) throw new PaneError('ERR_DEVICE_CREATE_FAILED', `Pane made ${name} but cannot find it on this machine.`, 'Try again.');
-    return device;
+    return { ...device, created: true };
   }
 
   private needsSlim(device: HubDevice, capabilities: DeviceCapabilities): boolean {
     return device.platform === 'ios' && capabilities.simslim !== undefined && this.readState().made[device.id]?.slimmed === false;
   }
 
-  private async boot(device: HubDevice, capabilities: DeviceCapabilities): Promise<void> {
+  /**
+   * Boots `device`. False when the hub could not, and it runs all the same: someone else booted it meanwhile.
+   * Only Android tells: for a simulator that is already booted the hub answers ok too, so one that someone
+   * boots at the same moment counts as Pane's.
+   */
+  private async boot(device: HubDevice, capabilities: DeviceCapabilities): Promise<boolean> {
     const hub = await this.ensureHub();
     const state = this.readState();
     const made = state.made[device.id];
@@ -339,6 +350,7 @@ export class DeviceService {
       const already = (await this.devices()).find(candidate => candidate.id === device.id)?.booted;
       if (!already) throw new PaneError('ERR_DEVICE_BOOT_FAILED', `${device.name} did not boot: ${response.error ?? 'no reason given'}.`, 'Try again. If it repeats, open the device once in Xcode or Android Studio.');
     }
+    return response.ok;
   }
 
   /** The leased device of `paneId` on this machine, or a refusal naming device_open. */
@@ -994,13 +1006,19 @@ export class DeviceService {
 
   /** Records which boot a device Pane just booted is in; one Pane cannot tell is not Pane's to shut down. */
   private async recordBoot(device: HubDevice): Promise<void> {
-    const boot = await this.bootIdentityOf(device).catch(() => undefined);
-    if (boot) this.boots.set(device.id, boot);
-    else {
-      this.lifecycle.shutDown(device.id);
-      this.boots.delete(device.id);
-      this.options.log?.(`[devices] could not tell which boot ${device.id} is in, so Pane will not shut it down on its own`);
-    }
+    // Listed again now that it runs: adb knows an emulator only by the serial it got at this boot.
+    const running = (await this.devices().catch(() => [])).find(candidate => candidate.platform === device.platform && candidate.id === device.id);
+    const boot = await this.bootIdentityOf(running ?? device).catch(() => undefined);
+    if (!boot) return this.leaveRunning(device.id, 'Pane could not tell which boot it is in');
+    this.boots.set(device.id, boot);
+    this.saveBooted();
+  }
+
+  /** The device runs, and its boot is not Pane's to end. */
+  private leaveRunning(id: string, why: string): void {
+    this.lifecycle.shutDown(id);
+    this.boots.delete(id);
+    this.options.log?.(`[devices] Pane will not shut ${id} down on its own: ${why}`);
     this.saveBooted();
   }
 

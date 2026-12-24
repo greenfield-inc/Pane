@@ -1880,7 +1880,8 @@ def run_panels_resume(parsed: Any) -> int:
         "panelId": parsed.panel_id,
         **optional_value("waitReady", True if parsed.wait_ready else None),
         **optional_value("readyTimeoutMs", parsed.ready_timeout_ms),
-    }], pane_dir=parsed.pane_dir, timeout_ms=(parsed.ready_timeout_ms or 30_000) + 10_000)
+    # A chat tab's agent starts first, then the wait for it to be ready begins.
+    }], pane_dir=parsed.pane_dir, timeout_ms=(parsed.ready_timeout_ms or 30_000) + 40_000)
 
     if parsed.json:
         print_json(result)

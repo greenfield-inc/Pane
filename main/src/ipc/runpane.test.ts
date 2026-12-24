@@ -3321,6 +3321,14 @@ describe('runpane IPC handlers', () => {
       await expect(created({ agent: 'opencode', fullAccess: true, model: 'opus-9', initialInput: 'Fix it' })).resolves.toMatchObject({
         ok: false, fullAccess: { requested: true, applied: false }, chat: { reason: expect.stringMatching(/offers no model "opus-9".*first prompt was not sent/) },
       });
+      // Claude's own settings forbid full access: it started, asking first (#1658).
+      view.mockReturnValue({ ...shown, agent: 'claude', status: 'working' });
+      await expect(created({ agent: 'claude', fullAccess: true, initialInput: 'Fix it' })).resolves.toMatchObject({
+        ok: true, fullAccess: { requested: true, applied: false }, chat: { mode: 'default', reason: expect.stringMatching(/does not allow full access.*The first prompt was sent\.$/) },
+      });
+      await expect(created({ agent: 'claude', fullAccess: true })).resolves.toMatchObject({
+        ok: true, fullAccess: { requested: true, applied: false }, chat: { reason: expect.not.stringContaining('first prompt') },
+      });
       // Refused before a tab exists: a profile sets its own, and Claude's full access is its mode.
       const before = vi.mocked(panelManager.createPanel).mock.calls.length;
       await expect(created({ profile: 'greenfield/implementer', fullAccess: true, initialInput: 'Fix it' })).rejects.toMatchObject({ code: 'ERR_RUNPANE_CHAT_SETTINGS_PROFILE' });
@@ -5406,6 +5414,35 @@ describe('runpane IPC handlers', () => {
       await expect(registry.invoke('runpane:panels:resume-many', [{}])).rejects.toThrow(/sessionId or allStopped/);
       await expect(registry.invoke('runpane:panels:resume-many', [{ sessionId: 'Release', allStopped: true }]))
         .rejects.toThrow(/sessionId or allStopped/);
+    });
+  });
+
+  describe('runpane:panels:resume of a chat tab with waitReady (#2050)', () => {
+    const chatPanel: ToolPanel = { ...terminalPanel, id: 'chat-1', type: 'chat', title: 'Claude', state: { isActive: false, customState: { agent: 'claude', launch: { kind: 'agent' }, cwd: session.worktreePath, status: 'idle' } } };
+    async function resumed(view: Partial<ReturnType<ReturnType<typeof getChatTabManager>['view']>>) {
+      vi.mocked(panelManager.getPanel).mockReturnValue(chatPanel);
+      const manager = getChatTabManager();
+      const running = vi.spyOn(manager, 'isRunning').mockReturnValue(true);
+      const shown = vi.spyOn(manager, 'view').mockReturnValue({ panelId: chatPanel.id, agent: 'claude', status: 'idle', permissions: [], questions: [], queue: [], messageCount: 0, ...view });
+      try {
+        return await createRegistry(createServices()).invoke('runpane:panels:resume', [{ panelId: chatPanel.id, waitReady: true, readyTimeoutMs: 60 }]);
+      } finally {
+        running.mockRestore();
+        shown.mockRestore();
+      }
+    }
+
+    it('says an idle chat is ready, so a pane://new link sends its prompt', async () => {
+      expect(await resumed({})).toMatchObject({ ok: true, action: 'already-running', readiness: { ok: true, state: { running: true, agentType: 'claude' } } });
+    });
+
+    it('says a chat in a turn is still working, which queues what it is sent', async () => {
+      expect(await resumed({ status: 'working' })).toMatchObject({ ok: false, readiness: { ok: false, reason: { code: 'agent-not-ready' }, state: { running: true, agentType: 'claude', activityStatus: 'active' } } });
+    });
+
+    it('says a chat that asks for permission is blocked', async () => {
+      const permissions = [{ id: 'ask-1', generation: 1, title: 'Run pnpm test', toolCall: null, options: [] }];
+      expect(await resumed({ status: 'blocked', permissions })).toMatchObject({ ok: false, readiness: { ok: false, blocked: { kind: 'agent-prompt', message: expect.stringContaining('Run pnpm test') } } });
     });
   });
 

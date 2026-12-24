@@ -6921,6 +6921,72 @@ function checkDoctorReportSafety() {
     nextCommands: [],
   };
   const doctor = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'doctor.js'));
+  // Windows writes a path with backslashes, and JSON doubles them; a report from WSL or Git Bash holds the same folder another way (#590).
+  const windowsReport = JSON.stringify({
+    paneDir: 'C:\\Users\\Ann Lee\\.pane',
+    installed: 'c:/users/ann lee/AppData/Local/Programs/Pane/Pane.exe',
+    fromWsl: '/mnt/c/Users/Bob/.pane',
+    fromGitBash: '/c/Users/Bob/repos',
+    note: 'Pane is in C:\\Users\\Bob, not elsewhere',
+    apiToken: 'windows-secret',
+    download: 'https://runpane.com/api/download?platform=win32&version=2.4.99&code=url-secret',
+    otherLink: 'https://x.example/cb?source=own-secret&version=2, https://runpane.com/api/downloads?channel=own-secret',
+    twoLinks: 'https://runpane.com/api/download?channel=stable,https://x.example/cb?source=own-secret',
+    fallback: 'https://github.com/greenfield-inc/Pane/releases',
+    namesake: 'C:\\Users\\Ann Leeson\\x',
+    lastOfAText: '/mnt/c/Users/Bob Ray',
+    apostrophe: "/c/Users/O'Brien/x",
+    otherLetters: '/home/josé/.pane',
+    mac: '/Users/bob/Library',
+    wslShare: '\\\\wsl$\\Ubuntu\\home\\bob\\repo',
+    page: 'https://example.com/home/page and https://example.com/c/Users/list',
+    error: 'GET https://x.example/d failed: token=text-secret',
+    ownFromWsl: 'cwd: /mnt/c/Users/Ann Lee',
+    ownFromGitBash: 'in /c/Users/Ann Lee, then',
+    transcript: 'C:\\Users\\Ann Lee\\.claude\\projects\\C--Users-Ann-Lee-repos-app\\x.jsonl',
+    transcriptFromWsl: '/home/bob/.claude/projects/-mnt-c-Users-Ann-Lee-repos-app/x.jsonl',
+  }, null, 2);
+  const redactedByNpm = doctor.redactDoctorReport(windowsReport, 'C:\\Users\\Ann Lee');
+  assert.deepStrictEqual(JSON.parse(redactedByNpm.text), {
+    paneDir: '~\\.pane',
+    installed: '~/AppData/Local/Programs/Pane/Pane.exe',
+    fromWsl: '~/.pane',
+    fromGitBash: '~/repos',
+    note: 'Pane is in ~, not elsewhere',
+    apiToken: '[REDACTED]',
+    download: 'https://runpane.com/api/download?platform=win32&version=2.4.99&code=[REDACTED]',
+    otherLink: 'https://x.example/cb?source=[REDACTED]&version=[REDACTED] https://runpane.com/api/downloads?channel=[REDACTED]',
+    twoLinks: 'https://runpane.com/api/download?channel=stable,https://x.example/cb?source=[REDACTED]',
+    fallback: 'https://github.com/greenfield-inc/Pane/releases',
+    namesake: '~\\x',
+    lastOfAText: '~',
+    apostrophe: '~/x',
+    otherLetters: '~/.pane',
+    mac: '~/Library',
+    wslShare: '~\\repo',
+    page: 'https://example.com/home/page and https://example.com/c/Users/list',
+    error: 'GET https://x.example/d failed: token=[REDACTED]',
+    ownFromWsl: 'cwd: ~',
+    ownFromGitBash: 'in ~, then',
+    transcript: '~\\.claude\\projects\\~-repos-app\\x.jsonl',
+    transcriptFromWsl: '~/.claude/projects/~-repos-app/x.jsonl',
+  });
+  const macReport = '/Users/ann/.claude/projects/-Users-ann-repos-app/x.jsonl, not -Users-annabel-repos';
+  const redactedMac = doctor.redactDoctorReport(macReport, '/Users/ann');
+  assert.strictEqual(redactedMac.text, '~/.claude/projects/~-repos-app/x.jsonl, not -Users-annabel-repos');
+  // A home folder of one name is no dashed name: that would be a flag.
+  const rootReport = 'tool --root /root/app';
+  const redactedRoot = doctor.redactDoctorReport(rootReport, '/root');
+  assert.strictEqual(redactedRoot.text, 'tool --root ~/app');
+  assert.deepStrictEqual(JSON.parse(runPythonSnippet(`
+import json
+import sys
+from runpane.doctor import redact_doctor_report
+
+redacted = [redact_doctor_report(report, home) for report, home in json.loads(sys.stdin.read())]
+print(json.dumps([{"text": text, "count": count} for text, count in redacted]))
+`, JSON.stringify([[windowsReport, 'C:\\Users\\Ann Lee'], [macReport, '/Users/ann'], [rootReport, '/root']]))), [redactedByNpm, redactedMac, redactedRoot], 'npm and pip must redact the same');
+
   const requestedTitle = 'watch failed GITHUB_TOKEN=title-secret';
   const parsed = { bodyFile: evidencePath, title: requestedTitle };
   const first = doctor.prepareDoctorFailureReport(parsed, fakeDoctor);
@@ -6938,6 +7004,8 @@ function checkDoctorReportSafety() {
     assert.ok(contents.includes('daemon unreachable'));
     assert.ok(contents.includes('~/.pane'));
     assert.ok(!contents.includes(os.homedir()));
+    // On Windows the JSON holds the home folder with doubled backslashes.
+    assert.ok(!contents.includes(JSON.stringify(os.homedir()).slice(1, -1)));
     assert.ok(!contents.includes('do-not-leak'));
     assert.ok(!contents.includes('also-secret'));
     assert.ok(!contents.includes('sk-prefixed-secret'));

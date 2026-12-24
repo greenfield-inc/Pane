@@ -487,6 +487,41 @@ describe('chat tab manager', () => {
     expect(manager.composerSettings('p1')).toMatchObject({ fullAccess: true, mode: 'default', model: 'default' });
   });
 
+  it('starts without full access where the agent\'s settings forbid it, says so, and still sends the opening message (#1658)', async () => {
+    const { manager, store, directory, launcher } = harness(undefined, { SCRIPTED_AGENT_NO_BYPASS: '1' });
+    const resolve = launcher.resolve;
+    // A tab saved before full access was its own field.
+    launcher.resolve = async (...args) => ({ ...await resolve(...args), mode: 'bypassPermissions' });
+    store.add('p1', { ...newTab(directory), launch: { kind: 'agent', mode: 'bypassPermissions' } });
+    await manager.ensure('p1');
+    expect(manager.view('p1')).toMatchObject({ status: 'idle', notice: expect.stringMatching(/doesn't allow full access on this computer, so this chat started in its "[^"]+" mode\.$/) });
+    expect(manager.composerSettings('p1')).toMatchObject({ fullAccess: false, mode: 'default' });
+
+    store.add('p2', { ...newTab(directory), launch: { kind: 'agent', fullAccess: true }, initialInput: 'permission' });
+    await manager.ensure('p2');
+    // The agent asks the person, as it does without full access.
+    await expect.poll(() => manager.view('p2').permissions.length).toBe(1);
+
+    // Nobody typed the opening message, so the end of its turn leaves the notice up; the next one ends it.
+    store.add('p3', { ...newTab(directory), launch: { kind: 'agent', fullAccess: true }, initialInput: 'hello' });
+    await manager.ensure('p3');
+    await expect.poll(() => store.state('p3')?.receipts?.[0]?.state).toBe('completed');
+    expect(manager.view('p3').notice).toContain('doesn\'t allow full access');
+    manager.send('p3', { operationId: 'typed', text: 'thanks' });
+    await expect.poll(() => store.state('p3')?.receipts?.at(-1)).toMatchObject({ operationId: 'typed', state: 'completed' });
+    expect(manager.view('p3').notice).toBeUndefined();
+  });
+
+  it('stays stopped when the agent refuses any other mode, which may be the stricter one (#1658)', async () => {
+    const { manager, store, directory, launcher } = harness(undefined, { SCRIPTED_AGENT_REFUSE_MODES: '1' });
+    const resolve = launcher.resolve;
+    launcher.resolve = async (...args) => ({ ...await resolve(...args), mode: 'plan' });
+    store.add('p1', { ...newTab(directory), launch: { kind: 'agent', mode: 'plan' }, initialInput: 'hello' });
+    await expect(manager.ensure('p1')).rejects.toMatchObject({ code: 'CHAT_MODE_UNAVAILABLE' });
+    expect(manager.view('p1', 0, false).status).toBe('stopped');
+    expect(store.state('p1')?.initialInputSentAt).toBeUndefined();
+  });
+
   it('sets the settings a tab was created with before its opening message, by value or shown name (#1828)', async () => {
     const { manager, store, directory, sent } = harness();
     store.add('p1', { ...newTab(directory), initialInput: 'hello', initialChoices: { model: 'Fast', mode: 'plan' } });

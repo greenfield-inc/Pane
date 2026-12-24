@@ -1279,7 +1279,10 @@ export interface RunpaneChatSettingsResult {
   mode?: string;
   model?: string;
   effort?: string;
-  /** Why a requested setting is not applied (yet); the first prompt is sent only after it is. */
+  /**
+   * Why a requested setting is not applied (yet). The first prompt is sent only after it is, except where the
+   * agent does not allow full access here: the chat then runs without it, and the prompt was sent.
+   */
   reason?: string;
 }
 

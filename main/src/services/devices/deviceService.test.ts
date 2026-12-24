@@ -31,18 +31,54 @@ process.on('SIGTERM', () => process.exit(0));
 `;
 const AGENT_DEVICE = 'console.log("{}");';
 
+// A hub as the real one (expo-device-hub 0.22.1) is for one device it can make: create boots it too, it is
+// listed only once it exists, and an emulator has a serial only while it runs.
+const makingHub = (platform: 'ios' | 'android', exists: boolean, bootFails = false) => `
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+const made = path.join(__dirname, 'made.json');
+const file = path.join(__dirname, 'booted.json');
+const bootFile = path.join(__dirname, 'boot.json');
+const read = (from, otherwise) => fs.existsSync(from) ? JSON.parse(fs.readFileSync(from, 'utf8')) : otherwise;
+const boot = () => { fs.writeFileSync(file, 'true'); fs.writeFileSync(bootFile, String(read(bootFile, 0) + 1)); };
+const runtime = (label, model) => ({ runtimes: [{ value: label, label, models: [{ value: model, label: model }] }] });
+const answer = (url) => {
+  if (url === '/api/new-device-options') return { ios: runtime('iOS 27.0', 'iPhone 17 Pro'), android: runtime('API 37', 'Pixel 10') };
+  if (url === '/api/devices/create') { fs.writeFileSync(made, 'true'); boot(); return { ok: true, id: ${JSON.stringify(platform)} === 'ios' ? 'D1' : 'emulator-5554' }; }
+  if (url === '/api/devices/boot') { boot(); if (${bootFails}) return { ok: false, error: 'the emulator is already running' }; }
+  if (url === '/api/devices/shutdown') fs.writeFileSync(file, 'false');
+  if (url !== '/api/devices') return { ok: true };
+  const booted = read(file, false);
+  if (!read(made, ${exists})) return { simulators: [], emulators: [] };
+  return ${JSON.stringify(platform)} === 'ios'
+    ? { simulators: [{ id: 'D1', name: 'Pane iPhone', version: 'iOS 27.0', booted }], emulators: [] }
+    : { simulators: [], emulators: [booted ? { id: 'emulator-5554', name: 'Pane_Android', booted, serial: 'emulator-5554' } : { id: 'Pane_Android', name: 'Pane_Android', booted }] };
+};
+const server = http.createServer((request, response) => {
+  response.setHeader('content-type', 'application/json');
+  response.end(JSON.stringify(answer(request.url)));
+});
+server.listen(0, '127.0.0.1', () => console.log('Local: http://localhost:' + server.address().port + '/?token=test'));
+process.on('SIGTERM', () => process.exit(0));
+`;
+
 const services: DeviceService[] = [];
 afterEach(async () => { for (const service of services.splice(0)) await service.dispose(); });
 
-function setup(options: { booted?: boolean; root?: string; stuck?: boolean } = {}) {
+function setup(options: { booted?: boolean; root?: string; stuck?: boolean; /** One device the hub makes, or made earlier. */ makes?: { platform: 'ios' | 'android'; exists: boolean; /** The person's own boot of it wins. */ bootFails?: boolean } } = {}) {
   const root = options.root ?? mkdtempSync(path.join(os.tmpdir(), 'pane-device-service-'));
   const helpers = path.join(root, 'helpers', 'agent-device-0.21.36_hub-0.22.1');
   if (!options.root) {
     mkdirSync(helpers, { recursive: true });
-    writeFileSync(path.join(helpers, 'hub.js'), hub(options.booted ?? true, options.stuck));
+    writeFileSync(path.join(helpers, 'hub.js'), options.makes ? makingHub(options.makes.platform, options.makes.exists, options.makes.bootFails) : hub(options.booted ?? true, options.stuck));
     writeFileSync(path.join(helpers, 'agent-device.js'), AGENT_DEVICE);
     writeFileSync(path.join(helpers, 'installed.json'), JSON.stringify({ hub: path.join(helpers, 'hub.js'), agentDevice: path.join(helpers, 'agent-device.js') }));
-    writeFileSync(path.join(root, 'state.json'), JSON.stringify({ made: { D1: { platform: 'ios', name: 'Pane iPhone', model: 'iPhone 17 Pro', createdAt: 0, lastUsedAt: 0, users: [] } } }));
+    const usage = { createdAt: 0, lastUsedAt: 0, users: [] };
+    const made = options.makes?.platform === 'android'
+      ? { Pane_Android: { platform: 'android', name: 'Pane_Android', model: 'Pixel 10', ...usage } }
+      : { D1: { platform: 'ios', name: 'Pane iPhone', model: 'iPhone 17 Pro', ...usage } };
+    writeFileSync(path.join(root, 'state.json'), JSON.stringify({ made: options.makes?.exists === false ? {} : made }));
   }
   const clock = { now: 0 };
   const changes: DeviceChange[] = [];
@@ -57,14 +93,17 @@ function setup(options: { booted?: boolean; root?: string; stuck?: boolean } = {
       env: {},
       home: root,
       findExecutable: (name) => (name === 'xcrun' ? '/usr/bin/false' : null),
-      exists: () => false,
+      // The Android SDK is there only for the emulator tests.
+      exists: () => options.makes?.platform === 'android',
       run: async () => JSON.stringify({ runtimes: [{ platform: 'iOS', isAvailable: true }] }),
     }),
     maxBooted: () => 1,
     paneName: (paneId) => paneId,
     onChange: (change) => changes.push(change),
     // The stand-in hub's boot number, while the device runs.
-    bootIdentity: async () => {
+    bootIdentity: async (device) => {
+      // adb knows an emulator by its serial only, never by its AVD name.
+      if (device.platform === 'android' && !device.serial) return undefined;
       if (!existsSync(path.join(helpers, 'booted.json')) || readFileSync(path.join(helpers, 'booted.json'), 'utf8') !== 'true') return undefined;
       return existsSync(path.join(helpers, 'boot.json')) ? `boot-${readFileSync(path.join(helpers, 'boot.json'), 'utf8')}` : 'boot-before-tests';
     },
@@ -133,6 +172,36 @@ describe('why a device stopped', () => {
     clock.now = 11 * 60_000;
     await service.sweep();
     expect(stops()).toEqual(['released idle', 'shutdown by idle']);
+  }, 20_000);
+
+  it.each(['ios', 'android'] as const)('shuts down a device Pane made for this open once it idles: the hub boots what it makes (%s, #1885)', async (platform) => {
+    const { service, clock, stops } = setup({ makes: { platform, exists: false } });
+    const { device } = await service.open(paneA, { platform });
+    await service.close(paneA);
+    expect(await service.isBooted(device.id)).toBe(true);
+    clock.now = 11 * 60_000;
+    await service.sweep();
+    expect(stops()).toEqual(['released closed by agent', 'shutdown by idle']);
+    expect(await service.isBooted(device.id)).not.toBe(true);
+  }, 20_000);
+
+  it('shuts down an emulator Pane booted, whose serial is known only once it runs (#1885)', async () => {
+    const { service, clock, stops } = setup({ makes: { platform: 'android', exists: true } });
+    await service.open(paneA, { platform: 'android' });
+    await service.close(paneA);
+    clock.now = 11 * 60_000;
+    await service.sweep();
+    expect(stops()).toEqual(['released closed by agent', 'shutdown by idle']);
+  }, 20_000);
+
+  // Not for a simulator: the real hub answers ok when it is already booted, so Pane cannot tell.
+  it('never shuts down an emulator that someone booted while Pane tried to', async () => {
+    const { service, clock, stops } = setup({ makes: { platform: 'android', exists: true, bootFails: true } });
+    await service.open(paneA, { platform: 'android' });
+    await service.close(paneA);
+    clock.now = 11 * 60_000;
+    await service.sweep();
+    expect(stops()).toEqual(['released closed by agent']);
   }, 20_000);
 
   it('never shuts down a device the person booted, idle or on quit', async () => {

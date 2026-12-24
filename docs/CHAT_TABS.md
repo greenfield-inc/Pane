@@ -38,7 +38,10 @@ entries and new Sessions open their orchestrator in a terminal. Open chat tabs k
   and effort (a choice's value or its shown name), all before the first prompt is
   sent. The JSON says what happened: `fullAccess: {requested, applied}` and
   `chat` with the settings the composer now shows. A setting the agent can't
-  take stops the tab with the prompt unsent (`ok: false`, `chat.reason`), and
+  take stops the tab with the prompt unsent (`ok: false`, `chat.reason`). Full
+  access that the agent doesn't allow on this computer doesn't stop it: the chat
+  runs without it and the prompt is sent (`ok: true`, `applied: false`, and
+  `chat.reason` says so), and
   an Agent Farm profile, which sets its own, is refused before a tab exists.
   So is a Pane older than the flags (the CLI checks its `chat-settings`
   feature first, so nothing is created or sent), and so are the flags on a
@@ -333,6 +336,11 @@ how each agent gets it:
   allow-always, and marks the step "Approved by Pane" (the mark lasts while
   the tab runs; a reopened conversation's history comes from the agent and has
   none). Switching it takes effect at once.
+
+Claude's settings can forbid its mode (`permissions.disableBypassPermissionsMode`).
+A chat saved with full access then starts in the mode Claude's own settings give
+it, and the tab says which. `runpane panels create --full-access` reports
+`fullAccess.applied: false` with the reason.
 
 Full access can't change during a turn. While Pane's Full access is on, the
 composer marks it in amber like a mode that never asks.

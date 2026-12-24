@@ -1720,7 +1720,12 @@ export function registerRunpaneHandlers(
     return withRunpaneAction(services, 'panels:resume', {}, async () => {
       const normalized = parsePanelResumeRequest(request);
       const target = resolveAgentPanel(normalized.panelId);
-      if (target.type === 'chat') return resumeChatTab(target);
+      if (target.type === 'chat') {
+        const result = await resumeChatTab(target);
+        if (!normalized.waitReady) return result;
+        const readiness = await waitForReadyAgent(target, normalized.readyTimeoutMs);
+        return { ...result, ok: readiness.ok, readiness, nextCommand: readiness.nextCommand ?? result.nextCommand };
+      }
       if (commandOf(target) && !terminalPanelManager.isCommandLive(target.id)) {
         throw new PaneError('ERR_RUNPANE_COMMAND_NOT_RESUMABLE', `Tab ${target.title} ran one command, and Pane never runs a command again by itself, so nothing was started.`, 'Press Run again in the tab, or run it in a new tab with `runpane run -- <command>`.');
       }
@@ -1908,12 +1913,7 @@ export function registerRunpaneHandlers(
           if (item.error !== undefined) return item;
           const panel = panelManager.getPanel(item.panelId);
           if (!panel) return { ...item, ok: false, error: `Panel ${item.panelId} disappeared while resuming` };
-          const readiness = toPaneReadiness(await waitForPanel(panel, {
-            panelId: panel.id,
-            condition: 'ready',
-            timeoutMs: normalized.readyTimeoutMs ?? DEFAULT_PANEL_WAIT_TIMEOUT_MS,
-            intervalMs: DEFAULT_PANEL_WAIT_INTERVAL_MS,
-          }));
+          const readiness = await waitForReadyAgent(panel, normalized.readyTimeoutMs);
           return { ...item, ok: readiness.ok, readiness };
         }))
         : restarted;
@@ -4106,14 +4106,7 @@ async function resumeTerminalPanel(
     await terminalPanelManager.clearPaused([panel.id]);
     panel = panelManager.getPanel(panel.id) ?? panel;
   }
-  const waitIfAsked = async (target: ToolPanel) => options.waitReady
-    ? toPaneReadiness(await waitForPanel(target, {
-      panelId: target.id,
-      condition: 'ready',
-      timeoutMs: options.readyTimeoutMs ?? DEFAULT_PANEL_WAIT_TIMEOUT_MS,
-      intervalMs: DEFAULT_PANEL_WAIT_INTERVAL_MS,
-    }))
-    : undefined;
+  const waitIfAsked = async (target: ToolPanel) => options.waitReady ? waitForReadyAgent(target, options.readyTimeoutMs) : undefined;
   if (terminalPanelManager.isTerminalInitialized(panel.id)) {
     // The agent exited back to Pane's shell: run its saved command there again, once for overlapping resumes.
     if (await terminalPanelManager.relaunchIfExited(panel.id)) {
@@ -4257,6 +4250,17 @@ function resumeMessage(panel: ToolPanel): string {
     : `Relaunched the panel's agent, resuming conversation ${resumeId}.`;
 }
 
+/** Waits until the agent of a terminal or chat tab can take a message. A chat in a turn is not ready, and queues what it is sent. */
+async function waitForReadyAgent(panel: ToolPanel, timeoutMs = DEFAULT_PANEL_WAIT_TIMEOUT_MS): Promise<RunpanePaneReadiness> {
+  const request: RunpanePanelWaitRequest = { panelId: panel.id, condition: 'ready', timeoutMs, intervalMs: DEFAULT_PANEL_WAIT_INTERVAL_MS };
+  if (panel.type !== 'chat') return toPaneReadiness(await waitForPanel(panel, request));
+  const readiness = toPaneReadiness(await waitForChatTab(getChatTabManager(), panel, request));
+  if (!readiness.ok && !readiness.blocked && readiness.state.running) {
+    readiness.reason = { code: 'agent-not-ready', message: `The chat tab's agent was still working after ${timeoutMs / 1000} seconds. It queues a message sent now.` };
+  }
+  return readiness;
+}
+
 function toPaneReadiness(result: RunpanePanelWaitResult): RunpanePaneReadiness {
   return {
     ok: result.ok,
@@ -4311,7 +4315,7 @@ async function createRunpaneChatTab(services: AppServices, paneId: string, reque
     active: activate, focused: activate,
     tool: { title: panel?.title ?? view.agent, command: chat.profile ? `agent-farm ${chat.profile} (chat)` : `${view.agent} (chat)`, agent: isConfiguredAgent(view.agent) ? view.agent : undefined },
     expectedReport: services.expectedReportTracker?.expectation(created.panelId),
-    ...(settingsAsked && chatSettingsResult(manager, created.panelId, view, chat.fullAccess === true)),
+    ...(settingsAsked && chatSettingsResult(manager, created.panelId, view, chat.fullAccess === true, Boolean(chat.initialInput))),
     // A stopped tab says why in `panels wait` (blocked.message) and restarts with `panels resume`.
     nextCommand: view.status === 'stopped' ? `runpane panels wait --panel ${created.panelId} --json` : chat.initialInput ? `runpane panels wait --panel ${created.panelId} --for idle --json` : `runpane panels submit --panel ${created.panelId} --text "<message>" --json`,
   };
@@ -4320,13 +4324,18 @@ async function createRunpaneChatTab(services: AppServices, paneId: string, reque
 /**
  * What became of the settings `panels create --chat` asked for. A started tab has them all: its start
  * sets full access and each choice before the first prompt, and stops with the prompt unsent when one fails.
+ * Only full access that the agent does not allow here is left out instead, and said: the prompt is sent then.
  */
-function chatSettingsResult(manager: Pick<ChatTabManager, 'composerSettings'>, panelId: string, view: Pick<ChatTabView, 'status' | 'problem'>, fullAccessAsked: boolean): Pick<RunpanePanelCreateResult, 'fullAccess' | 'chat'> {
+function chatSettingsResult(manager: Pick<ChatTabManager, 'composerSettings'>, panelId: string, view: Pick<ChatTabView, 'status' | 'problem' | 'agent'>, fullAccessAsked: boolean, hasPrompt: boolean): Pick<RunpanePanelCreateResult, 'fullAccess' | 'chat'> {
   const started = view.status !== 'starting' && view.status !== 'stopped';
   const { mode, model, effort } = manager.composerSettings(panelId);
   const shown = { ...(mode && { mode }), ...(model && { model }), ...(effort && { effort }) };
-  const fullAccess = fullAccessAsked ? { requested: true as const, applied: started } : undefined;
-  const reason = started ? undefined
+  // An agent that does not allow full access here starts without it (ChatTabManager's start).
+  const fullAccessMode = agentConfig(view.agent)?.chat?.fullAccess?.mode;
+  const refused = fullAccessAsked && started && fullAccessMode !== undefined && mode !== undefined && mode !== fullAccessMode;
+  const fullAccess = fullAccessAsked ? { requested: true as const, applied: started && !refused } : undefined;
+  const reason = refused ? `The agent does not allow full access on this computer, so it started in mode "${mode}".${hasPrompt ? ' The first prompt was sent.' : ''}`
+    : started ? undefined
     : view.status === 'stopped' ? `${view.problem?.message ?? 'The chat tab stopped while starting.'} The settings were not applied and the first prompt was not sent.`
     : 'The chat tab is still starting. Pane applies the settings before it sends the first prompt; panels list shows them once it has.';
   return { ...(fullAccess && { fullAccess }), chat: { ...(fullAccess && { fullAccess }), ...(started && shown), ...(reason && { reason }) } };
