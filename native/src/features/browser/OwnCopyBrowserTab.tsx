@@ -59,7 +59,7 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
   // The load that last finished, so the opening screen covers only a page's first load.
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   // The page view failed to load: an unreachable phone address, or a page that refused.
-  const [loadError, setLoadError] = useState<{ src: string; message: string } | null>(null);
+  const [loadError, setLoadError] = useState<{ src: string; message: string; /** The page answered, with an error: the phone does reach the computer. */ answered: boolean } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   // An agent reopened the page after rewriting it (runpane panels open): load it again.
   const reopenedAt = state?.reopenedAt;
@@ -142,11 +142,13 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
   }
   /** The load that failed. What the page view still tells of it is no page to come back to. */
   const failedLoad = useRef<string | null>(null);
-  const failedToLoad = (message: string) => {
+  const failedToLoad = (message: string, answered: boolean) => {
     failedLoad.current = loadKey;
-    // Reload then tries the tab's own address.
+    // The next load, now or on Reload, is of the tab's own address.
     nowAt(null);
-    setLoadError({ src: src ?? '', message });
+    // The page the tab was left on no longer opens: the tab's own may, and only its error is worth showing.
+    if (start && start.src !== src) setReloadKey(key => key + 1);
+    else setLoadError({ src: src ?? '', message, answered });
   };
   const openOutside = () => {
     if (!src) return;
@@ -223,14 +225,14 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
                 setProgress(1);
                 setLoadedKey(loadKey);
               }}
-              onError={event => failedToLoad(event.nativeEvent.description)}
-              onHttpError={event => { if (event.nativeEvent.url === (start?.src ?? page.src)) failedToLoad(`The page answered HTTP ${event.nativeEvent.statusCode}.`); }}
+              onError={event => failedToLoad(event.nativeEvent.description, false)}
+              onHttpError={event => { if (event.nativeEvent.url === (start?.src ?? page.src)) failedToLoad(`The page answered HTTP ${event.nativeEvent.statusCode}.`, true); }}
               style={[styles.fill, { backgroundColor: colors.background }]}
               webviewDebuggingEnabled={__DEV__}
             />
             {failed ? (
               <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>
-                {page.src.includes('.ts.net') ? (
+                {page.src.includes('.ts.net') && !loadError?.answered ? (
                   <StateScreen
                     testID="browser-tailscale"
                     icon={{ ios: 'shield', android: 'shield' }}

@@ -253,7 +253,7 @@ it('a page tab opens at its own address when that was changed, loaded anew by an
   expect(phone.page!.source.uri).toBe('https://example.com/other');
 });
 
-it('a page that answers with an error is not what the tab comes back to', async () => {
+it('a page left on that now answers with an error gives way to the tab\'s own address, whose error shows', async () => {
   await show(pageTab());
   await loadedAt('https://docs.example.com/guide');
   await lookAway();
@@ -261,10 +261,24 @@ it('a page that answers with an error is not what the tab comes back to', async 
   phone.page!.onHttpError({ nativeEvent: { url: 'https://docs.example.com/guide', statusCode: 404 } });
   // The page view goes on to tell where it stands.
   await loadedAt('https://docs.example.com/guide');
+  expect(phone.page!.source.uri).toBe('https://docs.example.com/');
+  expect(drawn('browser-load-error')).toBe(false);
+  phone.page!.onHttpError({ nativeEvent: { url: 'https://docs.example.com/', statusCode: 500 } });
+  await settle();
   expect(drawn('browser-load-error')).toBe(true);
+});
+
+it('a page on the computer asks for Tailscale only when nothing answered', async () => {
+  const src = 'https://studio-mac.tail1.ts.net:44301/';
+  await show(pageTab({ currentUrl: src }));
+  phone.page!.onHttpError({ nativeEvent: { url: src, statusCode: 500 } });
+  await settle();
+  expect([drawn('browser-load-error'), drawn('browser-tailscale')]).toEqual([true, false]);
   phone.menu.find(item => item.label === 'Reload')!.onPress();
   await settle();
-  expect(phone.page!.source.uri).toBe('https://docs.example.com/');
+  phone.page!.onError({ nativeEvent: { description: 'No answer' } });
+  await settle();
+  expect(drawn('browser-tailscale')).toBe(true);
 });
 
 it('a page stays as it is under the offline screen, and one that never loaded waits for the computer', async () => {
