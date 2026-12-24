@@ -442,6 +442,8 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     if (wanted?.() === false) return 'busy';
     // Text an earlier try left in the input box, as when a question opened, is sent from there and never typed twice.
     const left = !wanted && panel.type !== 'chat' && composerFor(panelId, text) === 'holds';
+    // A long text shows there only as the agent's paste marker, which can be an earlier try or the person's own paste: it is theirs to send.
+    if (!wanted && !left && panel.type !== 'chat' && composerFor(panelId, text, true) === 'holds') return 'busy';
     const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, left ? () => true : wanted)),
       boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string) }));
     if (result?.ok === false) return 'busy';
