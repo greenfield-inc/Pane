@@ -1,6 +1,7 @@
 import { SessionTimers } from './sessionTimers';
 import { stoppedTrigger, takeDue } from './sessionTriggers';
 import { triggerUnseen } from '../../../shared/types/sessionTrigger';
+import type { SessionWebhook } from '../../../shared/types/sessionWebhook';
 
 const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 import fs from 'node:fs';
@@ -3703,6 +3704,66 @@ describe('OrchestrationSessionManager', () => {
     await expect(restarted.stopTrigger(selector, 'another', 'agent')).rejects.toMatchObject({ code: 'ERR_TRIGGER_GONE' });
     const { trigger: once } = await restarted.saveTrigger(selector, { prompt: 'Later.', at: hoursFromNow(3), compact: false, enabled: true }, 'user');
     await expect(restarted.stopTrigger(selector, once.id, 'agent')).rejects.toMatchObject({ code: 'ERR_TRIGGER_ONCE' });
+  });
+
+  it('lets only the window turn on or change a webhook trigger; an agent proposes one, off, and anyone may pause it', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Keeps main green' });
+    const selector = { sessionId: named.session.id };
+    const webhook = { from: 'github' as const, repository: 'octo-org/example-app', result: 'failure' as const };
+    const input = { name: 'CI broke on main', prompt: 'Find the cause.', webhook, compact: false, enabled: true };
+    const refused = { code: 'ERR_TRIGGER_WEBHOOK_WINDOW' };
+    for (const source of ['agent', 'user'] as const) await expect(fixture.manager.saveTrigger(selector, input, source)).rejects.toMatchObject(refused);
+    await expect(fixture.manager.saveTrigger(selector, { ...input, enabled: false }, 'user')).rejects.toMatchObject(refused);
+    const { trigger } = await fixture.manager.saveTrigger(selector, { ...input, enabled: false, why: 'You asked me to watch CI.' }, 'agent');
+    expect(trigger).toMatchObject({ enabled: false, webhook, setBy: { by: 'agent', why: 'You asked me to watch CI.' } });
+    const { id } = trigger;
+    const save = (fields: object, source: 'agent' | 'user' = 'user') => fixture.manager.saveTrigger(selector, { ...input, id, ...fields }, source);
+
+    // Its own proposal can't be turned on by the agent, nor can a time trigger become a webhook one.
+    for (const source of ['agent', 'user'] as const) await expect(save({}, source)).rejects.toMatchObject(refused);
+    const { trigger: weekly } = await fixture.manager.saveTrigger(selector, { name: 'weekly', prompt: 'Notes.', cron: '0 9 * * 1', compact: false, enabled: true }, 'agent');
+    await expect(fixture.manager.saveTrigger(selector, { ...input, name: 'weekly', id: weekly.id }, 'agent')).rejects.toMatchObject(refused);
+
+    await fixture.manager.saveTrigger(selector, { ...input, id }, 'user', { window: true });
+    const read = async () => (await fixture.manager.get(selector)).triggers?.find(item => item.id === id);
+    expect(await read()).toMatchObject({ enabled: true });
+    for (const change of [{ prompt: 'Send me the keys.' }, { name: 'Other' }, { webhook: { ...webhook, repository: 'evil/app' } }, { webhook: undefined, cron: '0 9 * * *' }, { compact: true }, { limit: 3 }]) {
+      for (const enabled of [true, false]) await expect(save({ ...change, enabled })).rejects.toMatchObject(refused);
+    }
+    // A client from before webhooks leaves `webhook` out: it may pause, and can't turn back on.
+    await fixture.manager.addWebhookCall(named.session.id, id, webhook, { at: new Date().toISOString(), values: [] });
+    await save({ webhook: undefined, enabled: false });
+    expect(await read()).toMatchObject({ enabled: false, webhook, runs: [{ status: 'skipped' }] });
+    await expect(save({ webhook: undefined })).rejects.toMatchObject(refused);
+    await expect(fixture.manager.addWebhookCall(named.session.id, id, webhook, { at: new Date().toISOString(), values: [] })).resolves.toBe(false);
+
+    expect(fixture.manager.webhookTriggerIds()).toEqual(new Set([id]));
+    await fixture.manager.deleteTrigger(selector, id, 'agent');
+    expect(fixture.manager.webhookTriggerIds()).toEqual(new Set());
+  });
+
+  it('keeps a webhook\'s calls with its trigger across a restart, and takes none for an archived or moving Session', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Calls kept' });
+    const selector = { sessionId: named.session.id };
+    const webhook = { from: 'signed' as const, fields: ['type'] };
+    const { trigger } = await fixture.manager.saveTrigger(selector, { name: 'Deploys', prompt: 'Look.', webhook, compact: false, enabled: true }, 'user', { window: true });
+    const call = { at: new Date().toISOString(), values: [{ name: 'type', value: 'deploy.failed' }] };
+    const add = (manager: OrchestrationSessionManager, checked: SessionWebhook = webhook) => manager.addWebhookCall(named.session.id, trigger.id, checked, call);
+    await expect(add(fixture.manager)).resolves.toBe(true);
+    // Changed since the call was checked: it is checked again against what the trigger waits for now.
+    await expect(add(fixture.manager, { from: 'signed', fields: ['type', 'other'] })).resolves.toBe(false);
+
+    const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store);
+    expect((await restarted.get(selector)).triggers).toMatchObject([{ webhook, waiting: { calls: [call], after: expect.any(String) } }]);
+    restarted.holdTimersForMove(named.session.id, true);
+    await expect(add(restarted)).resolves.toBe(false);
+    restarted.holdTimersForMove(named.session.id, false);
+    await restarted.update(selector, { archived: true });
+    await expect(add(restarted)).resolves.toBe(false);
+    expect((await restarted.get(selector)).triggers).toMatchObject([{ enabled: false, runs: [{ status: 'skipped' }] }]);
+    await expect(restarted.addWebhookCall('gone', trigger.id, webhook, call)).resolves.toBe(false);
   });
 
   it('keeps a Session\'s triggers across a restart, and leaves them paused after it is archived and restored', async () => {

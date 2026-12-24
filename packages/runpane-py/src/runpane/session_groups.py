@@ -47,20 +47,23 @@ def run_session_timer(parsed: Any) -> int:
         # send-later is add-trigger --at.
         at = (parsed.group_flags.get("at") or "").strip()
         cron = (parsed.cron or "").strip() if verb == "add-trigger" else ""
+        github = (parsed.group_flags.get("github") or "").strip()
         usage = 'Pass --at "fri 2pm" and --message "<text>".' if verb == "send-later" else 'Pass --at "fri 2pm" (once) or --name <name> --cron "0 9 * * 1-5" (repeats), and --message "<text>".'
-        if not at and not cron:
+        if not at and not cron and not github:
             needs = "--at" if verb == "send-later" else "--at or --cron"
             raise RunpaneError("ERR_RUNPANE_TIME_REQUIRED", f"runpane sessions {verb} needs {needs}. Nothing was scheduled.", usage)
         if at and cron:
             raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions add-trigger takes --at or --cron, not both. Nothing was scheduled.", usage)
-        if cron and not (parsed.name or "").strip():
-            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions add-trigger --cron needs --name. Nothing was added.", usage)
+        if github and (at or cron):
+            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions add-trigger takes --github without --at or --cron. Nothing was scheduled.", 'Pass --name <name> --github <owner/name> --message "<text>".')
+        if (cron or github) and not (parsed.name or "").strip():
+            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", f"runpane sessions add-trigger {'--cron' if cron else '--github'} needs --name. Nothing was added.", usage)
         if not (parsed.message or "").strip():
             raise RunpaneError("ERR_RUNPANE_MESSAGE_REQUIRED", f"runpane sessions {verb} needs --message. Nothing was scheduled.", usage)
         if at:
             request.update({"when": at, "zone": cli_time_zone()})
         request.update({
-            "cron": cron or None, "name": parsed.name, "message": parsed.message, "why": parsed.group_flags.get("why"),
+            "cron": cron or None, "github": github or None, "name": parsed.name, "message": parsed.message, "why": parsed.group_flags.get("why"),
             "compact": parsed.group_flags.get("compact"), "compactMessage": parsed.group_flags.get("compactMessage"),
         })
         times = parsed.group_flags.get("times")

@@ -27,6 +27,7 @@ import {
 } from '../../../shared/types/orchestrationSession';
 import { accountChoicesSchema } from '../../../shared/types/agentAccounts';
 import { triggerNameFrom, type SessionTrigger } from '../../../shared/types/sessionTrigger';
+import { sessionWebhookSchema } from '../../../shared/types/sessionWebhook';
 import { getPaneChatPanelId, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { CONFIGURED_AGENT_IDS, agentLabel, configuredAgentSchema, type ConfiguredAgentId } from '../../../shared/agents';
 
@@ -118,12 +119,17 @@ const setBySchema = boundary.object({
   seen: boundary.optional(boundary.literal(true)),
   stops: boundary.optional(boundary.literal(true)),
 });
+const webhookCallsFields = {
+  calls: boundary.optional(boundary.array(boundary.object({ at: timestampSchema, values: boundary.array(boundary.object({ name: boundary.string, value: boundary.string })) }))),
+  moreCalls: boundary.optional(boundary.number),
+};
 const triggerSchema: BoundarySchema<SessionTrigger> = boundary.object({
   id: boundary.nonEmptyString,
   name: boundary.nonEmptyString,
   prompt: boundary.nonEmptyString,
   cron: boundary.optional(boundary.nonEmptyString),
   at: boundary.optional(timestampSchema),
+  webhook: boundary.optional(sessionWebhookSchema),
   compact: boundary.optional(boundary.literal(true)),
   compactMessage: boundary.optional(boundary.string),
   limit: boundary.optional(boundary.number),
@@ -134,11 +140,15 @@ const triggerSchema: BoundarySchema<SessionTrigger> = boundary.object({
   })),
   enabled: boundary.boolean,
   countedTo: timestampSchema,
+  calledRunAt: boundary.optional(timestampSchema),
+  unsent: boundary.optional(boundary.object(webhookCallsFields)),
   waiting: boundary.optional(boundary.object({
     at: timestampSchema,
     manual: boundary.optional(boundary.literal(true)),
     late: boundary.optional(boundary.enumeration('busy', 'away')),
     compactedAt: boundary.optional(timestampSchema),
+    after: boundary.optional(timestampSchema),
+    ...webhookCallsFields,
   })),
   runs: boundary.array(boundary.object({ at: timestampSchema, status: boundary.enumeration('ok', 'waited', 'skipped', 'failed'), detail: boundary.string })),
   setBy: boundary.optional(setBySchema),

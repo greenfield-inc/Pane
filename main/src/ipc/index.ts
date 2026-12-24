@@ -42,6 +42,7 @@ import { registerSessionImportHandlers } from './sessionImport';
 import { registerSessionMoveHandlers } from './sessionMove';
 import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
 import { registerSessionGroupHandlers } from './sessionGroups';
+import { registerSessionWebhookHandlers } from './sessionWebhooks';
 import { registerExportHandlers } from './export';
 import { registerSetupHandlers } from './setup';
 import { registerTodoHandlers } from './todos';
@@ -216,6 +217,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerSshHostHandlers(ipcMain, services, commandRegistry);
   registerSshRouteHandlers(ipcMain, services, commandRegistry);
   registerOrchestrationSessionHandlers(ipcMain, services, commandRegistry);
+  registerSessionWebhookHandlers(ipcMain, services);
   registerSessionGroupHandlers(ipcMain, services, commandRegistry);
   registerLinkedFileHandlers(services, commandRegistry, notify);
   registerUsageHandlers(ipcMain, commandRegistry);

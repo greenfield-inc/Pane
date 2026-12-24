@@ -78,6 +78,7 @@ import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../..
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
 import type { LoopSchedulePreview, MovedLoopsNotice } from '../../../shared/types/loop';
 import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
+import type { SessionWebhookLink, SessionWebhookSaved, SessionWebhookStatus } from '../../../shared/types/sessionWebhook';
 import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
 import type { AccountId, AccountSignIn, AccountVendor, AgentAccount, AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
@@ -368,6 +369,10 @@ interface ElectronAPI {
     wake?: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     /** Triggers: add (no id) or save one, delete it, run it now; absent on an older host. */
     saveTrigger?: (selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    /** Webhook triggers, for a Session on this computer only; absent in a browser and on a phone. `secret`: the sender's own. */
+    saveWebhook?: (selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }, secret?: string) => Promise<IPCResponse<SessionWebhookSaved>>;
+    webhookStatus?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<SessionWebhookStatus>>;
+    renewWebhook?: (selector: OrchestrationSessionSelector, id: string, secret?: string) => Promise<IPCResponse<SessionWebhookLink>>;
     /** A repeating trigger's cron in words and its next runs, or why it is refused. */
     previewSchedule: (cron: string) => Promise<IPCResponse<LoopSchedulePreview>>;
     deleteTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;

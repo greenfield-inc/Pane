@@ -12,6 +12,7 @@ import { registerPaneChatHandlers } from './paneChat';
 import { registerSshHostHandlers } from './sshHosts';
 import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
 import { registerPermissionHandlers } from './permissions';
+import { registerSessionWebhookHandlers } from './sessionWebhooks';
 import { registerProjectHandlers } from './project';
 import { registerPromptHandlers } from './prompt';
 import { registerScriptHandlers } from './script';
@@ -487,6 +488,14 @@ describe('daemon registry IPC bindings', () => {
 
     expect(registry.listChannels()).toEqual([...ORCHESTRATION_SESSION_CHANNELS].sort());
     expect(ipcMain.boundChannels.sort()).toEqual([...ORCHESTRATION_SESSION_CHANNELS].sort());
+  });
+
+  it('keeps webhook setup to this window: no channel of it is a daemon command an agent, phone or other computer can call', () => {
+    const ipcMain = createIpcMainStub();
+    registerSessionWebhookHandlers(ipcMain, createServicesStub());
+
+    expect(ipcMain.boundChannels.sort()).toEqual(['session-webhooks:renew', 'session-webhooks:save', 'session-webhooks:status']);
+    expect(ipcMain.boundChannels.some(isDaemonOwnedChannel)).toBe(false);
   });
 
   it('keeps actionable Session refusal text and the existing IPC failure shape', async () => {

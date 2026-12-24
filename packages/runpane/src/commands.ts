@@ -279,6 +279,7 @@ export interface ParsedArgs {
     compactMessage?: string;
     trigger?: string;
     times?: string;
+    github?: string;
     compact?: boolean;
     instructions?: boolean;
   };
@@ -350,10 +351,10 @@ const MAX_LOCK_DURATION_MS = 86_400_000;
 const REMOTE_VALUE_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteValue.map((flag) => flag.name));
 const REMOTE_BOOLEAN_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteBoolean.map((flag) => flag.name));
 /** sessions send-later's and groups' value options, and where each is kept. */
-const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'why' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position' | 'compactMessage' | 'trigger' | 'times'>([
+const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'why' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position' | 'compactMessage' | 'trigger' | 'times' | 'github'>([
   ['--at', 'at'], ['--why', 'why'], ['--description', 'description'], ['--icon', 'icon'], ['--color', 'color'],
   ['--instructions-file', 'instructionsFile'], ['--before', 'before'], ['--position', 'position'],
-  ['--compact-message', 'compactMessage'], ['--trigger', 'trigger'], ['--times', 'times'],
+  ['--compact-message', 'compactMessage'], ['--trigger', 'trigger'], ['--times', 'times'], ['--github', 'github'],
 ]);
 /** Flags only some commands own; on any other they are refused rather than ignored. */
 const FLAG_OWNERS = new Map<string, readonly string[]>([
@@ -399,6 +400,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--person-said', ['todos done']],
   ['--until', ['todos snooze', 'sessions snooze', 'sessions add-trigger']],
   ['--times', ['sessions add-trigger']],
+  ['--github', ['sessions add-trigger']],
   ['--at', ['sessions send-later', 'sessions add-trigger']],
   ['--why', ['sessions send-later', 'sessions add-trigger', 'sessions stop-trigger']],
   ['--compact', ['sessions add-trigger']],

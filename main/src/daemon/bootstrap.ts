@@ -129,6 +129,10 @@ import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHos
 import { SessionTimers } from '../services/sessionTimers';
 import { SessionTriggerRunner } from '../services/sessionTriggers';
 import { createTriggerHost } from '../services/sessionTriggerHost';
+import { hostValueBackend } from '../services/paneSecrets';
+import { SessionWebhooks } from '../services/webhooks/sessionWebhooks';
+import { webhookOrigin } from '../services/webhooks/webhookOrigin';
+import { WebhookRoute } from './webhookRoute';
 import { thisMachineName } from '../services/approvals/approvalStore';
 import { claudeCheckBacks } from '../services/claudePrompts/claudeCheckBacks';
 import { AutoPauser } from '../services/autoPause';
@@ -863,7 +867,20 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     powerMonitor.on('suspend', () => relayHost.suspend());
     powerMonitor.on('resume', () => relayHost.resume());
   }
-  const remoteTransportController = new PaneRemoteTransportController(commandRegistry, configManager, analyticsManager, isForwardedPort, options.app.getVersion(), relayHost?.pairing, workspaceHost.glasses);
+  // Webhook triggers: signed calls reach them through the relay, which can't read them (docs/SESSIONS.md).
+  const webhookLog = (message: string, error?: Error) => logger.warn(message, error);
+  const sessionWebhooks = new SessionWebhooks({
+    sessions: orchestrationSessionManager,
+    values: hostValueBackend(),
+    file: path.join(getAppDirectory(), 'webhook-calls.json'),
+    origin: () => webhookOrigin(relayHost?.service.getStatus() ?? null),
+    log: webhookLog,
+  });
+  services.sessionWebhooks = sessionWebhooks;
+  sessionWebhooks.forgetDeleted(listener => orchestrationSessionManager.on('changed', listener));
+  const remoteTransportController = new PaneRemoteTransportController(
+    commandRegistry, configManager, analyticsManager, isForwardedPort, options.app.getVersion(), relayHost?.pairing, workspaceHost.glasses, new WebhookRoute(sessionWebhooks, webhookLog),
+  );
   const remoteHostTailnetMonitor = new RemoteHostTailnetMonitor(configManager);
   try {
     paneDaemonServer = new PaneDaemonServer(commandRegistry, getAppDirectory());

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PaneError } from '../../../shared/paneError';
 import { triggerFailed, type SessionTrigger, type SessionTriggerInput, type SessionTriggerSent } from '../../../shared/types/sessionTrigger';
+import { webhookRunNow, withWebhookCall } from './webhooks/webhookRuns';
 import { SessionTriggerRunner, computedTrigger, pausedTrigger, savedTrigger, stoppedTrigger, takeDue, type SessionWithTriggers, type TriggerSend } from './sessionTriggers';
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
@@ -75,6 +76,94 @@ describe('takeDue', () => {
   it('keeps ten runs', () => {
     const next = takeDue(trigger({ cron: '0 * * * *' }), at(16, 8), MACHINE);
     expect(next?.runs).toHaveLength(10);
+  });
+});
+
+describe('a webhook trigger', () => {
+  const webhook = { from: 'github' as const, repository: 'octo-org/example-app', result: 'failure' as const };
+  const hook = (fields: Partial<SessionTrigger> = {}) => trigger({ id: 'w1', name: 'CI broke on main', prompt: 'Find the cause.', cron: undefined, webhook, ...fields });
+  const call = (id: string) => ({ at: iso(at(15, 7, 30)), values: [{ name: 'run id', value: id }] });
+  const MINUTE = 60_000;
+
+  it('never comes due by the clock', () => {
+    expect(takeDue(hook(), at(30, 8), MACHINE)).toBeNull();
+    expect(computedTrigger(hook(), at(15, 8))).toMatchObject({ nextRunAt: undefined, scheduleText: 'When a workflow fails on the default branch of octo-org/example-app' });
+  });
+
+  it('waits a minute for more calls, sends one message for them all, and runs again ten minutes later at the soonest', async () => {
+    const { session, sent, notes, runner, pass } = setupRunner([hook()], []);
+    const arrive = (id: string, ms: number) => { session.triggers = [withWebhookCall(session.triggers[0], call(id), at(15, 7, 30) + ms)]; };
+    arrive('1', 0);
+    await pass(30_000);
+    expect(sent).toEqual([]);
+    expect(runner.soonest()).toBe(at(15, 7, 31));
+    for (const id of ['2', '3', '4', '5', '6', '7']) arrive(id, 30_000);
+    await pass(30_000);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/^Find the cause\.\n\n\(Pane trigger "CI broke on main", started by 7 webhook calls, the last 5 shown\./);
+    expect(sent[0]).not.toContain('"2"');
+    expect(sent[0]).toContain('call 7, received');
+    expect(notes).toMatchObject([{ name: 'CI broke on main', text: sent[0] }]);
+    expect(session.triggers[0]).toMatchObject({ calledRunAt: iso(at(15, 7, 31)), runs: [{ status: 'ok' }] });
+    expect(session.triggers[0].waiting).toBeUndefined();
+
+    arrive('8', 2 * MINUTE);
+    await pass(5 * MINUTE);
+    expect(sent).toHaveLength(1);
+    await pass(5 * MINUTE);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('gives a call that comes while its run goes out a run of its own, and keeps the calls of a run that failed for the next', async () => {
+    let answer: (send: TriggerSend) => void = () => undefined;
+    const going = new Promise<TriggerSend>(resolve => { answer = resolve; });
+    const { session, sent, pass } = setupRunner([hook({ waiting: { at: iso(at(15, 7, 29)), calls: [call('1')] } })], [going]);
+    const first = pass();
+    await Promise.resolve();
+    session.triggers = [withWebhookCall(session.triggers[0], call('2'), at(15, 7, 30))];
+    answer({ state: 'sent' });
+    await first;
+    expect(sent[0]).toContain('"1"');
+    expect(sent[0]).not.toContain('"2"');
+    expect(session.triggers[0].waiting).toEqual({ at: iso(at(15, 7, 30)), after: iso(at(15, 7, 40)), calls: [call('2')] });
+
+    const second = setupRunner([hook({ waiting: { at: iso(at(15, 7, 29)), calls: [call('3')], moreCalls: 2 } })], [{ state: 'failed', reason: 'It is signed out.' }]);
+    await second.pass();
+    expect(second.session.triggers[0]).toMatchObject({ unsent: { calls: [call('3')], moreCalls: 2 }, runs: [{ status: 'failed', detail: 'It is signed out.' }] });
+    expect(second.session.triggers[0].waiting).toBeUndefined();
+    const again = webhookRunNow(second.session.triggers[0], at(15, 7, 32));
+    expect(again).toMatchObject({ waiting: { manual: true, calls: [call('3')], moreCalls: 2 } });
+    expect(again.unsent).toBeUndefined();
+    // Paused, what was kept goes.
+    expect(pausedTrigger(second.session.triggers[0]).unsent).toBeUndefined();
+  });
+
+  it('paused, skips the run its calls were waiting for', () => {
+    const paused = pausedTrigger(withWebhookCall(hook(), call('1'), at(15, 7, 30)));
+    expect(paused).toMatchObject({ enabled: false, runs: [{ status: 'skipped', detail: 'Paused before it was sent' }] });
+    expect(paused.waiting).toBeUndefined();
+    // Also when Run now was pressed first: a call that joined it makes it a run a pause stops.
+    expect(pausedTrigger(withWebhookCall(webhookRunNow(hook(), at(15, 7, 29)), call('1'), at(15, 7, 30))).waiting).toBeUndefined();
+  });
+
+  it('can stop by itself, and says how before anything from outside', async () => {
+    const { session, sent, pass } = setupRunner([hook({ limit: 1, waiting: { at: iso(at(15, 7, 29)), calls: [call('1')] } })], []);
+    await pass();
+    expect(sent[0].indexOf('stop-trigger')).toBeLessThan(sent[0].indexOf('[outside data'));
+    expect(session.triggers[0]).toMatchObject({ enabled: false, stopped: { by: 'limit' }, sentRuns: 1 });
+  });
+
+  it('is saved with a repository it can read and nothing else that starts it', () => {
+    const session = { name: 'Docs', agent: 'claude' as const, triggers: [trigger()] };
+    const base: SessionTriggerInput = { name: 'CI broke on main', prompt: 'Find the cause.', webhook, compact: false, enabled: true };
+    const code = (fields: Partial<SessionTriggerInput>) => { try { savedTrigger('w2', { ...base, ...fields }, undefined, session, at(15, 8)); return 'saved'; } catch (error) { return error instanceof PaneError ? error.code : error; } };
+    expect(savedTrigger('w2', { ...base, webhook: { ...webhook, repository: ' https://github.com/octo-org/example-app.git ', branch: ' ' } }, undefined, session, at(15, 8)).webhook).toEqual(webhook);
+    expect(code({ cron: '0 9 * * 1' })).toBe('ERR_TRIGGER_SCHEDULE');
+    expect(code({ name: '' })).toBe('ERR_TRIGGER_NAME');
+    expect(code({ name: 'morning brief' })).toBe('ERR_TRIGGER_NAME_TAKEN');
+    for (const repository of ['', 'example-app', 'octo-org/..', 'octo org/app', 'octo-org/app;rm', '-x/app']) expect(code({ webhook: { ...webhook, repository } })).toBe('ERR_TRIGGER_WEBHOOK');
+    for (const branch of ['a b', '-x', '../main', 'a..b', 'main;ls', '$(id)']) expect(code({ webhook: { ...webhook, branch } })).toBe('ERR_TRIGGER_WEBHOOK');
+    for (const fields of [['data.apiKey'], ['token'], ['a b;c'], Array.from({ length: 9 }, (_, index) => `f${index}`)]) expect(code({ webhook: { from: 'signed', fields } })).toBe('ERR_TRIGGER_WEBHOOK');
   });
 });
 

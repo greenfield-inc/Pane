@@ -5,6 +5,7 @@
  */
 
 import { agentConfig } from '../agents';
+import type { SessionWebhook, SessionWebhookEvent } from './sessionWebhook';
 
 /** The daemon feature of a Pane whose triggers can stop by themselves; an older one would drop the limit. */
 export const TRIGGER_STOPS_FEATURE = 'trigger-stops';
@@ -23,7 +24,7 @@ export function agentCompactsWithMessage(agent: string): boolean {
   return agentConfig(agent)?.compact === 'message';
 }
 
-/** What a person (or `sessions add-trigger`) saves: `at` for once, or `cron` to repeat. */
+/** What a person (or `sessions add-trigger`) saves: `at` for once, `cron` to repeat, or `webhook` for each call from outside. */
 export interface SessionTriggerInput {
   /** Optional for once: the message's first words name it. */
   name?: string;
@@ -32,6 +33,8 @@ export interface SessionTriggerInput {
   cron?: string;
   /** Once: when, ISO 8601. */
   at?: string;
+  /** What a signed call from outside must say. Its address and secret are never stored here (services/webhooks). */
+  webhook?: SessionWebhook;
   compact: boolean;
   /** Added after `/compact`: how to compact. */
   compactMessage?: string;
@@ -95,6 +98,11 @@ export interface SessionTriggerWaiting {
   late?: 'busy' | 'away';
   /** When `/compact` went to the agent; the prompt follows once that ends. */
   compactedAt?: string;
+  /** A webhook's run goes no sooner than this, so calls close together share it. ISO 8601. */
+  after?: string;
+  /** The calls this run is for, oldest first, and how many more came. */
+  calls?: SessionWebhookEvent[];
+  moreCalls?: number;
 }
 
 /** Why a trigger stopped by itself: its last allowed run was sent, or the agent (or a person, on the command line) said it's done. */
@@ -120,6 +128,10 @@ export interface SessionTrigger extends Omit<SessionTriggerInput, 'compact' | 'n
   setBy?: SessionTriggerSetBy;
   /** Scheduled times up to this one are dealt with. ISO 8601. */
   countedTo: string;
+  /** When a webhook's last run went out or failed. ISO 8601. */
+  calledRunAt?: string;
+  /** The calls of a webhook's run that failed: its next run is for them too. */
+  unsent?: Pick<SessionTriggerWaiting, 'calls' | 'moreCalls'>;
   waiting?: SessionTriggerWaiting;
   /** Newest first. */
   runs: SessionTriggerRun[];

@@ -67,6 +67,7 @@ import { RecentWrites, type InvokeAnswer } from './recentWrites';
 import type { ForwardedClient } from './relay/computerTlsServer';
 import { RENEWAL_PATH, type RenewalAnswer } from './relay/linkRenewal';
 import { trackPairingCompleted, type PairingRouteKind } from '../services/pairingAnalytics';
+import { WebhookRoute } from './webhookRoute';
 import { REMOTE_WRITES_BUSY_CODE } from '../../../shared/remoteClient/readChannels';
 
 interface RemoteHttpAddress {
@@ -261,6 +262,8 @@ interface PaneRemoteHttpApiServerOptions {
   paneVersion?: string;
   /** QR pairing's `POST /pair/exchange`: trades a one-time secret for a client token. */
   pairing?: PairingRoute;
+  /** Signed calls from outside to webhook triggers. Never on a workspace listener. */
+  webhooks?: WebhookRoute;
   /**
    * Admits the Pane glasses app on this paired listener, which phones reach through the relay, with
    * a per-device token. Paired phones and linked computers pair, list and revoke glasses here.
@@ -403,6 +406,7 @@ export class PaneRemoteHttpApiServer {
   private stopWatchingGlassesRevokes: (() => void) | null = null;
   private readonly paneVersion?: string;
   private readonly pairing?: PairingRoute;
+  private readonly webhooks?: WebhookRoute;
 
   constructor(
     private readonly commandRegistry: PaneCommandRegistry,
@@ -417,6 +421,7 @@ export class PaneRemoteHttpApiServer {
     this.deepgramListenEndpoint = options.deepgramListenEndpoint ?? DEEPGRAM_LISTEN_ENDPOINT;
     this.paneVersion = options.paneVersion;
     this.pairing = options.pairing;
+    this.webhooks = options.workspace ? undefined : options.webhooks;
     this.glasses = options.workspace?.glasses ?? options.glasses;
     this.daemonEventSink = createFanoutEventSink([
       {
@@ -894,6 +899,11 @@ export class PaneRemoteHttpApiServer {
       }
     }
     const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+
+    if (this.webhooks && WebhookRoute.matches(url.pathname)) {
+      await this.webhooks.handle(request, response, url.pathname);
+      return;
+    }
 
     if (request.method === 'OPTIONS') {
       response.writeHead(204, withCorsHeaders());

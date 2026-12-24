@@ -1891,21 +1891,23 @@ export function registerRunpaneHandlers(
     const input = decodeBoundary(request, runpaneAddTriggerSchema);
     const verb = action.split(':')[1];
     if (!input.message?.trim()) throw new PaneError('ERR_RUNPANE_MESSAGE_REQUIRED', `runpane sessions ${verb} needs --message. Nothing was scheduled.`, 'Pass --message "<text>" with --at "fri 2pm" (once) or --cron "0 9 * * 1-5" (repeats).');
-    if ((input.when === undefined) === (input.cron === undefined)) {
-      throw new PaneError('ERR_RUNPANE_TRIGGER_FIELDS', `runpane sessions ${verb} needs --at (once) or --cron (repeats), not both. Nothing was scheduled.`, 'Pass --at "fri 2pm" to send it once, or --name <name> --cron "0 9 * * 1-5" to repeat it.');
+    if ([input.when, input.cron, input.github].filter(when => when !== undefined).length !== 1) {
+      throw new PaneError('ERR_RUNPANE_TRIGGER_FIELDS', `runpane sessions ${verb} needs one of --at (once), --cron (repeats) or --github (when CI fails). Nothing was scheduled.`, 'Pass --at "fri 2pm" to send it once, or --name <name> --cron "0 9 * * 1-5" to repeat it.');
     }
     const manager = requireOrchestrationSessionManager(services);
     const reading = input.when === undefined ? undefined : readRunpaneWhen(services, input.when, input.zone, '--at');
+    const webhook = input.github === undefined ? undefined : { from: 'github' as const, repository: input.github, result: 'failure' as const };
+    // A webhook trigger from the command line is a proposal, whoever runs it: only the person turns one on, in Pane.
     const { session: record, trigger } = await manager.saveTrigger(runpaneTimerSession(manager, input), {
-      name: input.name, prompt: input.message, cron: input.cron, at: reading && new Date(reading.at).toISOString(),
-      compact: input.compact === true, compactMessage: input.compactMessage, limit: input.limit, until: input.until, enabled: true, why: input.why,
-    }, input.callerPanelId ? 'agent' : 'user');
+      name: input.name, prompt: input.message, cron: input.cron, at: reading && new Date(reading.at).toISOString(), webhook,
+      compact: input.compact === true, compactMessage: input.compactMessage, limit: input.limit, until: input.until, enabled: !webhook, why: input.why,
+    }, input.callerPanelId || webhook ? 'agent' : 'user');
     const next = trigger.nextRunAt ? runpaneWhenText(Date.parse(trigger.nextRunAt), input.zone) : undefined;
     return {
       ok: true, sessionId: record.id, sessionName: record.name, triggerId: trigger.id,
       ...(trigger.nextRunAt && { at: trigger.nextRunAt }), ...(reading && { reading: reading.label }),
-      message: reading
-        ? `Will send the message to Session ${record.name} at ${next}, once.`
+      message: webhook ? `Proposed the trigger ${trigger.name} in Session ${record.name}. It is off until the person turns it on: Triggers… on the Session, in Pane on the computer that runs it.`
+        : reading ? `Will send the message to Session ${record.name} at ${next}, once.`
         : `Added the trigger ${trigger.name} to Session ${record.name}${next ? `. It runs next at ${next}` : ''}.${trigger.limit !== undefined || trigger.until !== undefined ? ` ${triggerStopsText(trigger, agentLabel(record.agent))}.` : ''}`,
       nextCommand: `runpane sessions remove-trigger --session ${record.id} --trigger ${trigger.id}`,
     };
@@ -8407,6 +8409,7 @@ const runpaneAddTriggerSchema = boundary.object({
   callerPaneId: boundary.optional(boundary.nonEmptyString),
   name: boundary.optional(boundary.string),
   cron: boundary.optional(boundary.nonEmptyString),
+  github: boundary.optional(boundary.nonEmptyString),
   when: boundary.optional(boundary.nonEmptyString),
   zone: boundary.optional(boundary.nonEmptyString),
   why: boundary.optional(boundary.string),

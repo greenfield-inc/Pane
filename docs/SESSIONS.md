@@ -1171,8 +1171,8 @@ now are in a Session's menu for every computer's Sessions.
 ## Triggers
 
 A **trigger** sends a Session's agent a message, as if you had typed it there,
-**once** at a time or **on repeat**. You or the agent can set one, and a Session
-can have several. Right-click a Session and choose **Triggers…** (in the
+**once** at a time, **on repeat**, or [when a webhook calls](#triggers-from-a-webhook).
+You or the agent can set one, and a Session can have several. Right-click a Session and choose **Triggers…** (in the
 Sessions sidebar or **All machines**), or click its bolt, for the list. With none
 yet, it opens straight on a new one.
 
@@ -1276,9 +1276,78 @@ runpane sessions add-trigger --session "Docs sweep" --at "fri 2pm" --message "Po
 runpane sessions add-trigger --session "Docs sweep" --name "weekly-notes" --cron "0 9 * * 1" --message "Write this week's release notes" [--compact]
 runpane sessions add-trigger --session "Docs sweep" --name "supplier-file" --cron "0 9 * * *" --times 4 --until "the file is here" --message "Look for the price file"
 runpane sessions stop-trigger --session "Docs sweep" --trigger "supplier-file" --why "The file arrived"
+runpane sessions add-trigger --session "Docs sweep" --name "ci-on-main" --github octo-org/example-app --message "Find why CI failed"   # a proposal, off until you turn it on
 runpane sessions send-later --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"   # the same as add-trigger --at
 runpane sessions remove-trigger --session "Docs sweep" --trigger "weekly-notes"
 ```
+
+### Triggers from a webhook
+
+A trigger can also run when something outside calls this computer: GitHub says a
+workflow failed, or another app says a deploy went wrong. There are none until
+you make one, in Pane's window on the computer that runs the Session. It needs
+phone access (**Settings › Remote Access**), which gives the computer the address
+that outside calls come to.
+
+**When CI breaks on main:**
+
+1. Open **Triggers…** on a Session that works in the repository, choose **New
+   trigger**, and press **when CI breaks** under **When**. Pane fills in a name
+   and a message that finds the cause and opens a draft pull request.
+2. Type the repository, change the message to your liking, and press **Create
+   address**. Pane shows an address and a secret. The secret shows only this once.
+3. In the repository on GitHub, open **Settings › Webhooks › Add webhook**. Paste
+   the address into **Payload URL** and the secret into **Secret**, set **Content
+   type** to `application/json`, choose **Let me select individual events**, turn
+   off **Pushes** and turn on **Workflow runs**.
+
+GitHub sends a test call at once; it shows under **Recent calls** in the trigger.
+
+**Another app** works when it signs the way
+[Standard Webhooks](https://www.standardwebhooks.com) says: `webhook-id`,
+`webhook-timestamp` and `webhook-signature` headers. Press **when another app
+calls** and list up to 8 fields of its JSON that the agent may see, such as
+`type, data.status`. If the sender makes its own secret, paste that in.
+
+**What keeps it safe:**
+
+- **Every call must be signed** with the trigger's secret. An address alone starts
+  nothing. A wrong address, a wrong signature and a trigger that is paused or
+  deleted all get the same "Not found".
+- **Your message is the instruction.** The call never is. The agent gets a few
+  short values after your message, marked as text from outside. For GitHub these
+  are the repository, workflow, branch, commit, run, attempt, result and a link
+  Pane builds itself. Commit messages, pull request titles and the rest of the call
+  are left out.
+- **Only what you asked for counts:** that repository, that branch and that result.
+  Runs from forks and pull requests never count, because anyone can cause those.
+- **A call counts once,** also when it is sent again later. A GitHub run that ended
+  over a day ago is refused, as is another app's call signed over 5 minutes ago.
+- **A flood is one run.** Calls within a minute share a run, runs are at least 10
+  minutes apart, and calls in between join the next one. Over 60 accepted calls an
+  hour or 1 MB a call, Pane refuses them.
+- **Only you turn one on,** change it or make a new secret, and only in Pane's
+  window on that computer. An agent can't, and neither can `runpane`, a phone or a
+  linked computer. All of them can pause or delete one, which stops it at once. An
+  agent can propose one (`runpane sessions add-trigger --github <owner/name>`): it
+  is off, and **Review** in the list shows its message and what it waits for.
+- **The run has the rights the Session already has,** no more.
+- **The secret** is kept with your other secrets, encrypted, and is never in the
+  Session, a log, a message or a sync to another computer. **New address and
+  secret** replaces both; the old ones stop at once.
+
+**Recent calls** in the trigger lists what came and what became of it: accepted,
+filtered, repeated or refused, and why.
+
+**While the computer is off or asleep, calls are lost.** The relay passes calls
+through encrypted and can't keep them. On GitHub, **Recent Deliveries** can send
+one again within a day of the run. For a repository that matters, add a second
+trigger such as `weekdays at 9` that checks whether main is green. A call that
+came while the agent was busy is kept, also across a restart.
+
+A Session that moves to another computer keeps the trigger, but the address stays
+behind: open the trigger there and make a new one. Phones show the trigger's name
+but can't set one up.
 
 **Agents may set triggers by themselves**, once or repeating, to come back to
 something later (a build, a reply, a file that isn't there yet). Run from a

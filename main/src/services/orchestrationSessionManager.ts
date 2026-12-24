@@ -22,6 +22,8 @@ import { decodeChatPanelState } from './chatTabs/state';
 import { getChatTabManager } from './chatTabs';
 import { computedTrigger, pausedTrigger, savedTrigger, stoppedTrigger, type SessionWithTriggers } from './sessionTriggers';
 import { TRIGGER_SENT_KEPT, triggerNameFrom, type SessionTrigger, type SessionTriggerInput, type SessionTriggerSent, type SessionTriggerSetBy } from '../../../shared/types/sessionTrigger';
+import { sameWebhook, type SessionWebhook, type SessionWebhookEvent } from '../../../shared/types/sessionWebhook';
+import { webhookRunNow, withWebhookCall } from './webhooks/webhookRuns';
 import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
 import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness, panePluginProblem } from './agentFarm/bundledAgentFarm';
 import { ReceiptHashes, snapshotLocation, snapshotPluginHashes, type SessionSnapshot } from './agentFarm/sessionSnapshot';
@@ -420,8 +422,9 @@ export class OrchestrationSessionManager extends EventEmitter {
   /**
    * Adds a trigger, or with `id` saves one: its settings, and whether it is on (docs/SESSIONS.md, "Triggers").
    * One an agent adds (`source: 'agent'`) records the agent and why, and shows in blue until the person sees it.
+   * Webhook triggers are turned on and changed only by Pane's own `window` (ipc/sessionWebhooks.ts).
    */
-  async saveTrigger(selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string; why?: string }, source: OrchestrationActivity['source']): Promise<{ session: OrchestrationSessionRecord; trigger: SessionTrigger }> {
+  async saveTrigger(selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string; why?: string }, source: OrchestrationActivity['source'], { window = false } = {}): Promise<{ session: OrchestrationSessionRecord; trigger: SessionTrigger }> {
     const id = input.id ?? randomUUID();
     const session = await this.changeTimers(selector, current => {
       if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so its triggers can't be changed.`, 'Restore it first.');
@@ -432,7 +435,10 @@ export class OrchestrationSessionManager extends EventEmitter {
       const setBy: SessionTriggerSetBy = source === 'agent'
         ? { by: 'agent', at: new Date().toISOString(), agent: agentConfig(current.agent)?.label ?? 'The agent', ...(why && { why }), ...((input.limit || input.until) && { stops: true }) }
         : { by: 'person', at: new Date().toISOString() };
-      const trigger = savedTrigger(id, input, previous, current, Date.now(), setBy);
+      // An older client doesn't know of `webhook`, so it leaves it out.
+      const asked = previous?.webhook && !input.webhook && input.cron === undefined && input.at === undefined ? { ...input, webhook: previous.webhook } : input;
+      const saved = savedTrigger(id, asked, previous, current, Date.now(), setBy);
+      const trigger = window || (!saved.webhook && !previous?.webhook) ? saved : webhookSavedElsewhere(saved, previous, current.name, source);
       const next = { ...current, triggers: previous ? triggers.map(item => item.id === id ? trigger : item) : [...triggers, trigger] };
       const did = !previous ? 'Added' : previous.enabled === trigger.enabled ? 'Changed' : trigger.enabled ? 'Turned on' : 'Paused';
       return { next, message: `${did} trigger ${trigger.name}.`, source };
@@ -460,7 +466,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     return this.changeTimers(selector, current => {
       const trigger = current.triggers?.find(item => item.id === id);
       if (!trigger) throw triggerGone(current.name);
-      if (trigger.cron === undefined) throw new PaneError('ERR_TRIGGER_ONCE', `The trigger ${trigger.name} runs once, so there is nothing to stop. Nothing was changed.`, 'To cancel it, delete it with `runpane sessions remove-trigger`.');
+      if (trigger.at !== undefined) throw new PaneError('ERR_TRIGGER_ONCE', `The trigger ${trigger.name} runs once, so there is nothing to stop. Nothing was changed.`, 'To cancel it, delete it with `runpane sessions remove-trigger`.');
       if (trigger.stopped && trigger.stopped.by !== 'limit') return null;
       const said = why?.replace(/\s+/g, ' ').trim();
       const stopped = {
@@ -478,9 +484,9 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so its triggers can't run.`, 'Restore it first.');
       const trigger = current.triggers?.find(item => item.id === id);
       if (!trigger) throw triggerGone(current.name);
-      if (trigger.waiting) return null;
-      const waiting = { at: new Date().toISOString(), manual: true as const };
-      return { next: { ...current, triggers: current.triggers?.map(item => item.id === id ? { ...item, waiting } : item) }, message: `Ran trigger ${trigger.name} now.`, source: 'user' };
+      if (trigger.waiting && !trigger.waiting.after) return null;
+      const run = trigger.webhook ? webhookRunNow(trigger, Date.now()) : { ...trigger, waiting: { at: new Date().toISOString(), manual: true as const } };
+      return { next: { ...current, triggers: current.triggers?.map(item => item.id === id ? run : item) }, message: `Ran trigger ${trigger.name} now.`, source: 'user' };
     });
   }
 
@@ -511,6 +517,25 @@ export class OrchestrationSessionManager extends EventEmitter {
     }).catch(error => {
       if (!(error instanceof PaneError && error.code === 'ERR_SESSION_NOT_FOUND')) throw error;
     });
+  }
+
+  /** A signed call joins the trigger's next run. False when the trigger was turned off, changed or deleted since the call was `checked`. */
+  async addWebhookCall(sessionId: string, id: string, checked: SessionWebhook, call: SessionWebhookEvent): Promise<boolean> {
+    let added = false;
+    await this.changeTimers({ sessionId }, current => {
+      const trigger = current.triggers?.find(item => item.id === id);
+      if (!trigger?.enabled || current.archived === true || current.move || this.movingNow.has(current.id) || !sameWebhook(trigger.webhook, checked)) return null;
+      added = true;
+      return { next: { ...current, triggers: current.triggers?.map(item => item.id === id ? withWebhookCall(item, call, Date.now()) : item) }, message: '', source: 'system' };
+    }).catch(error => {
+      if (!(error instanceof PaneError && error.code === 'ERR_SESSION_NOT_FOUND')) throw error;
+    });
+    return added;
+  }
+
+  /** The webhook triggers of every Session here, archived ones too: what may keep an address and secret. None for a Session that moved away. */
+  webhookTriggerIds(): Set<string> {
+    return new Set(this.store.read().sessions.filter(session => session.move?.state !== 'moved').flatMap(session => (session.triggers ?? []).filter(trigger => trigger.webhook).map(trigger => trigger.id)));
   }
 
   /** Every live Session's triggers, for the host's timer; none for a Session being moved. */
@@ -3679,6 +3704,21 @@ function wakeInPlace(record: OrchestrationSessionRecord): void {
   if (!snooze) return;
   delete record.snooze;
   if (snooze.message) record.triggers = [...(record.triggers ?? []), onceTriggerNow(snooze.message, snooze.at)];
+}
+
+/**
+ * A webhook trigger lets something outside start an agent, so only the person turns one on or changes it, in Pane's
+ * window. Everyone else (an agent, `runpane`, a phone, another computer) may pause one, and an agent may propose one, off.
+ */
+function webhookSavedElsewhere(saved: SessionTrigger, previous: SessionTrigger | undefined, session: string, source: OrchestrationActivity['source']): SessionTrigger {
+  if (!saved.enabled) {
+    if (!previous && source === 'agent') return saved;
+    const same = previous?.webhook && sameWebhook(saved.webhook, previous.webhook)
+      && saved.name === previous.name && saved.prompt === previous.prompt && saved.compact === previous.compact && saved.compactMessage === previous.compactMessage
+      && saved.limit === previous.limit && saved.until === previous.until;
+    if (previous && same) return previous.enabled ? pausedTrigger(previous) : previous;
+  }
+  throw new PaneError('ERR_TRIGGER_WEBHOOK_WINDOW', `Only the person can turn on or change a webhook trigger, in Pane on the computer that runs Session ${session}. Nothing was saved.`, 'There, open Triggers… on the Session. A webhook trigger can be paused or deleted from anywhere.');
 }
 
 /** A message to send now, as a once trigger the person set at `setAt`. */

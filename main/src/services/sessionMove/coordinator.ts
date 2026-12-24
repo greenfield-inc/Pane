@@ -39,6 +39,7 @@ import { databaseService } from '../database';
 import { locateConversation } from './conversations';
 import { createBundle, createSnapshot, ignoredPaths, putBackRef } from './gitSnapshot';
 import { TRIGGER_STOPS_FEATURE } from '../../../../shared/types/sessionTrigger';
+import { TRIGGER_WEBHOOKS_FEATURE } from '../../../../shared/types/sessionWebhook';
 import { agentFarmProfiles, cliVersion, type TargetPreflight, type TargetStatus } from './importer';
 import { heldBackChecks, sessionApprovals, tabAgentFarmLaunch, type SessionApprovals } from './rules';
 import { profilesOn } from '../agentFarm/profilesFeature';
@@ -382,6 +383,13 @@ export class MoveCoordinator {
       if (stops.length && !features.includes(TRIGGER_STOPS_FEATURE)) {
         const names = stops.map(trigger => `“${trigger.name}”`).join(', ');
         checks.push({ id: 'trigger-stops', level: 'block', title: `Update Pane on ${target}`, detail: `Pane on ${target} is too old to stop a trigger by itself, so ${names} would lose ${stops.length === 1 ? 'its limit' : 'their limits'} there. Update it there, then check again.` });
+      }
+      const webhooks = (record.triggers ?? []).filter(trigger => trigger.webhook).map(trigger => `“${trigger.name}”`);
+      if (webhooks.length > 0) {
+        const [these, stop, need] = webhooks.length === 1 ? ['webhook trigger', 'stops', 'needs a new address'] : ['webhook triggers', 'stop', 'need new addresses'];
+        checks.push(features.includes(TRIGGER_WEBHOOKS_FEATURE)
+          ? { id: 'trigger-webhooks', level: 'warning', title: `The ${these} ${webhooks.join(', ')} ${stop} working until set up again`, detail: `Outside calls come to this computer’s address, so there ${webhooks.length === 1 ? 'it' : 'they'} ${need}. After the move, open Triggers… on the Session in Pane on ${target}.` }
+          : { id: 'trigger-webhooks', level: 'block', title: `Update Pane on ${target}`, detail: `Pane on ${target} is too old for the ${these} ${webhooks.join(', ')}. Update it there, or delete the ${these} here, then check again.` });
       }
       const db = new FileVersions(() => databaseService.getDb());
       const kept = [record.internalSessionId, ...this.memberPaneIds(record)].reduce((count, paneId) => count + db.countOpen(paneId), 0);

@@ -12,6 +12,7 @@ import type { RemoteDaemonHostConfig } from '../../../shared/types/remoteDaemon'
 import type { PaneCommandRegistry } from './commandRegistry';
 import { PaneRemoteHttpApiServer, type PairingRoute } from './httpApiServer';
 import type { GlassesAccess } from './glassesAccess';
+import type { WebhookRoute } from './webhookRoute';
 import { remoteHostRuntimeStateStore } from './remoteHostRuntimeState';
 import { getMobilePushSender, type MobilePushSender } from './mobilePushSender';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -69,6 +70,7 @@ export class PaneRemoteTransportController {
     private readonly paneVersion?: string,
     private readonly pairing?: PairingRoute,
     private readonly glasses?: GlassesAccess,
+    private readonly webhooks?: WebhookRoute,
   ) {
     this.mobilePushSender = getMobilePushSender(configManager);
   }
@@ -136,6 +138,7 @@ export class PaneRemoteTransportController {
         paneVersion: this.paneVersion,
         pairing: this.pairing,
         glasses: this.glasses,
+        webhooks: this.webhooks,
       });
       try {
         await remoteHttpApiServer.start();
