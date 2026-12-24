@@ -977,6 +977,7 @@ export function registerRunpaneHandlers(
         note: optionalLockText(normalized.note),
         owner,
         sessionId,
+        signal: paneCommandSignal(),
       });
     }, result => ({ paneId: result.lock.owner.paneId, panelId: result.lock.owner.panelId, timedOut: result.ok ? undefined : result.timedOut }));
   });

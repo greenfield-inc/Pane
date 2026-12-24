@@ -11157,6 +11157,20 @@ describe('runpane IPC handlers', () => {
         .resolves.toMatchObject({ ok: true, released: true, forced: false });
     });
 
+    it('gives the lock to nobody whose command is gone', async () => {
+      const registry = createRegistry(createLockServices());
+      const holder = { name: 'testing-account', ttlMs: 60_000, owner: { label: 'first' } };
+      await registry.invoke('runpane:locks:acquire', [holder]);
+      const command = new AbortController();
+      const waiting = registry.invokeConnected('runpane:locks:acquire', [{ ...holder, waitMs: 60_000, owner: { label: 'stopped' } }], command.signal);
+      await new Promise(resolve => setImmediate(resolve));
+      command.abort();
+      await expect(waiting).resolves.toMatchObject({ ok: false, heldBy: { label: 'first' } });
+
+      await registry.invoke('runpane:locks:release', [holder]);
+      await expect(registry.invoke('runpane:locks:list')).resolves.toMatchObject({ locks: [] });
+    });
+
     it('waits in the daemon and is granted the lock when the holder releases', async () => {
       const registry = createRegistry(createLockServices());
       await registry.invoke('runpane:locks:acquire', [{ name: 'testing-account', ttlMs: 60_000, owner: { label: 'first' } }]);
