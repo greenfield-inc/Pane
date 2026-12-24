@@ -3,6 +3,7 @@ import { encodeGlassesPairingCode } from '../../shared/types/glasses';
 import type { NotifyItem, NotifySharedState } from '../../shared/types/notify';
 import { boundary, decodeBoundary, type JsonValue } from '../../shared/validation/boundaryDecoder';
 import { HostHub, STORAGE_KEY, pairComputers, pairedSaver, readPaired, type HostDeps, type PairedComputer } from '../src/host';
+import { cardsFromNotify } from '../src/model';
 import type { Cancel } from '../src/timers';
 
 interface Seen {
@@ -29,6 +30,8 @@ class FakeHost {
   originRemoved = false;
   /** Commands this host's Pane doesn't let glasses run, as an older Pane refuses them. */
   readonly refusedChannels = new Set<string>();
+  /** When set, the host runs each request id once and says so, as a current Pane does: writes are then resent through a drop. */
+  deduplicates = false;
   private streams: Array<ReadableStreamDefaultController<Uint8Array>> = [];
 
   constructor(readonly url: string) {}
@@ -50,7 +53,7 @@ class FakeHost {
       const body = new ReadableStream<Uint8Array>({
         start: (controller) => {
           this.streams.push(controller);
-          controller.enqueue(new TextEncoder().encode('event: ready\ndata: {}\n\n'));
+          controller.enqueue(new TextEncoder().encode(`event: ready\ndata: ${JSON.stringify({ deduplicatesRequestIds: this.deduplicates })}\n\n`));
         },
       });
       return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
@@ -332,6 +335,76 @@ describe('HostHub', () => {
     await until(() => one.computers()[0]?.status === 'live');
     for (const key of ['up', 'down', 'enter', 'escape', 'tab', '4'] as const) await one.key(a.url, 'panel-1', key);
     expect(sent).toEqual(['\u001b[A', '\u001b[B', '\r', '\u001b', '\t', '4'].map((input) => ({ panelId: 'panel-1', input, source: 'user' })));
+    one.stop();
+  });
+
+  it('keeps no key, spoken words or answer for later while the computer is away', async () => {
+    const a = host('https://studio.tail1.ts.net:8443', [item('a1', 100)]);
+    const arrived: string[] = [];
+    for (const channel of ['runpane:panels:input', 'runpane:panels:submit', 'notify:remote-command']) {
+      a.handlers.set(channel, () => { arrived.push(channel); return { ok: true }; });
+    }
+    a.deduplicates = true;
+    const { hub: one, timers } = hub([a]);
+    await until(() => one.cards().length === 1);
+    const [card] = one.cards();
+    if (!card) throw new Error('no card');
+    a.unreachable = true;
+    a.closeStreams();
+    await until(() => one.computers()[0]?.status !== 'live');
+    const refused = { code: 'ERR_GLASSES_NOT_CONNECTED', message: "computer-0 isn't connected right now, so nothing was sent." };
+    await expect(one.key(a.url, 'panel-1', 'enter')).rejects.toMatchObject(refused);
+    await expect(one.submit(a.url, 'panel-1', 'yes')).rejects.toMatchObject(refused);
+    await expect(one.answer(card, { picks: [''], text: 'yes' })).rejects.toMatchObject(refused);
+    a.unreachable = false;
+    for (let step = 0; step < 60 && one.computers()[0]?.status !== 'live'; step += 1) {
+      timers.advance(1_000);
+      await flush();
+    }
+    expect(one.computers()[0]?.status).toBe('live');
+    await flush();
+    expect(arrived).toEqual([]);
+    one.stop();
+  });
+
+  it('sends an answer once and says to check the card when no answer comes back', async () => {
+    const a = host('https://studio.tail1.ts.net:8443', [item('a1', 100)]);
+    a.deduplicates = true;
+    let sent = 0;
+    a.handlers.set('notify:remote-command', () => { sent += 1; throw new TypeError('Load failed'); });
+    const { hub: one, timers } = hub([a]);
+    await until(() => one.cards().length === 1);
+    const [card] = one.cards();
+    if (!card) throw new Error('no card');
+    await expect(one.answer(card, { picks: [''], text: 'yes' })).rejects.toMatchObject({ code: 'ERR_GLASSES_UNCONFIRMED', next: 'Check whether the card still waits before you answer again.' });
+    for (let step = 0; step < 30; step += 1) {
+      timers.advance(1_000);
+      await flush();
+    }
+    expect(sent).toBe(1);
+    one.stop();
+  });
+
+  it('lists a replied card again only when no agent can read the reply', () => {
+    const asked = { id: 'a1', ui: 'ask' as const, title: 'Which branch?', state: 'waiting' as const, createdAt: 1, source: { name: 'fix-login' } };
+    const cards = (state: 'reading' | 'unread') => cardsFromNotify('studio', { machine: 'studio-mac', epoch: 'e', revision: 1, items: [{ ...asked, reply: { id: 'r1', text: 'main', at: 2, state } }] });
+    expect(cards('reading')).toEqual([]);
+    expect(cards('unread')).toMatchObject([{ key: 'studio:a1', replyId: 'r1' }]);
+  });
+
+  it('sends a key once and says to look when no answer comes back', async () => {
+    const a = host('https://studio.tail1.ts.net:8443');
+    a.deduplicates = true;
+    let presses = 0;
+    a.handlers.set('runpane:panels:input', () => { presses += 1; throw new TypeError('Load failed'); });
+    const { hub: one, timers } = hub([a]);
+    await until(() => one.computers()[0]?.status === 'live');
+    await expect(one.key(a.url, 'panel-1', 'enter')).rejects.toMatchObject({ code: 'ERR_GLASSES_UNCONFIRMED', next: 'Look at the terminal before you try again.' });
+    for (let step = 0; step < 30; step += 1) {
+      timers.advance(1_000);
+      await flush();
+    }
+    expect(presses).toBe(1);
     one.stop();
   });
 

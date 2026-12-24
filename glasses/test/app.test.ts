@@ -6,7 +6,7 @@ import { DemoSource } from '../src/demo';
 import { BRIGHT, DIMMER, type Page } from '../src/display';
 import type { ListMarks } from '../src/homeList';
 import type { Gesture } from '../src/input';
-import { GlassesError, SCREEN_RECONNECTING, orderCards, type Card, type Computer, type Dictation, type PaneEntry, type PaneSource, type TerminalKey, type TerminalScreen, type UnjoinedComputer } from '../src/model';
+import { GlassesError, SCREEN_RECONNECTING, SEND_UNCONFIRMED, orderCards, spokenAnswer, type Card, type Computer, type Dictation, type PaneEntry, type PaneSource, type TerminalKey, type TerminalScreen, type UnjoinedComputer } from '../src/model';
 import type { Cancel } from '../src/timers';
 
 /** Timers the test runs by hand. */
@@ -130,7 +130,7 @@ describe('answering', () => {
     await settle();
     expect(mic).toEqual([true, false]);
     expect(source.cards().map((card) => card.paneName)).not.toContain('fix-login');
-    expect(text()[0]).toMatch(/^Answered fix-login: "stub the clock and rerun/);
+    expect(text()[0]).toMatch(/^Replied to fix-login: "stub the clock and rerun/);
   });
 
   it('never turns the microphone on for a hold released before the computer is ready', async () => {
@@ -295,7 +295,15 @@ class ScriptedSource implements PaneSource {
   }
   /** Answers sent, as card key and answer. */
   answers: Array<[string, NotifyAnswer]> = [];
-  async answer(card: Card, answer: NotifyAnswer) { this.answers.push([card.key, answer]); }
+  /** The version of the card each answer names. */
+  answeredVersions: Array<number | undefined> = [];
+  /** Throw to refuse an answer. */
+  onAnswer: (card: Card) => void = () => {};
+  async answer(card: Card, answer: NotifyAnswer) {
+    this.onAnswer(card);
+    this.answers.push([card.key, answer]);
+    this.answeredVersions.push(card.version);
+  }
   dictation = 'no voice';
   async dictate(): Promise<Dictation> {
     if (this.dictation === 'no voice') throw new Error('no voice');
@@ -728,6 +736,194 @@ describe('the picker', () => {
     expect(text()[0]).toBe('fix-login · shell · idle');
     await press({ type: 'press' });
     expect(text()[0]).toBe('KEYS · swipe ↑↓ · press Enter · hold Esc/Tab');
+  });
+});
+
+describe('a key or spoken answer never lands on another question', () => {
+  /** Keys mode on Claude's permission menu. */
+  async function keysOnMenu() {
+    const scripted = await openMenu();
+    await scripted.press({ type: 'double' });
+    await scripted.press({ type: 'press' });
+    await settle();
+    expect(scripted.text()[0]).toBe('KEYS · swipe ↑↓ · press Enter · hold Esc/Tab');
+    return scripted;
+  }
+  const otherCommand = () => permission(0).map((line) => line.replace('touch bye.txt && ls -l bye.txt', 'rm -rf ./important-work'));
+
+  it('Enter answers the menu you were looking at, wherever its cursor is', async () => {
+    const { source, press } = await keysOnMenu();
+    source.screenLines = permission(1);
+    await press({ type: 'press' });
+    await settle();
+    expect(source.keys).toEqual(['enter']);
+  });
+
+  it('Enter and Esc send nothing once another question is there, and say so', async () => {
+    const enter = await keysOnMenu();
+    enter.source.screenLines = otherCommand();
+    await enter.press({ type: 'press' });
+    await settle();
+    expect(enter.source.keys).toEqual([]);
+    expect(enter.text().at(-1)).toBe('The menu changed, so nothing was sent');
+
+    const escape = await keysOnMenu();
+    await escape.press({ type: 'hold' });
+    escape.source.screenLines = otherCommand();
+    await escape.press({ type: 'select', index: 0 });
+    await settle();
+    expect(escape.source.keys).toEqual([]);
+    expect(escape.text().at(-1)).toBe('The menu changed, so nothing was sent');
+  });
+
+  it('Enter sends nothing when a prompt without a menu made way for another', async () => {
+    const { source, press, text } = await openScriptedRow([paneRow('fix-login')], 0, 'needs you');
+    source.screenLines = ['Remove dist? [y/N]'];
+    await press({ type: 'press' });
+    await settle();
+    source.screenLines = ['Delete the repo? [y/N]'];
+    await press({ type: 'press' });
+    await settle();
+    expect(source.keys).toEqual([]);
+    expect(text().at(-1)).toBe('The menu changed, so nothing was sent');
+    // It now shows the new prompt, so the next Enter answers that one.
+    await press({ type: 'press' });
+    await settle();
+    expect(source.keys).toEqual(['enter']);
+  });
+
+  it('dictated words are not sent once the terminal asks something else', async () => {
+    const { source, press, text } = await openScriptedRow([paneRow('fix-login')], 0);
+    source.dictation = 'add a test for it';
+    await press({ type: 'hold' });
+    source.screenLines = permission(0);
+    await press({ type: 'release' });
+    await settle();
+    expect(source.submitted).toEqual([]);
+    expect(text()[0]).toBe('fix-login · not sent');
+    expect(text()[1]).toContain('The terminal asks something else now, so your words were not sent.');
+  });
+
+  it('a key refused after you left its terminal still says so', async () => {
+    const { source, press, text } = await keysOnMenu();
+    let refuse: (error: Error) => void = () => {};
+    source.keyDelays = [new Promise<void>((_resolve, reject) => { refuse = reject; })];
+    await press({ type: 'down' });
+    await press({ type: 'double' });
+    await press({ type: 'double' });
+    refuse(new GlassesError('ERR_GLASSES_NOT_CONNECTED', "studio-mac isn't connected right now, so nothing was sent."));
+    await settle();
+    await settle();
+    expect(source.keys).toEqual([]);
+    expect(text()[0]).toBe('fix-login · keys not sent');
+  });
+
+  it('a card comes back when nobody could read your reply, or when it asks again', async () => {
+    const asked = { ...card('a', 1), version: 1 };
+    const { source, press, text } = startScripted({ cards: [asked] });
+    source.dictation = 'use the other branch';
+    await press({ type: 'down' });
+    const shown = () => text().join('\n').includes('title a');
+    for (const again of [{ ...asked, replyId: 'r1' }, { ...asked, replyId: 'r1', version: 2 }]) {
+      expect(shown()).toBe(true);
+      await press({ type: 'hold' });
+      await press({ type: 'release' });
+      await settle();
+      expect(shown()).toBe(false);
+      source.cardList = [again];
+      source.changed();
+    }
+    expect(shown()).toBe(true);
+  });
+
+  it('a lease takes only its own buttons, so it offers no reply', () => {
+    const lease = { ...card('a', 1), ui: 'approve' as const, lease: { project: 'pane', names: ['API_KEY'] } };
+    expect(spokenAnswer(lease, 'yes')).toBeNull();
+  });
+
+  it('a key that waited more than 10 s behind another is not sent', async () => {
+    const { source, press, text, clock } = await keysOnMenu();
+    let arrive = () => {};
+    source.keyDelays = [new Promise<void>((resolve) => { arrive = resolve; })];
+    await press({ type: 'down' });
+    await press({ type: 'down' });
+    await clock.advance(10_500);
+    arrive();
+    await settle();
+    await settle();
+    expect(source.keys).toEqual(['down']);
+    expect(text()[0]).toBe('fix-login · keys not sent');
+    expect(text()[1]).toContain('studio-mac was too slow to answer, so this key was not sent.');
+  });
+
+  it('words that may have arrived are not called unsent', async () => {
+    const { source, press, text } = await openScriptedRow([paneRow('fix-login')], 0, 'idle');
+    source.dictation = 'run the tests';
+    source.submit = async () => { throw new GlassesError(SEND_UNCONFIRMED, "studio-mac didn't confirm it, so it may or may not have arrived."); };
+    await press({ type: 'hold' });
+    await press({ type: 'release' });
+    await settle();
+    expect(text()[0]).toBe('fix-login · check the terminal');
+  });
+
+  it('a spoken answer keeps the question it was meant for, and a refusal is shown', async () => {
+    const asked = { ...card('a', 1), version: 1 };
+    const { source, press, text } = startScripted({ cards: [asked] });
+    source.dictation = 'yes, do it';
+    await press({ type: 'down' });
+    await press({ type: 'hold' });
+    source.cardList = [{ ...asked, version: 2, title: 'delete the repo?' }];
+    source.changed();
+    expect(text()[0]).toBe('Answering pane-a · listening');
+    // As the computer does: only an answer to the question as it reads now is taken.
+    source.onAnswer = ({ version }) => { if (version !== 2) throw new GlassesError('ERR_NOTIFY_CHANGED', 'This question changed. Nothing was sent.'); };
+    await press({ type: 'release' });
+    await settle();
+    expect(source.answers).toEqual([]);
+    expect(text()[0]).toBe('pane-a · not answered');
+    expect(text()[1]).toContain('This question changed. Nothing was sent.');
+
+    // The next words go to the question as it reads now.
+    await press({ type: 'double' });
+    await press({ type: 'hold' });
+    await press({ type: 'release' });
+    await settle();
+    expect(source.answeredVersions).toEqual([2]);
+  });
+
+  it('a spoken answer to a question that left while you spoke is not dropped in silence', async () => {
+    const { source, press, text } = startScripted({ cards: [card('a', 1)] });
+    source.dictation = 'yes, do it';
+    await press({ type: 'down' });
+    await press({ type: 'hold' });
+    source.cardList = [];
+    source.changed();
+    source.onAnswer = () => { throw new GlassesError('ERR_GLASSES_NOT_CONNECTED', "studio-mac isn't connected right now, so nothing was sent."); };
+    await press({ type: 'release' });
+    await settle();
+    expect(text()[0]).toBe('pane-a · not answered');
+    expect(text()[1]).toContain("studio-mac isn't connected right now, so nothing was sent.");
+  });
+
+  it('words on an approval are a reply, neither yes nor no', async () => {
+    const { source, press, text } = startScripted({ cards: [{ ...card('a', 1), ui: 'approve', choices: [] }] });
+    source.dictation = 'yes, approve it';
+    await press({ type: 'down' });
+    await press({ type: 'hold' });
+    await press({ type: 'release' });
+    await settle();
+    expect(source.answers).toEqual([['studio:a', { picks: [''], text: 'yes, approve it' }]]);
+    expect(text()[0]).toBe('Replied to pane-a: "yes, approve it"');
+  });
+
+  it('a question that takes only its choices says so before listening', async () => {
+    const { source, press, text } = startScripted({ cards: [{ ...card('a', 1), optionsOnly: true }] });
+    source.dictation = 'the first one';
+    await press({ type: 'down' });
+    await press({ type: 'hold' });
+    expect(text()[1]).toContain("This question takes only its own choices, so it can't be answered by voice.");
+    await press({ type: 'release' });
+    expect(source.answers).toEqual([]);
   });
 });
 
@@ -1326,7 +1522,7 @@ describe('ambient mode', () => {
       expect(text()[0]).toBe('Answering pane-nightly · listening');
       await press({ type: 'release' });
       await settle();
-      expect(source.answers).toEqual([['build:nightly', { text: 'restore it' }]]);
+      expect(source.answers).toEqual([['build:nightly', { picks: [''], text: 'restore it' }]]);
     });
 
     it('swipe or double press opens the cards on the newest', async () => {

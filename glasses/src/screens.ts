@@ -3,7 +3,7 @@
 // Each returns a page of boxes at G2 scale; nothing here touches the bridge.
 import { BRIGHT, DIM, DIMMER, LIST_PAD, type Box, type Brightness, type ImageBox, type ListBox, type Page, type TextBox } from './display';
 import { drawLogoStrip } from './logos';
-import { JOIN_REASONS, type Card, type Computer, type HostRefusal, type MachineOs, type PaneEntry } from './model';
+import { JOIN_REASONS, spokenAnswer, type Card, type Computer, type HostRefusal, type MachineOs, type PaneEntry } from './model';
 import { isRule } from './terminal';
 import { LINE_H, SCREEN_H, SCREEN_W, fitLine, textWidth, wrap, wrapClamped } from './text';
 
@@ -109,8 +109,8 @@ export function cardRows(card: Card): CardRow[] {
     for (const label of card.ui === 'ask' ? card.suggestions : card.choices) rows.push({ kind: 'choice', label });
   }
   if (questionCut(card)) rows.push({ kind: 'read-all', label: 'Read the whole question' });
-  const voice = card.ui === 'approve' ? 'Say why (hold)' : card.ui === 'ask' ? 'Say it (hold)' : 'Something else (hold to say it)';
-  rows.push({ kind: 'voice', label: voice });
+  const voice = card.ui === 'approve' ? 'Reply (hold to say it)' : card.ui === 'ask' ? 'Say it (hold)' : 'Something else (hold to say it)';
+  if (spokenAnswer(card, voice)) rows.push({ kind: 'voice', label: voice });
   return rows;
 }
 

@@ -124,8 +124,13 @@ describe('card (C3)', () => {
     expect(cardRows({ ...question, ui: 'secret', title: 'Stripe test secret key' }).map((row) => row.label)).toEqual(['Answer on your phone or computer']);
   });
 
-  it('gives an approval Approve, Not yet and a spoken reason', () => {
-    expect(cardRows({ ...question, ui: 'approve' }).map((row) => row.label)).toEqual(['Approve', 'Not yet', 'Say why (hold)']);
+  it('gives an approval Approve, Not yet and a spoken reply', () => {
+    expect(cardRows({ ...question, ui: 'approve' }).map((row) => row.label)).toEqual(['Approve', 'Not yet', 'Reply (hold to say it)']);
+  });
+
+  it('offers no spoken answer where only the choices count', () => {
+    expect(cardRows({ ...question, optionsOnly: true }).map((row) => row.label)).toEqual(['Stub the clock', 'Loosen retry']);
+    expect(cardRows({ ...question, ui: 'approve', agentPrompt: { yes: 'Yes', no: 'No' } }).map((row) => row.label)).toEqual(['Approve', 'Not yet']);
   });
 });
 
