@@ -1031,7 +1031,7 @@ export function RemotePwaApp() {
     }),
     setSessionArchived: (session, archived) => {
       // Asks before archiving, as archiving a pane does; restoring and Undo need no confirm.
-      if (archived && !window.confirm(`Archive Session "${session.name || 'Untitled'}"?`)) return;
+      if (archived && !window.confirm(`Archive Session "${session.name || 'Untitled'}"? Its Panes are archived too, except ones with work in progress. Undo brings back only the Session.`)) return;
       void runSidebarAction(session.id, archived ? 'Failed to archive Session' : 'Failed to restore Session', async (runtime) => {
         await runtime.updateOrchestrationSession(session.id, { archived });
         setArchivedSessionToast(current => archived ? session : current?.id === session.id ? null : current);

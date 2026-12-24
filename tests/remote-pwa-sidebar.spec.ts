@@ -134,7 +134,7 @@ test('archiving a Session from its row menu asks first and can be undone from th
   await page.getByRole('button', { name: 'Open remote panes' }).click();
 
   // Dismissing the confirm keeps the Session.
-  page.once('dialog', dialog => { expect(dialog.message()).toBe('Archive Session "Release prep"?'); void dialog.dismiss(); });
+  page.once('dialog', dialog => { expect(dialog.message()).toBe('Archive Session "Release prep"? Its Panes are archived too, except ones with work in progress. Undo brings back only the Session.'); void dialog.dismiss(); });
   await archiveSession(page, 'Release prep');
   await expect(page.getByRole('group', { name: 'Sessions' }).getByRole('button', { name: 'Open Session Release prep' })).toBeVisible();
 
