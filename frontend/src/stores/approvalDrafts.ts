@@ -85,13 +85,14 @@ const sentDrafts = new Map<string, ApprovalDraft>();
 
 /**
  * After an accepted Send: clears the draft only if it is still what was sent, and says whether it
- * did. Words or picks changed while Send was pending stay (F-15).
+ * did. Words or picks changed while Send was pending stay (F-15). `text` is the reply as it went,
+ * with the paths of its files, which Undo brings back too.
  */
-export function clearSentDraft(id: string, sent: ApprovalDraft): boolean {
+export function clearSentDraft(id: string, sent: ApprovalDraft, text = sent.text): boolean {
   const same = sameDraft(approvalDraft(id), sent);
   if (same) {
     setApprovalDraft(id, null);
-    sentDrafts.set(id, sent);
+    sentDrafts.set(id, { ...sent, text });
   }
   return same;
 }
