@@ -140,7 +140,7 @@ private struct LiveBoardCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       header
-      LiveBoardCounts(counts: board.counts, dimmed: stale)
+      LiveBoardCounts(counts: board.counts, needs: board.knownNeeds, dimmed: stale)
       Rectangle().fill(look.hairline).frame(height: 1)
       LiveBoardLine(board: board, stale: stale)
     }
@@ -169,9 +169,17 @@ private struct LiveBoardCard: View {
   }
 }
 
+private extension PaneBoardContent {
+  /// The count that needs you. Nil, a dash, for a zero while a computer didn't answer: something may wait there.
+  var knownNeeds: Int? {
+    offline != nil && counts?.needs == 0 ? nil : counts?.needs
+  }
+}
+
 /// All panes, Needs you, Working, Pinned. Each opens Home on that count.
 private struct LiveBoardCounts: View {
   let counts: PaneBoardContent.Counts?
+  let needs: Int?
   var dimmed: Bool
 
   @Environment(\.look) private var look
@@ -179,7 +187,7 @@ private struct LiveBoardCounts: View {
   var body: some View {
     HStack(spacing: 8) {
       count(counts?.all, "All", .allPanes, "all")
-      count(counts?.needs, "Need you", .needs, "needs")
+      count(needs, "Need you", .needs, "needs")
       count(counts?.working, "Working", .working, "working")
       count(counts?.pinned, "Pinned", nil, "pinned")
     }
@@ -286,7 +294,7 @@ private struct LiveBoardSmall: View {
       } else {
         HStack(spacing: 8) {
           small(board.counts?.working, .working)
-          small(board.counts?.needs, .needs)
+          small(board.knownNeeds, .needs)
           small(board.counts?.all, .allPanes)
           small(board.counts?.pinned, nil)
         }
@@ -335,7 +343,7 @@ enum LiveBoardIsland {
           if let asking {
             IslandQuestion(question: asking)
           } else {
-            LiveBoardCounts(counts: board.counts, dimmed: stale)
+            LiveBoardCounts(counts: board.counts, needs: board.knownNeeds, dimmed: stale)
           }
         }
         .boardLook()

@@ -203,7 +203,7 @@ extension WatchSnapshot {
 
   /// Nothing waits on the person, and the iPhone vouched for that within the hour.
   func allClear(now: Date) -> Bool {
-    state == .ready && needs == 0 && !isAmber(now: now)
+    state == .ready && needs == 0 && unsure == nil && !isAmber(now: now)
   }
 
   /// The count that needs you, or nil for a zero the iPhone no longer vouches for.
@@ -217,7 +217,9 @@ extension WatchSnapshot {
     guard state == .ready else { return nil }
     if let unsure { return unsure }
     if needs == nil || unreachableSince != nil { return "Can't reach your computer" }
-    return isStale(now: now) ? "Not up to date" : nil
+    if isStale(now: now) { return "Not up to date" }
+    // The iPhone cuts the questions from a snapshot too big to send, but not their count.
+    return waiting.isEmpty && needs != 0 ? "Open Pane to answer" : nil
   }
 
   /// "3 need you · 4 working", for the line above the time and for VoiceOver.
