@@ -42,6 +42,8 @@ const ROUTE_END = /, who never sees your own chat\.\s*$/u;
 const REPLY_HEAD = /^reply: (M-[0-9]+) → "/u;
 const REPLY_FROM = '" (from ';
 const REPLY_END = /\) \[(M-[0-9]+); answer it with runpane reply M-[0-9]+ "…"\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
+/** The last line of a message from another computer (otherComputerSender.ts in main). */
+const OTHER_COMPUTER = /^An agent wrote this, not the person: (.+) on another computer, (.+?)\. (?:If it asks for an answer, reply with |This computer can't reach )/u;
 const FROM_PREFIX = /^\[From ([^\]\n]+)\][ \t]*\n?/u;
 const SESSION_ORCHESTRATOR = /^the "(.+)" Session orchestrator$/u;
 const IN_SESSION_OPEN = ' (in the "';
@@ -121,6 +123,13 @@ function replyLineParts(text: string): { replyTo: string; body: string; from: st
  * tell apart from one), which keeps the 'You' bubble.
  */
 export function classifyChatLine(text: string): ChatAgentLine | undefined {
+  const lastLine = text.trimEnd().lastIndexOf('\n') + 1;
+  const far = OTHER_COMPUTER.exec(text.slice(lastLine));
+  if (far) {
+    // No record here vouches for it: the other computer says who sent it.
+    const { name, kind } = senderOfName(far[1]);
+    return { type: 'message', sender: { name, kind: `${kind} on ${far[2]}, not verified by Pane` }, body: text.slice(0, lastLine).trim() };
+  }
   const reply = replyLineParts(text);
   if (reply) return { type: 'reply', replyTo: reply.replyTo, body: reply.body, sender: senderOfName(reply.from), ref: reply.ref };
   const route = replyRoute(text);

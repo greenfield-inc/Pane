@@ -1,14 +1,20 @@
 import { PaneError } from '../../../shared/paneError';
 import {
   AGENT_MESSAGES_FOR_PANEL_CHANNEL, messageRef, parseMessageRef,
-  type AgentMessageRecord, type RunpaneMessageListResult, type RunpaneMessageShowResult, type RunpaneMessageWaitResult, type RunpaneReplyResult,
+  type AgentMessageRecord, type OtherComputerSender, type RunpaneMessageListResult, type RunpaneMessageShowResult, type RunpaneMessageWaitResult, type RunpaneReplyResult,
 } from '../../../shared/types/agentMessages';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
-import { paneCommandCaller, paneCommandSignal, type IpcMainHandleLike, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, type IpcMainHandleLike, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AgentMessageService } from '../services/agentMessages/agentMessageService';
+import { sendsToOwnComputer } from '../services/agentMessages/otherComputerSender';
+import type { ConfigManager } from '../services/configManager';
+import { readTailscaleStatus } from '../services/tailnetMachines';
+import { buildRoutesReport } from '../daemon/computerCommands';
+import { normalizeRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 
 interface AgentMessageHandlerServices {
   agentMessageService?: AgentMessageService;
+  configManager: Pick<ConfigManager, 'getConfig'>;
 }
 
 /** The most messages one read of a tab's messages returns; `before` pages further back. */
@@ -66,6 +72,20 @@ export function registerAgentMessageHandlers(ipcMain: IpcMainHandleLike, service
       ? `Pane types it into ${result.reply.receiver.name}'s tab at its next prompt. Check with runpane messages show ${result.reply.replyTo ?? result.reply.ref}.`
       : result.delivery === 'undelivered' ? undeliveredNext(result.reply) : undefined;
     return next ? { ok: true, ...result, next } : { ok: true, ...result };
+  });
+
+  // What runpane tells another computer about the tab that sends it a message. `agent` is false when the person typed it.
+  commandRegistry.register('runpane:messages:sender', async (value: PaneCommandValue): Promise<{ agent: boolean; from?: OtherComputerSender }> => {
+    if (isRemotePaneCommand()) throw new PaneError('ERR_MESSAGES_LOCAL_ONLY', 'A tab says who it is only on its own computer. Nothing was read.', 'Run the command on that computer.');
+    const target = decodeBoundary(value, boundary.object({ name: boundary.string, savedId: optionalString, pid: boundary.optional(boundary.number) }));
+    const tab = await service().sendingTab(callerPanel(undefined), target.pid);
+    if (!tab?.panelId) return { agent: false };
+    const computer = buildRoutesReport();
+    const { computers } = normalizeRemoteDaemonConfig(services.configManager.getConfig().remoteDaemon).client;
+    if (!computer || !await sendsToOwnComputer(target, computers, readTailscaleStatus)) return { agent: true };
+    const from: OtherComputerSender = { name: tab.name, panelId: tab.panelId, computer };
+    if (tab.orchestrator && tab.sessionId) from.sessionId = tab.sessionId;
+    return { agent: true, from };
   });
 
   commandRegistry.register('runpane:messages:list', (value: PaneCommandValue): RunpaneMessageListResult => {

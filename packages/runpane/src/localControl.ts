@@ -5,7 +5,7 @@ import type { Readable } from 'node:stream';
 import { stdin as input, stdout as output } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { boundary, decodeBoundary } from './boundaryDecoder';
-import { invokeDaemon, PANE_CREATE_TIMEOUT_MS, PaneDaemonClientError, routedOtherMachine } from './daemonClient';
+import { invokeDaemon, messageSender, PANE_CREATE_TIMEOUT_MS, PaneDaemonClientError, routedOtherMachine } from './daemonClient';
 import { confirmMutation } from './daemonActions';
 import { RunpaneError, describeFailure } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
@@ -419,7 +419,7 @@ type PaneToolSpec =
   | { command: string; agentType?: RunpaneAgent; title?: string; initialInput?: string; initialInputAsFilePointer?: boolean; initialInputAttachments?: string[] };
 
 interface PromptWarning {
-  code: 'leading-bang-runs-shell' | 'leading-hash-memory' | 'leading-slash-command' | 'leading-at-mention';
+  code: 'leading-bang-runs-shell' | 'leading-hash-memory' | 'leading-slash-command' | 'leading-at-mention' | 'no-sender';
   message: string;
 }
 
@@ -1013,6 +1013,8 @@ interface PanelInputRequest {
   agentOnly?: boolean;
   /** panels submit `--await-reply`: Pane holds the reply for this call from before the message is typed. */
   awaitReply?: boolean;
+  /** panels submit to another computer: the agent's tab here that sends it. */
+  from?: JsonValue;
 }
 
 interface PanelInputResult {
@@ -4201,14 +4203,26 @@ function clip(text: string, tail = false): string {
   return tail ? `…${text.slice(text.length - MAX_INBOX_DETAIL_LENGTH + 1)}` : `${text.slice(0, MAX_INBOX_DETAIL_LENGTH - 1)}…`;
 }
 
+export const NO_SENDER_WARNING: PromptWarning = {
+  code: 'no-sender',
+  message: "Pane can't tell who sent this. It arrives as if the person typed it, and no reply will come back. "
+    + 'An agent sends from its own Pane tab, with `runpane workspace <machine> agents send` for another computer (never `workspace <machine> exec`). '
+    + 'That computer must be marked as the person\'s own in Settings > Remote Access > Computers, and this one\'s Pane must be up to date.',
+};
+
 export async function runPanelsSubmit(parsed: ParsedArgs): Promise<number> {
   const request = { ...buildPanelInputRequest(parsed, 'submit'), operationId: randomUUID() };
   await confirmPanelInput(parsed, request, 'submit');
+  const sender = await messageSender(parsed.paneDir, parsed.source);
+  request.from = sender.from;
 
   const result = await invokeDaemon('runpane:panels:submit', [request], panelSubmitResultSchema, {
     paneDir: parsed.paneDir,
   });
+  const unmarked = sender.unknown && routedOtherMachine() !== null;
+  if (unmarked) result.warnings = [...result.warnings ?? [], NO_SENDER_WARNING];
   if (parsed.waitForResult && result.ok) {
+    if (unmarked) console.error(`Warning (${NO_SENDER_WARNING.code}): ${NO_SENDER_WARNING.message}`);
     return waitForDispatchResult(parsed, { paneId: result.paneId, panelId: result.panelId, since: result.generation, epoch: result.epoch });
   }
   if (parsed.awaitReply && result.ok) {

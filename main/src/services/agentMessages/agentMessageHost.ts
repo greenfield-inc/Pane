@@ -41,6 +41,8 @@ export function createAgentMessageHost(services: AppServices, commandRegistry: P
       return found.type === 'chat' ? getChatTabManager().isMidTurn(panelId) : terminalPanelManager.isMidTurn(panelId);
     },
 
+    typedAtPrompt: (panelId, pid) => terminalPanelManager.runpaneTypedAtPrompt(panelId, pid),
+
     async hasUnsentText(panelId: string): Promise<boolean> {
       const found = panelManager.getPanel(panelId);
       if (!found || found.type !== 'terminal' || !terminalPanelManager.isTerminalInitialized(panelId)) return false;

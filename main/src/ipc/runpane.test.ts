@@ -3748,6 +3748,46 @@ describe('runpane IPC handlers', () => {
     }
   });
 
+  it("ends a message from an agent's tab on another computer with who sent it, and only when that computer says so", async () => {
+    vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-other-computer-'));
+    execFileSync('git', ['init', '-q'], { cwd: worktree });
+    const db = new Database(':memory:');
+    let agent = true;
+    const messages = new AgentMessageService(new AgentMessageStore(db), {
+      panel: panelId => (panelId === terminalPanel.id ? { panelId, paneId: session.id, sessionId: null, name: 'Worker', orchestrator: false, agent } : null),
+      orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
+      isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+    });
+    try {
+      const base = createServices();
+      const registry = createRegistry(createServices({
+        agentMessageService: messages,
+        // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+        sessionManager: { ...base.sessionManager, getSession: vi.fn(() => ({ ...session, worktreePath: worktree })) } as never,
+      }));
+      const from = { name: 'Omni Chat', panelId: 'far-tab', computer: { machineId: 'far', name: 'Studio' } };
+      const line = "An agent wrote this, not the person: Omni Chat on another computer, Studio. This computer can't reach Studio, so no command here answers it.";
+      const typed = async (request: { source?: string; from?: typeof from; asFilePointer?: boolean }) => {
+        const result = await registry.invokeRemote('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'Frozen?', expectReport: false, ...request }], { caller: { panelId: 'far-tab' } });
+        expect(result).toMatchObject({ ok: true });
+        expect(result).not.toHaveProperty('messageId');
+        return vi.mocked(terminalPanelManager.writeToTerminal).mock.lastCall?.[1];
+      };
+      expect(await typed({ from })).toBe(`Frozen?\n\n${line}\r`);
+      expect(await typed({ from, asFilePointer: true })).toMatch(new RegExp(`^Read and follow \\S+\\.md\\n\\n${line.replace(/[.?]/gu, '\\$&')}\\r$`, 'u'));
+      expect(await typed({})).toBe('Frozen?\r');
+      expect(await typed({ from, source: 'user' })).toBe('Frozen?\r');
+      // A shell would run the line.
+      agent = false;
+      expect(await typed({ from })).toBe('Frozen?\r');
+      expect(messages.list()).toEqual([]);
+    } finally {
+      db.close();
+      fs.rmSync(worktree, { recursive: true, force: true });
+    }
+  });
+
   it('records a message between agents that Pane could not type as undelivered, with the reason', async () => {
     vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(' Allow deploy?\n\n → Yes\n   No', 'idle', 'pi'));
     const db = new Database(':memory:');

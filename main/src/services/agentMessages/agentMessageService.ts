@@ -20,6 +20,8 @@ export interface AgentMessageHost {
   isPanelDown(panelId: string): Promise<boolean>;
   resumePanel(panelId: string): Promise<boolean>;
   isMidTurn(panelId: string): boolean;
+  /** Whether the person typed this runpane process at the tab's prompt, as after its agent quit. */
+  typedAtPrompt?(panelId: string, pid: number): Promise<boolean>;
   hasUnsentText(panelId: string): Promise<boolean>;
   /** Types into a tab only at a live agent's prompt (typeIntoLocalTab). */
   typeIntoTab(panelId: string, text: string): Promise<MessageTypeResult>;
@@ -132,6 +134,18 @@ export class AgentMessageService extends EventEmitter {
   isAgentMessage(input: { callerPanelId: string | undefined; receiverPanelId: string; body: string; source?: 'user' | 'agent' }): boolean {
     if (!input.callerPanelId || input.source === 'user' || input.callerPanelId === input.receiverPanelId || !input.body.trim()) return false;
     return this.host.panel(input.callerPanelId)?.agent === true && this.host.panel(input.receiverPanelId)?.agent === true;
+  }
+
+  /** The tab, when an agent runs in it. */
+  agentTab(panelId: string | undefined): MessagePanelInfo | null {
+    const panel = panelId ? this.host.panel(panelId) : null;
+    return panel?.agent ? panel : null;
+  }
+
+  /** The agent's tab a runpane process sends from; null when the person typed it there. */
+  async sendingTab(panelId: string | undefined, pid: number | undefined): Promise<MessagePanelInfo | null> {
+    const tab = this.agentTab(panelId);
+    return tab && pid !== undefined && await this.host.typedAtPrompt?.(tab.panelId, pid) ? null : tab;
   }
 
   /** After `panels submit`: the message reached the tab, or it didn't and why. */

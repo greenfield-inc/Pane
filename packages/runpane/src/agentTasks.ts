@@ -1,7 +1,7 @@
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
 import { confirmMutation } from './daemonActions';
-import { invokeDaemon, PANE_CREATE_TIMEOUT_MS, routedOtherMachine } from './daemonClient';
+import { invokeDaemon, messageSender, PANE_CREATE_TIMEOUT_MS, routedOtherMachine } from './daemonClient';
 import { RunpaneError } from './errors';
 import { buildPaneLink } from './links';
 import { describeReport } from './watchLines';
@@ -13,6 +13,7 @@ import {
   buildPanelCreateRequest,
   buildPanelInputRequest,
   markSuggestionLine,
+  NO_SENDER_WARNING,
   paneCreateResultSchema,
   panelCreateResultSchema,
   panelListResultSchema,
@@ -203,18 +204,22 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
   // A Session's orchestrator tab may have dropped back to its shell: never type a message there (review F-1).
   const request = buildPanelInputRequest({ ...parsed, panelId }, 'submit');
   if (parsed.sessionId) request.agentOnly = true;
+  const sender = await messageSender(parsed.paneDir, parsed.source);
+  request.from = sender.from;
   const sent = await invokeDaemon('runpane:panels:submit', [request], panelSubmitResultSchema, { paneDir: parsed.paneDir });
   const delivered = sent.ok && sent.verifiedSubmitted;
   const statusTarget = parsed.sessionId ? `--panel ${panelId}` : `--pane ${paneId}`;
+  const noSender = sender.unknown ? NO_SENDER_WARNING : undefined;
   const result = {
     ok: delivered,
     paneId,
     panelId,
     delivered,
+    message: noSender?.message,
     delivery: sent.delivery,
     blocked: sent.blocked?.message,
     promptFile: sent.promptFile,
-    warnings: sent.warnings,
+    warnings: noSender ? [...sent.warnings ?? [], noSender] : sent.warnings,
     next: delivered
       ? `Check on it with \`runpane agents status ${statusTarget}\`.`
       : sent.nextCommand

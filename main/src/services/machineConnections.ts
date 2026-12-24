@@ -857,7 +857,7 @@ function sameKey(left: RelayKey | undefined, right: RelayKey | undefined): boole
  * the mark was proved for. On any other route (`null`: one this computer can't place, an SSH or
  * public address), it doesn't. `route` undefined: not connected.
  */
-function ownedNow(computer: RemoteComputer, route: RemoteComputer['routes'][number] | null | undefined): boolean {
+export function ownedNow(computer: RemoteComputer, route: RemoteComputer['routes'][number] | null | undefined): boolean {
   if (!isOwnComputer(computer)) return false;
   if (computer.mineOverride !== undefined || route === undefined) return true;
   if (route?.kind === 'tailscale') return true;

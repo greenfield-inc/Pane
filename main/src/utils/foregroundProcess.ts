@@ -1,6 +1,7 @@
 import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
 import { promisify } from 'util';
+import { isShellProcessName } from '../services/agents/agentIdentity';
 
 const execFileAsync = promisify(execFile);
 const PS_TIMEOUT_MS = 2000;
@@ -62,6 +63,35 @@ export async function readForegroundGroupMembers(shellPid: number): Promise<Fore
     if (match && Number(match[1]) === pgid) members.push(match[2]);
   }
   return { pgid, members };
+}
+
+/**
+ * Whether a runpane process was typed at the prompt of the terminal whose shell is `shellPid`: only shells
+ * (a script, runpane's own launcher) and a runpane that handed over to a newer one stand between them. An
+ * agent's command has the agent there. False when unsure, so an agent never passes for the person.
+ */
+export async function typedAtPrompt(runpanePid: number, shellPid: number): Promise<boolean> {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return false;
+  try {
+    const { stdout } = await execFileAsync('ps', ['-A', '-ww', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', timeout: PS_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 });
+    return onlyShellsBetween(stdout, runpanePid, shellPid);
+  } catch {
+    return false;
+  }
+}
+
+const RUNPANE_COMMAND = /^\S*node \S*\/runpane(?:\.cjs)?(?: |$)/u;
+
+export function onlyShellsBetween(psOutput: string, pid: number, shellPid: number): boolean {
+  const rows = new Map(Array.from(psOutput.matchAll(/^\s*(\d+)\s+(\d+)\s+(.+)$/gmu), ([, id, parent, command]) => [Number(id), { parent: Number(parent), command }]));
+  let current = pid;
+  while (current !== shellPid) {
+    const parent = rows.get(current)?.parent;
+    const command = parent === undefined ? undefined : rows.get(parent)?.command;
+    if (parent === undefined || command === undefined || !(isShellProcessName(command.split(' ')[0]) || RUNPANE_COMMAND.test(command))) return false;
+    current = parent;
+  }
+  return pid !== shellPid;
 }
 
 /** Every shell with a job in the background or stopped, by pid. POSIX only. */
