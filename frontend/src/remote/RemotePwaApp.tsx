@@ -57,6 +57,7 @@ import { remoteDeviceClient } from './components/remoteDeviceClient';
 import { RemoteTodos } from './components/RemoteTodos';
 import { useReadHere } from './hooks/useReadHere';
 import { forgetTyped } from './utils/forgetTyped';
+import { dropOpenFiles } from './utils/unsavedFiles';
 import { terminalClosed, terminalOpened } from './utils/terminalDrafts';
 import { remoteDictation, startRemoteApprovals } from './runtime/remoteTodosHost';
 import { DictationLayer } from '../controller/ControllerDictation';
@@ -797,8 +798,8 @@ export function RemotePwaApp() {
     }
 
     forgetProfilesForBaseUrl(profile.baseUrl, setSavedProfiles);
-    // A new code makes this computer a new entry: what was typed under the old one could no longer be reached.
-    for (const replaced of savedProfiles) if (replaced.baseUrl === profile.baseUrl && replaced.id !== profile.id) void forgetTyped(replaced);
+    // A new code makes this computer a new entry: messages typed under the old one could no longer be reached. Files go by its address and stay.
+    for (const replaced of savedProfiles) if (replaced.baseUrl === profile.baseUrl && replaced.id !== profile.id) void forgetTyped({ id: replaced.id });
     await connectProfile(profile);
   }, [connectProfile, savedProfiles, setActionError]);
 
@@ -826,6 +827,7 @@ export function RemotePwaApp() {
     if (!profile) return;
     // Now: a computer that is off takes seconds to give up on, and the page may be closed before.
     void forgetTyped(profile);
+    dropOpenFiles(profile.baseUrl);
     void (async () => {
       const runtime = activeProfile?.id === profile.id && adapter ? adapter : new RemoteRuntimeAdapter(profile);
       const ownsRuntime = runtime !== adapter;
