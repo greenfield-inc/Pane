@@ -261,6 +261,33 @@ for (const [name, analyticsConsentShown] of [
   expect(requests.map((request) => request.url)).toEqual([]);
 });
 
+test('nothing is sent while the shell is asked about DO_NOT_TRACK, and onboarding does not wait for it', async ({ page }) => {
+  const requests: CapturedPostHogRequest[] = [];
+  await page.route(`${POSTHOG_HOST}/**`, async (route) => {
+    requests.push({ url: route.request().url(), body: route.request().postDataBuffer() ?? Buffer.alloc(0) });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  const analytics = { posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST };
+  await installElectronApiMock(page, {
+    analyticsConsentShown: false,
+    initialPreferences: { analytics_default_applied: 'false', onboarding_repo_setup: 'false' },
+    initialConfig: { analytics: { ...analytics, enabled: false, disabledByEnvironment: 'asking' } },
+    mainAnalyticsEvents: [{ eventName: 'app_opened', properties: { is_first_launch: true } }],
+  });
+
+  await gotoApp(page);
+  await expect(page.getByRole('dialog', { name: /Which agent do you use|Open your project/ })).toBeVisible();
+  expect(requests).toEqual([]);
+
+  // The shell exports nothing: main sends the config again, and what onboarding captured meanwhile goes out.
+  await page.evaluate((allowed) => {
+    // SAFETY: installElectronApiMock installs __paneTestElectronMock before navigation.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { emitConfigUpdated(updates: JsonObject): void } };
+    mockWindow.__paneTestElectronMock.emitConfigUpdated({ analytics: allowed });
+  }, { ...analytics, enabled: true });
+  await expect.poll(() => parseCapturedEvents(requests).map((event) => event.event)).toContain('onboarding_started');
+});
+
 test('DO_NOT_TRACK in the environment sends nothing and locks the Settings switch off', async ({ page }) => {
   const requests: string[] = [];
   await page.route(`${POSTHOG_HOST}/**`, async (route) => {
@@ -272,7 +299,7 @@ test('DO_NOT_TRACK in the environment sends nothing and locks the Settings switc
     analyticsConsentShown: false,
     initialPreferences: { analytics_default_applied: 'false' },
     initialConfig: {
-      analytics: { enabled: false, disabledByEnvironment: true, posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST },
+      analytics: { enabled: false, disabledByEnvironment: 'opted-out', posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST },
     },
     mainAnalyticsEvents: [{ eventName: 'app_opened', properties: { is_first_launch: true } }],
   });

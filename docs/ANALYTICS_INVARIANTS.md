@@ -60,11 +60,29 @@ process sends: forwarded usage events, error reports, `app_closed` and the
 install heartbeat. It is off when any of these holds:
 
 - "Allow product analytics" is off (`analytics.enabled: false`).
-- `DO_NOT_TRACK=1` or a non-empty `RUNPANE_TELEMETRY_DISABLED` is set. The
-  config the renderer receives then says `enabled: false` with
-  `disabledByEnvironment: true` (`rendererConfig` in `main/src/ipc/config.ts`),
-  so the renderer sends nothing, the default-on experiment waits, and Settings
-  locks the switch with a note. config.json keeps its own value.
+- `DO_NOT_TRACK` is set to anything but `0` or `false`, or
+  `RUNPANE_TELEMETRY_DISABLED` is not empty, in Pane's own environment or in
+  what the login shell exports. A Pane opened by its icon has no shell
+  environment, so `main/src/utils/environmentOptOut.ts` asks the shell Pane's
+  terminals use, once at startup, as an interactive login shell so that
+  `.zshrc` counts; bash is also told to read `.bashrc`, which a login bash
+  skips. Until it answers, analytics is off and events wait: main's, and what
+  the renderer captures, such as `onboarding_started`. A yes sends them and a no
+  throws them away (a crash that ends Pane before then is not reported). A shell that gives
+  no answer in 10 seconds, or that a startup file replaces with another program,
+  leaves it off until Pane restarts. Pane asks that one shell only, so it does
+  not see an opt-out made only inside a WSL distro, or only in a second Windows
+  shell (a PowerShell profile while the terminals use Git Bash). Settings tells
+  people on Windows to set it there, as a Windows environment variable. A
+  `DO_NOT_TRACK` in Pane's own environment
+  outranks both of the shell's. The leaderboard, which a person joins by hand,
+  sends nothing while `DO_NOT_TRACK` is set; `RUNPANE_TELEMETRY_DISABLED` and a
+  shell that gave no answer don't stop it.
+  The config the renderer receives then says `enabled: false` with
+  `disabledByEnvironment` (`rendererConfig` in `main/src/ipc/config.ts`): its
+  value is `opted-out`, `asking` or `unanswered`. The renderer sends nothing,
+  the default-on experiment waits, and Settings locks the switch with a note.
+  config.json keeps its own value.
 - config.json exists but Pane has not read it since launch, because it is not
   JSON or a field fails to decode. Pane can't know whether it holds an off, so
   analytics stay off until the file reads, and the renderer receives
@@ -120,8 +138,8 @@ an existing person already linked to that install ID, and derives location from
 the request IP.
 
 Only the installed app sends it: a packaged build on the default data directory
-(no `PANE_DIR`, `FOOZOL_DIR` or `--pane-dir`). Analytics off, `DO_NOT_TRACK=1`
-or a non-empty `RUNPANE_TELEMETRY_DISABLED` turns it off, as it does all analytics.
+(no `PANE_DIR`, `FOOZOL_DIR` or `--pane-dir`). Analytics off, `DO_NOT_TRACK`
+or `RUNPANE_TELEMETRY_DISABLED` turns it off, as it does all analytics.
 
 Settings › Privacy discloses the payload. Adding a property means changing that
 copy and this section in the same PR.
@@ -275,7 +293,7 @@ Keep core desktop activity (`app_opened`, `app_closed`, `session_created`,
 `panel_switched`, `terminal_panel_created`). Neither wrapper emits routine
 command starts or successes. Preserve sanitized wrapper failures and download
 lifecycle events; honor explicit local analytics opt-out as well as CI,
-`DO_NOT_TRACK=1` and `RUNPANE_TELEMETRY_DISABLED`.
+`DO_NOT_TRACK` (anything but `0` or `false`) and `RUNPANE_TELEMETRY_DISABLED`.
 
 `runpane_wrapper_command_failed` reports thrown errors, and non-zero exits from
 `install` or `update` only (also when setup runs them) (`runTrackedCommand` in
@@ -350,6 +368,7 @@ or add coverage in:
 - `main/src/services/analyticsIdentity.test.ts`
 - `main/src/services/analyticsManager.test.ts` (error events and the heartbeat)
 - `main/src/utils/analyticsEnvironment.test.ts` (environment tags)
+- `main/src/utils/environmentOptOut.test.ts` (DO_NOT_TRACK in the environment and in the login shell)
 - `frontend/src/services/posthog.test.ts` (aliases and environment tags on events)
 - `main/src/services/pairingAnalytics.test.ts` and `frontend/src/hooks/pairingReport.test.ts` (pairing and certificate events)
 - `tests/analytics-consent.spec.ts`

@@ -400,8 +400,13 @@ async function postTelemetry(payload: { event: WrapperTelemetryEventName; proper
   }
 }
 
+/** Any value but 0 and false says no, as in the Pane app. */
+function saysDoNotTrack(value: string | undefined): boolean {
+  return !['', '0', 'false'].includes((value ?? '').trim().toLowerCase());
+}
+
 function isTelemetryDisabled(): boolean {
-  return process.env.DO_NOT_TRACK === '1' || Boolean(process.env.RUNPANE_TELEMETRY_DISABLED) || CI_ENVIRONMENT_KEYS.some(key => process.env[key]);
+  return saysDoNotTrack(process.env.DO_NOT_TRACK) || Boolean(process.env.RUNPANE_TELEMETRY_DISABLED) || CI_ENVIRONMENT_KEYS.some(key => process.env[key]);
 }
 
 function createInstallId(): string {

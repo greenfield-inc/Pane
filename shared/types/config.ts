@@ -34,6 +34,12 @@ export interface CustomCommand {
 
 type TerminalPowerMode = 'performance' | 'batterySaver';
 
+/**
+ * What the person's environment says about analytics. 'opted-out': DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED is set.
+ * 'asking': the login shell, which may set them, hasn't answered yet; 'unanswered': it never did. Only 'allowed' sends.
+ */
+export type EnvironmentOptOut = 'opted-out' | 'allowed' | 'asking' | 'unanswered';
+
 export interface AnalyticsIdentity {
   distinctId: string;
   // The desktop id stored before this launch, when one was stored.
@@ -223,8 +229,8 @@ export interface AppConfig {
   // PostHog analytics settings
   analytics?: {
     enabled: boolean;
-    // Set only on config sent to the renderer: DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED turned analytics off. Never saved.
-    disabledByEnvironment?: boolean;
+    // Set only on config sent to the renderer: the environment holds analytics off. Never saved.
+    disabledByEnvironment?: Exclude<EnvironmentOptOut, 'allowed'>;
     posthogApiKey?: string;
     posthogHost?: string;
     installId?: string;

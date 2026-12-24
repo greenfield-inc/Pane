@@ -18,6 +18,7 @@ import type { RemotePwaAffordances } from '../../../shared/types/remoteDaemon';
 import { AppearanceValidationError, normalizeAppearance } from '../../../shared/types/appearance';
 import { applyNativeThemeSource } from '../services/appearanceService';
 import { ConfigManager } from '../services/configManager';
+import * as environment from '../utils/environmentOptOut';
 
 interface TestIpcEvent { readonly sender?: { readonly id?: number } }
 type IpcHandler = (_event: TestIpcEvent, ...args: PaneCommandValue[]) => PaneCommandValue | Promise<PaneCommandValue>;
@@ -269,13 +270,35 @@ describe('config IPC handlers', () => {
       registerConfigHandlers(ipcMain as IpcMain, services);
 
       await expect(ipcMain.handlers.get('config:get')?.({})).resolves.toMatchObject({
-        success: true, data: { analytics: { enabled: false, disabledByEnvironment: true } },
+        success: true, data: { analytics: { enabled: false, disabledByEnvironment: 'opted-out' } },
       });
       expect(configManager.getConfig().analytics).toMatchObject({ enabled: true });
       expect(configManager.getConfig().analytics).not.toHaveProperty('disabledByEnvironment');
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('serves analytics off until the login shell has answered, and tells the window then', async () => {
+    vi.stubEnv('DO_NOT_TRACK', '');
+    let answer!: () => void;
+    vi.spyOn(environment, 'askEnvironmentOptOut').mockReturnValue(new Promise<void>((resolve) => { answer = resolve; }));
+    const configManager = await createTempConfigManager();
+    await configManager.initialize();
+    const send = vi.fn();
+    const services = Object.assign(createServicesStub([]), { configManager, getMainWindow: () => ({ webContents: { send } }) });
+    const ipcMain = createIpcMainStub();
+    // SAFETY: The stub implements the IpcMain handle surface exercised by registerConfigHandlers.
+    registerConfigHandlers(ipcMain as IpcMain, services);
+
+    await expect(ipcMain.handlers.get('config:get')?.({})).resolves.toMatchObject({
+      success: true, data: { analytics: { enabled: false, disabledByEnvironment: 'asking' } },
+    });
+    expect(send).not.toHaveBeenCalled();
+
+    vi.stubEnv('DO_NOT_TRACK', '0');
+    answer();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('config:updated', expect.objectContaining({ analytics: expect.objectContaining({ enabled: true }) })));
   });
 
   it('serves analytics off while config.json has not been readable since launch', async () => {

@@ -325,7 +325,8 @@ def _app_directory() -> str:
 
 def _telemetry_disabled() -> bool:
     return (
-        os.environ.get("DO_NOT_TRACK") == "1"
+        # Any value but 0 and false says no, as in the Pane app.
+        os.environ.get("DO_NOT_TRACK", "").strip().lower() not in ("", "0", "false")
         or bool(os.environ.get("RUNPANE_TELEMETRY_DISABLED"))
         or any(os.environ.get(key) for key in CI_ENVIRONMENT_KEYS)
     )

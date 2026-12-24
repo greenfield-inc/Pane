@@ -19,6 +19,7 @@ import { randomUUID } from 'crypto';
 import { isDeepStrictEqual } from 'util';
 import { HOME_GIT_SCAN_WARNING, isHomeDirectory } from '../utils/gitScanSafety';
 import { getAppDirectory } from '../utils/appDirectory';
+import { environmentOptOut } from '../utils/environmentOptOut';
 import { PaneError } from '../../../shared/paneError';
 import { CustomThemeManager } from './customThemeManager';
 import { CUSTOM_THEME_FILE } from '../../../shared/types/customTheme';
@@ -51,11 +52,6 @@ const LEGACY_POSTHOG_HOST = 'https://us.i.posthog.com';
 const DEFAULT_POSTHOG_HOST = 'https://runpane.com/api/c';
 /** Bump when agentContext defaults change for existing configs (2: repo AGENTS.md off). */
 export const AGENT_CONTEXT_DEFAULTS_VERSION = 2;
-
-/** DO_NOT_TRACK=1 or a non-empty RUNPANE_TELEMETRY_DISABLED turns off all analytics, whatever config.json says. */
-export function analyticsDisabledByEnvironment(): boolean {
-  return process.env.DO_NOT_TRACK === '1' || Boolean(process.env.RUNPANE_TELEMETRY_DISABLED);
-}
 
 function defaultAnalyticsConfig(): NonNullable<AppConfig['analytics']> {
   return {
@@ -885,10 +881,10 @@ export class ConfigManager extends EventEmitter {
     return this.config.analytics || defaultAnalyticsConfig();
   }
 
-  /** Off while the environment opts out, or while a config.json that may hold analytics off has never been read. */
+  /** Off until the environment is known to allow it, and while a config.json that may hold analytics off has never been read. */
   isAnalyticsEnabled(): boolean {
     const unread = this.configUnreadSinceLaunch && !this.hasReadConfigFile;
-    return !analyticsDisabledByEnvironment() && !unread && (this.config.analytics?.enabled ?? true);
+    return environmentOptOut() === 'allowed' && !unread && (this.config.analytics?.enabled ?? true);
   }
 
   getAnalyticsDistinctId(): string | undefined {

@@ -511,7 +511,8 @@ function App() {
   // doesn't store analytics off. A stored false stays off: a fresh install's
   // default is true, and builds before 2026-08-31 stored false by default.
   useEffect(() => {
-    if (!appConfig || hasCheckedAnalyticsDefault || analyticsCheckStarted.current) return;
+    // Main sends the config again once the environment has said whether anything may be sent.
+    if (!appConfig || appConfig.analytics?.disabledByEnvironment === 'asking' || hasCheckedAnalyticsDefault || analyticsCheckStarted.current) return;
     analyticsCheckStarted.current = true;
     let cancelled = false;
 
@@ -686,9 +687,11 @@ function App() {
     window.electronAPI.window?.reportVisibility?.(windowVisible);
   }, [windowVisible]);
 
-  // Check if onboarding should be shown after analytics defaults are resolved.
+  // Check if onboarding should be shown after analytics defaults are resolved. A slow login shell holds
+  // only analytics back: what onboarding captures stays queued until the shell has answered.
+  const environmentAsking = appConfig?.analytics?.disabledByEnvironment === 'asking';
   useEffect(() => {
-    if (hasCheckedOnboarding || onboardingCheckStarted.current || !hasCheckedAnalyticsDefault) return;
+    if (hasCheckedOnboarding || onboardingCheckStarted.current || (!hasCheckedAnalyticsDefault && !environmentAsking)) return;
     onboardingCheckStarted.current = true;
     let cancelled = false;
 
@@ -721,7 +724,7 @@ function App() {
       cancelled = true;
       onboardingCheckStarted.current = false;
     };
-  }, [hasCheckedOnboarding, hasCheckedAnalyticsDefault]);
+  }, [hasCheckedOnboarding, hasCheckedAnalyticsDefault, environmentAsking]);
 
   useEffect(() => {
     // Show the welcome screen intelligently based on user state, once, on this window's own first
