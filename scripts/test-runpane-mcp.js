@@ -220,6 +220,73 @@ test('a new contract command becomes a tool with inputs from its usage and agent
   assert.throws(() => buildToolArgv(tool, { widget: 'w1', color: 'red' }), /Unknown argument\(s\) for widgets_frob: color/);
 });
 
+test('the bundled tools, with and without To-dos, are built once per process and frozen, so every handler shares them (#1624)', () => {
+  const { buildMcpTools, mcpContractWithoutTodos } = require(dist('mcpTools.js'));
+  const decoder = require(dist('boundaryDecoder.js'));
+  const { RUNPANE_CONTRACT } = require(dist('generated/contract.js'));
+  const first = buildMcpTools();
+  const firstWithoutTodos = buildMcpTools(mcpContractWithoutTodos());
+  const original = decoder.decodeBoundary;
+  let decodes = 0;
+  decoder.decodeBoundary = (...args) => { decodes += 1; return original(...args); };
+  let second;
+  let secondWithoutTodos;
+  try {
+    second = buildMcpTools();
+    secondWithoutTodos = buildMcpTools(mcpContractWithoutTodos());
+    // Each handler Pane builds (one per toolsets setting) builds both To-dos views again.
+    const { createPaneMcpHttpHandler } = require(dist('mcpHttp.js'));
+    createPaneMcpHttpHandler({ toolsets: ['all'], runCli: async () => ({ code: 0, stdout: '', stderr: '' }) });
+  } finally {
+    decoder.decodeBoundary = original;
+  }
+  assert.equal(second, first);
+  assert.equal(secondWithoutTodos, firstWithoutTodos);
+  assert.notEqual(firstWithoutTodos, first);
+  assert.equal(decodes, 0, 'a later build decodes nothing');
+  assert.equal(firstWithoutTodos.some((tool) => tool.name.startsWith('todos_')), false);
+  assert.ok(first.some((tool) => tool.name.startsWith('todos_')));
+  // The To-dos-off contract is one frozen object; freezing it leaves the bundled contract alone.
+  const withoutTodos = mcpContractWithoutTodos();
+  assert.equal(mcpContractWithoutTodos(), withoutTodos);
+  for (const value of [withoutTodos, withoutTodos.commands, withoutTodos.commands[0], withoutTodos.flags, withoutTodos.jsonSchemas]) {
+    assert.ok(Object.isFrozen(value));
+  }
+  assert.equal(Object.isFrozen(RUNPANE_CONTRACT.jsonSchemas), false);
+  // A caller's own contract, even one made the same way, still builds fresh.
+  assert.notEqual(mcpContractWithoutTodos(JSON.parse(JSON.stringify(RUNPANE_CONTRACT))), withoutTodos);
+  for (const tools of [first, firstWithoutTodos]) {
+    const tool = tools.find((candidate) => candidate.outputSchema.properties !== undefined);
+    for (const value of [tools, tool, tool.parameters, tool.inputSchema, tool.inputSchema.properties, tool.outputSchema, tool.outputSchema.properties, tool.annotations]) {
+      assert.ok(Object.isFrozen(value));
+    }
+    tool.outputSchema.properties.added = {};
+    assert.equal('added' in tool.outputSchema.properties, false, 'a caller cannot change the shared tools');
+  }
+});
+
+test('building tools decodes each schema once, not once per node (#1624)', () => {
+  const { buildMcpTools } = require(dist('mcpTools.js'));
+  const decoder = require(dist('boundaryDecoder.js'));
+  const { RUNPANE_CONTRACT } = require(dist('generated/contract.js'));
+  // A copy of the bundled contract is built fresh: only the bundled contract's tools are shared.
+  const contract = JSON.parse(JSON.stringify(RUNPANE_CONTRACT));
+  const original = decoder.decodeBoundary;
+  let decodes = 0;
+  decoder.decodeBoundary = (...args) => { decodes += 1; return original(...args); };
+  let tools;
+  try {
+    tools = buildMcpTools(contract);
+  } finally {
+    decoder.decodeBoundary = original;
+  }
+  assert.deepEqual(tools, buildMcpTools());
+  assert.notEqual(tools, buildMcpTools());
+  // A few decodes per tool (its typed inputs and output schemas). Before #1624 a build decoded every
+  // node's whole subtree, about 19,000 times for 155 tools.
+  assert.ok(decodes < tools.length * 5, `${decodes} decodes for ${tools.length} tools`);
+});
+
 test('todos tools need no yes, take the to-do and text as inputs, and pass lists the CLI reads back', () => {
   const { buildMcpTools, buildToolArgv } = require(dist('mcpTools.js'));
   const { parseRunpaneArgs } = require(dist('commands.js'));
@@ -253,7 +320,7 @@ test('todos tools need no yes, take the to-do and text as inputs, and pass lists
   assert.match(byName('todos_ask').inputSchema.properties.title.description, /an agent requester gets plain text/);
   assert.match(byName('todos_ask').description, /never an approval/);
   // todos_snooze takes the same --until text as the CLI, which reads it in its own zone (round 9, T-17).
-  assert.deepEqual(byName('todos_snooze').inputSchema.required.sort(), ['todo', 'until']);
+  assert.deepEqual([...byName('todos_snooze').inputSchema.required].sort(), ['todo', 'until']);
   assert.equal(byName('todos_snooze').annotations.destructiveHint, true);
   assert.deepEqual(buildToolArgv(byName('todos_snooze'), { todo: 'T-12', until: 'tomorrow 14:30', note: '- check Sentry', remindMe: true }),
     ['todos', 'snooze', 'T-12', '--until=tomorrow 14:30', '--note=- check Sentry', '--remind-me', '--json']);
