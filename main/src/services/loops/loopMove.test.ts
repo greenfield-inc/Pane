@@ -298,7 +298,10 @@ describe('moveLoopsToTriggers', () => {
     const { db, host } = fixture();
     addLoop(db, { name: 'Nightly', project: 1, prompt: 'Sweep' });
     const queueOn = () => new NotifyQueue({ settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], machine: 'mini', store: new ApprovalStore(db, 'mini'), inUse: () => true });
-    const wired = (queue: NotifyQueue): LoopMoveHost => ({ ...host, tell: question => askUntilAnswered(() => queue.ask({ question, source: { name: 'Pane', agent: 'Pane' }, id: MOVED_LOOPS_CARD_ID }), () => true, () => () => undefined) });
+    const wired = (queue: NotifyQueue): LoopMoveHost => ({ ...host, tell: (question, seen) => {
+      seen.addEventListener('abort', () => queue.settle(MOVED_LOOPS_CARD_ID, 'Got it'));
+      return askUntilAnswered(() => queue.ask({ question, source: { name: 'Pane', agent: 'Pane' }, id: MOVED_LOOPS_CARD_ID }), () => true, () => () => undefined, seen);
+    } });
     const waiting = (queue: NotifyQueue) => queue.snapshot().items.filter(item => item.state === 'waiting').map(item => item.title);
 
     let queue = queueOn();
@@ -309,18 +312,89 @@ describe('moveLoopsToTriggers', () => {
 
     queue = queueOn();
     expect(waiting(queue)).toEqual([]);
-    const { told } = await moveLoopsToTriggers(wired(queue));
+    const { told, notice } = await moveLoopsToTriggers(wired(queue));
+    expect(notice()).not.toBeNull();
     expect(waiting(queue)).toEqual(['Your Loop is now a Session with a trigger']);
 
     queue.run({ type: 'answer', id: MOVED_LOOPS_CARD_ID, answer: { picks: ['Got it'], text: '' } });
     await vi.advanceTimersByTimeAsync(10_000);
     await told;
+    // The dialog has nothing left to say.
+    expect(notice()).toBeNull();
     queue.dispose();
 
     queue = queueOn();
-    await moveLoopsToTriggers(wired(queue));
+    expect((await moveLoopsToTriggers(wired(queue))).notice()).toBeNull();
     expect(waiting(queue)).toEqual([]);
     queue.dispose();
+  });
+
+  it('closing the dialog clears the Approvals card, and neither comes back at the next start', async () => {
+    const { db, host } = fixture();
+    addLoop(db, { name: 'Nightly', project: 1, prompt: 'Sweep' });
+    const queue = new NotifyQueue({ settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], machine: 'mini', store: new ApprovalStore(db, 'mini'), inUse: () => true });
+    host.tell = (question, seen) => {
+      seen.addEventListener('abort', () => queue.settle(MOVED_LOOPS_CARD_ID, 'Got it'));
+      return askUntilAnswered(() => queue.ask({ question, source: { name: 'Pane', agent: 'Pane' }, id: MOVED_LOOPS_CARD_ID }), () => true, () => () => undefined, seen);
+    };
+    const card = () => queue.snapshot().items.find(item => item.id === MOVED_LOOPS_CARD_ID);
+    const first = await moveLoopsToTriggers(host);
+    expect(card()?.state).toBe('waiting');
+
+    first.seen();
+    await first.told;
+
+    expect(first.notice()).toBeNull();
+    expect(card()).toMatchObject({ state: 'answered', answerSummary: 'Got it' });
+    expect((await moveLoopsToTriggers(host)).notice()).toBeNull();
+    expect(card()?.state).toBe('answered');
+    queue.dispose();
+  });
+
+  it('tells the dialog each loop\'s schedule, Session and pause, and tells someone without loops nothing', async () => {
+    const { db, host } = fixture([session('s1', 'Support replies'), session('s2', 'Release notes')]);
+    expect((await moveLoopsToTriggers(host)).notice()).toBeNull();
+    addLoop(db, { name: 'Morning triage', session: 's1', prompt: 'Triage', cron: '30 8 * * 1-5' });
+    addLoop(db, { name: 'Release notes', project: 1, prompt: 'Draft', cron: '0 16 * * 5' });
+    addLoop(db, { name: 'Flaky test hunt', project: 1, prompt: 'Hunt', cron: '0 23 * * *', enabled: false });
+
+    expect((await moveLoopsToTriggers(host)).notice()).toEqual({
+      moved: [
+        { loop: 'Morning triage', schedule: 'Every weekday at 8:30 AM', paused: false, session: { id: 's1', name: 'Support replies', isNew: false, archived: false } },
+        { loop: 'Release notes', schedule: 'Weekly on Friday at 4:00 PM', paused: false, session: { id: 'new-1', name: 'Release notes 2', isNew: true, archived: false } },
+        { loop: 'Flaky test hunt', schedule: 'Daily at 11:00 PM', paused: true, session: { id: 'new-2', name: 'Flaky test hunt', isNew: true, archived: false } },
+      ],
+      failed: [],
+    });
+  });
+
+  it('tells the person once about a loop whose project is gone, and makes no Session for it', async () => {
+    const { db, host, sessions, cards } = fixture();
+    db.pragma('foreign_keys = OFF');
+    addLoop(db, { name: 'Old blog backup', project: 9, prompt: 'Back up' });
+
+    const first = await moveLoopsToTriggers(host);
+    expect(first.notice()).toEqual({ moved: [], failed: [{ loop: 'Old blog backup', reason: 'Its project is no longer in Pane' }] });
+    first.seen();
+    const second = await moveLoopsToTriggers(host);
+
+    expect(second.failed).toHaveLength(1);
+    expect(second.notice()).toBeNull();
+    expect(cards).toHaveLength(1);
+    expect(sessions).toEqual([]);
+  });
+
+  it('tells the person where a loop went when it moves after they were told it could not', async () => {
+    const { db, host, cards } = fixture([], true);
+    addLoop(db, { name: 'Nightly', project: 1, prompt: 'Sweep' });
+    const make = host.createSession;
+    host.createSession = async () => { throw new Error('The disk is full.'); };
+    await (await moveLoopsToTriggers(host)).told;
+    host.createSession = make;
+
+    await (await moveLoopsToTriggers(host)).told;
+
+    expect(cards.map(card => card.title)).toEqual(['Your Loop could not move to Session triggers', 'Your Loop is now a Session with a trigger']);
   });
 });
 
@@ -330,7 +404,7 @@ describe('askUntilAnswered', () => {
     const listeners = new Set<() => void>();
     const results: NotifyResult[] = [{ unavailable: 'Approvals are off in Pane.', next: '' }, { answer: 'Got it' }];
     const ask = vi.fn(async () => results.shift()!);
-    const answered = askUntilAnswered(ask, () => on, listener => { listeners.add(listener); return () => listeners.delete(listener); });
+    const answered = askUntilAnswered(ask, () => on, listener => { listeners.add(listener); return () => listeners.delete(listener); }, new AbortController().signal);
     await Promise.resolve();
     await Promise.resolve();
 
@@ -342,6 +416,22 @@ describe('askUntilAnswered', () => {
     expect(await answered).toBe(true);
     expect(ask).toHaveBeenCalledTimes(2);
     expect(listeners.size).toBe(0);
-    expect(await askUntilAnswered(async () => ({ unavailable: 'Closed: the asker stopped waiting.', next: '' }), () => true, () => () => undefined)).toBe(false);
+    expect(await askUntilAnswered(async () => ({ unavailable: 'Closed: the asker stopped waiting.', next: '' }), () => true, () => () => undefined, new AbortController().signal)).toBe(false);
+  });
+
+  it('never asks once the person closed the dialog while Approvals was off', async () => {
+    let on = false;
+    const listeners = new Set<() => void>();
+    const ask = vi.fn(async (): Promise<NotifyResult> => ({ unavailable: 'Approvals are off in Pane.', next: '' }));
+    const dialog = new AbortController();
+    const answered = askUntilAnswered(ask, () => on, listener => { listeners.add(listener); return () => listeners.delete(listener); }, dialog.signal);
+    await vi.waitFor(() => expect(listeners.size).toBe(1));
+
+    dialog.abort();
+    on = true;
+    for (const listener of [...listeners]) listener();
+
+    expect(await answered).toBe(false);
+    expect(ask).toHaveBeenCalledTimes(1);
   });
 });

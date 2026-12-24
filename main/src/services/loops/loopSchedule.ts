@@ -60,7 +60,7 @@ export function previewLoopSchedule(cron: string, nowMs: number): LoopSchedulePr
 }
 
 /** A picker shape in the picker's words; an hourly step or anything else as its cron. */
-function describeCron(cron: string): string {
+export function describeCron(cron: string): string {
   const text = cron.trim().replace(/\s+/g, ' ');
   const picked = describeSchedule(scheduleFromCron(text));
   if (picked) return picked;

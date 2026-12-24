@@ -115,6 +115,7 @@ import { createTodoHost } from '../services/todos/todoHost';
 import { AgentMessageService } from '../services/agentMessages/agentMessageService';
 import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
 import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
+import { MOVED_LOOPS_SEEN_EVENT } from '../../../shared/types/loop';
 import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
 import { autoContinueEnabled } from '../../../shared/autoContinue';
 import { readAutoContinueFrom } from '../services/autoContinue/autoContinueFeature';
@@ -887,9 +888,9 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
 
   gitStatusManager.startPolling();
   sessionPrMonitor.start();
-  // Loops became Session triggers: each loop not yet moved becomes one, once, and a card in Approvals
-  // says where, at each start until the person clicks Got it.
-  void moveLoopsToTriggers({
+  // Loops became Session triggers: each loop not yet moved becomes one, once, and a dialog and a card in
+  // Approvals say where, at each start until the person closes either one.
+  services.movedLoops = moveLoopsToTriggers({
     db: databaseService.getDb(),
     sessions: async () => (await orchestrationSessionManager.list()).sessions,
     createSession: async input => (await orchestrationSessionManager.create(input, undefined, { select: false })).session,
@@ -900,17 +901,22 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       await fs.promises.writeFile(file, content);
     },
     project: id => databaseService.getProject(id),
-    tell: question => askUntilAnswered(
-      () => services.notifyService?.queue.ask({ question, source: { name: 'Pane', agent: 'Pane' }, id: MOVED_LOOPS_CARD_ID }) ?? Promise.resolve({ unavailable: 'Approvals are not running.', next: 'Restart Pane.' }),
-      () => services.notifyService?.settings().enabled === true,
-      listener => {
-        configManager.on('config-updated', listener);
-        return () => { configManager.off('config-updated', listener); };
-      },
-    ),
-  }).then(({ failed, told }) => {
+    tell: (question, seen) => {
+      seen.addEventListener('abort', () => services.notifyService?.queue.settle(MOVED_LOOPS_CARD_ID, 'Got it'), { once: true });
+      return askUntilAnswered(
+        () => services.notifyService?.queue.ask({ question, source: { name: 'Pane', agent: 'Pane' }, id: MOVED_LOOPS_CARD_ID }) ?? Promise.resolve({ unavailable: 'Approvals are not running.', next: 'Restart Pane.' }),
+        () => services.notifyService?.settings().enabled === true,
+        listener => {
+          configManager.on('config-updated', listener);
+          return () => { configManager.off('config-updated', listener); };
+        },
+        seen,
+      );
+    },
+  });
+  services.movedLoops.then(({ failed, told }) => {
     for (const { loop, reason } of failed) logger.warn(`[Loops] The loop "${loop}" did not move to a Session trigger: ${reason}`);
-    told.catch(error => logger.warn("[Loops] Pane could not note that the person saw the moved loops", error instanceof Error ? error : undefined));
+    told.then(gotIt => { if (gotIt) rendererEventSink.send(MOVED_LOOPS_SEEN_EVENT); }).catch(error => logger.warn("[Loops] Pane could not note that the person saw the moved loops", error instanceof Error ? error : undefined));
   }, error => logger.warn('[Loops] Pane could not move loops to Session triggers', error instanceof Error ? error : undefined));
   // Snooze and triggers: the host that runs a Session wakes it and sends its messages.
   const laterTabs = createAgentMessageHost(services, commandRegistry);

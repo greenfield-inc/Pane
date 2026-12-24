@@ -8,5 +8,21 @@ export type LoopSchedulePreview =
   | { ok: true; scheduleText: string; nextRunAtMs: number; /** The next three runs, soonest first. */ nextRunsAtMs: number[] }
   | { ok: false; error: string };
 
+/** What the one-time dialog says about loops that became Session triggers (docs/LOOPS.md). */
+export interface MovedLoopsNotice {
+  moved: Array<{
+    loop: string;
+    /** When it runs, in words. */
+    schedule: string;
+    paused: boolean;
+    /** Absent when the Session has since been deleted. */
+    session?: { id: string; name: string; /** Made for this loop. */ isNew: boolean; archived: boolean };
+  }>;
+  failed: Array<{ loop: string; reason: string }>;
+}
+
+/** The person was told another way (the Approvals card): the dialog closes. */
+export const MOVED_LOOPS_SEEN_EVENT = 'moved-loops:seen';
+
 /** The shortest allowed gap between two runs of one schedule. */
 export const LOOP_MIN_INTERVAL_MS = 60 * 60 * 1000;
