@@ -323,7 +323,11 @@ export class DeviceService {
     return device.platform === 'ios' && capabilities.simslim !== undefined && this.readState().made[device.id]?.slimmed === false;
   }
 
-  /** Boots `device`. False when the hub could not, and it runs all the same: someone else booted it meanwhile. */
+  /**
+   * Boots `device`. False when the hub could not, and it runs all the same: someone else booted it meanwhile.
+   * Only Android tells: for a simulator that is already booted the hub answers ok too, so one that someone
+   * boots at the same moment counts as Pane's.
+   */
   private async boot(device: HubDevice, capabilities: DeviceCapabilities): Promise<boolean> {
     const hub = await this.ensureHub();
     const state = this.readState();

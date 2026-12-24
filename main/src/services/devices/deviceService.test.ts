@@ -193,9 +193,10 @@ describe('why a device stopped', () => {
     expect(stops()).toEqual(['released closed by agent', 'shutdown by idle']);
   }, 20_000);
 
-  it.each(['ios', 'android'] as const)('never shuts down a device that someone booted while Pane tried to (%s)', async (platform) => {
-    const { service, clock, stops } = setup({ makes: { platform, exists: true, bootFails: true } });
-    await service.open(paneA, { platform });
+  // Not for a simulator: the real hub answers ok when it is already booted, so Pane cannot tell.
+  it('never shuts down an emulator that someone booted while Pane tried to', async () => {
+    const { service, clock, stops } = setup({ makes: { platform: 'android', exists: true, bootFails: true } });
+    await service.open(paneA, { platform: 'android' });
     await service.close(paneA);
     clock.now = 11 * 60_000;
     await service.sweep();
