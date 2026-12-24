@@ -444,30 +444,39 @@ test.describe('an account that runs out', () => {
     await expect(notice).toHaveCount(1);
     await expect(notice).toContainText('Claude \u00b7 personal is used up until');
     await expect(notice).toContainText('3 Sessions stopped before they were finished: Shop launch, Farm, Docs.');
-    await expect(page.getByTestId('used-up-what')).toHaveText('62% of the week left. The conversation goes on there.');
+    await expect(page.getByTestId('used-up-what')).toHaveText('Starts a new chat in Codex, which reads this one first.');
     // Nothing moves until the person asks.
     expect(await page.evaluate(() => window.limitMock.asked)).toEqual([]);
-    await notice.getByRole('button', { name: 'Go on with Claude \u00b7 work' }).click();
+    await notice.getByRole('button', { name: 'Go on with ChatGPT \u00b7 personal' }).click();
     await expect(notice).toHaveCount(0);
-    expect(await page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop', 'farm', 'docs'], on: { account: 'claude/work' } }]);
+    expect(await page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop', 'farm', 'docs'], on: { agent: 'codex' } }]);
   });
 
-  test('offers the other agent too, and says that it starts a new chat', async ({ page }) => {
+  test('offers another Claude account of the person\'s in the list, and as the button without Profiles', async ({ page }) => {
     await open(page, [...ORIGINAL, WORK], 'light-rounded', true);
     await stopSessions(page, [stop('shop', 'Shop launch', 1)]);
     const notice = page.getByTestId('used-up-notice');
     await notice.getByRole('button', { name: 'Other choices' }).click();
-    const other = page.getByRole('menuitem', { name: /ChatGPT \u00b7 personal/ });
-    await expect(other).toContainText('Starts a new chat in Codex, which reads this one first.');
+    const other = page.getByRole('menuitem', { name: /Claude \u00b7 work/ });
+    await expect(other).toContainText('62% of the week left. The conversation goes along to this account.');
     await other.click();
-    await expect.poll(() => page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop'], on: { agent: 'codex' } }]);
+    await expect.poll(() => page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop'], on: { account: 'claude/work' } }]);
+  });
+
+  test('never offers a second ChatGPT account: OpenAI\'s terms forbid getting around a limit', async ({ page }) => {
+    await open(page, [...ORIGINAL, account('codex', 'team', 'team'), WORK], 'light-rounded', false);
+    await stopSessions(page, [stop('shop', 'Shop launch', 1, 'codex/main')]);
+    const notice = page.getByTestId('used-up-notice');
+    await expect(notice).toContainText('ChatGPT \u00b7 personal is used up until');
+    await expect(page.getByTestId('used-up-what')).toHaveText('No other agent or account can go on now. Send a message once this one works again.');
+    await expect(notice).not.toContainText('team');
   });
 
   test('offers only accounts that can go on, and the Accounts page when there is none', async ({ page }) => {
     await open(page, [...ORIGINAL, SIDE, account('claude', 'spare', 'spare')], 'light-rounded', false);
     await stopSessions(page, [stop('shop', 'Shop launch', 1)]);
     const notice = page.getByTestId('used-up-notice');
-    await expect(notice).toContainText('None of your other accounts can go on now.');
+    await expect(notice).toContainText('No other agent or account can go on now.');
     await expect(notice.getByRole('button', { name: /Go on/ })).toHaveCount(0);
     await notice.getByRole('button', { name: 'Open Accounts' }).click();
     await expect(page.getByRole('heading', { name: 'Accounts' }).first()).toBeVisible();

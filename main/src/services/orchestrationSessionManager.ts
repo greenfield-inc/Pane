@@ -32,7 +32,7 @@ import { profilesEnabled } from './agentFarm/profilesFeature';
 import type { AgentFarmProfileList, SessionAgentProfile } from '../../../shared/types/agentFarmProfiles';
 import type { SessionAdoption } from './chatTabs/switchToChat';
 import type { ChatConversationExport, ChatDivider, ChatPanelState, ChatTabLaunch, ChatTabLimit, ChatTabRelaunch } from '../../../shared/types/chatTab';
-import { accountTitle, accountVendor, agentAccountVendor, originalAccount, type ContinueOn, type StoppedSession } from '../../../shared/types/agentAccounts';
+import { ACCOUNT_VENDOR_INFO, accountTitle, accountVendor, agentAccountVendor, originalAccount, type ContinueOn, type StoppedSession } from '../../../shared/types/agentAccounts';
 import { accountName } from './agentAccounts';
 import type { NotifySession } from '../../../shared/types/notify';
 
@@ -1166,6 +1166,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       return;
     }
     const vendor = accountVendor(on.account);
+    if (!ACCOUNT_VENDOR_INFO[vendor].anotherAtLimit) throw new PaneError('ACCOUNT_LIMIT_TERMS', `${ACCOUNT_VENDOR_INFO[vendor].company}'s terms don't let another account take over at a usage limit, so ${current.name} stays as it is.`, 'Go on with the other agent, or wait for the reset.');
     const config = this.configManager.getConfig();
     const title = accountTitle(vendor, accountName(config, on.account));
     await withLock('orchestration-sessions', async () => {
@@ -1178,7 +1179,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       // The default isn't saved as a choice, so the Session follows it when it changes.
       const { [vendor]: _previous, ...others } = record.accounts ?? {};
       const isDefault = (config.agentAccountDefaults?.[vendor] ?? originalAccount(vendor)) === on.account;
-      const divider = `Moved to ${title} · conversation kept`;
+      const divider = `Moved to ${title}`;
       const next: OrchestrationSessionRecord = {
         ...record, accounts: isDefault ? others : { ...others, [vendor]: on.account },
         revision: record.revision + 1, updatedAt: new Date().toISOString(), activity: [...record.activity, this.activity('updated', `${divider}.`, 'user')],

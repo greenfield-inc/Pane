@@ -13,7 +13,7 @@ import { readOnlyPaneCaller } from '../../daemon/commandRegistry';
 import { withTimeoutFallback } from '../../utils/withTimeout';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import type { AgentCommand } from './agentProcess';
-import { ChatTabRuntime, chatFailure, isAuthRequired, usageLimitOf, type RuntimeExit } from './runtime';
+import { ChatTabRuntime, UsageLimitError, chatFailure, isAuthRequired, type RuntimeExit } from './runtime';
 import { ChatTranscript, type TurnMarker } from './transcript';
 import type { PauseOutcome } from '../terminalPanelManager';
 import { QueuedBodies } from './queuedBodies';
@@ -571,6 +571,27 @@ export class ChatTabManager {
   /** The person moved a chat that stopped at its usage limit to another of their accounts: it restarts there in the same conversation and goes on. */
   continueOnAccount(panelId: string, divider: string): void {
     this.relaunch(panelId, { launch: this.required(panelId).launch, divider, account: true, message: GO_ON_TEXT });
+  }
+
+  /**
+   * The conversation opened on the other account, but its first turn there failed: Claude refuses to go on
+   * with one that another account started, and OpenAI can fail to read another account's items. A new
+   * conversation starts, given the transcript.
+   */
+  private startOverOnAccount(panelId: string, failure: PaneError): void {
+    try {
+      const { transcript } = this.exportConversation(panelId);
+      const { launch, agent } = this.required(panelId);
+      console.warn(`[ChatTabs] ${panelId} could not go on in its conversation on the other account (${reasonOf(failure)}); it starts a new one given the transcript.`);
+      this.relaunch(panelId, { launch, divider: NOT_CONTINUED, account: true, newConversation: { transcript, reason: this.notContinued(agent, true) } });
+    } catch (error) {
+      // The chat stays as the failed turn left it, with the agent's own words.
+      console.warn(`[ChatTabs] ${panelId} could not start over on the other account: ${reasonOf(error)}`);
+    }
+  }
+
+  private notContinued(agent: string, account: boolean): string {
+    return `${this.name(agent)} couldn't continue this Session's conversation ${account ? 'on the other account' : 'after its profile changed'}, so Pane started a new one.`;
   }
 
   /**
@@ -1271,7 +1292,7 @@ export class ChatTabManager {
         transcript = tab.transcript = new ChatTranscript(panelId, tab.generation, { spoolFile: path.join(this.options.spoolDirectory, safeName(panelId), 'transcript.jsonl'), windowMessages: this.options.windowMessages });
         tab.held = undefined;
         const at = new Date().toISOString();
-        const text = 'Couldn\'t continue the conversation · new conversation, given the transcript';
+        const text = NOT_CONTINUED;
         const ref = launchProfileRef(state.agent, state.launch);
         // Profiles turned off while the load waited: the divider names no profile, as on main (#1789 review F-1).
         const profiles = (this.options.profilesOn ?? profilesOn)() ? dividerProfiles(ref, undefined) : {};
@@ -1288,7 +1309,7 @@ export class ChatTabManager {
         // The transcript's own message says to carry on.
         const goOn = this.required(panelId).queue?.find(item => item.operationId.startsWith(GO_ON));
         if (goOn) this.unqueue(panelId, goOn.operationId);
-        this.queueTranscript(panelId, handed, `${this.name(state.agent)} couldn't continue this Session's conversation ${fallback.account ? 'on the other account' : 'after its profile changed'}, so Pane started a new one.`);
+        this.queueTranscript(panelId, handed, this.notContinued(state.agent, fallback.account === true));
       };
       await open();
       if (launch.mode) await runtime.setMode(launch.mode);
@@ -1436,7 +1457,7 @@ export class ChatTabManager {
     for (const event of tab.transcript?.userMessage(next.operationId, content, false, sent) ?? []) this.options.send('chat-tab:event', event);
     this.update(panelId, current => ({ ...current, queue: current.queue?.slice(1), turn: { operationId: next.operationId, startedAt }, status: 'working', limit: undefined }));
     this.bodies.remove(panelId, next.operationId);
-    const finish = (outcome: 'completed' | 'failed', stopReason: string, error?: PaneError, limit?: Pick<ChatTabLimit, 'words' | 'resetsAt'>) => {
+    const finish = (outcome: 'completed' | 'failed', stopReason: string, error?: PaneError) => {
       // A turn of a released runtime ends after the release: the next runtime's delivery is not its to end.
       if (tab.run !== generation) return;
       tab.delivering = false;
@@ -1448,7 +1469,7 @@ export class ChatTabManager {
       tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : undefined;
       this.update(panelId, current => ({
         ...current, turn: undefined, status: current.status === 'stopped' ? 'stopped' : 'idle',
-        limit: limit && { at: new Date().toISOString(), ...limit, account: tab.launch?.account },
+        limit: error instanceof UsageLimitError ? { at: new Date().toISOString(), ...error.limit, account: tab.launch?.account } : undefined,
         receipts: current.receipts?.map(receipt => receipt.operationId === next.operationId ? { ...receipt, state: outcome, error: error?.message } : receipt),
       }));
       if (error && isAuthRequired(error)) {
@@ -1456,10 +1477,11 @@ export class ChatTabManager {
         return;
       }
       this.publish(panelId);
+      if (error && stopReason === 'error' && !(error instanceof UsageLimitError) && next.operationId.startsWith(GO_ON)) this.startOverOnAccount(panelId, error);
       this.drain(panelId);
     };
     this.publish(panelId);
-    void runtime.prompt(sent).then(result => finish('completed', result.stopReason), error => { void runtime.exitsWithin(250).then(exited => finish('failed', exited ? 'exited' : 'error', chatFailure(error), usageLimitOf(error))); });
+    void runtime.prompt(sent).then(result => finish('completed', result.stopReason), error => { void runtime.exitsWithin(250).then(exited => finish('failed', exited ? 'exited' : 'error', chatFailure(error))); });
   }
 
   /**
@@ -1877,6 +1899,8 @@ interface SwitchChoice { sessionId?: string; banner: ChatTabSwitchBanner }
 
 /** The operation id of the message that sets a chat going again on another account. */
 const GO_ON = 'continue:';
+/** The divider of a conversation Pane started because the one before it couldn't go on. */
+const NOT_CONTINUED = 'Couldn\'t continue the conversation · new conversation, given the transcript';
 const GO_ON_TEXT = 'Your last turn stopped at a usage limit before it was finished. Go on from where it stopped.';
 
 function safeName(panelId: string): string { return createHash('sha256').update(panelId).digest('hex').slice(0, 32); }

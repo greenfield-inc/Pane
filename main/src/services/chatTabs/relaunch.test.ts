@@ -28,8 +28,8 @@ interface HarnessOptions {
   env?: Record<string, string>;
   profilesOn?: () => boolean;
   stopTimeoutMs?: number;
-  /** The account the Session uses when an agent starts, and whether it is signed out. */
-  account?: () => { id: AccountId; signedOut?: boolean };
+  /** The account the Session uses when an agent starts, whether it is signed out, and whether it refuses another account's conversation. */
+  account?: () => { id: AccountId; signedOut?: boolean; refusesResumed?: boolean };
 }
 
 /**
@@ -56,7 +56,7 @@ function harness(options: HarnessOptions = {}) {
       const account = options.account?.();
       launched.push(account?.id ?? profile);
       const agentStore = path.join(directory, profile === 'lab/elsewhere' || account?.id === 'claude/elsewhere' ? 'agent-elsewhere' : 'agent');
-      return { account: account?.id, command: { executable: process.execPath, args: [AGENT], cwd: directory, env: { ...process.env, ...options.env, SCRIPTED_AGENT_STORE: agentStore, ...(account?.signedOut && { SCRIPTED_AGENT_SIGNED_OUT: '1' }) } } };
+      return { account: account?.id, command: { executable: process.execPath, args: [AGENT], cwd: directory, env: { ...process.env, ...options.env, SCRIPTED_AGENT_STORE: agentStore, ...(account?.signedOut && { SCRIPTED_AGENT_SIGNED_OUT: '1' }), ...(account?.refusesResumed && { SCRIPTED_AGENT_REFUSES_RESUMED: '1' }) } } };
     },
   };
   const spool = path.join(directory, 'spool');
@@ -390,7 +390,7 @@ describe('a chat that stops at its account\'s usage limit', () => {
     expect(launched).toEqual(['claude/main']);
 
     state.id = 'claude/work';
-    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 work \u00b7 conversation kept');
+    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 work');
     await expect.poll(() => rows(manager.view('p1')).at(-1), { timeout: 15_000 }).toContain('agent: You said: Your last turn stopped');
     expect(launched).toEqual(['claude/main', 'claude/work']);
     expect(store.state('p1')).toMatchObject({ acpSessionId: conversation, launch: { kind: 'profile', profile: 'lab/one' } });
@@ -399,7 +399,7 @@ describe('a chat that stops at its account\'s usage limit', () => {
     expect(privateFiles(spool)).toEqual([]);
     const shown = rows(manager.view('p1'));
     expect(shown).toContain('you: remember QUINCE');
-    expect(shown.slice(-3)).toEqual(['--- Moved to Claude \u00b7 work \u00b7 conversation kept ---', GO_ON, expect.stringContaining('agent: You said:')]);
+    expect(shown.slice(-3)).toEqual(['--- Moved to Claude \u00b7 work ---', GO_ON, expect.stringContaining('agent: You said:')]);
   });
 
   it('starts a new conversation given the transcript when the other account can\'t open this one, and asks once', { timeout: 30_000 }, async () => {
@@ -412,6 +412,22 @@ describe('a chat that stops at its account\'s usage limit', () => {
     expect(shown[0]).toBe('--- Couldn\'t continue the conversation \u00b7 new conversation, given the transcript ---');
     expect(shown[1]).toContain('couldn\'t continue this Session\'s conversation on the other account, so Pane started a new one.');
     expect(shown).not.toContain(GO_ON);
+  });
+
+  it('starts over the same way when the other account opens the conversation but refuses to go on with it', { timeout: 30_000 }, async () => {
+    const { state, account } = onAccount('claude/main');
+    const { manager, store, launched } = await stopped({ account, profilesOn: () => false });
+    const old = store.state('p1')?.acpSessionId;
+    Object.assign(state, { id: 'claude/work', refusesResumed: true });
+    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 work');
+    await expect.poll(() => transcriptSent(store), { timeout: 20_000 }).toBe(true);
+    await idle(manager);
+    expect(store.state('p1')?.acpSessionId).not.toBe(old);
+    const shown = rows(manager.view('p1'));
+    expect(shown[0]).toBe('--- Couldn\'t continue the conversation \u00b7 new conversation, given the transcript ---');
+    expect(shown[1]).toContain('couldn\'t continue this Session\'s conversation on the other account, so Pane started a new one.');
+    // Once: the new conversation's own turns are the agent's to fail.
+    expect(launched).toEqual(['claude/main', 'claude/work', 'claude/work']);
   });
 
   it('keeps the conversation when the other account turns out signed out, and goes on once it is signed in', { timeout: 30_000 }, async () => {

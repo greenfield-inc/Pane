@@ -94,20 +94,24 @@ no choice, and starts on its default until it is updated (`accountChoice` in
 
 A chat stops when its account's usage is used up. Pane then shows one notice (`UsedUpNotice.tsx`), however many
 Sessions stopped: which account, until when (where the agent says), and which Sessions. One button goes on with
-the next account; the arrow beside it lists every choice:
+the first choice; the arrow beside it lists the others:
 
-- **Another account of the same vendor**, the one with the most of its week left first. The Session's account
-  changes, its chat restarts there in the same conversation, and the agent is asked to go on from where it
-  stopped. If the agent can't open the conversation on that account, it starts a new one and is given the
-  earlier one to read.
 - **The other vendor's agent**, on the account the Session uses there. That is a switch of profile
-  ([Sessions](SESSIONS.md)), so it needs Settings \u2192 Advanced \u2192 Profiles, starts a new chat given the earlier
+  ([Sessions](SESSIONS.md)), so it needs Settings → Advanced → Profiles, starts a new chat given the earlier
   one to read, and leaves a profile of your own behind.
+- **Another Claude account of yours**, the one with the most of its week left first. The Session's account
+  changes, its chat restarts there, and Claude is asked to go on from where it stopped. Recent versions of
+  Claude don't continue a conversation that another account started; then a new one starts, given the earlier
+  one to read.
+
+After a ChatGPT limit Pane never offers another ChatGPT account: [OpenAI's terms](https://openai.com/policies/terms-of-use/)
+forbid getting around a rate limit. [Anthropic's policy](https://www.anthropic.com/legal/aup) doesn't mention usage
+limits and its docs describe using several accounts, but neither says anything about switching at a limit.
+`anotherAtLimit` in `shared/types/agentAccounts.ts` holds this for each vendor, and the host refuses what it rules out.
 
 Only accounts that are signed in and not used up are offered, and Pane asks the tool again before it moves
 anything. Nothing moves without the click: no agent, command line or MCP tool can ask for it. What was said in the
-Session goes to the account you choose, so choose one that may have it. The accounts have to be your own, and
-each vendor's terms apply to them.
+Session goes to the account you choose, so choose one that may have it. The accounts have to be your own.
 
 **Not now** keeps the notice away from that account until you write in a Session yourself and it stops again.
 The notice also goes once the limit has reset.

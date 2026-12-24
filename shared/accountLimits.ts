@@ -1,4 +1,4 @@
-import type { AccountId, AccountLimit, AgentAccount, AgentAccountStatus, StoppedSession } from './types/agentAccounts';
+import { ACCOUNT_VENDOR_INFO, type AccountId, type AccountLimit, type AgentAccount, type AgentAccountStatus, type StoppedSession } from './types/agentAccounts';
 
 /**
  * What Pane shows of an account's limits, and which other account has the most left
@@ -71,15 +71,20 @@ export function newestStop(stopped: readonly StoppedSession[], now: number): Sto
 }
 
 /**
- * The person's accounts that Sessions stopped on `used` can go on with, best first: the vendor's own others,
- * by what is left of their week, then the other vendor's default. Only those known to be signed in and not
- * used up. Pane offers them; the person picks.
+ * The person's accounts that could take over from `used`: the other vendor's default, with `otherAgent`, and
+ * the vendor's own others where its terms allow it (`anotherAtLimit`).
  */
-export function accountsToGoOn(accounts: readonly AgentAccount[], statuses: AccountStatuses, used: Pick<AgentAccount, 'id' | 'vendor'>, now: number): AgentAccount[] {
-  const open = accounts.filter(account => !account.removed && account.id !== used.id && statuses[account.id]?.state === 'signed-in' && accountUsage(statuses[account.id], now)?.state !== 'blocked');
-  return [
+export function accountsToAsk(accounts: readonly AgentAccount[], used: Pick<AgentAccount, 'id' | 'vendor'>, otherAgent: boolean): AgentAccount[] {
+  return accounts.filter(account => !account.removed && account.id !== used.id
+    && (account.vendor === used.vendor ? ACCOUNT_VENDOR_INFO[used.vendor].anotherAtLimit : otherAgent && account.isDefault));
+}
+
+/**
+ * Those of them that can go on now, the other agent first, then by what is left of their week: only accounts
+ * known to be signed in and not used up. Pane offers them; the person picks.
+ */
+export function accountsToGoOn(asked: readonly AgentAccount[], statuses: AccountStatuses, used: Pick<AgentAccount, 'vendor'>, now: number): AgentAccount[] {
+  return asked.filter(account => statuses[account.id]?.state === 'signed-in' && accountUsage(statuses[account.id], now)?.state !== 'blocked')
     // An account that doesn't say what is left comes after those that do.
-    ...open.filter(account => account.vendor === used.vendor).sort(mostLeftFirst(statuses, now)),
-    ...open.filter(account => account.vendor !== used.vendor && account.isDefault),
-  ];
+    .sort((left, right) => Number(left.vendor === used.vendor) - Number(right.vendor === used.vendor) || mostLeftFirst(statuses, now)(left, right));
 }

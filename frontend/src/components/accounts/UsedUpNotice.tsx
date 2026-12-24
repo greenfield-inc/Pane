@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
-import { accountsToGoOn, accountUsage, newestStop } from '../../../../shared/accountLimits';
+import { accountsToAsk, accountsToGoOn, accountUsage, newestStop } from '../../../../shared/accountLimits';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import { ACCOUNT_VENDOR_INFO, accountTitle, type AgentAccount } from '../../../../shared/types/agentAccounts';
 import { accountLabel, accountsAnswer, orShowFailure, useAccountsStore, useFreshStatuses } from '../../stores/accountsStore';
@@ -15,7 +15,7 @@ import { untilText, usageText } from './AccountUsage';
 
 /**
  * One notice for every Session that stopped because an account is used up (docs/ACCOUNTS.md): which account,
- * until when, and one button that goes on with another account of the person's or with the other agent.
+ * until when, and one button that goes on with the other agent or with another account of the person's.
  * Nothing moves without that click. It sits at the top, so it never covers what the person is typing.
  */
 export function UsedUpNotice({ suppressed }: { suppressed: boolean }) {
@@ -36,13 +36,13 @@ export function UsedUpNotice({ suppressed }: { suppressed: boolean }) {
   }), now);
   const shown = !suppressed && group.length > 0;
   // The other agent is a switch of profile, which needs Settings › Advanced › Profiles.
-  const others = shown ? accounts.filter(account => !account.removed && account.id !== group[0].account && (account.vendor === group[0].vendor || (profiles && account.isDefault))) : [];
+  const others = shown ? accountsToAsk(accounts, { id: group[0].account, vendor: group[0].vendor }, profiles) : [];
   useFreshStatuses(others.map(account => account.id));
   if (!shown) return null;
 
   const { vendor, account: usedId } = group[0];
   const checking = others.some(account => !statuses[account.id]);
-  const choices = checking ? [] : accountsToGoOn(others, statuses, { id: usedId, vendor }, now);
+  const choices = checking ? [] : accountsToGoOn(others, statuses, { vendor }, now);
   const first = choices[0];
   // The latest of them: a Session can stop at the 5-hour limit and the next at the weekly one.
   const resets = group.map(session => session.resetsAt === undefined ? undefined : Date.parse(session.resetsAt));
@@ -53,7 +53,7 @@ export function UsedUpNotice({ suppressed }: { suppressed: boolean }) {
   const what = (choice: AgentAccount): string => {
     if (choice.vendor !== vendor) return `Starts a new chat in ${ACCOUNT_VENDOR_INFO[choice.vendor].tool}, which reads this one first.${profileStays ? ' The profile stays behind.' : ''}`;
     const usage = accountUsage(statuses[choice.id], now);
-    return `${usage ? `${usageText(usage, now, true)}. ` : ''}The conversation goes on there.`;
+    return `${usage ? `${usageText(usage, now, true)}. ` : ''}The conversation goes along to this account.`;
   };
   const goOn = (choice: AgentAccount) => {
     setMoving(true);
@@ -86,7 +86,7 @@ export function UsedUpNotice({ suppressed }: { suppressed: boolean }) {
           : <>{names.length} Sessions stopped before they were finished: <b className="font-medium text-text-primary">{names.join(', ')}</b>.</>}
       </p>
       <p className="mt-2 min-h-8 text-xs text-text-secondary" data-testid="used-up-what">
-        {checking ? 'Checking your other accounts…' : first ? what(first) : `None of your other accounts can go on now.${until ? '' : ' Send a message once this one works again.'}`}
+        {checking ? 'Checking what can go on…' : first ? what(first) : 'No other agent or account can go on now. Send a message once this one works again.'}
       </p>
       <div className="mt-2 flex items-center justify-end gap-1">
         {first || checking

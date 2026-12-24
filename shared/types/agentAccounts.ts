@@ -7,11 +7,15 @@ import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
 export const ACCOUNT_VENDORS = ['claude', 'codex'] as const;
 export type AccountVendor = typeof ACCOUNT_VENDORS[number];
 
-/** `signInElsewhere` signs in from a browser on another computer: its code is typed into the tool (`codeGoesInTool`), or into the page. */
+/**
+ * `signInElsewhere` signs in from a browser on another computer: its code is typed into the tool (`codeGoesInTool`), or into the page.
+ * `anotherAtLimit`: whether Pane offers another of the person's own accounts when one is used up. OpenAI's
+ * terms forbid getting around a rate limit, so it doesn't for ChatGPT (docs/ACCOUNTS.md, "When an account runs out").
+ */
 export const ACCOUNT_VENDOR_INFO = {
-  claude: { label: 'Claude', tool: 'Claude Code', signIn: 'claude auth login', signInElsewhere: 'claude auth login', codeGoesInTool: true, company: 'Anthropic', site: 'claude.ai' },
-  codex: { label: 'ChatGPT', tool: 'Codex', signIn: 'codex login', signInElsewhere: 'codex login --device-auth', codeGoesInTool: false, company: 'OpenAI', site: 'chatgpt.com' },
-} as const satisfies Record<AccountVendor, { label: string; tool: string; signIn: string; signInElsewhere: string; codeGoesInTool: boolean; company: string; site: string }>;
+  claude: { label: 'Claude', tool: 'Claude Code', signIn: 'claude auth login', signInElsewhere: 'claude auth login', codeGoesInTool: true, company: 'Anthropic', site: 'claude.ai', anotherAtLimit: true },
+  codex: { label: 'ChatGPT', tool: 'Codex', signIn: 'codex login', signInElsewhere: 'codex login --device-auth', codeGoesInTool: false, company: 'OpenAI', site: 'chatgpt.com', anotherAtLimit: false },
+} as const satisfies Record<AccountVendor, { label: string; tool: string; signIn: string; signInElsewhere: string; codeGoesInTool: boolean; company: string; site: string; anotherAtLimit: boolean }>;
 
 /** `<vendor>/<slug>`: which account, and its folder under `<Pane's folder>/accounts`. */
 export type AccountId = `${AccountVendor}/${string}`;

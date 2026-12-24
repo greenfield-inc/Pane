@@ -62,13 +62,22 @@ export function chatFailure(cause: unknown, fallback: { code: string; next: stri
   if (rpc?.code === AUTH_REQUIRED) return new PaneError('CHAT_NOT_SIGNED_IN', 'The agent is not signed in on this machine.', 'Sign in with the agent\'s own login in a terminal tab, then press Retry.');
   // An agent's JSON-RPC `data` often says what is wrong (a missing provider, a bad setting).
   const detail = decodeOptionalBoundary(rpc?.data, boundary.string) ?? decodeOptionalBoundary(rpc?.data, boundary.object({ message: boundary.string }))?.message;
-  return new PaneError(fallback.code, `The agent reported an error: ${reasonOf(cause)}${detail ? ` (${detail})` : ''}.`, fallback.next);
+  const message = `The agent reported an error: ${reasonOf(cause)}${detail ? ` (${detail})` : ''}.`;
+  const limit = usageLimitOf(cause);
+  return limit ? new UsageLimitError(limit, fallback.code, message, fallback.next) : new PaneError(fallback.code, message, fallback.next);
 }
 
 export function isAuthRequired(error: PaneError): boolean { return error.code === 'CHAT_NOT_SIGNED_IN'; }
 
-/** A turn's failure when its account's usage is used up: the vendor's words, and when it resets where the agent says. */
-export function usageLimitOf(cause: unknown): { words: string; resetsAt?: string } | undefined {
+/** A turn failed because its account's usage is used up. */
+export class UsageLimitError extends PaneError {
+  constructor(readonly limit: UsageLimit, code: string, message: string, next: string) { super(code, message, next); }
+}
+
+/** The vendor's own words, and when the account works again (ISO), where the agent says. */
+interface UsageLimit { words: string; resetsAt?: string }
+
+function usageLimitOf(cause: unknown): UsageLimit | undefined {
   const rpc = decodeOptionalBoundary(cause, rpcError);
   if (rpc?.code !== QUOTA_EXCEEDED) return usageLimitWords(reasonOf(cause));
   const resetsAt = decodeOptionalBoundary(rpc.data, quotaData)?.resetsAt;
@@ -76,7 +85,7 @@ export function usageLimitOf(cause: unknown): { words: string; resetsAt?: string
 }
 
 /** An older adapter, or a limit the vendor sent without its window, brings only the notice itself. */
-function usageLimitWords(text: string): { words: string } | undefined {
+function usageLimitWords(text: string): UsageLimit | undefined {
   const line = text.trim().replace(/^Internal error: /u, '');
   return line.length < 300 && !line.includes('\n') && USAGE_LIMIT_WORDS.test(line) ? { words: line } : undefined;
 }

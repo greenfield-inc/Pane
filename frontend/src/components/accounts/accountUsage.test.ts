@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountsToGoOn, accountUsage, betterAccount, newestStop } from '../../../../shared/accountLimits';
+import { accountsToAsk, accountsToGoOn, accountUsage, betterAccount, newestStop } from '../../../../shared/accountLimits';
 import type { AgentAccount, AgentAccountStatus, StoppedSession } from '../../../../shared/types/agentAccounts';
 import { usageText } from './AccountUsage';
 
@@ -125,12 +125,18 @@ describe('the Sessions one notice speaks for', () => {
 
 describe('the accounts a stopped Session can go on with', () => {
   const [codex, team] = [account('codex/main', { isDefault: true }), account('codex/team')];
-  const goOn = (statuses: Record<string, AgentAccountStatus>, used = main, accounts = [main, a, b, codex, team]) => accountsToGoOn(accounts, statuses, used, NOW).map(item => item.id);
+  const goOn = (statuses: Record<string, AgentAccountStatus>, used = main, accounts = [main, a, b, codex, team], otherAgent = true) => accountsToGoOn(accountsToAsk(accounts, used, otherAgent), statuses, used, NOW).map(item => item.id);
 
-  it('are the vendor\'s others, most left first, then the other vendor\'s default', () => {
-    expect(goOn({ 'claude/a': left(30, 90), 'claude/b': left(62, 20), 'codex/main': left(90, 90), 'codex/team': left(99, 99) })).toEqual(['claude/b', 'claude/a', 'codex/main']);
+  it('are the other vendor\'s default, then Claude\'s own others, most left first', () => {
+    expect(goOn({ 'claude/a': left(30, 90), 'claude/b': left(62, 20), 'codex/main': left(90, 90), 'codex/team': left(99, 99) })).toEqual(['codex/main', 'claude/b', 'claude/a']);
+    // Without Profiles there is no switch to the other agent.
+    expect(goOn({ 'claude/b': left(62, 20), 'codex/main': left(90, 90) }, main, [main, b, codex], false)).toEqual(['claude/b']);
     // One that doesn't say what is left can still be tried, after those that do.
     expect(goOn({ 'claude/a': left(undefined, undefined), 'claude/b': left(5, 20) })).toEqual(['claude/b', 'claude/a']);
+  });
+
+  it('never another ChatGPT account: OpenAI\'s terms forbid getting around a limit', () => {
+    expect(goOn({ 'codex/team': left(90, 90), 'claude/main': left(4, 50) }, codex)).toEqual(['claude/main']);
   });
 
   it('never the one that stopped, one used up, signed out, removed or not answered for', () => {
