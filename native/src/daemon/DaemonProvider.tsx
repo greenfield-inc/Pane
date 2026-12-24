@@ -17,7 +17,7 @@ interface DaemonContextValue {
   client: RemoteDaemonClient;
   profile: RemotePaneConnectionProfile;
   connection: RemoteDaemonConnectionState;
-  /** Epoch ms the connection last stopped being live, or was first opened: a list answered before then may have missed events. */
+  /** Epoch ms the live connection opened, and Infinity while it isn't open: a list answered before then may have missed events. */
   listsSince: number;
 }
 
@@ -47,12 +47,13 @@ export function DaemonProvider({ profile, children }: { profile: RemotePaneConne
   }
   const { client } = binding;
   const [connection, setConnection] = useState<RemoteDaemonConnectionState>(() => client.getState());
-  const [listsSince, setListsSince] = useState(() => Date.now());
+  const [listsSince, setListsSince] = useState(Infinity);
 
   useEffect(() => {
     // When the connection last stopped being live: lists answered before then may have missed events.
     let since = Date.now();
     const unsubscribeRestore = client.onRestore(async () => {
+      setListsSince(Date.now());
       // Nothing here holds up the connection: screens show what they have and update as the answers land.
       void readListsAgain(queryClient, profile.id, since).then(() => connectionMark('restored=workspace-lists', { repeat: true }));
       // A switch changed while this computer was away reaches it, after the screen's own reads.
@@ -63,10 +64,9 @@ export function DaemonProvider({ profile, children }: { profile: RemotePaneConne
       connectionMark(`status=${state.status}`, { changes: true });
       // A trip to the background suspends the connection, and a drop with the app open (the host
       // slept or restarted, the network changed) reconnects it: either way the stream missed events.
-      if (lastStatus === 'connected' && state.status !== 'connected') {
-        since = Date.now();
-        setListsSince(since);
-      }
+      if (lastStatus === 'connected' && state.status !== 'connected') since = Date.now();
+      // Open from 'restoring' on; it can also be lost again before it settles.
+      if (state.status !== 'restoring' && state.status !== 'connected') setListsSince(Infinity);
       lastStatus = state.status;
       setConnection(state);
     });
