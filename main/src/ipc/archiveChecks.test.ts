@@ -127,6 +127,7 @@ describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
 
   it.each([
     ['whose submodule was never set up', () => undefined],
+    ['with a skipped file that has Windows line endings and wasn\'t edited', () => { fs.writeFileSync(path.join(worktree, 'run.bat'), 'echo\r\n'); git(worktree, '-c', 'core.autocrlf=false', 'add', 'run.bat'); git(worktree, 'commit', '-qm', 'Script'); git(worktree, 'config', 'core.autocrlf', 'true'); git(worktree, 'update-index', '--skip-worktree', 'run.bat'); }],
     ['whose submodule has nothing of its own', () => { submodule(); }],
     ['with a submodule .gitmodules doesn\'t name, never set up', () => { git(worktree, 'rm', '-q', '--cached', '.gitmodules'); fs.rmSync(path.join(worktree, '.gitmodules')); git(worktree, 'commit', '-qm', 'Forget .gitmodules'); }],
     ['on a commit a branch holds', () => { git(worktree, 'checkout', '-q', '--detach'); }],

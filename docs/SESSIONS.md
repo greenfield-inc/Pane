@@ -1026,7 +1026,8 @@ pass:
   out in another folder there;
 - no Pane has work a move can't carry: changes in a git submodule or commits in one
   that are on no remote, an edit to a file git was told to skip (`skip-worktree` or
-  `assume-unchanged`), or a merge, rebase, cherry-pick or revert in progress. Pane
+  `assume-unchanged`), a merge, rebase, cherry-pick or revert in progress, or work of
+  that kind, uncommitted changes or commits on no branch in a git worktree inside it. Pane
   checks this again once the tabs have stopped;
 - each agent the tabs use is installed there, with a warning naming both
   versions when it is older there. Agent Farm profiles must be installed there
