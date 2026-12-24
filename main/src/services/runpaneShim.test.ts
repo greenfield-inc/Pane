@@ -319,6 +319,30 @@ describe('WSL terminals', () => {
     expect(result.stderr).toContain('Nothing was run');
   });
 
+  // WSL clears a listed name for Windows when the distro doesn't set it, and with it an opt-out made in Windows.
+  it.skipIf(process.platform === 'win32').each([
+    ['neither opt-out', {}, ''],
+    ['DO_NOT_TRACK', { DO_NOT_TRACK: '1' }, ':DO_NOT_TRACK'],
+    ['RUNPANE_TELEMETRY_DISABLED', { RUNPANE_TELEMETRY_DISABLED: '1' }, ':RUNPANE_TELEMETRY_DISABLED'],
+    ['both opt-outs', { DO_NOT_TRACK: '1', RUNPANE_TELEMETRY_DISABLED: '1' }, ':DO_NOT_TRACK:RUNPANE_TELEMETRY_DISABLED'],
+  ])('passes %s from the distro to Windows, and lists nothing the distro does not set', (_name, distro, listed) => {
+    // Stand-ins for what only WSL has: Pane.exe (prints what it is given), wslpath and the interop switch.
+    const paneExe = path.join(root, 'Pane.exe');
+    const wslpath = path.join(root, 'wslpath');
+    const interop = path.join(root, 'WSLInterop');
+    fs.writeFileSync(paneExe, '#!/bin/sh\nprintf %s "$WSLENV"\n', { mode: 0o755 });
+    fs.writeFileSync(wslpath, '#!/bin/sh\nprintf %s "$2"\n', { mode: 0o755 });
+    fs.writeFileSync(interop, 'enabled\n');
+    const state = installRunpaneShim({ appDirectory, bundledCliPath, execPath: paneExe, platform: 'win32' })!;
+    const shim = path.join(root, 'runpane-in-wsl');
+    fs.writeFileSync(shim, fs.readFileSync(path.join(state.binDir, 'runpane'), 'utf8')
+      .replaceAll(WSLPATH, wslpath).replaceAll('/proc/sys/fs/binfmt_misc/WSLInterop', interop), { mode: 0o755 });
+
+    const result = spawnSync(shim, ['doctor'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', WSL_DISTRO_NAME: 'Ubuntu-24.04', ...distro } });
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toBe(`ELECTRON_RUN_AS_NODE:PANE_DIR${listed}`);
+  });
+
   /**
    * Runs the WSL terminal launch in a real bash. Outside WSL there is no
    * /bin/wslpath, so the launch script and rcfile call a fake one instead.
