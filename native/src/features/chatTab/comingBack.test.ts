@@ -104,6 +104,7 @@ vi.mock('./useChatTab', () => ({
 }));
 
 const { ChatTabScreen } = await import('./ChatTabScreen');
+const { chatPlaces } = await import('./chatPlaces');
 
 const say = (id: string, role: 'user' | 'assistant'): AgentChatMessage => ({ id, role, parts: [{ type: 'text', text: id }] });
 const tool: AgentChatMessage = { id: 'tool', role: 'assistant', parts: [{ type: 'tool', id: 'tool', title: 'Run', status: 'completed', kind: 'execute', input: { command: 'git fetch' }, output: 'From origin' }] };
@@ -250,6 +251,33 @@ it('forgets a place that wasn\'t in the messages a visit opened on', async () =>
   await openChat();
   expect(row('turn:ask:user')).toBeGreaterThanOrEqual(0);
   expect(phone.list).toMatchObject(NEWEST);
+});
+
+it('goes to the newest message when an alert about the chat is tapped while it is open scrolled up', async () => {
+  await openChat();
+  await scrollUp();
+  phone.toEnd.mockClear();
+  chatPlaces.toNewest(phone.viewer!);
+  expect(phone.toEnd).toHaveBeenCalledWith({ animated: false });
+  await lookAway();
+  phone.toEnd.mockClear();
+  chatPlaces.toNewest(phone.viewer!);
+  expect(phone.toEnd).not.toHaveBeenCalled();
+});
+
+it('reads the newest messages again for an alert when paging back had let go of them', async () => {
+  holds(talk(1_500));
+  await openChat();
+  for (let page = 0; page < 6; page++) await phone.viewer!.loadEarlier();
+  await settle();
+  await scrollUp();
+  expect(phone.viewer!.snapshot().hasNewer).toBe(true);
+  expect(row('turn:new-1498:user')).toBe(-1);
+  phone.toEnd.mockClear();
+  chatPlaces.toNewest(phone.viewer!);
+  await settle();
+  expect(row('turn:new-1498:user')).toBeGreaterThan(0);
+  expect(phone.toEnd).toHaveBeenCalledWith({ animated: false });
 });
 
 it('keeps the turn and the step that were opened', async () => {

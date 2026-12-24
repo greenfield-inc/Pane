@@ -420,6 +420,13 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   const headerHeight = useRef(0);
   const onNewRun = useEffectEvent(() => { if (placed.current && !follow.held()) jumpToLatest(); });
   useEffect(() => onNewRun(), [run]);
+  // An alert about this chat, tapped while it was open further back.
+  const onNewest = useEffectEvent(() => {
+    // Paged back so far that the phone let go of the newest messages: they are read again first, and drawn before the list goes to its end.
+    if (snapshot.hasNewer) void viewer.jumpToLatest().then(() => setTimeout(() => void list.current?.scrollToEnd({ animated: false }), 0));
+    else if (placed.current) jumpToLatest();
+  });
+  useEffect(() => chatPlaces.onNewest(viewer, () => onNewest()), [viewer]);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
     if (!live) return;

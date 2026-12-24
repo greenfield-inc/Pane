@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -6,6 +5,7 @@ import { BOARD_STEP_LABEL, BOARD_WAITS_LABEL, boardActivity, boardDoneDetail, bo
 import { SESSION_BOARD_STEPS, type OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
 
 import { useDaemonEvent, useInvokeQuery } from '@/daemon';
+import { openOnce } from '@/features/app/openOnce';
 import { openSessionApproval } from '@/features/approvals/SessionApprovalsPill';
 import { sessionOpenApprovals } from '@/features/approvals/sessionApprovals';
 import { useSessionTodoScope } from '@/features/approvals/useSessionTodoScope';
@@ -130,7 +130,7 @@ export function SessionOverviewTab({ sessionId }: { sessionId: string }) {
 }
 
 function openPane(target: BoardRow['opens']) {
-  if (target) router.push({ pathname: '/pane/[paneId]', params: target.panelId ? { paneId: target.paneId, panelId: target.panelId } : { paneId: target.paneId } });
+  if (target) openOnce({ pathname: '/pane/[paneId]', params: target.panelId ? { paneId: target.paneId, panelId: target.panelId } : { paneId: target.paneId } });
 }
 
 /** The current time, for "waited 12 min" labels. */

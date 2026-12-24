@@ -11,6 +11,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { useModalOpen } from '@/features/app/openModals';
 import { useDaemon } from '@/daemon';
 import { useTheme } from '@/theme';
 import { Button, Icon, Text } from '@/ui';
@@ -235,6 +236,7 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
   // The page's dialogs, file pickers and downloads.
   const dialog = view?.dialog;
   const [prompt, setPrompt] = useState<{ message: string; text: string } | null>(null);
+  useModalOpen(prompt !== null);
   const shownDialog = useRef<string | null>(null);
   useEffect(() => {
     if (!dialog) { shownDialog.current = null; setPrompt(null); return; }
