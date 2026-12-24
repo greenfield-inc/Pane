@@ -12,7 +12,7 @@ import { arrangeComposerControls, choiceName, isRiskyMode, paneFullAccessOn, tri
 import { applyPick, commandText, composerPlaceholder, fileReference, messageReferences, moveMarks, skillNames, type ComposerMark } from '@shared/composerMentions';
 import { chatTurns, waitingToolIds, type ChatWorkerLine } from '@shared/chatTabPresentation';
 import { rejectOption } from '@shared/chatTabPermissions';
-import type { ChatTabSend } from '@shared/types/chatTab';
+import type { ChatTabSend, ChatTabView } from '@shared/types/chatTab';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
@@ -46,6 +46,7 @@ import { CLOSED_MENU, menuAfterCaret, menuAfterEdit, type ComposerMenuState } fr
 import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from './ChatTabDock';
 import { CHAT_LIST, ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
 import { chatBody } from './chatBody';
+import { clearChat } from './chatClear';
 import { chatRows, whileLive } from './chatRows';
 import { awayFromLatest } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments, sendingMessage } from './chatThread';
@@ -71,6 +72,10 @@ function newOperationId(): string {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isWorking(view: ChatTabView | undefined): boolean {
+  return view?.status === 'working' || view?.status === 'blocked';
 }
 
 export interface ChatTabScreenProps {
@@ -129,6 +134,10 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   const [leaving, setLeaving] = useState<ChatTabSend>();
   /** The send that emptied the box, until the box changes again. */
   const emptiedBy = useRef<{ text: string; at: number }>(undefined);
+  /** What the phone says about the last command itself, until the next typing or send: the viewer's error would read as a failed load. */
+  const [note, setNote] = useState<string>();
+  const shown = useRef(false);
+  useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
   const [settings, setSettings] = useState(false);
   /** Why the last change in the system settings sheet failed: the chat's banner is behind the sheet. */
   const [configureError, setConfigureError] = useState<string>();
@@ -144,7 +153,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   const floatTop = use(FloatTop);
   const [dockHeight, setDockHeight] = useState(lastDockHeight);
   const contentHeight = useSharedValue(0);
-  const working = view?.status === 'working' || view?.status === 'blocked';
+  const working = isWorking(view);
   const messages = snapshot.transcript?.messages ?? [];
   const waiting = waitingToolIds(view?.permissions, view?.questions);
   const sending = messageOnItsWay(snapshot, { leaving, returned, working });
@@ -230,24 +239,49 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     setTimeout(() => setLeaving(current => current === request ? undefined : current), SHOWS_WITHIN_MS);
   };
   /** /clear, as on the desktop: a fresh conversation in this tab. While a turn runs it asks first. */
-  const requestClear = () => {
-    const clear = () => void act(() => chat.clear(panelId));
-    if (!working) return clear();
-    Alert.alert('Clear the conversation?', `${agent} is working. Clearing stops this turn and starts a fresh conversation.`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Clear', style: 'destructive', onPress: clear },
-    ]);
+  const requestClear = async (text: string) => {
+    viewer.setError(undefined);
+    try {
+      await clearChat({
+        whenConnected,
+        working: async () => {
+          await viewer.refresh();
+          const now = viewer.snapshot();
+          if (now.error) throw new Error(now.error);
+          return isWorking(now.view);
+        },
+        ask: () => new Promise((resolve, reject) => {
+          // Never over another chat.
+          if (!shown.current) return reject(new Error('Nothing was cleared: you left the chat before Pane could ask.'));
+          Alert.alert('Clear the conversation?', `${agent} is working. Clearing stops this turn and starts a fresh conversation.`, [
+            { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+            { text: 'Clear', style: 'destructive', onPress: () => resolve(true) },
+          ], { onDismiss: () => resolve(false) });
+        }),
+        clear: () => chat.clear(panelId),
+      });
+    } catch (error) {
+      failureHaptic();
+      // Back in the box for another try, unless something else was typed there meanwhile.
+      if (!viewer.snapshot().draft) {
+        viewer.setDraft(text);
+        if (shown.current) runtime.thread.composer.setText(text);
+      }
+      viewer.setError(errorText(error));
+    }
   };
   /** The composer's send. It emptied the box; a message that can't go goes back in. */
   const send = async (composed: AppendMessage) => {
     setMenu(CLOSED_MENU);
+    setNote(undefined);
     const text = composedText(composed);
     // Pane's own commands, never sent to the agent.
     if (!disabled && !pending && !composed.attachments?.length && (isClearCommand(text) || isResumeCommand(text))) {
       emptiedBy.current = { text, at: Date.now() };
       viewer.setDraft('');
-      if (isClearCommand(text)) requestClear();
-      else { failureHaptic(); viewer.setError('The phone can’t list past conversations yet. Type /resume in this chat on your computer or in the web app.'); }
+      if (isClearCommand(text)) return requestClear(text);
+      failureHaptic();
+      setNote('The phone can’t list past conversations yet. Type /resume in this chat on your computer or in the web app.');
       return;
     }
     let request: ChatTabSend | undefined;
@@ -339,6 +373,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
       setTimeout(() => runtime.thread.composer.setText(viewer.snapshot().draft), 0);
       return;
     }
+    if (text) setNote(undefined);
     setCaret(undefined);
     setMenu(state => menuAfterEdit(state, previous, text));
     setMarked({ text, marks: moveMarks(marksOf(previous), previous, text) });
@@ -451,7 +486,8 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     'jump-to-bottom': toLatest,
   }, use(ColumnActive));
 
-  const error = snapshot.error ?? unsentNotice;
+  // A failed load says its own error in the conversation's place.
+  const error = note ?? (body === 'failed' ? undefined : snapshot.error ?? unsentNotice);
   const arranged = arrangeComposerControls(view?.controls ?? []);
   // On iPhone the settings open as the system's sheet: it drags closed from anywhere and wears the system's material.
   const settingsDisabled = disabled || busy || view?.status !== 'idle';
@@ -483,13 +519,13 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     ? <DockButton testID="chat-newer" title="Newer messages" disabled={!live} busy={snapshot.loadingNewer} onPress={() => void viewer.loadNewer()} style={styles.newer} />
     : view?.notice ? <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>{view.notice}</Text> : null;
   // A banner stands clear of the floating ‹ and the conversation starts under it; without one, messages scroll under ‹.
-  const banner = !!view?.problem || (!!error && body !== 'failed');
+  const banner = !!view?.problem || !!error;
   const listTop = styles.rows.paddingTop + (banner ? 0 : floatTop);
   return <AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root testID="chat-tab" style={[styles.fill, { backgroundColor: theme.chat.background, paddingTop: banner ? floatTop : 0 }]}>
       {view?.problem && <View style={styles.pad}><ProblemBanner problem={view.problem} agent={agent} busy={busy || !live} readOnly={readOnly}
         onRestart={() => void act(() => chat.restart(panelId))} onSignIn={() => void act(() => chat.signIn(panelId))} /></View>}
-      {error && body !== 'failed' && <View accessibilityLiveRegion="polite" testID="chat-error" style={[styles.error, { backgroundColor: theme.chat.dangerSoft, borderColor: theme.chat.danger }]}>
+      {error && <View accessibilityLiveRegion="polite" testID="chat-error" style={[styles.error, { backgroundColor: theme.chat.dangerSoft, borderColor: theme.chat.danger }]}>
         <Text selectable variant="subhead" style={{ color: theme.chat.danger }}>{error}</Text>
       </View>}
       <View style={styles.fill}>
@@ -504,7 +540,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
             {body === 'problem' ? null : <Text variant="footnote" accessibilityLiveRegion="polite" style={{ color: theme.chat.mutedForeground }}>{starting || !view ? `Starting ${agent}…` : `Handing ${agent} your message…`}</Text>}
           </View>
             : body === 'problem' ? <EmptyState testID="chat-no-messages" title="No messages yet" message={`They show up here once ${agent} is running.`} />
-            : body === 'failed' ? <ErrorState testID="chat-failed" title="Couldn’t load the conversation" error={error} onRetry={() => { viewer.setError(undefined); void viewer.refresh(); }} />
+            : body === 'failed' ? <ErrorState testID="chat-failed" title="Couldn’t load the conversation" error={snapshot.error} onRetry={() => { viewer.setError(undefined); void viewer.refresh(); }} />
             : body === 'not-running' ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} />
             : body === 'stopped' ? <EmptyState testID="chat-stopped" title="This chat has stopped" message="Restart it to carry on." action={<DockButton testID="chat-restart" title="Restart" primary disabled={busy || !live} onPress={() => void act(() => chat.restart(panelId))} style={styles.centered} />} />
             : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />

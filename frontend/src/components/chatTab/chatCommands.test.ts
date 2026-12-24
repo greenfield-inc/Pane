@@ -12,6 +12,10 @@ describe('composer commands', () => {
     expect(menuCommands([{ name: 'clear', description: 'agent clear' }], false).map(command => command.name)).toEqual(['resume', 'clear']);
   });
 
+  it('lists no /resume on the phone, not the agent\'s either: it would not be sent', () => {
+    expect(menuCommands([{ name: 'resume' }, { name: 'review' }], true, false).map(command => command.name)).toEqual(['clear', 'review']);
+  });
+
   it('intercepts exactly /resume and /clear, never a message that only mentions one', () => {
     expect(isResumeCommand('/resume')).toBe(true);
     expect(isResumeCommand('  /resume \n')).toBe(true);

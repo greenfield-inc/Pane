@@ -9,10 +9,10 @@ export const RESUME_COMMAND: ChatMenuCommand = { name: 'resume', description: 'C
 /** Pane's own /clear (D-211): a fresh conversation in the same tab, with the same agent and settings. Never sent to the agent. */
 export const CLEAR_COMMAND: ChatMenuCommand = { name: 'clear', description: 'Start a fresh conversation in this tab' };
 
-/** The agent's commands with Pane's own, which replace an agent command of the same name. The phone has no /resume picker. */
+/** The agent's commands with Pane's own, which replace an agent command of the same name. The phone has no /resume picker, so it lists none. */
 export function menuCommands(commands: readonly ChatTabCommand[], clearable: boolean, resumable = true): ChatMenuCommand[] {
   const pane = [...(clearable ? [CLEAR_COMMAND] : []), ...(resumable ? [RESUME_COMMAND] : [])];
-  const names = new Set(pane.map(command => command.name));
+  const names = new Set([RESUME_COMMAND.name, ...pane.map(command => command.name)]);
   return [...pane, ...commands.filter(command => !names.has(command.name))];
 }
 
