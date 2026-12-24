@@ -1207,6 +1207,22 @@ export class NotifyQueue extends EventEmitter {
     this.changed();
   }
 
+  /**
+   * The agent stopped before it answered the person's comments: they wait for its tab to be back.
+   * Each gets a new id, because a line already recorded as an event is never recorded twice.
+   */
+  private sendAgain(entry: Entry): void {
+    const left = openWords(entry.item).filter(said => said.state === 'delivered' && !said.submitted);
+    for (const said of left) {
+      const id = randomUUID();
+      this.setWords(entry, [said.id], { id, deliveredAt: undefined });
+      this.sendWords(entry, { ...said, id });
+    }
+    entry.talkStatus = undefined;
+    this.save(entry);
+    this.changed();
+  }
+
   /** The tabs whose agents hold words the person is waiting on, and whether each has read them. */
   wordsReaders(): Array<{ id: string; panelId?: string }> {
     return [...this.entries.values()].filter(({ item }) => item.state === 'waiting' && openWords(item).length > 0).map(({ item }) => ({ id: item.id, panelId: wordsPanel(item) }));
@@ -1218,9 +1234,9 @@ export class NotifyQueue extends EventEmitter {
   }
 
   /**
-   * What the agent holding this card's words is doing now. Once its turn has ended with neither
-   * `--update` nor `--took`, a safe pick that was the last thing said is done, unconfirmed, and
-   * anything else goes back to the person. Where Pane can't see the agent (`undefined`), 15 minutes after delivery stands for that.
+   * What the agent holding this card's words is doing now. A comment whose agent stopped is sent
+   * again once its tab is back. Once its turn has ended with neither `--update` nor `--took`, a safe
+   * pick that was the last thing said is done, unconfirmed, and anything else goes back to the person. Where Pane can't see the agent (`undefined`), 15 minutes after delivery stands for that.
    */
   noteAgent(id: string, state: NotifyAgentState | undefined): void {
     const entry = this.entries.get(id);
@@ -1229,6 +1245,7 @@ export class NotifyQueue extends EventEmitter {
     const { item } = entry;
     const now = Date.now();
     const read = said.state === 'delivered' && !this.wordsUnread(entry, said);
+    if (read && state === 'stopped' && !said.submitted) return this.sendAgain(entry);
     const atRest = state === 'idle' || state === 'stopped' || state === 'limit';
     if (!read || !atRest) entry.resting = undefined;
     else if (entry.resting?.id !== said.id) entry.resting = { id: said.id, since: now };
