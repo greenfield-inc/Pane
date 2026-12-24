@@ -23,7 +23,9 @@ describe('FeedbackDialog state', () => {
 
     const filled = feedbackDialogReducer(empty, { type: 'set-body', value: request.body });
     expect(canSubmitFeedback(filled)).toBe(true);
-    expect(canSubmitFeedback(feedbackDialogReducer(filled, { type: 'submit-start' }))).toBe(false);
+    const sending = feedbackDialogReducer(filled, { type: 'submit-start' });
+    expect(canSubmitFeedback(sending)).toBe(false);
+    expect(canSubmitFeedback(feedbackDialogReducer(sending, { type: 'set-title', value: 'One more word' }))).toBe(false);
   });
 
   it('moves to success after the mocked renderer API returns an issue URL', async () => {
@@ -61,6 +63,24 @@ describe('FeedbackDialog state', () => {
     expect(failed.body).toBe(request.body);
     expect(failed.status).toBe('error');
     expect(failed.fallbackUrl).toBe(fallbackUrl);
+  });
+
+  it('opens on text that was never sent, and empty once it may already be an issue', () => {
+    const opened = (...actions: Parameters<typeof feedbackDialogReducer>[1][]) => [...actions, { type: 'open' as const }].reduce(feedbackDialogReducer, createInitialFeedbackDialogState());
+    const typed = { type: 'set-body', value: request.body } as const;
+    const failed = { type: 'submit-error', error: 'GitHub CLI is not authenticated.', fallbackUrl: 'https://github.com/greenfield-inc/Pane/issues/new?title=Pasted+title&body=Pasted' } as const;
+
+    expect(opened(typed)).toMatchObject({ body: request.body, status: 'idle' });
+    expect(opened(typed, { type: 'submit-start' }, failed)).toMatchObject({ body: request.body, status: 'idle', error: undefined });
+    // Closed while it was on its way: nobody heard whether GitHub took it.
+    expect(opened(typed, { type: 'submit-start' }).body).toBe('');
+    expect(opened(typed, { type: 'submit-start' }, { type: 'submit-success', issueUrl: 'https://github.com/greenfield-inc/Pane/issues/999' }).body).toBe('');
+    expect(opened(typed, failed, { type: 'handed-off' }).body).toBe('');
+    expect(opened(typed, failed, { type: 'handed-off' }, { type: 'set-body', value: 'Another bug' }).body).toBe('Another bug');
+    // Changed while it was on its way: the first text may still become an issue, so it is not offered again.
+    expect(opened(typed, { type: 'submit-start' }, { type: 'set-body', value: 'Pasted, and one word more' }).body).toBe('');
+    // Too long for GitHub's page, which opened empty.
+    expect(opened(typed, { ...failed, fallbackUrl: 'https://github.com/greenfield-inc/Pane/issues/new' }, { type: 'handed-off' }).body).toBe(request.body);
   });
 
   it('ignores a submission response after the dialog closes', async () => {
