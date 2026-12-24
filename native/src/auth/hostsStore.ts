@@ -25,7 +25,7 @@ interface HostsState extends SavedHosts {
   add(profile: RemotePaneConnectionProfile): Promise<void>;
   /** Adds the computers the phone has not saved; `paired` (a scanned computer) replaces its entry and becomes active. */
   addMany(added: RemotePaneConnectionProfile[], paired?: RemotePaneConnectionProfile): Promise<void>;
-  /** Signs out of one host: its token is deleted from this device. */
+  /** Signs out of one host: its token is deleted from this device, and no other computer brings it back. */
   remove(id: string): Promise<void>;
   setActive(id: string): Promise<void>;
   startDemo(): void;
@@ -42,7 +42,7 @@ export const useHostsStore = create<HostsState>((set, get) => {
     if (status !== 'active') chatDrafts.flush();
   });
   const commit = async (next: SavedHosts) => {
-    const { profiles, activeId } = get();
+    const { profiles } = get();
     // A computer removed, signed out or paired again under a new id leaves no saved lists, open Sessions, opened Panes, terminal screens or unsent chat messages behind.
     for (const profile of profiles) {
       if (next.profiles.some(kept => kept.id === profile.id)) continue;
@@ -55,7 +55,7 @@ export const useHostsStore = create<HostsState>((set, get) => {
     }
     // Pairing or picking a real computer ends the demo.
     set({ ...next, demo: false });
-    await saveHosts(secureStore, next, { profiles, activeId });
+    await saveHosts(secureStore, next, { profiles });
   };
 
   return {
@@ -78,7 +78,8 @@ export const useHostsStore = create<HostsState>((set, get) => {
     setActive: id => {
       // Lists dropped from memory since launch paint again from the file.
       savedState.restore(id);
-      return commit({ profiles: get().profiles, activeId: id });
+      const { profiles, signedOut } = get();
+      return commit({ profiles, activeId: id, signedOut });
     },
     startDemo: () => {
       // Every demo starts from the same sample data, with nothing cached from the last one.

@@ -25,6 +25,7 @@ describe('remote pairing flow', () => {
       preferTunnel: 'ssh',
       installService: false,
       autoSelectListenPort: true,
+      liveHostPort: async () => undefined,
       existingConfig: { anthropicApiKey: undefined },
       writeConfig: async (config) => {
         writtenRemoteDaemon = config.remoteDaemon;

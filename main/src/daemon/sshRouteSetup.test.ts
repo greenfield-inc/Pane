@@ -11,9 +11,9 @@ const ok = (stdout: string): SshCommandResult => ({ code: 0, stdout, stderr: '',
 
 /**
  * A host reached over ssh: `node` answers the version check, `npx` prints `setupOutput` line by
- * line, and a forward serves the host's `/health`.
+ * line, and a forward serves a Pane that accepts `acceptsKey` once `readyAfter` requests were refused.
  */
-function fakeHost(options: { node: string; setupOutput?: string[] }): SshRunner & { commands: string[] } {
+function fakeHost(options: { node: string; setupOutput?: string[]; acceptsKey?: string; readyAfter?: number }): SshRunner & { commands: string[] } {
   const commands: string[] = [];
   return {
     commands,
@@ -27,7 +27,13 @@ function fakeHost(options: { node: string; setupOutput?: string[] }): SshRunner 
       return ok(lines.join('\n'));
     },
     forward(_host, localPort): SshForward {
-      const server = http.createServer((_request, response) => response.end('ok'));
+      let refused = 0;
+      const server = http.createServer((request, response) => {
+        const known = request.headers.authorization === `Bearer ${options.acceptsKey ?? 'pairing-token-1'}`;
+        if (request.url === '/health') response.end('ok');
+        else if (known && refused >= (options.readyAfter ?? 0)) response.writeHead(200, { 'Content-Type': 'text/event-stream' }).write(': open\n\n');
+        else { refused += 1; response.writeHead(401).end(); }
+      });
       server.listen(localPort, '127.0.0.1');
       let end = () => {};
       const exited = new Promise<void>((resolve) => { end = resolve; });
@@ -103,7 +109,40 @@ describe('connectSshRoute', () => {
     }]);
   });
 
-  it('fails promptly when the forwarded /health TCP server accepts and stalls', async () => {
+  it('waits while the host still reads the new device from its settings', async () => {
+    const saved: ComputerRoute[] = [];
+    const { result } = run(fakeHost({ node: 'v22.23.4', setupOutput: freshInstallOutput, readyAfter: 2 }), saved);
+    await expect(result).resolves.toEqual({ computerId: 'ssh-devbox' });
+  });
+
+  it('does not say "linked" when another Pane has the port and refuses the new key', async () => {
+    const saved: ComputerRoute[] = [];
+    const { result, progress } = run(fakeHost({ node: 'v22.23.4', setupOutput: freshInstallOutput, acceptsKey: 'the other Pane\'s key' }), saved);
+    await expect(result).rejects.toMatchObject({ code: 'ERR_SSH_PORT_TAKEN', message: expect.stringContaining('port 42137'), next: expect.stringContaining('--auto-listen-port') });
+    expect(saved).toEqual([]);
+    expect(progress.map(event => event.step)).not.toContain('linked');
+  });
+
+  it('does not say "linked" when another web server answers every address with a page', async () => {
+    const base = fakeHost({ node: 'v22.23.4', setupOutput: freshInstallOutput });
+    const saved: ComputerRoute[] = [];
+    const { result } = run({
+      run: base.run,
+      forward(_host, localPort): SshForward {
+        const server = http.createServer((_request, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end('<h1>Hello</h1>'));
+        server.listen(localPort, '127.0.0.1');
+        let end = () => {};
+        const exited = new Promise<void>((resolve) => { end = resolve; });
+        const kill = () => { server.closeAllConnections(); server.close(() => end()); };
+        cleanups.push(kill);
+        return { exited, stderr: () => '', kill };
+      },
+    }, saved);
+    await expect(result).rejects.toMatchObject({ code: 'ERR_SSH_PORT_TAKEN', next: expect.stringMatching(/update Pane.*daemon repair --yes.*stops the agents/u) });
+    expect(saved).toEqual([]);
+  });
+
+  it('fails promptly when the forwarded TCP server accepts and stalls', async () => {
     const base = fakeHost({ node: 'v22.23.4', setupOutput: freshInstallOutput });
     const sockets: net.Socket[] = [];
     const stalledHost: SshRunner = {

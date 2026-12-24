@@ -105,6 +105,48 @@ describe('remote daemon service launchers', () => {
     expect(runCommand).toHaveBeenCalledWith('launchctl', ['load', '-w', plistPath]);
   });
 
+  describe('setting up a Mac host again', () => {
+    const running = 'gui/501/com.dcouple.pane.remote-daemon = {\n\tstate = running\n\tpid = 4242\n}';
+
+    /** Setup, then `again` on the same Mac; returns what launchctl was asked the second time. */
+    async function setUpTwice(options: { print: (domain: string) => { ok: boolean; stdout: string }; otherPaneDir?: boolean; repair?: boolean }) {
+      const root = await makeTempDir('pane-launchd-again-');
+      const executable = path.join(root, 'Pane');
+      await fs.writeFile(executable, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      let loaded = false;
+      const runCommand = vi.fn((_command: string, args: string[]) => {
+        if (args[0] === 'print') return { stderr: '', ...(loaded ? options.print(args[1].split('/')[0]) : { ok: false, stdout: '' }) };
+        if (args[0] === 'load') loaded = true;
+        return { ok: true, stdout: '', stderr: '' };
+      });
+      const dependencies = {
+        platform: 'darwin' as const, homeDir: root, executablePath: executable, executableCandidates: [executable],
+        sourceRoot: null, commandExists: () => true, runCommand,
+      };
+      await installRemoteDaemonService(path.join(root, '.pane_remote'), dependencies);
+      runCommand.mockClear();
+      const paneDir = path.join(root, options.otherPaneDir ? '.pane_other' : '.pane_remote');
+      const result = options.repair ? await repairRemoteDaemonService(paneDir, dependencies) : await installRemoteDaemonService(paneDir, dependencies);
+      return { result, commands: runCommand.mock.calls.map(([, args]) => args[0]) };
+    }
+
+    it.each(['gui', 'user'])('leaves the service running in launchd\'s %s domain, and its agents, alone', async (domain) => {
+      const { result, commands } = await setUpTwice({ print: asked => ({ ok: asked === domain, stdout: asked === domain ? running : '' }) });
+      expect(commands).not.toContain('unload');
+      expect(commands).not.toContain('load');
+      expect(result).toMatchObject({ strategy: 'launch-agent', installed: true, started: true });
+    });
+
+    it.each([
+      ['is loaded but does not run', { print: () => ({ ok: true, stdout: 'state = not running' }) }],
+      ['runs another data directory', { print: () => ({ ok: true, stdout: running }), otherPaneDir: true }],
+      ['is being repaired', { print: () => ({ ok: true, stdout: running }), repair: true }],
+    ])('loads the service again when it %s', async (_name, options) => {
+      const { commands } = await setUpTwice(options);
+      expect(commands.slice(-2)).toEqual(['unload', 'load']);
+    });
+  });
+
   it('points the Windows Scheduled Task at start.cmd', async () => {
     const root = await makeTempDir('pane-scheduled-task-');
     const paneDir = path.join(root, '.pane_remote');

@@ -70,6 +70,8 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
   const [setupBaseline, setSetupBaseline] = useState(DEFAULT_HOST_SETUP_DRAFT);
   const { dataMode: setupDataMode, label: setupLabel, listenPort: setupListenPort, paneDir: setupPaneDir,
     tunnelPreference: setupTunnelPreference, manualBaseUrl: setupManualBaseUrl, installService: setupInstallService } = setupDraft.values;
+  // The saved port shown here is this app's own. A separate daemon keeps the one it has, unless the person names another; an emptied field (NaN) names none.
+  const setupPort = setupDataMode === 'current' || (setupDraft.touched.listenPort && !Number.isNaN(setupListenPort)) ? setupListenPort : undefined;
   const updateSetupField = <Key extends keyof RemoteHostSetupValues>(key: Key, value: RemoteHostSetupValues[Key]) => {
     setSetupDraft(current => ({ values: { ...current.values, [key]: value }, touched: { ...current.touched, [key]: true } }));
   };
@@ -192,7 +194,7 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
   const buildSetupRequest = (): RemoteHostSetupRequest => ({
     dataDirectoryMode: setupDataMode,
     label: setupLabel.trim(),
-    listenPort: setupListenPort,
+    listenPort: setupPort,
     paneDir: setupDataMode === 'isolated' && setupPaneDir.trim() ? setupPaneDir.trim() : undefined,
     preferTunnel: setupTunnelPreference,
     baseUrl: setupTunnelPreference === 'manual' ? setupManualBaseUrl.trim() || undefined : undefined,
@@ -366,12 +368,12 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
   };
 
   const validation = useMemo(() => ({
-    setupPort: Number.isInteger(setupListenPort) && setupListenPort >= 1 && setupListenPort <= 65535,
+    setupPort: setupPort === undefined || (Number.isInteger(setupPort) && setupPort >= 1 && setupPort <= 65535),
     manualBaseUrl: setupTunnelPreference !== 'manual' || /^https:\/\//i.test(setupManualBaseUrl.trim()),
     hostPort: Number.isInteger(hostDraft.listenPort) && hostDraft.listenPort >= 1 && hostDraft.listenPort <= 65535,
     pair: pairLabel.trim().length > 0 && isValidHttpUrl(pairBaseUrl),
     profile: profileLabel.trim().length > 0 && isValidHttpUrl(profileBaseUrl) && profileToken.trim().length > 0,
-  }), [hostDraft.listenPort, pairBaseUrl, pairLabel, profileBaseUrl, profileLabel, profileToken, setupListenPort, setupManualBaseUrl, setupTunnelPreference]);
+  }), [hostDraft.listenPort, pairBaseUrl, pairLabel, profileBaseUrl, profileLabel, profileToken, setupPort, setupManualBaseUrl, setupTunnelPreference]);
 
   const setupDirty = JSON.stringify(setupDraft.values) !== JSON.stringify(setupBaseline);
 
@@ -413,7 +415,7 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
     setSetupDataMode: (value: RemoteSetupDataDirectoryMode) => updateSetupField('dataMode', value),
     setupLabel,
     setSetupLabel: (value: string) => updateSetupField('label', value),
-    setupListenPort,
+    setupPort,
     setSetupListenPort: (value: number) => updateSetupField('listenPort', value),
     setupPaneDir,
     setSetupPaneDir: (value: string) => updateSetupField('paneDir', value),

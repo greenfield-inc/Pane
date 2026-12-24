@@ -92,6 +92,17 @@ describe('"Your computers"', () => {
     expect(asked).toEqual([{ known: ['tyler2'] }, { known: ['mine', 'mine2'] }]);
   });
 
+  it('asks for no new token on a computer the phone signed out of, and never saves one it is given', async () => {
+    const from = relayProfile({ computer: computer('dohp3zsqmo4uk2kn'), token: 'tok-studio' });
+    const asked: unknown[] = [];
+    const client = { invoke: async <T>(_channel: string, args?: unknown[]) => { asked.push(args?.[0]); return [{ computer: computer('q5j35n3lgltya74u'), token: 'tok-new' }] as T; } };
+    expect(await fetchNewRelayProfiles(client, from, [from], ['q5j35n3lgltya74u'])).toEqual([]);
+    // One this phone only watches is told nothing of the phone's other computers.
+    const watched = { ...from, token: readOnlyToken('t') };
+    await fetchNewRelayProfiles(client, watched, [watched], ['q5j35n3lgltya74u']);
+    expect(asked).toEqual([{ known: ['dohp3zsqmo4uk2kn', 'q5j35n3lgltya74u'] }, { known: [] }]);
+  });
+
   it('adds only computers at <id>.<domain> on the asking computer’s domain, with the key their id names', async () => {
     const from = relayProfile({ computer: computer('dohp3zsqmo4uk2kn'), token: 'tok-studio' });
     const grants = [

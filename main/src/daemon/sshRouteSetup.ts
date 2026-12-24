@@ -154,7 +154,15 @@ export async function connectSshRoute(host: string, dependencies: ConnectSshRout
     };
     const baseUrl = await dependencies.tunnels.ensure(route);
     route.baseUrl = baseUrl;
-    if (!await hostAnswers(baseUrl, dependencies.hostReadyTimeoutMs ?? HOST_READY_TIMEOUT_MS)) {
+    const answer = await hostAnswer(baseUrl, payload.token, dependencies.hostReadyTimeoutMs ?? HOST_READY_TIMEOUT_MS);
+    if (answer === 'refused') {
+      throw new PaneError(
+        'ERR_SSH_PORT_TAKEN',
+        `Pane is set up on ${host}, but what answers there on port ${remotePort} does not accept the new key, so ${host} is not linked. It is most likely the Pane app on ${host}, with phone access on, or a background host that has run since before Pane was updated there. The unused device "${dependencies.clientLabel}" stays in the host's list until you remove it there.`,
+        `On ${host}, update Pane to the newest version (an older one goes back to port 42137), then run "${command} --auto-listen-port", which gives this host a free port. If only Pane's background host runs there, run "npx --yes runpane@latest daemon repair --yes" instead: it restarts that host, which stops the agents and terminals in it. Then try again.`,
+      );
+    }
+    if (answer === 'none') {
       throw new PaneError(
         'ERR_SSH_HOST_NOT_ANSWERING',
         `Pane started its host on ${host}, but it did not answer through the SSH tunnel on port ${remotePort}.`,
@@ -171,42 +179,38 @@ export async function connectSshRoute(host: string, dependencies: ConnectSshRout
   }
 }
 
-/** True once the host answers `/health` with any HTTP status. */
-async function hostAnswers(baseUrl: string, timeoutMs: number): Promise<boolean> {
+/**
+ * Waits until the host accepts `token`, the key setup just made. `refused`: something answers there but does not
+ * accept it, also after the time a host needs to start or to read the new device from its settings.
+ */
+async function hostAnswer(baseUrl: string, token: string, timeoutMs: number): Promise<'accepted' | 'refused' | 'none'> {
   const deadline = Date.now() + timeoutMs;
+  let last: 'accepted' | 'refused' | 'none' = 'none';
   while (Date.now() < deadline) {
-    const remainingMs = Math.max(1, deadline - Date.now());
-    const probeTimeoutMs = Math.min(5_000, remainingMs);
-    const answered = await new Promise<boolean>((resolve) => {
-      let settled = false;
-      const settle = (value: boolean) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(value);
-      };
-      const request = http.get(new URL('health', `${baseUrl}/`), { timeout: probeTimeoutMs }, (response) => {
-        response.resume();
-        settle(true);
-      });
-      const timer = setTimeout(() => {
-        request.destroy(new Error('health probe timed out'));
-        settle(false);
-      }, probeTimeoutMs);
-      timer.unref?.();
-      request.once('timeout', () => {
-        request.destroy(new Error('health probe timed out'));
-        settle(false);
-      });
-      request.on('error', () => settle(false));
-      request.once('close', () => settle(false));
-    });
-    if (answered) return true;
+    last = await answerToKey(baseUrl, token, Math.min(5_000, Math.max(1, deadline - Date.now())));
+    if (last === 'accepted') return last;
     const sleepMs = Math.min(500, Math.max(0, deadline - Date.now()));
     if (sleepMs <= 0) break;
     await new Promise((resolve) => setTimeout(resolve, sleepMs));
   }
-  return false;
+  return last;
+}
+
+/** One try at the host's event stream, the first thing a linked computer opens. Any other page there is some other program's. */
+function answerToKey(baseUrl: string, token: string, timeoutMs: number): Promise<'accepted' | 'refused' | 'none'> {
+  return new Promise((resolve) => {
+    const request = http.get(new URL('events', `${baseUrl}/`), { headers: { Authorization: `Bearer ${token}` } }, (response) => {
+      const streams = response.statusCode === 200 && response.headers['content-type']?.startsWith('text/event-stream') === true;
+      settle(streams ? 'accepted' : 'refused');
+    });
+    const timer = setTimeout(() => settle('none'), timeoutMs);
+    const settle = (answer: 'accepted' | 'refused' | 'none') => {
+      clearTimeout(timer);
+      resolve(answer);
+      request.destroy();
+    };
+    request.on('error', () => settle('none'));
+  });
 }
 
 /**

@@ -39,7 +39,7 @@ export function usePairing(onPaired?: () => void) {
       if (agreed === undefined && preview?.access === 'read' && !(await confirmWatch(preview.group[0]?.name ?? link.name))) {
         throw new RelayPairingError('Not paired', 'The code was not used.', 'cancelled', false);
       }
-      const [computer, ...linked] = await exchangeRelayLink(link, before, preview);
+      const [computer, ...linked] = await exchangeRelayLink(link, useHostsStore.getState(), preview);
       if (!computer) throw new Error('The computer sent no pairing.');
       // The preview said full, or couldn't be read.
       const late = fullAccessRefusal('phone', [link.computerId, ...(preview?.group.map(member => member.id) ?? [])], tokenAccess(computer.token), before);

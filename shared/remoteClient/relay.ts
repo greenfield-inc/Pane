@@ -294,20 +294,22 @@ export function relayComputerOf(profile: RelayConnectionProfile): RelayComputer 
 
 /**
  * "Your computers": asks one relay computer for the computers linked with it and returns profiles
- * for the ones this device has not saved yet, on that computer's domain. A computer this device only
+ * for the ones this device has not saved yet, on that computer's domain, without those it signed out of
+ * (`signedOut`, by computer id), which hand out no new token. A computer this device only
  * watches hands out read-only tokens, and is told only of the computers it shared itself.
  */
 export async function fetchNewRelayProfiles(
   client: RelayCommandClient,
   from: RelayConnectionProfile,
   saved: readonly RemotePaneConnectionProfile[],
+  signedOut: readonly string[] = [],
 ): Promise<RelayConnectionProfile[]> {
   const level = tokenAccess(from.token);
   // Read-only profiles another computer shared are not this one's business, and full access never asks to keep them.
   const known = saved.flatMap(profile => (profile.relay && tokenAccess(profile.token) === level && (level !== 'read' || profile.relay.sharedBy === from.relay.computerId) ? [profile.relay.computerId] : []));
-  const grants = decodeBoundary(await client.invoke(RELAY_CLIENT_COMMANDS.computers, [{ known }]), boundary.array(grantSchema));
+  const grants = decodeBoundary(await client.invoke(RELAY_CLIENT_COMMANDS.computers, [{ known: level === 'read' ? known : [...known, ...signedOut] }]), boundary.array(grantSchema));
   return grants
-    .filter(grant => !known.includes(grant.computer.id) && tokenAccess(grant.token) === level && isRelayComputerUnder(grant.computer, from.relay.domain))
+    .filter(grant => !known.includes(grant.computer.id) && !signedOut.includes(grant.computer.id) && tokenAccess(grant.token) === level && isRelayComputerUnder(grant.computer, from.relay.domain))
     .map(grant => relayProfile(grant, { name: from.label, id: from.relay.computerId }));
 }
 

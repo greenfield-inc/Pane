@@ -29,8 +29,8 @@ export const questionRowKey = (machineKey: string, id: string): string => `${mac
 
 /**
  * Holds swiped approvals on the phone for `delayMs` before closing them, so Undo can cancel. Another
- * archive joins the hold and restarts its timer. `flush` sends what is held now; a close that fails
- * shows its row again. State is replaced on every change, for `useSyncExternalStore`.
+ * archive joins the hold and restarts its timer. `flush` sends what is held now, through `send` when
+ * `close` no longer can; a close that fails shows its row again. State is replaced on every change, for `useSyncExternalStore`.
  */
 export function createArchiveHold(close: (id: string, reason?: string) => Promise<unknown>, delayMs = ARCHIVE_HOLD_MS) {
   let state: ArchiveHoldState = { held: [], hidden: new Set(), failed: new Map() };
@@ -47,14 +47,14 @@ export function createArchiveHold(close: (id: string, reason?: string) => Promis
     clearTimeout(timer);
     timer = undefined;
   };
-  const flush = () => {
+  const flush = (send = (entry: HeldArchive) => close(entry.id, entry.reason)) => {
     stop();
     const batch = state.held;
     if (batch.length === 0) return;
     update([], [...sending, ...batch]);
     for (const entry of batch) {
       // Settled once the next snapshot is read: gone when it closed, back when it failed.
-      void close(entry.id, entry.reason).then(
+      void send(entry).then(
         () => update(state.held, sending.filter(sent => sent !== entry)),
         (error: unknown) => update(state.held, sending.filter(sent => sent !== entry), new Map(state.failed).set(entry.key, error instanceof Error ? error.message : String(error))),
       );
@@ -72,7 +72,7 @@ export function createArchiveHold(close: (id: string, reason?: string) => Promis
       const failed = new Map(state.failed);
       failed.delete(entry.key);
       update([...state.held, entry], sending, failed);
-      timer = setTimeout(flush, delayMs);
+      timer = setTimeout(() => flush(), delayMs);
     },
     undo: () => {
       stop();

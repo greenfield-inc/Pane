@@ -52,6 +52,7 @@ import {
   installRemoteDaemonService,
   type RemoteDaemonServiceDependencies,
 } from './remoteDaemonService';
+import { readLiveHostPort, type LiveHostPort } from './liveHostPort';
 
 export interface SetupRemoteHostOptions extends Omit<RemoteHostSetupRequest, 'dataDirectoryMode'> {
   printOnly?: boolean;
@@ -63,6 +64,8 @@ export interface SetupRemoteHostOptions extends Omit<RemoteHostSetupRequest, 'da
   tailscaleDependencies?: TailscaleSetupDependencies;
   asyncCommandRunner?: RemoteSetupCommandRunner;
   onProgress?: (progress: RemoteHostSetupProgress) => void;
+  /** The port the Pane of `paneDir` serves other devices on now (`readLiveHostPort`). */
+  liveHostPort?: (paneDir: string) => Promise<LiveHostPort>;
 }
 
 interface RemoteHostConfigDocument {
@@ -121,8 +124,13 @@ export async function setupRemoteHost(options: SetupRemoteHostOptions = {}): Pro
   }
   const configPath = path.join(paneDir, 'config.json');
   const listenPort = await step('port', async () => {
-    const preferredListenPort = normalizePort(options.listenPort ?? DEFAULT_REMOTE_DAEMON_HOST_CONFIG.listenPort);
-    return options.autoSelectListenPort === true
+    // Devices already added connect to the port this host has: setup moves it only when asked to.
+    const live = await (options.liveHostPort ?? readLiveHostPort)(paneDir);
+    const savedPort = await savedHostPort(options, configPath);
+    // A host that runs but doesn't say its port is itself what keeps the saved one busy.
+    const ownPort = live === 'unsaid' ? savedPort : live;
+    const preferredListenPort = normalizePort(options.listenPort ?? ownPort ?? savedPort ?? DEFAULT_REMOTE_DAEMON_HOST_CONFIG.listenPort);
+    return options.autoSelectListenPort === true && preferredListenPort !== ownPort
       ? findAvailableLoopbackPort(preferredListenPort)
       : preferredListenPort;
   });
@@ -386,6 +394,13 @@ function buildNextRemoteDaemonConfig(
       access,
     },
   });
+}
+
+/** The port the saved settings give this host. Settings that can't be read are reported by the step that writes them. */
+async function savedHostPort({ existingConfig }: Pick<SetupRemoteHostOptions, 'existingConfig'>, configPath: string): Promise<number | undefined> {
+  const saved = existingConfig ? decodeBoundary(existingConfig, boundary.jsonObject) : await readConfigFile(configPath).catch(() => undefined);
+  const { config } = normalizeRemoteDaemonConfig(saved?.remoteDaemon).host;
+  return config.enabled ? config.listenPort : undefined;
 }
 
 async function readConfigFile(configPath: string): Promise<JsonObject> {
