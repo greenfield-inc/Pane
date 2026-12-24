@@ -2,6 +2,8 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, 
 import { panelStatusesSchema, subscribePanelStatus } from '../../services/panelStatusSync';
 import { sessionActivityListSchema, sessionActivitySchema, subscribeSessionActivity } from '../../services/sessionActivitySync';
 import { usePanelStore } from '../../stores/panelStore';
+import { rollupSessionAgentState } from '../../../../shared/utils/agentStatus';
+import { keepReadyMarks, readyMarks } from '../utils/readyMarks';
 import { useRemoteSessionStore } from '../stores/remoteSessionStore';
 import type { RemoteRuntimeAdapter } from './remoteRuntimeAdapter';
 
@@ -27,7 +29,9 @@ type StatusAdapter = Pick<RemoteRuntimeAdapter, 'onEvent' | 'onStatus'> & {
  * Keeps the shared panel store's agent status in step with a remote host, the
  * same way the desktop does: a baseline on subscribe and whenever a stream
  * opens, with live events winning over a read in flight. "Done" belongs to
- * this client: it clears when this client opens the Pane.
+ * this client: it clears when this client opens the Pane. It stays through a
+ * reload, and a Pane last seen working that is idle when the page is back is
+ * done too.
  */
 export function subscribeRemotePanelStatus(adapter: StatusAdapter): () => void {
   const on = <Value>(channel: string, schema: BoundarySchema<Value>, callback: (value: Value) => void) =>
@@ -59,6 +63,9 @@ export function subscribeRemotePanelStatus(adapter: StatusAdapter): () => void {
     readActivity: async () => decodeBoundary(await adapter.invoke('orchestration-sessions:activity-list'), sessionActivityListSchema),
   });
 
+  // First, so it sees what the first reading changes.
+  const unsubscribeReady = followReadyMarks();
+
   const unsubscribeStatus = subscribePanelStatus({
     onAgentStatus: callback => on('panel:agentStatus', agentStatusSchema, event => callback({ ...event, reason: event.reason ?? null })),
     onActivityStatus: callback => on('panel:activityStatus', activityStatusSchema, callback),
@@ -81,7 +88,43 @@ export function subscribeRemotePanelStatus(adapter: StatusAdapter): () => void {
     unsubscribeStatus();
     unsubscribeActivity();
     unsubscribeViewed();
+    unsubscribeReady();
     // Statuses belong to this host; the next host starts from its own baseline.
     usePanelStore.setState({ agentStatus: {}, agentStatusSession: {}, activityStatus: {}, lastActivityAt: {}, unviewedCompletedActivity: {} });
   };
+}
+
+/** An agent that ended has not finished its turn. */
+const ENDED = new Set(['exit', 'destroyed', 'pty_host_restart']);
+
+/**
+ * Keeps this computer's Ready marks in the browser, and marks the Panes that finished while nobody was
+ * listening: a reading of every agent has no reasons, so one that crashed meanwhile reads as done, as on the phone.
+ */
+function followReadyMarks(): () => void {
+  const computer = useRemoteSessionStore.getState().hostId;
+  if (computer === null) return () => undefined;
+  const kept = readyMarks(computer);
+  let working = new Set(kept.working);
+  const { selectedSessionId } = useRemoteSessionStore.getState();
+  usePanelStore.setState(state => ({
+    unviewedCompletedActivity: { ...Object.fromEntries(kept.ready.filter(({ paneId }) => paneId !== selectedSessionId).map(({ paneId, at }) => [paneId, at])), ...state.unviewedCompletedActivity },
+  }));
+  const first = usePanelStore.getState().agentStatusSnapshotVersion;
+  return usePanelStore.subscribe((state, previous) => {
+    // Until the first reading nothing is known: what was kept stands.
+    if (state.agentStatusSnapshotVersion === first) return;
+    const stateOf = (paneId: string) => rollupSessionAgentState(state.agentStatus, state.agentStatusSession, paneId);
+    if (state.agentStatusSnapshotVersion !== previous.agentStatusSnapshotVersion) {
+      const ended = new Set(Object.entries(state.agentStatusSession).filter(([panelId]) => ENDED.has(state.agentStatusReason[panelId] ?? '')).map(([, paneId]) => paneId));
+      const finished = [...working].filter(paneId => stateOf(paneId) === 'idle' && !ended.has(paneId) && paneId !== useRemoteSessionStore.getState().selectedSessionId);
+      working = new Set();
+      for (const paneId of finished) state.markUnviewedCompletedActivity(paneId);
+      if (finished.length > 0) return;
+    } else if (state.agentStatus === previous.agentStatus && state.unviewedCompletedActivity === previous.unviewedCompletedActivity) {
+      return;
+    }
+    working = new Set(Object.values(state.agentStatusSession).filter(paneId => stateOf(paneId) === 'working'));
+    keepReadyMarks(computer, { ready: Object.entries(state.unviewedCompletedActivity).map(([paneId, at]) => ({ paneId, at })), working: [...working] });
+  });
 }

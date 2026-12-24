@@ -707,8 +707,7 @@ versions; older ones fold into the oldest. They live in the item's saved JSON,
 so older items simply have none.
 
 **An answer names the version it was given to.** Every screen that answers (the
-desktop's cards, the web app, the phone, its alert buttons, the Apple Watch, the
-glasses) sends the item's `version` as it showed it (`notifyAnswerCommand` in
+desktop's cards, the phone, its alert buttons, the Apple Watch, the glasses) sends the item's `version` as it showed it (`notifyAnswerCommand` in
 `shared/types/notify.ts`; 1 until the first `--update`). The machine that holds
 the item refuses an answer for any other version with `ERR_NOTIFY_CHANGED`:
 "This question changed: <who> updated it after the version you answered (you

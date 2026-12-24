@@ -59,6 +59,7 @@ import { useReadHere } from './hooks/useReadHere';
 import { forgetTyped } from './utils/forgetTyped';
 import { dropOpenFiles } from './utils/unsavedFiles';
 import { terminalClosed, terminalOpened } from './utils/terminalDrafts';
+import { forgetReadyMarks } from './utils/readyMarks';
 import { remoteDictation, startRemoteApprovals } from './runtime/remoteTodosHost';
 import { DictationLayer } from '../controller/ControllerDictation';
 import { isOverlayRoute, parseRouteView, routeParent, routeView, type PhoneTodosRoute } from '../components/todos/phone/phoneRoute';
@@ -839,6 +840,7 @@ export function RemotePwaApp() {
       } finally {
         if (ownsRuntime) runtime.disconnect();
         setSavedProfiles(previous => previous.filter(candidate => candidate.id !== profileId));
+        forgetReadyMarks(profileId);
       }
     })();
   }, [activeProfile?.id, adapter, savedProfiles]);
@@ -1034,7 +1036,7 @@ export function RemotePwaApp() {
     }),
     setSessionArchived: (session, archived) => {
       // Asks before archiving, as archiving a pane does; restoring and Undo need no confirm.
-      if (archived && !window.confirm(`Archive Session "${session.name || 'Untitled'}"?`)) return;
+      if (archived && !window.confirm(`Archive Session "${session.name || 'Untitled'}"? Its Panes are archived too, except ones with work in progress. Undo brings back only the Session.`)) return;
       void runSidebarAction(session.id, archived ? 'Failed to archive Session' : 'Failed to restore Session', async (runtime) => {
         await runtime.updateOrchestrationSession(session.id, { archived });
         setArchivedSessionToast(current => archived ? session : current?.id === session.id ? null : current);
