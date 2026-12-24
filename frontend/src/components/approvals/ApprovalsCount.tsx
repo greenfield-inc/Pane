@@ -7,7 +7,7 @@ import { useSessionTodoScope } from '../../stores/todosStore';
 import { SessionActivityCount } from '../SessionActivity';
 import { ProfileChangedDot } from '../SessionProfileMenu';
 
-function useWaitingCounts(sessionId: string, machineId?: string): { count: number; ready: number } {
+function useWaitingCounts(sessionId: string, machineId?: string) {
   // Its to-dos' approvals (their own hidden Sessions' too) count on its row, each once (T-22).
   const todos = useSessionTodoScope(sessionId, machineId);
   const count = useNotifyStore((state) => sessionWaitingCount(state.snapshot, sessionId, todos));
