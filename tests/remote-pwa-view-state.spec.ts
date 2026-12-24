@@ -223,7 +223,7 @@ test('opens no other Pane while a Session is still opening from the page that sa
   await expect(page.getByText('“Pane Q” was archived or removed.')).toBeVisible();
 
   // The host takes its time: it may have to start the Session's agent first.
-  let answer = () => undefined as void;
+  let answer: () => void = () => undefined;
   const answers = new Promise<void>(resolve => { answer = resolve; });
   let asked = 0;
   await page.route('http://anim-pane.test/**', async route => {
