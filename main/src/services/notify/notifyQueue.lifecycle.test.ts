@@ -83,6 +83,194 @@ describe('NotifyQueue with its store', () => {
     expect(typed).toEqual([]);
   });
 
+  describe('lines saved for a busy tab', () => {
+    const LINES = 'owed-tab-lines';
+    // SAFETY: the queue saves its lines as an array of records that each hold the line's text.
+    const savedLines = () => JSON.parse(store.meta(LINES) ?? '[]') as Array<{ text: string }>;
+    /** Two cards of one tab, whose calls ended with an earlier Pane, so what happens to them is typed. */
+    const twoCards = () => {
+      const before = queueWith();
+      void before.ask({ question: ask('Q-5: which region?'), source: orchestrator, id: 'q5' });
+      void before.ask({ question: ask('Q-6: which size?'), source: orchestrator, id: 'q6' });
+      before.dispose();
+      tabState = 'busy';
+      return queueWith();
+    };
+    const restart = async (queue: NotifyQueue) => {
+      queue.dispose();
+      tabState = 'delivered';
+      const next = queueWith();
+      await vi.advanceTimersByTimeAsync(3_000);
+      return next;
+    };
+
+    it('go out after a restart in the order they were said, a close before a later answer', async () => {
+      const queue = twoCards();
+      queue.run({ type: 'close', id: 'q5' });
+      await vi.advanceTimersByTimeAsync(1_000);
+      queue.run({ type: 'answer', id: 'q6', answer: { text: 'large' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      await restart(queue);
+      expect(typed.map(([, text]) => text)).toEqual(['closed: Q-5 (by you)', 'answer: Q-6 → large (by you)']);
+    });
+
+    it('go out after the answer when both were said in the same millisecond', async () => {
+      const queue = twoCards();
+      queue.run({ type: 'answer', id: 'q6', answer: { text: 'large' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      queue.run({ type: 'override', id: 'q6', answer: { text: 'small' } });
+      expect(savedLines()).toMatchObject([{ at: item(queue, 'q6')?.resolvedAt }]);
+      await restart(queue);
+      expect(typed.map(([, text]) => text)).toEqual(['answer: Q-6 → large (by you)', 'correction: Q-6 → small (by you)']);
+    });
+
+    it('are saved, and let go of, by the next sweep when a write failed', async () => {
+      const queue = twoCards();
+      const failing = vi.spyOn(store, 'setMeta').mockImplementation(() => { throw new Error('database is locked'); });
+      queue.run({ type: 'close', id: 'q5' });
+      expect(savedLines()).toEqual([]);
+      failing.mockRestore();
+      queue.sweep();
+      expect(savedLines()).toMatchObject([{ text: 'closed: Q-5 (by you)' }]);
+
+      await vi.advanceTimersByTimeAsync(1);
+      const failingAgain = vi.spyOn(store, 'setMeta').mockImplementation(() => { throw new Error('database is locked'); });
+      tabState = 'delivered';
+      queue.flushTabMessages();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(typed).toEqual([['orch', 'closed: Q-5 (by you)']]);
+      expect(savedLines()).toHaveLength(1);
+      failingAgain.mockRestore();
+      queue.sweep();
+      expect(savedLines()).toEqual([]);
+      await restart(queue);
+      expect(typed).toHaveLength(1);
+    });
+
+    it('are never replaced by a write that could not read them', async () => {
+      const queue = twoCards();
+      queue.run({ type: 'close', id: 'q5' });
+      await vi.advanceTimersByTimeAsync(1);
+      const unreadable = vi.spyOn(store, 'meta').mockImplementation(() => { throw new Error('disk I/O error'); });
+      queue.run({ type: 'close', id: 'q6' });
+      unreadable.mockRestore();
+      expect(savedLines()).toMatchObject([{ text: 'closed: Q-5 (by you)' }]);
+      queue.sweep();
+      expect(savedLines()).toHaveLength(2);
+    });
+
+    it('are typed without a damaged one among them', async () => {
+      const queue = twoCards();
+      queue.run({ type: 'close', id: 'q5' });
+      store.setMeta(LINES, JSON.stringify([{ savedId: 'x', text: 7 }, ...savedLines()]));
+      await restart(queue);
+      expect(typed).toEqual([['orch', 'closed: Q-5 (by you)']]);
+      expect(savedLines()).toEqual([]);
+    });
+
+    it('do not stop Pane when all of them are damaged, and new ones are saved again', async () => {
+      const queue = twoCards();
+      store.setMeta(LINES, '[{"savedId":');
+      queue.run({ type: 'close', id: 'q5' });
+      expect(savedLines()).toHaveLength(1);
+      await restart(queue);
+      expect(typed).toEqual([['orch', 'closed: Q-5 (by you)']]);
+    });
+
+    it('are kept apart for two Pane processes on one table', async () => {
+      const first = twoCards();
+      const second = queueWith();
+      first.run({ type: 'close', id: 'q5' });
+      second.run({ type: 'close', id: 'q6' });
+      expect(savedLines().map(line => line.text)).toEqual(['closed: Q-5 (by you)', 'closed: Q-6 (by you)']);
+      await vi.advanceTimersByTimeAsync(1);
+      tabState = 'delivered';
+      first.sweep();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(typed).toEqual([['orch', 'closed: Q-5 (by you)']]);
+      expect(savedLines().map(line => line.text)).toEqual(['closed: Q-6 (by you)']);
+    });
+
+    it('are dropped once their tab is gone, or after 7 days of waiting for it', async () => {
+      const queue = twoCards();
+      queue.run({ type: 'close', id: 'q5' });
+      await vi.advanceTimersByTimeAsync(1);
+      tabState = 'gone';
+      queue.sweep();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(savedLines()).toEqual([]);
+
+      tabState = 'busy';
+      queue.run({ type: 'close', id: 'q6' });
+      await vi.advanceTimersByTimeAsync(1);
+      vi.setSystemTime(Date.now() + 6 * DAY);
+      queue.sweep();
+      expect(savedLines()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      vi.setSystemTime(Date.now() + DAY + 1_000);
+      queue.sweep();
+      expect(savedLines()).toEqual([]);
+      await restart(queue);
+      expect(typed).toEqual([]);
+    });
+
+    it('do not say a card closed once the person reopened it', async () => {
+      const queue = twoCards();
+      queue.run({ type: 'close', id: 'q5' });
+      queue.run({ type: 'close', id: 'q6' });
+      await vi.advanceTimersByTimeAsync(1);
+      queue.run({ type: 'reopen', id: 'q5' });
+      expect(savedLines().map(line => line.text)).toEqual(['closed: Q-6 (by you)']);
+      await restart(queue);
+      expect(typed).toEqual([['orch', 'closed: Q-6 (by you)']]);
+    });
+  });
+
+  it.each([
+    ['is typed once its Undo time is over', false],
+    ['closes the card when the person takes it back', true],
+  ])('a pick made just before the worker reports again %s', async (_what, undone) => {
+    const queue = queueWith();
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: worker, at: Date.now() });
+    queue.run({ type: 'answer', id: 'in-1', answer: { text: 'us-east' } });
+    queue.endWorkerQuestion('in-1', 'the worker moved on');
+    expect(item(queue, 'in-1')?.state).toBe('sent');
+    if (undone) queue.run({ type: 'undo', id: 'in-1' });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual(undone ? [] : [['w1', 'answer: Q-1 → us-east (by you)']]);
+    expect(item(queue, 'in-1')).toMatchObject(undone ? { state: 'expired', closed: { by: 'pane', reason: 'the worker moved on' } } : { state: 'answered' });
+  });
+
+  it.each(['busy', 'unsupported', 'gone'] as const)('a reply whose tab turns out %s as the worker reports again becomes the answer, and the card ends', async (outcome) => {
+    let land = (_outcome: typeof outcome): void => undefined;
+    const queue = queueWith({ typeIntoTab: (panelId, text) => { typed.push([panelId, text]); return new Promise(resolve => { land = resolve; }); } });
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: worker, at: Date.now() });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'us-east' } });
+    queue.endWorkerQuestion('in-1', 'the worker moved on');
+    expect(item(queue, 'in-1')?.state).toBe('waiting');
+    land(outcome);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(item(queue, 'in-1')).toMatchObject({ state: 'answered', answerSummary: 'us-east' });
+    queue.sweep();
+    queue.flushTabMessages();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed.at(-1)).toEqual(['w1', 'answer: Q-1 → us-east (by you)']);
+  });
+
+  it('an unread reply that becomes the answer as the orchestrator acknowledges the question still needs its own D-n', async () => {
+    const queue = queueWith();
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: worker, at: Date.now() });
+    tabState = 'busy';
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'us-east' } });
+    await vi.advanceTimersByTimeAsync(1);
+    // The orchestrator decided by itself, before it saw the reply.
+    queue.recordDecision('in-1', 'D-12');
+    queue.endWorkerQuestion('in-1', 'its orchestrator dealt with it', true);
+    expect(item(queue, 'in-1')).toMatchObject({ state: 'answered', answerSummary: 'us-east' });
+    expect(item(queue, 'in-1')?.decision).toBeUndefined();
+    expect(store.unrecordedAnswers('s1').map(({ id }) => id)).toEqual(['in-1']);
+  });
+
   it('a typed reply the busy worker has not read yet is its answer when the worker reports again', async () => {
     const queue = queueWith();
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: worker, at: Date.now() });
