@@ -253,7 +253,8 @@ from unittest.mock import patch
 from runpane.cli import parse_args
 from runpane.update import run_update
 parsed = parse_args(['update', '--pane-only', '--format', 'dmg', '--download-dir', 'custom cache'])
-with patch('runpane.update.Path.is_file', return_value=True), patch('runpane.update.shutil.which', return_value='node'), patch('runpane.update.subprocess.call', return_value=0) as call:
+host = {'active': 2, 'blocked': 0, 'asksToStopAgents': True}
+with patch('runpane.update.Path.is_file', return_value=True), patch('runpane.update.shutil.which', return_value='node'), patch('runpane.update.invoke_daemon', return_value=host), patch('runpane.update.subprocess.call', return_value=0) as call:
     run_update(parsed)
     print(json.dumps(call.call_args[0][0]))
 `, null));
@@ -293,6 +294,44 @@ print(json.dumps({'results': results, 'calls': calls}))
   assert.deepEqual(output, { results: nodeOutput, calls: [] });
 });
 
+test('Python update asks for a Pane too old to ask before it stops agents, with the npm CLI\'s words', () => {
+  // [the host's answer, extra arguments, the update engine and Node are installed]
+  const old = { active: 1, blocked: 2 };
+  const cases = [
+    [old, [], true], [old, [], false], [old, ['--yes'], true], [old, ['--yes'], false], [old, ['--cli-only'], true],
+    [{ active: 0, blocked: 0 }, [], false], [{ ...old, asksToStopAgents: true }, [], true], [{ ...old, asksToStopAgents: true }, [], false],
+  ];
+  const output = JSON.parse(runPython(`
+import contextlib, io, json, sys, tempfile
+from unittest.mock import patch
+from runpane import update
+from runpane.cli import parse_args
+results = []
+for host, args, engine in json.load(sys.stdin):
+    done = []
+    def fake(channel, request, **kwargs):
+        if channel == 'runpane:update:host':
+            return host
+        done.append(request)
+        return {'state': 'installing', 'fromVersion': '2.4.201', 'version': '2.4.202'}
+    def start(command, env):
+        done.append('engine')
+        return 0
+    with patch('runpane.update.Path.is_file', return_value=engine), patch('runpane.update.shutil.which', return_value='node'), patch('runpane.update.invoke_daemon', fake), patch('runpane.update.subprocess.call', start), contextlib.redirect_stdout(io.StringIO()):
+        try:
+            update.run_update(parse_args(['update', '--json', '--pane-dir', tempfile.gettempdir()] + args))
+        except update.PaneDaemonClientError as error:
+            done.append({'code': error.code, 'message': str(error), 'next': error.next})
+    results.append(done)
+print(json.dumps(results))
+`, cases));
+  const { updateStopsAgents } = require(path.join(root, 'packages/runpane/dist/updateOperation'));
+  assert.deepEqual(output, [
+    [updateStopsAgents(3)], [updateStopsAgents(3)], ['engine'], [[{ yes: true }]], ['engine'],
+    [[{ yes: false }]], ['engine'], [[{ yes: false }]],
+  ]);
+});
+
 test('Python update without the engine waits for the relaunched Pane with --wait', () => {
   const stdout = runPython(`
 import json, tempfile
@@ -305,7 +344,7 @@ def fake(channel, *args, **kwargs):
     return {'version': next(versions)}
 update.invoke_daemon = fake
 update.time.sleep = lambda seconds: None
-update.run_update(parse_args(['update', '--wait', '--json', '--pane-dir', tempfile.mkdtemp()]))
+update.run_update(parse_args(['update', '--wait', '--yes', '--json', '--pane-dir', tempfile.mkdtemp()]))
 print(json.dumps(next(versions, 'all versions read')))
 `, {});
   assert.match(stdout, /"phase": "complete"/);
@@ -324,7 +363,7 @@ for channels in json.load(sys.stdin):
         calls.append(channel)
         if channel not in channels:
             raise update.PaneDaemonClientError('No Pane daemon command registered for channel "%s".' % channel, code='ERR_UNKNOWN_CHANNEL', next='Update Pane with \`runpane update\`, then restart it.')
-        return {'version': '2.4.201'}
+        return {'version': '2.4.201', 'active': 0, 'blocked': 0}
     update.invoke_daemon = fake
     try:
         update.run_update(parse_args(['update', '--json', '--pane-dir', tempfile.mkdtemp()]))
@@ -339,7 +378,7 @@ print(json.dumps(results))
   const invokeDaemon = daemonClient.invokeDaemon;
   daemonClient.invokeDaemon = async channel => { throw new daemonClient.PaneDaemonClientError(`No Pane daemon command registered for channel "${channel}".`, 'ERR_UNKNOWN_CHANNEL'); };
   const expected = await readUpdateHost(root, 1000).then(() => assert.fail('readUpdateHost resolved'), error => error).finally(() => { daemonClient.invokeDaemon = invokeDaemon; });
-  assert.deepEqual(output[0], { code: expected.code, message: expected.message, next: expected.next, calls: ['runpane:update:in-app', 'runpane:update:host'] });
+  assert.deepEqual(output[0], { code: expected.code, message: expected.message, next: expected.next, calls: ['runpane:update:host', 'runpane:update:in-app', 'runpane:update:host'] });
   assert.doesNotMatch(output[0].next, /Update Pane with `runpane update`/);
   // A Pane with the host but not the handoff keeps its Settings advice.
   assert.equal(output[1].code, 'ERR_UPDATE_IN_APP_UNAVAILABLE');

@@ -701,7 +701,7 @@ const CONTRACT_SECTION_11 = [
     "name": "update",
     "summary": "Update both Pane and the invoked supported CLI through an independent helper.",
     "usage": [
-      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--wait] [--json]",
+      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--yes] [--wait] [--json]",
       "  runpane update --status <operation-id> [--wait] [--pane-dir <path>] [--json]"
     ],
     "target": "client",
@@ -4845,10 +4845,12 @@ const CONTRACT_SECTION_13 = {
     ],
     "update": [
       "Usage:",
-      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--wait] [--json]",
+      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--yes] [--wait] [--json]",
       "  runpane update --status <operation-id> [--wait] [--pane-dir <path>] [--json]",
       "",
       "Updates both Pane and the invoked supported CLI by default, on this machine.",
+      "When Pane is already the latest release it keeps running: only an older runpane is updated, or nothing is.",
+      "An update restarts Pane. While agents work or wait for an answer it says how many and changes nothing without --yes.",
       "Preflight identifies the host and installation owner before downtime. The independent helper stages an app, CLI, and standalone Node runtime before stopping Pane.",
       "Status distinguishes acceptance, installed components, host health, and per-panel restoration. No prompts or uncertain actions are replayed.",
       "CLI-only updates do not restart Pane; a managed CLI pin survives later Pane startup.",
@@ -7839,10 +7841,12 @@ const CONTRACT_SECTION_13 = {
     ],
     "update": [
       "Usage:",
-      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--wait] [--json]",
+      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--yes] [--wait] [--json]",
       "  runpane update --status <operation-id> [--wait] [--pane-dir <path>] [--json]",
       "",
       "Updates both Pane and the invoked supported CLI by default, on this machine.",
+      "When Pane is already the latest release it keeps running: only an older runpane is updated, or nothing is.",
+      "An update restarts Pane. While agents work or wait for an answer it says how many and changes nothing without --yes.",
       "Preflight identifies the host and installation owner before downtime. The independent helper stages an app, CLI, and standalone Node runtime before stopping Pane.",
       "Status distinguishes acceptance, installed components, host health, and per-panel restoration. No prompts or uncertain actions are replayed.",
       "CLI-only updates do not restart Pane; a managed CLI pin survives later Pane startup.",
@@ -10543,7 +10547,7 @@ const CONTRACT_SECTION_14 = {
     "On macOS the client default is a `dmg`, which only opens in Finder: Pane is installed once a person drags it into Applications. `runpane install` cannot tell when that happens, so it exits 1 with code `ERR_RUNPANE_INSTALL_UNFINISHED`, a message saying the install was not done (`launched-installer`) and `/Applications/Pane.app` is unchanged, and a `next` step. A remote or headless Mac (for example through `runpane workspace <mac> exec`) should use `--format zip`, which installs into `~/Applications` without help.",
     "`runpane install daemon` downloads or installs Pane, resolves a stable Pane executable path, and spawns `<pane executable> --remote-setup <forwarded remote setup args>`.",
     "The wrapper must stream Pane stdout/stderr without reformatting because `pane --remote-setup` prints the one-time `pane-remote://...` connection code.",
-    "`runpane update` defaults to both app and active supported CLI, with independent supervision, staging, durable status, and explicit restoration outcomes. Prerequisites, status fields/exit codes, draft handling and manual recovery are documented in [Update recovery](UPDATE_RECOVERY.md).",
+    "`runpane update` defaults to both app and active supported CLI, with independent supervision, staging, durable status, and explicit restoration outcomes. A Pane that already is the latest release keeps running (`\"phase\": \"current\"`), and while agents work or wait for an answer an update that restarts Pane fails with `ERR_UPDATE_STOPS_AGENTS` unless it gets `--yes`. Prerequisites, status fields/exit codes, draft handling and manual recovery are documented in [Update recovery](UPDATE_RECOVERY.md).",
     "`runpane version` prints only wrapper package metadata and does not contact, launch, or focus the Pane app or daemon.",
     "`runpane doctor` opens with Pane's intro (\"For people\" and \"For agents\", the sentence about reaching the person following the Approvals setting) and the working rules (Session, Pane, Tab, Scratch), also in `--json` as `intro` and `workspaceRules`. It then checks platform support, release metadata reachability, download URL selection, installed Pane detection, daemon reachability, every `runpane` on `PATH` against the Pane-managed CLI, and remote-daemon hints. `--fix` updates npm installs of `runpane` older than the Pane-managed CLI to its version and never removes a file. Add `--json` for a machine-readable report that agents should run before mutating Pane state. Installed app version detection must be best-effort and must not launch, focus, or configure Pane; macOS wrappers read app bundle metadata instead of executing `Pane --version`.",
     "`runpane doctor` asks GitHub's releases API at most once an hour per Pane directory: the last good release lookup is kept in `<pane-dir>/runpane/release-cache.json`, and `release.cached` and `release.fetchedAt` say when it came from there. When `GH_TOKEN` or `GITHUB_TOKEN` is set, it is sent as a bearer token, so lookups count against that account's rate limit instead of the 60 an hour GitHub gives an unauthenticated address; it is never printed. A lookup that fails (a rate limit, an outage, no network) never makes the top-level `ok` false: `release` gets `severity: \"warning\"`, a `code`, an `error` and a `next` step. A cached answer younger than a day still reports `ok: true` (`RUNPANE_RELEASE_CHECK_CACHED`); with none, `release.ok` is false (`RUNPANE_RELEASE_CHECK_FAILED`). The top-level `ok`, and the exit code, follow platform support, daemon reachability and remote setup.",
@@ -24102,6 +24106,11 @@ const CONTRACT_SECTION_17 = {
           "name": "--dry-run",
           "required": false,
           "description": "Inspect preflight without staging or stopping Pane."
+        },
+        {
+          "name": "--yes",
+          "required": false,
+          "description": "Restart Pane although agents are working or waiting for an answer. Ask the person first."
         }
       ],
       "examples": [

@@ -5,12 +5,14 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import type { ParsedArgs } from './commands';
 import { boundary, decodeBoundary } from './boundaryDecoder';
+import { fetchRelease } from './releases';
+import { compareVersions } from './version';
 import { invokeDaemon, PaneDaemonClientError, resolvePaneDirectory } from './daemonClient';
 import { describeFailure, RunpaneError, type RunpaneFailure } from './errors';
-import { assertUpdateOptions, preflightUpdate, readUpdateHost, UPDATE_HOST_UNSUPPORTED, updateHostSchema, type UpdatePreflight } from './updatePreflight';
+import { assertUpdateOptions, preflightUpdate, readUpdateHost, UPDATE_HOST_UNSUPPORTED, updateHostSchema, type UpdateHost, type UpdatePreflight } from './updatePreflight';
 import { stageUpdateRuntime } from './updateRuntime';
 import { checkUpdateSupervisor, startUpdateSupervisor, removeUpdateSupervisor } from './updateSupervisor';
-import { assertUpdateQuiescence, claimUpdateLock, releaseUpdateLock, executeUpdate, readUpdateJournal, updateEnded, updateLockReleasable, UPDATE_ID_PATTERN, waitForUpdateCaller, writeUpdateJson } from './updateOperation';
+import { assertUpdateQuiescence, claimUpdateLock, releaseUpdateLock, executeUpdate, readUpdateJournal, updateEnded, updateLockReleasable, UPDATE_ID_PATTERN, UPDATE_STOPS_AGENTS, updateStopsAgents, waitForUpdateCaller, writeUpdateJson } from './updateOperation';
 import { activateManagedCli, runNpm, stageCliPackage, stageUpdateCode, type StagedCli } from './updatePackage';
 import { identifyPythonCli, stagePythonCli, installPythonCli } from './updatePython';
 import { stageApp, installStagedApp, type StagedApp } from './updateArtifacts';
@@ -26,6 +28,7 @@ const preflightSchema = boundary.object({
   snapshotSkipped: boundary.optional(boundary.array(boundary.string)),
   runtimeSource: boundary.nonEmptyString, lockDirectory: boundary.nonEmptyString, additionalLockDirectories: boundary.array(boundary.nonEmptyString),
   limitations: boundary.array(boundary.string),
+  yes: boundary.optional(boundary.boolean),
 });
 const stagedSchema = boundary.object({
   app: boundary.nullable(boundary.object({ version: boundary.string, artifact: boundary.string, installPath: boundary.string, backupPath: boundary.string, sha256: boundary.string })),
@@ -45,6 +48,14 @@ function processExists(pid: number): boolean {
   }
 }
 
+/** An update that restarts Pane stops the agents mid-turn or waiting for an answer there, so it needs `--yes`. */
+function assertAgentsMayStop(host: UpdateHost, yes: boolean | undefined): void {
+  const agents = host.active + host.blocked;
+  if (yes || agents === 0) return;
+  const { code, message, next } = updateStopsAgents(agents);
+  throw new RunpaneError(code, message, next);
+}
+
 export async function runUpdate(parsed: ParsedArgs): Promise<number> {
   const paneDir = path.resolve(resolvePaneDirectory(parsed.paneDir));
   if (parsed.updateStatus) return presentUpdate(path.join(operationDirectory(paneDir, parsed.updateStatus), 'status.json'), parsed);
@@ -60,6 +71,16 @@ export async function runUpdate(parsed: ParsedArgs): Promise<number> {
     return updateInApp(parsed, paneDir, describeFailure(error));
   }
   if (parsed.dryRun) { console.log(JSON.stringify({ preflight, changed: false }, null, 2)); return 0; }
+  const host = preflight.host;
+  if (host && parsed.paneVersion === 'latest') {
+    const latest = (await fetchRelease('latest')).tag_name;
+    if (compareVersions(latest, host.version) <= 0) {
+      if (!preflight.cli || compareVersions(latest, preflight.cli.version) <= 0) return presentCurrent(parsed, host.version, latest);
+      if (!parsed.json) console.log(`Pane ${host.version} is up to date, so only the runpane command is updated. Pane and its agents keep running.`);
+      preflight = await preflightUpdate(parsed, 'cli');
+    }
+  }
+  if (preflight.host) assertAgentsMayStop(preflight.host, parsed.yes);
   if (!parsed.json) console.log(`Updating ${preflight.scope} on ${preflight.machine}. Pane: ${preflight.host?.executable ?? 'not selected'}; CLI: ${preflight.cli ? `${preflight.cli.owner} ${preflight.cli.entrypoint}` : 'not selected'}.`);
   const id = randomUUID();
   const directory = operationDirectory(paneDir, id);
@@ -83,7 +104,7 @@ export async function runUpdate(parsed: ParsedArgs): Promise<number> {
   try {
     const runtime = stageUpdateRuntime(preflight.runtimeSource, path.join(directory, 'runtime'));
     const helper = stageUpdateCode(process.argv[1], path.join(directory, 'helper'));
-    writeUpdateJson(path.join(directory, 'preflight.json'), { ...preflight, runtimeSource: runtime });
+    writeUpdateJson(path.join(directory, 'preflight.json'), { ...preflight, runtimeSource: runtime, yes: parsed.yes });
     // Verify the staged helper can load every runtime import without depending
     // on the active npm package or the installed Electron executable.
     execFileSync(runtime, [helper, '--version'], { timeout: 15_000, env: { ...process.env, ELECTRON_RUN_AS_NODE: '', RUNPANE_NO_HANDOFF: '1' } });
@@ -108,6 +129,13 @@ export async function runUpdate(parsed: ParsedArgs): Promise<number> {
   return presentUpdate(file, parsed);
 }
 
+/** Neither Pane nor this CLI is older than the latest release, so nothing is staged and Pane keeps running. */
+function presentCurrent(parsed: ParsedArgs, version: string, latest: string): number {
+  const next = `Pane ${version} is up to date (the latest release is ${latest.replace(/^v/, '')}). Nothing was changed.`;
+  console.log(parsed.json ? JSON.stringify({ phase: 'current', fromVersion: version, version, cliUpdated: false, next }, null, 2) : next);
+  return 0;
+}
+
 const inAppSchema = boundary.object({ state: boundary.enumeration('installing', 'current'), fromVersion: boundary.nonEmptyString, version: boundary.nonEmptyString });
 
 /**
@@ -116,13 +144,18 @@ const inAppSchema = boundary.object({ state: boundary.enumeration('installing', 
  * The running Pane installs the release itself with electron-updater instead.
  */
 async function updateInApp(parsed: ParsedArgs, paneDir: string, refusal: RunpaneFailure): Promise<number> {
+  if (!parsed.yes) {
+    const host = await readUpdateHost(paneDir, 10_000);
+    if (!host.asksToStopAgents) assertAgentsMayStop(host, false);
+  }
   let result: ReturnType<typeof inAppSchema.decode>;
   try {
-    result = await invokeDaemon('runpane:update:in-app', [], inAppSchema, { paneDir, timeoutMs: 15 * 60_000 });
+    result = await invokeDaemon('runpane:update:in-app', [{ yes: parsed.yes }], inAppSchema, { paneDir, timeoutMs: 15 * 60_000 });
   } catch (error) {
     // Pane not running: the caller installs the release instead (updateOrReinstall).
     if (error instanceof PaneDaemonClientError && error.connectionFailure) throw error;
     const failure = describeFailure(error);
+    if (failure.code === UPDATE_STOPS_AGENTS) throw error;
     if (failure.code !== 'ERR_UNKNOWN_CHANNEL') throw new RunpaneError(failure.code, `${failure.message} The independent update had already refused this host: ${refusal.message}`, failure.next);
     // Preflight can refuse before it asks for the host (no standalone Node), so ask now:
     // a Pane that predates runpane update entirely gets the same error as from preflight.
@@ -214,13 +247,20 @@ export async function runUpdateHelper(directory: string, artifacts: UpdateArtifa
     }
     const staged = decodeBoundary(JSON.parse(fs.readFileSync(manifest, 'utf8')), stagedSchema);
     if (step === 'checkpoint' && host) {
+      // Before agents are counted: one could start while this waits, up to a minute for a caller with --wait.
+      await waitForUpdateCaller(journal);
       assertUpdateCapacity(preflight.paneDir, host, staged.app!.installPath, preflight.cli?.prefix);
       const current = await invokeDaemon('runpane:update:host', [], updateHostSchema, options);
       if (current.bootId !== host.bootId || current.executable !== host.executable || current.endpointFingerprint !== host.endpointFingerprint) throw new Error('The target host changed after preflight. Pane remains running.');
+      // Agents may have started since the command counted them. The journal keeps only a message, so it carries the next step too.
+      const agents = current.active + current.blocked;
+      if (!preflight.yes && agents > 0) {
+        const { message, next } = updateStopsAgents(agents);
+        throw new Error(`${message} ${next}`);
+      }
       await invokeDaemon('runpane:update:checkpoint', [request], boundary.jsonObject, options);
     }
     if (step === 'stop' && host) {
-      await waitForUpdateCaller(journal);
       // Reconcile an acknowledged stop after a helper restart. Never kill a
       // reused PID, another Pane installation, or a replacement daemon.
       if (processExists(host.pid)) {

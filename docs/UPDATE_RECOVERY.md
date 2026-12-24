@@ -3,6 +3,15 @@
 `runpane update` defaults to the running Pane app and the CLI that received the
 command, on the machine where the command runs. A remote host selected in the UI
 does not change that target. Use `--pane-only` or `--cli-only` for one component.
+When Pane already is the latest release, or newer, it keeps running: an older CLI is
+updated on its own, and otherwise nothing changes and the command prints
+`"phase": "current"`. An update restarts Pane, so while agents work or wait for an
+answer, chat tabs included, it fails with `ERR_UPDATE_STOPS_AGENTS`, says how many
+there are and changes nothing. The agent that runs the command counts too. Ask the
+person, then run it with `--yes`. Without it, agents are counted again right before
+Pane stops: if one started meanwhile, the update ends as `failed` with the same message
+in `error`, and Pane keeps running. A Pane from before this question cannot report its
+chat tabs, so they are not counted there.
 The Update button in Settings uses the app's built-in updater instead, and does
 not need the prerequisites below; see [Built-in updater](#built-in-updater). When a prerequisite is missing, `runpane update`
 hands off to that built-in updater: the running Pane downloads the latest release,
