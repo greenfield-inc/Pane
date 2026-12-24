@@ -28,6 +28,18 @@ export interface MachineSnapshot {
   missed?: readonly MachinePart[];
 }
 
+/** The reads that say what waits on the person there: its Panes' statuses, permission requests and approvals. */
+const WAITING_PARTS: readonly MachinePart[] = ['statuses', 'permissions', 'notify'];
+
+/** Whether a machine answered, but not with everything that waits on the person there: none known is then not none. */
+export const missedWaiting = (feed: MachineFeed): boolean => WAITING_PARTS.some(part => feed.snapshot?.missed?.includes(part));
+
+/** Other machines are read every 15 s, so a list older than this is from before the phone was away, or saved on it. */
+const OLD_READ_MS = 60_000;
+
+/** Whether a machine's lists are from before and are being read again: none known to wait is then not none yet. */
+export const checkingWaiting = (feed: MachineFeed, now: number): boolean => feed.checking === true || (feed.readAt !== undefined && now - feed.readAt > OLD_READ_MS);
+
 /** One saved machine's rows for All machines. */
 export interface MachineFeed {
   /** The saved profile id: with a row's own id, it names the row. */
@@ -37,6 +49,10 @@ export interface MachineFeed {
   snapshot: MachineSnapshot | undefined;
   /** Set while the machine can't be reached: its rows are from this time, and are drawn dimmed. */
   offlineSince?: number;
+  /** The machine the phone is on: a list that says what waits there is from before, and is being read again. */
+  checking?: boolean;
+  /** Any other machine: epoch ms of the last read that answered; 0 before the first. */
+  readAt?: number;
   /** The machine the phone is on answers list by list: which lists are still on their way. */
   waiting?: { lists: boolean; approvals: boolean; sessions?: boolean };
   /** It answers, but its list couldn't be read. */

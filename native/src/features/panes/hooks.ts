@@ -42,25 +42,46 @@ export function useArchivedProjects(enabled: boolean) {
   return useInvokeQuery<ProjectWithPanes[]>(ARCHIVED, [], { enabled });
 }
 
+/**
+ * Changes the agent statuses the phone holds; before the first snapshot lands there are none to change.
+ * One Pane's news doesn't make up for a list that failed or is from before a drop: only a read does,
+ * so such a list keeps its mark.
+ */
+function useUpdateStatuses() {
+  const { listsSince } = useDaemon();
+  const queryClient = useQueryClient();
+  const queryKey = useDaemonQueryKey(WORKSPACE);
+  return (update: (snapshot: AgentStatusSnapshot) => AgentStatusSnapshot) => {
+    const read = queryClient.getQueryCache().find<AgentStatusSnapshot>({ queryKey });
+    if (!read?.state.data) return;
+    const behind = read.state.status === 'error' || read.state.isInvalidated || read.state.dataUpdatedAt < listsSince;
+    if (behind) read.setState({ data: update(read.state.data) });
+    else queryClient.setQueryData<AgentStatusSnapshot>(queryKey, update(read.state.data));
+  };
+}
+
 /** Every pane's agent status: a snapshot on (re)connect, then live `panel:agentStatus` events. */
 export function useAgentStatuses() {
   const { client } = useDaemon();
   const queryClient = useQueryClient();
   const queryKey = useDaemonQueryKey(WORKSPACE);
-  // Events that arrive while a snapshot is in flight may be newer than it.
+  const updateStatuses = useUpdateStatuses();
+  // Events that arrive while a snapshot is in flight may be newer than it. Each read keeps its own:
+  // one that replaces another (the stream opened) starts before that one ends.
   const eventsDuringFetch = useRef<PanelAgentStatusEvent[] | null>(null);
   const screen = useScreenReads(queryKey);
   const statuses = useQuery<AgentStatusSnapshot>({
     ...screen,
     queryKey,
     queryFn: async () => {
-      eventsDuringFetch.current = [];
+      const events: PanelAgentStatusEvent[] = [];
+      eventsDuringFetch.current = events;
       try {
         const workspace = await invokeChannel<RunpaneWorkspaceStateResult>(client, WORKSPACE, [{}]);
         const snapshot = agentStatusFromWorkspace(workspace, queryClient.getQueryData<AgentStatusSnapshot>(queryKey));
-        return eventsDuringFetch.current.reduce(applyAgentStatusEvent, snapshot);
+        return events.reduce(applyAgentStatusEvent, snapshot);
       } finally {
-        eventsDuringFetch.current = null;
+        if (eventsDuringFetch.current === events) eventsDuringFetch.current = null;
       }
     },
   });
@@ -68,19 +89,15 @@ export function useAgentStatuses() {
     const status = event.args[0] as PanelAgentStatusEvent | undefined;
     if (!status) return;
     eventsDuringFetch.current?.push(status);
-    // Before the first snapshot lands there is nothing to update; the snapshot includes this state.
-    queryClient.setQueryData<AgentStatusSnapshot>(queryKey, snapshot => snapshot && applyAgentStatusEvent(snapshot, status));
+    updateStatuses(snapshot => applyAgentStatusEvent(snapshot, status));
   });
   return statuses;
 }
 
 /** Clears a pane's Ready badge once it has been opened on this phone. */
 export function useMarkPaneSeen() {
-  const queryClient = useQueryClient();
-  const queryKey = useDaemonQueryKey(WORKSPACE);
-  return (paneId: string) => {
-    queryClient.setQueryData<AgentStatusSnapshot>(queryKey, snapshot => snapshot && markSeen(snapshot, paneId));
-  };
+  const updateStatuses = useUpdateStatuses();
+  return (paneId: string) => updateStatuses(snapshot => markSeen(snapshot, paneId));
 }
 
 export function usePendingPermissions() {

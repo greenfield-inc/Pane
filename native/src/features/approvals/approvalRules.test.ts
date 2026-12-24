@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { activityLines, offlineWaiting, questionStep, rowAnswers, rowCommand, sentAnswers } from './approvalRules';
+import { activityLines, nothingWaitingWords, offlineWaiting, questionStep, rowAnswers, rowCommand, sentAnswers } from './approvalRules';
 
 const item = (extra: Partial<NotifyItem> = {}): NotifyItem => ({
   id: 'q', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1_000, source: { name: 'worker', agent: 'Claude' }, choices: [{ label: 'Ship', recommended: true }, { label: 'Wait' }], ...extra,
@@ -113,6 +113,26 @@ describe('rowAnswers', () => {
 it('says how many wait on a machine that is offline, and when they come back', () => {
   expect(offlineWaiting({ name: 'Mac mini', waiting: 1 })).toEqual({ title: 'Mac mini is offline.', text: '1 waiting. It comes back when it’s online.' });
   expect(offlineWaiting({ name: 'Mac mini', waiting: 2 }).text).toBe('2 waiting. They come back when it’s online.');
+});
+
+it('says all caught up only when that is so for every computer', () => {
+  expect(offlineWaiting({ name: 'devbox', waiting: 0 })).toEqual({ title: 'devbox is offline.', text: 'If something is waiting there, it shows when it’s back online.' });
+  const title = (state: Parameters<typeof nothingWaitingWords>[0]) => nothingWaitingWords(state).title;
+  expect(title({ machines: 2, silent: 0 })).toBe('All caught up');
+  // One that can't be reached, or whose approvals could not be read.
+  expect(title({ machines: 2, silent: 1 })).toBe('Nothing on your other computers');
+  expect(nothingWaitingWords({ machines: 1, silent: 1 })).toEqual({ title: 'Can’t check right now', message: 'What’s waiting on you shows here once your computer answers.' });
+  // Still asking one of them: the lists on the phone are from before.
+  expect(title({ machines: 2, silent: 0, checking: true })).toBe('Checking…');
+  expect(nothingWaitingWords({ machines: 1, silent: 0, checking: true, only: 'devbox' }).message).toBe('Asking devbox what’s waiting on you.');
+  // Its questions never reach a phone that only watches it.
+  expect(title({ machines: 1, silent: 0, watched: ['devbox'] })).toBe('Nothing to show');
+  expect(title({ machines: 2, silent: 0, watched: ['devbox'] })).toBe('Nothing to answer here');
+  expect(nothingWaitingWords({ machines: 2, silent: 1, watched: ['devbox'] })).toEqual({ title: 'Nothing to show', message: 'This phone only watches devbox, so its questions and permission requests stay there. Agents waiting in their terminal show here.' });
+  expect(title({ machines: 3, silent: 1, watched: ['devbox'] })).toBe('Nothing to answer here');
+  // The other computers are not listed.
+  expect(title({ machines: 1, silent: 0, only: 'devbox' })).toBe('Nothing waiting on devbox');
+  expect(nothingWaitingWords({ machines: 1, silent: 1, only: 'devbox' }).message).toBe('What’s waiting on you shows here once devbox answers.');
 });
 
 it('opens a 1Password lease rather than answering it from the list', () => {
