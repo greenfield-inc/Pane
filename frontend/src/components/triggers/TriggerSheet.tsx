@@ -166,7 +166,9 @@ function TriggerForm({ session, place, trigger, onDone, onClose }: { session: Or
   const readings = useMemo(() => typed.trim() ? readSessionWhen(typed, whenOptions) : [], [typed, whenOptions]);
   const suggestions = useMemo(() => sessionWhenSuggestions(whenOptions), [whenOptions]);
   const reading = readings[Math.min(alternate, readings.length - 1)];
-  const at = typed.trim() ? reading?.at ?? null : picked;
+  // A time that has passed sends nothing, so it has to be picked again; a run still waiting for its agent keeps its time.
+  const kept = picked !== null && (picked > now || trigger?.waiting) ? picked : null;
+  const at = typed.trim() ? reading?.at ?? null : kept;
 
   const cron = cronFromSchedule(schedule);
   const preview = useSchedulePreview(mode === 'repeats' ? cron : '0 9 * * *');
@@ -228,7 +230,7 @@ function TriggerForm({ session, place, trigger, onDone, onClose }: { session: Or
     <div className="flex flex-col gap-1.5">
       <label htmlFor="trigger-when" className="text-label font-medium text-text-primary">When</label>
       <Input ref={whenRef} id="trigger-when" value={typed} autoFocus={!trigger} fullWidth className="h-9"
-        placeholder={picked !== null ? sessionWhenExact(picked, now, zone()) : 'tomorrow, 4h, fri 2pm'}
+        placeholder={kept !== null ? sessionWhenExact(kept, now, zone()) : 'tomorrow, 4h, fri 2pm'}
         onChange={event => { setTyped(event.target.value); setAlternate(0); setError(null); }} onKeyDown={onWhenKey} />
       <div className="min-h-6 text-sm" aria-live="polite" data-testid="trigger-when-reading">
         {at !== null ? (

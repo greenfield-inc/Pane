@@ -21,6 +21,7 @@ import { getActiveRemoteHostId, type RestorePhase } from '../../../shared/types/
 import { restoreRemoteTerminals, restoreRemoteWorkspace } from '../utils/remoteRestoration';
 import { devLog } from '../utils/console';
 import { claimCreatedPane, markAppReady } from '../utils/journeyTimings';
+import { isOwnPaneCreation } from '../utils/ownPaneCreations';
 import { switchMark } from '../../../shared/switchMarks';
 import type { Session, SessionOutput } from '../types/session';
 import type { GitStatus } from '../../../shared/types/session';
@@ -333,6 +334,8 @@ export function useIPCEvents() {
       devLog.debug('[useIPCEvents] Session created:', session.id);
       claimCreatedPane(session.id);
       addSession({...session, output: session.output || [], jsonMessages: session.jsonMessages || []});
+      // A Pane made from here opens, also when a Session or another view is on screen.
+      if (isOwnPaneCreation(session.clientRequestId)) useNavigationStore.getState().navigateToSessions();
       // Set git status as loading for new sessions
       useSessionStore.getState().setGitStatusLoading(session.id, true);
     });

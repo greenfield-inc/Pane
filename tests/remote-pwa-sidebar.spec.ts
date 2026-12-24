@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { dropRemoteConnection, openConnectedRemotePwa, reloadRemotePwa, restoreRemoteConnection } from './remotePwaMock';
+import { dropRemoteConnection, emitRemoteHostEvent, openConnectedRemotePwa, reloadRemotePwa, restoreRemoteConnection } from './remotePwaMock';
 
 // The Remote Pane PWA sidebar has Pinned, Sessions, Repositories and Archived
 // sections over the connected host's state.
@@ -77,6 +77,33 @@ test('a phone opens a Session by tapping its icon, not only its name', async ({ 
   // The leading chat icon of a Session without Panes, at the row's left edge.
   await page.mouse.click(box.x + 20, box.y + box.height / 2);
   await expect(page.getByRole('tab', { name: 'Claude', exact: true })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a phone shows that a Session has a question waiting, before and after its list opens', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openConnectedRemotePwa(page, { orchestrationSessionNames: ['Release prep', 'Billing'] });
+  await expect(page.getByRole('button', { name: 'Open remote panes', exact: true })).toBeVisible();
+
+  const asked = { id: 'q-1', ui: 'approve', title: 'Ship the release?', state: 'waiting', createdAt: 1 };
+  const session = { id: '__orchestration_session_mock-0__', name: 'Release prep', paneId: '__orchestration_session_mock-0__' };
+  const items = [
+    { ...asked, source: { name: 'Release prep', agent: 'Claude', session } },
+    // From a Pane in no Session: no Session's row shows it, so the button doesn't count it.
+    { ...asked, id: 'q-2', source: { name: 'docs', agent: 'Claude' } },
+  ];
+  await page.route('http://anim-pane.test/**', async route => {
+    if (route.request().postDataJSON()?.channel !== 'notify:remote-snapshot') { await route.fallback(); return; }
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ ok: true, result: { machine: 'studio', epoch: 'e-1', revision: 1, enabled: true, items, queue: items.map(item => item.id), hidden: [] } }),
+    });
+  });
+  await emitRemoteHostEvent(page, 'notify:shared-changed');
+
+  await page.getByRole('button', { name: 'Open remote panes, 1 approval waiting' }).click();
+  const sessions = page.getByRole('group', { name: 'Sessions' });
+  await expect(sessions.getByLabel('1 approval waiting')).toHaveCount(1);
+  await expect(sessions.getByRole('button', { name: 'Open Session Release prep' }).locator('xpath=..').getByLabel('1 approval waiting')).toBeVisible();
 });
 
 const archiveSession = async (page: Page, name: string) => {
