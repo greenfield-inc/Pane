@@ -455,7 +455,7 @@ a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-ex
 .chat-approval-said-head { display:flex; align-items:center; gap:8px; min-width:0; min-height:28px; font-size:13px; color:var(--chat-muted-foreground); }
 .chat-approval-said-head svg { width:14px; height:14px; }
 .chat-approval-said-lead { flex-shrink:0; }
-.chat-approval-said-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; font-weight:500; }
+.chat-approval-said-title { min-width:0; margin-left:-3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; font-weight:500; }
 button.chat-approval-said-title { border-radius:4px; }
 button.chat-approval-said-title:hover { color:var(--chat-foreground); text-decoration:underline; }
 button.chat-approval-said-title:focus-visible { outline:2px solid var(--chat-primary); outline-offset:-2px; }
