@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, RotateCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, RotateCw } from 'lucide-react';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../components/ui/Skeleton';
 import type { ChangedFileSummary } from '../../../../shared/types/gitDiff';
 import { changeBadge, DiffError, parsePatch, versusLabel, type ChangeList } from '../../../../shared/gitDiffClient';
@@ -27,6 +27,7 @@ export function RemoteDiffPanel({ adapter, sessionId }: { adapter: RemoteRuntime
   const [changes, setChanges] = useState<Load<ChangeList>>({ status: 'loading' });
   const [patches, setPatches] = useState<Record<string, Load<FilePatch>>>({});
   const [open, setOpen] = useState<ReadonlySet<string>>(() => openFiles.get(sessionId) ?? new Set());
+  const [refreshing, setRefreshing] = useState(false);
   const openRef = useRef(open);
   openRef.current = open;
   useEffect(() => { openFiles.set(sessionId, open); }, [sessionId, open]);
@@ -39,7 +40,7 @@ export function RemoteDiffPanel({ adapter, sessionId }: { adapter: RemoteRuntime
   }, [adapter, sessionId]);
 
   const load = useCallback(() => {
-    adapter.diff.manifest(sessionId).then(
+    return adapter.diff.manifest(sessionId).then(
       value => {
         setChanges({ status: 'ready', value });
         // Open patches are reread with the list, so a patch never lags behind the counts above it.
@@ -50,10 +51,10 @@ export function RemoteDiffPanel({ adapter, sessionId }: { adapter: RemoteRuntime
   }, [adapter, fetchPatch, sessionId]);
 
   useEffect(() => {
-    load();
+    void load();
     return adapter.onEvent(event => {
       // SAFETY: git-status-updated carries the changed Pane's { sessionId } first.
-      if (event.channel === 'git-status-updated' && (event.args[0] as { sessionId?: string } | undefined)?.sessionId === sessionId) load();
+      if (event.channel === 'git-status-updated' && (event.args[0] as { sessionId?: string } | undefined)?.sessionId === sessionId) void load();
     });
   }, [adapter, load, sessionId]);
 
@@ -71,13 +72,20 @@ export function RemoteDiffPanel({ adapter, sessionId }: { adapter: RemoteRuntime
     }
   };
 
-  return <RemoteDiffView changes={changes} patches={patches} open={open} onToggle={toggle} onRefresh={() => { setChanges(current => current.status === 'ready' ? current : { status: 'loading' }); load(); }} />;
+  const refresh = () => {
+    setRefreshing(true);
+    setChanges(current => current.status === 'ready' ? current : { status: 'loading' });
+    void load().finally(() => setRefreshing(false));
+  };
+
+  return <RemoteDiffView changes={changes} patches={patches} open={open} refreshing={refreshing} onToggle={toggle} onRefresh={refresh} />;
 }
 
-export function RemoteDiffView({ changes, patches, open, onToggle, onRefresh }: {
+export function RemoteDiffView({ changes, patches, open, refreshing = false, onToggle, onRefresh }: {
   changes: Load<ChangeList>;
   patches: Readonly<Record<string, Load<FilePatch>>>;
   open: ReadonlySet<string>;
+  refreshing?: boolean;
   onToggle(file: ChangedFileSummary): void;
   onRefresh(): void;
 }) {
@@ -157,8 +165,8 @@ export function RemoteDiffView({ changes, patches, open, onToggle, onRefresh }: 
       {changes.status === 'error' ? content : <SkeletonSwap loading={changes.status === 'loading'} skeleton={skeleton}>{content}</SkeletonSwap>}
       <div className="flex shrink-0 items-center gap-2 border-t border-border-primary px-4 py-1.5 text-xs text-text-muted">
         <span>Read-only here · commit and revert in desktop Pane</span>
-        <button type="button" onClick={onRefresh} aria-label="Refresh changes" className="ml-auto flex h-7 w-7 items-center justify-center rounded-md hover:bg-surface-hover hover:text-text-primary">
-          <RotateCw className="h-3.5 w-3.5" />
+        <button type="button" onClick={onRefresh} disabled={refreshing} aria-label="Refresh changes" className="ml-auto flex h-7 w-7 items-center justify-center rounded-md hover:bg-surface-hover hover:text-text-primary">
+          {refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCw className="h-3.5 w-3.5" />}
         </button>
       </div>
     </div>

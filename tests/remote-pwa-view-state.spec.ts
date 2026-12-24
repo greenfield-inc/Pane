@@ -328,6 +328,24 @@ test.describe('phone terminal', () => {
   });
 });
 
+test('typing goes on in the box when the message before it lands', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const host = await openConnectedRemotePwa(page);
+  const draft = page.getByRole('textbox', { name: 'Command or prompt' });
+  let land = () => {};
+  host.held['terminal:input'] = new Promise<void>(resolve => { land = resolve; });
+  await draft.click();
+  await page.keyboard.type('git status');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(' now');
+  land();
+  delete host.held['terminal:input'];
+  await expect(draft).toHaveValue(' now');
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.keyboard.type(' please');
+  await expect(draft).toHaveValue(' now please');
+});
+
 test('typing goes on in the box while the connection is away, and waits there', async ({ page }) => {
   // The box is only on phone-sized screens.
   await page.setViewportSize({ width: 390, height: 844 });
