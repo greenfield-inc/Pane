@@ -2,7 +2,7 @@ import { EventEmitter } from 'events';
 import { PaneError } from '../../../../shared/paneError';
 import { messageRef, type AgentMessageParty, type AgentMessageRecord } from '../../../../shared/types/agentMessages';
 import { AGENT_MESSAGE_RETENTION_MS, messageRecord, type AgentMessageStore, type MessagePointer, type StoredMessage } from './agentMessageStore';
-import { replyLine, withReplyRoute } from './agentMessageText';
+import { UNDELIVERED, replyLine, undeliveredNext, withReplyRoute } from './agentMessageText';
 
 export type MessageTypeResult = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
 
@@ -21,8 +21,11 @@ export interface AgentMessageHost {
   resumePanel(panelId: string): Promise<boolean>;
   isMidTurn(panelId: string): boolean;
   hasUnsentText(panelId: string): Promise<boolean>;
-  /** Types into a tab only at a live agent's prompt (typeIntoLocalTab). */
-  typeIntoTab(panelId: string, text: string): Promise<MessageTypeResult>;
+  /**
+   * Types into a tab only at a live agent's prompt (typeIntoLocalTab), and only while `wanted` holds.
+   * `unconfirmed`: typed where Pane can't see what runs in the tab, and the agent wasn't seen to take it. Never typed again.
+   */
+  typeIntoTab(panelId: string, text: string, wanted: () => boolean): Promise<MessageTypeResult | 'unconfirmed'>;
   log(message: string, error?: Error | string): void;
 }
 
@@ -45,12 +48,8 @@ const RESUME_TRIES = 3;
 const MAX_REROUTE_PASSES = 3;
 const MAX_REPLY_CHARS = 8000;
 const PERSON: AgentMessageParty = { panelId: null, paneId: null, sessionId: null, name: 'the person', orchestrator: false };
-
-const UNDELIVERED = {
-  gone: 'its tab closed',
-  unsupported: 'its tab takes no typed messages here',
-  outdated: 'its Pane is too old to take it',
-} as const satisfies Record<Exclude<MessageTypeResult, 'delivered' | 'busy'>, string>;
+/** Who a note about an undelivered reply is from. It has no tab, so a note that can't arrive is not reported in turn. */
+const PANE: AgentMessageParty = { ...PERSON, name: 'Pane' };
 
 function party(info: MessagePanelInfo): AgentMessageParty {
   return { panelId: info.panelId, paneId: info.paneId, sessionId: info.sessionId, name: info.name, orchestrator: info.orchestrator };
@@ -67,6 +66,8 @@ function party(info: MessagePanelInfo): AgentMessageParty {
 export class AgentMessageService extends EventEmitter {
   private readonly outbox: number[] = [];
   private readonly resumeFailures = new Map<number, number>();
+  /** Replies whose `runpane reply` has yet to return: it says itself how they went. */
+  private readonly replying = new Set<number>();
   private flushing: Promise<void> | null = null;
 
   constructor(private readonly store: AgentMessageStore, private readonly host: AgentMessageHost, private readonly now: () => number = Date.now) {
@@ -158,7 +159,12 @@ export class AgentMessageService extends EventEmitter {
     this.store.markAnswered(original.number, this.now());
     this.outbox.push(reply.number);
     this.changed();
-    await this.flush();
+    this.replying.add(reply.number);
+    try {
+      await this.flush();
+    } finally {
+      this.replying.delete(reply.number);
+    }
     const record = this.record(reply.number);
     return { reply: record, delivery: record.deliveredVia === 'tab' ? 'delivered' : record.state === 'undelivered' ? 'undelivered' : 'queued' };
   }
@@ -290,7 +296,11 @@ export class AgentMessageService extends EventEmitter {
     if (current?.state !== 'queued') return undefined;
     if (this.targetOf(current) !== panelId) return 'rerouted';
     const original = reply.replyTo === null ? undefined : this.store.get(reply.replyTo);
-    const result = await this.host.typeIntoTab(panelId, replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name));
+    const wanted = () => {
+      const now = this.store.get(reply.number);
+      return now?.state === 'queued' && this.targetOf(now) === panelId;
+    };
+    const result = await this.host.typeIntoTab(panelId, replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name), wanted);
     if (result === 'busy') return undefined;
     if (result !== 'delivered') {
       // The tab closed while it was typed into, and the Session has another orchestrator tab now: try that one.
@@ -332,6 +342,12 @@ export class AgentMessageService extends EventEmitter {
     this.dropFromOutbox(reply.number);
     this.store.markUndelivered(reply.number, why);
     this.host.log(`[Messages] ${messageRef(reply.number)} can't reach ${reply.receiver.name}: ${why}`);
+    // Its command returned with "queued", so nothing else tells the agent that sent it.
+    const { sender } = reply;
+    if (!this.replying.has(reply.number) && sender.panelId && this.host.panel(sender.panelId)?.agent) {
+      const note = this.store.create({ kind: 'reply', replyTo: reply.number, sender: PANE, receiver: sender, body: undeliveredNext(this.record(reply.number)), state: 'queued', now: this.now() });
+      this.outbox.push(note.number);
+    }
     this.changed();
   }
 

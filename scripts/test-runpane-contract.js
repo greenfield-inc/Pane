@@ -5698,6 +5698,7 @@ async function checkMessagesParity() {
     { ok: true, message: 'M-12', outcome: 'reply', reply },
     { ok: false, message: 'M-12', outcome: 'timeout', next: 'Wait again.' },
     { ok: true, reply, delivery: 'delivered' },
+    { ok: true, reply: { ...queued, state: 'undelivered', undeliveredReason: 'its tab closed' }, delivery: 'undelivered', next: 'Pass it on another way.' },
   ];
   const argvs = [
     ['reply', 'M-12', 'Yes,', 'until', 'Friday.'],
@@ -5707,6 +5708,7 @@ async function checkMessagesParity() {
     ['messages', 'show', '12'],
     ['messages', 'wait', 'M-12', '--timeout', '30m'],
     ['messages', 'wait', 'M-12', '--timeout', '0'],
+    ['reply', 'M-12', 'Yes, until Friday.', '--json'],
     ['reply', 'M-12', 'Yes, until Friday.', '--json'],
   ];
   const invalidArgvs = [
@@ -5722,17 +5724,20 @@ async function checkMessagesParity() {
   ];
   const originalInvokeDaemon = daemonClient.invokeDaemon;
   const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
   const originalPanel = process.env.PANE_PANEL_ID;
   const calls = [];
   const codes = [];
   const errors = [];
   const lines = [];
+  const warnings = [];
   process.env.PANE_PANEL_ID = 'panel-caller';
   daemonClient.invokeDaemon = async (channel, args, schema) => {
     calls.push({ channel, args });
     return decodeBoundary(scripted[calls.length - 1], schema);
   };
   console.log = (line) => { lines.push(line); };
+  console.error = (line) => { warnings.push(line); };
   try {
     for (const argv of argvs) codes.push(await runMessages(parseRunpaneArgs(argv)));
     for (const argv of invalidArgvs) {
@@ -5746,6 +5751,7 @@ async function checkMessagesParity() {
   } finally {
     daemonClient.invokeDaemon = originalInvokeDaemon;
     console.log = originalConsoleLog;
+    console.error = originalConsoleError;
   }
   const nodeParseErrors = parseErrors.map((argv) => {
     try {
@@ -5755,7 +5761,8 @@ async function checkMessagesParity() {
       return error.message;
     }
   });
-  assert.deepStrictEqual(codes, [0, 0, 0, 0, 0, 0, 124, 0]);
+  assert.deepStrictEqual(codes, [0, 0, 0, 0, 0, 0, 124, 0, 1]);
+  assert.deepStrictEqual(warnings, ['Warning: M-13, the reply to M-12, did not reach the "Omni Chat" Session orchestrator: its tab closed.']);
   assert.deepStrictEqual(calls.slice(0, 7), [
     { channel: 'runpane:reply', args: [{ message: 'M-12', text: 'Yes, until Friday.', callerPanelId: 'panel-caller' }] },
     { channel: 'runpane:reply', args: [{ message: 'M-12', text: 'Yes, until Friday.', callerPanelId: 'panel-caller' }] },
@@ -5794,7 +5801,8 @@ codes = []
 errors = []
 parse_errors = []
 stdout = io.StringIO()
-with contextlib.redirect_stdout(stdout):
+stderr = io.StringIO()
+with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
     for argv in data["argvs"]:
         parsed = parse_args(argv)
         codes.append(COMMAND_HANDLERS[parsed.command](parsed, {}))
@@ -5811,7 +5819,7 @@ for argv in data["parseErrors"]:
         parse_errors.append(None)
     except Exception as error:
         parse_errors.append(str(error))
-sys.stdout.buffer.write(json.dumps({"calls": calls, "codes": codes, "errors": errors, "parseErrors": parse_errors, "stdout": stdout.getvalue()}).encode("utf-8"))
+sys.stdout.buffer.write(json.dumps({"calls": calls, "codes": codes, "errors": errors, "parseErrors": parse_errors, "stdout": stdout.getvalue(), "stderr": stderr.getvalue()}).encode("utf-8"))
 `, JSON.stringify({ scripted, argvs, invalidArgvs, parseErrors })));
   if (originalPanel === undefined) delete process.env.PANE_PANEL_ID;
   else process.env.PANE_PANEL_ID = originalPanel;
@@ -5820,6 +5828,7 @@ sys.stdout.buffer.write(json.dumps({"calls": calls, "codes": codes, "errors": er
   assert.deepStrictEqual(python.errors, errors);
   assert.deepStrictEqual(python.parseErrors.map((message) => message !== null), nodeParseErrors.map((message) => message !== null));
   assert.strictEqual(python.stdout, lines.map((line) => `${line}\n`).join(''));
+  assert.strictEqual(python.stderr, warnings.map((line) => `${line}\n`).join(''));
 }
 
 /** `runpane todos`: both CLIs send the same daemon requests, print the same bytes, and refuse the same mistakes. */

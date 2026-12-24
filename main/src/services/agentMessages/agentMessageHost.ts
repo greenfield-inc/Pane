@@ -65,7 +65,12 @@ export function createAgentMessageHost(services: AppServices, commandRegistry: P
       return result?.action === 'resumed' || result?.action === 'already-running';
     },
 
-    typeIntoTab: (panelId, text) => typeIntoLocalTab(commandRegistry, panelId, text),
+    async typeIntoTab(panelId, text, wanted) {
+      const typed = await typeIntoLocalTab(commandRegistry, panelId, text);
+      // Windows, WSL and the PTY host can't say what runs in a tab: a reply goes there while the agent shows its input box, as a trigger's run does.
+      if (typed !== 'unsupported' || !await terminalPanelManager.seemsAtAgentPrompt(panelId)) return typed;
+      return typeIntoLocalTab(commandRegistry, panelId, text, { wanted, foregroundUnread: true });
+    },
 
     log(message: string, error?: Error | string): void {
       if (error) services.logger?.warn(message, error instanceof Error ? error : new Error(error));

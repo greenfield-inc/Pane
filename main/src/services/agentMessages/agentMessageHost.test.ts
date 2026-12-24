@@ -22,12 +22,16 @@ let resumed: string[];
 let composer: () => { hasUndeliveredText: boolean };
 /** Whether `runpane panels submit` refuses to type. */
 let blocked: boolean;
+interface SubmitAnswer { ok: boolean; inputBytes?: number; verifiedSubmitted?: boolean }
+/** What `runpane panels submit` says of text it typed. */
+let submitted: SubmitAnswer;
 
 beforeEach(() => {
   typed = [];
   resumed = [];
   composer = () => ({ hasUndeliveredText: false });
   blocked = false;
+  submitted = { ok: true };
   vi.spyOn(panelManager, 'getPanel').mockImplementation(id => partial<ToolPanel>({
     id, sessionId: `pane-${id}`, type: 'terminal', title: id, state: { isActive: true, customState: { agentType: 'claude' } },
   }));
@@ -42,8 +46,9 @@ beforeEach(() => {
   commands.register('runpane:panels:submit', async request => {
     // SAFETY: typeIntoLocalTab submits one request with the text as `input`.
     const { input } = request as { input: string };
-    if (!blocked) typed.push(input);
-    return { ok: !blocked };
+    if (blocked) return { ok: false };
+    typed.push(input);
+    return submitted;
   });
   const services = partial<AppServices>({ sessionManager: partial<AppServices['sessionManager']>({ getSession: () => undefined }) });
   db = new Database(':memory:');
@@ -78,4 +83,18 @@ it("resumes a sender's tab whose agent exited to its shell before it types the r
   expect(typed).toEqual([]);
   await service.flush();
   expect(typed).toHaveLength(1);
+});
+
+// Windows, WSL and the PTY host: Pane can't see which program has the terminal.
+it.each([
+  { when: 'the agent shows its input box and takes it', atPrompt: true, took: { ok: true, inputBytes: 4, verifiedSubmitted: true }, delivery: 'delivered', times: 1, why: null },
+  { when: 'no agent is at its prompt', atPrompt: false, took: { ok: true }, delivery: 'undelivered', times: 0, why: 'no agent was ready at its prompt there' },
+  { when: 'the agent is not seen to take it', atPrompt: true, took: { ok: false, inputBytes: 4, verifiedSubmitted: false }, delivery: 'undelivered', times: 1, why: 'Pane typed it but could not see the agent take it' },
+])("types a reply at most once where it can't see what runs in the tab: $delivery when $when", async ({ atPrompt, took, delivery, times, why }) => {
+  vi.mocked(terminalPanelManager.readForegroundAgent).mockResolvedValue(undefined);
+  vi.spyOn(terminalPanelManager, 'seemsAtAgentPrompt').mockResolvedValue(atPrompt);
+  submitted = took;
+  expect(await reply()).toMatchObject({ delivery, reply: { undeliveredReason: why } });
+  await service.flush();
+  expect(typed).toHaveLength(times);
 });

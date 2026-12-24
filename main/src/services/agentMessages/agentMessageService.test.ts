@@ -135,6 +135,34 @@ describe('AgentMessageService', () => {
     const result = await service.reply({ to: 1, body: 'A', callerPanelId: 'b' });
     expect(result.delivery).toBe('undelivered');
     expect(result.reply.undeliveredReason).toBe('its tab closed');
+    // The command said so itself: no note on top.
+    expect(service.list()).toHaveLength(2);
+  });
+
+  it('tells the agent that sent a queued reply when it turns out later that it cannot be delivered', async () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+    host.busy.add('a');
+    expect((await service.reply({ to: 1, body: 'A', callerPanelId: 'b' })).delivery).toBe('queued');
+    host.busy.delete('a');
+    host.typeResult = 'unsupported';
+    await service.flush();
+    host.typeResult = 'delivered';
+    await service.flush();
+    expect(host.typed).toEqual([{ panelId: 'b', text: expect.stringMatching(/^reply: M-2 → "Pane didn't type it into the "Omni Chat" Session orchestrator's tab: .*\(from Pane\)/u) }]);
+  });
+
+  it('adds no note about a note that cannot be delivered either, or for a reply a shell tab sent', async () => {
+    host.add('shell', 'Terminal', { agent: false });
+    for (const callerPanelId of ['b', 'shell']) {
+      const asked = service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+      host.busy.add('a');
+      await service.reply({ to: asked?.number ?? 0, body: 'A', callerPanelId });
+      host.busy.delete('a');
+      host.typeResult = 'unsupported';
+      for (let tick = 0; tick < 4; tick += 1) await service.flush();
+    }
+    // Two questions, two replies and one note, all settled.
+    expect(service.list().map(message => message.state)).toEqual(['undelivered', 'answered', 'undelivered', 'undelivered', 'answered']);
   });
 
   it('keeps queued replies across a restart', async () => {
