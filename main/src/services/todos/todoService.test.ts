@@ -367,6 +367,18 @@ describe('TodoService', () => {
       expect(service.detail(todo.number).activity.find(row => row.id === message.id)?.deliveredAt).toBe(START);
     });
 
+    it('types a message that was still waiting for its tab once, after a restart', async () => {
+      const todo = await service.create({ title: 'Chat' }, person);
+      host.midTurn.add('s1-orch');
+      await service.comment(todo.number, 'use the blue one', person);
+      host.midTurn.delete('s1-orch');
+      host.typed = [];
+      const restarted = new TodoService(new TodoStore(db), host, () => now);
+      await restarted.flush();
+      await restarted.flush();
+      expect(host.typedInto('s1-orch')).toEqual([expect.stringContaining('use the blue one')]);
+    });
+
     it('sends a sub-to-do’s chat to its assignee, or to the orchestrator when asked', async () => {
       const parent = await service.create({ title: 'P' }, person);
       const sub = await service.create({ title: 'S', parentNumber: parent.number }, person);
@@ -402,16 +414,19 @@ describe('TodoService', () => {
       expect(lines()).toHaveLength(1);
     });
 
-    it('keeps a message for a tab that fails to restart for three tries, then says so and moves on (F-4)', async () => {
+    it.each([
+      { resume: async () => { throw new Error('resume failed'); }, why: 'it failed to restart' },
+      { resume: async () => false, why: 'it would not restart' },
+    ])('keeps a message for a tab for three tries, then says $why and moves on (F-4)', async ({ resume, why }) => {
       const todo = await service.create({ title: 'Will not start' }, person);
       host.down.add('s1-orch');
       let tries = 0;
-      host.resumePanel = async () => { tries += 1; throw new Error('resume failed'); };
+      host.resumePanel = () => { tries += 1; return resume(); };
       await service.comment(todo.number, 'wake up', person);
       for (let i = 0; i < 6; i += 1) await service.flush();
       expect(tries).toBe(3);
       expect(service.queuedFor('s1-orch')).toEqual([]);
-      expect(service.detail(todo.number).activity.at(-1)?.body).toBe("Couldn't reach orchestrator: it failed to restart");
+      expect(service.detail(todo.number).activity.at(-1)?.body).toBe(`Couldn't reach orchestrator: ${why}`);
     });
 
     it('resumes a down tab before delivering to it', async () => {

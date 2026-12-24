@@ -22,6 +22,7 @@ import { databaseService } from '../services/database';
 import { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
 import { panelManager } from '../services/panelManager';
 import type { SessionManager } from '../services/sessionManager';
+import { createTriggerHost } from '../services/sessionTriggerHost';
 import type { SkillCacheManager } from '../services/skillCacheManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { AppServices } from './types';
@@ -131,7 +132,7 @@ async function startPane({ archiveCleanup = false } = {}) {
     waker = createSessionWakerHost(services, agentCommands, orchestrationSessionManager);
     const started = registerNotifyHandlers(ipcMain, { configManager, sessionManager, getMainWindow: () => null, databaseService, approvalStore, orchestrationSessionManager }, registry);
     setupEventListeners(stub<AppServices>({
-      sessionManager, orchestrationSessionManager, claudeCodeManager: silent(), runCommandManager: silent(), gitStatusManager: silent(),
+      sessionManager, orchestrationSessionManager, claudeCodeManager: silent(), runCommandManager: silent(), gitStatusManager: stub<AppServices['gitStatusManager']>(Object.assign(new EventEmitter(), { getCachedStatus: () => null })),
     }));
     return started;
   };
@@ -576,6 +577,41 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       expect(pane.answered()).toEqual(['Q-1', 'Q-2']);
       expect((await pane.states()).slice(-4)).toEqual(turnsOf(2));
     });
+  });
+});
+
+describe('a trigger sent to a Session whose agent is a chat', () => {
+  beforeEach(() => {
+    vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '1');
+    vi.stubEnv('PANE_CHAT_TEST_AGENT', AGENT);
+  });
+  afterEach(async () => {
+    for (const step of cleanup.splice(0).reverse()) await step();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    resetPaneRuntimeForTests();
+  });
+
+  async function startWithTriggers() {
+    const pane = await startPane();
+    const { commands, host } = pane.agents();
+    const { id } = await pane.record();
+    const triggers = createTriggerHost(pane.sessions, host, commands, () => 0, 'mini', () => undefined);
+    return { pane, send: (text: string, run: string) => triggers.send(id, text, run) };
+  }
+
+  it('reads failed, with the reason, when the agent refuses it', { timeout: 60_000 }, async () => {
+    const { send } = await startWithTriggers();
+    expect(await send('signout', 'run-1')).toEqual({ state: 'failed', reason: expect.stringMatching(/sign/iu) });
+  });
+
+  it('is in the chat once when Pane sends the same run again', { timeout: 60_000 }, async () => {
+    const { pane, send } = await startWithTriggers();
+    expect(await send('Write the brief.', 'run-1')).toEqual({ state: 'sent' });
+    await pane.quiet(1);
+    expect(await send('Write the brief.', 'run-1')).toEqual({ state: 'sent' });
+    await pane.quiet(1);
+    expect(pane.typed()).toEqual(['Write the brief.']);
   });
 });
 

@@ -1127,11 +1127,115 @@ export class WorktreeManager {
     }
   }
 
-  async squashAndMergeWorktreeToMain(projectPath: string, worktreePath: string, mainBranch: string, commitMessage: string, commandRunner: CommandRunner): Promise<void> {
+  private async isAncestor(worktreePath: string, commit: string, tip: string, commandRunner: CommandRunner): Promise<boolean> {
+    return (await commandRunner.execFile('git', ['merge-base', '--is-ancestor', commit, tip], worktreePath, { okExitCodes: [1] })).exitCode !== 1;
+  }
+
+  /**
+   * The commit a merge to main starts from, so the merge adds only the Pane's own commits: local main, or the
+   * remote branch it follows when local main is behind it (the fast-forward then moves main through both). Another
+   * remote's copy of main, such as a fork's original, counts only as far as this branch already holds it.
+   */
+  private async resolveMergeStart(projectPath: string, worktreePath: string, mainBranch: string, baseBranch: string | undefined, commandRunner: CommandRunner): Promise<string> {
+    const git = async (...args: string[]) => (await commandRunner.execFile('git', args, worktreePath, { okExitCodes: [1] })).stdout.trim();
+    const contains = (tip: string, commit: string) => this.isAncestor(worktreePath, commit, tip, commandRunner);
+
+    const local = await git('rev-parse', '--verify', `refs/heads/${mainBranch}`);
+    const upstream = await git('for-each-ref', '--format=%(upstream)', `refs/heads/${mainBranch}`);
+    const refs = await git('for-each-ref', '--format=%(objectname) %(refname)', `refs/remotes/*/${mainBranch}`, ...(upstream.startsWith('refs/remotes/') ? [upstream] : []));
+    const candidates = await Promise.all(refs.split('\n').filter(Boolean).map(async line => {
+      const tip = line.slice(0, line.indexOf(' '));
+      const ref = line.slice(tip.length + 1);
+      const followed = ref === upstream || ref === `refs/remotes/${baseBranch}`;
+      return { remote: ref.slice('refs/remotes/'.length), followed, tip, shared: await git('merge-base', 'HEAD', tip) };
+    }));
+
+    let start = local;
+    let startRemote = '';
+    for (const { remote, followed, tip, shared } of [...candidates.filter(c => c.followed), ...candidates.filter(c => !c.followed)]) {
+      const point = followed ? tip : shared;
+      if (!point || await contains(start, point)) continue;
+      if (await contains(point, start)) {
+        start = point;
+        startRemote = remote;
+      } else if (shared && !await contains(start, shared)) {
+        throw new Error(
+          `${mainBranch} and ${remote} have each moved on, and this branch holds commits from ${remote} that ${mainBranch} does not have. ` +
+          `Merging now would put those commits inside yours. Nothing was changed.\n\n` +
+          `Next: on ${mainBranch} in ${projectPath}, run "git rebase ${remote}", then merge again.`
+        );
+      }
+    }
+    if (start !== local && await contains(start, 'HEAD') && !await contains(local, 'HEAD')) {
+      throw new Error(
+        `Every commit on this branch is already in ${startRemote}, and ${mainBranch} on this computer is behind it. Nothing was changed.\n\n` +
+        `Next: on ${mainBranch} in ${projectPath}, run "git merge --ff-only ${startRemote}".`
+      );
+    }
+    return start;
+  }
+
+  /** The branch to merge. Without one (a rebase that isn't finished, or a commit checked out by itself) the merge would end that rebase. */
+  private async branchToMerge(worktreePath: string, commandRunner: CommandRunner): Promise<string> {
+    const branch = (await commandRunner.execFile('git', ['branch', '--show-current'], worktreePath)).stdout.trim();
+    if (!branch) {
+      throw new Error(
+        `No branch is checked out in this Pane. A rebase may be unfinished. Nothing was changed.\n\n` +
+        `Next: run "git status" in ${worktreePath}, finish or abort what it names, then merge again.`
+      );
+    }
+    return branch;
+  }
+
+  /** Puts the Pane's commits on top of `start`, before main is touched. */
+  private async rebaseForMerge(worktreePath: string, mainBranch: string, start: string, commandRunner: CommandRunner): Promise<void> {
+    // A rebase drops merge commits, with any fix made inside one, so a branch that already merged `start` stays as it is.
+    const { stdout: merges } = await commandRunner.execFile('git', ['rev-list', '--merges', '--max-count=1', `${start}..HEAD`, '--'], worktreePath);
+    if (merges.trim() && await this.isAncestor(worktreePath, start, 'HEAD', commandRunner)) {
+      const { stdout: changes } = await commandRunner.execFile('git', ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules'], worktreePath);
+      if (changes.trim()) throw new Error('This Pane has changes that are not committed. Nothing was changed.\n\nNext: commit or stash them, then merge again.');
+      return;
+    }
+    try {
+      await commandRunner.execFile('git', ['rebase', '--', start], worktreePath, { timeout: 120000 });
+    } catch (error: unknown) {
+      const err = decodeBoundary(error, commandErrorSchema);
+      try {
+        await commandRunner.execFile('git', ['rebase', '--abort'], worktreePath);
+      } catch {
+        // Ignore abort errors
+      }
+      throw new Error(
+        `Failed to rebase worktree onto ${mainBranch}. Conflicts must be resolved first.\n\n` +
+        `Git output: ${err.stderr || err.stdout || err.message}`
+      );
+    }
+  }
+
+  /** Moves main to the branch, and only forward. A hook that runs too long after main has moved doesn't make the merge a failure. */
+  private async fastForwardMain(projectPath: string, worktreePath: string, mainBranch: string, branchName: string, commandRunner: CommandRunner): Promise<void> {
+    try {
+      await commandRunner.execFile('git', ['merge', '--ff-only', '--', `refs/heads/${branchName}`], projectPath);
+    } catch (error: unknown) {
+      const err = decodeBoundary(error, commandErrorSchema);
+      if (await this.isAncestor(worktreePath, 'HEAD', `refs/heads/${mainBranch}`, commandRunner).catch(() => false)) {
+        console.warn(`[WorktreeManager] ${mainBranch} moved to ${branchName}, then Git stopped:`, err);
+        return;
+      }
+      throw new Error(
+        `Failed to fast-forward ${mainBranch} to ${branchName} in ${projectPath}. ${mainBranch} was not changed.\n\n` +
+        `If Git names files below, commit or move them. Then merge again.\n\n` +
+        `Git output: ${err.stderr || err.stdout || err.message}`
+      );
+    }
+  }
+
+  async squashAndMergeWorktreeToMain(projectPath: string, worktreePath: string, mainBranch: string, baseBranch: string | undefined, commitMessage: string, commandRunner: CommandRunner): Promise<void> {
     return await withLock(`git-squash-merge-${worktreePath}`, async () => {
       const executedCommands: string[] = [];
       let lastOutput = '';
       const startTime = Date.now();
+      let undoSquash: (() => Promise<void>) | undefined;
 
       try {
         console.log(`[WorktreeManager] Squashing and merging worktree to ${mainBranch}: ${worktreePath}`);
@@ -1140,15 +1244,9 @@ export class WorktreeManager {
 
         // Get current branch name in worktree
         executedCommands.push(`git branch --show-current (in ${worktreePath})`);
-        const { stdout: currentBranch, stderr: stderr1 } = await commandRunner.execFile('git', ['branch', '--show-current'], worktreePath);
-        lastOutput = currentBranch || stderr1 || '';
-        const branchName = currentBranch.trim();
+        const branchName = await this.branchToMerge(worktreePath, commandRunner);
 
-        // Get the base commit (where the worktree branch diverged from main)
-        executedCommands.push(`git merge-base ${mainBranch} HEAD (in ${worktreePath})`);
-        const { stdout: baseCommit, stderr: stderr2 } = await commandRunner.execFile('git', ['merge-base', '--', mainBranch, 'HEAD'], worktreePath);
-        lastOutput = baseCommit || stderr2 || '';
-        const base = baseCommit.trim();
+        const base = await this.resolveMergeStart(projectPath, worktreePath, mainBranch, baseBranch, commandRunner);
 
         // Check if there are any changes to squash
         const { stdout: commits, stderr: stderr3 } = await commandRunner.execFile('git', ['log', '--oneline', `${base}..HEAD`, '--'], worktreePath);
@@ -1157,26 +1255,19 @@ export class WorktreeManager {
           throw new Error(`No commits to squash. The branch is already up to date with ${mainBranch}.`);
         }
 
-        // SAFETY CHECK 1: Rebase worktree onto main FIRST before squashing
-        executedCommands.push(`git rebase ${mainBranch} (in ${worktreePath})`);
-        try {
-          const rebaseWorktreeResult = await commandRunner.execFile('git', ['rebase', '--', mainBranch], worktreePath, { timeout: 120000 });
-          lastOutput = rebaseWorktreeResult.stdout || rebaseWorktreeResult.stderr || '';
-          console.log(`[WorktreeManager] Successfully rebased worktree onto ${mainBranch} before squashing`);
-        } catch (error: unknown) {
-          const err = decodeBoundary(error, commandErrorSchema);
-          // If rebase fails, abort it in the worktree
-          try {
-            await commandRunner.execFile('git', ['rebase', '--abort'], worktreePath);
-          } catch {
-            // Ignore abort errors
-          }
+        const { stdout: originalHead } = await commandRunner.execFile('git', ['rev-parse', 'HEAD'], worktreePath);
 
-          throw new Error(
-            `Failed to rebase worktree onto ${mainBranch} before squashing. Conflicts must be resolved first.\n\n` +
-            `Git output: ${err.stderr || err.stdout || err.message}`
-          );
-        }
+        // Rebase in the worktree first, so a conflict never touches main
+        executedCommands.push(`git rebase ${base} (in ${worktreePath})`);
+        await this.rebaseForMerge(worktreePath, mainBranch, base, commandRunner);
+
+        // A failure from here on gives the branch its own commits back. The soft reset leaves files alone, and
+        // --keep refuses to overwrite a file changed since, which leaves the branch at its rebased commits.
+        const { stdout: rebasedHead } = await commandRunner.execFile('git', ['rev-parse', 'HEAD'], worktreePath);
+        undoSquash = async () => {
+          await commandRunner.execFile('git', ['reset', '--soft', rebasedHead.trim()], worktreePath);
+          await commandRunner.execFile('git', ['reset', '--keep', originalHead.trim()], worktreePath);
+        };
 
         // Now squash all commits since base into one
         executedCommands.push(`git reset --soft ${base} (in ${worktreePath})`);
@@ -1192,22 +1283,8 @@ export class WorktreeManager {
         const checkoutResult = await commandRunner.execFile('git', ['checkout', mainBranch, '--'], projectPath);
         lastOutput = checkoutResult.stdout || checkoutResult.stderr || '';
 
-        // SAFETY CHECK 2: Use --ff-only merge to prevent history rewriting
-        // This will fail if local main has diverged from the worktree branch
         executedCommands.push(`git merge --ff-only ${branchName} (in ${projectPath})`);
-        try {
-          const mergeResult = await commandRunner.execFile('git', ['merge', '--ff-only', '--', branchName], projectPath);
-          lastOutput = mergeResult.stdout || mergeResult.stderr || '';
-          console.log(`[WorktreeManager] Successfully fast-forwarded ${mainBranch} to ${branchName}`);
-        } catch (error: unknown) {
-          const err = decodeBoundary(error, commandErrorSchema);
-          throw new Error(
-            `Failed to fast-forward ${mainBranch} to ${branchName}.\n\n` +
-            `This usually means ${mainBranch} has commits that ${branchName} doesn't have.\n` +
-            `You may need to rebase the worktree onto ${mainBranch} first, or reset ${mainBranch} to match origin.\n\n` +
-            `Git output: ${err.stderr || err.stdout || err.message}`
-          );
-        }
+        await this.fastForwardMain(projectPath, worktreePath, mainBranch, branchName, commandRunner);
 
         console.log(`[WorktreeManager] Successfully squashed and merged worktree to ${mainBranch}`);
 
@@ -1227,6 +1304,7 @@ export class WorktreeManager {
       } catch (error: unknown) {
         const err = decodeBoundary(error, commandErrorSchema);
         console.error(`[WorktreeManager] Failed to squash and merge worktree to ${mainBranch}:`, err);
+        await undoSquash?.().catch(undoError => console.error('[WorktreeManager] Failed to restore the branch after a failed squash:', undoError));
 
         // Track failed squash
         if (this.analyticsManager) {
@@ -1262,7 +1340,7 @@ export class WorktreeManager {
     });
   }
 
-  async mergeWorktreeToMain(projectPath: string, worktreePath: string, mainBranch: string, commandRunner: CommandRunner): Promise<void> {
+  async mergeWorktreeToMain(projectPath: string, worktreePath: string, mainBranch: string, baseBranch: string | undefined, commandRunner: CommandRunner): Promise<void> {
     return await withLock(`git-merge-worktree-${worktreePath}`, async () => {
       const executedCommands: string[] = [];
       let lastOutput = '';
@@ -1274,59 +1352,27 @@ export class WorktreeManager {
 
         // Get current branch name in worktree
         executedCommands.push(`git branch --show-current (in ${worktreePath})`);
-        const { stdout: currentBranch, stderr: stderr1 } = await commandRunner.execFile('git', ['branch', '--show-current'], worktreePath);
-        lastOutput = currentBranch || stderr1 || '';
-        const branchName = currentBranch.trim();
+        const branchName = await this.branchToMerge(worktreePath, commandRunner);
 
         // Check if there are any changes to merge
-        const { stdout: commits, stderr: stderr2 } = await commandRunner.execFile('git', ['log', '--oneline', `${mainBranch}..HEAD`, '--'], worktreePath);
+        const base = await this.resolveMergeStart(projectPath, worktreePath, mainBranch, baseBranch, commandRunner);
+        const { stdout: commits, stderr: stderr2 } = await commandRunner.execFile('git', ['log', '--oneline', `${base}..HEAD`, '--'], worktreePath);
         lastOutput = commits || stderr2 || '';
         if (!commits.trim()) {
           throw new Error(`No commits to merge. The branch is already up to date with ${mainBranch}.`);
         }
 
-        // SAFETY CHECK 1: Rebase worktree onto main FIRST (resolves conflicts in worktree, not main)
-        executedCommands.push(`git rebase ${mainBranch} (in ${worktreePath})`);
-        try {
-          const rebaseWorktreeResult = await commandRunner.execFile('git', ['rebase', '--', mainBranch], worktreePath, { timeout: 120000 });
-          lastOutput = rebaseWorktreeResult.stdout || rebaseWorktreeResult.stderr || '';
-          console.log(`[WorktreeManager] Successfully rebased worktree onto ${mainBranch}`);
-        } catch (error: unknown) {
-          const err = decodeBoundary(error, commandErrorSchema);
-          // If rebase fails, abort it in the worktree
-          try {
-            await commandRunner.execFile('git', ['rebase', '--abort'], worktreePath);
-          } catch {
-            // Ignore abort errors
-          }
-
-          throw new Error(
-            `Failed to rebase worktree onto ${mainBranch}. Conflicts must be resolved first.\n\n` +
-            `Git output: ${err.stderr || err.stdout || err.message}`
-          );
-        }
+        // Rebase in the worktree first, so a conflict never touches main
+        executedCommands.push(`git rebase ${base} (in ${worktreePath})`);
+        await this.rebaseForMerge(worktreePath, mainBranch, base, commandRunner);
 
         // Switch to main branch in the main repository
         executedCommands.push(`git checkout ${mainBranch} (in ${projectPath})`);
         const checkoutResult = await commandRunner.execFile('git', ['checkout', mainBranch, '--'], projectPath);
         lastOutput = checkoutResult.stdout || checkoutResult.stderr || '';
 
-        // SAFETY CHECK 2: Use --ff-only merge to prevent history rewriting
-        // This will fail if local main has diverged from the worktree branch
         executedCommands.push(`git merge --ff-only ${branchName} (in ${projectPath})`);
-        try {
-          const mergeResult = await commandRunner.execFile('git', ['merge', '--ff-only', '--', branchName], projectPath);
-          lastOutput = mergeResult.stdout || mergeResult.stderr || '';
-          console.log(`[WorktreeManager] Successfully fast-forwarded ${mainBranch} to ${branchName}`);
-        } catch (error: unknown) {
-          const err = decodeBoundary(error, commandErrorSchema);
-          throw new Error(
-            `Failed to fast-forward ${mainBranch} to ${branchName}.\n\n` +
-            `This usually means ${mainBranch} has commits that ${branchName} doesn't have.\n` +
-            `You may need to rebase the worktree onto ${mainBranch} first, or reset ${mainBranch} to match origin.\n\n` +
-            `Git output: ${err.stderr || err.stdout || err.message}`
-          );
-        }
+        await this.fastForwardMain(projectPath, worktreePath, mainBranch, branchName, commandRunner);
 
         console.log(`[WorktreeManager] Successfully merged worktree to ${mainBranch} (without squashing)`);
       } catch (error: unknown) {
@@ -1451,9 +1497,34 @@ export class WorktreeManager {
     }
   }
 
+  /**
+   * Position of the newest stash made on this worktree's branch, or -1. Git keeps one stash list for every
+   * worktree of a repository and starts each entry with the branch it was made on.
+   */
+  private async findOwnStash(worktreePath: string, commandRunner: CommandRunner): Promise<number> {
+    const { stdout: branchOutput } = await commandRunner.execFile('git', ['branch', '--show-current'], worktreePath);
+    const branch = branchOutput.trim();
+    if (!branch) return -1;
+    const { stdout: stashes } = await commandRunner.execFile('git', ['stash', 'list', '--format=%gs'], worktreePath);
+    const newestOn = (name: string) => stashes.split('\n').findIndex(stash => stash.startsWith(`On ${name}: `) || stash.startsWith(`WIP on ${name}: `));
+    const index = newestOn(branch);
+    if (index >= 0) return index;
+
+    // Git before 2.36 writes only the last part of a branch name. That part means this branch when no other branch ends the same way.
+    const lastPart = branch.slice(branch.lastIndexOf('/') + 1);
+    const shortIndex = newestOn(lastPart);
+    if (shortIndex < 0) return -1;
+    const { stdout: branches } = await commandRunner.execFile('git', ['for-each-ref', '--format=%(refname)', 'refs/heads'], worktreePath);
+    return branches.trim().split('\n').filter(ref => ref.endsWith(`/${lastPart}`)).length === 1 ? shortIndex : -1;
+  }
+
   async gitStashPop(worktreePath: string, commandRunner: CommandRunner): Promise<{ output: string }> {
     try {
-      const { stdout, stderr } = await commandRunner.execAsync('git stash pop', worktreePath);
+      const index = await this.findOwnStash(worktreePath, commandRunner);
+      if (index < 0) {
+        throw new Error('No stash was made on this branch. Nothing was changed. To take a stash from another branch, find it with "git stash list" in a terminal and pop it by name.');
+      }
+      const { stdout, stderr } = await commandRunner.execFile('git', ['stash', 'pop', `stash@{${index}}`], worktreePath);
       const output = stdout || stderr || 'Stash applied successfully';
 
       return { output };
@@ -1468,8 +1539,7 @@ export class WorktreeManager {
 
   async hasStash(worktreePath: string, commandRunner: CommandRunner): Promise<boolean> {
     try {
-      const { stdout } = await commandRunner.execAsync('git stash list', worktreePath);
-      return stdout.trim().length > 0;
+      return await this.findOwnStash(worktreePath, commandRunner) >= 0;
     } catch {
       return false;
     }
