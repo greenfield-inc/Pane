@@ -50,6 +50,9 @@ function interceptorInput(data: string): InterceptorInput {
 /** What a shell prompt ends with; cmd.exe, for one, puts no space after its `>`. */
 const PROMPT_ENDS = ['>', '$', '#', '%'];
 
+/** Chinese and Japanese put no space between words, so an @ behind one of these starts a word. Full-width punctuation too. */
+const UNSPACED_TEXT = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u;
+
 /** What input leaves right before the cursor: a character, '' for a new line, or null when only the screen can tell. */
 function lastTypedCharacter(data: string): string | null {
   // Enter, Shift+Enter, Ctrl+C and Ctrl+U leave an empty line.
@@ -182,9 +185,9 @@ export class TerminalInterceptor {
   }
 
   private isInsideWord(): boolean {
-    if (this.typedBefore !== null) return this.typedBefore.trim() !== '';
-    const shown = this.characterBeforeCursor();
-    return shown.trim() !== '' && !PROMPT_ENDS.includes(shown);
+    const before = this.typedBefore ?? this.characterBeforeCursor();
+    if (before.trim() === '' || UNSPACED_TEXT.test(before)) return false;
+    return this.typedBefore !== null || !PROMPT_ENDS.includes(before);
   }
 
   notifyStateChange(): void {

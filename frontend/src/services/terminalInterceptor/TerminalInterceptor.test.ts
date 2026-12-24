@@ -206,6 +206,24 @@ describe('an @ that belongs to the command', () => {
     expect(interceptor.getState().active).toBe(true);
   });
 
+  it.each(['请看', 'これを', 'データ', 'レビュー', '見て、', '！', '（'])('opens right behind %s, as these languages put no space between words', (text) => {
+    const typed = typeKeys([], () => 'o');
+    typed.type(text);
+    typed.type('@');
+    expect(typed.interceptor.getState().active).toBe(true);
+
+    const shown = typeKeys([], () => [...text].at(-1) ?? '');
+    shown.type('@');
+    expect(shown.interceptor.getState().active).toBe(true);
+  });
+
+  it.each(['é', 'ß', '한국어', 'Ａ', '２'])('stays plain right behind %s', (text) => {
+    const { interceptor, type } = typeKeys([]);
+    type(text);
+    type('@');
+    expect(interceptor.getState().active).toBe(false);
+  });
+
   it('opens at the start of a line, and again after Escape and a space', () => {
     const { interceptor, type } = typeKeys([], () => 'o');
     for (const key of ['l', 's', '\r', '@']) type(key);
