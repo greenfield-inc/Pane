@@ -212,7 +212,7 @@ describe('NotifyService relayed worker questions', () => {
       expect(waiting(service).map(item => item.id)).toEqual([second.id]);
       await idle();
       expect(typed).toEqual([]);
-      expect(card()?.undelivered?.reason).toBe('the worker asked something else first, so name the old question if you pass it on');
+      expect(card()?.undelivered?.reason).toBe('the worker asked again or asked something else first, so name the old question if you pass it on');
       expect(card()?.delivered).toBeUndefined();
       // Nor after a restart, which types what is still owed.
       service.dispose();
@@ -305,6 +305,10 @@ describe('sameWorkerQuestion', () => {
     expect(sameWorkerQuestion(ask({ summary: 'It deletes C:\\new.' }), ask({ summary: 'It deletes C:\\ ew.' }))).toBe(false);
     expect(sameWorkerQuestion(ask({ summary: 'See the plan.', summaryPath: '/work/plan.html' }), ask({ summary: 'See the plan.', summaryPath: '/work/plan.html' }))).toBe(true);
     expect(sameWorkerQuestion(ask({ summary: 'See the plan.', summaryPath: '/work/a.json' }), ask({ summary: 'See the plan.', summaryPath: '/work/b.json' }))).toBe(false);
+    // Nor does a Yes for one to-do, PR or commit count for another.
+    expect(sameWorkerQuestion(ask({ todo: 'T-14' }), ask({ todo: 'T-15' }))).toBe(false);
+    expect(sameWorkerQuestion(ask({ pr: 1 }), ask({ pr: 2 }))).toBe(false);
+    expect(sameWorkerQuestion(ask({ pr: 1, head: 'aaaaaaa' }), ask({ pr: 1, head: 'bbbbbbb' }))).toBe(false);
   });
 
   it('compares the status file line a card shows when needs_you holds only the question', () => {

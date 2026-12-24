@@ -277,18 +277,18 @@ export function workerReportCard(summary: string | undefined, question: string):
 }
 
 /**
- * All that a report's card asks the person, as one string to compare with another report's: spaces
- * and letter case don't count, every other change does. Undefined when the report asks nothing, or
+ * All that a report's card asks the person, and the to-do, PR and commit it is about, as one string
+ * to compare with another report's: spaces and letter case don't count, every other change does. Undefined when the report asks nothing, or
  * its page, prose or status file was cut short, so what the card shows can't be known. A whole
  * needs_you that fills the card is enough, wherever the rest was cut.
  */
-export function askedText({ question, choices, questions, compact, actIn, summary, summaryTruncated, summaryPath }: TerminalAgentReport): string | undefined {
+export function askedText({ question, choices, questions, compact, actIn, summary, summaryTruncated, summaryPath, todo, pr, head }: TerminalAgentReport): string | undefined {
   if (!question?.trim()) return undefined;
   const text = summary?.trim() ?? '';
   // The whole needs_you, not the card made from it, which caps long text and drops a repeated question.
   const needsYou = /^[{[]/u.test(text) ? needsYouOf(parse(text), text) : undefined;
   if (summaryTruncated && !(needsYou && fillsCard(cardOf(needsYou, question)))) return undefined;
-  const asked = { question, choices, questions, compact, actIn, summaryPath, needsYou, shown: (statusCard(text, question) ?? { context: text }).context };
+  const asked = { question, choices, questions, compact, actIn, summaryPath, todo, pr, head, needsYou, shown: (statusCard(text, question) ?? { context: text }).context };
   return JSON.stringify(asked, (_key, value: JsonValue | undefined) => decodeOptionalBoundary(value, boundary.string)?.replace(/\s+/gu, ' ').trim().toLowerCase() ?? value);
 }
 

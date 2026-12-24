@@ -59,7 +59,7 @@ const UNDELIVERED_REASONS = {
   unsupported: "Pane can't see what runs in its tab",
   outdated: "the Pane on its machine is too old to type into its tab; update Pane there",
   // The orchestrator passes on what Pane didn't type, so this says how to do it without the same mix-up.
-  superseded: 'the worker asked something else first, so name the old question if you pass it on',
+  superseded: 'the worker asked again or asked something else first, so name the old question if you pass it on',
 } as const;
 /** An item unanswered this long goes stale: grouped, and never rings or pushes again (tests shorten it). */
 function staleAfterMs(): number {
