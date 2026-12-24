@@ -123,7 +123,7 @@ import { MOVED_LOOPS_SEEN_EVENT } from '../../../shared/types/loop';
 import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
 import { autoContinueEnabled } from '../../../shared/autoContinue';
 import { readAutoContinueFrom } from '../services/autoContinue/autoContinueFeature';
-import { readSessionWorkersFrom } from '../services/sessionWorkersGuide';
+import { readSessionWorkersFrom, usesWorkersGuide } from '../services/sessionWorkersGuide';
 import { SessionWaker } from '../services/autoContinue/sessionWaker';
 import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
 import { SessionTimers } from '../services/sessionTimers';
@@ -695,13 +695,19 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     return autoContinueEnabled(config) ? `on:${config.usePtyHost === true}` : 'off';
   };
   let sessionFoldersSay = sessionTextState();
-  const workersOn = () => configManager.getConfig().sessionWorkersEnabled === true;
-  let foldersHaveWorkers = workersOn();
+  const workersGuideFor = () => ({ marked: usesWorkersGuide({ events: true }), others: usesWorkersGuide({}) });
+  let foldersHaveWorkers = workersGuideFor();
   configManager.on('config-updated', () => {
-    // Sessions: Branches and Workers picks the instructions of the Sessions that get events; no other folder is touched.
-    if (workersOn() !== foldersHaveWorkers) {
-      foldersHaveWorkers = workersOn();
-      void orchestrationSessionManager.refreshSessionInstructions((_instructions, session) => session.events === true)
+    // Sessions: Branches and Workers, and its setting for the Sessions already there, pick these instructions; no other folder is touched.
+    const before = foldersHaveWorkers;
+    const now = workersGuideFor();
+    if (now.marked !== before.marked || now.others !== before.others) {
+      foldersHaveWorkers = now;
+      const moved: string[] = [];
+      void orchestrationSessionManager.refreshSessionInstructions((_instructions, session) => {
+        if (session.events !== true && now.others !== before.others) moved.push(session.id);
+        return session.events === true ? now.marked !== before.marked : now.others !== before.others;
+      }).then(() => duties.housekeeping ? sessionEvents.tellCommandsChanged(moved) : undefined)
         .catch(error => logger.warn('[Sessions] Could not rewrite Session folders after Branches and Workers changed', error instanceof Error ? error : undefined));
     }
     const next = sessionTextState();

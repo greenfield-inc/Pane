@@ -2727,6 +2727,13 @@ describe('OrchestrationSessionManager', () => {
       expect(instructions(created.cwd)).toContain('## Pane essentials: running workers');
       await fixture.manager.refreshSessionInstructions();
       expect(instructions(existing.cwd)).toBe(before);
+      // Moved by the setting: nothing is saved in the Session, also when its orchestrator runs next, so it moves back.
+      Object.assign(config, { sessionWorkersInExistingEnabled: true });
+      expect(fixture.manager.eventSessions().map(session => session.id)).toEqual(expect.arrayContaining([existing.session.id, created.session.id]));
+      await fixture.manager.turnOnEvents(existing.session.id);
+      Object.assign(config, { sessionWorkersInExistingEnabled: false });
+      expect(fixture.manager.eventSessions().map(session => session.id)).toEqual([created.session.id]);
+      expect((await fixture.manager.get({ sessionId: existing.session.id })).events).toBeUndefined();
       await fixture.manager.turnOnEvents(existing.session.id);
       expect(instructions(existing.cwd)).toContain('## Pane essentials: running workers');
     } finally {

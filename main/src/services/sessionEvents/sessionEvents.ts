@@ -1,5 +1,5 @@
 import { messageRef, type AgentMessageParty } from '../../../../shared/types/agentMessages';
-import { EVENTS_NOTICE } from '../../../../shared/paneNotice';
+import { commandsChangedLine, EVENTS_NOTICE } from '../../../../shared/paneNotice';
 import type { SessionEvent, SessionEventKind } from '../../../../shared/types/sessionEvents';
 import type { AgentMessageStore, StoredMessage } from '../agentMessages/agentMessageStore';
 import type { SessionWakerHost } from '../autoContinue/sessionWaker';
@@ -35,10 +35,10 @@ const PREFIX = 'event:';
 const PERSON: AgentMessageParty = { panelId: null, paneId: null, sessionId: null, name: 'the person', orchestrator: false };
 
 export interface SessionEventsHost extends Pick<SessionWakerHost, 'orchestratorPanel' | 'isPanelDown' | 'resumePanel' | 'promptShows' | 'typeIntoTab' | 'log'>, Pick<PromptTyping, 'atRest'> {
-  /** The Session is open, its orchestrator asked for events, and the switch is on. */
+  /** The Session is open and gets events now. */
   getsEvents(sessionId: string): boolean;
-  /** The same whatever the switch says: what is already recorded is still typed. */
-  askedForEvents(sessionId: string): boolean;
+  /** The Session is open: what is already recorded is typed there, whatever the settings say now. */
+  isOpen(sessionId: string): boolean;
   /** The Session that gets events whose orchestrator works in this tab. */
   sessionOf(panelId: string): string | undefined;
   /** The orchestrator as the receiver of a message; null when it has no tab. */
@@ -85,6 +85,8 @@ export class SessionEvents {
   private readonly pumping = new Set<string>();
   private readonly reaches = new Map<string, Reach>();
   private readonly untypable = new Set<string>();
+  /** Sessions whose commands changed under a running orchestrator that doesn't know yet, and when to try the line next. */
+  private readonly untold = new Map<string, number>();
 
   constructor(private readonly store: AgentMessageStore, private readonly host: SessionEventsHost, private readonly changed: () => void, private readonly now: () => number = Date.now) {}
 
@@ -149,9 +151,20 @@ export class SessionEvents {
     this.settle(this.queued(sessionId).filter(message => numbers.includes(message.number)));
   }
 
+  /** These Sessions' commands changed. A running orchestrator gets one line; one that isn't running reads its AGENTS.md when it starts. */
+  async tellCommandsChanged(sessionIds: readonly string[]): Promise<void> {
+    for (const sessionId of sessionIds) this.untold.set(sessionId, 0);
+    await this.flush();
+  }
+
+  /** Whether the orchestrator still had to be told; the caller tells it now. */
+  takeUntold(sessionId: string): boolean {
+    return this.untold.delete(sessionId);
+  }
+
   /** Called when something arrives, when a tab goes idle, and by a timer. */
   async flush(): Promise<void> {
-    const sessions = new Set(this.store.queued().flatMap(message => message.receiver.orchestrator && message.receiver.sessionId ? message.receiver.sessionId : []));
+    const sessions = new Set([...this.untold.keys(), ...this.store.queued().flatMap(message => message.receiver.orchestrator && message.receiver.sessionId ? message.receiver.sessionId : [])]);
     await Promise.all([...sessions].map(sessionId => this.pump(sessionId)));
   }
 
@@ -200,7 +213,27 @@ export class SessionEvents {
   private async pump(sessionId: string): Promise<void> {
     if (this.pumping.has(sessionId)) return;
     this.pumping.add(sessionId);
-    try { await this.notify(sessionId); } finally { this.pumping.delete(sessionId); }
+    try { if (!await this.tellChange(sessionId)) await this.notify(sessionId); } finally { this.pumping.delete(sessionId); }
+  }
+
+  /** Types the line about changed commands; true when it was typed, so its turn comes before the next notice. Never starts an agent. */
+  private async tellChange(sessionId: string): Promise<boolean> {
+    const { host } = this;
+    if (!this.untold.has(sessionId)) return false;
+    const panelId = host.orchestratorPanel(sessionId);
+    if (!panelId || !host.isOpen(sessionId) || await host.isPanelDown(panelId)) {
+      this.untold.delete(sessionId);
+      return false;
+    }
+    const line = commandsChangedLine(host.getsEvents(sessionId));
+    const wanted = () => this.untold.has(sessionId) && host.isOpen(sessionId) && host.orchestratorPanel(sessionId) === panelId
+      && !host.isPaused(panelId) && line === commandsChangedLine(host.getsEvents(sessionId));
+    if (this.untypable.has(panelId) || (this.untold.get(sessionId) ?? 0) > this.now() || !wanted() || host.promptShows(panelId, line) === 'other') return false;
+    const result = await host.typeIntoTab(panelId, line, wanted);
+    if (result === 'delivered') this.untold.delete(sessionId);
+    else if (result === 'unsupported' || result === 'outdated') this.untypable.add(panelId);
+    else if (result === 'busy' && this.untold.has(sessionId)) this.untold.set(sessionId, this.now() + AGAIN_MS);
+    return result === 'delivered';
   }
 
   private async notify(sessionId: string): Promise<void> {
@@ -267,7 +300,7 @@ export class SessionEvents {
 
   /** Whether the notice may be typed into this tab: a waiting `next` gets the events first. */
   private serves(sessionId: string, panelId: string): boolean {
-    return this.host.askedForEvents(sessionId) && this.host.orchestratorPanel(sessionId) === panelId && !this.host.isPaused(panelId)
+    return this.host.isOpen(sessionId) && this.host.orchestratorPanel(sessionId) === panelId && !this.host.isPaused(panelId)
       && (this.waiters.get(sessionId)?.size ?? 0) === 0;
   }
 

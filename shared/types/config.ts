@@ -204,8 +204,10 @@ export interface AppConfig {
   notesEnabled?: boolean;
   // Experimental: Session Groups' tiles, pages and drag (off by default, D-673). Stored groups stay when it is off.
   sessionGroupsEnabled?: boolean;
-  // Experimental: Sessions run their workers with Pane's own commands (off by default, D-807). Nothing reads it yet.
+  // Experimental: Sessions run their workers with Pane's own commands (off by default, D-807).
   sessionWorkersEnabled?: boolean;
+  // Experimental: the same in the Sessions created before it was turned on (off by default). Counts only while sessionWorkersEnabled is on.
+  sessionWorkersInExistingEnabled?: boolean;
   // Experimental: comments on approvals (off by default). Off, a card has one reply box and one Send.
   approvalCommentsEnabled?: boolean;
   // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
@@ -344,8 +346,10 @@ export interface UpdateConfigRequest {
   notesEnabled?: boolean;
   // Experimental: Session Groups' tiles, pages and drag (off by default, D-673). Stored groups stay when it is off.
   sessionGroupsEnabled?: boolean;
-  // Experimental: Sessions run their workers with Pane's own commands (off by default, D-807). Nothing reads it yet.
+  // Experimental: Sessions run their workers with Pane's own commands (off by default, D-807).
   sessionWorkersEnabled?: boolean;
+  // Experimental: the same in the Sessions created before it was turned on (off by default). Counts only while sessionWorkersEnabled is on.
+  sessionWorkersInExistingEnabled?: boolean;
   // Experimental: comments on approvals (off by default). Off, a card has one reply box and one Send.
   approvalCommentsEnabled?: boolean;
   // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).

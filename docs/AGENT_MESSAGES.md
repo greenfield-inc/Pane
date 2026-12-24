@@ -153,7 +153,8 @@ With Settings > Advanced > Experimental > Sessions: Branches and Workers on, a
 Session's orchestrator can get everything that happened in its Session as one
 ordered list. A Session created with the setting on gets this from the start; in one
 created before, the first `runpane next` or `runpane ask --title …` its orchestrator
-runs turns it on. In every other Session nothing changes. The same Sessions get
+runs turns it on, and the setting under it turns it on for all of them
+([Sessions](SESSIONS.md#sessions-that-run-their-own-workers)). In every other Session nothing changes. The same Sessions get
 Pane's short guide to these commands in place of the Pane recipe
 ([Sessions](SESSIONS.md#sessions-that-run-their-own-workers)).
 Turning the setting off stops new events; `runpane next` still hands over the ones already recorded.

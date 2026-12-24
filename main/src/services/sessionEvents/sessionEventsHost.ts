@@ -10,12 +10,9 @@ import { askToRetry, heldByPerson, promptTyping } from '../promptTyping';
 import type { SessionEventRecorderHost } from './sessionEventRecorder';
 import type { SessionEventsHost } from './sessionEvents';
 
-type EventServices = Pick<AppServices, 'configManager' | 'orchestrationSessionManager'>;
-
-/** Sessions: Branches and Workers is on, and this open Session's orchestrator asked for events. */
-export function sessionGetsEvents(services: EventServices, sessionId: string): boolean {
-  return services.configManager.getConfig().sessionWorkersEnabled === true
-    && services.orchestrationSessionManager?.eventSessions().some(session => session.id === sessionId) === true;
+/** Whether this open Session gets events now (usesWorkersGuide). */
+export function sessionGetsEvents(services: Pick<AppServices, 'orchestrationSessionManager'>, sessionId: string): boolean {
+  return services.orchestrationSessionManager?.eventSessions().some(session => session.id === sessionId) === true;
 }
 
 /** Binds SessionEvents to the running Pane, typing as Auto-continue does. */
@@ -23,8 +20,8 @@ export function createSessionEventsHost(services: AppServices, commandRegistry: 
   const tabs = createAgentMessageHost(services, commandRegistry);
   return {
     getsEvents: sessionId => sessionGetsEvents(services, sessionId),
-    askedForEvents: sessionId => manager.eventSessions().some(session => session.id === sessionId),
-    sessionOf: panelId => manager.eventSessions().find(session => session.orchestratorPanelId === panelId && sessionGetsEvents(services, session.id))?.id,
+    isOpen: sessionId => manager.todoSessionInfo(sessionId)?.archived === false,
+    sessionOf: panelId => manager.eventSessions().find(session => session.orchestratorPanelId === panelId)?.id,
     orchestratorPanel: tabs.orchestratorPanel,
     orchestrator(sessionId) {
       const panelId = tabs.orchestratorPanel(sessionId);

@@ -206,7 +206,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         <SettingRow
           settingId="session-workers"
           label="Sessions: Branches and Workers"
-          description="An early look at Sessions that run their branches and workers with Pane's own commands. New Sessions learn them; Sessions you already have keep their instructions."
+          description="An early look at Sessions that run their branches and workers with Pane's own commands. New Sessions learn them; Sessions you already have keep their instructions unless you choose otherwise below."
           saveState={persistence.saveStates['session-workers']}
         >
           <ImmediateToggle
@@ -215,6 +215,20 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             onSave={(value) => persistence.saveConfig('session-workers', { sessionWorkersEnabled: value })}
           />
         </SettingRow>
+        {config.sessionWorkersEnabled === true && (
+          <SettingRow
+            settingId="session-workers-existing"
+            label="Use it in the Sessions I already have too"
+            description="Every open Session on your computers moves to the new commands, and archived ones when you reopen them. Work in progress carries on, and a running agent is told once. Turning this off gives those Sessions their old instructions back."
+            saveState={persistence.saveStates['session-workers-existing']}
+          >
+            <ImmediateToggle
+              label="Use Branches and Workers in the Sessions I already have too"
+              value={config.sessionWorkersInExistingEnabled === true}
+              onSave={(value) => persistence.saveConfig('session-workers-existing', { sessionWorkersInExistingEnabled: value })}
+            />
+          </SettingRow>
+        )}
         <SettingRow
           settingId="approval-comments"
           label="Approval comments"

@@ -11,6 +11,7 @@ export const SYNCED_EXPERIMENTAL_SWITCHES = [
   'sessionGroupsEnabled',
   'sessionProfilesEnabled',
   'sessionWorkersEnabled',
+  'sessionWorkersInExistingEnabled',
 ] as const;
 
 export type SyncedExperimentalSwitch = typeof SYNCED_EXPERIMENTAL_SWITCHES[number];

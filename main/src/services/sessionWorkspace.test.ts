@@ -74,7 +74,8 @@ describe('Session workspace instructions', () => {
       associations: [], activity: [], revision: 1, createdAt: '2026-12-22', updatedAt: '2026-12-22',
     };
     let on = false;
-    beforeEach(() => { on = false; readSessionWorkersFrom(() => ({ sessionWorkersEnabled: on })); });
+    let existing = false;
+    beforeEach(() => { on = false; existing = false; readSessionWorkersFrom(() => ({ sessionWorkersEnabled: on, sessionWorkersInExistingEnabled: existing })); });
     afterEach(() => readSessionWorkersFrom(() => undefined));
 
     /** Every file in the Session folder, by path. */
@@ -96,13 +97,25 @@ describe('Session workspace instructions', () => {
       const withEvents = { ...session, events: true as const };
       const taught = await written(withEvents);
       expect(taught['AGENTS.md']).toContain('## Pane essentials: running workers');
-      expect(taught['AGENTS.md']).not.toMatch(/runpane (panes create|panels (create|screen|wait|submit)|watch|inbox)|pane-orchestrat/);
+      expect(taught['AGENTS.md']).not.toMatch(/runpane (panes create|panels (create|screen|wait|submit)|watch --|inbox --)|pane-orchestrat/);
       expect(taught['.claude/skills/wrap-up/SKILL.md']).not.toContain('runpane');
       expect(taught['.claude/settings.json']).toContain('"pane-orchestration": "user-invocable-only"');
       expect(isPristineSessionWorkspace(withEvents)).toBe(true);
 
       on = false;
       expect(await written(withEvents)).toEqual(before);
+    });
+
+    it('moves a Session that was already there with the setting under it, only while the first is on, and gives its exact folder back', async () => {
+      const before = await written(record);
+      existing = true;
+      expect(await written(record)).toEqual(before);
+      on = true;
+      const moved = await written(record);
+      expect(await written({ ...record, events: true })).toEqual(moved);
+      existing = false;
+      expect(await written({ ...record, events: true })).toEqual(moved);
+      expect(await written(record)).toEqual(before);
     });
 
     it('hides only the replaced skills from a Standard Session', async () => {

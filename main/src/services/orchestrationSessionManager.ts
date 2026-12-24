@@ -6,6 +6,7 @@ import { CLI_AGENT_TYPES, resolveAgentTypeFromCommand, tokenizeShellCommand } fr
 import { shellCommandLine } from './agents/shellWord';
 import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
 import { assertDirectOpenCodeLaunchCommand, openCodeSessionLaunchError } from './agents/opencodeLaunch';
+import { usesWorkersGuide } from './sessionWorkersGuide';
 import { prepareSessionWorkspace, sessionInstructionsNow, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace, clearSessionProfile } from './sessionWorkspace';
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { EventEmitter } from 'events';
@@ -1682,7 +1683,7 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** The Session gets events from now on, and its folder the instructions that go with them. */
   async turnOnEvents(sessionId: string): Promise<void> {
-    if (this.store.membership(sessionId)?.events) return;
+    if (usesWorkersGuide(this.store.membership(sessionId))) return;
     await withLock('orchestration-sessions', async () => {
       const data = this.store.read();
       const record: OrchestrationSessionRecord = { ...this.findSession(data, { sessionId }), events: true };
@@ -1692,9 +1693,9 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
-  /** Open Sessions that get events, with their orchestrator's tab. Reads the in-memory store without the lock. */
+  /** Open Sessions that get events now, with their orchestrator's tab. Reads the in-memory store without the lock. */
   eventSessions(): Array<{ id: string; orchestratorPanelId: string | null }> {
-    return this.store.memberships().filter(session => session.events && !session.archived)
+    return this.store.memberships().filter(session => !session.archived && usesWorkersGuide(session))
       .map(session => ({ id: session.id, orchestratorPanelId: session.agentPanelId }));
   }
 
