@@ -2161,7 +2161,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         gitStageAndCommit: (sessionId: string, message: string) => {
           gitStageAndCommitCalls.push({ sessionId, message });
-          return success();
+          return gitCommitResults.shift() ?? success();
         },
       }),
       remoteDaemon: namespace({

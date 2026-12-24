@@ -8,6 +8,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Session, GitCommands, GitErrorDetails, AttachedImage, AttachedText } from '../types/session';
 import { getScriptTerminalTheme } from '../utils/terminalTheme';
 import { createVisibilityAwareInterval } from '../utils/performanceUtils';
+import { commitAll, useFailedCommit } from './useFailedCommit';
 import { useHotkey } from './useHotkey';
 import { useConfigStore } from '../stores/configStore';
 
@@ -293,6 +294,10 @@ export const useSessionView = (
     
     // Force reset any stuck loading state when switching sessions
     forceResetLoadingState();
+
+    // A commit dialog and a Git error belong to the Pane they came up in: open, the dialog would commit this one.
+    setShowCommitMessageDialog(false);
+    setMergeError(null);
     
     // View mode and activity tracking removed - handled by panels
     
@@ -347,6 +352,9 @@ export const useSessionView = (
       cancelled = true;
     };
   }, [activeSessionId, activeSessionStatus, activeSessionOutputLength, activeSessionMessageLength, forceResetLoadingState]);
+
+  // After the effect above, which clears the Pane left behind's error on a switch.
+  const failedCommit = useFailedCommit(activeSession, setMergeError);
 
   // Consolidated effect for loading output
   useEffect(() => {
@@ -1057,18 +1065,15 @@ export const useSessionView = (
 
   const handleGitStageAndCommit = async (message: string) => {
     if (!activeSession) return;
+    const paneId = activeSession.id;
     setIsMerging(true);
     setMergeError(null);
-    try {
-      const response = await API.sessions.gitStageAndCommit(activeSession.id, message);
-      if (!response.success) {
-        setMergeError(response.error || 'Failed to commit changes');
-      }
-    } catch (error) {
-      setMergeError(error instanceof Error ? error.message : 'Failed to commit changes');
-    } finally {
-      setIsMerging(false);
-    }
+    const { success } = await commitAll(paneId, message);
+    setIsMerging(false);
+    // The message comes back in the Pane it was for: now if it is still open, else with its next Commit.
+    if (success || previousSessionIdRef.current !== paneId) return;
+    setDialogType('commit');
+    setShowCommitMessageDialog(true);
   };
 
   const handleSetUpstream = async (remoteBranch: string): Promise<boolean> => {
@@ -1168,10 +1173,12 @@ export const useSessionView = (
 
   const handleSquashAndRebaseToMain = async () => {
     if (!activeSession) return;
+    const paneId = activeSession.id;
 
     // Check if worktree needs to be rebased onto main first
     try {
       const changesResponse = await API.sessions.hasChangesToRebase(activeSession.id);
+      if (previousSessionIdRef.current !== paneId) return;
       if (changesResponse.success && changesResponse.data === true) {
         // Show warning that rebase is needed first
         setGitErrorDetails({
@@ -1189,6 +1196,8 @@ export const useSessionView = (
     }
 
     const defaultMessage = await generateDefaultCommitMessage();
+    // Over another Pane, the dialog would merge that one.
+    if (previousSessionIdRef.current !== paneId) return;
     setCommitMessage(defaultMessage);
     setDialogType('squash');
     setShouldSquash(true); // Default to squashing for cleaner merge
@@ -1539,6 +1548,7 @@ export const useSessionView = (
     showCommitMessageDialog,
     setShowCommitMessageDialog,
     commitMessage,
+    failedCommit,
     setCommitMessage,
     dialogType,
     setDialogType,
