@@ -153,6 +153,11 @@ const CODEX_SUBMIT_SEQUENCE = '\x1b[13;5u\r';
 // A launch command whose shell is back in the foreground this long after the
 // command was written has exited (or never started an agent).
 const LAUNCH_EXIT_GRACE_MS = 1500;
+/**
+ * The screen ends in a shell's empty prompt: its last line ends in `$`, `%`, `#` or `>`, or starts or ends in a theme's
+ * `❯` or `➜`. Codex's own is `›`, with its footer below; `45%` is such a footer.
+ */
+const endsAtShellPrompt = (screenText: string): boolean => /^\s*[❯➜]\s|(?:[$#>❯➜]|(?:^|\W)%)$/u.test(screenText.trimEnd().split('\n').at(-1) ?? '');
 // Held starting message for a launch whose agent Pane has not identified:
 // given up (never typed) after this long without an agent or a blocking prompt.
 const HELD_INPUT_AGENT_WINDOW_MS = 30_000;
@@ -439,6 +444,9 @@ interface HeldInitialInput {
   since: number;
   /** The panel already says why the message is waiting. */
   noted?: boolean;
+  /** Pane is reading whether the agent has exited; after an answer that it has, not before this time. */
+  checkingExit?: boolean;
+  checkExitAfter?: number;
 }
 
 interface TerminalProcess {
@@ -1212,21 +1220,79 @@ export class TerminalPanelManager extends EventEmitter {
       return;
     }
     if (status === 'blocked') held.since = Date.now();
-    if (status !== 'idle' || !this.showsInputBox(terminal)) {
+    if (status !== 'idle' || !(this.showsInputBox(terminal) || this.codexLeftShellPrompt(terminal))) {
       this.noteHeldInitialInput(terminal, held);
       return;
     }
-    terminal.heldInitialInput = undefined;
-    this.sendInitialInputOnce(terminal.panelId);
+    if (held.checkingExit || Date.now() < (held.checkExitAfter ?? 0)) return;
+    held.checkingExit = true;
+    // An agent that has exited (Codex does after "Update now") can leave its last frame on screen.
+    void this.isShellBackAtPrompt(terminal).then((exited) => {
+      held.checkingExit = false;
+      if (terminal.heldInitialInput !== held || this.terminals.get(terminal.panelId) !== terminal || terminal.destroying) return;
+      if (exited) {
+        // The launch command may not have started yet: look again before giving up.
+        held.checkExitAfter = Date.now() + LAUNCH_EXIT_GRACE_MS;
+        const launchedAt = terminal.launchCommandWrittenAt;
+        if (launchedAt !== undefined && Date.now() - launchedAt >= LAUNCH_EXIT_GRACE_MS) this.dropHeldInitialInput(terminal);
+        else this.noteHeldInitialInput(terminal, held);
+        return;
+      }
+      if (this.agentStatusMonitor.getState(terminal.panelId) !== 'idle' || !this.showsInputBox(terminal)) {
+        held.checkExitAfter = Date.now() + LAUNCH_EXIT_GRACE_MS;
+        this.noteHeldInitialInput(terminal, held);
+        return;
+      }
+      terminal.heldInitialInput = undefined;
+      this.sendInitialInputOnce(terminal.panelId);
+    });
   }
 
-  /** Positive evidence the agent can take typed input: its idle rule matched, or its composer is on screen. */
+  /** The agent exited before it took its starting message: say so, and never type it into the shell. */
+  private dropHeldInitialInput(terminal: TerminalProcess): void {
+    terminal.heldInitialInput = undefined;
+    // A create that waits for readiness has claimed the message and reports it itself.
+    const panel = panelManager.getPanel(terminal.panelId);
+    if (!panel || terminalCustomState(panel.state).initialInputSentAt) return;
+    const label = agentLabel(terminal.agentType ?? '');
+    const message = `${label} exited before it took the starting message, so the message was not sent. `
+      + `Pane will not type it into the shell. Run runpane panels resume --panel ${terminal.panelId}: it starts ${label} again, and Pane then sends the message by itself.`;
+    console.warn(`[TerminalPanelManager] Starting message not sent for panel ${terminal.panelId}: ${label} exited`);
+    this.markInitialInputError(terminal.panelId, message).catch(() => {});
+  }
+
+  /**
+   * Whether Pane's own shell is at its prompt again, where a message would run as commands. False where
+   * that can't be read (WSL, a ptyHost outside Windows, Git Bash).
+   */
+  private async isShellBackAtPrompt(terminal: TerminalProcess): Promise<boolean> {
+    if (process.platform !== 'win32' || terminal.isWSL) return this.isOwnShellInForeground(terminal);
+    // Git Bash starts npm's `codex` script through a process that then ends, so the running agent isn't found under the shell.
+    if (terminal.shellProcessName === 'bash') return false;
+    // A command's shell is the command itself.
+    if (terminal.runsCommand || !isProcessAlive(terminal.pty.pid)) return false;
+    return this.listShellPrograms(terminal.pty.pid).then(programs => programs.length === 0, () => false);
+  }
+
+  /** A shell's prompt is the last thing in a Codex tab, so what is above it is Codex's last frame. */
+  private codexLeftShellPrompt(terminal: TerminalProcess): boolean {
+    return terminal.agentType === 'codex' && endsAtShellPrompt(terminal.screenEmulator?.state.screenText ?? '');
+  }
+
+  /**
+   * Positive evidence the agent can take typed input: its idle rule matched its screen, or its empty
+   * composer is there. A window title is none: a shell sets one too, once the agent has exited.
+   */
   private showsInputBox(terminal: TerminalProcess): boolean {
-    if (terminal.lastStatusScan?.detection.visibleIdle === true) return true;
-    return detectAgentComposer(terminal.screenEmulator?.state.screenText ?? '', terminal.agentType, {
+    // First: the last status an agent reported stays after it has exited.
+    if (this.codexLeftShellPrompt(terminal)) return false;
+    const detection = terminal.lastStatusScan?.detection;
+    if (detection?.visibleIdle === true && detection.matchedRuleId !== 'osc_title_idle') return true;
+    const composer = detectAgentComposer(terminal.screenEmulator?.state.screenText ?? '', terminal.agentType, {
       typedText: this.getInputScreenText(terminal.panelId),
       ghostText: this.getGhostScreenText(terminal.panelId),
-    }).isPresent;
+    });
+    return composer.isPresent && !composer.hasUndeliveredText;
   }
 
   /**
@@ -1282,6 +1348,13 @@ export class TerminalPanelManager extends EventEmitter {
     const isCodex = submitStrategy === 'codex-ctrl-enter';
     await this.waitForInputSettle(terminal, generation, isCodex ? CODEX_INPUT_SETTLE_MIN_MS : CLAUDE_INPUT_SETTLE_MIN_MS);
     if (this.terminals.get(terminal.panelId) !== terminal || terminal.destroying) return;
+    if (this.showsQuestion(terminal.panelId, undefined, text)) {
+      const label = agentLabel(terminal.agentType ?? '');
+      console.warn(`[TerminalPanelManager] Starting message not submitted for panel ${terminal.panelId}: ${label} opened a question`);
+      await this.markInitialInputError(terminal.panelId, `${label} opened a question or menu while Pane typed the starting message, so Pane did not press Enter. `
+        + `Answer it, then send what is in the input box with runpane panels submit-composer --panel ${terminal.panelId}.`).catch(() => {});
+      return;
+    }
     this.emit('initial-input-delivery', terminal.panelId);
     this.writeToTerminal(terminal.panelId, isCodex ? CODEX_SUBMIT_SEQUENCE : '\r');
     await new Promise(resolve => setTimeout(resolve, INPUT_OUTCOME_DELAY_MS));
@@ -2023,12 +2096,23 @@ export class TerminalPanelManager extends EventEmitter {
     if (inFlight) return inFlight;
     // Claimed before the first await, so the exit check runs once per relaunch.
     const relaunch = (async () => {
-      if (!await this.hasLaunchCommandExited(panelId)) return false;
+      if (!await this.hasLaunchCommandExited(panelId) && !await this.launchExitedOnWindows(panelId)) return false;
       await this.relaunchInShell(panelId);
       return true;
     })().finally(() => this.shellRelaunches.delete(panelId));
     this.shellRelaunches.set(panelId, relaunch);
     return relaunch;
+  }
+
+  /**
+   * hasLaunchCommandExited for Windows, which hides the foreground program: no program runs under the shell, and
+   * its prompt is there. A shell still loading its profile has yet to read the command.
+   */
+  private async launchExitedOnWindows(panelId: string): Promise<boolean> {
+    const terminal = this.terminals.get(panelId);
+    if (process.platform !== 'win32' || !terminal || terminal.destroying || terminal.launchCommandWrittenAt === undefined) return false;
+    return Date.now() - terminal.launchCommandWrittenAt >= LAUNCH_EXIT_GRACE_MS
+      && endsAtShellPrompt(terminal.screenEmulator?.state.screenText ?? '') && this.isShellBackAtPrompt(terminal);
   }
 
   /** The command line Pane last launched in a live panel's shell; undefined when none is live. */
@@ -3547,6 +3631,28 @@ export class TerminalPanelManager extends EventEmitter {
 
   getAgentStatus(panelId: string): AgentState | undefined {
     return this.agentStatusMonitor.getState(panelId);
+  }
+
+  /**
+   * A known agent asks a question or shows a menu now, where typed words press its shortcut keys and Enter
+   * picks an option. False for any other program, and once Pane's shell is back. `shown` is a screen read
+   * by the caller, for an agent Pane has yet to confirm. `typed` is what Pane just put in the input box: where
+   * it quotes a question itself, only the agent's title and report count.
+   */
+  showsQuestion(panelId: string, shown?: { text: string; agentType: string | undefined }, typed = ''): boolean {
+    const terminal = this.terminals.get(panelId);
+    const agentType = shown ? shown.agentType : terminal?.agentType;
+    if (!agentType || this.getForegroundProcess(panelId)?.isShell === true) return false;
+    const manifest = getManifestForAgent(agentType);
+    const live = terminal?.screenEmulator?.state;
+    const asks = (screen: string): boolean => {
+      const detection = detectAgentState(manifest, { screen, oscTitle: '', oscProgress: '' });
+      return detection.state === 'blocked' && detection.visibleBlocker === true;
+    };
+    if (asks(shown?.text ?? live?.screenText ?? '') && !(typed && asks(typed))) return true;
+    // A narrow tab cuts the menu's footer off. The agent's window title and its own report still say that it asks.
+    return live !== undefined && (live.programStatus?.state === 'blocked'
+      || detectAgentState(manifest, { screen: '', oscTitle: live.oscTitle, oscProgress: live.oscProgress }).state === 'blocked');
   }
 
   /**

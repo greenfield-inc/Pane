@@ -47,6 +47,7 @@ import { PathResolver } from '../utils/pathResolver';
 import { agentTranscripts } from '../services/agentTranscript';
 import { claudeProjectDirName } from '../services/agentTranscript/claude';
 import { watchAgainMessage } from '../services/autoContinue/wakeMessage';
+import { typeIntoLocalTab } from './notify';
 import { previewOrchestrationSessionArchive, registerRunpaneHandlers, submitOnlyToAgent, updateOrchestrationSession } from './runpane';
 import type { TaskQueue } from '../services/taskQueue';
 import { PaneError } from '../../../shared/paneError';
@@ -3926,10 +3927,10 @@ describe('runpane IPC handlers', () => {
     const registry = createRegistry();
 
     const refused = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'owed answer' }]);
-    expect(refused).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'composer-unknown' } });
+    expect(refused).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' } });
     // A bare Enter would pick Yes too.
     expect(await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: '' }])).toMatchObject({ ok: false, inputBytes: 0 });
-    expect(await registry.invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id }])).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'composer-unknown' } });
+    expect(await registry.invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id }])).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' } });
     expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
 
     vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(piComposer(''), 'idle', 'pi'));
@@ -3993,6 +3994,19 @@ describe('runpane IPC handlers', () => {
     it('is sent from the composer when an earlier try left it there', async () => {
       const written = tab(keys => claude(keys.length === 0 ? notice : ''));
       expect(await send()).toMatchObject({ ok: true });
+      expect(written).toEqual(['\r']);
+    });
+
+    it('is sent from the composer as an owed answer too, never typed twice', async () => {
+      const written = tab(keys => claude(keys.length === 0 ? notice : ''));
+      vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue('idle');
+      const foreground = vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(true);
+      vi.useFakeTimers();
+      const pending = typeIntoLocalTab(createRegistry(), terminalPanel.id, notice);
+      await vi.advanceTimersByTimeAsync(40_000);
+      foreground.mockRestore();
+
+      expect(await pending).toBe('delivered');
       expect(written).toEqual(['\r']);
     });
 
@@ -4311,7 +4325,7 @@ describe('runpane IPC handlers', () => {
     expect(result).toMatchObject({ ok: true, verifiedSubmitted: true });
   });
 
-  it('sends a plain submit when a quiet Claude screen shows no composer', async () => {
+  it('presses the key alone when a quiet Claude screen shows a question and no composer', async () => {
     vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue({
       ...terminalSnapshot('Do you want to proceed?\n ❯ 1. Yes\n   2. No\n', 'idle', 'claude'),
       isAlternateScreen: true,
@@ -4326,8 +4340,8 @@ describe('runpane IPC handlers', () => {
     }]);
 
     expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledTimes(1);
-    expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, '1\r');
-    expect(result).toMatchObject({ ok: true, verifiedSubmitted: false });
+    expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, '1');
+    expect(result).toMatchObject({ ok: false, inputBytes: 1, blocked: { kind: 'agent-prompt' } });
   });
 
   it('waits for the staged text itself, not an older draft, before pressing Enter on Claude', async () => {
@@ -4541,6 +4555,172 @@ describe('runpane IPC handlers', () => {
         kind: 'composer-unknown',
         suggestedCommand: `runpane panels screen --panel ${terminalPanel.id} --limit 80 --json`,
       },
+    });
+  });
+
+  describe('words sent while an agent asks a question', () => {
+    const rule = '─'.repeat(40);
+    const codexApproval = [
+      '• Running rm -rf build', '',
+      '  Would you like to run the following command?', '', '  $ rm -rf build', '',
+      '› 1. Yes, proceed (y)', "  2. Yes, and don't ask again for commands that start with `rm -rf` (p)", '  3. No, and tell Codex what to do differently (esc)', '',
+      '  Press enter to confirm or esc to cancel',
+    ].join('\n');
+    const claudeApproval = [rule, ' Bash command', '', '   rm -rf build', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'].join('\n');
+
+    // Captured live from Codex 0.160.1 on 2026-10-14, shortened.
+    const codexDaemonMenu = ['  Background server has incompatible feature settings', '  Restart may interrupt active or queued work.', '', '  1. Run without daemon this time', '  2. Restart with these settings', '› 3. Cancel'].join('\n');
+
+    it.each([
+      ['codex', 'approval', codexApproval], ['codex', 'start-up menu', codexDaemonMenu], ['claude', 'approval', claudeApproval],
+    ] as const)('types nothing into %s\'s %s, presses no Enter there, and says why', async (agent, _question, screen) => {
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(screen, 'active', agent));
+      const result = await createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'stop' }]);
+      const enter = await createRegistry().invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id }]);
+
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt', message: expect.stringContaining('typed nothing') } });
+      expect(enter).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt', message: expect.stringContaining('pressed nothing') } });
+    });
+
+    /** Submits `input`, and returns the result with everything Pane wrote to the tab. */
+    async function submitText(input: string, screen: (written: readonly string[]) => ReturnType<typeof terminalSnapshot>) {
+      vi.useFakeTimers();
+      const written: string[] = [];
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => { written.push(data); });
+      vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => written.length);
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => screen(written));
+      const pending = createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input }]);
+      await vi.runAllTimersAsync();
+      return { result: await pending, written };
+    }
+
+    it('sends a message past Codex\'s security banner, but none whose first digit would choose there', async () => {
+      const banner = (held: string) => ['  Set up security for Daybreak mode', '', '› 1. Set up security', '', '  Press a number to choose · esc to dismiss · type to continue', '', `› ${held}`, '', '  GPT-6-Astra medium · ~/repo'].join('\n');
+      const draw = (written: readonly string[]) => terminalSnapshot(banner(written.length === 1 ? 'fix the tests' : 'Ask Codex to do anything'), 'idle', 'codex');
+
+      const digit = await submitText('2 tests fail, fix them', draw);
+      expect(digit.written).toEqual([]);
+      expect(digit.result).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' } });
+      expect((await submitText('fix the tests', draw)).written).toEqual(['fix the tests', '\r']);
+    });
+
+    it('waits while Pane answers Claude\'s folder trust itself, then sends the message', async () => {
+      const trust = 'Accessing workspace:\n/pane/sessions/s1\n❯ No, exit\n  Yes, I trust this folder\nEnter to confirm · Esc to cancel';
+      const answers = vi.spyOn(terminalPanelManager, 'answersTrustPrompt').mockImplementation((_panelId, text) => text === trust);
+      let reads = 0;
+      const { written } = await submitText('Start the work', keys => {
+        reads += 1;
+        return terminalSnapshot(reads < 4 ? trust : `${rule}\n❯ ${keys.length === 1 ? 'Start the work' : ''}\n${rule}`, 'idle', 'claude');
+      });
+      answers.mockRestore();
+
+      expect(written).toEqual(['Start the work', '\r']);
+    });
+
+    it('presses Enter after a message that quotes a question itself', async () => {
+      const quote = 'Codex says "press enter to confirm or esc to cancel". What now?';
+      const { written } = await submitText(quote, keys => terminalSnapshot(`› ${keys.length === 1 ? quote : 'Ask Codex to do anything'}\n\n  gpt-5.6 high`, 'idle', 'codex'));
+
+      expect(written).toEqual([quote, '\r']);
+    });
+
+    it('types no file pointer into a question that opened while Pane wrote the file', async () => {
+      const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-question-pointer-'));
+      try {
+        execFileSync('git', ['init', '-q'], { cwd: worktree });
+        const base = createServices();
+        const registry = createRegistry(createServices({
+          // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+          sessionManager: { ...base.sessionManager, getSession: vi.fn(() => ({ ...session, worktreePath: worktree })) } as never,
+        }));
+        vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() =>
+          terminalSnapshot(fs.existsSync(path.join(worktree, '.pane', 'prompts')) ? codexApproval : '› Ask Codex to do anything\n', 'idle', 'codex'));
+        const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'Long brief\nwith lines', asFilePointer: true }]);
+
+        expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' } });
+      } finally {
+        fs.rmSync(worktree, { recursive: true, force: true });
+      }
+    });
+
+    it('types nothing into a question only the agent\'s window title or own report tells of', async () => {
+      const showsQuestion = vi.spyOn(terminalPanelManager, 'showsQuestion').mockReturnValue(true);
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot('› 1. Yes, proceed (y)\n  2. Yes, and don\'t ask ag', 'active', 'codex'));
+      const result = await createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'stop' }]);
+      showsQuestion.mockRestore();
+
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, blocked: { kind: 'agent-prompt' } });
+    });
+
+    /** Sends one key to Codex's question, which then shows `after`, from the tab of another agent. */
+    async function pressKey(after: string, request: { fromPane?: boolean } = {}) {
+      vi.useFakeTimers();
+      let pressed = false;
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation(() => { pressed = true; });
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(pressed ? after : codexApproval, 'active', 'codex'));
+      const db = new Database(':memory:');
+      const messages = new AgentMessageService(new AgentMessageStore(db), {
+        panel: panelId => ({ panelId, paneId: session.id, sessionId: null, name: panelId, orchestrator: false, agent: true }),
+        orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
+        isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+      });
+      const pending = createRegistry(createServices({ agentMessageService: messages }))
+        .invokeConnected('runpane:panels:submit', [{ panelId: terminalPanel.id, input: '3', ...request }], new AbortController().signal, { panelId: 'agent-tab' });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+      db.close();
+      return { result, typed: vi.mocked(terminalPanelManager.writeToTerminal).mock.calls.map(([, text]) => text) };
+    }
+
+    it('presses one key as the answer, also from another agent\'s tab, and no Enter that the next question could take', async () => {
+      const { result, typed } = await pressKey(codexApproval.replaceAll('rm -rf build', 'git push'));
+
+      expect(typed).toEqual(['3']);
+      expect(result).toMatchObject({ ok: true, inputBytes: 1 });
+    });
+
+    it('confirms with Enter where the key moved the marker', async () => {
+      const { typed } = await pressKey(codexApproval.replace('› 1.', '  1.').replace('  3.', '› 3.'));
+
+      expect(typed).toEqual(['3', '\r']);
+    });
+
+    it('presses no Enter where the key moved nothing', async () => {
+      const { result, typed } = await pressKey(codexApproval);
+
+      expect(typed).toEqual(['3']);
+      expect(result).toMatchObject({ ok: false, inputBytes: 1, blocked: { kind: 'agent-prompt', message: expect.stringContaining('did not press Enter') } });
+    });
+
+    it('never answers the agent\'s question with a one-letter answer to an approval card', async () => {
+      const { result, typed } = await pressKey(codexApproval, { fromPane: true });
+
+      expect(typed).toEqual([]);
+      expect(result).toMatchObject({ ok: false, blocked: { kind: 'agent-prompt' } });
+    });
+
+    it('still types into a program that is no agent, whose question the words may answer', async () => {
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue({ ...terminalSnapshot('Overwrite settings? [yes/no] ', 'idle'), agentType: undefined, isCliPanel: false });
+      vi.mocked(panelManager.getPanel).mockReturnValue({ ...terminalPanel, state: { ...terminalPanel.state, customState: {} } });
+      await createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'yes' }]);
+
+      expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, 'yes\r');
+    });
+
+    it('presses no Enter when the question opens while the words are being typed', async () => {
+      vi.useFakeTimers();
+      let typed = false;
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation(() => { typed = true; });
+      vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => (typed ? 1 : 0));
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(typed ? codexApproval : '› Ask Codex to do anything\n', 'idle', 'codex'));
+      const pending = createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'also run the tests' }]);
+      await vi.runAllTimersAsync();
+
+      expect(await pending).toMatchObject({ ok: false, verifiedSubmitted: false, blocked: { kind: 'agent-prompt', message: expect.stringContaining('did not press Enter') } });
+      expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.calls).toEqual([[terminalPanel.id, 'also run the tests']]);
     });
   });
 
@@ -7442,6 +7622,34 @@ describe('runpane IPC handlers', () => {
         },
       }],
     });
+  });
+
+  it('presses no Enter for a starting message when the agent asks a question by then', async () => {
+    vi.useFakeTimers();
+    const codexPanel = { ...terminalPanel, state: { isActive: false, customState: { agentType: 'codex' } } };
+    vi.mocked(panelManager.createPanel).mockResolvedValue(codexPanel);
+    vi.mocked(panelManager.getPanel).mockReturnValue(codexPanel);
+    vi.mocked(terminalPanelManager.getOutputGeneration).mockReturnValue(0);
+    vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(
+      terminalSnapshot('› /do TM-x\n\n  gpt-5.6 high\n  ? for shortcuts\n', 'idle', 'codex'),
+    );
+    const showsQuestion = vi.spyOn(terminalPanelManager, 'showsQuestion').mockReturnValue(true);
+
+    const resultPromise = createRegistry(createServices()).invoke('runpane:panes:create', [{
+      repo: { id: project.id },
+      waitReady: true,
+      readyTimeoutMs: 100,
+      panes: [{ name: 'issue-358', tool: { agent: 'codex', initialInput: '/do TM-x' } }],
+    }]);
+    await vi.runAllTimersAsync();
+    const result = await resultPromise;
+    showsQuestion.mockRestore();
+
+    expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.calls).toEqual([[codexPanel.id, '/do TM-x']]);
+    expect(result).toMatchObject({ ok: false, items: [{ ok: false, initialInput: {
+      submitted: false, verifiedSubmitted: false, staged: true, attempts: 0,
+      blocked: { kind: 'agent-prompt', message: expect.stringContaining('did not press Enter') },
+    } }] });
   });
 
   it('cancels retry when a staged frame transitions before confirmation', async () => {

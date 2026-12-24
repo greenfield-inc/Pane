@@ -189,7 +189,7 @@
   },
   "main/src/services/terminalPanelManager.ts": {
     "reason": "Deferred terminal resume capture and status detection per agent.",
-    "count": 31
+    "count": 32
   },
   "main/src/services/usage/jsonlScanner.ts": {
     "reason": "Vendor file format: parses this agent's usage logs and rate limits.",

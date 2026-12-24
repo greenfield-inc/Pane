@@ -3806,9 +3806,13 @@ async function checkDeliveryParity() {
   const originalInvokeDaemon = daemonClient.invokeDaemon;
   const originalConsoleLog = console.log;
   const originalWrite = output.write;
+  const askingResult = {
+    ...submitResult, ok: false, inputBytes: 0, verifiedSubmitted: false, delivery: undefined,
+    blocked: { kind: 'agent-prompt', message: 'Codex is asking a question.' }, nextCommand: 'runpane panels screen --panel panel-2',
+  };
   daemonClient.invokeDaemon = async (channel, args) => {
     calls.push({ channel, request: args[0] });
-    if (channel === 'runpane:panels:submit') return submitResult;
+    if (channel === 'runpane:panels:submit') return args[0].panelId === 'panel-2' ? { ...askingResult, panelId: 'panel-2' } : submitResult;
     if (channel === 'runpane:panels:submit-composer') return composerResult;
     if (channel === 'runpane:panels:screen') return screenResult;
     return createResult;
@@ -3824,6 +3828,7 @@ async function checkDeliveryParity() {
     await runAgentsSend(parseRunpaneArgs(['agents', 'send', '--panel', 'panel-1', '--text', 'Also run the linter', '--yes', '--json']));
     await runAgentsSend(parseRunpaneArgs(['agents', 'send', '--panel', 'panel-1', '--text', 'Also run the linter', '--yes']));
     await localControl.runPanesCreate(parseRunpaneArgs(['panes', 'create', '--repo', 'active', '--name', 'task', '--agent', 'claude', '--prompt', 'Start task', '--yes']));
+    await runAgentsSend(parseRunpaneArgs(['agents', 'send', '--panel', 'panel-2', '--text', 'stop', '--yes', '--json']));
   } finally {
     daemonClient.invokeDaemon = originalInvokeDaemon;
     console.log = originalConsoleLog;
@@ -3837,6 +3842,7 @@ async function checkDeliveryParity() {
   assert.strictEqual(printed[2].composer.ghostText, 'merge it');
   assert.deepStrictEqual(printed[3].delivery, queued);
   assert.strictEqual(printed[3].delivered, true);
+  assert.match(printed.at(-1).next, /^Nothing was typed\./);
   assert.ok(stdout.includes('Delivery: queued (transcript) — The agent sees this only after its current turn ends. Do not resend.'), stdout.join('\n'));
   assert.ok(stdout.includes('Delivered to panel-1 (queued, from the transcript).'), stdout.join('\n'));
   assert.ok(stdout.includes('  Delivery: taken (argv)'), stdout.join('\n'));

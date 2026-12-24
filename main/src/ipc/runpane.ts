@@ -433,6 +433,8 @@ const CLAUDE_INPUT_WAIT_TIMEOUT_MS = 15_000;
 const CLAUDE_UI_QUIET_MS = 3_000;
 // After a bracketed paste, Enter waits for the agent to stop drawing it.
 const PASTE_SETTLE_QUIET_MS = 300;
+/** How long an agent's menu gets to show that it took a key. */
+const KEY_REACTION_TIMEOUT_MS = 3_000;
 const PASTE_SETTLE_MAX_MS = 2_000;
 const CODEX_PASTE_ECHO_TIMEOUT_MS = 3_000;
 const MAX_CREATE_SUBMIT_ATTEMPTS = 3;
@@ -1940,7 +1942,9 @@ export function registerRunpaneHandlers(
       // T-104: one agent's tab writing to another gets an id (M-n) and a reply line; the person's text goes as typed.
       const messages = services.agentMessageService;
       const callerPanelId = paneCommandCaller()?.panelId;
-      const isMessage = !normalized.fromPane && messages?.isAgentMessage({
+      // One key answers a terminal agent's question: no message, so nothing is added to it.
+      const isKey = panel.type !== 'chat' && !normalized.asFilePointer && !typesWords(normalized.input);
+      const isMessage = !normalized.fromPane && !isKey && messages?.isAgentMessage({
         callerPanelId, receiverPanelId: panel.id, body: normalized.input, source: normalized.source,
       }) === true;
       // A file-pointer message writes its prompt file first, so the line the tab shows (`Read and follow <path>`)
@@ -2088,7 +2092,25 @@ export function registerRunpaneHandlers(
     if (normalized.interrupt && !normalized.input.trim()) return blocked('An interrupt submission needs replacement text; no input was sent.');
 
     let beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
+    // In a question or menu, typed words press its shortcut keys and Enter picks an option. One key is an answer to it,
+    // but not when it answers something else: an approval card's answer (fromPane) or a message only an agent may get.
+    const answersQuestion = !typesWords(normalized.input) && !normalized.asFilePointer && !normalized.fromPane && !normalized.agentOnly && !agentOnlySubmits.has(panel.id);
+    // Codex's security banner takes words as a message, and a digit before them as a choice.
+    const startsWithDigit = !normalized.asFilePointer && /^\d/u.test(normalized.input.trim());
+    const typesOverQuestion = (screen: RunpanePanelScreenResult) => !answersQuestion && !normalized.interrupt
+      && (showsAgentQuestion(panel.id, screen.text, screenAgentType(screen)) || (startsWithDigit && showsCodexSecurityBanner(screen.text, screenAgentType(screen))));
+    const overQuestion = () => blocked(
+      `${agentLabel(screenAgentType(beforeScreen) ?? '')} is asking a question or showing a menu, where typed words could pick an answer, so Pane typed nothing. Answer it first, then send this again.`,
+    );
+    // Pane answers Claude's folder trust for a Session's own folder itself; the wait below is for the input box after it.
+    const personMustAnswer = (screen: RunpanePanelScreenResult) => typesOverQuestion(screen) && !terminalPanelManager.answersTrustPrompt(panel.id, screen.text);
+    if (personMustAnswer(beforeScreen)) return overQuestion();
     reserve(beforeScreen);
+    const key = normalized.input.trim();
+    if (answersQuestion && key && !normalized.interrupt && showsAgentQuestion(panel.id, beforeScreen.text, screenAgentType(beforeScreen))) {
+      if (!beforeDelivery()) return notAgent();
+      return answerWithKey(panel, key, beforeScreen);
+    }
     const wslContext = sessionWslContext(services, panel.sessionId);
     const pointer = normalized.asFilePointer
       ? await writeAgentPromptFile(panel.sessionId, stripTrailingNewlines(normalizePromptNewlines(normalized.input)), {
@@ -2096,6 +2118,8 @@ export function registerRunpaneHandlers(
         attachments: normalized.attachments,
       })
       : undefined;
+    // A question can open while the files are written.
+    if (pointer && personMustAnswer(await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT))) return overQuestion();
     const promptFields = pointerResultFields(pointer);
     const submittedText = pointer
       ? pointerLine(pointer, wslContext)
@@ -2158,6 +2182,7 @@ export function registerRunpaneHandlers(
         screen => screen.composer.isPresent ||
           (screen.state.isAlternateScreen === true && !panelHasOutputWithin(panel.id, CLAUDE_UI_QUIET_MS)),
       );
+      if (typesOverQuestion(beforeScreen)) return overQuestion();
     }
     const stagesComposer = beforeScreen.composer.isPresent && (agentType === 'claude' ||
       agentType === 'codex');
@@ -2168,6 +2193,7 @@ export function registerRunpaneHandlers(
       if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
       const wanted = agentOnlySubmits.get(panel.id);
       let mayPressEnter: (() => boolean) | undefined;
+      let questionOpened = false;
       let staged: Pick<StagedComposerText, 'inputBytes'> = { inputBytes: 0 };
       if (wanted) {
         const shows = composerFor(panel.id, stagedInput);
@@ -2179,6 +2205,12 @@ export function registerRunpaneHandlers(
         mayPressEnter = ready;
       } else {
         staged = await stageComposerText(panel, agentType, stagedInput);
+        // A question that opened meanwhile must not take the Enter as its answer.
+        mayPressEnter = () => {
+          const now = terminalPanelManager.getTerminalSnapshot(panel.id);
+          questionOpened = showsAgentQuestion(panel.id, now?.screenText ?? '', now?.agentType ?? agentType, stagedInput);
+          return !questionOpened;
+        };
       }
       const submission = await submitComposerForPanel(panel, normalized.interrupt ? 'enter' : 'auto', {
         cwd: sessionManager.getSession(panel.sessionId)?.worktreePath,
@@ -2195,7 +2227,9 @@ export function registerRunpaneHandlers(
         verification: submission.verification,
         delivery: submission.delivery,
         sentAt: submission.sentAt,
-        blocked: submission.blocked,
+        blocked: questionOpened && submission.blocked && submission.inputBytes === 0
+          ? { ...submission.blocked, kind: 'agent-prompt', message: `${agentLabel(agentType)} opened a question or menu while Pane typed the text, so Pane did not press Enter. The text may still be in the input box: check the screen, have the question answered, then send what is left with \`panels submit-composer\`.` }
+          : submission.blocked,
         ...promptFields,
         warnings,
         nextCommand: submission.nextCommand,
@@ -2317,9 +2351,20 @@ export function registerRunpaneHandlers(
         throw new Error(`Terminal panel ${panel.id} is not initialized`);
       }
 
-      return submitComposerForPanel(panel, normalized.strategy, {
+      const askingAgent = () => {
+        const now = terminalPanelManager.getTerminalSnapshot(panel.id);
+        const agentType = now?.agentType ?? detectAgentFromScreen(now?.screenText ?? '');
+        return showsAgentQuestion(panel.id, now?.screenText ?? '', agentType) ? agentType : undefined;
+      };
+      const result = await submitComposerForPanel(panel, normalized.strategy, {
         cwd: sessionManager.getSession(panel.sessionId)?.worktreePath,
-      });
+      }, undefined, () => askingAgent() === undefined);
+      const asking = result.blocked && result.inputBytes === 0 ? askingAgent() : undefined;
+      if (!asking || !result.blocked) return result;
+      return { ...result, blocked: {
+        ...result.blocked, kind: 'agent-prompt',
+        message: `${agentLabel(asking)} is asking a question or showing a menu, where Enter would pick the marked option, so Pane pressed nothing. Have it answered with \`panels input --keys\`, then run this again.`,
+      } };
     }, result => ({
       paneId: result.paneId,
       panelId: result.panelId,
@@ -3469,7 +3514,7 @@ async function submitCreateInitialInput(
 
   if (!readiness.ok) {
     // A prompt the person can answer, or an agent still starting, gets the message once it is ready.
-    if (readiness.blocked || readiness.state.agentType) {
+    if (readiness.blocked || (readiness.state.agentType && readiness.reason?.code !== 'command-exited')) {
       await clearInitialInputSentPremark(panel);
       terminalPanelManager.deliverPendingInitialInput(panel.id);
       return {
@@ -3661,9 +3706,15 @@ async function submitCreateComposerInput(
     nextCommand,
   });
 
+  let questionOpened = false;
   for (let attempt = 1; attempt <= MAX_CREATE_SUBMIT_ATTEMPTS; attempt += 1) {
-    attempts = attempt;
     const beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
+    questionOpened = showsAgentQuestion(panel.id, beforeScreen.text, tool.agent, input);
+    if (questionOpened) {
+      lastVerdict = 'staged';
+      break;
+    }
+    attempts = attempt;
     const outputGenerationBeforeSubmit = terminalPanelManager.getOutputGeneration(panel.id);
     terminalPanelManager.emit('initial-input-delivery', panel.id);
     terminalPanelManager.writeToTerminal(panel.id, submit.input);
@@ -3747,7 +3798,11 @@ async function submitCreateComposerInput(
     staged: lastVerdict === 'staged',
     attempts,
     sentAt: new Date().toISOString(),
-    blocked: {
+    blocked: questionOpened ? {
+      kind: 'agent-prompt',
+      message: `${agentLabel(tool.agent ?? '')} opened a question or menu while Pane typed the starting message, so Pane did not press Enter. Have the question answered, then send what is in the input box with \`panels submit-composer\`.`,
+      suggestedCommand: nextCommand,
+    } : {
       kind: 'submission_unverified',
       message: `Pane could not verify composer submission after ${attempts} attempt${attempts === 1 ? '' : 's'}; no further submit was sent without stable staged-text evidence.`,
       suggestedCommand: nextCommand,
@@ -4644,6 +4699,11 @@ function panelWaitResult(
   };
 }
 
+/** Codex 0.160 draws this over a live composer: a typed prompt would continue past it, a leading digit would choose. */
+function showsCodexSecurityBanner(text: string, agentType: RunpaneAgentId | undefined): boolean {
+  return (agentType === 'codex' || /codex/i.test(text)) && /^\s*[›❯>]?\s*\d+\.\s*Set up security\s*$/im.test(text) && /esc to dismiss/i.test(text);
+}
+
 function detectPanelBlocker(
   text: string,
   agentType: RunpaneAgentId | undefined,
@@ -4687,8 +4747,7 @@ function detectPanelBlocker(
     };
   }
 
-  // Codex 0.160 draws this over a live composer: a typed prompt would continue past it, a leading digit would choose.
-  if ((agentType === 'codex' || /codex/i.test(text)) && /^\s*[›❯>]?\s*\d+\.\s*Set up security\s*$/im.test(text) && /esc to dismiss/i.test(text)) {
+  if (showsCodexSecurityBanner(text, agentType)) {
     // Quote the banner itself, not the composer under it.
     const banner = text.slice(text.search(/^.*Set up security/im)).split(/(?<=esc to dismiss.*)\n/i)[0] ?? text;
     return {
@@ -5113,6 +5172,44 @@ interface ComposerVerification {
 /** The panel's agent, or the agent its screen shows before Pane has confirmed it. */
 function screenAgentType(screen: RunpanePanelScreenResult): RunpaneAgentId | undefined {
   return screen.state.agentType ?? detectAgentFromScreen(screen.text);
+}
+
+/**
+ * This agent asks a question or shows a menu. False for a program that is no known agent, and once the shell is back.
+ * `typed` is what Pane has just put in the input box, which may quote a question.
+ */
+function showsAgentQuestion(panelId: string, text: string, agentType: RunpaneAgentId | undefined, typed?: string): boolean {
+  return terminalPanelManager.showsQuestion(panelId, { text, agentType }, typed);
+}
+
+/** More than one key: typed into a question, it would press that question's shortcut keys. */
+function typesWords(input: string): boolean {
+  return [...input.trim()].length > 1;
+}
+
+/**
+ * Presses one key in an agent's question. Most take it at once. Enter follows only where the key moved the marker
+ * to another option of the same question, so it never picks one the key did not name, and never answers the next question.
+ */
+async function answerWithKey(panel: ToolPanel, key: string, before: RunpanePanelScreenResult): Promise<RunpanePanelSubmitResult> {
+  terminalPanelManager.writeToTerminal(panel.id, key);
+  await waitForPanelScreen(panel, screen => screen.text !== before.text, KEY_REACTION_TIMEOUT_MS);
+  await waitForPanelOutputQuiet(panel.id);
+  const after = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
+  const taken = after.text !== before.text;
+  const withoutMarker = (text: string) => text.replace(/[›❯→>]/gu, ' ').replace(/\s+/gu, ' ');
+  const confirms = taken && withoutMarker(after.text) === withoutMarker(before.text)
+    && showsAgentQuestion(panel.id, after.text, screenAgentType(after));
+  if (confirms) terminalPanelManager.writeToTerminal(panel.id, '\r');
+  return {
+    ok: taken, panelId: panel.id, paneId: panel.sessionId, inputBytes: Buffer.byteLength(key, 'utf8') + (confirms ? 1 : 0),
+    enter: 'cr', sequenceName: 'enter-cr', verifiedSubmitted: false, sentAt: new Date().toISOString(),
+    blocked: taken ? undefined : {
+      kind: 'agent-prompt', suggestedCommand: panelScreenCommand(panel.id),
+      message: `Pane pressed ${key} in the agent's question, and nothing on the screen changed. Pane did not press Enter, which would pick the marked option. Check the screen, then answer with \`panels input --keys\`.`,
+    },
+    nextCommand: panelScreenCommand(panel.id),
+  };
 }
 
 /**

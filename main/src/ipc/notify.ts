@@ -440,7 +440,9 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
   try {
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
     if (wanted?.() === false) return 'busy';
-    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, wanted)),
+    // Text an earlier try left in the input box, as when a question opened, is sent from there and never typed twice.
+    const left = !wanted && panel.type !== 'chat' && composerFor(panelId, text) === 'holds';
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, left ? () => true : wanted)),
       boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string) }));
     if (result?.ok === false) return 'busy';
     return wanted && panel.type === 'chat' && result?.operationId && await chatRefused(panelId, result.operationId) ? 'busy' : 'delivered';
