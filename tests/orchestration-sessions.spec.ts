@@ -2452,6 +2452,8 @@ async function openEmptySide(page: Page, options: Parameters<typeof installSessi
   await page.getByTestId('orchestration-session-other').click();
   const side = page.getByTestId('held-split-placeholder');
   await expect(side).toBeVisible();
+  // An opening Session's terminal takes focus last, from a button focused before it.
+  await expect(page.locator('[data-panel-group-id] .xterm-helper-textarea').first()).toBeFocused();
   return side;
 }
 
@@ -4359,16 +4361,19 @@ test('Escape the moment Pane asks about a changed trigger keeps editing', async 
   const { openSaved, message, discardEdits } = await openTriggerForms(page);
   await openSaved();
   await message.fill('Import the price list');
-  const pressed = page.evaluate(() => new Promise<void>(resolve => {
-    document.addEventListener('focusin', function press({ target }) {
-      if (!(target instanceof HTMLElement) || target.textContent !== 'Keep editing') return;
-      document.removeEventListener('focusin', press);
-      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      resolve();
-    });
+  // Listening before the click is sent: sent together, the click can reach the page first.
+  const listening = await page.evaluateHandle(() => ({
+    pressed: new Promise<void>(resolve => {
+      document.addEventListener('focusin', function press({ target }) {
+        if (!(target instanceof HTMLElement) || target.textContent !== 'Keep editing') return;
+        document.removeEventListener('focusin', press);
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        resolve();
+      });
+    }),
   }));
   await page.mouse.click(4, 400);
-  await pressed;
+  await listening.evaluate(({ pressed }) => pressed);
   await expect(discardEdits).toHaveCount(0);
   await expect(message).toHaveValue('Import the price list');
 });
