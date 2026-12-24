@@ -2452,6 +2452,8 @@ async function openEmptySide(page: Page, options: Parameters<typeof installSessi
   await page.getByTestId('orchestration-session-other').click();
   const side = page.getByTestId('held-split-placeholder');
   await expect(side).toBeVisible();
+  // An opening Session's terminal takes focus last, from a button focused before it.
+  await expect(page.locator('[data-panel-group-id] .xterm-helper-textarea').first()).toBeFocused();
   return side;
 }
 
