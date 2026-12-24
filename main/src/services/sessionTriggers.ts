@@ -5,8 +5,7 @@ import {
 } from '../../../shared/types/sessionTrigger';
 import { SESSION_WHEN_MAX_MS } from '../../../shared/utils/sessionWhen';
 import { PaneError, reasonOf } from '../../../shared/paneError';
-import { describeSchedule, scheduleFromCron } from '../../../shared/utils/loopSchedule';
-import { nextLoopRun, previewLoopSchedule } from './loops/loopSchedule';
+import { describeCron, nextLoopRun, previewLoopSchedule } from './loops/loopSchedule';
 
 /** A run noticed this late was missed: the computer slept or Pane was closed. The timer itself is at most a minute late. */
 const AWAY_MS = 2 * 60_000;
@@ -108,7 +107,7 @@ export function computedTrigger(trigger: SessionTrigger, now: number): SessionTr
   return {
     ...trigger,
     nextRunAt: next === null ? undefined : new Date(next).toISOString(),
-    scheduleText: trigger.cron === undefined ? 'Once' : describeSchedule(scheduleFromCron(trigger.cron)) ?? `Cron ${trigger.cron}`,
+    scheduleText: trigger.cron === undefined ? 'Once' : describeCron(trigger.cron),
   };
 }
 

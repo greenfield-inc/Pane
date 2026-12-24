@@ -1171,9 +1171,9 @@ machines**). The dialog opens on **Once**:
   2:00 PM · in 2 d").
 - **Repeats:** the message, then **Repeat** (hourly, daily, every weekday,
   weekly on chosen days, monthly) and **At**, with the next two runs under them.
-  Pane shows schedules in words; there is no cron in the app. A trigger set on
-  the command line with a cron the menu can't show keeps its schedule, shown in
-  words, until you pick another.
+  Pane shows these in words. A trigger set on the command line with a cron the
+  menu can't show keeps its schedule until you pick another, shown in words
+  ("Daily at 9:00 AM and 5:00 PM") or, when it has none, as its cron.
 
 The message box is the chat's own: `@` for files and Sessions, `/` and `$` for
 skills and commands, so "Run /weekly-report for @docs/plan.md" every Monday
@@ -1269,8 +1269,9 @@ name.
 
 Click a tile to show only its Sessions, in this window; **New** then starts a
 Session in that group. An amber dot means something in the group waits on you.
-Drag a Session onto a tile to move it there (onto **All** to take it out); a
-Session is in at most one group. Drag tiles to reorder them. In All machines
+Drag a Session onto a tile to move it there (onto **All** to take it out), or
+choose **Move to group** in the Session's menu; a Session is in at most one
+group. Drag tiles to reorder them. In All machines
 the tiles gather the Sessions of every machine.
 
 Click the chosen tile again, or any tile's •••, for the group's page: its
@@ -2196,7 +2197,8 @@ keeps its panel and conversation: `runpane panels pause --panel <panel-id>
 --yes`, `runpane panes pause --pane <pane-id> --yes`, or `runpane sessions
 pause --session <session-id>` for the terminal tabs of the Session's chat and
 every Pane in it. Pause leaves a chat tab running: the result counts it in
-`chatTabsNotPaused` and says so, and `panels pause` refuses one. Auto-pause
+`chatTabsNotPaused` and says so, and `panels pause` refuses one. **Pause
+Session** in the Session's menu is off while the Session has only chat tabs. Auto-pause
 (Settings > Pause) does stop the agent of a chat tab idle for
 `chatIdleReleaseMinutes` (30 by default), outside the Pane on screen and never
 while it works, holds a queued message or waits on the person. Opening the tab

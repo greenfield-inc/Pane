@@ -20,6 +20,7 @@ import { registerStartupNotice } from './ipc/startup-notice';
 import { hasHeadlessDaemonLaunchArg, hasRemoteSetupLaunchArg } from './utils/runtimeMode';
 import { getAppDirectory } from './utils/appDirectory';
 import { keepTestLaunchInactive, raiseWindow, showAtLaunch } from './utils/windowActivation';
+import { withTimeoutFallback } from './utils/withTimeout';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { boundary, decodeBoundary } from '../../shared/validation/boundaryDecoder';
@@ -2152,6 +2153,14 @@ if (launchRemoteSetup) {
   }, 30_000);
 
   try {
+    // app.exit ends the page without its `beforeunload`, where it saves what it holds for a moment: the last words
+    // typed in a group, a split just made, approvals archived with Undo still showing. A page that hangs isn't waited for.
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await withTimeoutFallback(
+        mainWindow.webContents.executeJavaScript("void window.dispatchEvent(new Event('beforeunload'))").catch(() => undefined), 1_000, undefined,
+      );
+    }
+
     if (paneDaemonHost?.paneDaemonServer) {
       logToFile('Stopping local daemon server early');
       console.log('[Main] Stopping local daemon server early...');
