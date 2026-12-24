@@ -374,6 +374,37 @@ test('going back from an approval of the Pane you were in shows the tab you had 
   await expect.poll(() => focusPlace(page)).toMatchObject({ group: 'g-left' });
 });
 
+test('going back from Approvals leaves a tab alone that was moved to another split meanwhile', async ({ page }) => {
+  const [asked] = notifyFixture().items;
+  const splits = (left: object, right: object) => ({ ...layout, root: { ...layout.root, children: [{ type: 'group', id: 'g-left', ...left }, { type: 'group', id: 'g-right', ...right }] } });
+  await openFixture(page, {
+    approvals: true,
+    mock: {
+      initialPanels: [terminal('dock', 'Terminal', 0), terminal('alpha', 'Alpha', 1), terminal('beta', 'Beta', 2), terminal('gamma', 'Gamma', 3, true)],
+      initialLayout: splits({ panelIds: ['alpha', 'gamma'], activePanelId: 'gamma' }, { panelIds: ['beta'], activePanelId: 'beta' }),
+      notifySnapshot: { ...notifyFixture(), items: [{ ...asked, source: { paneId: 'nav-a', panelId: 'alpha', name: 'auth-refactor', agent: 'Claude' } }] },
+    },
+  });
+  await pressApprovalsKey(page);
+  await page.getByRole('tab', { name: 'auth-refactor\'s tab', exact: true }).click();
+  await expect(page.locator('[data-panel-group-id="g-left"]').getByRole('tab', { name: 'Alpha', exact: true })).toHaveAttribute('aria-selected', 'true');
+  // Gamma goes to the right split, as dropping its tab there does.
+  await page.evaluate(async moved => {
+    const modulePath = ['/src/stores', 'panelStore.ts'].join('/');
+    // SAFETY: Vite serves this known application module, whose exported store shape is declared here for the browser callback.
+    const { usePanelStore } = await import(modulePath) as { usePanelStore: { getState(): { setLayout(sessionId: string, next: object): void } } };
+    usePanelStore.getState().setLayout('nav-a', moved);
+  }, splits({ panelIds: ['alpha'], activePanelId: 'alpha' }, { panelIds: ['beta', 'gamma'], activePanelId: 'gamma' }));
+  await pressApprovalsKey(page);
+  await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+
+  // The right split shows Beta again, and nothing puts Gamma over it.
+  const beta = page.locator('[data-panel-group-id="g-right"]').getByRole('tab', { name: 'Beta', exact: true });
+  await expect(beta).toHaveAttribute('aria-selected', 'true');
+  await page.waitForTimeout(500);
+  await expect(beta).toHaveAttribute('aria-selected', 'true');
+});
+
 test('Esc leaves Approvals for where you were, but not while an answer is being typed', async ({ page }) => {
   await openFixture(page, { approvals: true });
   await page.locator('[data-panel-group-id="g-left"] .xterm-helper-textarea').focus();

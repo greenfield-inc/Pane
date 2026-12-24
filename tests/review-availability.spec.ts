@@ -248,7 +248,7 @@ test('Legacy GitHub review preference stays local and opens the PR in Browser', 
 });
 
 declare global {
-  interface Window { __gitRefreshReads: { graph: number; diff: number }; __diffLines: number }
+  interface Window { __gitRefreshReads: { graph: number; diff: number }; __diffLines: number; __failedReads?: number }
 }
 
 for (const view of ['graph', 'diff'] as const) {
@@ -313,6 +313,10 @@ test('an open diff stays where it was read to while an agent changes files, and 
       const getFileDiff = window.electronAPI.sessions.getFileDiff;
       window.electronAPI.sessions.getFileDiff = async (...args) => {
         const answer = await getFileDiff(...args);
+        if (window.__failedReads !== undefined) {
+          window.__failedReads += 1;
+          return { success: false, error: 'Git could not read it.' };
+        }
         const added = Array.from({ length: window.__diffLines }, (_, line) => `+const line${line} = ${line};`);
         return answer.data ? { ...answer, data: { ...answer.data, status: 'changed' as const, patch: ['--- a/src/review.ts', '+++ b/src/review.ts', `@@ -0,0 +1,${added.length} @@`, ...added, ''].join('\n') } } : answer;
       };
@@ -331,6 +335,16 @@ test('an open diff stays where it was read to while an agent changes files, and 
   });
   await expect(line(319)).toBeAttached();
   await expect(line(200)).toBeInViewport();
+
+  // A read that fails takes nothing off the screen.
+  await page.evaluate(() => {
+    window.__failedReads = 0;
+    window.dispatchEvent(new CustomEvent('git-status-updated', { detail: { sessionId: 'review-session', gitStatus: { state: 'modified', filesChanged: 3 } } }));
+  });
+  await expect.poll(() => page.evaluate(() => window.__failedReads)).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  await expect(line(200)).toBeInViewport();
+  await page.evaluate(() => { delete window.__failedReads; });
 
   // Read to its end, a diff that gets shorter stays at its end.
   await line(319).scrollIntoViewIfNeeded();

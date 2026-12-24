@@ -101,14 +101,14 @@ export function DiffTabView({ sessionId, filePath, diffRef, scrollPosition, onSt
         while (resultCache.size > MAX_CACHE_ENTRIES) resultCache.delete(resultCache.keys().next().value!);
       }
     }).catch(cause => {
-      if (owned === requestId.current) {
-        setLoadState({
-          key: requestKey,
-          result: null,
-          loading: false,
-          error: cause instanceof Error ? cause.message : 'Failed to load diff',
-        });
-      }
+      if (owned !== requestId.current) return;
+      // One failed read doesn't take away the diff on screen: the next change reads it again.
+      setLoadState(({ key, result: shown }) => ({
+        key: requestKey,
+        result: key === requestKey ? shown : null,
+        loading: false,
+        error: cause instanceof Error ? cause.message : 'Failed to load diff',
+      }));
     });
   }, [filePath, normalized, reloadTick, requestKey, sessionId]);
 
@@ -142,7 +142,7 @@ export function DiffTabView({ sessionId, filePath, diffRef, scrollPosition, onSt
         </div>
       </div>
       <KeptScroll key={requestKey} at={scrollPosition} onScrolled={scrollTop => onStateChange?.({ scrollPosition: scrollTop })} className="min-h-0 flex-1 overflow-auto">
-        {error && !(loading && !result) ? <div role="alert" className="m-4 rounded border border-status-error/30 bg-status-error/10 p-4 text-sm text-text-primary">{error}</div>
+        {error && !result ? <div role="alert" className="m-4 rounded border border-status-error/30 bg-status-error/10 p-4 text-sm text-text-primary">{error}</div>
           : <SkeletonSwap loading={loading && !result} skeleton={<DiffSkeleton />}>{
             !result || result.status === 'no-longer-changed' ? <div className="p-4 text-sm text-text-tertiary">{filePath} is no longer changed in {diffRefLabel(diffRef)}.</div>
               : result.file.isBinary ? <div data-find-empty="" className="p-4 text-sm text-text-secondary">Binary file</div>

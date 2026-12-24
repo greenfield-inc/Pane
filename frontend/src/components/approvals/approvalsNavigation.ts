@@ -65,16 +65,17 @@ function frontTabOf(groupId: string | null | undefined): FrontTab | null {
 /**
  * Brings the tabs you left back to the front, where an approval's own tab took their place or is about to.
  * Says whether they all are. A Pane or Session takes one request at a time, once its layout has loaded, so
- * this is called again until then. A tab or split closed since has nothing to come back to.
+ * this is called again until then. A tab or split closed since, or a tab moved to another split, has nothing to come back to.
  */
 function bringBack(fronts: readonly FrontTab[]): boolean {
   const asked = new Set<string>();
   for (const { groupId, sessionId, panelId } of fronts) {
     const store = usePanelStore.getState();
     const request = store.activationRequests[sessionId];
-    const now = frontTabOf(groupId);
-    const gone = !now || !store.panels[sessionId]?.some(panel => panel.id === panelId);
-    if (gone || (now.panelId === panelId && !request)) continue;
+    const layout = store.layouts[sessionId];
+    const split = layout ? findGroup(layout.root, groupId) : null;
+    if (!split?.panelIds.includes(panelId) || !store.panels[sessionId]?.some(panel => panel.id === panelId)) continue;
+    if (split.activePanelId === panelId && !request) continue;
     if (!asked.has(sessionId) && !fronts.some(front => front.panelId === request?.panelId)) store.requestActivation({ sessionId, panelId });
     asked.add(sessionId);
   }

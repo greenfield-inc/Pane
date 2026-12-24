@@ -12,6 +12,7 @@ interface KeptScrollProps {
  * A preview's scroller, which stays where it was read to: after a look at another tab, and while a newer
  * version draws in place of the one on screen. Text still drawing is too short to stand at that place, or
  * grows above it, and the browser moves the scroll each time; until the person scrolls, the place is put back.
+ * The place is a distance from the top, not a line: text added above it moves the lines that show there.
  */
 export function KeptScroll({ at = 0, onScrolled, className, children }: KeptScrollProps) {
   const box = useRef<HTMLDivElement>(null);
