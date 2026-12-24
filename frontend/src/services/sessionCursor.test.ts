@@ -411,7 +411,7 @@ describe("another machine's Sessions under the cursor (T-116 PR 6)", () => {
     cursor.showSessionAtCursor('y', 'build');
     vi.advanceTimersByTime(1000);
     expect(machineRead).toHaveBeenCalledTimes(1);
-    expect(machineRead).toHaveBeenCalledWith('build', 'orchestration-sessions:peek', [{ sessionId: 'y' }, { chatTabs: true, chatAgents: true }]);
+    expect(machineRead).toHaveBeenCalledWith('build', 'orchestration-sessions:peek', [{ sessionId: 'y' }, { chatTabs: true, chatAgents: true, computerTabs: true }]);
   });
 
   it("fills a mirrored Session's newest 200 messages with one host read once the cursor rests, and none for rows passed over", async () => {
@@ -422,7 +422,7 @@ describe("another machine's Sessions under the cursor (T-116 PR 6)", () => {
     cursor.showSessionAtCursor('c', 'build');
     vi.advanceTimersByTime(1000);
     expect(machineRead).toHaveBeenCalledTimes(1);
-    expect(machineRead).toHaveBeenCalledWith('build', 'orchestration-sessions:peek', [{ sessionId: 'c' }, { chatTabs: true, chatAgents: true }]);
+    expect(machineRead).toHaveBeenCalledWith('build', 'orchestration-sessions:peek', [{ sessionId: 'c' }, { chatTabs: true, chatAgents: true, computerTabs: true }]);
   });
 
   it('reads a Session the mirror answers it no longer holds once, not again and again', async () => {

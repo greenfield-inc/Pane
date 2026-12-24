@@ -33,6 +33,7 @@ import type {
   RemotePaneConnectionProfile,
 } from '../../../shared/types/remoteDaemon';
 import type { TailnetMachineList, WorkspaceAccessSummary, WorkspaceAccessUpdate } from '../../../shared/types/workspaceAccess';
+import type { ComputerScreensApi } from '../../../shared/types/computerScreen';
 import type { MachineCommand, MachineConnectionsEvent, MachineLatency, MachineReadChannel, MachineResult, MachineState } from '../../../shared/types/machineConnections';
 import type { GlassesAccessState, GlassesRevokeEverywhereResult } from '../../../shared/types/glasses';
 import type {
@@ -972,6 +973,9 @@ interface ElectronAPI {
     onState: (callback: (state: RemoteScreenNoticeState) => void) => () => void;
     act: (action: RemoteScreenNoticeAction) => void;
   };
+
+  /** Other computers' screens shown as tabs; absent in a browser. */
+  computerScreens?: ComputerScreensApi;
 
   // Every machine the desktop knows, addressed by id: LOCAL_MACHINE_ID for this computer, else a saved profile id
   machines: {

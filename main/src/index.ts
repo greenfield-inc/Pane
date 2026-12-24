@@ -31,7 +31,7 @@ const launchRemoteSetup = hasRemoteSetupLaunchArg();
 
 // Fix GTK 2/3 and GTK 4 conflict on Linux (Electron 36 issue)
 // This MUST be done before importing electron
-import { app, powerMonitor, protocol } from 'electron';
+import { app, clipboard, powerMonitor, protocol } from 'electron';
 // Imported here, before its use below: the compiled requires run in this order.
 import { APPROVAL_PAGE_SCHEME } from '../../shared/types/approvalPage';
 
@@ -175,6 +175,8 @@ import { readTailscaleStatus, tailnetLoginMatches, tailnetRelayKey } from './ser
 import { MACHINE_MIRROR_FOLDER } from '../../shared/types/machineMirror';
 import { RemoteMemberEvents } from './services/remoteMemberEvents';
 import { registerMachineConnectionHandlers } from './ipc/machineConnections';
+import { registerComputerScreenHandlers } from './ipc/computerScreens';
+import { ComputerScreens } from './services/computerScreens';
 import { registerMachineMirrorHandlers, type MachineMirrorHandlers } from './ipc/machineMirror';
 import { followSavedMachines, prepareNotifyForQuit } from './ipc/notify';
 import { LeaderboardService } from './services/leaderboardService';
@@ -523,12 +525,21 @@ async function markAgentsInterrupted(): Promise<Map<string, string[]>> {
   return interrupted;
 }
 
+/** Other computers' screens this window shows, and whether one of them has the window's keyboard. */
+let computerScreens: ComputerScreens | undefined;
+let computerHasKeys = false;
+
 const withoutQueryOrHash = (url: string): string => url.split(/[?#]/u)[0];
+
+/** Whether Pane's own page in its main window sent this, not a page a link opened there or a frame in it. */
+function sentByPane(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  const frame = event.senderFrame;
+  return frame !== null && frame === mainWindow?.webContents.mainFrame && withoutQueryOrHash(frame.url) === paneDocument;
+}
 
 /** "Quit and stop agents" from the sidebar. A page a link opened in Pane's window, or a frame in it, can't end agents. */
 function quitFromSidebar(event: Electron.IpcMainInvokeEvent): void {
-  const frame = event.senderFrame;
-  if (!frame || frame !== mainWindow?.webContents.mainFrame || withoutQueryOrHash(frame.url) !== paneDocument) {
+  if (!sentByPane(event)) {
     throw new PaneError('ERR_QUIT_SENDER', 'Only Pane itself can quit and stop agents, and another page asked. Nothing was stopped.', 'Quit Pane from its own menu.');
   }
   quitWithoutAsking();
@@ -1139,7 +1150,13 @@ async function createWindow() {
   const menuKeys = createMenuKeyState();
   // A reloaded window has no focus until its tabs report it again.
   mainWindow.webContents.on('did-finish-load', () => { focusedBrowserTab = undefined; });
+  // The page that showed other computers' screens is going.
+  mainWindow.webContents.on('did-start-navigation', (details) => { if (details.isMainFrame && !details.isSameDocument) computerScreens?.closeAll(); });
+  mainWindow.webContents.on('render-process-gone', () => computerScreens?.closeAll());
+  mainWindow.webContents.on('destroyed', () => computerScreens?.closeAll());
   mainWindow.webContents.on('before-input-event', (event, input) => {
+    // Another computer's screen has the keyboard: every key goes to the page, which sends it there.
+    if (computerHasKeys) return;
     // Keys after ones a page caught wait behind them, so the person's text arrives in order.
     const key = heldKey(input);
     if (key && keyHold.windowKey(key)) {
@@ -1606,6 +1623,16 @@ async function initializeServices() {
     // A Session started with a profile on another computer runs that computer's copy, brought up to date first.
     beforeCreateSession: (machineId, plugin) => profileSync()?.bringCurrent(plugin, machineId) ?? Promise.resolve(),
   });
+  computerScreens = new ComputerScreens({
+    machines: machineConnections,
+    clipboard,
+    emit: event => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('computer-screen:event', event); },
+    keysChanged: (on) => {
+      computerHasKeys = on;
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.setIgnoreMenuShortcuts(on);
+    },
+  });
+  registerComputerScreenHandlers(ipcMain, computerScreens, sentByPane);
   // This computer's own Sessions list beside the mirrored machines, for its rows in a window showing another machine (T-116 D-20).
   machineMirrorHandlers = registerMachineMirrorHandlers(ipcMain, () => machineMirror, machineConnections, {
     index: async () => (await paneDaemonHost?.services.sessionSnapshots?.index()) ?? [],

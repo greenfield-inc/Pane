@@ -7,7 +7,9 @@ import { DEFAULT_SETTINGS_PREFERENCES } from '../../../types/settings';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, '\'').replace(/\s+/g, ' ');
 
-function render(config: AppConfig, platform = 'darwin'): string {
+const render = (config: AppConfig, platform?: string) => text(markup(config, platform));
+
+function markup(config: AppConfig, platform = 'darwin'): string {
   const persistence: SettingsPersistence = {
     config,
     isLoading: false,
@@ -21,7 +23,7 @@ function render(config: AppConfig, platform = 'darwin'): string {
     preferencesLoading: false,
     savePreference: () => Promise.resolve(true),
   };
-  return text(renderToStaticMarkup(<AdvancedSettings persistence={persistence} platform={platform} onDirtyChange={() => undefined} />));
+  return renderToStaticMarkup(<AdvancedSettings persistence={persistence} platform={platform} onDirtyChange={() => undefined} />);
 }
 
 describe('the Profiles switch', () => {
@@ -32,12 +34,17 @@ describe('the Profiles switch', () => {
   });
 });
 
-describe('the remote screen switch', () => {
-  it('is offered on a Mac, off until turned on', () => {
-    expect(render({})).toContain('Use this Mac from your phone (experimental)');
+describe('the remote screen switches', () => {
+  const PHONE = 'Use this Mac from your phone';
+  const COMPUTERS = 'Use this Mac from your other computers';
+
+  it('are two on a Mac, each off until turned on', () => {
+    const checked = (config: AppConfig, label: string) => new RegExp(`aria-label="${label}" aria-checked="(true|false)"`).exec(markup(config))?.[1];
+    expect([checked({}, PHONE), checked({}, COMPUTERS)]).toEqual(['false', 'false']);
+    expect([checked({ remoteScreenEnabled: true }, PHONE), checked({ remoteScreenEnabled: true }, COMPUTERS)]).toEqual(['true', 'false']);
   });
 
-  it('is not offered on other systems', () => {
-    expect(render({}, 'win32')).not.toContain('Use this Mac from your phone');
+  it('are not offered on other systems', () => {
+    expect(render({}, 'win32')).not.toContain('Use this Mac from');
   });
 });
