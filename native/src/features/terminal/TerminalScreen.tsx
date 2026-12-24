@@ -109,6 +109,8 @@ function isAgentTerminal(panel: ToolPanel): boolean {
   return (panel.state.customState as TerminalPanelState | undefined)?.isCliPanel === true;
 }
 
+const KEY_NOT_SENT = 'Key not sent: the computer did not answer. Press it again when connected.';
+
 /** Room for the Duo's sidebar button (a 44 pt round button, 8 pt from the edge) at the top left. */
 const DUO_SIDEBAR_BUTTON = 52;
 
@@ -973,11 +975,11 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
 
   const sendKey = (data: string) => {
     terminal.scrollToBottom();
-    // A key held behind this phone taking the size, which went unanswered, wasn't sent: say so.
-    void terminal.sendInput(data).catch((error: unknown) => {
+    // A key held behind this phone taking the size, which went unanswered, wasn't sent: say so, until one goes through.
+    void terminal.sendInput(data).then(() => { if (composer.notice === KEY_NOT_SENT) composer.setNotice(); }, (error: unknown) => {
       if (!(error instanceof PaneError) || error.code !== ERR_TERMINAL_SIZE_UNANSWERED) return;
       failureHaptic();
-      composer.setNotice('Key not sent: the computer did not answer. Press it again when connected.');
+      composer.setNotice(KEY_NOT_SENT);
     });
   };
   useEffect(() => {
@@ -1048,7 +1050,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     voice.clearError();
   };
   // A file's path goes in the box it was attached in, whichever tab is open once it has been copied.
-  const thisBox: UploadTarget = { card: `terminal:${panel.id}`, box: panel.id, paneId: panel.sessionId, start: () => ({ land: composer.insert, end: () => undefined, again: () => undefined }) };
+  const thisBox: UploadTarget = { card: `terminal:${panel.id}`, box: panel.id, paneId: panel.sessionId, start: () => ({ land: composer.insertLater(), end: () => undefined, again: () => undefined }) };
   // Files dropped on the box, pasted into it, sent from the keyboard or shared into Pane: upload each and insert its host path.
   const receiveFiles = (content: ReceivedContent) => {
     if (content.error) uploads.setPickError(content.error);

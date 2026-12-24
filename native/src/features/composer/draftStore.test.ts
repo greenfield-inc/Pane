@@ -93,3 +93,12 @@ it('publishes only to subscribers of the changed draft and keeps host keys separ
   expect(a).toBe(1);
   expect(store.read('host-B/pane/panel').text).toBe('');
 });
+
+it('drops what was said about a text once the box is emptied', () => {
+  const { store } = storeWith({ 'host/pane/A': 'fix the build' });
+  store.note('host/pane/A', 'Not sent.');
+  store.update('host/pane/A', 'fix the build now');
+  expect(store.read('host/pane/A').notice).toBe('Not sent.');
+  store.update('host/pane/A', '');
+  expect(store.read('host/pane/A').notice).toBeUndefined();
+});

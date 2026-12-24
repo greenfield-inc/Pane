@@ -39,7 +39,8 @@ export class DraftStore {
     const current = this.read(key);
     const text = typeof next === 'function' ? next(current.text) : next;
     if (text === current.text) return;
-    this.drafts.set(key, { ...current, text, revision: current.revision + 1 });
+    // What was said about the text goes once the box is emptied.
+    this.drafts.set(key, { ...current, text, revision: current.revision + 1, ...(text ? {} : { notice: undefined }) });
     this.storage.write(key, text);
     this.notify(key);
   }
