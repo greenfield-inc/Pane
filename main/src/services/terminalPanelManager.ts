@@ -156,8 +156,8 @@ const CODEX_SUBMIT_SEQUENCE = '\x1b[13;5u\r';
 // A launch command whose shell is back in the foreground this long after the
 // command was written has exited (or never started an agent).
 const LAUNCH_EXIT_GRACE_MS = 1500;
-/** Codex's footer: its model, then more after a dot. Shell themes draw that dot too (`repo · main $`), so the model has to be there. */
-const CODEX_FOOTER = /^\s*gpt-\d[\w.-]*(?: \w+)* · /u;
+/** Codex's footer: its model (`gpt-5.1-codex` or `GPT-6-Astra medium`), then more after a dot. Shell themes draw that dot too (`repo · main $`), so the model has to be there. */
+const CODEX_FOOTER = /^\s*gpt-\d[\w.-]*(?: \w+)* · /iu;
 /**
  * The screen ends in a shell's empty prompt: its last line ends in `$`, `%`, `#` or `>`, or starts or ends in a theme's
  * `❯` or `➜`. Codex's own is `›`, with its footer below: `45%`, or its model and folder (`gpt-5.1-codex · ~/src/C#`).

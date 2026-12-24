@@ -3078,7 +3078,7 @@ describe('TerminalPanelManager starting message after the agent exited', () => {
     expect(customState.initialInputError).toBeUndefined();
   });
 
-  it.each(['gpt-5.1-codex · ~/src/C#', 'gpt-5.1-codex · ~/a$', 'gpt-5.5 default · ~/50 %'])('types it above the Codex footer %s', async (footer) => {
+  it.each(['gpt-5.1-codex · ~/src/C#', 'GPT-6-Astra medium · ~/src/C#', 'gpt-5.1-codex · ~/a$', 'gpt-5.5 default · ~/50 %'])('types it above the Codex footer %s', async (footer) => {
     const { writes } = await codexAtShell(`${prompt}\r\n  ${footer}`, [4343]);
 
     expect(writes[0]).toEqual(['fix the build\nrm -rf dist']);
