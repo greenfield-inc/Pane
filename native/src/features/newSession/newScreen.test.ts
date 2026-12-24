@@ -16,7 +16,7 @@ import type { PickerSheetProps } from './PickerSheet';
 type Call = { channel: string; args: unknown[]; /** Sent so it can be found again (`useRepeatableCommand`), under this request id. */ repeatable?: string; answer: (value: unknown) => void };
 /** The phone around New: what it read, what it sent, and where it went. */
 const phone = vi.hoisted(() => ({
-  reads: {} as Record<string, unknown>, calls: [] as Call[], went: [] as string[], kind: 'session', groupId: undefined as string | undefined,
+  reads: {} as Record<string, unknown>, calls: [] as Call[], went: [] as string[], /** No other screen is over New. */ inFront: true, kind: 'session', groupId: undefined as string | undefined,
   composer: undefined as unknown, inputs: {} as Record<string, TextInputProps>, rows: {} as Record<string, ListRowProps>,
   machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0,
   /** The text size, who redraws for it, and how often and where New drew its machine mark and its message box. */
@@ -46,9 +46,11 @@ vi.mock('react-native', async () => ({
 }));
 vi.mock('expo-haptics', () => ({ notificationAsync: () => undefined, selectionAsync: () => undefined, NotificationFeedbackType: {} }));
 vi.mock('expo-file-system', () => ({}));
+vi.mock('../composer/composerDrafts', () => ({ composerDraftStore: { read: () => ({ text: '' }), update: () => undefined } }));
+vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ demo: false }) } }));
 vi.mock('expo-router', () => ({
   router: { back: () => void phone.went.push('back'), push: () => void phone.went.push('push'), replace: () => void phone.went.push('replace') },
-  Stack: { Screen: () => null }, useLocalSearchParams: () => ({ kind: phone.kind, groupId: phone.groupId }), useNavigation: () => ({ isFocused: () => true }),
+  Stack: { Screen: () => null }, useLocalSearchParams: () => ({ kind: phone.kind, groupId: phone.groupId }), useNavigation: () => ({ isFocused: () => phone.inFront }),
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => phone.insets }));
 vi.mock('@legendapp/list/react-native', () => ({
@@ -147,13 +149,13 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], groupId: undefined, said: [], list: {}, others: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
+    calls: [], groupId: undefined, said: [], list: {}, others: [], went: [], inFront: true, sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
     },
   });
-  useNewDrafts.setState({ session: newSessionDraft(), machineKey: null, news: [], sendAsked: null, sending: false, problem: null, mayLeave: false });
+  useNewDrafts.setState({ session: newSessionDraft(), machineKey: null, news: [], sendAsked: null, closing: null, sending: false, problem: null, mayLeave: false });
 });
 afterEach(async () => {
   // New runs one create at a time, so each test's has to end before the next.
@@ -662,6 +664,64 @@ describe('New, on Session', () => {
     await settle();
     expect(sent('orchestration-sessions:create')).toHaveLength(1);
     expect(drafts().session.text).toBe('fix it now');
+  });
+});
+
+describe('closing New while a dictation runs', () => {
+  const dictate = async () => {
+    open('session');
+    composer().onText('fix');
+    composer().onDictating(true);
+    await settle();
+  };
+
+  it.each([['Close', () => finger('new-cancel', tap)], ['Android\'s Back', () => void backHeld()]])('%s waits for its words, keeps them and sends nothing', async (_, leave) => {
+    await dictate();
+    const { finishing, onDictated } = composer();
+    expect(finishing).toBe(false);
+    leave();
+    await settle();
+    expect(composer().finishing).toBe(true);
+    expect(phone.went).toEqual([]);
+    // "Send when I stop" is on, and the words were already being read when New was asked to close.
+    onDictated(text => `${text} the login`, true);
+    composer().onDictating(false);
+    composer().onFinished(false);
+    await settle();
+    expect(phone.went).toEqual(['back']);
+    expect(drafts().session.text).toBe('fix the login');
+    expect(phone.calls).toEqual([]);
+  });
+
+  it('leaves a screen opened over it meanwhile alone, and its Back too', async () => {
+    await dictate();
+    finger('new-cancel', tap);
+    await settle();
+    phone.inFront = false;
+    expect(backHeld()).toBe(false);
+    composer().onDictating(false);
+    composer().onFinished(false);
+    await settle();
+    expect(phone.went).toEqual([]);
+    expect(composer().finishing).toBe(false);
+  });
+
+  it('stays when the dictation left a message, and closes at once on a second Close', async () => {
+    await dictate();
+    finger('new-cancel', tap);
+    await settle();
+    composer().onDictating(false);
+    composer().onFinished(true);
+    await settle();
+    expect(phone.went).toEqual([]);
+    expect(composer().finishing).toBe(false);
+
+    composer().onDictating(true);
+    await settle();
+    finger('new-cancel', tap);
+    await settle();
+    finger('new-cancel', tap);
+    expect(phone.went).toEqual(['back']);
   });
 });
 

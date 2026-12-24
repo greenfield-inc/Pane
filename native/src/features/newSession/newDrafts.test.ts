@@ -4,12 +4,29 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import { DEFAULT_SESSION_PROFILE } from '@shared/types/sessionProfile';
 
+/** The phone's file of drafts, and whether the demo is on. */
+const phone = vi.hoisted(() => ({ saved: new Map<string, string>(), demo: false }));
+vi.mock('../composer/composerDrafts', async () => {
+  const { DraftStore } = await import('../composer/draftStore');
+  return { composerDraftStore: new DraftStore({ read: key => phone.saved.get(key) ?? '', write: (key, text) => void phone.saved.set(key, text) }) };
+});
+vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ demo: phone.demo }) } }));
+
 import { withAttempt } from './attempt';
 import { newBack, newSessionDraft, oneAtATime, savedBehavior, shownProblem, useNewDrafts } from './newDrafts';
 
 const drafts = () => useNewDrafts.getState();
 const write = (change: Partial<ReturnType<typeof newSessionDraft>>) => drafts().patchSession(change);
-beforeEach(() => useNewDrafts.setState({ session: newSessionDraft(), machineKey: null, news: ['a'], sendAsked: null, sending: false, problem: null, mayLeave: false }));
+beforeEach(() => {
+  phone.demo = false;
+  useNewDrafts.setState({ session: newSessionDraft(), restored: true, demo: false, machineKey: null, news: ['a'], sendAsked: null, closing: null, sending: false, problem: null, mayLeave: false });
+});
+/** The app ends, wherever it was, starts again, and New opens. */
+const restart = () => {
+  useNewDrafts.setState({ session: newSessionDraft(), restored: false, demo: false, news: [], sending: false, problem: null });
+  drafts().entered('b');
+  return drafts().session;
+};
 
 describe('the Session being written', () => {
   it('waits for the next New, with its computer, whatever closes the screen', () => {
@@ -57,6 +74,66 @@ describe('the Session being written', () => {
   });
 });
 
+describe('after the app has quit', () => {
+  it('has the words that were not sent, without pictures or picks', () => {
+    const words = { text: 'fix the login', name: 'Login', goal: 'ship it', behavior: 'be brief' };
+    write({ ...words, pinned: true, images: [{ key: 'a', mimeType: 'image/png', data: '', uri: '' }] });
+    expect(restart()).toEqual({ ...newSessionDraft(), ...words });
+    // Cleared words stay gone.
+    write({ text: '', name: '', goal: '', behavior: undefined });
+    expect(restart()).toEqual(newSessionDraft());
+  });
+
+  it('does not offer a message whose create was on its way or went through, but does after a failure', () => {
+    write({ text: 'fix the login' });
+    drafts().began();
+    expect(restart().text).toBe('');
+
+    write({ text: 'fix the login' });
+    drafts().began();
+    drafts().failed({ machineKey: 'mac', draft: drafts().session, message: 'No space left', unconfirmed: false });
+    expect(restart().text).toBe('fix the login');
+
+    drafts().began();
+    drafts().sent(drafts().session);
+    expect(restart().text).toBe('');
+  });
+
+  it('keeps nothing from the demo, and brings the person\'s own words back after it', () => {
+    write({ text: 'my own' });
+    phone.demo = true;
+    expect(restart().text).toBe('');
+    write({ text: 'a demo message' });
+    phone.demo = false;
+    expect(restart().text).toBe('my own');
+  });
+
+  it('keeps the demo\'s words in the demo while the app runs on, too', () => {
+    write({ text: 'my own' });
+    phone.demo = true;
+    drafts().entered('b');
+    expect(drafts().session.text).toBe('');
+    write({ text: 'a demo message' });
+    phone.demo = false;
+    drafts().left('b');
+    drafts().entered('c');
+    expect(drafts().session.text).toBe('my own');
+  });
+
+  it('still says that a Session may exist already, where its create had no answer', () => {
+    write({ text: 'fix the login' });
+    drafts().began();
+    drafts().failed({ machineKey: 'mac', draft: drafts().session, message: 'may already be there', unconfirmed: true });
+    expect(restart().text).toBe('fix the login');
+    expect(shownProblem(drafts(), 'mac')).toBe('may already be there');
+    // Sent again and refused: that one is not there.
+    drafts().began();
+    drafts().failed({ machineKey: 'mac', draft: drafts().session, message: 'No space left', unconfirmed: false });
+    restart();
+    expect(shownProblem(drafts(), 'mac')).toBeUndefined();
+  });
+});
+
 describe('a dictation that sends itself', () => {
   it('adds its words to the text as it is by then, and asks to send in the same step', () => {
     write({ text: 'typed meanwhile' });
@@ -74,6 +151,12 @@ describe('a dictation that sends itself', () => {
     drafts().setMachineKey('mini');
     drafts().dictated('a', text => `${text} said late`, true);
     expect(drafts()).toMatchObject({ session: { text: 'hello said late' }, sendAsked: null });
+  });
+
+  it('only keeps words that arrive once their New was asked to close', () => {
+    drafts().setClosing('a');
+    drafts().dictated('a', () => 'fix it', true);
+    expect(drafts()).toMatchObject({ session: { text: 'fix it' }, sendAsked: null });
   });
 
   it('still sends from the first New after one opened over it closed', () => {
@@ -154,8 +237,9 @@ it('makes one create of two taps that come before a render', async () => {
   stop();
 });
 
-it('holds Back on the main page only while a create is on its way', () => {
-  expect([newBack('main', true), newBack('main', false), newBack('options', false), newBack('behavior', false)]).toEqual(['hold', 'close', 'main', 'options']);
+it('holds Back on the main page only while a create is on its way, and finishes a dictation first', () => {
+  expect([newBack('main', true, false), newBack('main', false, false), newBack('options', false, false), newBack('behavior', false, false)]).toEqual(['hold', 'close', 'main', 'options']);
+  expect(newBack('main', false, true)).toBe('finish');
 });
 
 it('sends the behavior only when it was changed', () => {
