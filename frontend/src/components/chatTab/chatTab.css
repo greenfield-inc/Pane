@@ -450,7 +450,20 @@ a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-ex
 .chat-agent-toggle:hover { background:var(--chat-muted); }
 .chat-agent-attempts { display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--chat-muted-foreground); }
 .chat-agent-attempts svg { width:12px; height:12px; color:var(--chat-destructive); }
-/* T-133: Pane's own approval line (answer:, reply:, closed:, correction:) as a quiet system line, not the person's bubble. */
+/* What the person did on an approval: a quiet line like the tool rows, and their words under a rule, as a group's rows are. */
+.chat-approval-said { align-self:stretch; min-width:0; font-size:14px; line-height:1.5; }
+.chat-approval-said-head { display:flex; align-items:center; gap:8px; min-width:0; min-height:28px; font-size:13px; color:var(--chat-muted-foreground); }
+.chat-approval-said-head svg { width:14px; height:14px; }
+.chat-approval-said-lead { flex-shrink:0; }
+.chat-approval-said-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; font-weight:500; }
+button.chat-approval-said-title { border-radius:4px; }
+button.chat-approval-said-title:hover { color:var(--chat-foreground); text-decoration:underline; }
+button.chat-approval-said-title:focus-visible { outline:2px solid var(--chat-primary); outline-offset:-2px; }
+.chat-approval-said-head .chat-message-actions { margin-left:auto; flex-shrink:0; }
+.chat-approval-said-body { margin-left:7px; padding:0 0 2px 16px; border-left:1px solid var(--chat-border); color:color-mix(in oklab,var(--chat-foreground) 85%,var(--chat-background)); overflow-wrap:anywhere; }
+.chat-approval-said-picked { font-size:13px; color:var(--chat-muted-foreground); }
+@media (hover:hover) { .chat-approval-said:hover .chat-copy { opacity:1; } }
+/* T-133: an approval line its record doesn't give in parts (answer:, reply:, closed:, correction:), as typed; not the person's bubble. */
 .chat-pane-line { align-self:stretch; display:flex; align-items:baseline; gap:6px; min-width:0; padding:2px 4px; font-size:12px; line-height:1.5; color:var(--chat-muted-foreground); }
 .chat-pane-line-icon { display:inline-flex; width:14px; height:14px; flex-shrink:0; align-self:center; }
 .chat-pane-line-icon svg { width:14px; height:14px; }

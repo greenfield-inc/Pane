@@ -175,12 +175,12 @@ describe("Pane's own lines about an approval", () => {
   // SAFETY: only the fields paneApprovalLine reads.
   const item = { id: 'a1', title: 'Refresh the help pages?', answerSummary: 'Yes', answeredBy: { by: 'person' }, state: 'answered', source: { panelId: 'p' } } as unknown as NotifyItem;
   const line = answerLine(item);
-  const paneLine = (text: string) => paneApprovalLine(text, 'p', [item]) !== undefined;
+  const paneLine = (text: string) => paneApprovalLine(text, 'p', [item]);
   const say = (text: string) => chatRows(chatTurns([{ id: 'u1', role: 'user', parts: [{ type: 'text', text }] }], { running: false }), { open: new Set(), paneLine })[0];
 
   it('shows an answer as a quiet line, not as the person\'s message', () => {
     expect(line).toBe('answer: "Refresh the help pages?" → Yes [id a1] (by you)');
-    expect(say(line)).toMatchObject({ kind: 'pane', text: line });
+    expect(say(line)).toMatchObject({ kind: 'pane', text: line, said: { lead: 'You answered', title: item.title, words: 'Yes', itemId: 'a1' } });
   });
 
   it('keeps what the person typed, even shaped like one', () => {
@@ -190,7 +190,7 @@ describe("Pane's own lines about an approval", () => {
 
   it('turns the line quiet once the approvals are read', () => {
     const turns = chatTurns([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: line }] }], { running: false });
-    expect(chatRows(turns, { open: new Set(), paneLine: () => false })[0].kind).toBe('user');
+    expect(chatRows(turns, { open: new Set(), paneLine: () => undefined })[0].kind).toBe('user');
     expect(chatRows(turns, { open: new Set(), paneLine })[0].kind).toBe('pane');
   });
 });

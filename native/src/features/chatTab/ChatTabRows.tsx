@@ -10,6 +10,7 @@ import { describeChatContent } from '@shared/agentChatPresentation';
 import { pictureBox, picturesOf, sentParts, type ChatPicture } from '@shared/chatPictures';
 import { planEntryKeys } from '@shared/chatTabPresentation';
 import { userMarkdown } from '@shared/chatTabMarkdown';
+import type { ApprovalLineSaid } from '@shared/notifyTabLines';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
@@ -30,6 +31,8 @@ export interface ChatRowActions {
   /** Opens the phone's Diff view; a diff never renders in the thread by itself. */
   onViewDiff?: (path: string) => void;
   onOpenWorker?: (paneId: string) => void;
+  /** Opens the approval a line is about. */
+  onOpenApproval?: (itemId: string) => void;
   /** Opens a device tab, from a device_open step's Open. */
   onOpenDevice?: (panelId: string) => void;
   /** The agent's skills, marked in sent messages. */
@@ -159,7 +162,33 @@ function UserPictures({ pictures, onOpen, onLongPress }: { pictures: readonly Ch
   </View>;
 }
 
-/** Pane's own line about an approval, as the desktop draws it: one quiet line, its text as typed. */
+/**
+ * What the person did on an approval, as the desktop draws it: a quiet line with the card's title,
+ * which a tap opens, and their words under it. Copy takes the line as the agent got it.
+ */
+function ApprovalSaid({ said, text, actions }: { said: ApprovalLineSaid; text: string; actions: ChatRowActions }) {
+  const theme = useTheme();
+  const menu = messageMenu(text, actions.onSelectText);
+  const [finger] = useState(fingerMoved);
+  const color = theme.chat.mutedForeground;
+  const { itemId } = said;
+  const { onOpenApproval } = actions;
+  const open = itemId && onOpenApproval ? () => { if (!finger.moved()) onOpenApproval(itemId); } : undefined;
+  const picked = said.picked && `Picked ${said.picked}`;
+  return <Pressable testID="chat-approval-said" accessibilityRole={open && 'button'} accessibilityLabel={[`${said.lead} ${said.title}`, said.words, picked].filter(Boolean).join('. ')} accessibilityHint={open && 'Opens the approval'}
+    onPress={open} {...finger.touch} cancelable={menu.cancelable} onLongPress={menu.onLongPress} {...menu.accessibility}>
+    <View style={styles.saidHead}>
+      <View style={styles.stepIcon}><Icon ios="arrowshape.turn.up.left" android="reply" size={15} color={color} /></View>
+      <Text variant="rowDetail" numberOfLines={1} style={{ color, flexShrink: 1 }}>{said.lead} <Text variant="rowDetail" style={{ color, fontWeight: '600' }}>{said.title}</Text></Text>
+    </View>
+    {(said.words || picked) && <View style={[styles.saidBody, { borderLeftColor: theme.chat.border }]}>
+      {said.words ? <Text variant="subhead" style={{ color: theme.chat.foreground, opacity: 0.85 }}>{said.words}</Text> : null}
+      {picked && <Text variant="rowDetail" style={{ color }}>{picked}</Text>}
+    </View>}
+  </Pressable>;
+}
+
+/** A line about an approval whose record doesn't give it in parts: one quiet line, its text as typed. */
 function PaneLine({ text, actions }: { text: string; actions: ChatRowActions }) {
   const theme = useTheme();
   const menu = messageMenu(text, actions.onSelectText);
@@ -264,7 +293,7 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
     case 'user': {
       return <UserBubble message={row.message} at={row.at} sending={row.sending} actions={actions} />;
     }
-    case 'pane': return <PaneLine text={row.text} actions={actions} />;
+    case 'pane': return row.said ? <ApprovalSaid said={row.said} text={row.text} actions={actions} /> : <PaneLine text={row.text} actions={actions} />;
     case 'news': return <NewsLine text={row.text} />;
     case 'text': return <Markdown text={row.text} copy={row.copy} actions={actions} />;
     case 'time': return <Text testID="chat-turn-time" accessibilityLabel={row.full} variant="footnote" style={{ color: theme.chat.mutedForeground }}>{row.short}</Text>;
@@ -348,6 +377,9 @@ const styles = StyleSheet.create({
   place: { flexGrow: 1, flexBasis: THUMBNAIL },
   picture: { width: '100%', height: '100%', borderRadius: 10 },
   image: { width: 220, height: 160, borderRadius: 10, resizeMode: 'cover' },
+  saidHead: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 24 },
+  // The rule runs down from the middle of the 16 pt icon; the words start under the title.
+  saidBody: { marginLeft: 7.5, paddingLeft: 14.5, borderLeftWidth: 1 },
   paneLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 },
   fold: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 20 },
   // UIKit's small spinner is 20 pt.

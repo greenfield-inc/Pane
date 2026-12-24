@@ -423,12 +423,15 @@ composer marks it in amber like a mode that never asks.
   without a chevron per reply. The choice is kept with the own-worker cards'
   choices, per tab and `M-n`, and a jump up to the card opens it. A card with
   no `M-n` (a To-dos line) keeps its choice only while it is shown.
-- **Pane's approval lines** (`answer: Q-4 → … (by you)`, `reply:`, `closed:`,
-  `correction:`) that Pane typed into this tab show as one quiet *Pane* line
-  with the text as typed, not the person's bubble. They count only when an
-  approval this tab asked, reads or relayed has that Q-n and, for `answer:`
-  and `reply:`, exactly that text (the line formats live in
-  `shared/notifyTabLines.ts`); anything else stays the person's own.
+- **What the person did on an approval** (`comment: Q-4 → "…" (by you)`,
+  `reply:`, `answer:`, `closed:`, `correction:`, typed into this tab by Pane)
+  shows as a quiet line, "You commented on" and the card's title, with their
+  words under it. In a Session's chat the title opens the approval. The parts
+  come from the approval's record, never cut out of the line, and only when
+  they make up the whole line (`paneApprovalLine` in
+  `shared/notifyTabLines.ts`, where the line formats live too). A line the
+  record vouches for but can't give in parts shows as typed, as *Pane*'s;
+  anything else stays the person's own. Copy gives the line as the agent got it.
 - **Approvals** dock above the composer with exactly the choices the agent
   sent; keys 1 to 9 answer while the composer is empty. Typing a message
   instead sends it and, once Pane has it, declines the request. ExitPlanMode shows the
