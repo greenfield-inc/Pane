@@ -66,7 +66,7 @@ import { importJsonStoreOnce } from '../database/jsonStoreImport';
 import { ExpectedReportTracker, MAX_MISSING_REPORT_OUTPUT_LENGTH, type PanelLastOutput } from '../services/expectedReports';
 import { detectAgentState } from '../services/agentStatus/manifestEngine';
 import { getManifestForAgent, CURSOR_MANIFEST } from '../services/agentStatus/manifests';
-import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readComposerFor, screenShowsQueuedMessage } from '../services/agents/agentScreenSignature';
+import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readComposerFor, screenShowsQueuedMessage, showsCodexSecurityBanner } from '../services/agents/agentScreenSignature';
 import { agentTranscripts, type TranscriptLocator } from '../services/agentTranscript';
 import { panelTranscriptLocator } from '../services/agentTranscript/panelLocator';
 import {
@@ -4695,11 +4695,6 @@ function panelWaitResult(
       ? panelScreenCommand(panel.id)
       : stopped ? commandOf(panel) ? panelOutputCommand(panel.id) : panelResumeCommand(panel.id) : panelWaitCommand(panel.id, condition)),
   };
-}
-
-/** Codex 0.160 draws this over a live composer: a typed prompt would continue past it, a leading digit would choose. */
-function showsCodexSecurityBanner(text: string, agentType: RunpaneAgentId | undefined): boolean {
-  return (agentType === 'codex' || /codex/i.test(text)) && /^\s*[›❯>]?\s*\d+\.\s*Set up security\s*$/im.test(text) && /esc to dismiss/i.test(text);
 }
 
 function detectPanelBlocker(

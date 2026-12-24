@@ -53,7 +53,7 @@
   },
   "main/src/ipc/runpane.ts": {
     "reason": "Deferred terminal composer delivery, readiness and resume per agent.",
-    "count": 49
+    "count": 48
   },
   "main/src/ipc/runpaneComposerEvidence.ts": {
     "reason": "Deferred terminal composer delivery evidence per agent.",
@@ -85,7 +85,7 @@
   },
   "main/src/services/agents/agentScreenSignature.ts": {
     "reason": "Deferred terminal status detection: reads each agent's terminal screen.",
-    "count": 16
+    "count": 17
   },
   "main/src/services/agents/opencodeLaunch.ts": {
     "reason": "Deferred terminal launch and resume for one agent.",

@@ -195,7 +195,7 @@ import {
   resolveAgentTypeFromExecutablePath,
   resolveAgentTypeFromProcessName,
 } from './agents/agentIdentity';
-import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen } from './agents/agentScreenSignature';
+import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen, showsCodexSecurityBanner } from './agents/agentScreenSignature';
 import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, readShellsWithJobs, type ForegroundGroup } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
 import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, openCodeSessionLaunchError, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
@@ -1288,7 +1288,7 @@ export class TerminalPanelManager extends EventEmitter {
    */
   private showsInputBox(terminal: TerminalProcess): boolean {
     // First: the last status an agent reported stays after it has exited.
-    if (this.codexLeftShellPrompt(terminal)) return false;
+    if (this.codexLeftShellPrompt(terminal) || this.firstDigitWouldChoose(terminal)) return false;
     const detection = terminal.lastStatusScan?.detection;
     if (detection?.visibleIdle === true && detection.matchedRuleId !== 'osc_title_idle') return true;
     const composer = detectAgentComposer(terminal.screenEmulator?.state.screenText ?? '', terminal.agentType, {
@@ -1296,6 +1296,13 @@ export class TerminalPanelManager extends EventEmitter {
       ghostText: this.getGhostScreenText(terminal.panelId),
     });
     return composer.isPresent && !composer.hasUndeliveredText;
+  }
+
+  /** The starting message begins with a digit, which would choose in Codex's security banner: it waits until that is closed. */
+  private firstDigitWouldChoose(terminal: TerminalProcess): boolean {
+    const panel = panelManager.getPanel(terminal.panelId);
+    const text = panel ? terminalCustomState(panel.state).initialInput : undefined;
+    return /^\s*\d/u.test(text ?? '') && showsCodexSecurityBanner(terminal.screenEmulator?.state.screenText ?? '', terminal.agentType);
   }
 
   /**

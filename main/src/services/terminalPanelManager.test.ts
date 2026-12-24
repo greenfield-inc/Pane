@@ -2981,7 +2981,7 @@ describe('TerminalPanelManager starting message after the agent exited', () => {
     listShellPrograms: (shellPid: number) => Promise<number[]>;
   };
 
-  async function codexAtShell(screen: string, programs: number[], shellProcessName?: string) {
+  async function codexAtShell(screen: string, programs: number[], shellProcessName?: string, initialInput = 'fix the build\nrm -rf dist') {
     vi.useFakeTimers({ toFake: ['Date'] });
     const manager = testAccess<ExitAccess>(new TerminalPanelManager());
     const screenEmulator = inProcessEmulatorHost().createEmulator(80, 12);
@@ -2991,7 +2991,7 @@ describe('TerminalPanelManager starting message after the agent exited', () => {
     manager.listShellPrograms = async () => programs;
     manager.terminals.set(terminal.panelId, terminal);
     manager.registerAgentStatusPanel(terminal);
-    const customState: TerminalPanelState = { isCliReady: true, initialInput: 'fix the build\nrm -rf dist' };
+    const customState: TerminalPanelState = { isCliReady: true, initialInput };
     vi.mocked(panelManager.getPanel).mockReturnValue({
       id: terminal.panelId, sessionId: terminal.sessionId, type: 'terminal', title: 'Codex', state: { isActive: true, customState },
       metadata: { createdAt: '2026-01-01T00:00:00.000Z', lastActiveAt: '2026-01-01T00:01:00.000Z', position: 0 },
@@ -3040,6 +3040,16 @@ describe('TerminalPanelManager starting message after the agent exited', () => {
     const { writes } = await codexAtShell(`${prompt}\r\n  gpt-5.1-codex · ${folder}`, [4343]);
 
     expect(writes[0]).toEqual(['fix the build\nrm -rf dist']);
+  });
+
+  it.each([
+    ['2 tests fail, fix them', []],
+    ['fix the 2 tests', [['fix the 2 tests']]],
+  ])('holds a message whose first digit would choose in Codex\'s security banner: %s', async (message, typed) => {
+    const banner = `  Set up security for Daybreak mode\r\n\r\n› 1. Set up security\r\n\r\n  Press a number to choose · esc to dismiss · type to continue\r\n\r\n${prompt}\r\n  gpt-5.1-codex · ~/repo`;
+    const { writes } = await codexAtShell(banner, [4343], undefined, message);
+
+    expect(writes.slice(0, 1)).toEqual(typed);
   });
 
   it('never types it at a shell prompt below the last status Codex reported', async () => {
