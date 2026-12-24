@@ -38,7 +38,7 @@ export function SplitApprovalOverlay({ open, baseRef, targets, targetsKey, under
   useLeaveOnClose(open, focusWithin && Boolean(onLeave), () => onLeave?.());
   if (!open || !rect) return null;
   return (
-    <div className="absolute z-30 flex min-h-0 min-w-0 border-l border-border-primary bg-bg-primary" style={rect} data-testid={testId}
+    <div className="absolute z-30 flex min-h-0 min-w-0 border-l border-[var(--separator-border,var(--color-border-primary))] bg-bg-primary" style={rect} data-testid={testId}
       data-focus-region="approvals" onKeyDown={event => escapeApprovalColumn(event, onEscape)}>
       {children(backToLabel(underneath))}
     </div>

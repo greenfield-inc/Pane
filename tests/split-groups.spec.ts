@@ -94,7 +94,7 @@ test('a split pane keeps its tabs in the group strips and collapses the top row'
 
   const groupRows = page.locator('.panel-group-tab-bar');
   await expect(groupRows).toHaveCount(2);
-  const expectedBackground = await computedVar(page, 'background-color', 'var(--color-bg-chrome)');
+  const expectedBackground = await computedVar(page, 'background-color', 'var(--color-column)');
   for (let index = 0; index < 2; index += 1) {
     const styles = await groupRows.nth(index).evaluate((element) => {
       const style = getComputedStyle(element);

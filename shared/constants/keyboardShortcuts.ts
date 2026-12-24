@@ -72,7 +72,7 @@ const STATIC_SHORTCUT_IDS = [
   'git-commit', 'git-push', 'git-soft-reset', 'git-pull',
   'git-rebase-from-main', 'git-merge-to-main', 'cycle-session-next-0',
   'cycle-session-prev-0', 'cycle-sidebar-session-next', 'cycle-sidebar-session-prev',
-  'toggle-terminal', 'toggle-detail-panel', 'open-add-tool', 'run-dev-server',
+  'toggle-terminal', 'toggle-split', 'toggle-detail-panel', 'open-add-tool', 'run-dev-server',
   'usage-download', 'usage-share', 'scroll-focused-surface-up',
   'scroll-focused-surface-down', 'page-focused-surface-up',
   'page-focused-surface-down',
@@ -210,6 +210,7 @@ const SESSION_ENTRIES: readonly ShortcutCatalogEntry[] = [
   nav({ id: 'cycle-sidebar-session-next', label: 'Next Pane in Sidebar', category: 'session', scope: 'app', defaultChord: 'mod+ArrowDown' }),
   nav({ id: 'cycle-sidebar-session-prev', label: 'Previous Pane in Sidebar', category: 'session', scope: 'app', defaultChord: 'mod+ArrowUp' }),
   nav({ id: 'toggle-terminal', label: 'Toggle Terminal', category: 'view', scope: 'app', defaultChord: 'ctrl+`' }),
+  nav({ id: 'toggle-split', label: 'Open or Close Split', category: 'view', scope: 'app', defaultChord: null }),
   nav({ id: 'toggle-detail-panel', label: 'Toggle Right Panel', category: 'view', scope: 'app', defaultChord: 'mod+alt+b' }),
 ];
 

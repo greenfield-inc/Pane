@@ -433,8 +433,9 @@ asker stopped waiting").
   you're already in it. Two or more links share a **Files** tab with their
   count, which lists them in a row over the open one. In a **Session**, the
   column lays over the Session's right split view without resizing it, and ✕
-  ("Back to <tab>") shows the split again as it was; with no split open it
-  opens a split of its own, and ✕ ("Close split") collapses it. A new
+  ("Back to <tab>") shows the split again as it was; with the split closed it
+  opens it, and ✕ ("Close split") closes it again. The divider stays, and drags,
+  under an open approval. A new
   approval asked while the Session is shown opens there on its own, once,
   unless the column already shows one; it never moves keyboard focus. A
   worker's question waits while its orchestrator may answer it and opens when

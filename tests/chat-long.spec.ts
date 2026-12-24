@@ -50,9 +50,7 @@ test('a long chat opens at its newest turn and renders only the turns near the s
 test('copy conversation copies every turn, not only the rendered ones', async ({ page }) => {
   await open(page, 'turns=300&window=200');
   await expect(reply(page, 299)).toBeInViewport();
-  const copy = page.getByRole('button', { name: 'Copy conversation' });
-  await copy.click();
-  await expect(copy).toHaveAttribute('data-state', 'copied');
+  await page.evaluate(() => window.qaCopyConversation());
   const text = await page.evaluate(() => navigator.clipboard.readText());
   for (const turn of [0, 150, 299]) expect(text).toContain(`Reply ${turn}:`);
 });

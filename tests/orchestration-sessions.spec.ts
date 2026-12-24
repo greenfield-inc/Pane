@@ -1918,8 +1918,9 @@ test('the Overview is the first tab of the Session\'s right sidebar, and the spl
   await openAgentPage(page, 'roadmap', 'plan-page', 'plan.html');
   await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['plan.html']);
   await expect(overview).toBeVisible();
+  // Closing it leaves the split open and empty.
   await groupStrips.nth(1).getByRole('button', { name: 'Close plan.html' }).click();
-  await expect(groupStrips).toHaveCount(0);
+  await expect(page.getByTestId('held-split-placeholder')).toBeVisible();
 });
 
 test('a Session shows no To-dos tab in its split or its sidebar, though the saved setting is on', async ({ page }) => {
@@ -2118,9 +2119,9 @@ test('agent-opened pages open as tabs in a split beside the Session conversation
 
   await groupStrips.nth(1).getByRole('button', { name: 'Close report.html' }).click();
   await groupStrips.nth(1).getByRole('button', { name: 'Close plan.html' }).click();
-  // Nothing is left beside the conversation, so the split closes.
-  await expect(groupStrips).toHaveCount(0);
-  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab')).toHaveCount(1);
+  // Nothing is left beside the conversation; the split stays, empty.
+  await expect(page.getByTestId('held-split-placeholder')).toBeVisible();
+  await expect(groupStrips.nth(0).getByRole('tab')).toHaveCount(1);
 });
 
 /**
@@ -2230,24 +2231,24 @@ test('a Session dropped on another tiles beside it, survives a reload, and close
   await expect(page.getByTestId('orchestration-session-beta')).toBeVisible();
 });
 
-test('a focused tab has no box around it: nothing extra after a click, a soft fill from the keyboard', async ({ page }) => {
+test('a focused tab has no box around it: nothing extra after a click, a thicker line from the keyboard', async ({ page }) => {
   await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { initialConfig: { todosEnabled: false } });
   await gotoApp(page);
   await page.getByTestId('orchestration-session-plans').click();
   await openAgentPage(page, 'plans', 'plan-page', 'plan.html');
   await openAgentPage(page, 'plans', 'notes-page', 'notes.html');
   const look = (tab: Locator) => tab.evaluate(element => {
-    const { boxShadow, outlineStyle, outlineColor, backgroundImage } = getComputedStyle(element);
-    return { ring: /0px 0px 0px [1-9]/.test(boxShadow), outlined: outlineStyle !== 'none' && outlineColor !== 'rgba(0, 0, 0, 0)', filled: backgroundImage !== 'none' };
+    const { boxShadow, outlineStyle, outlineColor, backgroundImage, backgroundSize } = getComputedStyle(element);
+    return { ring: /0px 0px 0px [1-9]/.test(boxShadow), outlined: outlineStyle !== 'none' && outlineColor !== 'rgba(0, 0, 0, 0)', marked: backgroundImage !== 'none' && backgroundSize === '100% 3px' };
   });
   const plan = page.getByRole('tab', { name: 'plan.html' });
   await plan.click();
   await expect(plan).toBeFocused();
-  expect(await look(plan)).toEqual({ ring: false, outlined: false, filled: false });
+  expect(await look(plan)).toEqual({ ring: false, outlined: false, marked: false });
   await page.keyboard.press('ArrowRight');
   const notes = page.getByRole('tab', { name: 'notes.html' });
   await expect(notes).toBeFocused();
-  expect(await look(notes)).toEqual({ ring: false, outlined: false, filled: true });
+  expect(await look(notes)).toEqual({ ring: false, outlined: false, marked: true });
 });
 
 test('dragging a Session tab to the stage edge opens a split beside the conversation', async ({ page }) => {
@@ -2325,15 +2326,115 @@ test('a split open in one Session holds in another, empty, so the chat stays put
   await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['Browser']);
   expect(await chatColumn()).toEqual(withSplit);
 
-  // Closing the split closes it for every Session.
+  // Closing its last tab leaves the split there, empty, at the same width.
   await groupStrips.nth(1).getByRole('button', { name: 'Close Browser' }).click();
+  await expect(placeholder).toBeVisible();
+  expect(await chatColumn()).toEqual(withSplit);
+
+  // The toggle closes it for every Session, and it stays closed after a restart.
+  await page.getByRole('button', { name: 'Close split', exact: true }).click();
   await expect(groupStrips).toHaveCount(0);
   await page.getByTestId('orchestration-session-plans').click();
-  await groupStrips.nth(1).getByRole('button', { name: 'Close plan.html' }).click();
-  await expect(groupStrips).toHaveCount(0);
+  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab')).toHaveCount(1);
+  await page.reload();
   await page.getByTestId('orchestration-session-other').click();
   await expect(page.getByTestId('session-workspace-tabs').getByRole('tab')).toHaveCount(1);
   await expect(placeholder).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open split', exact: true }).click();
+  await expect(placeholder).toBeVisible();
+  expect(await chatColumn()).toEqual(withSplit);
+});
+
+test('a closed split keeps its tabs; the palette opens it, and so does a page that arrives there', async ({ page }) => {
+  const now = new Date(0).toISOString();
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', now)], [], { initialConfig: { todosEnabled: false } });
+  await gotoApp(page);
+  const groupStrips = page.locator('.panel-group-tab-bar');
+  await page.getByTestId('orchestration-session-plans').click();
+  await openAgentPage(page, 'plans', 'plan-page', 'plan.html');
+  await openAgentPage(page, 'plans', 'notes-page', 'notes.html');
+  await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['plan.html', 'notes.html']);
+  const chat = page.locator('[data-focus-region="main"] [data-panel-group-id]').first();
+  // The person's own width, from the divider.
+  const start = await layoutBox(chat);
+  await page.mouse.move(start.x + start.width, start.y + 300);
+  await page.mouse.down();
+  await page.mouse.move(start.x + start.width - 120, start.y + 300, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await layoutBox(chat)).width)).toBe(Math.round(start.width - 120));
+  const dragged = await layoutBox(chat);
+
+  const toggle = page.getByRole('button', { name: 'Close split', exact: true });
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(groupStrips).toHaveCount(0);
+  // Keyboard focus stays on the toggle as it moves.
+  await expect(page.getByRole('button', { name: 'Open split', exact: true })).toBeFocused();
+
+  await page.keyboard.press('ControlOrMeta+Shift+p');
+  await page.getByRole('combobox').fill('Open or Close Split');
+  await page.getByRole('option', { name: /Open or Close Split/ }).click();
+  await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['plan.html', 'notes.html']);
+  await expect.poll(async () => Math.round((await layoutBox(chat)).width)).toBe(Math.round(dragged.width));
+
+  await toggle.click();
+  await expect(groupStrips).toHaveCount(0);
+  await openAgentPage(page, 'plans', 'third-page', 'third.html');
+  await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['plan.html', 'notes.html', 'third.html']);
+});
+
+test('with an approval open the divider is drawn full height and drags; the toggle closes both', async ({ page }) => {
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: sessionApprovalsSnapshot(), initialConfig: { todosEnabled: false } });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoApp(page);
+  await page.getByTestId('orchestration-session-plans').click();
+  await page.getByTestId('session-approvals-button').click();
+  const overlay = page.getByTestId('session-approval-overlay');
+  await expect(overlay).toBeVisible();
+  const stage = await layoutBox(page.locator('[data-expand-stage] [data-focus-region="main"]'));
+  const before = await layoutBox(overlay);
+  expect(before.y).toBe(stage.y);
+  expect(before.height).toBe(stage.height);
+  const line = await overlay.evaluate(element => { const style = getComputedStyle(element); return { width: style.borderLeftWidth, color: style.borderLeftColor }; });
+  expect(line).toEqual({ width: '1px', color: 'rgba(128, 128, 128, 0.35)' });
+  // Grabbed on the approval's own side of the line.
+  await page.mouse.move(before.x + 2, before.y + 400);
+  await page.mouse.down();
+  await page.mouse.move(before.x + 102, before.y + 400, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await layoutBox(overlay)).x - before.x)).toBeGreaterThan(90);
+  await page.locator('.panel-group-tab-bar').first().getByRole('button', { name: 'Close split', exact: true }).click();
+  await expect(overlay).toHaveCount(0);
+  await expect(page.locator('.panel-group-tab-bar')).toHaveCount(0);
+});
+
+test('the tab rows are one band: same height, colour and centre line in the chat, the split and an approval, with no fill on the open tab', async ({ page }) => {
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: sessionApprovalsSnapshot(), initialConfig: { todosEnabled: false } });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoApp(page);
+  await page.getByTestId('orchestration-session-plans').click();
+  await openAgentPage(page, 'plans', 'plan-page', 'plan.html');
+  const strips = page.locator('.panel-group-tab-bar');
+  await expect(strips).toHaveCount(2);
+  const measure = (row: Locator) => row.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    const centre = (part: Element) => { const box = part.getBoundingClientRect(); return box.top + box.height / 2 - rect.top; };
+    const parts = [...element.querySelectorAll('svg, [data-testid="approval-pager"], [role="tab"] span, [role="tab"] ~ span span')].filter(part => part.getBoundingClientRect().height > 0);
+    const tab = element.querySelector('[role="tab"][aria-selected="true"]')!;
+    const style = getComputedStyle(tab);
+    return { top: rect.top, height: rect.height, background: getComputedStyle(element).backgroundColor, off: Math.max(...parts.map(part => Math.abs(centre(part) - rect.height / 2))), parts: parts.length,
+      fill: style.backgroundColor, underline: style.boxShadow.endsWith(' 0px -2px 0px 0px inset') };
+  });
+  const [chat, side] = [await measure(strips.nth(0)), await measure(strips.nth(1))];
+  await page.getByTestId('session-approvals-button').click();
+  const approval = await measure(page.getByTestId('approval-column-header'));
+  const content = await page.getByTestId('approval-column').evaluate(element => getComputedStyle(element).backgroundColor);
+  for (const row of [chat, side, approval]) {
+    expect(row).toMatchObject({ top: chat.top, height: 38, background: chat.background, fill: 'rgba(0, 0, 0, 0)', underline: true });
+    expect(row.parts).toBeGreaterThan(2);
+    expect(row.off).toBeLessThanOrEqual(0.5);
+  }
+  expect(chat.background).not.toBe(content);
 });
 
 /** Shows "Other work" with nothing on its right side, held open by a page in "Plan demo". */
@@ -2497,7 +2598,7 @@ test('a Session tab dropped on a strip lands at the marked slot, and reorders wi
   await expect(groupStrips).toHaveCount(2);
 });
 
-test('emptying a Session group by drag closes it, and an edge drop opens a new one', async ({ page }) => {
+test('emptying the right split by drag leaves it empty, and an edge drop opens a closed one', async ({ page }) => {
   await installSessionsFixture(page, [sessionFixture('emptytab', 'Empty group demo', '', '', new Date(0).toISOString())]);
   await gotoApp(page);
   const { groupStrips, stages } = await openSplitSession(page, 'emptytab', ['plan.html']);
@@ -2508,9 +2609,10 @@ test('emptying a Session group by drag closes it, and an edge drop opens a new o
   await dragTab(page, groupStrips.nth(1).getByRole('tab', { name: 'plan.html' }), [pointIn(await layoutBox(stages.nth(1)), 'left')]);
   await expect(groupStrips).toHaveCount(2);
 
-  // Moving it away empties the right group, which closes.
+  // Moving it away empties the right group; the split stays, empty.
   await dragTab(page, groupStrips.nth(1).getByRole('tab', { name: 'plan.html' }), [pointIn(await layoutBox(stages.nth(0)))]);
-  await expect(groupStrips).toHaveCount(0);
+  await expect(page.getByTestId('held-split-placeholder')).toBeVisible();
+  await page.getByRole('button', { name: 'Close split', exact: true }).click();
   await expect(workspaceTabs.getByRole('tab')).toHaveCount(3);
 
   const stage = await layoutBox(stages.first());
@@ -4640,7 +4742,7 @@ test('1 picks in a Session\'s column, and ⌘↩ sends it and moves on to the ne
   const answers = () => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getNotifyCommands: () => unknown[] } }).__paneTestElectronMock.getNotifyCommands());
 
   await page.getByTestId('session-approvals-button').click();
-  const split = page.getByTestId('session-approval-split');
+  const split = page.getByTestId('session-approval-overlay');
   await expect(split.getByTestId('approval-title')).toHaveText(q21.title);
   await expect(split.getByTestId('approval-recommended')).toHaveText('Recommended');
   await split.getByRole('radio', { name: /Keep the name/ }).focus();
@@ -4676,7 +4778,7 @@ test('T-88: a Session\'s approvals open newest first, and the column moves on to
 
   // Newest first: asked 1, 4 and 17 minutes ago.
   await page.getByTestId('session-approvals-button').click();
-  const split = page.getByTestId('session-approval-split');
+  const split = page.getByTestId('session-approval-overlay');
   await expect(split.getByTestId('approval-title')).toHaveText(q21.title);
   await expect(split.getByTestId('approval-pager')).toHaveText('1 of 3');
   await page.screenshot({ path: testInfo.outputPath('t88-04-session-newest-first.png') });
@@ -4715,7 +4817,7 @@ test('T-88: a Session\'s approvals open newest first, and the column moves on to
   // A new approval for the Session opens its column again.
   const q22: NotifyItem = { ...q21, id: 'q22', title: 'Q-22: Ship the docs today?', createdAt: Date.now() };
   await emit({ ...waiting, items: [{ ...realUse, state: 'answered' }, q22], queue: ['q22'] });
-  await expect(page.getByTestId('session-approval-split').getByTestId('approval-title')).toHaveText(q22.title);
+  await expect(page.getByTestId('session-approval-overlay').getByTestId('approval-title')).toHaveText(q22.title);
 });
 
 test('D-121: Close, with a reason or none, moves a Session\'s column on as Send does: from the last card to the one above, then back with no toast', async ({ page }, testInfo) => {
@@ -4735,7 +4837,7 @@ test('D-121: Close, with a reason or none, moves a Session\'s column on as Send 
   const closed = (item: NotifyItem, reason = ''): NotifyItem => ({ ...item, state: 'expired', closed: { by: 'you', reason, at: Date.now() } });
 
   await page.getByTestId('session-approvals-button').click();
-  const split = page.getByTestId('session-approval-split');
+  const split = page.getByTestId('session-approval-overlay');
   // The last card, 3 of 3, as in the report: closed with a reason.
   await split.getByRole('button', { name: 'Next approval' }).click();
   await split.getByRole('button', { name: 'Next approval' }).click();
@@ -4780,7 +4882,7 @@ test('an approval covers the Session\'s right split exactly, and ✕ shows it ag
   // J3: no split open. The approval opens a split of its own, and ✕ collapses it.
   const stage = page.locator('.panel-group-tab-bar');
   await page.getByTestId('session-approvals-button').click();
-  const split = page.getByTestId('session-approval-split');
+  const split = page.getByTestId('session-approval-overlay');
   await expect(split).toBeVisible();
   await expect(split.getByTestId('approval-pager')).toHaveText('1 of 2');
   await expect(split.getByTestId('approval-column-close')).toHaveAccessibleName('Close split');
@@ -4831,7 +4933,7 @@ test('an approval covers the Session\'s right split exactly, and ✕ shows it ag
 async function sessionFocusSide(page: Page): Promise<{ side: 'column' | 'group' | 'other'; group: string | null; tag: string | null }> {
   return page.evaluate(() => {
     const active = document.activeElement;
-    const column = active?.closest('[data-testid="session-approval-split"], [data-testid="session-approval-overlay"]');
+    const column = active?.closest('[data-testid="session-approval-overlay"]');
     const group = active?.closest('[data-panel-group-id]')?.getAttribute('data-panel-group-id') ?? null;
     return { side: column ? 'column' as const : group ? 'group' as const : 'other' as const, group, tag: active?.tagName ?? null };
   });
@@ -4862,7 +4964,7 @@ test('D-335: the split keys move focus between the Session chat and its approval
       await expect(page.locator('.panel-group-tab-bar')).toHaveCount(2);
     }
     await page.getByTestId('session-approvals-button').click();
-    const column = page.getByTestId(placement === 'split' ? 'session-approval-split' : 'session-approval-overlay');
+    const column = page.getByTestId('session-approval-overlay');
     await expect(column).toBeVisible();
 
     // Start typing in the agent's tab on the left: the keys must work from a text field too.
@@ -4928,7 +5030,7 @@ for (const keys of JOURNEY_KEYS) {
     // Where the person was: in the Session, its approval column open beside the chat.
     await page.getByTestId('orchestration-session-plans').click();
     await page.getByTestId('session-approvals-button').click();
-    const column = page.getByTestId('session-approval-split');
+    const column = page.getByTestId('session-approval-overlay');
     await expect(column).toBeVisible();
     const chatBox = page.getByRole('textbox', { name: 'Message Claude' });
     const columnTab = column.getByTestId('approval-tab').and(page.locator('[aria-selected="true"]'));
@@ -4939,13 +5041,16 @@ for (const keys of JOURNEY_KEYS) {
      * (it has focus), an accent underline under the chat's active tab, under the column's active tab.
      */
     const marks = () => page.evaluate(() => {
-      const transparent = (color: string) => color === 'transparent' || /^rgba\(\d+, \d+, \d+, 0\)$/.test(color);
+      // An unfocused side's open tab keeps a grey line, the theme's muted text colour; only the accent marks focus.
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'var(--color-text-muted)';
+      const grey = getComputedStyle(probe).color;
+      probe.remove();
+      const quiet = (color: string) => color === grey;
       const underlined = (tab: Element) => {
         const style = getComputedStyle(tab);
         const inset = /(rgba?\([^)]*\)|oklch\([^)]*\)|color\([^)]*\)) 0px -2px 0px 0px inset/.exec(style.boxShadow);
-        const shadow = Boolean(inset && !transparent(inset[1]));
-        const border = parseFloat(style.borderBottomWidth) >= 2 && !transparent(style.borderBottomColor);
-        return shadow || border;
+        return Boolean(inset && !quiet(inset[1]));
       };
       const sidebar = Boolean(document.activeElement?.closest('[data-focus-region="sidebar"]'));
       const chat = Array.from(document.querySelectorAll('.panel-tab-strip [role="tab"][aria-selected="true"]')).filter(underlined).length;

@@ -848,14 +848,17 @@ until its agent works again. The row under the Inbox counts the hidden Panes
 unchanged, and ⌘1–9 number the Inbox rows while it is shown.
 
 A Session opens on its conversation. A page, file or browser tab opened beside
-the chat makes a split to its right, and closing the last one closes the split.
-An open split holds across Sessions: another Session draws its own split at the
-same width, or an empty one, so the chat never moves on a switch. The empty one
-has **+**, ✕, a quote that changes each day, and buttons that open a browser, a
-terminal or an agent there, from the same list as **+**. While the Session has
-approvals waiting, an amber button with their count takes the quote's place and
-opens the first. Closing a split yourself closes it everywhere;
-tiled Sessions keep their own.
+the chat makes a split to its right. Whether the split is open is one choice for
+every Session, kept across restarts: open, another Session draws its own split at
+the same width, or an empty one, so the chat never moves on a switch. The button
+at the right end of the chat's tabs (or **Open or Close Split** in Search) opens
+and closes it. Closing it keeps its tabs for when it opens again, and closing its
+last tab leaves it open and empty. The empty one has **+**, a quote that changes
+each day, and buttons that open a browser, a terminal or an agent there, from the
+same list as **+**. While the Session has approvals waiting, an amber button with
+their count takes the quote's place and opens the first. A page an agent opens
+there opens a closed split; an approval opens it until the approval closes. Tiled
+Sessions each keep their own split.
 The panel button at the top right (or **Toggle Right Panel**) opens the right
 sidebar, which starts closed. Its tabs are **Overview**, which it opens on,
 **Files** and **Changes**; drag its edge to resize it. A `pane://open?session=`

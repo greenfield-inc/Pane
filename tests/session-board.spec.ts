@@ -176,7 +176,7 @@ test.describe('the live board in a Session Overview', () => {
     };
 
     await openGiftCard(page);
-    const approval = page.getByTestId('session-approval-split');
+    const approval = page.getByTestId('session-approval-overlay');
     await expect(approval.getByTestId('approval-title')).toHaveText(giftCard.title);
     await expect.poll(() => widthOf(chat)).toBeGreaterThanOrEqual(319);
     expect(await widthOf(approval)).toBeGreaterThanOrEqual(360);
@@ -211,7 +211,7 @@ test.describe('the live board in a Session Overview', () => {
     await maximize();
     await openGiftCard(page);
     await expect(page.getByTestId('restore-region')).toHaveCount(0);
-    await expect(page.getByTestId('session-approval-split').getByTestId('approval-title')).toBeVisible();
+    await expect(page.getByTestId('session-approval-overlay').getByTestId('approval-title')).toBeVisible();
     // Again, with the same approval already open underneath.
     await maximize();
     await openGiftCard(page);
