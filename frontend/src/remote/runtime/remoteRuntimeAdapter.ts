@@ -346,8 +346,9 @@ export class RemoteRuntimeAdapter {
     return this.invoke<void>('ports:phone-address', [port]);
   }
 
-  getListeningPorts(): Promise<ListeningPortsSnapshot> {
-    return this.invoke<ListeningPortsSnapshot>('ports:list');
+  /** `all`: a Ports list is on screen, so the host also finds out which ports outside Pane are web pages. */
+  getListeningPorts(ask?: 'all'): Promise<ListeningPortsSnapshot> {
+    return this.invoke<ListeningPortsSnapshot>('ports:list', ask ? [ask] : []);
   }
 
   /** A folder of the pane's worktree, folders first; '' is the worktree itself. */

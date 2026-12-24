@@ -89,6 +89,7 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
   }));
   useEffect(() => {
     if (requested !== undefined) asker.ask(requested);
+    else asker.settled();
   }, [requested, asker]);
   const addressError = relayAsk !== null ? ticket.error : requested !== undefined && askFailure?.port === requested ? askFailure.error : null;
 

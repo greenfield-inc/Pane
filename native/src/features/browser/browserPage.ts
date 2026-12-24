@@ -72,7 +72,7 @@ export function relayBrowserPage(url: string, read: PortsRead, panelId: string, 
   if ('port' in ask && read.ports) {
     const listening = read.ports.ports.find(candidate => candidate.port === ask.port);
     if (!listening) return { kind: 'refused', address, host, port: ask.port };
-    if (listening.kind !== 'web') return { kind: 'not-web', address, host, port: ask.port };
+    if (listening.kind !== 'web' && !listening.unasked) return { kind: 'not-web', address, host, port: ask.port };
   }
   return ticketUrl ? { kind: 'web', src: relayPreviewSrc(ticketUrl, preview), address } : { kind: 'loading', address, host };
 }

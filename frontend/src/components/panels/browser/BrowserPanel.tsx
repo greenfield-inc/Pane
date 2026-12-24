@@ -72,7 +72,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   const [fileSession, setFileSession] = useState<{ panelId: string; partition: string | null } | null>(null);
   const [copied, setCopied] = useState(false);
   // The active tab shows the ports: the Ports count, or the list when no page is open.
-  const { snapshot: ports, refresh: refreshPorts } = useListeningPorts({ onScreen: isActive });
+  const { snapshot: ports, refresh: refreshPorts } = useListeningPorts({ onScreen: isActive, listed: isActive && !currentUrlFromPanelState });
   // Null until the config loads: until then this desktop may be remote.
   const remoteMode = useConfigStore((state) => (state.config ? state.config.remoteDaemon?.client.mode === 'remote' : null));
   const isRemoteMode = remoteMode === true;
