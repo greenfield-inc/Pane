@@ -5,6 +5,7 @@
  * computer's plan.
  */
 export const SYNCED_EXPERIMENTAL_SWITCHES = [
+  'approvalCommentsEnabled',
   'missionControlEnabled',
   'notesEnabled',
   'sessionGroupsEnabled',

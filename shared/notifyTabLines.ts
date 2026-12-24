@@ -1,5 +1,5 @@
 import { leadingQn } from './leadingQn';
-import { submissionReply, wordsNext } from './approvalTalk';
+import { ANSWER_HINT, submissionReply, wordsNext } from './approvalTalk';
 import type { NotifyItem, NotifyReply, NotifyTalkEntry } from './types/notify';
 
 /**
@@ -142,7 +142,7 @@ function talkSaid(item: NotifyItem, said: NotifyTalkEntry, typed: string): Spoke
   const before = (item.talk ?? []).slice(0, (item.talk ?? []).indexOf(said)).filter(other => other.by === undefined && other.text).map(other => other.text);
   const texts = said.text ? [said.text] : ['', ...before.map((_, from) => before.slice(from).join('\n'))];
   // The bracket depends on what the card was then, so each one Pane writes counts.
-  const nexts = [wordsNext(item, { ...said, picks: undefined }), wordsNext({ ...item, hardToUndo: true }, said)];
+  const nexts = [wordsNext(item, { ...said, picks: undefined }), wordsNext({ ...item, hardToUndo: true }, said)].flatMap(next => [next, next.replace(ANSWER_HINT, '')]);
   const words = texts.find(text => nexts.some(next => same(typedWords(item, said, text, next), typed)));
   return words === undefined ? undefined : { lead: said.submitted ? 'You replied to' : 'You commented on', words, ...pickedPart(said.picks) };
 }

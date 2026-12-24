@@ -108,9 +108,12 @@ export function keptUnread(item: NotifyItem): boolean {
   return item.undelivered !== undefined && isSubmission(item) && item.reply?.reader === undefined;
 }
 
+/** After the command that replies. A line typed by an older Pane ends without it. */
+export const ANSWER_HINT = ' (keep it short; Markdown bold and bullets work)';
+
 /** What the agent does with the words, in as few as it can be: it is read with every one of them. */
 export function wordsNext(item: NotifyItem, said: NotifyTalkEntry, ref = leadingQn(item.title) ?? item.id): string {
-  const update = `runpane notify --update ${ref} --what-changed "…"`;
+  const update = `runpane notify --update ${ref} --what-changed "…"${ANSWER_HINT}`;
   if (!said.submitted) return `not an answer; reply: ${update}`;
   if (said.picks && isHardToUndo(item)) return `don't act on the pick; reply first: ${update}`;
   return `when done: runpane notify --took ${ref} answer; to reply: ${update}`;

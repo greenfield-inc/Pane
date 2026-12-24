@@ -218,6 +218,7 @@ export class NotifyService {
       store: deps.store,
       askerGone: (item) => this.askerGone(item),
       askerClosing: deps.askerClosing,
+      commentsOn: () => deps.configManager.getConfig().approvalCommentsEnabled === true,
       todosOff: () => !todosEnabled(deps.configManager.getConfig()),
       inUse: deps.idleSeconds ? () => (deps.idleSeconds?.() ?? 0) < IN_USE_SECONDS : undefined,
       cardsOn: deps.cardsOn,

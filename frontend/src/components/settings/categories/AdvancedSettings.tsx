@@ -215,6 +215,18 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             onSave={(value) => persistence.saveConfig('session-workers', { sessionWorkersEnabled: value })}
           />
         </SettingRow>
+        <SettingRow
+          settingId="approval-comments"
+          label="Approval comments"
+          description="Comment on an approval without answering it: the agent replies on the card, and the card stays with you. When this is off, a card has one reply box, and what you send with a pick goes as one answer."
+          saveState={persistence.saveStates['approval-comments']}
+        >
+          <ImmediateToggle
+            label="Approval comments"
+            value={config.approvalCommentsEnabled === true}
+            onSave={(value) => persistence.saveConfig('approval-comments', { approvalCommentsEnabled: value })}
+          />
+        </SettingRow>
         {platform === 'darwin' && (
           <SettingRow
             settingId="remote-screen"

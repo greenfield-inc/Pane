@@ -208,6 +208,7 @@ export class ConfigManager extends EventEmitter {
       notesEnabled: false,
       sessionGroupsEnabled: false,
       sessionWorkersEnabled: false,
+      approvalCommentsEnabled: false,
       remoteScreenEnabled: false,
       remoteScreenComputersEnabled: false,
       todosEnabled: false,

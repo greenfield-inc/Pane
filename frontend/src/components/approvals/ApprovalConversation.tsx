@@ -1,14 +1,18 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronsUpDown, CircleAlert, Clock, LoaderCircle, MessageSquare, Pencil, Plus, User } from 'lucide-react';
+import ReactMarkdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import type { NotifyItem, NotifyTalkEntry } from '../../../../shared/types/notify';
-import { approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '../../../../shared/approvalConversation';
+import { answerMarkdown, approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '../../../../shared/approvalConversation';
 import { isSubmission, speakerName, talkLine, type TalkLine } from '../../../../shared/approvalTalk';
 import { cn } from '../../utils/cn';
 import { initialsOf } from '../../utils/initials';
+import { isWebLink } from '../../utils/openLink';
 import { runPauseAction } from '../../utils/pause';
 import { useConfigStore } from '../../stores/configStore';
 import { relativeAge } from '../notify/notifyFormat';
 import { getCliBrandIcon } from '../ui/brandIconRegistry';
+import { linkPane } from './ApprovalPageFrame';
 import '../agentChat/agentChat.css';
 import './approvalTalk.css';
 
@@ -105,7 +109,7 @@ function You({ at, children, note }: { at?: string; children: ReactNode; note?: 
 
 function Said({ said, item, now }: { said: NotifyTalkEntry; item: NotifyItem; now: number }) {
   const at = relativeAge(said.at, now);
-  if (said.by) return <Answer item={item} by={said.by} at={at}><p className="whitespace-pre-wrap">{said.text}</p></Answer>;
+  if (said.by) return <Answer item={item} by={said.by} at={at}><AgentWords item={item} text={said.text} /></Answer>;
   return <You at={at} note={submittedNote(said)}>{said.text}</You>;
 }
 
@@ -137,7 +141,7 @@ function Round({ round, item, now }: { round: ApprovalRound; item: NotifyItem; n
       {said && <You>{said}</You>}
       <Answer item={item} by={round.by} at={at}>
         {putAs && <p className="text-[13px] text-text-secondary" data-testid="approval-put-as">On your question, as the agent put it: {putAs}</p>}
-        {lines.length === 1 ? <p>{lines[0]}</p> : <ul className="list-disc pl-5">{lines.map((line, index) => <li key={index}>{line}</li>)}</ul>}
+        <AgentWords item={item} text={lines.join('\n')} />
       </Answer>
       {summary && (
         <TalkRow small mark={<Pencil className="h-4 w-4" />} testId="approval-changes">
@@ -168,6 +172,23 @@ function Change({ change: { kind, label, was, words } }: { change: VersionChange
 
 function Answer({ item, by, at, children }: { item: NotifyItem; by: string; at: string; children: ReactNode }) {
   return <TalkRow mark={<AgentMark item={item} />} testId="approval-answered"><Words name={speakerName(item, by)} at={at}>{children}</Words></TalkRow>;
+}
+
+const REMARK_PLUGINS = [remarkGfm];
+const COMPONENTS: Components = {
+  // Web and mail links only, as in an approval's page; LinkPopoverHost opens a web one.
+  a: ({ href = '', children }) => (isWebLink(href) || /^mailto:/iu.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>),
+  // Nothing loads from the network.
+  img: ({ alt }) => <>{alt}</>,
+};
+
+/** An agent's words, drawn as a chat draws them. The person's own are never Markdown. */
+function AgentWords({ item, text }: { item: NotifyItem; text: string }) {
+  return (
+    <div className="chat-markdown" data-link-pane={linkPane(item) ?? ''}>
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>{answerMarkdown(text)}</ReactMarkdown>
+    </div>
+  );
 }
 
 function Words({ name, at, children }: { name: string; at?: string; children: ReactNode }) {

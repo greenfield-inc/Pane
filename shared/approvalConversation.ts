@@ -76,6 +76,42 @@ export function approvalTimeline(item: NotifyItem): Array<{ at: number; round: A
   return timeline;
 }
 
+const LIST_ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s/u;
+const INDENTED = /^\s/u;
+const FENCE = /^\s*(```|~~~)/u;
+
+/** Whether two lines one after the other are one Markdown block: a list, a table or a quote. */
+function sameBlock(line: string, next: string): boolean {
+  if (LIST_ITEM.test(next) || INDENTED.test(next)) return LIST_ITEM.test(line) || INDENTED.test(line);
+  return ['|', '>'].some(mark => line.trimStart().startsWith(mark) && next.startsWith(mark));
+}
+
+/** An agent's words as the Markdown each app draws. A line of plain words is a paragraph of its own, which Markdown would join to the one before. */
+export function answerMarkdown(text: string): string {
+  const lines: string[] = [];
+  let fence: string | undefined;
+  for (const line of text.split('\n')) {
+    const before = lines.at(-1);
+    if (!fence && before?.trim() && line.trim() && !sameBlock(before, line)) lines.push('');
+    lines.push(line);
+    const mark = FENCE.exec(line)?.[1];
+    if (mark && !fence) fence = mark;
+    else if (mark === fence) fence = undefined;
+  }
+  return lines.join('\n');
+}
+
+/** An agent's words for a place that draws no Markdown, without its marks. */
+export function plainAnswer(text: string): string {
+  return text
+    .replace(/^\s*(?:```|~~~).*\n?/gmu, '')
+    .replace(/^#{1,6}\s+/gmu, '')
+    .replace(/^(\s*)[-*+]\s+/gmu, '$1• ')
+    .replace(/!?\[([^\]\n]*)\]\([^()\s]*\)/gu, '$1')
+    .replace(/(\*{1,2})(?=\S)([^\n]*?\S)\1/gu, '$2')
+    .replace(/`([^`\n]+)`/gu, '$1');
+}
+
 /** A longer talk folds the messages before these. */
 const SHOWN_MESSAGES = 6;
 

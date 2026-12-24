@@ -84,6 +84,11 @@ describe('activityLines', () => {
     expect(said(item({ version: 2, revision: { asked: 'Is staging up?', whatChanged: ['Staging is up'], by: 'worker', at: 5_000 } }))).toEqual(['worker Updated: On your question, as the agent put it: Is staging up?\nStaging is up']);
   });
 
+  it('drops the marks from an agent’s answer and none from the person’s words', () => {
+    const talk = [{ id: 'a', text: '**Why?**', at: 2_000 }, { id: 'b', text: '**Because** of `a_b`', by: 'worker', at: 3_000 }];
+    expect(said(item({ talk })).slice(1)).toEqual(['you: **Why?**', 'Claude Replied: Because of a_b']);
+  });
+
   it('shows a reply still being read, then who answered', () => {
     expect(said(item({ reply: { id: 'r', text: 'Which one?', at: 2_000, state: 'reading' } }))).toEqual(['worker Asked: Ship it?', 'you: Which one?']);
     expect(said(item({ state: 'answered', resolvedAt: 3_000, answerSummary: 'Ship' })).at(-1)).toBe('You Answered: Ship');

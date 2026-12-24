@@ -52,7 +52,7 @@ export function walledOffHere(): boolean {
 }
 
 /** The Pane a link from this approval opens in: its own, when the approval is from this machine. */
-function linkPane(item: Pick<NotifyItem, 'machineId' | 'source'>): string | undefined {
+export function linkPane(item: Pick<NotifyItem, 'machineId' | 'source'>): string | undefined {
   return (item.machineId ?? LOCAL_MACHINE_ID) === LOCAL_MACHINE_ID ? item.source.paneId : undefined;
 }
 
