@@ -1942,11 +1942,13 @@ export function registerRunpaneHandlers(
       // T-104: one agent's tab writing to another gets an id (M-n) and a reply line; the person's text goes as typed.
       const messages = services.agentMessageService;
       const callerPanelId = paneCommandCaller()?.panelId;
-      // One key answers a terminal agent's question: no message, so nothing is added to it.
-      const isKey = panel.type !== 'chat' && !normalized.asFilePointer && !typesWords(normalized.input);
-      const isMessage = !normalized.fromPane && !isKey && messages?.isAgentMessage({
+      const fromAgent = !normalized.fromPane && messages?.isAgentMessage({
         callerPanelId, receiverPanelId: panel.id, body: normalized.input, source: normalized.source,
       }) === true;
+      // One key pressed in a terminal agent's open question answers that question: no message, so nothing is added to it.
+      // Anywhere else one character is read as words, and those must say which agent sent them.
+      const isKey = fromAgent && panel.type !== 'chat' && isOneKey(normalized) && askingAgent(panel.id) !== undefined;
+      const isMessage = fromAgent && !isKey;
       // A file-pointer message writes its prompt file first, so the line the tab shows (`Read and follow <path>`)
       // is the message, and carries its id and reply route like any other.
       let toSend = normalized;
@@ -1981,7 +1983,7 @@ export function registerRunpaneHandlers(
       if (outgoing?.pointer) {
         pointerFields = pointerResultFields({ file: outgoing.pointer.promptFile, attachments: outgoing.pointer.attachments });
       }
-      if (!outgoing) return { ...await submitResolvedPanel(toSend, panel), ...pointerFields };
+      if (!outgoing) return { ...await submitResolvedPanel(toSend, panel, isKey), ...pointerFields };
       try {
         const result = { ...await submitResolvedPanel({ ...toSend, input: outgoing.text }, panel), ...pointerFields };
         messages?.finishMessage(outgoing.number, result.ok ? { ok: true } : { ok: false, reason: result.blocked?.message ?? 'Pane could not verify it was sent' });
@@ -2012,7 +2014,8 @@ export function registerRunpaneHandlers(
     };
   }
 
-  async function submitResolvedPanel(normalized: RunpanePanelSubmitRequest, panel: ToolPanel): Promise<RunpanePanelSubmitResult> {
+  /** `onlyAsKey`: another agent's one key, typed only while the question it answers is open. */
+  async function submitResolvedPanel(normalized: RunpanePanelSubmitRequest, panel: ToolPanel, onlyAsKey = false): Promise<RunpanePanelSubmitResult> {
     if (panel.type === 'chat') {
       if (normalized.source === 'user') getMobilePushSender(configManager).arm(panel.id);
       const pointer = normalized.asFilePointer ? await writeAgentPromptFile(panel.sessionId, normalized.input, {
@@ -2046,7 +2049,7 @@ export function registerRunpaneHandlers(
           services.expectedReportTracker?.delivered(panel.id);
           reportDelivered = true;
         }
-      });
+      }, onlyAsKey);
       if (!reportDelivered && expectedReport) services.expectedReportTracker?.cancelPending(panel.id, expectedReport);
       else if (expectedReport) result.expectedReport = { since: expectedReport.since };
       return result;
@@ -2056,7 +2059,7 @@ export function registerRunpaneHandlers(
     }
   }
 
-  async function submitToPanel(normalized: RunpanePanelSubmitRequest, panel: ToolPanel, reserve: (screen: RunpanePanelScreenResult) => void, deliver: () => void): Promise<RunpanePanelSubmitResult> {
+  async function submitToPanel(normalized: RunpanePanelSubmitRequest, panel: ToolPanel, reserve: (screen: RunpanePanelScreenResult) => void, deliver: () => void, onlyAsKey: boolean): Promise<RunpanePanelSubmitResult> {
     const moving = pausedMarkOf(panel);
     if (moving?.by === 'move') throw sessionMovingError(moving);
     // An owed answer goes only to an agent: re-read the foreground right before each write, since the
@@ -2094,7 +2097,7 @@ export function registerRunpaneHandlers(
     let beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
     // In a question or menu, typed words press its shortcut keys and Enter picks an option. One key is an answer to it,
     // but not when it answers something else: an approval card's answer (fromPane) or a message only an agent may get.
-    const answersQuestion = !typesWords(normalized.input) && !normalized.asFilePointer && !normalized.fromPane && !normalized.agentOnly && !agentOnlySubmits.has(panel.id);
+    const answersQuestion = isOneKey(normalized) && !agentOnlySubmits.has(panel.id);
     // Codex's security banner takes words as a message, and a digit before them as a choice.
     const startsWithDigit = !normalized.asFilePointer && /^\d/u.test(normalized.input.trim());
     const typesOverQuestion = (screen: RunpanePanelScreenResult) => !answersQuestion && !normalized.interrupt
@@ -2105,9 +2108,13 @@ export function registerRunpaneHandlers(
     // Pane answers Claude's folder trust for a Session's own folder itself; the wait below is for the input box after it.
     const personMustAnswer = (screen: RunpanePanelScreenResult) => typesOverQuestion(screen) && !terminalPanelManager.answersTrustPrompt(panel.id, screen.text);
     if (personMustAnswer(beforeScreen)) return overQuestion();
-    reserve(beforeScreen);
     const key = normalized.input.trim();
-    if (answersQuestion && key && !normalized.interrupt && showsAgentQuestion(panel.id, beforeScreen.text, screenAgentType(beforeScreen))) {
+    const answersNow = answersQuestion && key.length > 0 && showsAgentQuestion(panel.id, beforeScreen.text, screenAgentType(beforeScreen));
+    if (onlyAsKey && !answersNow) {
+      return blocked(`The agent's question closed before Pane pressed ${key}, so Pane typed nothing. Check the screen. Sent again now, it goes as a message.`);
+    }
+    reserve(beforeScreen);
+    if (answersNow) {
       if (!beforeDelivery()) return notAgent();
       return answerWithKey(panel, key, beforeScreen);
     }
@@ -2351,15 +2358,10 @@ export function registerRunpaneHandlers(
         throw new Error(`Terminal panel ${panel.id} is not initialized`);
       }
 
-      const askingAgent = () => {
-        const now = terminalPanelManager.getTerminalSnapshot(panel.id);
-        const agentType = now?.agentType ?? detectAgentFromScreen(now?.screenText ?? '');
-        return showsAgentQuestion(panel.id, now?.screenText ?? '', agentType) ? agentType : undefined;
-      };
       const result = await submitComposerForPanel(panel, normalized.strategy, {
         cwd: sessionManager.getSession(panel.sessionId)?.worktreePath,
-      }, undefined, () => askingAgent() === undefined);
-      const asking = result.blocked && result.inputBytes === 0 ? askingAgent() : undefined;
+      }, undefined, () => askingAgent(panel.id) === undefined);
+      const asking = result.blocked && result.inputBytes === 0 ? askingAgent(panel.id) : undefined;
       if (!asking || !result.blocked) return result;
       return { ...result, blocked: {
         ...result.blocked, kind: 'agent-prompt',
@@ -5182,9 +5184,19 @@ function showsAgentQuestion(panelId: string, text: string, agentType: RunpaneAge
   return terminalPanelManager.showsQuestion(panelId, { text, agentType }, typed);
 }
 
-/** More than one key: typed into a question, it would press that question's shortcut keys. */
-function typesWords(input: string): boolean {
-  return [...input.trim()].length > 1;
+/** The agent whose question or menu is on this tab's screen right now, if any. */
+function askingAgent(panelId: string): RunpaneAgentId | undefined {
+  const now = terminalPanelManager.getTerminalSnapshot(panelId);
+  const agentType = now?.agentType ?? detectAgentFromScreen(now?.screenText ?? '');
+  return showsAgentQuestion(panelId, now?.screenText ?? '', agentType) ? agentType : undefined;
+}
+
+/**
+ * One key, which may answer an agent's question. More would press that question's shortcut keys. An approval card's
+ * answer (`fromPane`), a message only an agent may get and a replacement (`interrupt`) are never meant for it.
+ */
+function isOneKey(request: RunpanePanelSubmitRequest): boolean {
+  return [...request.input.trim()].length <= 1 && !request.asFilePointer && !request.fromPane && !request.agentOnly && !request.interrupt;
 }
 
 /**

@@ -19,7 +19,11 @@ of these hold:
   Someone typing `runpane panels submit` in a plain shell tab is the person;
 - it isn't `--source user`, and it isn't a tab writing to itself;
 - it isn't one of Pane's own lines. Owed answers and replies set
-  `fromPane` on the submit and go as typed.
+  `fromPane` on the submit and go as typed;
+- it isn't one key pressed in an open question. While the receiving terminal
+  agent's screen shows a question or menu, one character (`--text 2`) answers it
+  and goes as typed. At any other moment one character is a message like the
+  rest, so an agent's `y` never reads as the person's word.
 
 A replayed submit, one with the same `operationId` and the same request
 (text, `--as-file-pointer` and attachments) sent after a lost response, gets

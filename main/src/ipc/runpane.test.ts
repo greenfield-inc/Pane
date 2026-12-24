@@ -4655,12 +4655,13 @@ describe('runpane IPC handlers', () => {
       expect(result).toMatchObject({ ok: false, blocked: { kind: 'agent-prompt' } });
     });
 
-    /** Sends one key to Codex's question, which then shows `after`, from the tab of another agent. */
-    async function pressKey(after: string, request: { fromPane?: boolean } = {}) {
+    /** Submits one character from the tab of another agent, to a Codex whose screen `draw` gives. */
+    async function sendFromAgent(draw: (written: readonly string[]) => string, request: { input: string; fromPane?: boolean }) {
       vi.useFakeTimers();
-      let pressed = false;
-      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation(() => { pressed = true; });
-      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(pressed ? after : codexApproval, 'active', 'codex'));
+      const written: string[] = [];
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => { written.push(data); });
+      vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => written.length);
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(draw(written), 'active', 'codex'));
       const db = new Database(':memory:');
       const messages = new AgentMessageService(new AgentMessageStore(db), {
         panel: panelId => ({ panelId, paneId: session.id, sessionId: null, name: panelId, orchestrator: false, agent: true }),
@@ -4668,12 +4669,35 @@ describe('runpane IPC handlers', () => {
         isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
       });
       const pending = createRegistry(createServices({ agentMessageService: messages }))
-        .invokeConnected('runpane:panels:submit', [{ panelId: terminalPanel.id, input: '3', ...request }], new AbortController().signal, { panelId: 'agent-tab' });
+        .invokeConnected('runpane:panels:submit', [{ panelId: terminalPanel.id, ...request }], new AbortController().signal, { panelId: 'agent-tab' });
       await vi.runAllTimersAsync();
       const result = await pending;
       db.close();
-      return { result, typed: vi.mocked(terminalPanelManager.writeToTerminal).mock.calls.map(([, text]) => text) };
+      return { result, typed: written };
     }
+
+    /** Sends one key to Codex's question, which then shows `after`, from the tab of another agent. */
+    const pressKey = (after: string, request: { fromPane?: boolean } = {}) =>
+      sendFromAgent(written => (written.length > 0 ? after : codexApproval), { input: '3', ...request });
+
+    it('says which agent sent one character to an agent that asks nothing on screen', async () => {
+      const { result, typed } = await sendFromAgent(written => `› ${written.length === 1 ? 'y' : 'Ask Codex to do anything'}\n\n  gpt-5.6 high`, { input: 'y' });
+
+      expect(typed[0]).toMatch(/^y\n\nReply with runpane reply M-1 "…": it reaches agent-tab/u);
+      expect(result).toMatchObject({ ok: true, messageId: 'M-1' });
+    });
+
+    it('types nothing for another agent\'s key when the question closes before it', async () => {
+      let reads = 0;
+      const { result, typed } = await sendFromAgent(() => {
+        reads += 1;
+        return reads === 1 ? codexApproval : '› Ask Codex to do anything\n\n  gpt-5.6 high';
+      }, { input: 'y' });
+
+      expect(typed).toEqual([]);
+      expect(result).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt', message: expect.stringContaining('typed nothing') } });
+      expect(result).not.toHaveProperty('messageId');
+    });
 
     it('presses one key as the answer, also from another agent\'s tab, and no Enter that the next question could take', async () => {
       const { result, typed } = await pressKey(codexApproval.replaceAll('rm -rf build', 'git push'));
