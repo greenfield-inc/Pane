@@ -19,8 +19,9 @@ interface WaitingReads {
 
 /**
  * Whether what waits there is known, so that none is none. `missed` names the lists whose read
- * failed. `checking` says one is being read again: it is from before `listsSince` (the lists saved
- * on the phone at launch, or those from before a drop), or its read failed and has not settled yet.
+ * failed. `checking` says one is not known yet: it is from before `listsSince`, when the live
+ * connection opened (saved on the phone, from before a drop, or answered while the connection was
+ * still opening), or its read failed and has not settled yet.
  */
 export function waitingKnown(reads: WaitingReads, { connected, listsSince }: { connected: boolean; listsSince: number }): { missed: MachinePart[]; checking: boolean } {
   const missed = new Set<MachinePart>();

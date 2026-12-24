@@ -89,7 +89,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
       <View style={styles.fill}>
       <SkeletonSwap loading={empty && shared.isPending} skeleton={<View style={[styles.content, { paddingTop: floatTop }]}><CardSkeleton testID="session-approvals-skeleton" label="Loading approvals" /></View>} style={styles.fill}>
         {shared.isError && (empty || !shared.data) ? <ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /> : empty && shared.dataUpdatedAt < listsSince ? (
-          // The list is from before a drop or the last launch: a question may have come since.
+          // The list is from before the live connection opened: a question may have come since.
           <EmptyState
             testID="session-approvals-checking"
             icon={<Icon ios="tray" android="inbox" size={34} />}

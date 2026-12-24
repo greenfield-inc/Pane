@@ -21,6 +21,11 @@ describe('waitingKnown', () => {
     }
   });
 
+  it('is still checking until the live connection opens, however new the lists are', () => {
+    const reads = { projects: answered, statuses: answered, permissions: answered, notify: answered };
+    expect(waitingKnown(reads, { connected: false, listsSince: Infinity })).toEqual({ missed: [], checking: true });
+  });
+
   it('names a list whose read failed, and the statuses when the Panes themselves could not be read', () => {
     expect(known({ permissions: failed, notify: failed }).missed).toEqual(['permissions', 'notify']);
     expect(known({ projects: failed }).missed).toEqual(['statuses']);
