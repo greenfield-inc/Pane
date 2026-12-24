@@ -28178,7 +28178,7 @@ const CONTRACT_SECTION_17 = {
       "notes": [
         "`status` is `working`, `ready`, `blocked`, `idle`, `exited`, or `unknown`. `blocked` means the agent is waiting on a person.",
         "For an agent on another computer: `runpane workspace <machine> agents status --pane <pane-id>`. A read-only computer answers it too.",
-        "A Pane whose agent has no tab yet fails with `ERR_AGENT_TAB_PENDING`: check again later, and don't start another agent. `ERR_AGENT_TAB_MISSING` means the Pane has no agent; its terminal dock is never used as one."
+        "A Pane whose agent has no tab yet fails with `ERR_AGENT_TAB_PENDING`: check again later, and don't start another agent. `ERR_AGENT_TAB_MISSING` means the Pane has no agent; its terminal dock is never used as one, unless an agent runs in it."
       ]
     },
     "agents send": {

@@ -2752,8 +2752,8 @@ list` marks it `dock: true`, and `runpane panes list` reports a Pane `running`
 only while one of its tool or agent terminals is live, not for the dock alone.
 An agent you start by typing its command in the dock stays there: Pane shows its
 state and counts it as running, and the dock is a plain shell again when it exits.
-In WSL, Pane can't see what the shell runs, so there the agent counts as running
-until that shell starts again.
+In WSL and in Git Bash, Pane can't tell when it exits, so there the agent counts as
+running until that shell starts again.
 
 ## Plans, pages, and split view
 
