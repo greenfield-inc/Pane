@@ -115,6 +115,8 @@ export class KeptDrafts {
   private readonly fileIds = new WeakMap<File, string>();
   private readonly listeners = new Set<() => void>();
   private readonly closing = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Machines forgotten in another window, for as long as this one is open. */
+  private readonly notKept = new Set<string>();
   private opened = false;
   private readonly opening: Promise<void>;
 
@@ -135,6 +137,7 @@ export class KeptDrafts {
 
   /** `viewer` shows the chat at `place`: its saved message goes into its empty box, once per run of Pane. */
   show(viewer: ChatTabViewer, place: DraftPlace): void {
+    if (this.notKept.has(place.machine)) return;
     const key = JSON.stringify([place.machine, place.panelId]);
     const known = this.chats.get(viewer);
     if (known?.key === key && !known.closed) {
@@ -402,6 +405,20 @@ export class KeptDrafts {
     }
   }
 
+  /**
+   * The person removed `machine` or signed out of it: nothing they typed to its chats stays on this computer,
+   * in another window of this app either. With `keepNoMore`, this window keeps nothing for it from here on.
+   */
+  async machineForgotten(machine: string, keepNoMore = false): Promise<void> {
+    if (keepNoMore) this.notKept.add(machine);
+    // SAFETY: every key is JSON.stringify([machine, panelId]), written above.
+    const of = (key: string) => (JSON.parse(key) as [string, string])[0] === machine;
+    for (const key of new Set([...this.saved.keys(), ...this.shown.keys()])) if (of(key)) this.forget(key);
+    await this.opening.catch(() => undefined);
+    for (const key of [...this.saved.keys()]) if (of(key)) this.forget(key);
+    for (const key of await this.storage.keys().catch(() => [])) if (of(key)) await this.storage.remove(key).catch(() => undefined);
+  }
+
   private forget(key: string): void {
     const viewer = this.shown.get(key);
     const chat = viewer && this.chats.get(viewer);
@@ -505,9 +522,9 @@ export class KeptDrafts {
   }
 }
 
-/** The desktop app's own drafts, read as it starts. The web client and the phone keep none. */
+/** This app's own drafts, read as it starts: the desktop's, or the web app's in its browser. The phone app has its own. */
 export function openKeptDrafts(parts: DraftParts): KeptDrafts | undefined {
-  if (!globalThis.window?.electronAPI || !globalThis.indexedDB) return undefined;
+  if (!globalThis.window || !globalThis.indexedDB) return undefined;
   const drafts = new KeptDrafts(new IndexedDbDrafts(), parts);
   window.addEventListener('pagehide', () => drafts.saveNow());
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') drafts.saveNow(); });

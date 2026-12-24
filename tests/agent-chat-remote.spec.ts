@@ -50,4 +50,10 @@ test('the remote chat keeps a draft and reconciles host settings after reconnect
   await expect(trigger).toHaveAccessibleDescription('Sonnet');
   await expect(editor).toHaveValue('Review the latest build');
   await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled();
+
+  // The message is still there after a reload.
+  await page.waitForTimeout(500);
+  await page.reload();
+  await page.getByRole('tab', { name: 'Claude' }).click();
+  await expect(editor).toHaveValue('Review the latest build');
 });

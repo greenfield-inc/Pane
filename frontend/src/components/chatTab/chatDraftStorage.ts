@@ -75,6 +75,8 @@ export interface DraftStorage {
   /** Saves a draft with the files it gained and without those it lost, together. The write starts before this returns. */
   save(draft: SavedDraft, added: ReadonlyMap<string, File>, removed: readonly string[]): Promise<void>;
   remove(key: string): Promise<void>;
+  /** The key of every draft kept now, by any window of this app. */
+  keys(): Promise<string[]>;
   file(key: string, id: string): Promise<File | undefined>;
 }
 
@@ -148,6 +150,11 @@ export class IndexedDbDrafts implements DraftStorage {
       drafts.delete(key);
       files.delete(filesOf(key));
     });
+  }
+
+  async keys(): Promise<string[]> {
+    if (!this.db) return [];
+    return (await answered(this.db.transaction(DRAFTS).objectStore(DRAFTS).getAllKeys())).map(String);
   }
 
   async file(key: string, id: string): Promise<File | undefined> {

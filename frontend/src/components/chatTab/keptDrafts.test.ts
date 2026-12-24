@@ -26,6 +26,7 @@ class Disk {
         this.drafts.delete(key);
         for (const file of [...this.files.keys()]) if (file.startsWith(`${key} `)) this.files.delete(file);
       },
+      keys: async () => [...this.drafts.keys()],
       file: async (key, id) => this.files.get(`${key} ${id}`),
     };
   }
@@ -107,6 +108,38 @@ describe('unsent chat messages kept through a restart', () => {
     expect(await files(second, back)).toEqual(['shot.png:7']);
     expect((await second.open({ panelId: 'other' })).snapshot().draft).toBe('');
     expect((await second.open({ machine: 'server' })).snapshot().draft).toBe('');
+  });
+
+  it('keeps nothing of a computer that is removed, not even from a chat still on screen, and leaves the others', async () => {
+    const first = run(disk);
+    (await first.open({ machine: 'server' })).setDraft('for the server');
+    (await first.open({ panelId: 'other' })).setDraft('for this one');
+    await saved();
+
+    const second = run(disk);
+    const showing = await second.open({ machine: 'server' });
+    await second.drafts.machineForgotten('server');
+    showing.setDraft('typed as it closed');
+    await saved();
+
+    const third = run(disk);
+    expect((await third.open({ machine: 'server' })).snapshot().draft).toBe('');
+    expect((await third.open({ panelId: 'other' })).snapshot().draft).toBe('for this one');
+  });
+
+  it('reaches what another window kept, which keeps nothing more for that computer', async () => {
+    const one = run(disk);
+    const other = run(disk);
+    const there = await other.open({ machine: 'server' });
+    there.setDraft('typed in the other window');
+    await saved();
+
+    await one.drafts.machineForgotten('server');
+    await other.drafts.machineForgotten('server', true);
+    there.setDraft('typed after it');
+    (await other.open({ machine: 'server', panelId: 'other' })).setDraft('in another chat');
+    await saved();
+    expect([...disk.drafts.keys()]).toEqual([]);
   });
 
   it('writes once for a burst of typing, and at once when the page goes', async () => {

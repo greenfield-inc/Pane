@@ -360,6 +360,40 @@ test('typing goes on in the box while the connection is away, and waits there', 
   await expect(page.getByRole('button', { name: 'Send input' })).toBeDisabled();
 });
 
+test('text typed in a terminal\'s box stays through another Pane and a reload, and goes when the person disconnects', async ({ page }) => {
+  // The box is only on phone-sized screens, where the Panes are in a drawer.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const openPane = async (name: string) => {
+    await page.getByRole('button', { name: 'Open remote panes' }).click();
+    await paneButton(page, name).click();
+  };
+  const host = await openConnectedRemotePwa(page, { sessionNames: ['Pane P', 'Pane Q'] });
+  const draft = page.getByRole('textbox', { name: 'Command or prompt' });
+  await draft.fill('git push origin main');
+  await openPane('Pane Q');
+  await expect(draft).toHaveValue('');
+  await openPane('Pane P');
+  await expect(draft).toHaveValue('git push origin main');
+  await page.reload();
+  await reconnected(page);
+  await expect(draft).toHaveValue('git push origin main');
+
+  // A second tab of the browser, on the same computer, has text of its own.
+  const second = await page.context().newPage();
+  await second.setViewportSize({ width: 390, height: 844 });
+  await connectAnotherRemoteClient(second, host);
+  const draftThere = second.getByRole('textbox', { name: 'Command or prompt' });
+  await draftThere.fill('git tag v2');
+
+  await page.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeVisible();
+  await draftThere.pressSequentially(' --force');
+  const kept = () => page.evaluate(() => JSON.stringify(localStorage));
+  await expect.poll(kept).not.toContain('git push origin main');
+  await page.waitForTimeout(300);
+  expect(await kept()).not.toContain('git tag v2');
+});
+
 test('a Session opened here is read on the computer too, again when the person comes back to the page', async ({ page }) => {
   const host = await openConnectedRemotePwa(page, { orchestrationSessionNames: ['Release prep'] });
   const viewed: string[] = [];

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { pausedMarkOf, type ToolPanel } from '../../../../shared/types/panels';
 import type {
@@ -7,6 +8,7 @@ import type {
 } from '../../../../shared/types/remoteDaemon';
 import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { useRemoteTerminal } from '../hooks/useRemoteTerminal';
+import { useRemoteSessionStore } from '../stores/remoteSessionStore';
 import { RemotePausedTerminal } from './RemotePausedTerminal';
 import { TerminalSizeOwnerLine } from '../../components/terminal/TerminalSizeOwnerLine';
 import { RemoteTerminalInputBar } from './RemoteTerminalInputBar';
@@ -46,6 +48,8 @@ function NativeRemoteTerminalPanel({
   shortcutsLoading = false,
   onRefreshShortcuts,
 }: RemoteTerminalPanelProps) {
+  // As this tab opened: signing out clears the store's a moment before the tab closes, after its text was deleted.
+  const [computer] = useState(() => useRemoteSessionStore.getState().hostId ?? '');
   const {
     containerRef,
     loading,
@@ -93,6 +97,8 @@ function NativeRemoteTerminalPanel({
         shortcutsLoading={shortcutsLoading}
         voiceTranscription={voiceTranscription}
         disabled={connectionStatus !== 'connected'}
+        computer={computer}
+        panelId={panel.id}
         onOpenShortcuts={onRefreshShortcuts}
         onResetTerminal={resetTerminal}
         onTranscribeAudio={(request) => adapter.transcribeVoice(request)}

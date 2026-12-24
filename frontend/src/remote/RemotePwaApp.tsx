@@ -56,6 +56,8 @@ import { DeviceClientContext } from '../components/panels/device/deviceClient';
 import { remoteDeviceClient } from './components/remoteDeviceClient';
 import { RemoteTodos } from './components/RemoteTodos';
 import { useReadHere } from './hooks/useReadHere';
+import { forgetTyped } from './utils/forgetTyped';
+import { terminalClosed, terminalOpened } from './utils/terminalDrafts';
 import { remoteDictation, startRemoteApprovals } from './runtime/remoteTodosHost';
 import { DictationLayer } from '../controller/ControllerDictation';
 import { isOverlayRoute, parseRouteView, routeParent, routeView, type PhoneTodosRoute } from '../components/todos/phone/phoneRoute';
@@ -795,8 +797,10 @@ export function RemotePwaApp() {
     }
 
     forgetProfilesForBaseUrl(profile.baseUrl, setSavedProfiles);
+    // A new code makes this computer a new entry: what was typed under the old one could no longer be reached.
+    for (const replaced of savedProfiles) if (replaced.baseUrl === profile.baseUrl && replaced.id !== profile.id) void forgetTyped(replaced.id);
     await connectProfile(profile);
-  }, [connectProfile, setActionError]);
+  }, [connectProfile, savedProfiles, setActionError]);
 
   const disconnect = useCallback(() => {
     activeRuntimeRef.current?.disconnect();
@@ -805,7 +809,8 @@ export function RemotePwaApp() {
     setAutoConnectPaused(true);
     updateConnection(INITIAL_CONNECTION);
     resetHostState();
-  }, [resetHostState]);
+    if (activeProfile) void forgetTyped(activeProfile.id);
+  }, [activeProfile, resetHostState]);
 
   /** Stops the reconnect on open and shows the connect form, without pausing the next one. */
   const cancelReconnect = useCallback(() => {
@@ -830,6 +835,7 @@ export function RemotePwaApp() {
       } finally {
         if (ownsRuntime) runtime.disconnect();
         setSavedProfiles(previous => previous.filter(candidate => candidate.id !== profileId));
+        await forgetTyped(profileId);
       }
     })();
   }, [activeProfile?.id, adapter, savedProfiles]);
@@ -1184,6 +1190,12 @@ export function RemotePwaApp() {
         const panel = event.args[0] as ToolPanel | undefined;
         if (panel?.id && panel.sessionId) {
           upsertPanel(panel);
+          // One moved to a Pane of its own was deleted a moment ago: its unsent text stays with it.
+          if (event.channel === 'panel:created') {
+            const { hostId } = useRemoteSessionStore.getState();
+            terminalOpened(panel.id);
+            if (hostId && panel.type === 'chat') void import('../components/chatTab/chatDrafts').then(({ keptDrafts }) => keptDrafts?.tabCreated(hostId, panel.id, panel.sessionId));
+          }
         }
         return;
       }
@@ -1192,7 +1204,13 @@ export function RemotePwaApp() {
         // SAFETY: The surrounding typed producer establishes the narrower value shape consumed here.
         const payload = event.args[0] as { panelId?: string; sessionId?: string } | undefined;
         if (payload?.panelId && payload.sessionId) {
-          removePanel(payload.sessionId, payload.panelId);
+          const { panelId } = payload;
+          const { hostId, panelsBySessionId } = useRemoteSessionStore.getState();
+          const closed = panelsBySessionId[payload.sessionId]?.find(panel => panel.id === panelId);
+          removePanel(payload.sessionId, panelId);
+          // Its unsent text goes with it.
+          if (hostId && closed?.type === 'terminal') terminalClosed(hostId, panelId);
+          if (hostId && closed?.type === 'chat') void import('../components/chatTab/chatDrafts').then(({ keptDrafts }) => keptDrafts?.tabDeleted(hostId, panelId));
         }
         return;
       }

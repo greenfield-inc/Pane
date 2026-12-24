@@ -647,7 +647,7 @@ conversation. If the agent exits, the tab shows why with **Restart**, which
 loads the same conversation. An agent saves a conversation with its first
 message, so a tab that never had one starts a new conversation instead.
 
-**An unsent message is kept** (desktop): its text, picked @Sessions and
+**An unsent message is kept** (desktop and web app): its text, picked @Sessions and
 attachments come back in the same chat after Pane quits, updates, reloads or
 crashes. Nothing is sent for you.
 
@@ -659,6 +659,11 @@ crashes. Nothing is sent for you.
   close the chat tab or you delete its archived Pane. Archiving keeps it. If
   Pane closes during a send, it asks the host whether the message arrived; when
   it can't find out, the text comes back with a note to check the conversation.
+- The web app keeps it in the browser you typed it in. Removing the computer
+  there, or **Disconnect**, deletes every unsent message to it, since the browser
+  may be shared. That covers its other tabs of the web app: one still open keeps
+  what it shows, and saves nothing more until it is loaded again. Text in a
+  terminal's box is kept and deleted the same way.
 - Each chat on each machine has its own. A Session moved to another machine
   leaves its unsent message behind.
 - Messages are saved as one ordered list: the one in the box, then those
