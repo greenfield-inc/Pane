@@ -1,5 +1,4 @@
 import { validateCustomCommandResume, customResumeAgentType, isAgentFarmLaunchCommand, isStandardCustomResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
-import path from 'path';
 import { validateWSLAvailable } from '../utils/wslUtils';
 import { sessionRuntimePath } from './sessionRuntime';
 import { findClaudeSessionTranscript } from './claudeSessionTranscript';
@@ -11,7 +10,10 @@ import { prepareSessionWorkspace, sessionInstructionsNow, sessionWorkspacePath, 
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
+import fs from 'fs/promises';
+import path from 'path';
 import { withLock } from '../utils/mutex';
+import { mapWithConcurrency } from '../utils/concurrency';
 import { getAppDirectory } from '../utils/appDirectory';
 import { panelManager } from './panelManager';
 import { decodeChatPanelState } from './chatTabs/state';
@@ -1463,18 +1465,31 @@ export class OrchestrationSessionManager extends EventEmitter {
       const sessions = live.filter(session => session.agentProfile);
       // T-110: a Session with a snapshot compares every plugin in it, so plugins workers run count too.
       const snapshotted = live.filter(session => session.agentFarmSnapshot);
-      const held = new Map<string, Record<string, string>>();
-      for (const session of snapshotted) held.set(session.id, await this.snapshotHashesOf(session));
+      const heldEntries = await mapWithConcurrency(
+        snapshotted,
+        6,
+        async (session) => [session.id, await this.snapshotHashesOf(session)] as const,
+      );
+      const held = new Map<string, Record<string, string>>(heldEntries);
       // Review F-4: a Session with a snapshot is marked from its snapshot, never from the whole-folder hash.
       const plugins = [...new Set(sessions.filter(session => !session.agentFarmSnapshot).map(session => profilePlugin(session.agentProfile!.ref)))];
       // Only what a snapshot would copy counts: a cache or .DS_Store beside the plugin's files never marks a Session.
-      for (const plugin of new Set([...held.values()].flatMap(hashes => Object.keys(hashes)))) {
-        const hash = await this.agentFarm().receiptHash(plugin).catch(() => undefined);
+      const receiptPlugins = [...new Set([...held.values()].flatMap(hashes => Object.keys(hashes)))];
+      const receiptEntries = await mapWithConcurrency(
+        receiptPlugins,
+        6,
+        async (plugin) => [plugin, await this.agentFarm().receiptHash(plugin).catch(() => undefined)] as const,
+      );
+      for (const [plugin, hash] of receiptEntries) {
         if (hash === undefined) this.receiptHashes.delete(plugin); else this.receiptHashes.set(plugin, hash);
       }
+      const pluginEntries = await mapWithConcurrency(
+        plugins,
+        6,
+        async (plugin) => [plugin, await this.agentFarm().pluginHash(plugin).catch(() => undefined)] as const,
+      );
       const changed = new Set<string>();
-      for (const plugin of plugins) {
-        const hash = await this.agentFarm().pluginHash(plugin).catch(() => undefined);
+      for (const [plugin, hash] of pluginEntries) {
         if (hash === undefined || this.pluginHashes.get(plugin) === hash) continue;
         this.pluginHashes.set(plugin, hash);
         changed.add(plugin);
@@ -2983,6 +2998,10 @@ export class OrchestrationSessionManager extends EventEmitter {
   private async readCurrentBranch(pane: Session): Promise<string | undefined> {
     const context = this.sessionManager.getProjectContext(pane.id);
     if (!context || !pane.worktreePath) return undefined;
+    if (!context.commandRunner.wslContext) {
+      const fastBranch = await readBranchFromGitHead(pane.worktreePath);
+      if (fastBranch) return fastBranch;
+    }
     try {
       const result = await context.commandRunner.execAsync('git branch --show-current', pane.worktreePath, { silent: true });
       const branch = result.stdout.trim();
@@ -3415,3 +3434,34 @@ function triggerGone(name: string): PaneError {
   return new PaneError('ERR_TRIGGER_GONE', `Session ${name} has no such trigger any more. Nothing was changed.`, 'Check its triggers with `runpane sessions get`, or in Pane.');
 }
 
+/**
+ * Fast-path reading the checked-out branch directly from `<worktreePath>/.git/HEAD`
+ * (or the linked worktree's `gitdir:` target). Returns undefined on detached HEAD,
+ * reftable (`.invalid`), or any read error so callers fall back to `git branch --show-current`.
+ */
+async function readBranchFromGitHead(worktreePath: string): Promise<string | undefined> {
+  const dotGitPath = path.join(worktreePath, '.git');
+  let headPath: string;
+  try {
+    const pointer = (await fs.readFile(dotGitPath, 'utf8')).trim();
+    if (!pointer.startsWith('gitdir:')) return undefined;
+    const gitDir = pointer.slice('gitdir:'.length).trim();
+    if (!gitDir) return undefined;
+    headPath = path.resolve(worktreePath, gitDir, 'HEAD');
+  } catch (error) {
+    // SAFETY: Node filesystem errors carry the optional errno code.
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code !== 'EISDIR' && code !== 'EPERM') return undefined;
+    headPath = path.join(dotGitPath, 'HEAD');
+  }
+
+  try {
+    const head = (await fs.readFile(headPath, 'utf8')).trim();
+    if (!head.startsWith('ref: refs/heads/')) return undefined;
+    const branch = head.slice('ref: refs/heads/'.length).trim();
+    if (!branch || branch === '.invalid') return undefined;
+    return branch;
+  } catch {
+    return undefined;
+  }
+}

@@ -362,8 +362,13 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     panelId: panel.id,
     kind: 'terminal',
     insertText: text => {
+      // Its Pane has left the screen, and this screen's terminal with it: the words go to the agent's input line all the same.
+      if (!pasteTextRef.current) {
+        sendTerminalInput(panel.id, text);
+        return;
+      }
       claimTerminalSize();
-      pasteTextRef.current?.(text);
+      pasteTextRef.current(text);
     },
     send: () => {
       claimTerminalSize();

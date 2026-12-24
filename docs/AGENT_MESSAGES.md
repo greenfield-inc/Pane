@@ -77,9 +77,13 @@ Delivery reuses the path that owed answers take
   `messages wait` or `messages show`. `runpane reply` then says the reply is
   recorded and prints the `runpane panels submit --panel <id>` command that
   types it into that tab, since the tab is still there.
-  A tab that is mid-turn,
-  or that has unsent text in its composer, keeps the reply `queued`. Pane tries
-  again when any tab goes idle, and every 3 seconds.
+- Claude Code can still report that it is working at an empty prompt while
+  `runpane watch` runs in the background. Pane types the reply at once when
+  Claude's turn-end line shows the same shell count as the footer. Otherwise,
+  Pane types the reply on the first retry after the screen has been still for
+  15 seconds.
+- A tab that is mid-turn or has unsent text in its composer keeps the reply
+  `queued`. Pane tries again when any tab goes idle and every 3 seconds.
 - A tab that is down (after a restart, say) is resumed first. A resume that
   fails or throws counts as a try; after 3, the reply is `undelivered`
   (`it would not restart: <why>`) and Pane stops trying.

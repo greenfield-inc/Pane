@@ -53,6 +53,17 @@ describe('ExpectedReportTracker', () => {
     tracker.dispose();
   });
 
+  it('does not call a report missing when it is saved while the last output is read', async () => {
+    const { expectations, reports, tracker, ready, missing, settle } = setup();
+    expectations.set('panel-1', { since: '2026-10-15T10:00:00.000Z' });
+    ready();
+    // `runpane report` saves the report first and writes its journal entry after.
+    reports.set('panel-1', '2026-10-15T10:05:00.000Z');
+    await settle();
+    expect(missing()).toEqual([]);
+    tracker.dispose();
+  });
+
   it('retries a failed durable missing outcome after reopening the stores', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-missing-retry-'));
     const journalPath = path.join(directory, 'journal', 'state.json');

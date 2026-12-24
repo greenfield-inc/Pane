@@ -19,7 +19,8 @@ interface RemoteBrowserPanelProps {
   onNavigate(url: string): void;
   /** Asks the host for a web port's phone address. */
   onRequestAddress(port: number): void;
-  onError(message: string): void;
+  /** Shows an action's error; null clears it when an action starts. */
+  onError(message: string | null): void;
   /** Set for a computer reached through Pane's servers: returns a one-time address for a page on it. */
   onRelayAddress?: (ask: RelayPreview['ask']) => Promise<string>;
   /** A page an agent used on the computer: switch to its live page there. */
@@ -106,6 +107,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
     }
     setPortsOpen(false);
     setDraft(null);
+    onError(null);
     if (next === url) {
       setReloadKey(key => key + 1);
       return;
@@ -129,6 +131,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
 
   const copy = () => {
     if (!src) return;
+    onError(null);
     const link = relayHandOff();
     const written = link ? copyLoading(link) : copyText(src);
     written.then(() => setCopied(link ? 'Copied. Works once, for the next hour.' : 'Copy URL'), () => onError('Could not copy the address.'));
@@ -136,6 +139,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
 
   const openOutside = () => {
     if (!src) return;
+    onError(null);
     const link = relayHandOff();
     if (isNativeMobile()) {
       void (link ?? Promise.resolve(src)).then(openNativeExternalUrl, (error: Error) => onError(error.message));

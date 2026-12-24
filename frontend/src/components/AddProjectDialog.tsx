@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { FolderPlus, GitBranch } from 'lucide-react';
 import { Modal, ModalHeader, ModalBody, ModalFooter } from './ui/Modal';
 import { Button } from './ui/Button';
@@ -21,10 +21,14 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
   const [detectedBranch, setDetectedBranch] = useState<string | null>(null);
   const [branchDetectionFailed, setBranchDetectionFailed] = useState(false);
   const [showValidationErrors, setShowValidationErrors] = useState(false);
+  // An answer is used only while the path, or the opening of the dialog, it was asked for is current.
+  const branchRequest = useRef(0);
+  const opening = useRef(0);
 
   const navigateToProject = useNavigationStore(s => s.navigateToProject);
 
   const detectCurrentBranch = async (path: string) => {
+    const request = ++branchRequest.current;
     if (!path) {
       setDetectedBranch(null);
       setBranchDetectionFailed(false);
@@ -34,6 +38,7 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
     setBranchDetectionFailed(false);
     try {
       const response = await API.projects.detectBranch(path);
+      if (request !== branchRequest.current) return;
       if (response.success && response.data) {
         setDetectedBranch(response.data);
         setBranchDetectionFailed(false);
@@ -42,6 +47,7 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
         setBranchDetectionFailed(true);
       }
     } catch {
+      if (request !== branchRequest.current) return;
       setDetectedBranch(null);
       setBranchDetectionFailed(true);
     }
@@ -52,6 +58,7 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
       setShowValidationErrors(true);
       return;
     }
+    const openedAs = opening.current;
     try {
       const projectToCreate = {
         ...newProject,
@@ -65,16 +72,17 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
         return;
       }
 
-      const newProjectId = response.data.id;
+      // Dispatch event for ProjectSessionList to refresh
+      window.dispatchEvent(new Event('project-changed'));
+
+      // The dialog was closed, and may be open again for another project: leave it and the view alone.
+      if (openedAs !== opening.current) return;
 
       // Reset form state and close
       resetAndClose();
 
-      // Dispatch event for ProjectSessionList to refresh
-      window.dispatchEvent(new Event('project-changed'));
-
       // Navigate to the new project
-      navigateToProject(newProjectId);
+      navigateToProject(response.data.id);
     } catch (e) {
       console.error('Failed to create project:', e);
       showActionError('Could not add the project', e);
@@ -82,6 +90,8 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
   };
 
   const resetAndClose = () => {
+    branchRequest.current += 1;
+    opening.current += 1;
     setNewProject({ name: '', path: '', buildScript: '', runScript: '' });
     setDetectedBranch(null);
     setBranchDetectionFailed(false);
