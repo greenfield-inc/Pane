@@ -117,6 +117,9 @@ Delivery reuses the path that owed answers take
   the reply is `undelivered` (`its tab closed`). `runpane reply` exits 1 and
   says so. Pass the answer on some other way.
 - Queued replies are kept in the database, so they survive a restart of Pane.
+- A message Pane was still typing when it stopped is `undelivered` at the next
+  start (`Pane stopped while sending it, so it may or may not have arrived`).
+  Pane doesn't type it again: check the tab, then resend it if it isn't there.
 
 Messages work only between tabs on the same computer. A `panels submit` routed
 to another machine (`runpane workspace <machine> …`) goes as typed.
@@ -174,7 +177,7 @@ this computer, and `--limit` caps the count (default 50).
 | `text` | The sender's text, without the reply line Pane added |
 | `state` | `sending` (being typed), `delivered`, `answered` (a message with a reply), `queued` (a reply waiting for its tab), `undelivered` |
 | `deliveredVia` | `tab` for a reply typed into its tab; `null` until then. A waiting call only reads a reply, so it never sets this. |
-| `undeliveredReason` | Why it can't arrive: `its tab closed`, `it would not restart`, … |
+| `undeliveredReason` | Why it didn't arrive, or may not have: `its tab closed`, `it would not restart`, … |
 | `replies` | The ids of its replies, oldest first |
 | `createdAt`, `deliveredAt`, `answeredAt` | ISO 8601 times |
 

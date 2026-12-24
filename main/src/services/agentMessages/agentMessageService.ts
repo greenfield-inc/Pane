@@ -81,9 +81,10 @@ export class AgentMessageService extends EventEmitter {
     this.setMaxListeners(0);
   }
 
-  /** Queues replies a restart left waiting, and drops messages past their keep time. */
+  /** Settles messages a stop cut off, queues replies a restart left waiting, and drops messages past their keep time. */
   start(): void {
     this.store.prune(this.now() - AGENT_MESSAGE_RETENTION_MS);
+    this.store.endInterrupted('Pane stopped while sending it, so it may or may not have arrived');
     for (const reply of this.store.queued()) if (!this.outbox.includes(reply.number)) this.outbox.push(reply.number);
     void this.flush();
   }

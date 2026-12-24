@@ -218,6 +218,17 @@ describe('AgentMessageService', () => {
     expect(host.typed.map(entry => entry.text)).toEqual([expect.stringContaining('reply: M-1 → "A"')]);
   });
 
+  it('says a message Pane stopped in the middle of sending may not have arrived, instead of still "sending"', () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Ship it', operationId: 'op-1' });
+    const restarted = new AgentMessageService(new AgentMessageStore(db), host, () => clock);
+    restarted.start();
+    expect(restarted.show(1).message).toMatchObject({ state: 'undelivered', undeliveredReason: 'Pane stopped while sending it, so it may or may not have arrived' });
+    // The sender's retry of the same submit still settles it.
+    restarted.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Ship it', operationId: 'op-1' });
+    restarted.finishMessage(1, { ok: true });
+    expect(restarted.show(1).message).toMatchObject({ state: 'delivered', undeliveredReason: null });
+  });
+
   it('types the replies a restart left waiting in the order they were sent, once their tab has been resumed', async () => {
     service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
     host.busy.add('a');
