@@ -7,7 +7,9 @@ import { PORTS_QUIET_INTERVAL_MS, type ListeningPortsSnapshot } from '../../../s
  * asks when it turns on, when the window becomes visible, and once a minute while it is visible, so a
  * shown list finds ports opened outside Pane. Only `listed` (the Ports list itself is on screen) and
  * `refresh` (it opens) also have the host find out which of those are web pages: a program that waits
- * for one connection, such as a sign-in, would take that as its answer.
+ * for one connection, such as a sign-in, would take that as its answer. For the same reason a list that
+ * stays on screen has them checked again only while this window has focus, and when it gets focus back:
+ * someone who left it may be signing in to that program.
  */
 export function useListeningPorts({ onScreen = false, listed = false }: { onScreen?: boolean; listed?: boolean } = {}) {
   const [snapshot, setSnapshot] = useState<ListeningPortsSnapshot | null>(null);
@@ -45,15 +47,19 @@ export function useListeningPorts({ onScreen = false, listed = false }: { onScre
 
   useEffect(() => {
     if (!onScreen) return;
-    const loadIfVisible = () => {
-      if (document.visibilityState === 'visible') loadRef.current(listed ? 'all' : undefined);
+    const loadIfVisible = (ask: boolean) => {
+      if (document.visibilityState === 'visible') loadRef.current(ask ? 'all' : undefined);
     };
-    if (mounted.current) loadIfVisible();
-    const timer = window.setInterval(loadIfVisible, PORTS_QUIET_INTERVAL_MS);
-    document.addEventListener('visibilitychange', loadIfVisible);
+    const loadAgain = () => loadIfVisible(listed && document.hasFocus());
+    const loadOnFocus = () => { if (listed) loadIfVisible(true); };
+    if (mounted.current) loadIfVisible(listed);
+    const timer = window.setInterval(loadAgain, PORTS_QUIET_INTERVAL_MS);
+    document.addEventListener('visibilitychange', loadAgain);
+    window.addEventListener('focus', loadOnFocus);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', loadIfVisible);
+      document.removeEventListener('visibilitychange', loadAgain);
+      window.removeEventListener('focus', loadOnFocus);
     };
   }, [onScreen, listed]);
 

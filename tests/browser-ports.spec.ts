@@ -101,6 +101,29 @@ test('an open browser tab reads ports again when the window comes back on screen
   await expect(trigger).toContainText('2');
 });
 
+test('a Ports list that stays open has other programs\' ports checked only while the window has focus', async ({ page }) => {
+  await page.clock.install();
+  await openBrowserPanel(page);
+  await answerConnectionState(page, 'local');
+  await answerPortsList(page, snapshot(5173));
+  await expect(page.getByTitle('Open localhost:5173')).toBeVisible();
+  const asks = () => page.evaluate(() => window.portsTest.portsAsks);
+  expect(await asks()).toEqual(['all']);
+
+  // The person signs in to another program, with Pane still on screen beside it.
+  await page.evaluate(() => { document.hasFocus = () => false; });
+  await page.clock.fastForward(60_000);
+  expect(await asks()).toEqual(['all', 'read']);
+
+  await page.evaluate(() => {
+    document.hasFocus = () => true;
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(await asks()).toEqual(['all', 'read', 'all']);
+  await page.clock.fastForward(60_000);
+  expect(await asks()).toEqual(['all', 'read', 'all', 'all']);
+});
+
 test('the Ports menu works from the keyboard', async ({ page }) => {
   await openBrowserPanel(page, 'http://localhost:5173');
   await answerConnectionState(page, 'local');
