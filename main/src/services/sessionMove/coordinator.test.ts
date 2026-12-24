@@ -527,7 +527,7 @@ describe('what a move leaves on this machine', { timeout: 30_000 }, () => {
     await startPane().resume();
     expect(archived).toEqual(['api']);
     expect(asked).toEqual([]);
-    expect(activity).toEqual(['Moved to studio.']);
+    expect(activity).toEqual(['Moving to studio.', 'Moved to studio.']);
   });
 
   it('says in the Session\'s activity which Pane stayed, and why, when Pane quit in the middle of archiving', async () => {
@@ -539,9 +539,9 @@ describe('what a move leaves on this machine', { timeout: 30_000 }, () => {
     await startPane().resume();
     expect(archived).toEqual([]);
     expect(record.move?.state).toBe('moved');
-    expect(activity).toEqual(['Moved to studio.', expect.stringMatching(/^Not everything was archived here after the move to studio\. Pane “api” stays here with its worktree, .*files in it changed after the move packed them/)]);
+    expect(activity).toEqual(['Moving to studio.', 'Moved to studio.', expect.stringMatching(/^Not everything was archived here after the move to studio\. Pane “api” stays here with its worktree, .*files in it changed after the move packed them/)]);
     // Said once: the next start has nothing left to finish.
     await startPane().resume();
-    expect(activity).toHaveLength(2);
+    expect(activity).toHaveLength(3);
   });
 });
