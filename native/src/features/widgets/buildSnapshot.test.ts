@@ -203,6 +203,28 @@ describe('buildWidgetSnapshot', () => {
     });
   });
 
+  it('counts zero as needing you only when every computer answered with what waits on it', () => {
+    const asksNothing = { ...devboxSnapshot, statuses: undefined, notify: undefined };
+    const macQuiet: WidgetComputer = { feed: { key: 'macbook', name: 'Parsas-MacBook-Pro', snapshot: { projects: [] } }, color: cyan, history: null };
+    const withMac = (feed: Partial<WidgetComputer['feed']>) => build({ computers: [{ feed: { ...devbox, snapshot: asksNothing }, color: violet, history: null }, { ...macQuiet, feed: { ...macQuiet.feed, ...feed } }] });
+    expect(withMac({}).counts.needs).toBe(0);
+    expect(withMac({}).menu[0]).toMatchObject({ icon: 'counts', title: 'Nothing needs you' });
+
+    // Away: a question may have come since. The other counts stand, and the menu names the computer.
+    const away = withMac({ offlineSince: Date.parse('2026-11-30T09:40:00Z') });
+    expect(away.counts).toMatchObject({ needs: null, pinned: 2 });
+    expect(away.menu[0]).toMatchObject({ icon: 'offline', title: 'Parsas-MacBook-Pro is offline', subtitle: 'Last heard 09:40' });
+    // It never answered, or its approvals could not be read.
+    const never = withMac({ snapshot: undefined });
+    expect(never.counts.needs).toBeNull();
+    expect(never.menu[0]).toMatchObject({ icon: 'offline', title: 'Parsas-MacBook-Pro is offline', subtitle: null });
+    const unread = withMac({ snapshot: { projects: [], missed: ['notify'] } });
+    expect(unread.counts.needs).toBeNull();
+    expect(unread.menu[0]).toMatchObject({ icon: 'offline', title: 'Needs you', subtitle: 'Not up to date', label: 'Needs you: not up to date' });
+    // What is known to wait is still counted.
+    expect(build({ computers: [{ feed: devbox, color: violet, history: null }, { ...macQuiet, feed: { ...macQuiet.feed, offlineSince: 1 } }] }).counts.needs).toBe(2);
+  });
+
   it('cannot vouch for the counts when the computer most rows are on stops answering', () => {
     const since = Date.parse('2026-11-30T09:40:00Z');
     const snapshot = build({ computers: [{ feed: { ...devbox, offlineSince: since }, color: violet, history: null }, onMac] });

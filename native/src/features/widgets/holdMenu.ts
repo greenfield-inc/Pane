@@ -14,7 +14,7 @@ export interface OpenedPane {
 export interface HoldMenuInput {
   state: WidgetSnapshot['state'];
   counts: WidgetSnapshot['counts'];
-  /** The computer most Panes are on can't be reached: the first item says so in place of counts. */
+  /** A computer that can't be reached, so what needs you isn't known: the first item says so in place of counts. */
   lost: { name: string; since: string } | null;
   /** What waits, oldest first (the order Needs you lists it): the first is the most urgent. */
   waiting: readonly WidgetQuestion[];
@@ -62,8 +62,10 @@ export function buildHoldMenu(input: HoldMenuInput): WidgetMenuItem[] {
 function countsItem({ counts, lost }: HoldMenuInput): WidgetMenuItem {
   const link = 'pane://home?tile=needs';
   if (lost || counts.needs === null) {
+    const subtitle = lost ? (lost.since ? `Last heard ${lost.since}` : null) : 'Not up to date';
     const title = lost ? `${lost.name} is offline` : 'Needs you';
-    return { id: link, icon: 'offline', status: null, title, subtitle: lost ? `Last heard ${lost.since}` : null, label: androidLabel(title), link };
+    // Android draws the label alone.
+    return { id: link, icon: 'offline', status: null, title, subtitle, label: androidLabel(lost ? title : 'Needs you: not up to date'), link };
   }
   const title = counts.needs === 0 ? 'Nothing needs you' : `${counts.needs} need${counts.needs === 1 ? 's' : ''} you`;
   const subtitle = `${counts.working ?? 0} working · ${counts.pinned ?? 0} pinned · ${counts.all ?? 0} all`;

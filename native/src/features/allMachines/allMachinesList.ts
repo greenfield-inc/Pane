@@ -28,6 +28,12 @@ export interface MachineSnapshot {
   missed?: readonly MachinePart[];
 }
 
+/** The reads that say what waits on the person there: its Panes' statuses, permission requests and approvals. */
+const WAITING_PARTS: readonly MachinePart[] = ['statuses', 'permissions', 'notify'];
+
+/** Whether a machine answered, but not with everything that waits on the person there: none known is then not none. */
+export const missedWaiting = (feed: MachineFeed): boolean => WAITING_PARTS.some(part => feed.snapshot?.missed?.includes(part));
+
 /** One saved machine's rows for All machines. */
 export interface MachineFeed {
   /** The saved profile id: with a row's own id, it names the row. */
