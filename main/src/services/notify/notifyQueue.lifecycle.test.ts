@@ -224,6 +224,22 @@ describe('NotifyQueue with its store', () => {
       await restart(queue);
       expect(typed).toEqual([['orch', 'closed: Q-6 (by you)']]);
     });
+
+    it('do not say a card closed when the person reopened it during a try that did not get in', async () => {
+      twoCards().dispose();
+      const tried: string[] = [];
+      let endTry = () => {};
+      const queue = queueWith({ typeIntoTab: (_panelId, text) => new Promise((resolve) => { tried.push(text); endTry = () => resolve('busy'); }) });
+      queue.run({ type: 'close', id: 'q5' });
+      queue.run({ type: 'reopen', id: 'q5' });
+      endTry();
+      await vi.advanceTimersByTimeAsync(1);
+      queue.flushTabMessages();
+      expect(tried).toEqual(['closed: Q-5 (by you)']);
+      expect(savedLines()).toEqual([]);
+      await restart(queue);
+      expect(typed).toEqual([]);
+    });
   });
 
   it.each([

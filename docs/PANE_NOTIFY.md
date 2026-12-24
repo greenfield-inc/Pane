@@ -592,8 +592,10 @@ REPL there keeps the answer owed, and the card reads "not delivered to <tab>
 yet" until it goes. Where Pane can't see what runs in the tab (Windows, WSL and
 the PTY host), or the tab closed, the answer is never typed: the card reads
 "not delivered to <tab>: <why>" with Copy answer, and `runpane inbox` lists it
-as `undelivered`. The orchestrator passes on one Pane couldn't see to type; one
-whose tab closed has no one left to tell. `runpane inbox ack` says so too: for
+as `undelivered`. A `closed:` or `correction:` line for such a tab is dropped,
+and nothing says so: tell the agent yourself. The orchestrator passes on an
+answer Pane couldn't see to type; one whose tab closed has no one left to tell.
+`runpane inbox ack` names undelivered answers too: for
 each item it clears whose answer Pane could not type into the worker's tab, it prints
 the answer, why, and the `runpane panels submit` command that passes it on
 (`undelivered` in `--json`). An answer still queued for the tab is not

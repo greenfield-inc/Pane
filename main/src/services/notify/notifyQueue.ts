@@ -1537,6 +1537,8 @@ export class NotifyQueue extends EventEmitter {
   flushTabMessages(): void {
     const type = this.env.typeIntoTab;
     if (!type) return;
+    // Reopen couldn't take back a close that was being typed. If that try didn't get in, the line goes now.
+    this.dropLines(message => message.closed !== undefined && this.entries.has(message.itemId) && !this.entries.get(message.itemId)?.item.closed);
     for (const message of [...this.tabMessages]) {
       if (this.tabsTyping.has(message.panelId)) continue;
       // Checked again before every try: the card may have been withdrawn or closed, or the reply replaced, since it was queued.
