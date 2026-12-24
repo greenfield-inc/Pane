@@ -640,7 +640,9 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     typeIntoTab: async (panelId, text, paneId) => {
       // A Session member on another machine: that machine's Pane runs the same checks before it types.
       const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
-      return member && memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : typeHere(panelId, text);
+      if (!member) return typeHere(panelId, text);
+      // Pane is still starting: the machine connections come after Notify, and the next sweep tries again.
+      return memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : 'busy';
     },
     idleSeconds: () => (hasHeadlessDaemonLaunchArg() ? Infinity : idleSeconds()),
     cardsOn: () => cardsOnStatus(services.configManager.getConfig(), readingMachines.has, machineList?.() ?? []),
