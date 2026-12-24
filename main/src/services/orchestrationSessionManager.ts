@@ -13,6 +13,7 @@ import { randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import { withLock } from '../utils/mutex';
+import type { PathResolver } from '../utils/pathResolver';
 import { mapWithConcurrency } from '../utils/concurrency';
 import { getAppDirectory } from '../utils/appDirectory';
 import { panelManager } from './panelManager';
@@ -3232,10 +3233,9 @@ export class OrchestrationSessionManager extends EventEmitter {
   private async readCurrentBranch(pane: Session): Promise<string | undefined> {
     const context = this.sessionManager.getProjectContext(pane.id);
     if (!context || !pane.worktreePath) return undefined;
-    if (!context.commandRunner.wslContext) {
-      const fastBranch = await readBranchFromGitHead(pane.worktreePath);
-      if (fastBranch) return fastBranch;
-    }
+    const fastBranch = await readBranchFromGitHead(pane.worktreePath, context.pathResolver);
+    // An archived Pane's worktree is usually gone, and each command on a WSL host starts wsl.exe.
+    if (fastBranch || pane.archived) return fastBranch;
     try {
       const result = await context.commandRunner.execAsync('git branch --show-current', pane.worktreePath, { silent: true });
       const branch = result.stdout.trim();
@@ -3697,25 +3697,28 @@ function triggerGone(name: string): PaneError {
  * Fast-path reading the checked-out branch directly from `<worktreePath>/.git/HEAD`
  * (or the linked worktree's `gitdir:` target). Returns undefined on detached HEAD,
  * reftable (`.invalid`), or any read error so callers fall back to `git branch --show-current`.
+ * A WSL worktree and its `gitdir:` target are Linux paths, read through the distribution's Windows share.
  */
-async function readBranchFromGitHead(worktreePath: string): Promise<string | undefined> {
-  const dotGitPath = path.join(worktreePath, '.git');
+async function readBranchFromGitHead(worktreePath: string, resolver: PathResolver): Promise<string | undefined> {
+  const paths = resolver.environment === 'wsl' ? path.posix : path;
+  const readText = (file: string) => fs.readFile(resolver.environment === 'wsl' ? resolver.toFileSystem(file) : file, 'utf8');
+  const dotGitPath = paths.join(worktreePath, '.git');
   let headPath: string;
   try {
-    const pointer = (await fs.readFile(dotGitPath, 'utf8')).trim();
+    const pointer = (await readText(dotGitPath)).trim();
     if (!pointer.startsWith('gitdir:')) return undefined;
     const gitDir = pointer.slice('gitdir:'.length).trim();
     if (!gitDir) return undefined;
-    headPath = path.resolve(worktreePath, gitDir, 'HEAD');
+    headPath = paths.resolve(worktreePath, gitDir, 'HEAD');
   } catch (error) {
     // SAFETY: Node filesystem errors carry the optional errno code.
     const code = (error as NodeJS.ErrnoException)?.code;
     if (code !== 'EISDIR' && code !== 'EPERM') return undefined;
-    headPath = path.join(dotGitPath, 'HEAD');
+    headPath = paths.join(dotGitPath, 'HEAD');
   }
 
   try {
-    const head = (await fs.readFile(headPath, 'utf8')).trim();
+    const head = (await readText(headPath)).trim();
     if (!head.startsWith('ref: refs/heads/')) return undefined;
     const branch = head.slice('ref: refs/heads/'.length).trim();
     if (!branch || branch === '.invalid') return undefined;

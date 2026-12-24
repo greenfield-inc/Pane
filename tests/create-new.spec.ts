@@ -914,6 +914,53 @@ test('New covers a Session\'s open approval column too, so it never paints over 
   expect(await onTop(main.x + main.width - 40, main.y + main.height / 2)).toBe(true);
 });
 
+// A browser tab's page is drawn outside the workspace, whose dimming while it reconnects put the page over New.
+for (const dimmed of [false, true]) {
+  test(`New covers an open browser tab ${dimmed ? 'while the workspace is dimmed' : 'while connected'}, and the page comes back without reloading`, async ({ page }, testInfo) => {
+    const at = new Date(0).toISOString();
+    const pane = '__orchestration_session_plansterminal__';
+    const chat = '__orchestration_panel_plans_claude';
+    await openApp(page, {
+      sessions: [sessionFixture('plans', 'Plan demo', '', '', '2026-11-30T12:00:00.000Z')],
+      initialPanels: [{ id: 'plan-page', sessionId: pane, type: 'browser', title: 'plan.html', state: { isActive: true, hasBeenViewed: true, customState: { currentUrl: 'about:blank' } }, metadata: { createdAt: at, lastActiveAt: at, position: 5 } }],
+      initialLayout: { version: 1, focusedGroupId: 'g1', root: { type: 'split', id: 's1', direction: 'row', sizes: [60, 40], children: [
+        { type: 'group', id: 'g1', panelIds: [chat], activePanelId: chat }, { type: 'group', id: 'g2', panelIds: ['plan-page'], activePanelId: 'plan-page' },
+      ] } },
+    });
+    await page.getByTestId('orchestration-session-plans').click();
+    const browserPage = page.locator('[data-browser-page="plan-page"]');
+    await expect(browserPage).toHaveCSS('opacity', '1');
+    const area = await layoutBox(browserPage);
+    if (dimmed) {
+      await page.evaluate(() => {
+        // SAFETY: the Sessions fixture installs the Electron mock before the app loads.
+        const mock = (window as typeof window & { __paneTestElectronMock: { setConnectionState: (updates: JsonObject) => void } }).__paneTestElectronMock;
+        mock.setConnectionState({ mode: 'remote', status: 'reconnecting', activeProfileId: 'desk', activeProfileLabel: 'desk' });
+      });
+      await expect(page.locator('[data-pane-part="main"]')).toHaveCSS('opacity', '0.5');
+    }
+
+    const content = await browserPage.locator('> *').first().elementHandle();
+    await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+    await expect(dialog(page)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('new.png') });
+    // Inert views take no hit tests, so what paints on top is read with them lifted for the moment.
+    const onTop = () => page.evaluate(([x, y]) => {
+      const inert = [...document.querySelectorAll('[inert]')];
+      inert.forEach(element => element.removeAttribute('inert'));
+      const top = document.elementFromPoint(x, y);
+      inert.forEach(element => element.setAttribute('inert', ''));
+      return top?.closest('[data-testid="create-new-page"], [data-browser-page]')?.getAttribute('data-testid') ?? 'the browser page';
+    }, [area.x + area.width / 2, area.y + area.height / 2]);
+    expect(await onTop()).toBe('create-new-page');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(browserPage).toHaveAttribute('data-browser-page-visible', 'true');
+    expect(await content?.evaluate(element => element.isConnected)).toBe(true);
+  });
+}
+
 // Build 17, item 1: New with Approvals open left the approval panel over the window.
 test('New leaves Approvals, as going anywhere else does, and shows the page over the whole main area (build 17)', async ({ page }) => {
   await openApp(page, { notifySnapshot: notifyFixture(), sessions: [sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z')] });
