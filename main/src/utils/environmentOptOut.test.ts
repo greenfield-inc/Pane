@@ -69,6 +69,14 @@ describe('what the login shell says about analytics', () => {
     expect(await optOut.isDoNotTrackSet()).toBe(true);
   });
 
+  it('sees an opt-out in .bashrc that the profile does not load, as Pane\'s bash terminals do', async () => {
+    fs.writeFileSync(path.join(home, '.bashrc'), 'export DO_NOT_TRACK=1\n');
+    const optOut = await load('export FROM_PROFILE=1');
+    await optOut.ask();
+
+    expect(optOut.environmentOptOut()).toBe('opted-out');
+  });
+
   it('asks the shell that Pane\'s terminals use', async () => {
     const optOut = await load('');
     await optOut.askEnvironmentOptOut('pwsh', PATIENT_MS);

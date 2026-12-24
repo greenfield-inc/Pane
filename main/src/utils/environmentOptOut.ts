@@ -59,8 +59,10 @@ function shellQuestion(name: string): string[] {
   const command = `${environment}; echo ${END_OF_ANSWER}`;
   if (name === 'powershell' || name === 'pwsh') return ['-NoLogo', '-Command', command];
   if (name === 'csh' || name === 'tcsh') return ['-ic', command];
+  // A login bash skips .bashrc unless a profile loads it, and Pane's terminals read it.
+  const bashrc = name === 'bash' || name === 'gitbash' ? '[ -r ~/.bashrc ] && . ~/.bashrc; ' : '';
   // Interactive too: zsh reads .zshrc, where most exports are, only then.
-  return ['-l', '-i', '-c', command];
+  return ['-l', '-i', '-c', bashrc + command];
 }
 
 /** The shell and whatever its startup files started. */

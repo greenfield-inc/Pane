@@ -65,7 +65,8 @@ install heartbeat. It is off when any of these holds:
   what the login shell exports. A Pane opened by its icon has no shell
   environment, so `main/src/utils/environmentOptOut.ts` asks the shell Pane's
   terminals use, once at startup, as an interactive login shell so that
-  `.zshrc` counts. Until it answers, analytics is off and main-process events
+  `.zshrc` counts; bash is also told to read `.bashrc`, which a login bash
+  skips. Until it answers, analytics is off and main-process events
   wait (a crash that ends Pane before then is not reported); a shell that gives
   no answer in 10 seconds, or that a startup file replaces with another program,
   leaves it off until Pane restarts. A `DO_NOT_TRACK` in Pane's own environment
