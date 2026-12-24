@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chatTabViewer } from '../../../../shared/chatTabViewer';
 import type { ChatTabClient, ChatTabSend, ChatTabView } from '../../../../shared/types/chatTab';
+import { controllerTargetFor } from '../../controller/controllerTargets';
 import ChatTabPanel from './ChatTabPanel';
 
 let root: Root;
@@ -108,6 +109,25 @@ it('keeps a restored draft intact and hides the prediction as soon as the user t
   type('a');
   expect(chip()).toBeNull();
   expect(viewer.snapshot().draft).toBe('a');
+});
+
+it('adds words dictated for a chat that has left the screen to what was typed there since', async () => {
+  const { client, viewer } = await mount();
+  const dictatedInto = controllerTargetFor('chat')!;
+  const show = () => act(async () => root.render(<ChatTabPanel panelId="chat" client={client} />));
+  const leave = () => act(async () => root.render(null));
+  const box = () => document.querySelector('textarea')!;
+  await leave();
+  await show();
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box(), 'Fix');
+    box().dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+  });
+  await leave();
+  act(() => dictatedInto.insertText('the login test'));
+  expect(viewer.snapshot().draft).toBe('Fix the login test');
+  await show();
+  expect(box().value).toBe('Fix the login test');
 });
 
 it('hides the prediction while delivery is uncertain or the agent is busy', async () => {
