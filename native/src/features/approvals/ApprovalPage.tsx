@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useEffect, useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { notifyAnswerCommand, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
@@ -10,6 +10,7 @@ import { ACTIVATE_GUARD_MS } from '@/features/controller/FocusScope';
 import { useControllerActions } from '@/features/controller/useControllerActions';
 import { useClock } from '@/features/home/HomeNotes';
 import { rowTime } from '@/features/home/homeSessions';
+import { LinkPane } from '@/features/links/LinkPane';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyCommand } from '@/features/notify/hooks';
 import { accepted, QuestionForm } from '@/features/notify/QuestionForm';
@@ -53,7 +54,12 @@ type Part = ApprovalPart;
  * It stays where it is when it is answered, here or elsewhere, until the person goes on.
  * Mount it with a `key` of the item, so each one starts on its first question.
  */
-export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart, rail = false, opens, onStep, onLeave, leaveTitle, onRefresh }: {
+export function ApprovalPage(props: ComponentProps<typeof Page>) {
+  const { item } = props;
+  return <LinkPane value={summaryItemId(item) ? { paneId: item.source.paneId } : { elsewhere: item.machine ?? 'its machine' }}><Page {...props} /></LinkPane>;
+}
+
+function Page({ item, shared, walk, beside, part, onPart: setPart, rail = false, opens, onStep, onLeave, leaveTitle, onRefresh }: {
   item: NotifyItem;
   shared: NotifySharedState;
   walk: ApprovalWalk;

@@ -22,6 +22,8 @@ export type TerminalCommand =
   | { type: 'pan'; dx: number; dy: number }
   /** Points at the bottom of the view a native notice covers; a fixed grid pans past them. */
   | { type: 'inset'; bottom: number }
+  /** A tap at this point of the view: the page answers with `link` when a page on the computer is under it. */
+  | { type: 'tap'; x: number; y: number }
   | { type: 'theme'; theme: TerminalTheme; fontSize: number };
 
 /** Page → native. */
@@ -35,7 +37,9 @@ export type TerminalPageEvent =
   /** Whether the viewport is scrolled up from the bottom. */
   | { type: 'scrolled'; atBottom: boolean }
   /** The rows currently on screen, for VoiceOver and TalkBack. */
-  | { type: 'screen'; text: string };
+  | { type: 'screen'; text: string }
+  /** The person tapped the address of a page on the computer. */
+  | { type: 'link'; url: string };
 
 export function parsePageEvent(raw: string): TerminalPageEvent | null {
   let value: unknown;
@@ -60,6 +64,8 @@ export function parsePageEvent(raw: string): TerminalPageEvent | null {
       return typeof event.atBottom === 'boolean' ? { type: 'scrolled', atBottom: event.atBottom } : null;
     case 'screen':
       return typeof event.text === 'string' ? { type: 'screen', text: event.text } : null;
+    case 'link':
+      return typeof event.url === 'string' ? { type: 'link', url: event.url } : null;
     default:
       return null;
   }

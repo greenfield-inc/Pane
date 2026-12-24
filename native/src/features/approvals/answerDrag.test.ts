@@ -34,6 +34,7 @@ vi.mock('@/features/home/HomeNotes', () => ({ OfflineNote: () => null, useClock:
 vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: () => null }));
 vi.mock('@/features/layout/useKeyboardVisible', () => ({ useKeyboardVisible: () => false }));
+vi.mock('@/features/links/LinkPane', () => ({ LinkPane: ({ children }: { children: ReactElement }) => children }));
 vi.mock('@/features/machines/useMachines', () => ({ useMachines: () => [] }));
 vi.mock('@/features/notify/AgentPromptActions', () => ({ AgentPromptActions: () => null }));
 vi.mock('@/features/notify/hooks', () => ({ useNotifyCommand: () => ({ isPending: false, isError: false }), useNotifyShared: () => ({ data: { items: [] } }) }));

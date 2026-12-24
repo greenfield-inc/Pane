@@ -244,6 +244,10 @@ page or dev server (`file://`, `localhost`, `127.0.0.1`, `[::1]`, `*.localhost`)
 host's file and port routes, and loads again when an agent reopens it (`runpane panels open` on the
 same page).
 
+In the phone app, a tap on such a link opens it as a browser tab in the link's Pane, from a chat, a
+terminal, an approval or a file: the phone's own localhost is the phone. Where there is no Pane to
+open it in, or the phone can only view the computer, the app says so.
+
 When an agent acts on the tab (a click, typing, navigation or any other action; `browser_snapshot`,
 `browser_screenshot` and `browser_wait` don't count), the screen switches to a live stream of the
 host's page, where the agent works, with the line **Live from studio-mac** under the address bar (in the Pane phone app, **Live studio-mac** in the page's bar).
