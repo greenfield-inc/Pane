@@ -77,7 +77,9 @@ export function usePaneActions() {
       setPanePaused(paneId, paused).then(showPauseNote).catch(fail(paused ? 'Couldn’t pause the pane' : 'Couldn’t resume the pane'));
     },
     restorePane(paneId: string) {
-      restorePane(paneId).catch(fail('Couldn’t restore the pane'));
+      restorePane(paneId)
+        .then(result => { if (result?.note) Alert.alert('The pane is back, but check its branch', result.note); })
+        .catch(fail('Couldn’t restore the pane'));
     },
     deletePane(pane: { id: string; label: string }) {
       Alert.alert(`Delete “${pane.label}”?`, 'This removes the pane and its history from the host for good.', [

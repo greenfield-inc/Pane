@@ -10,6 +10,7 @@ import { bringBackIgnoredFiles } from '../services/sessionMove/ignoredFiles';
 
 import type { IpcMain } from 'electron';
 import { cleanupSessionLogs, clearSessionLogs, getSessionLogs } from '../services/session-logs';
+import { branchExists, forgetCheckout, keptCommitLoss, rememberCheckout, rememberedCheckout, settleCheckout } from '../services/archivedCheckout';
 import { workOnlyHere } from '../services/gitPlumbingCommands';
 import { ARCHIVE_WOULD_LOSE_WORK } from '../../../shared/constants/archiveCheck';
 import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
@@ -421,11 +422,29 @@ export function registerSessionHandlers(
   };
   services.archiveCleanupManager?.setTeardownHandler(teardownArchivedSession);
 
-  /** Why archiving this Pane would delete work Restore can't bring back, or that Pane can't tell. */
-  const archiveLoss = async (pane: { project_id?: number | null; worktree_path?: string | null }): Promise<string | undefined> => {
+  /**
+   * Says why archiving this Pane would delete work Restore can't bring back, or that Pane can't tell. When
+   * nothing would be lost, or the person was `asked`, it keeps what Restore needs: not before, since a Pane
+   * that stays goes on, and what it has now would look lost at its next archive.
+   */
+  const archiveLoss = async (pane: { id: string; project_id?: number | null; worktree_path?: string | null }, asked: boolean): Promise<string | undefined> => {
     const ctx = pane.project_id ? sessionManager.getProjectContextByProjectId(pane.project_id) : null;
-    if (!ctx || !pane.worktree_path || !existsSync(ctx.pathResolver.toFileSystem(pane.worktree_path))) return undefined;
-    return workOnlyHere(pane.worktree_path, ctx.commandRunner).catch(error => `Pane couldn't check it for work that archiving would lose (${reasonOf(error)}).`);
+    if (!ctx || !pane.worktree_path) return undefined;
+    const gone = !existsSync(ctx.pathResolver.toFileSystem(pane.worktree_path));
+    try {
+      if (!asked) {
+        const loss = await keptCommitLoss(ctx.project.path, pane.worktree_path, pane.id, ctx.commandRunner)
+          ?? (gone ? undefined : await workOnlyHere(pane.worktree_path, ctx.commandRunner));
+        if (loss) return loss;
+      }
+      await rememberCheckout(ctx.project.path, pane.worktree_path, pane.id, ctx.commandRunner);
+      return undefined;
+    } catch (error) {
+      if (!gone) return `Pane couldn't check it for work that archiving would lose (${reasonOf(error)}).`;
+      // Nothing left to delete; git may no longer know what it had checked out.
+      console.warn(`[Session IPC] what ${pane.id} had checked out isn't known:`, error);
+      return undefined;
+    }
   };
 
   commandRegistry.register('sessions:delete', async (sessionId: string, options?: SessionDeleteOptions) => {
@@ -446,9 +465,10 @@ export function registerSessionHandlers(
         return { success: false, error: 'Session is already archived' };
       }
 
-      if (removesWorktree && options?.checked !== true) {
-        const loss = await archiveLoss(dbSession);
-        if (loss) return { success: false, code: ARCHIVE_WOULD_LOSE_WORK, error: `${loss} Nothing was archived.` };
+      if (removesWorktree) {
+        const asked = options?.checked === true;
+        const loss = await archiveLoss(dbSession, asked);
+        if (loss && !asked) return { success: false, code: ARCHIVE_WOULD_LOSE_WORK, error: `${loss} Nothing was archived.` };
       }
 
       // Add a message to session output about archiving
@@ -754,6 +774,7 @@ export function registerSessionHandlers(
       }
       panelManager.announcePanelsDeleted(panelIds);
       await markScratchGone(sessionId);
+      await forgetArchivedCheckout(session);
 
       cleanupSessionLogs(sessionId);
       const allSessions = sessionManager.getAllSessions();
@@ -791,6 +812,7 @@ export function registerSessionHandlers(
         if (!databaseService.getSession(sessionId)) panelManager.announcePanelsDeleted(panelIds);
       }
       for (const session of archivedSessions) {
+        if (!databaseService.getSession(session.id)) await forgetArchivedCheckout(session);
         cleanupSessionLogs(session.id);
         await markScratchGone(session.id);
       }
@@ -1709,7 +1731,14 @@ export function registerSessionHandlers(
     }
   });
 
+  /** The Pane is gone for good: its repository needn't keep what it had checked out. */
+  const forgetArchivedCheckout = async (pane: { id: string; project_id?: number | null }): Promise<void> => {
+    const ctx = pane.project_id ? sessionManager.getProjectContextByProjectId(pane.project_id) : null;
+    if (ctx) await forgetCheckout(ctx.project.path, pane.id, ctx.commandRunner).catch(error => console.warn(`[Session IPC] the record of ${pane.id}'s branch wasn't removed:`, error));
+  };
+
   commandRegistry.register('sessions:restore', async (sessionId: string) => {
+    let note: string | undefined;
     try {
       services.archiveCleanupManager?.assertRestorable(sessionId);
       const dbSession = databaseService.getSession(sessionId);
@@ -1730,19 +1759,27 @@ export function registerSessionHandlers(
         }
         try {
           console.log(`[WorktreeAudit] create_requested source="session-restore" sessionId=${JSON.stringify(sessionId)} projectId=${dbSession.project_id} worktreeName=${JSON.stringify(dbSession.worktree_name)} worktreePath=${JSON.stringify(dbSession.worktree_path)}`);
-          // `createWorktree` reuses the session's branch when it still exists and
-          // otherwise recreates it from the recorded base branch.
+          // The branch it had when it was archived, brought back at its last commit when it was
+          // deleted since. Without a record (an older archive), the branch named like the worktree.
+          const had = await rememberedCheckout(project.path, sessionId, ctx.commandRunner);
+          const branch = had?.branch ?? dbSession.worktree_name;
+          const known = await branchExists(project.path, branch, ctx.commandRunner);
+          if (had?.branch && !known) await ctx.commandRunner.execFile('git', ['update-ref', `refs/heads/${branch}`, had.commit, ''], project.path);
           const { worktreePath } = await worktreeManager.createWorktree(
             project.path,
             dbSession.worktree_name,
-            undefined,
+            had?.branch ?? undefined,
             dbSession.base_branch || undefined,
             project.worktree_folder || undefined,
             ctx.pathResolver,
             ctx.commandRunner,
+            had && !had.branch ? had.commit : undefined,
           );
           if (worktreePath !== dbSession.worktree_path) {
             databaseService.updateSession(sessionId, { worktree_path: worktreePath });
+          }
+          if (!had && !known) {
+            note = `Pane doesn't know which branch it was on, and there is no branch “${branch}”. It is on a new branch with that name, from ${dbSession.base_branch || 'the project\'s current branch'}. Its commits may be on another branch: git branch --sort=-committerdate lists the newest first.`;
           }
           // A Pane that moved to another machine kept its uncommitted work here for this.
           await reapplyMoveSnapshot(worktreePath, sessionId);
@@ -1758,13 +1795,18 @@ export function registerSessionHandlers(
       if (!restored) {
         return { success: false, error: 'Session not found or already active' };
       }
+      const now = databaseService.getSession(sessionId);
+      const project = now && ownsRemovableWorktree(now) ? sessionManager.getProjectContextByProjectId(now.project_id) : null;
+      if (project && now?.worktree_path) {
+        note ??= await settleCheckout(project.project.path, now.worktree_path, sessionId, project.commandRunner).catch(error => { console.warn(`[Session IPC] the record of ${sessionId}'s branch stays:`, error); return undefined; });
+      }
       // A Pane that moved to another machine and is restored here: its tabs leave the move's hold.
       await releaseMoveHolds(sessionId);
       await clearScratchArchived(sessionId).catch(error => console.warn(`[Session IPC] could not clear ${sessionId}'s archive time:`, error));
       // Reload sessions so the frontend store updates
       const allSessions = sessionManager.getAllSessions();
       sessionManager.emit('sessions-loaded', allSessions);
-      return { success: true };
+      return { success: true, ...(note && { data: { note } }) };
     } catch (error) {
       console.error('Failed to restore session:', error);
       return { success: false, error: error instanceof Error ? error.message : 'Failed to restore session' };

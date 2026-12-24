@@ -264,7 +264,8 @@ async function commitsOnNoBranch(cwd: string, runner: GitRunner): Promise<string
 
 /**
  * Why removing this worktree would delete work that Restore can't bring back though its files look
- * clean, as a sentence for the person, or undefined. Rejects when git can't answer.
+ * clean, as a sentence for the person, or undefined. Rejects when git can't answer. Its commits are
+ * safe, on a branch or not: archiving keeps them (archivedCheckout.ts).
  */
 export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<string | undefined> {
   const run = async (args: string[], at = cwd) => (await runner.execFile('git', args, at, { silent: true, timeout: 30_000 })).stdout.trim();
@@ -279,7 +280,7 @@ export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<stri
     const work = await gitFolderWork(inside, runner) ?? await commitsOnNoBranch(inside, runner);
     if (work) return `Another git worktree inside it, ${name}, is deleted with it. ${work}`;
   }
-  return commitsOnNoBranch(cwd, runner);
+  return undefined;
 }
 
 /**
