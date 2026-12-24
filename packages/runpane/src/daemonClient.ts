@@ -241,6 +241,8 @@ export const READ_ONLY_ACCESS_CODE = 'ERR_READ_ONLY_ACCESS';
 /** Another machine's Pane (see `runpane workspace`), with its routes in the order they are tried. */
 export interface RemoteDaemonTarget {
   machine: string;
+  /** The id it is saved in Pane under; none for a Tailscale machine Pane has not saved. */
+  savedId?: string;
   routes: RemoteRoute[];
 }
 
@@ -377,6 +379,17 @@ export function routeDaemonCallsTo(target: RemoteDaemonTarget | null, self = fal
 /** The other machine daemon calls go to, or null when they stay on this one (this machine named by its own name included). */
 export function routedOtherMachine(): string | null {
   return routedTarget && !routedToSelf ? routedTarget.machine : null;
+}
+
+const messageSenderSchema = boundary.object({ agent: boundary.boolean, from: boundary.optional(boundary.json) });
+
+/**
+ * Who a message to another computer comes from, asked of this one's Pane: `from` only when an agent's
+ * tab sends it to one of the person's own computers. Undefined when the message stays here, or this Pane can't say.
+ */
+export async function messageSender(paneDir?: string): Promise<ReturnType<typeof messageSenderSchema.decode> | undefined> {
+  if (!routedTarget || routedToSelf || !getPanePanelId()) return undefined;
+  return invokeDaemon('runpane:messages:sender', [{ name: routedTarget.machine, savedId: routedTarget.savedId }], messageSenderSchema, { paneDir, thisMachine: true }).catch(() => undefined);
 }
 
 /** A command that stays on the machine runpane runs on. */

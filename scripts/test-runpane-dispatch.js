@@ -211,6 +211,43 @@ parse_args(['doctor', '--repo', 'isolated'])
   });
 }
 
+test('npm: agents send warns when the receiver can\'t tell which agent sent the message', () => {
+  const result = run('npm', `
+    const assert = require('node:assert/strict');
+    const daemon = require('./packages/runpane/dist/daemonClient');
+    let sender;
+    daemon.invokeDaemon = async channel => channel === 'runpane:panels:screen'
+      ? { ok: true, panelId: 'p', paneId: 'pane', limit: 1, returnedLineCount: 0, hasMore: false, text: '', composer: {} }
+      : { ok: true, verifiedSubmitted: true };
+    daemon.messageSender = async () => sender;
+    const { main } = require('./packages/runpane/dist/cli');
+    const warnings = async () => {
+      let printed = '';
+      const log = console.log;
+      console.log = line => { printed += line; };
+      try { assert.equal(await main(['agents', 'send', '--panel', 'p', '--text', 'Hello', '--yes', '--json']), 0); } finally { console.log = log; }
+      const { message, warnings } = JSON.parse(printed);
+      assert.equal(message, warnings?.[0].message);
+      return warnings;
+    };
+    (async () => {
+      delete process.env.PANE_PANEL_ID;
+      const [unknown] = await warnings();
+      assert.equal(unknown.code, 'no-sender');
+      assert.match(unknown.message, /^Pane can't tell who sent this\\. It arrives as if the person typed it, and no reply will come back\\..*runpane workspace <machine> agents send/);
+      process.env.PANE_PANEL_ID = 'tab';
+      assert.equal(await warnings(), undefined);
+      sender = { agent: false };
+      assert.equal(await warnings(), undefined);
+      sender = { agent: true, from: {} };
+      assert.equal(await warnings(), undefined);
+      sender = { agent: true };
+      assert.equal((await warnings())[0].code, 'no-sender');
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('npm: agents send resolves a Session by name or ID and submits to its current orchestrator', () => {
   const result = run('npm', `
     const assert = require('node:assert/strict');

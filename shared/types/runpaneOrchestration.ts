@@ -1,3 +1,4 @@
+import type { JsonValue } from '../validation/boundaryDecoder';
 import type { ProjectEnvVar } from './projectEnvVars';
 import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
 import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalCommand, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
@@ -1578,6 +1579,8 @@ export interface RunpanePanelSubmitRequest {
   agentOnly?: boolean;
   /** Pane's own line (an owed answer, a to-do message, a reply): never an agent-to-agent message, so it gets no M-n reply line. */
   fromPane?: boolean;
+  /** The agent on another of the person's computers that sent this (`OtherComputerSender`); its line ends the text. */
+  from?: JsonValue;
   /** False (`runpane send`): the reply line says none is needed. */
   expectReply?: boolean;
 }

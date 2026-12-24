@@ -5,6 +5,9 @@ import { isKnownZone, isoInZone } from '../services/todos/snoozeClock';
 import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { createHash } from 'crypto';
 import type { OutgoingMessage } from '../services/agentMessages/agentMessageService';
+import { decodeOtherComputerSender, otherComputerLine } from '../services/agentMessages/otherComputerSender';
+import { readTailscaleStatus } from '../services/tailnetMachines';
+import { normalizeRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import { RUNPANE_TODO_VERBS } from '../../../shared/types/todos';
 import { getChatTabManager } from '../services/chatTabs';
 import type { ChatTabManager } from '../services/chatTabs/manager';
@@ -2045,7 +2048,11 @@ export function registerRunpaneHandlers(
       // T-104: one agent's tab writing to another gets an id (M-n) and a reply line; the person's text goes as typed.
       const messages = services.agentMessageService;
       const callerPanelId = paneCommandCaller()?.panelId;
-      const isMessage = !normalized.fromPane && messages?.isAgentMessage({
+      // An agent on another computer: no M-n here, but its line says who it is and how to answer.
+      const sender = normalized.from !== undefined && isRemotePaneCommand() && normalized.source !== 'user' && normalized.input.trim() && messages?.agentTab(panel.id)
+        ? decodeOtherComputerSender(normalized.from) : undefined;
+      const senderLine = sender && await otherComputerLine(sender, normalizeRemoteDaemonConfig(configManager.getConfig().remoteDaemon).client.computers, readTailscaleStatus);
+      const isMessage = !normalized.fromPane && !sender && messages?.isAgentMessage({
         callerPanelId, receiverPanelId: panel.id, body: normalized.input, source: normalized.source,
       }) === true;
       // A file-pointer message writes its prompt file first, so the line the tab shows (`Read and follow <path>`)
@@ -2062,7 +2069,7 @@ export function registerRunpaneHandlers(
         if (prior) {
           toSend = { ...normalized, input: prior.body, asFilePointer: false, attachments: undefined };
           pointerFields = prior.pointer ? pointerResultFields({ file: prior.pointer.promptFile, attachments: prior.pointer.attachments }) : {};
-        } else if (isMessage && normalized.asFilePointer) {
+        } else if ((isMessage || senderLine) && normalized.asFilePointer) {
           const wslContext = sessionWslContext(services, panel.sessionId);
           const pointer = await writeAgentPromptFile(panel.sessionId, panel.type === 'chat' ? normalized.input : stripTrailingNewlines(normalizePromptNewlines(normalized.input)), {
             worktreePath: localWorktreePath(services, panel.sessionId, wslContext), attachments: normalized.attachments,
@@ -2082,6 +2089,7 @@ export function registerRunpaneHandlers(
       if (outgoing?.pointer) {
         pointerFields = pointerResultFields({ file: outgoing.pointer.promptFile, attachments: outgoing.pointer.attachments });
       }
+      if (senderLine) toSend = { ...toSend, input: `${toSend.input.trimEnd()}\n\n${senderLine}` };
       if (!outgoing) return { ...await submitResolvedPanel(toSend, panel), ...pointerFields };
       try {
         const result = { ...await submitResolvedPanel({ ...toSend, input: outgoing.text }, panel), ...pointerFields };
@@ -6447,6 +6455,7 @@ function parsePanelSubmitRequest(value: PaneCommandValue): RunpanePanelSubmitReq
     expectReport: optionalBoolean(value.expectReport),
     agentOnly: optionalBoolean(value.agentOnly),
     fromPane: optionalBoolean(value.fromPane),
+    from: decodeBoundary(value.from, boundary.optional(boundary.json)),
     expectReply: optionalBoolean(value.expectReply),
   };
 }

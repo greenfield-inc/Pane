@@ -279,7 +279,8 @@ function tailscaleRoute(dnsName: string): RemoteRoute {
 
 /** A saved computer's routes in order; a Tailscale machine Pane has not saved is reached by its MagicDNS name and login. */
 export function workspaceTarget(machine: TailnetMachine): RemoteDaemonTarget {
-  return { machine: machine.name, routes: machine.routes ?? [tailscaleRoute(machine.dnsName)] };
+  // A saved computer's first alias is its id.
+  return { machine: machine.name, savedId: machine.routes && machine.aliases?.[0], routes: machine.routes ?? [tailscaleRoute(machine.dnsName)] };
 }
 
 /** The CLI's copy of what it reads from `RemoteComputer` in shared/types/remoteComputers.ts, which this package cannot import. */

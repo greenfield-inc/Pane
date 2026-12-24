@@ -134,6 +134,12 @@ export class AgentMessageService extends EventEmitter {
     return this.host.panel(input.callerPanelId)?.agent === true && this.host.panel(input.receiverPanelId)?.agent === true;
   }
 
+  /** The tab, when an agent runs in it. */
+  agentTab(panelId: string | undefined): MessagePanelInfo | null {
+    const panel = panelId ? this.host.panel(panelId) : null;
+    return panel?.agent ? panel : null;
+  }
+
   /** After `panels submit`: the message reached the tab, or it didn't and why. */
   finishMessage(number: number, outcome: { ok: true } | { ok: false; reason: string }): void {
     const message = this.store.get(number);

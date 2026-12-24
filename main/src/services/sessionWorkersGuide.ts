@@ -47,6 +47,7 @@ Each error says what to do next.
 - \`runpane ask --title 'Q-1: <question>' --context '<why>' --headline '<the question for a phone, up to 40 characters>' --subhead '<why, up to 80>' --choices '[{"label":"Ship it","detail":"<what happens>","recommended":true},{"label":"Wait","detail":"<what happens>"}]' --links '[{"label":"PR","url":"<url>"},{"label":"Mock-up","path":"<file>"}]'\` asks the person and returns at once. When the choice is about how something looks, give it a picture: \`"image":"<image file>"\` beside \`label\`.
 - \`runpane next\` prints the events you haven't seen. When it says more wait, run it again.
 - For a linked computer: \`runpane workspace <machine> start …\`. \`send\` and \`workers\` find it themselves. A worker there that stops or hits its limit sends no event, so check \`runpane workers\` when one is overdue.
+- To message a Session on another computer: \`runpane workspace <machine> agents send --session <id|name> --no-expect-report --yes --text '<message>'\` from this tab, never through \`workspace <machine> exec\`, which loses who sent it. Its answer is typed here and ends with who sent it.
 
 Use single quotes: inside double quotes the shell runs backticks and \`$\`. Put a long or quoted message in a file: \`runpane send <name> --input-file <file>\`, also for \`runpane reply\`. For \`ask\`, write \`--context "$(cat <file>)"\`.
 

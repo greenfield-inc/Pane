@@ -1,7 +1,8 @@
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
 import { confirmMutation } from './daemonActions';
-import { invokeDaemon, PANE_CREATE_TIMEOUT_MS, routedOtherMachine } from './daemonClient';
+import { invokeDaemon, messageSender, PANE_CREATE_TIMEOUT_MS, routedOtherMachine } from './daemonClient';
+import { getPanePanelId } from './env';
 import { RunpaneError } from './errors';
 import { buildPaneLink } from './links';
 import { describeReport } from './watchLines';
@@ -189,6 +190,9 @@ async function readPanelReport(parsed: ParsedArgs, paneId: string, panelId: stri
   return panels.find((candidate) => candidate.panelId === panelId)?.report;
 }
 
+const NO_SENDER = "Pane can't tell who sent this. It arrives as if the person typed it, and no reply will come back. "
+  + 'An agent sends from its own Pane tab, with `runpane workspace <machine> agents send` for another computer (never `workspace <machine> exec`), and that computer must be marked as the person\'s own in Settings > Remote Access > Computers.';
+
 /** `agents send`: submit a follow-up and report whether the agent took or queued it. */
 export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
   if (parsed.panelInput !== undefined && hasControlCharacters(parsed.panelInput)) {
@@ -203,18 +207,23 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
   // A Session's orchestrator tab may have dropped back to its shell: never type a message there (review F-1).
   const request = buildPanelInputRequest({ ...parsed, panelId }, 'submit');
   if (parsed.sessionId) request.agentOnly = true;
+  const sender = await messageSender(parsed.paneDir);
+  request.from = sender?.from;
   const sent = await invokeDaemon('runpane:panels:submit', [request], panelSubmitResultSchema, { paneDir: parsed.paneDir });
   const delivered = sent.ok && sent.verifiedSubmitted;
   const statusTarget = parsed.sessionId ? `--panel ${panelId}` : `--pane ${paneId}`;
+  // No tab made this call, or an agent's tab sent it to a computer that isn't marked as the person's.
+  const noSender = !getPanePanelId() || (sender?.agent && !sender.from) ? NO_SENDER : undefined;
   const result = {
     ok: delivered,
     paneId,
     panelId,
     delivered,
+    message: noSender,
     delivery: sent.delivery,
     blocked: sent.blocked?.message,
     promptFile: sent.promptFile,
-    warnings: sent.warnings,
+    warnings: noSender ? [...sent.warnings ?? [], { code: 'no-sender' as const, message: noSender }] : sent.warnings,
     next: delivered
       ? `Check on it with \`runpane agents status ${statusTarget}\`.`
       : sent.nextCommand
