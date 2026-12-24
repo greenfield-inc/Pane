@@ -131,7 +131,7 @@ export async function runUpdate(parsed: ParsedArgs): Promise<number> {
 
 /** Neither Pane nor this CLI is older than the latest release, so nothing is staged and Pane keeps running. */
 function presentCurrent(parsed: ParsedArgs, version: string, latest: string): number {
-  const next = `Pane ${version} is up to date (the latest release is ${latest.replace(/^v/, '')}). Nothing was changed.`;
+  const next = `Pane ${version} is up to date (the latest release is ${latest.replace(/^v/, '')}). Nothing was changed. Update an older npm runpane with \`runpane doctor --fix\`.`;
   console.log(parsed.json ? JSON.stringify({ phase: 'current', fromVersion: version, version, cliUpdated: false, next }, null, 2) : next);
   return 0;
 }

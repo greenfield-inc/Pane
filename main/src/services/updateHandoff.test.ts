@@ -258,7 +258,7 @@ describe.skipIf(process.platform === 'win32')('runpane update when it can run th
   it.each(['2.4.202', '2.4.203'])('leaves Pane %s and its agents running when 2.4.202 is the latest release', async pane => {
     await startInstalled({ pane, latest: '2.4.202', agents: 3 });
     expect(await update()).toBe(0);
-    expect(printed()).toMatchObject({ phase: 'current', version: pane, cliUpdated: false });
+    expect(printed()).toMatchObject({ phase: 'current', version: pane, cliUpdated: false, next: expect.stringContaining('older npm runpane with `runpane doctor --fix`') });
     expect(scopes()).toEqual([]);
   });
 

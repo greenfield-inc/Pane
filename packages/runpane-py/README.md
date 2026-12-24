@@ -94,7 +94,8 @@ updated through their owning package manager; changing the bundled shim does
 not count as updating either package.
 
 When Pane already is the latest release (or newer), `runpane update` leaves it
-running and updates only a `runpane` that is older. An update restarts Pane, so
+running and updates only an older `runpane` that pip or Pane itself installed.
+Update an older npm one with `runpane doctor --fix`. An update restarts Pane, so
 while agents work or wait for an answer it says how many, changes nothing and
 exits 1. Ask the person, then add `--yes`. A pinned `--version` installs that
 release even when Pane already runs it, and asks the same way.

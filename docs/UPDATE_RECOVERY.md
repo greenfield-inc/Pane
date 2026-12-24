@@ -3,9 +3,12 @@
 `runpane update` defaults to the running Pane app and the CLI that received the
 command, on the machine where the command runs. A remote host selected in the UI
 does not change that target. Use `--pane-only` or `--cli-only` for one component.
-When Pane already is the latest release, or newer, it keeps running: an older CLI is
-updated on its own, and otherwise nothing changes and the command prints
-`"phase": "current"`. An update restarts Pane, so while agents work or wait for an
+When Pane already is the latest release, or newer, it keeps running: an older CLI that
+pip or Pane itself installed is updated on its own, and otherwise nothing changes and the
+command prints `"phase": "current"`. An older npm `runpane` hands its commands to Pane's CLI, so
+update it with `runpane doctor --fix`. A canary counts as equal to the stable release with the
+same number; `--version <release>` gets you back to stable.
+An update restarts Pane, so while agents work or wait for an
 answer, chat tabs included, it fails with `ERR_UPDATE_STOPS_AGENTS`, says how many
 there are and changes nothing. The agent that runs the command counts too. Ask the
 person, then run it with `--yes`. Without it, agents are counted again right before
