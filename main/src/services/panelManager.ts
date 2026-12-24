@@ -29,10 +29,10 @@ function logsPanelState(panel: ToolPanel): LogsPanelState {
 }
 
 class PanelManager {
-  private readonly deletedListeners = new Set<(panelId: string) => void>();
+  private readonly deletedListeners = new Set<(panelId: string, panel?: ToolPanel) => void>();
 
-  /** Hears a tab closing for good (not a move to another Pane). */
-  onPanelDeleted(listener: (panelId: string) => void): () => void {
+  /** Hears a tab closing for good (not a move to another Pane), with the tab as it was when its Pane is still there. */
+  onPanelDeleted(listener: (panelId: string, panel?: ToolPanel) => void): () => void {
     this.deletedListeners.add(listener);
     return () => { this.deletedListeners.delete(listener); };
   }
@@ -42,11 +42,11 @@ class PanelManager {
    * calls it; so do paths that delete a Pane's rows wholesale (permanent deletion, a Pane moved
    * to another machine), since the per-tab close never runs for them.
    */
-  announcePanelsDeleted(panelIds: Iterable<string>): void {
+  announcePanelsDeleted(panelIds: Iterable<string>, panel?: ToolPanel): void {
     for (const panelId of panelIds) {
       for (const listener of this.deletedListeners) {
         try {
-          listener(panelId);
+          listener(panelId, panel);
         } catch (err) {
           console.error(`[PanelManager] deletion listener failed for ${panelId}`, err);
         }
@@ -348,7 +348,7 @@ class PanelManager {
 
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: panel.sessionId });
-      this.announcePanelsDeleted([panelId]);
+      this.announcePanelsDeleted([panelId], panel);
 
       // Track panel closure
       if (this.analyticsManager) {

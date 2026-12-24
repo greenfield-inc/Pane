@@ -71,6 +71,10 @@
     "reason": "Vendor file format: reads this agent's own files, which Pane does not own.",
     "count": 6
   },
+  "main/src/services/agentTranscript/panelLocator.ts": {
+    "reason": "Vendor file format: which of a folder's own Codex files belong to which tab.",
+    "count": 1
+  },
   "main/src/services/agentUsageService.ts": {
     "reason": "Vendor file format: parses this agent's usage logs and rate limits.",
     "count": 4
