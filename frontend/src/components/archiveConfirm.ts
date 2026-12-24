@@ -64,7 +64,7 @@ function paneArchiveMessage(pane: Pick<Session, 'isMainRepo' | 'worktreeOwnershi
   if (pane.isMainRepo) return `Its agents stop. The repository folder stays as it is.${restore('it')}`;
   if (pane.worktreeOwnership === 'external') return `Its agents stop. The externally managed worktree stays as it is.${restore('it')}`;
   const changed = pane.gitStatus?.hasUncommittedChanges || pane.gitStatus?.hasUntrackedFiles;
-  return `Its agents stop and its git worktree is removed. ${changed ? 'Its' : 'Any'} uncommitted changes will be lost.${restore('the Pane and its commits')}`;
+  return `Its agents stop and its git worktree is removed. ${changed ? 'Its' : 'Any'} uncommitted changes will be lost, and so will files git ignores, such as .env.${restore('the Pane and its commits')}`;
 }
 
 /** What deleting a project takes, for every place that asks. */

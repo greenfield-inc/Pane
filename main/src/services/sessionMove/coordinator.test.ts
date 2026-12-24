@@ -463,7 +463,7 @@ describe('what a move leaves on this machine', { timeout: 30_000 }, () => {
   it.each([
     ['an edit to a file git was told to skip', (worktree: string) => { git(worktree, 'update-index', '--skip-worktree', 'settings.yml'); fs.writeFileSync(path.join(worktree, 'settings.yml'), 'mine'); }, 'settings.yml was edited, but git was told to skip it'],
     ['a merge in progress', (worktree: string) => { git(repo, 'commit', '-q', '--allow-empty', '-m', 'main moved'); git(worktree, 'commit', '-q', '--allow-empty', '-m', 'mine'); git(worktree, 'merge', '-q', '--no-commit', '--no-ff', git(repo, 'rev-parse', 'HEAD')); }, 'A merge is in progress in it.'],
-    ['a commit in a submodule that is on no remote', (worktree: string) => { git(worktree, 'init', '-q', 'lib'); git(path.join(worktree, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'only here'); git(worktree, 'add', 'lib'); }, 'The git submodule lib in it has commits that are on no remote.'],
+    ['a commit in a submodule that is on no remote', (worktree: string) => { git(worktree, 'init', '-q', 'lib'); git(path.join(worktree, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'only here'); git(worktree, 'add', 'lib'); }, 'Pane can\'t find the latest commits of the git submodule lib in it on a remote.'],
   ])('refuses to go, changing nothing, while a Pane has %s', async (_name, prepare, reason) => {
     prepare(path.join(root, 'api'));
     const coordinator = startPane();

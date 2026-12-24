@@ -67,7 +67,7 @@ export function usePaneActions() {
           { text: 'Archive anyway', style: 'destructive', onPress: () => void run(true) },
         ]);
       });
-      Alert.alert(`Archive “${pane.name}”?`, 'Its agents stop and its worktree is removed. You can still find it under Archived.', [
+      Alert.alert(`Archive “${pane.name}”?`, 'Its agents stop and its worktree is removed. Any uncommitted changes in it will be lost, and so will files git ignores, such as .env. You can still find the pane under Archived.', [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Archive', style: 'destructive', onPress: () => void run(false) },
       ]);
