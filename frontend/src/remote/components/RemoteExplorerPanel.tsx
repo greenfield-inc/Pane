@@ -11,6 +11,7 @@ import { OpenTextFile } from '../../services/openTextFile';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { textEdits } from '../../../../shared/utils/mergeText';
 import { phoneMediaUrl } from '../../../../shared/utils/phonePage';
+import { unsavedFileKey, unsavedFiles } from '../utils/unsavedFiles';
 
 interface RemoteExplorerPanelProps {
   adapter: RemoteRuntimeAdapter;
@@ -34,7 +35,6 @@ const neverChanges = () => () => undefined;
 const openFiles = new Map<string, RemoteFileEntry>();
 /** Shows `file` in an Explorer tab the next time it opens. */
 export function showInExplorer(panelId: string, file: RemoteFileEntry): void { openFiles.set(panelId, file); }
-const unsavedTexts = new Map<string, OpenTextFile>();
 
 /**
  * The phone's Explorer tab: the pane's worktree as a tree, a text editor that saves to the host,
@@ -175,8 +175,8 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
   host: string | null;
   onBack(): void;
 }) {
-  const draftKey = `${adapter.profile.baseUrl}:${sessionId}:${file.path}`;
-  const [text, setText] = useState<OpenTextFile | null>(() => unsavedTexts.get(draftKey) ?? null);
+  const draftKey = unsavedFileKey(adapter.profile.baseUrl, sessionId, file.path);
+  const [text, setText] = useState<OpenTextFile | null>(() => unsavedFiles.get(draftKey) ?? null);
   const [notice, setNotice] = useState<string | null>(null);
   const state = useSyncExternalStore(text?.subscribe ?? neverChanges, text?.get ?? noText);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
@@ -212,7 +212,7 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
 
   useEffect(() => {
     if (!text) return;
-    unsavedTexts.set(draftKey, text);
+    unsavedFiles.set(draftKey, text);
     const refresh = () => { if (document.visibilityState === 'visible') void text.refresh(); };
     document.addEventListener('visibilitychange', refresh);
     const stopText = text.subscribe(() => showInTextArea(boxRef.current, text.get().content));
@@ -226,7 +226,7 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
       stopEvents();
       stopText();
       if (!text.settled) return;
-      unsavedTexts.delete(draftKey);
+      unsavedFiles.delete(draftKey);
       void text.close();
     };
   }, [adapter, sessionId, file.path, draftKey, text]);
