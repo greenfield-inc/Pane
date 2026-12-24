@@ -466,6 +466,25 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
       expect(server.connections()).toBe(0);
     });
 
+    it('are not taken for a terminal\'s when that terminal has the pid of their exited parent', async () => {
+      const server = await startCountingServer(true);
+      const shell = 4_242_424;
+      const read = async (shellBorn: bigint) => {
+        const monitor = createListeningPortMonitor({
+          panePid: NOT_PANE, terminalPanes: () => [{ pid: shell, sessionId: 'session-1', paneName: 'quick wins' }],
+          readProcesses: async () => [
+            { pid: process.pid, parentPid: shell, uid: null, executable: process.execPath, born: 200n },
+            { pid: shell, parentPid: 1, uid: null, executable: process.execPath, born: shellBorn },
+          ],
+        });
+        return (await monitor.refresh()).ports.find(entry => entry.port === server.port);
+      };
+
+      expect(await read(300n)).toMatchObject({ group: 'other', kind: 'tcp', unasked: true });
+      expect(server.connections()).toBe(0);
+      expect(await read(100n)).toMatchObject({ group: 'pane-terminal', kind: 'web' });
+    });
+
     it('are asked by a Ports list that opens while a background read is under way', async () => {
       const server = await startCountingServer(true);
       const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [] });

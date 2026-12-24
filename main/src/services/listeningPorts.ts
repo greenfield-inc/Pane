@@ -314,7 +314,7 @@ function classify(
   // Walk up from the owner: the nearest terminal or Pane ancestor decides.
   // Terminals descend from Pane, so a terminal is always reached first.
   const seen = new Set<number>();
-  for (let pid: number | undefined = socket.pid; pid !== undefined && pid > 0 && !seen.has(pid); pid = rows.get(pid)?.parentPid) {
+  for (let pid: number | undefined = socket.pid; pid !== undefined && pid > 0 && !seen.has(pid); pid = parentOf(rows, pid)) {
     seen.add(pid);
     const terminal = terminals.get(pid);
     if (terminal) {
@@ -326,6 +326,14 @@ function classify(
     if (pid === panePid) return { owner: { ...named, group: 'pane' }, skipProbe };
   }
   return { owner: { ...named, group: row && isSystemProcess(row) ? 'system' : 'other' }, skipProbe };
+}
+
+/** Windows gives an exited parent's pid to a later process, which is no parent of what was born before it. */
+function parentOf(rows: Map<number, ProcessTableRow>, pid: number): number | undefined {
+  const child = rows.get(pid);
+  const parent = child && rows.get(child.parentPid);
+  if (child?.born !== undefined && parent?.born !== undefined && parent.born > child.born) return undefined;
+  return child?.parentPid;
 }
 
 function isUnprobedProcess(processName: string, executable?: string): boolean {
