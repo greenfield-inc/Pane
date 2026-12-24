@@ -255,8 +255,10 @@ export class GlassesApp {
   private readonly keyLines = new Map<string, KeyLine>();
   /** Problems with something sent earlier that wait their turn (tellLate). */
   private readonly late: Problem[] = [];
-  /** When the current hold started. */
-  private heldAt = 0;
+  /** When the current hold started; null from its release on, so a second release sends nothing. */
+  private heldAt: number | null = null;
+  /** Whether the microphone sent anything during this hold. */
+  private heard = false;
   /** The tab this open already resumed, so a tab that stops again is not restarted behind the user. */
   private resumed: string | null = null;
   /** The computer of the last Pane opened here, where a new Session starts when none was started here yet. */
@@ -493,6 +495,7 @@ export class GlassesApp {
 
   handle(gesture: Gesture): void {
     if (gesture.type === 'audio') {
+      if (this.dictation) this.heard = true;
       this.dictation?.push(gesture.pcm);
       return;
     }
@@ -518,6 +521,8 @@ export class GlassesApp {
       return;
     }
     this.touched();
+    // Held and released again while the first words are still on their way: those go out, and this is nothing.
+    if (gesture.type === 'release' && this.heldAt === null) return;
     const view = this.view;
     switch (view.name) {
       case 'home': this.onHome(gesture); break;
@@ -1146,7 +1151,7 @@ export class GlassesApp {
     if (current) {
       this.update(current, ignored
         ? { picking: null, mode: 'keys', notice: NUMBER_IGNORED }
-        : { picking: null, dismissed: menuKey(menu), answered, hold: null, scrolledUp: 0, dim: null });
+        : { picking: null, mode: 'scroll', notice: null, dismissed: menuKey(menu), answered, hold: null, scrolledUp: 0, dim: null });
       this.readNow();
     }
   }
@@ -1155,7 +1160,7 @@ export class GlassesApp {
   private async stillShows(computerId: string, panelId: string, menu: Menu): Promise<boolean> {
     await new Promise<void>((resolve) => { this.deps.later(resolve, PICK_SETTLE_MS); });
     try {
-      const found = findMenu((await this.deps.source.screen(computerId, panelId)).lines);
+      const found = findMenu((await this.deps.source.screen(computerId, panelId, KEY_WAIT_MS)).lines);
       return found !== null && menuKey(found) === menuKey(menu);
     } catch {
       return false;
@@ -1165,7 +1170,8 @@ export class GlassesApp {
   private async startDictation(view: TerminalState): Promise<void> {
     // A question you just answered can still be on the last screen read: by now nothing is asked, until something new is.
     const shown = askedBy({ lines: view.screen, status: view.entry.status });
-    const asked = view.answered && sameQuestion(view.answered, shown) ? NOTHING_ASKED : shown;
+    const { answered } = view;
+    const asked = answered && (answered.menu !== null || answered.needsYou) && sameQuestion(answered, shown) ? NOTHING_ASKED : shown;
     this.view = { ...view, name: 'dictation', transcript: '', asked, failures: this.keyLine(view.computerId, view.entry.panelId).failures };
     this.render();
     try {
@@ -1268,6 +1274,7 @@ export class GlassesApp {
     this.endQuiet();
     this.render();
     if (this.view.name === 'terminal') this.readNow();
+    this.tellLate();
   }
 
   private endQuiet(): void {
@@ -1329,6 +1336,7 @@ export class GlassesApp {
     this.dictation?.cancel();
     this.dictation = null;
     this.heldAt = this.deps.now();
+    this.heard = false;
     const attempt = ++this.listening;
     const released = () => attempt !== this.listening;
     let dictation: Dictation;
@@ -1356,21 +1364,23 @@ export class GlassesApp {
     }
   }
 
-  /** What you said since the hold started. A hold too short to say anything in, released before the computer was ready, is nothing. */
+  /** What you said since the hold started. A hold too short to say anything in, released before the glasses listened, is nothing. */
   private async stopListening(): Promise<string> {
     this.listening += 1;
-    const heldMs = this.deps.now() - this.heldAt;
+    const heldMs = this.heldAt === null ? 0 : this.deps.now() - this.heldAt;
+    this.heldAt = null;
     await this.deps.mic(false).catch(() => false);
-    const dictation = this.dictation;
+    const { dictation, heard } = this;
     this.dictation = null;
-    if (dictation) return (await dictation.finish()).trim();
-    if (heldMs < SPOKEN_MS) return '';
+    const text = dictation ? (await dictation.finish()).trim() : '';
+    if (text || heard || heldMs < SPOKEN_MS) return text;
     throw new GlassesError('ERR_GLASSES_NOT_LISTENING', "The glasses weren't listening yet, so your words were not heard.", 'Hold to try again.');
   }
 
   /**
    * Shows what became of something sent earlier, over whatever is open now. While you speak, answer a
-   * menu or read another problem it waits its turn, so neither your words nor that page are lost.
+   * menu or read another problem it waits its turn, so neither your words nor that page are lost; and
+   * while the glasses are quiet it waits for the touch that wakes them, so it is seen.
    */
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- A send's failure is whatever the source threw; problemOf reads it.
   private showLate(title: string, error: unknown): void {
@@ -1380,7 +1390,7 @@ export class GlassesApp {
 
   private tellLate(): void {
     const { view } = this;
-    if (!this.late.length || this.busy() || view.name === 'new-session' || view.name === 'problem') return;
+    if (!this.late.length || this.quiet || this.busy() || view.name === 'new-session' || view.name === 'problem') return;
     const problem = this.late.shift();
     if (problem) this.go({ name: 'problem', ...problem, back: view });
   }

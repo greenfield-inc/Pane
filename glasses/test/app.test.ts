@@ -937,6 +937,72 @@ describe('a key or spoken answer never lands on another question', () => {
     expect(text()[1]?.replace(/ \/ /g, ' ')).toContain("The glasses weren't listening yet, so your words were not heard.");
   });
 
+  it('says that words were not heard when the microphone sent nothing, and is quiet about a hold with nothing said', async () => {
+    for (const { audio, title } of [{ audio: false, title: 'fix-login · not sent' }, { audio: true, title: 'fix-login · shell · idle' }]) {
+      const { source, press, text, clock } = await openScriptedRow([paneRow('fix-login')], 0, 'idle');
+      source.dictation = '';
+      await press({ type: 'hold' });
+      if (audio) await press({ type: 'audio', pcm: new Uint8Array(2) });
+      await clock.advance(2_000);
+      await press({ type: 'release' });
+      await settle();
+      expect(text()[0]).toBe(title);
+    }
+  });
+
+  it('holding and releasing again while your words are on their way changes nothing', async () => {
+    const { source, press, text, clock } = await openScriptedRow([paneRow('fix-login')], 0, 'idle');
+    let finish: (words: string) => void = () => {};
+    source.dictate = async () => ({ push: () => {}, finish: () => new Promise<string>((resolve) => { finish = resolve; }), cancel: () => {} });
+    await press({ type: 'hold' });
+    await clock.advance(3_000);
+    await press({ type: 'release' });
+    await press({ type: 'hold' });
+    await press({ type: 'release' });
+    expect(text()[0]).not.toContain('not sent');
+    finish('run the tests');
+    await settle();
+    await settle();
+    expect(source.submitted).toEqual(['run the tests']);
+    expect(text()[0]).not.toContain('not sent');
+  });
+
+  it('words at a prompt go out after an earlier Enter that answered nothing', async () => {
+    const { source, press, clock } = await openScriptedRow([paneRow('fix-login')], 0, 'idle');
+    await press({ type: 'press' });
+    await press({ type: 'press' });
+    await settle();
+    expect(source.keys).toEqual(['enter']);
+    source.screenLines = ['Remove dist? [y/N]'];
+    await clock.advance(1_100);
+    source.dictation = 'yes';
+    await press({ type: 'hold' });
+    source.screenStatus = 'needs you';
+    await press({ type: 'release' });
+    await settle();
+    expect(source.submitted).toEqual(['yes']);
+  });
+
+  it('a pick that went out clears the note about an earlier Enter', async () => {
+    const { source, press, text, clock } = await keysOnMenu();
+    let land = () => {};
+    source.keyDelays = [new Promise<void>((resolve) => { land = resolve; })];
+    await press({ type: 'down' });
+    await press({ type: 'press' });
+    source.screenLines = otherCommand();
+    await clock.advance(1_100);
+    expect(text()[0]).toBe('fix-login · pick one · double = dismiss');
+    await press({ type: 'select', index: 0 });
+    source.onKey = (key) => { if (key === '1') source.screenLines = ['done']; };
+    land();
+    await settle();
+    await settle();
+    await clock.advance(1_000);
+    await settle();
+    expect(source.keys).toEqual(['down', '1']);
+    expect(text()[0]).toBe('fix-login · shell · idle');
+  });
+
   it('a card comes back when nobody could read your reply, or when it asks again', async () => {
     const asked = { ...card('a', 1), version: 1 };
     const { source, press, text } = startScripted({ cards: [asked] });
@@ -1589,6 +1655,22 @@ describe('ambient mode', () => {
     expect(text()[0]).toBe('fix-login · listening');
     await press({ type: 'release' });
     expect(source.submitted).toEqual(['run the tests']);
+  });
+
+  it('tells a failed send on the touch that wakes the glasses, not behind the quiet screen', async () => {
+    const { text, clock, press, source } = await openScriptedRow([paneRow('fix-login')], 0, 'idle', { ambient: true });
+    source.dictation = 'run the tests';
+    let fail: (error: Error) => void = () => {};
+    source.submit = () => new Promise<void>((_resolve, reject) => { fail = reject; });
+    await press({ type: 'hold' });
+    await press({ type: 'release' });
+    await settle();
+    await clock.advance(IDLE);
+    fail(new GlassesError(SEND_UNCONFIRMED, "studio-mac didn't confirm it, so it may or may not have arrived."));
+    await settle();
+    expect(text()).not.toContain('fix-login · check the terminal');
+    await press({ type: 'press' });
+    expect(text()[0]).toBe('fix-login · check the terminal');
   });
 
   describe('a card that arrives while quiet', () => {
