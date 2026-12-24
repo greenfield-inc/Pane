@@ -133,6 +133,8 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
           <Text variant="headline" maxScale={MAX_TEXT_SCALE} numberOfLines={1} style={styles.text}>{shown?.label ?? ''}</Text>
           {shown ? <FactsText facts={viewerFacts(shown, now)} maxScale={MAX_TEXT_SCALE} style={styles.muted} /> : null}
         </View>
+        {/* Leaving full size to reach these would draw the page again from its top. */}
+        {shown && full ? <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} /> : null}
         {shown ? <Place at={at} files={files} onAt={show} /> : null}
       </View>
       </BesideColumn>
@@ -192,19 +194,26 @@ function VoiceActions({ item, full, children }: { item: NotifyItem; full: boolea
   );
 }
 
-function Actions({ file, sessionId, mic, onFull }: { file: SessionFile; sessionId: string | undefined; mic?: ReactNode; onFull: () => void }) {
+/** The actions of a file at full size: Share and Ask about it alone, small, in the bar at the top. */
+const InBar = createContext(false);
+
+/** What can be done with a file, in a row under it with Full size, or without `onFull` in the bar over one at full size. */
+function Actions({ file, sessionId, mic, onFull }: { file: SessionFile; sessionId: string | undefined; mic?: ReactNode; onFull?: () => void }) {
   const machine = useFileMachine(file);
   const { profile } = useDaemon();
   // The page's own read. The phone can't share a file it can't have; an agent can still read one that is only too large.
   const { data: read } = useDoc(docSource(file, machine, profile), file.path !== undefined && machine !== null);
   const missing = read?.kind === 'missing';
+  const share = missing ? null : <ShareAction file={file} />;
+  const ask = sessionId && (!missing || isTooLargeToSend(read)) ? <AskAction sessionId={sessionId} file={file} /> : null;
+  if (!onFull) return <InBar value>{share}{ask}</InBar>;
   return (
     <View style={styles.actions}>
       {mic}
-      {missing ? null : <ShareAction file={file} />}
+      {share}
       <OpenOnComputer file={file} />
       <OpenInBrowser url={file.url} />
-      {sessionId && (!missing || isTooLargeToSend(read)) ? <AskAction sessionId={sessionId} file={file} /> : null}
+      {ask}
       <Action testID="viewer-full" label="Full size" icon={{ ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full' }} onPress={onFull} />
     </View>
   );
@@ -309,6 +318,7 @@ function Round({ testID, label, icon, size, onPress }: { testID: string; label: 
 function Action({ testID, label, icon, busy = false, onPress }: { testID: string; label: string; icon: Glyph; busy?: boolean; onPress: () => void }) {
   const live = use(ActionsLive);
   const press = () => { if (!busy && live) onPress(); };
+  if (use(InBar)) return <Round testID={testID} label={label} icon={icon} size={40} onPress={press} />;
   return (
     <Focusable onActivate={press} enabled={live} style={styles.actionSlot}>
       <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={press} style={({ pressed }) => [styles.action, { opacity: busy ? 0.5 : pressedOpacity(pressed) }]}>

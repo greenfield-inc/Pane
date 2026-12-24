@@ -47,19 +47,21 @@ name: Look through a Session's files
     id: viewer-title
     text: "options.html.*"
 
-# Full size has only its X, which comes back to the cards.
+# Full size keeps Share and Ask about it at hand, and its X comes back to the cards.
 - tapOn:
     id: viewer-full
 - extendedWaitUntil:
     visible:
       id: viewer-close-full
     timeout: 5000
-- assertNotVisible:
+- assertVisible:
     id: viewer-share
+- assertVisible:
+    id: viewer-ask
 - tapOn:
     id: viewer-close-full
 - assertVisible:
-    id: viewer-share
+    id: viewer-full
 
 # Back is the same place in Files.
 - tapOn:
