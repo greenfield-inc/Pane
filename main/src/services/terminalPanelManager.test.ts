@@ -3370,7 +3370,7 @@ describe('TerminalPanelManager wrapper agent detection', () => {
       const { manager, terminal, end } = attachTyped(typed, [77]);
       manager.listShellPrograms = vi.fn(async (): Promise<number[]> => [77]).mockResolvedValueOnce([]);
       manager.pollAgentStatus();
-      await flushPromises();
+      await new Promise(resolve => setImmediate(resolve));
       expect(manager.listShellPrograms).toHaveBeenCalledTimes(2);
       expect(terminal.agentType).toBe('claude');
       end();
@@ -3380,7 +3380,7 @@ describe('TerminalPanelManager wrapper agent detection', () => {
       const { manager, terminal, end } = attachTyped(typed, []);
       manager.listShellPrograms = vi.fn(async (): Promise<number[]> => []).mockRejectedValueOnce(new Error('no process list'));
       manager.pollAgentStatus();
-      await flushPromises();
+      await new Promise(resolve => setImmediate(resolve));
       expect(terminal.agentType).toBe('claude');
 
       const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
