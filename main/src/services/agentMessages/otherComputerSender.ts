@@ -6,28 +6,37 @@ import { tokenAccess } from '../../../../shared/types/accessLevel';
 import type { OtherComputerSender } from '../../../../shared/types/agentMessages';
 import { boundary, decodeBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { ownedNow } from '../machineConnections';
-import { locateTailnetCandidate } from '../tailnetMachines';
+import { locateTailnetCandidate, tailnetLoginMatches } from '../tailnetMachines';
 
 type ReadTailscale = () => Promise<string | null>;
 
+/** Printed inside a command, so nothing a shell reads. */
+const idSchema = boundary.refine(boundary.nonEmptyString, id => /^[\w-]+$/u.test(id), 'an id of letters, digits, - and _');
+const MAX_NAME = 200;
+/** One line of a sensible length: a line break would end the line the chat reads back. */
+const oneLine = (name: string) => Array.from(name.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim()).slice(0, MAX_NAME).join('');
+
 const senderSchema = boundary.object({
   name: boundary.nonEmptyString,
-  panelId: boundary.nonEmptyString,
-  sessionId: boundary.optional(boundary.nonEmptyString),
+  panelId: idSchema,
+  sessionId: boundary.optional(idSchema),
   computer: boundary.json,
 });
 
 export function decodeOtherComputerSender(value: JsonValue): OtherComputerSender | undefined {
   const { computer, ...sender } = decodeBoundary(value, senderSchema);
   const report = decodeComputerRoutesReport(computer);
-  return report && { ...sender, computer: report };
+  return report && { ...sender, name: oneLine(sender.name), computer: { ...report, name: oneLine(report.name) } };
 }
 
 /** Whether the computer runpane is about to send to is the person's own on every route it could take, so a Session's name may go there. */
 export async function sendsToOwnComputer(target: { name: string; savedId?: string }, computers: readonly RemoteComputer[], readTailscale: ReadTailscale): Promise<boolean> {
   if (target.savedId === undefined) return locateTailnetCandidate(target.name, readTailscale).then(({ mine }) => mine, () => false);
   const computer = computers.find(candidate => candidate.id.toLowerCase() === target.savedId);
-  return computer !== undefined && usableRoutes(computer).every(route => ownedNow(computer, route));
+  if (!computer || !usableRoutes(computer).every(route => ownedNow(computer, route))) return false;
+  // A Tailscale mark holds only while that name still has the person's login; the switch in Settings needs no check.
+  const tailnet = computer.mineOverride === undefined ? computerTailnetName(computer) : undefined;
+  return !tailnet || await tailnetLoginMatches({ name: tailnet.machine, domain: tailnet.domain }, readTailscale) !== false;
 }
 
 /** What `runpane workspace <name>` calls the sending computer here; undefined when this computer can't send to it. */

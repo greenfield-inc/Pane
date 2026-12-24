@@ -17,7 +17,7 @@ function setup(count: number, typed: 'delivered' | 'unsupported' | 'gone' = 'del
   const panel = (panelId: string) => ({ panelId, paneId: `pane-${panelId}`, sessionId: null, name: panelId, orchestrator: false, agent: true });
   const service = new AgentMessageService(new AgentMessageStore(db), {
     panel, orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
-    isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => typed, log: () => undefined,
+    isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => typed, typedAtPrompt: async (_panel, pid) => pid === 7, log: () => undefined,
   });
   for (let index = 0; index < count; index++) service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: `Q${index}` });
   const registry = new PaneCommandRegistry();
@@ -37,6 +37,14 @@ async function page(registry: PaneCommandRegistry, ...args: Array<string | { bef
 
 it('says who a tab is only on its own computer', async () => {
   await expect(setup(0).invokeRemote('runpane:messages:sender', [{ name: 'studio' }], { caller: { panelId: 'a' } })).rejects.toMatchObject({ code: 'ERR_MESSAGES_LOCAL_ONLY' });
+});
+
+it("counts a command typed at a tab's prompt as the person's, though an agent ran there", async () => {
+  const registry = setup(0);
+  const sender = (pid?: number) => registry.invokeConnected('runpane:messages:sender', [{ name: 'studio', ...(pid && { pid }) }], new AbortController().signal, { panelId: 'a' });
+  expect(await sender(7)).toEqual({ agent: false });
+  expect(await sender(8)).toMatchObject({ agent: true });
+  expect(await sender()).toMatchObject({ agent: true });
 });
 
 describe('runpane:reply that Pane could not type', () => {

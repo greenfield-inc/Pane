@@ -74,11 +74,11 @@ export function registerAgentMessageHandlers(ipcMain: IpcMainHandleLike, service
     return next ? { ok: true, ...result, next } : { ok: true, ...result };
   });
 
-  // What runpane tells another computer about the tab that sends it a message. `agent` is false in the person's own shell tab.
+  // What runpane tells another computer about the tab that sends it a message. `agent` is false when the person typed it.
   commandRegistry.register('runpane:messages:sender', async (value: PaneCommandValue): Promise<{ agent: boolean; from?: OtherComputerSender }> => {
     if (isRemotePaneCommand()) throw new PaneError('ERR_MESSAGES_LOCAL_ONLY', 'A tab says who it is only on its own computer. Nothing was read.', 'Run the command on that computer.');
-    const target = decodeBoundary(value, boundary.object({ name: boundary.string, savedId: optionalString }));
-    const tab = service().agentTab(callerPanel(undefined));
+    const target = decodeBoundary(value, boundary.object({ name: boundary.string, savedId: optionalString, pid: boundary.optional(boundary.number) }));
+    const tab = await service().sendingTab(callerPanel(undefined), target.pid);
     if (!tab?.panelId) return { agent: false };
     const computer = buildRoutesReport();
     const { computers } = normalizeRemoteDaemonConfig(services.configManager.getConfig().remoteDaemon).client;

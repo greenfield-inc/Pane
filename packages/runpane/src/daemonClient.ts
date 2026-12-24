@@ -384,12 +384,18 @@ export function routedOtherMachine(): string | null {
 const messageSenderSchema = boundary.object({ agent: boundary.boolean, from: boundary.optional(boundary.json) });
 
 /**
- * Who a message to another computer comes from, asked of this one's Pane: `from` only when an agent's
- * tab sends it to one of the person's own computers. Undefined when the message stays here, or this Pane can't say.
+ * Who a message comes from, for the computer it goes to. `from`: an agent's tab here, asked of this computer's
+ * Pane, and only when it sends to another of the person's own computers. `unknown`: the message arrives as if
+ * the person typed it, though Pane can't say they did.
  */
-export async function messageSender(paneDir?: string): Promise<ReturnType<typeof messageSenderSchema.decode> | undefined> {
-  if (!routedTarget || routedToSelf || !getPanePanelId()) return undefined;
-  return invokeDaemon('runpane:messages:sender', [{ name: routedTarget.machine, savedId: routedTarget.savedId }], messageSenderSchema, { paneDir, thisMachine: true }).catch(() => undefined);
+export async function messageSender(paneDir?: string, source?: string): Promise<{ from?: JsonValue; unknown: boolean }> {
+  if (source === 'user') return { unknown: false };
+  if (!getPanePanelId()) return { unknown: true };
+  if (!routedTarget || routedToSelf) return { unknown: false };
+  const target = { name: routedTarget.machine, savedId: routedTarget.savedId, pid: process.pid };
+  // A Pane from before this can't answer.
+  const sender = await invokeDaemon('runpane:messages:sender', [target], messageSenderSchema, { paneDir, thisMachine: true }).catch(() => undefined);
+  return { from: sender?.from, unknown: !sender || (sender.agent && sender.from === undefined) };
 }
 
 /** A command that stays on the machine runpane runs on. */

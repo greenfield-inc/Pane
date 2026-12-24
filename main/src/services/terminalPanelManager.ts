@@ -190,7 +190,7 @@ import {
 } from './agents/agentIdentity';
 import { readPanelAgentReport } from './agentReport';
 import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen } from './agents/agentScreenSignature';
-import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, readShellsWithJobs, type ForegroundGroup } from '../utils/foregroundProcess';
+import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, readShellsWithJobs, type ForegroundGroup, typedAtPrompt } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
 import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, openCodeSessionLaunchError, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
 import {
@@ -4087,6 +4087,12 @@ export class TerminalPanelManager extends EventEmitter {
     if (!group || group.pgid === terminal.pty.pid) return false;
     return group.members.some(member => resolveAgentTypeFromExecutablePath(member) !== undefined
       || (terminal.agentType !== undefined && isVersionedExecutableName(member)));
+  }
+
+  /** Whether the person typed this runpane at the tab's own prompt; false where that can't be told (Windows, WSL). */
+  async runpaneTypedAtPrompt(panelId: string, runpanePid: number): Promise<boolean> {
+    const terminal = this.terminals.get(panelId);
+    return terminal !== undefined && !terminal.isWSL && typedAtPrompt(runpanePid, terminal.pty.pid);
   }
 
   /**

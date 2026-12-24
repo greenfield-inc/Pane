@@ -133,15 +133,20 @@ With `--as-file-pointer`, the line follows the `Read and follow …` line.
 
 The message goes as typed, with no line, when:
 
-- the person typed it: a plain shell tab, or `--source user`;
+- the person typed it: in a plain shell tab, at the prompt of a tab whose agent has quit,
+  or with `--source user`. On Windows and in WSL, Pane can't tell what ran the command,
+  so one typed after an agent quit there still counts as the agent's;
 - the other computer isn't the person's own: neither "This is my computer" in
   Settings > Remote Access > Computers nor its Tailscale login says so. A teammate's
   computer is never sent a Session's name;
 - it ran through `runpane workspace <machine> exec`, where Pane doesn't know the tab;
 - either computer's Pane is older than this line.
 
-`agents send` still delivers it, and for the second and third its result says so in
-`message` and in a `no-sender` warning. `runpane send` to a worker on a linked computer
+`agents send` and `panels submit` still deliver it. Except when the person typed it, or
+the older Pane is the receiving one, the result carries a `no-sender` warning, which
+`agents send` also puts in `message`. Outside a Pane tab, Pane can't tell the person from
+an agent, so it warns there too. `panels submit` warns only when it is itself sent to the
+other computer, so not when it runs there through `exec`. `runpane send` to a worker on a linked computer
 goes as typed too: the worker answers with `runpane report`.
 
 ## Waiting for the reply

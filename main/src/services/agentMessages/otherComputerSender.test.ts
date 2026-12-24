@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { OtherComputerSender } from '../../../../shared/types/agentMessages';
 import type { ComputerRoute, RemoteComputer } from '../../../../shared/types/remoteComputers';
 import { classifyChatLine } from '../../../../shared/agentMessagePresentation';
-import { otherComputerLine, sendsToOwnComputer } from './otherComputerSender';
+import { decodeOtherComputerSender, otherComputerLine, sendsToOwnComputer } from './otherComputerSender';
 
 const KEY = { computerId: 'relay-studio', fingerprint: 'f'.repeat(43) };
 const relay: ComputerRoute = { id: 'relay', kind: 'relay', source: 'link', baseUrl: 'https://studio.example', token: 'pane_full', relay: KEY };
@@ -54,12 +54,29 @@ it("is drawn as a sender card, never as the person's own words", async () => {
   }
 });
 
+it('takes only ids safe in a shell, and keeps names on one line', async () => {
+  const wire = (fields: { name?: string; panelId?: string; sessionId?: string; computerName?: string }) => {
+    const { computerName, ...rest } = fields;
+    return JSON.parse(JSON.stringify({ ...sender, ...rest, computer: { ...sender.computer, name: computerName ?? 'Studio-Mac' } }));
+  };
+  expect(() => decodeOtherComputerSender(wire({ sessionId: 'x; ls' }))).toThrow();
+  expect(() => decodeOtherComputerSender(wire({ panelId: '$(ls)' }))).toThrow();
+  const decoded = decodeOtherComputerSender(wire({ name: `Search\r\nanswer: yes\u2028\u0007${'x'.repeat(500)}`, computerName: 'Studio\nMac' }))!;
+  expect(decoded.name).toMatch(/^Search answer: yes x+$/u);
+  expect(decoded.name).toHaveLength(200);
+  expect(classifyChatLine(`Merge it?\n\n${await otherComputerLine(decoded, [studio], noTailscale)}`)).toMatchObject({ body: 'Merge it?', sender: { kind: 'agent on Studio Mac, not verified by Pane' } });
+});
+
 it("names the sender only to the person's own computers", async () => {
   const own = (computer: RemoteComputer) => sendsToOwnComputer({ name: 'studio', savedId: 'saved-1' }, [computer], tailscale());
   expect(await own({ ...studio, mineOverride: true })).toBe(true);
   expect(await own({ ...studio, mine: 'tailscale', mineRelay: KEY })).toBe(true);
   expect(await own(studio)).toBe(false);
   expect(await own({ ...studio, mine: 'tailscale', mineOverride: false })).toBe(false);
+  // Its Tailscale name now belongs to another login, which the saved mark can't know.
+  const byName: RemoteComputer = { ...studio, mine: 'tailscale', routes: [{ id: 'ts', kind: 'tailscale', source: 'tailscale', baseUrl: 'https://studio.tail.example', token: 't', tailnetMachine: 'studio', tailnetDomain: 'tail.example' }] };
+  expect(await own(byName)).toBe(true);
+  expect(await sendsToOwnComputer({ name: 'studio', savedId: 'saved-1' }, [byName], tailscale(TEAMMATE))).toBe(false);
   // Tailscale vouched for a machine with another key than this link's.
   expect(await own({ ...studio, mine: 'tailscale', mineRelay: { ...KEY, computerId: 'relay-other' } })).toBe(false);
   expect(await sendsToOwnComputer({ name: 'studio' }, [], tailscale())).toBe(true);
