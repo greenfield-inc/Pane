@@ -52,6 +52,7 @@ function setup(ids: string[]) {
         suspend: vi.fn(),
         resume: vi.fn(),
         openPortStream: vi.fn(),
+        openScreenStream: vi.fn(),
         measureLatency: vi.fn(async () => 4),
         lastHeardAt: vi.fn<MachineClient['lastHeardAt']>(() => null),
         profile: { ...saved, baseUrl: `https://${saved.id}.tail1234.ts.net:8443` },

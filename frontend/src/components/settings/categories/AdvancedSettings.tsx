@@ -166,7 +166,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone' : ''} and Attention inbox, which stay as set on each computer.`}>
+      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone, Use this Mac from your other computers' : ''} and Attention inbox, which stay as set on each computer.`}>
         <SettingRow
           settingId="mission-control"
           label="Mission Control"
@@ -226,6 +226,20 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
               label="Use this Mac from your phone"
               value={config.remoteScreenEnabled === true}
               onSave={(value) => persistence.saveConfig('remote-screen', { remoteScreenEnabled: value })}
+            />
+          </SettingRow>
+        )}
+        {platform === 'darwin' && (
+          <SettingRow
+            settingId="remote-screen-computers"
+            label="Use this Mac from your other computers (experimental)"
+            description="Computers linked with Full access that are yours can open this Mac’s screen as a tab in Pane, and use its pointer, keyboard and copied text. Turning it off ends a screen in use. It applies to this Mac only, since it hands control of this Mac to them."
+            saveState={persistence.saveStates['remote-screen-computers']}
+          >
+            <ImmediateToggle
+              label="Use this Mac from your other computers"
+              value={config.remoteScreenComputersEnabled === true}
+              onSave={(value) => persistence.saveConfig('remote-screen-computers', { remoteScreenComputersEnabled: value })}
             />
           </SettingRow>
         )}

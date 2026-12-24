@@ -1543,6 +1543,7 @@ const PANEL_TYPE_LABELS = {
   notes: 'Notes',
   chat: 'Chat',
   device: 'Device',
+  computer: 'Computer',
 } satisfies Record<ToolPanelType, string>;
 
 /** The open Session's recorded blockers, from the latest Session list. */

@@ -208,6 +208,8 @@ export interface AppConfig {
   sessionWorkersEnabled?: boolean;
   // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
   remoteScreenEnabled?: boolean;
+  // Experimental, Mac only: the person's own linked computers may do the same (off by default).
+  remoteScreenComputersEnabled?: boolean;
   // To-dos is removed (docs/TODOS.md), so this turns nothing on. Kept as saved, so an older Pane opens as it was left.
   todosEnabled?: boolean;
   // Experimental: Auto-continue Sessions (docs/SESSIONS.md#auto-continue): Pane starts an orchestrator's next turn. Absent follows AUTO_CONTINUE_DEFAULT.
@@ -344,6 +346,8 @@ export interface UpdateConfigRequest {
   sessionWorkersEnabled?: boolean;
   // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
   remoteScreenEnabled?: boolean;
+  // Experimental, Mac only: the person's own linked computers may do the same (off by default).
+  remoteScreenComputersEnabled?: boolean;
   // To-dos is removed (docs/TODOS.md), so this turns nothing on. Kept as saved, so an older Pane opens as it was left.
   todosEnabled?: boolean;
   // Experimental: Auto-continue Sessions (docs/SESSIONS.md#auto-continue): Pane starts an orchestrator's next turn. Absent follows AUTO_CONTINUE_DEFAULT.

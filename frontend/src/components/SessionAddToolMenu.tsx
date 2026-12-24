@@ -1,17 +1,21 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { FileText, Globe, Plus, Terminal, TerminalSquare } from 'lucide-react';
+import type { ComputerPanelState } from '../../../shared/types/computerScreen';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
 import { isNotesEnabled, useConfigStore } from '../stores/configStore';
 import { visibleAgentPresets } from '../utils/agentPresets';
+import { useComputerItems } from './ComputerMenu';
 import { Dropdown, type DropdownItem } from './ui/Dropdown';
 import { getCliBrandIcon } from './ui/brandIconRegistry';
 
 /** A tool the Session "+" menu can open as a tab. */
 export interface SessionToolSpec {
-  type: 'terminal' | 'browser' | 'notes';
+  type: 'terminal' | 'browser' | 'notes' | 'computer';
   title: string;
   initialCommand?: string;
   customResume?: CustomCommandResume | null;
+  /** The computer whose screen a `computer` tab shows. */
+  computer?: ComputerPanelState;
 }
 
 /** One thing the Session stage can open, as its "+" menu and an empty right side offer it. */
@@ -58,13 +62,15 @@ export const toolLabel = ({ icon, name }: SessionTool) => (
 /**
  * The Session stage's "+" menu: the same tools a pane's Add tool menu offers —
  * a terminal, a browser, the built-in agents, and saved custom commands — opened
- * as tabs in the Session's workspace.
+ * as tabs in the Session's workspace, then the person's other computers, whose screens open as tabs.
  */
 export function SessionAddToolMenu({ onAdd, disabled = false }: {
   onAdd: (tool: SessionToolSpec) => void;
   disabled?: boolean;
 }) {
   const tools = useSessionTools();
+  const [open, setOpen] = useState(false);
+  const computers = useComputerItems(open, onAdd);
   const items = useMemo<DropdownItem[]>(() => tools.map(tool => ({
     id: tool.id,
     label: toolLabel(tool),
@@ -83,7 +89,9 @@ export function SessionAddToolMenu({ onAdd, disabled = false }: {
           <Plus className="h-4 w-4" aria-hidden="true" />
         </button>
       )}
-      items={items}
+      items={[...items, ...computers.items]}
+      submenu={computers.submenu}
+      onOpenChange={setOpen}
       position="bottom-left"
       width="md"
     />
