@@ -6975,6 +6975,15 @@ describe('runpane IPC handlers', () => {
     failSetup(new Error('pnpm install failed'));
 
     await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('did not launch after setup'), expect.any(Error)));
+    vi.mocked(panelManager.getPanelsForSession).mockReturnValue([]);
+    await expect(createRegistry(services).invoke('runpane:panels:list', [{ paneId: session.id }])).resolves.toMatchObject({
+      agentTab: 'failed', agentTabReason: 'The agent was not started: pnpm install failed',
+    });
+    // Another agent's tab settles it, also after that tab is closed.
+    for (const tabs of [[terminalPanel], []]) {
+      vi.mocked(panelManager.getPanelsForSession).mockReturnValue(tabs);
+      await expect(createRegistry(services).invoke('runpane:panels:list', [{ paneId: session.id }])).resolves.not.toHaveProperty('agentTab');
+    }
     expect(panelManager.createPanel).not.toHaveBeenCalled();
     consoleError.mockRestore();
   });
@@ -7090,32 +7099,114 @@ describe('runpane IPC handlers', () => {
     });
   });
 
-  it('says creation may still finish when the wait times out before the Pane exists', async () => {
+  it.each([
+    { when: 'before the Pane exists', early: false },
+    { when: 'once the Pane exists', early: true },
+  ])('starts the agent of a Pane whose creation outlasts the wait $when, and says it is coming', async ({ early }) => {
+    vi.mocked(panelManager.createPanel).mockResolvedValue(terminalPanel);
+    vi.mocked(panelManager.getPanelsForSession).mockReturnValue([]);
+    let finish: () => void = () => {};
     const services = createServices({
-      // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+      // SAFETY: This queue double implements the create and setup-queue methods the create handler uses.
       taskQueue: {
-        createSessionAndWait: vi.fn(async () => {
+        ...idleSetupQueue(),
+        createSessionAndWait: vi.fn(async (...[, options]: Parameters<TaskQueue['createSessionAndWait']>) => {
+          if (early) options?.onSessionCreated?.(session.id);
+          options?.onTimeout?.(new Promise(resolve => {
+            finish = () => { if (!early) options?.onSessionCreated?.(session.id); resolve({ sessionId: session.id }); };
+          }));
           throw new PaneError('ERR_PANE_CREATE_TIMEOUT', 'Timed out waiting for session creation job 8');
         }),
       } as never,
     });
+    const registry = createRegistry(services);
 
-    const result = await createRegistry(services).invoke('runpane:panes:create', [{
+    const result = await registry.invoke('runpane:panes:create', [{
+      repo: { id: project.id }, timeoutMs: 5_000,
+      panes: [{ name: 'slow-checkout', tool: { command: 'codex', initialInput: 'Fix the bug' } }],
+    }]);
+    expect(result.items[0]).toMatchObject(early
+      ? { ok: true, paneId: session.id, agentTab: 'pending', setupPending: { message: 'The Pane is still being set up after the 5s create timeout. Its agent starts after setup.' } }
+      : { ok: false, agentTab: 'pending', error: { code: 'ERR_PANE_CREATE_TIMEOUT', message: expect.stringContaining('Do not create it again now.') } });
+    if (early) {
+      await expect(registry.invoke('runpane:panels:list', [{ paneId: session.id }])).resolves.toMatchObject({
+        agentTab: 'pending', agentTabReason: 'This Pane is still being set up. Its agent starts after setup.',
+      });
+    } else {
+      await expect(registry.invoke('runpane:panes:list')).resolves.toMatchObject({
+        lateCreations: [{ name: 'slow-checkout', repoId: project.id, state: 'pending' }],
+      });
+    }
+    expect(panelManager.createPanel).not.toHaveBeenCalled();
+
+    finish();
+    await expect(registry.invoke('runpane:panes:list')).resolves.not.toHaveProperty('lateCreations');
+
+    await vi.waitFor(() => expect(panelManager.createPanel).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: session.id, type: 'terminal', initialState: expect.objectContaining({ initialInput: 'Fix the bug' }),
+    })));
+    expect(panelManager.createPanel).toHaveBeenCalledOnce();
+    await expect(registry.invoke('runpane:panels:list', [{ paneId: session.id }])).resolves.not.toHaveProperty('agentTab');
+  });
+
+  it('says a timed-out creation goes on, then why it ended without a Pane, until it is tried again', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let appear: () => void = () => {};
+    let fail: (error: Error) => void = () => {};
+    const services = createServices({
+      // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+      taskQueue: {
+        createSessionAndWait: vi.fn(async (...[, options]: Parameters<TaskQueue['createSessionAndWait']>) => {
+          options?.onTimeout?.(new Promise((_resolve, reject) => { fail = reject; appear = () => options?.onSessionCreated?.('session-of-the-second'); }));
+          throw new PaneError('ERR_PANE_CREATE_TIMEOUT', 'Timed out waiting for session creation job 8');
+        }),
+      } as never,
+    });
+    const registry = createRegistry(services);
+    const create = () => registry.invoke('runpane:panes:create', [{
       repo: 'active',
       panes: [{ name: 'queued-pane', tool: { agent: 'claude' } }],
     }]);
+
+    const result = await create();
 
     expect(result).toMatchObject({
       ok: false,
       items: [{
         ok: false,
-        sessionId: undefined,
         error: {
-          code: 'ERR_RUNPANE_PANE_CREATE_FAILED',
-          message: 'Could not confirm that Pane "queued-pane" was created: Timed out waiting for session creation job 8. Creation may still finish in the background. Check `runpane panes list --json` for it before retrying, so you do not create a duplicate.',
+          code: 'ERR_PANE_CREATE_TIMEOUT',
+          message: expect.stringMatching(/^Pane "queued-pane" is still being created after the 120s create timeout\. .*`lateCreations`.*Create it again only after `failed`/),
         },
       }],
     });
+
+    // SAFETY: The registry result for panes:list is a RunpanePaneListResult.
+    const late = async () => (await registry.invoke('runpane:panes:list') as RunpanePaneListResult).lateCreations;
+    fail(new Error('git worktree add failed'));
+    await vi.waitFor(async () => expect(await late()).toEqual([{ name: 'queued-pane', repoId: project.id, state: 'failed', reason: 'git worktree add failed' }]));
+    await create();
+    const pending = { name: 'queued-pane', repoId: project.id, state: 'pending' };
+    expect(await late()).toEqual([pending]);
+
+    // A second Pane of that name that arrives says nothing about the first.
+    const failFirst = fail;
+    await create();
+    expect(await late()).toEqual([pending, pending]);
+    appear();
+    expect(await late()).toEqual([pending]);
+
+    vi.useFakeTimers();
+    try {
+      failFirst(new Error('git worktree add failed'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await late()).toEqual([{ ...pending, state: 'failed', reason: 'git worktree add failed' }]);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(await late()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+    consoleError.mockRestore();
   });
 
   it('pins created panes by default and honours an explicit pinned false', async () => {

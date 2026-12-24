@@ -180,6 +180,8 @@ this order:
 | `initialInput.blocked.kind` `submission_unverified`, or state `unknown` | Pane could not prove delivery | don't resend: read `panels screen` once, then run `nextCommand` if it fits |
 | `setupQueue` and no `panelId` | the Pane waits behind other setups (at most 2 run at once) | find the panel later with `runpane panels list --pane <id> --json` |
 | `setupPending` and no `panelId` | setup (a slow dependency install, a build script) outlasted the create timeout; the agent and its brief start when it finishes | don't retry; find the panel later with `runpane panels list --pane <id> --json` |
+| `agentTab` `pending`, here or in `panels list` | the agent's tab opens by itself | wait while it says `pending`; if that is gone and there is no agent tab, Pane restarted: start the agent with `agents start --pane <id>` |
+| `ERR_PANE_CREATE_TIMEOUT` | the Pane is still being created, and its agent starts by itself | look in `panes list --json`: `lateCreations` says `pending` or `failed`; create it again only after `failed`, or when it is in neither list |
 
 When the panel was blocked at a prompt, Pane holds the brief and sends it by
 itself once the prompt is answered and the input box is ready. Don't submit

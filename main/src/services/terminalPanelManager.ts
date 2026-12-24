@@ -22,6 +22,7 @@ import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionCont
 import { getPaneDaemonEventSink, getPaneEventSink, getPtyHostRuntime, getRuntimeConfigManager, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
 import { panelManager } from './panelManager';
 import { resolveTerminalPanelKind } from './terminalPanelKind';
+import { isAgentTypedIntoShell } from '../../../shared/utils/terminalDock';
 import * as path from 'path';
 import { closeSync, constants, openSync, promises as fs } from 'fs';
 import * as os from 'os';
@@ -199,7 +200,7 @@ import {
   resolveAgentTypeFromExecutablePath,
   resolveAgentTypeFromProcessName,
 } from './agents/agentIdentity';
-import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen, showsCodexSecurityBanner } from './agents/agentScreenSignature';
+import { agentFrameOnScreen, claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen, showsCodexSecurityBanner } from './agents/agentScreenSignature';
 import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, readShellsWithJobs, type ForegroundGroup } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
 import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, openCodeSessionLaunchError, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
@@ -527,6 +528,14 @@ interface TerminalProcess {
   lastStatusPromptKey?: string;
   /** When the next foreground read may check whether the program behind an OSC 7501 record exited. */
   programExitCheckAfter?: number;
+  /** When the next check may read whether an agent typed into this plain shell exited. */
+  agentExitCheckAfter?: number;
+  /** The wait before that check looks again; it doubles after each look that changes nothing. */
+  agentExitCheckWait?: number;
+  /** Windows: when that check last looked. */
+  agentExitCheckedAt?: number;
+  /** What an agent that exited left on screen (agentFrameOnScreen): it is not that agent running again. */
+  leftAgentFrame?: string;
   /** The wait before the next Windows exit check; it doubles while the program is still there. */
   programExitCheckWait?: number;
   /** OSC 7577 resume records, present when this terminal was given a token. */
@@ -604,6 +613,12 @@ interface TerminalProcess {
   relaunchExitCode?: number;
   relaunchExitBuffer?: string;
 }
+
+/** What detecting an agent saved with its tab, each named with undefined: a save removes only the keys it names. */
+const NO_TYPED_AGENT = {
+  agentType: undefined, agentDetection: undefined, isCliPanel: undefined, isCliReady: undefined, launchMode: undefined,
+  launchCommand: undefined, agentSessionId: undefined, conversationReport: undefined, hasClaudeSessionId: undefined,
+} satisfies Partial<TerminalPanelState>;
 
 interface AgentProbe {
   screen?: ScreenState;
@@ -2568,6 +2583,13 @@ export class TerminalPanelManager extends EventEmitter {
     // exact identity before either PTY backend can create a process. Session
     // OpenCode policy runs here even for incompatible custom/preserved launches;
     // generic wrappers and custom launchers retain their legacy path.
+    if (!command && isAgentTypedIntoShell(terminalCustomState(panel.state))) {
+      // The agent the person typed here ended with the last shell.
+      panel.state.customState = { ...terminalCustomState(panel.state), ...NO_TYPED_AGENT };
+      void panelManager.updatePanel(panel.id, { state: panel.state }).catch(error => {
+        console.warn(`[TerminalPanelManager] Failed to save that panel ${panel.id} is a plain shell again:`, error);
+      });
+    }
     let existingState = terminalCustomState(panel.state);
     const initialCommand = command ? undefined : existingState.initialCommand;
     const initialInput = command ? undefined : existingState.initialInput;
@@ -3798,6 +3820,7 @@ export class TerminalPanelManager extends EventEmitter {
         // idle panel reuses its last detection instead of rescanning.
         const screen = emulator.state;
         if (!terminal.agentType) this.detectForegroundAgent(terminal, screen);
+        else this.forgetExitedAgent(terminal);
         const manifest = getManifestForAgent(terminal.agentType);
         let detection = terminal.lastStatusScan?.screen === screen ? terminal.lastStatusScan.detection : null;
         if (!detection) {
@@ -4295,13 +4318,39 @@ export class TerminalPanelManager extends EventEmitter {
       probe.screenMatches = 0;
       return;
     }
-    const screenAgent = probe.screen === screen ? probe.screenAgent : detectAgentFromScreen(screen.screenText);
+    let screenAgent = probe.screen === screen ? probe.screenAgent : detectAgentFromScreen(screen.screenText);
+    if (terminal.leftAgentFrame !== undefined && probe.screen !== screen) {
+      const frame = agentFrameOnScreen(screen.screenText);
+      if (frame !== undefined && terminal.leftAgentFrame.endsWith(frame)) screenAgent = undefined;
+      else terminal.leftAgentFrame = undefined;
+    }
     probe.screenMatches = screenAgent && screenAgent === probe.screenAgent ? probe.screenMatches + 1 : screenAgent ? 1 : 0;
     probe.screen = screen;
     probe.screenAgent = screenAgent;
     if (screenAgent && probe.screenMatches >= SCREEN_SIGNATURE_MATCHES) {
-      this.applyDetectedAgent(terminal, screenAgent, 'screen');
+      if (terminal.agentExitCheckedAt === undefined) this.applyDetectedAgent(terminal, screenAgent, 'screen');
+      else this.adoptScreenAgentIfRunning(terminal, screenAgent, probe);
     }
+  }
+
+  /** Windows: an agent exited here before, and its last frame can still be on screen, so its shell must be running something. */
+  private adoptScreenAgentIfRunning(terminal: TerminalProcess, agentType: CliAgentType, probe: AgentProbe): void {
+    probe.screenMatches = 0;
+    if (Date.now() < (terminal.agentExitCheckAfter ?? 0)) return;
+    terminal.agentExitCheckAfter = Number.POSITIVE_INFINITY;
+    void this.listShellPrograms(terminal.pty.pid).catch(() => []).then((programs) => {
+      this.waitForNextAgentExitCheck(terminal, programs.length > 0);
+      if (programs.length > 0 && this.terminals.get(terminal.panelId) === terminal && !terminal.destroying && !terminal.agentType) {
+        this.applyDetectedAgent(terminal, agentType, 'screen');
+      }
+    });
+  }
+
+  /** Each look on Windows reads the process table, which takes a second: while nothing changes, look less and less often. */
+  private waitForNextAgentExitCheck(terminal: TerminalProcess, changed: boolean): void {
+    const wait = changed ? PROGRAM_EXIT_RECHECK_MS : Math.min(PROGRAM_EXIT_RECHECK_MAX_MS, (terminal.agentExitCheckWait ?? PROGRAM_EXIT_RECHECK_MS) * 2);
+    terminal.agentExitCheckWait = changed ? undefined : wait;
+    terminal.agentExitCheckAfter = Date.now() + wait;
   }
 
   private lookupForegroundExecutable(terminal: TerminalProcess, probe: AgentProbe): void {
@@ -4347,6 +4396,56 @@ export class TerminalPanelManager extends EventEmitter {
     // Watchers ignored this panel's earlier transitions; restate where it is now.
     const state = this.agentStatusMonitor.getState(terminal.panelId);
     if (state) this.emitAgentStatus(terminal, state, 'agent_detected');
+  }
+
+  /**
+   * A plain shell the person typed an agent into is a plain shell again once that agent exits, also after
+   * a restart, so nothing sends that agent a message at the shell's prompt. A tab Pane launched something in
+   * keeps its agent. WSL can't say what runs inside it, and Git Bash starts npm's `codex` script through a process
+   * that then ends, so the agent isn't found under the shell: in both it stays until the shell starts again.
+   */
+  private forgetExitedAgent(terminal: TerminalProcess): void {
+    const now = Date.now();
+    const onWindows = process.platform === 'win32';
+    if (terminal.isWSL || (onWindows && terminal.shellProcessName === 'bash') || now < (terminal.agentExitCheckAfter ?? 0)) return;
+    if (onWindows) {
+      // Each look reads the process table, and an agent that exits leaves a prompt: look once the tab is quiet.
+      const printedAt = terminal.lastOutputAt?.getTime() ?? 0;
+      if (now - printedAt < PROGRAM_EXIT_RECHECK_MS || (terminal.agentExitCheckedAt ?? -1) >= printedAt) return;
+    } else {
+      const name = this.readForegroundProcessName(terminal);
+      if (!name || !this.isInteractiveShellProcess(terminal, name)) return;
+    }
+    const panel = panelManager.getPanel(terminal.panelId);
+    if (!panel || !isAgentTypedIntoShell(terminalCustomState(panel.state))) {
+      terminal.agentExitCheckAfter = now + PROGRAM_EXIT_RECHECK_MAX_MS;
+      return;
+    }
+    const agentType = terminal.agentType;
+    terminal.agentExitCheckAfter = Number.POSITIVE_INFINITY;
+    const exited = onWindows
+      ? this.listShellPrograms(terminal.pty.pid).then(programs => programs.length === 0 && isProcessAlive(terminal.pty.pid))
+      : this.isOwnShellInForeground(terminal);
+    void exited.catch(() => undefined).then((gone: boolean | undefined) => {
+      // A process list that can't be read says nothing: look again, but not at once.
+      if (gone === undefined) terminal.agentExitCheckAfter = Date.now() + PROGRAM_EXIT_RECHECK_MAX_MS;
+      else this.waitForNextAgentExitCheck(terminal, gone);
+      if (onWindows && gone !== undefined) terminal.agentExitCheckedAt = now;
+      const current = panelManager.getPanel(terminal.panelId);
+      if (!gone || !current || this.terminals.get(terminal.panelId) !== terminal || terminal.destroying || terminal.agentType !== agentType) return;
+      const customState = terminalCustomState(current.state);
+      if (!isAgentTypedIntoShell(customState)) return;
+      terminal.agentType = undefined;
+      terminal.capturedAgentSessionId = undefined;
+      terminal.lastStatusScan = undefined;
+      terminal.agentExitCheckAfter = undefined;
+      terminal.leftAgentFrame = agentFrameOnScreen(terminal.screenEmulator?.state?.screenText);
+      current.state.customState = { ...customState, ...NO_TYPED_AGENT };
+      void panelManager.updatePanel(terminal.panelId, { state: current.state }).catch(error => {
+        console.warn(`[TerminalPanelManager] Failed to save that ${agentType} exited in panel ${terminal.panelId}:`, error);
+      });
+      console.log(`[TerminalPanelManager] ${agentType} exited in panel ${terminal.panelId}, which is a plain shell again`);
+    });
   }
 
   /** Finish saving and confirm process exit before a conversation changes owner. */

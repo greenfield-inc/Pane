@@ -3301,6 +3301,167 @@ describe('TerminalPanelManager wrapper agent detection', () => {
     manager.destroyTerminal(terminal.panelId);
   });
 
+  describe('an agent the person typed into a plain shell', () => {
+    const typed: TerminalPanelState = {
+      cwd: '/repo', agentType: 'claude', agentDetection: 'process', isCliPanel: true, isCliReady: true, launchMode: 'wrapped', agentSessionId: 'conversation-1',
+    };
+
+    /** A quiet tab whose shell runs `programs`; the shell is this test's own process, which is alive. */
+    function attachTyped(customState: TerminalPanelState, programs: number[], shellProcessName = 'zsh') {
+      // Its own id: an earlier test's late save must not land in this tab.
+      const panel = { ...wrapperPanel(customState), id: 'typed-panel' };
+      vi.mocked(panelManager.getPanel).mockImplementation(id => (id === panel.id ? panel : undefined));
+      const readForegroundGroup = async () => programs[0] ?? process.pid;
+      const manager = testAccess<DetectionAccess & { listShellPrograms(pid: number): Promise<number[]> }>(
+        new TerminalPanelManager(undefined, undefined, readForegroundGroup));
+      manager.listShellPrograms = vi.fn(async () => [...programs]);
+      const screenEmulator = inProcessEmulatorHost().createEmulator(60, 10);
+      const terminal = createTerminal({ panelId: panel.id, screenEmulator, shellProcessName, agentType: 'claude', lastOutputAt: new Date(Date.now() - 60_000) });
+      terminal.pty.process = programs.length > 0 ? 'claude' : 'zsh';
+      terminal.pty.pid = process.pid;
+      manager.terminals.set(terminal.panelId, terminal);
+      manager.registerAgentStatusPanel(terminal);
+      const end = () => {
+        // destroyTerminal ends the shell's process, which here is this test.
+        terminal.pty.pid = 4242;
+        manager.destroyTerminal(terminal.panelId);
+      };
+      return { panel, manager, terminal, screenEmulator, end };
+    }
+
+    it('is forgotten once it exits, so the tab is a plain shell again', async () => {
+      const { panel, manager, terminal, end } = attachTyped(typed, []);
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(terminal.agentType).toBeUndefined());
+
+      expect(panel.state.customState).toMatchObject({ cwd: '/repo' });
+      for (const key of ['agentType', 'agentDetection', 'isCliPanel', 'launchMode', 'agentSessionId']) {
+        expect(panel.state.customState).toHaveProperty(key, undefined);
+      }
+      expect(panelManager.updatePanel).toHaveBeenCalledWith(panel.id, { state: panel.state });
+      end();
+    });
+
+    it('is kept while it runs, and for good in a tab Pane launched it in', async () => {
+      const running = attachTyped(typed, [77]);
+      running.manager.pollAgentStatus();
+      await flushPromises();
+      expect(running.terminal.agentType).toBe('claude');
+      running.end();
+
+      const launched = attachTyped({ ...typed, initialCommand: 'agent-farm run' }, []);
+      launched.manager.pollAgentStatus();
+      await flushPromises();
+      expect(launched.terminal.agentType).toBe('claude');
+      expect(launched.panel.state.customState).toMatchObject({ agentType: 'claude' });
+      launched.end();
+    });
+
+    it.runIf(process.platform === 'win32')('is kept in Git Bash, where a running agent isn\'t found under the shell', async () => {
+      const { manager, terminal, end } = attachTyped(typed, [], 'bash');
+      manager.pollAgentStatus();
+      await flushPromises();
+      expect(manager.listShellPrograms).not.toHaveBeenCalled();
+      expect(terminal.agentType).toBe('claude');
+      end();
+    });
+
+    it.runIf(process.platform === 'win32')('is kept when the process list can\'t be read, and forgotten once it can', async () => {
+      const { manager, terminal, end } = attachTyped(typed, []);
+      manager.listShellPrograms = vi.fn(async (): Promise<number[]> => []).mockRejectedValueOnce(new Error('no process list'));
+      manager.pollAgentStatus();
+      await flushPromises();
+      expect(terminal.agentType).toBe('claude');
+
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(terminal.agentType).toBeUndefined());
+      now.mockRestore();
+      end();
+    });
+
+    it.runIf(process.platform === 'win32')('is looked for less and less often while nothing changes, as each look reads the process table', async () => {
+      const now = vi.spyOn(Date, 'now');
+      let time = Date.now();
+      const looksInTwoMinutes = async ({ manager }: ReturnType<typeof attachTyped>, eachSecond?: (second: number) => void) => {
+        vi.mocked(manager.listShellPrograms).mockClear();
+        for (let second = 0; second < 120; second++) {
+          now.mockReturnValue(time += 1_000);
+          eachSecond?.(second);
+          manager.pollAgentStatus();
+          await flushPromises();
+        }
+        return vi.mocked(manager.listShellPrograms).mock.calls.length;
+      };
+      try {
+        // It runs and prints every 8 seconds.
+        const running = attachTyped(typed, [77]);
+        expect(await looksInTwoMinutes(running, second => { if (second % 8 === 0) running.terminal.lastOutputAt = new Date(time); })).toBeLessThanOrEqual(5);
+        expect(running.terminal.agentType).toBe('claude');
+        running.end();
+
+        // It exited, and the idle shell shows a frame that isn't the one it left.
+        const left = attachTyped(typed, []);
+        left.manager.pollAgentStatus();
+        await vi.waitFor(() => expect(left.terminal.agentType).toBeUndefined());
+        left.screenEmulator.write(`An older screen\r\n${rule}\r\n❯ \r\n${rule}`);
+        await left.screenEmulator.refresh();
+        expect(await looksInTwoMinutes(left)).toBeLessThanOrEqual(5);
+        expect(left.terminal.agentType).toBeUndefined();
+        left.end();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it('is not found in the frame it left on screen, also under another program, and is found when it starts again', async () => {
+      const programs: number[] = [];
+      const { manager, terminal, screenEmulator, end } = attachTyped(typed, programs);
+      screenEmulator.write(`All done.\r\n${rule}\r\n❯ \r\n${rule}\r\n`);
+      await screenEmulator.refresh();
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(terminal.agentType).toBeUndefined());
+
+      const now = vi.spyOn(Date, 'now');
+      try {
+        let time = Date.now();
+        const pollFourTimes = async () => {
+          for (let poll = 1; poll <= 4; poll++) {
+            now.mockReturnValue(time += 10_000);
+            manager.pollAgentStatus();
+            await flushPromises();
+          }
+        };
+        await pollFourTimes();
+        expect(terminal.agentType).toBeUndefined();
+
+        // A narrower window wraps that frame while a dev server runs.
+        programs.push(77);
+        terminal.pty.process = 'node';
+        screenEmulator.resize(24, 14);
+        await screenEmulator.refresh();
+        await pollFourTimes();
+        expect(terminal.agentType).toBeUndefined();
+
+        // The server prints below the old frame until its top rows are gone.
+        for (const line of ['ready', 'GET /', 'GET /a', 'GET /b', 'GET /c', 'GET /d', 'GET /e']) {
+          screenEmulator.write(`${line}\r\n`);
+          await screenEmulator.refresh();
+          await pollFourTimes();
+          expect(terminal.agentType).toBeUndefined();
+        }
+
+        screenEmulator.write(`Welcome back\r\n${rule}\r\n❯ \r\n${rule}`);
+        await screenEmulator.refresh();
+        await pollFourTimes();
+        expect(terminal.agentType).toBe('claude');
+      } finally {
+        now.mockRestore();
+      }
+      end();
+    });
+  });
+
   it('restarts the screen count when a frame does not match', async () => {
     wrapperPanel();
     const { manager, terminal, screenEmulator } = attachWrapper('node');

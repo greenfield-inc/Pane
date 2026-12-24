@@ -279,7 +279,8 @@ def get_or_create_wrapper_install_id() -> str:
 
 def _read_config(config_path: str) -> tuple:
     try:
-        with open(config_path, "r", encoding="utf-8") as source:
+        # utf-8-sig: Windows PowerShell saves UTF-8 with a byte order mark, which json refuses.
+        with open(config_path, "r", encoding="utf-8-sig") as source:
             parsed = json.load(source)
         return ("ok", parsed if isinstance(parsed, dict) else None)
     except FileNotFoundError:

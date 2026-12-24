@@ -446,7 +446,7 @@ const savedProfilesSchema = boundary.object({
 /** Machines saved in this machine's Pane (All machines), each with the id only it has. */
 function savedMachines(paneDir?: string): Array<{ id: string; name: string }> {
   try {
-    const config = decodeBoundary(JSON.parse(fs.readFileSync(path.join(resolvePaneDirectory(paneDir), 'config.json'), 'utf8')), savedProfilesSchema);
+    const config = decodeBoundary(JSON.parse(fs.readFileSync(path.join(resolvePaneDirectory(paneDir), 'config.json'), 'utf8').replace(/^\uFEFF/u, '')), savedProfilesSchema);
     const client = config.remoteDaemon?.client;
     if (client?.computers) return client.computers.map(({ id, label, routes }) => ({ id, name: routes.find(route => route.tailnetMachine)?.tailnetMachine ?? label }));
     return (client?.profiles ?? []).map(({ tailnetMachine, label }) => ({ id: tailnetMachine ?? label, name: tailnetMachine ?? label }));

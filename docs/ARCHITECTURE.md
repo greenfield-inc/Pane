@@ -257,7 +257,8 @@ older Pane saving here names no base, so the last text any older Pane read is us
   `main/src/types/config.ts`). It can be edited outside Pane while
   Pane runs: every save re-reads the file and writes only the keys it changes,
   a watcher reloads outside edits and emits `config-updated`, and a file that
-  does not parse is never written over.
+  does not parse is never written over. Until it parses, a bar says where the
+  file is and what is wrong (`settingsFileProblem`).
 - Worktrees go in `<repo>/worktrees/` unless the project sets another folder
   (`worktreeManager.ts`). A worktree on a remote-tracking base fetches that
   branch first (`worktreeBaseRefresh.ts`: capped at about 10 s, shared by

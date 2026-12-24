@@ -56,7 +56,7 @@ if (process.platform === 'darwin') {
 function getStartupTerminalPowerMode(): 'performance' | 'batterySaver' {
   try {
     const rawConfig = decodeBoundary(JSON.parse(
-      readFileSync(join(getAppDirectory(), 'config.json'), 'utf-8'),
+      readFileSync(join(getAppDirectory(), 'config.json'), 'utf-8').replace(/^\uFEFF/u, ''),
     ), boundary.object({ terminalPowerMode: boundary.optional(boundary.string) }));
 
     return rawConfig.terminalPowerMode === 'batterySaver'

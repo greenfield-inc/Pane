@@ -153,6 +153,7 @@ import type {
   RunpanePaneCostRequest,
   RunpanePaneCostResult,
   RunpanePaneListRequest,
+  RunpaneLateCreation,
   RunpanePaneListResult,
   RunpanePanePinRequest,
   RunpanePanePinResult,
@@ -1022,9 +1023,11 @@ export function registerRunpaneHandlers(
           .filter(session => !session.archived)
           .map(session => sessionToPaneSummary(session, project))
       );
+      const late = [...lateCreations].filter(({ repoId }) => targetProjects.some(project => project.id === repoId));
 
       return {
         ok: true,
+        ...(late.length > 0 && { lateCreations: late }),
         repo: scopedProject
           ? projectToRepoSummary(scopedProject, sessionManager.getSessionsForProject(scopedProject.id).length)
           : undefined,
@@ -1421,14 +1424,20 @@ export function registerRunpaneHandlers(
       const normalized = parsePanelListRequest(request);
       const pane = resolvePane(sessionManager, normalized.paneId);
       const storedPanels = panelManager.getPanelsForSession(pane.id);
+      // Read together with the tabs: a list must never lack both the agent's tab and the word that it is coming.
+      const awaited = missingAgentTabs.get(pane.id);
       const dockPanelId = getDockTerminalPanel(storedPanels)?.id;
       const panels = await Promise.all(storedPanels.map(async panel =>
         panelToSummary(panel, dockPanelId, await terminalPanelManager.hasLaunchCommandExited(panel.id))));
+      const hasAgentTab = storedPanels.some(panel => panel.type === 'chat' || (panel.type === 'terminal' && panel.id !== dockPanelId));
+      const settled = awaited?.agentTab === 'failed' && hasAgentTab;
+      if (settled) missingAgentTabs.delete(pane.id);
 
       return {
         ok: true,
         paneId: pane.id,
         panels,
+        ...(!settled && awaited),
       };
     }, result => ({ paneId: result.paneId, resultCount: result.panels.length }));
   });
@@ -2892,14 +2901,14 @@ function resolveAggregatedAgentStatus(panels: readonly ToolPanel[]): RunpanePane
 
 /**
  * A Pane with a live tool or agent terminal is running, whatever lifecycle value was
- * stored when it was created or adopted. The dock shell is ambient and doesn't count.
+ * stored when it was created or adopted. The dock shell is ambient and counts only while an agent runs in it.
  * Errors and startup keep their stored status.
  */
 function resolvePaneLiveStatus(session: Session, panels: readonly ToolPanel[]): string {
   if (session.status === 'error' || session.status === 'initializing') return session.status;
   const dockPanelId = getDockTerminalPanel(panels)?.id;
   const hasLiveTerminal = panels.some(panel =>
-    panel.type === 'terminal' && panel.id !== dockPanelId && terminalPanelManager.isTerminalInitialized(panel.id));
+    panel.type === 'terminal' && (panel.id !== dockPanelId || panelToSummary(panel).agentType !== undefined) && terminalPanelManager.isTerminalInitialized(panel.id));
   return hasLiveTerminal ? 'running' : session.status;
 }
 
@@ -3212,6 +3221,8 @@ interface PaneCreateItemOptions {
 }
 
 interface TerminalPanelCreateOptions {
+  /** This is the agent the Pane was created with, so `panels list` stops calling its tab pending. */
+  paneAgent?: true;
   /** Who is opening the tab; stored on the panel for `panels close`. */
   openedBy?: PanelOpener;
   expectReport?: boolean;
@@ -3415,6 +3426,8 @@ async function createTerminalPanelForSession(
   }
 
   const panel = await panelManager.createPanel(createRequest);
+  // Any agent started here settles a start that failed; one still to come stays announced.
+  if (options.paneAgent || (tool.agent && missingAgentTabs.get(session.id)?.agentTab === 'failed')) missingAgentTabs.delete(session.id);
   const reservation = options.expectReport && tool.initialInput
     ? services.expectedReportTracker?.arm(panel.id, new Date().toISOString(), true) : undefined;
   try {
@@ -3830,6 +3843,28 @@ function panelHasOutputWithin(panelId: string, windowMs: number): boolean {
   return lastOutputAt !== undefined && Date.now() - Date.parse(lastOutputAt) < windowMs;
 }
 
+/**
+ * Panes whose agent has no tab yet, from the moment the Pane exists: `panels list` says so, because a
+ * caller that finds no agent there would start a second one on the same work.
+ */
+const missingAgentTabs = new Map<string, Required<Pick<RunpanePanelListResult, 'agentTab' | 'agentTabReason'>>>();
+
+function awaitAgentTab(paneId: string, reason: string): void {
+  missingAgentTabs.set(paneId, { agentTab: 'pending', agentTabReason: reason });
+}
+
+function agentTabFailed(paneId: string, cause: unknown): void {
+  missingAgentTabs.set(paneId, { agentTab: 'failed', agentTabReason: `The agent was not started: ${reasonOf(cause)}` });
+}
+
+/**
+ * Pane creations that outlasted their caller's wait and have no Pane yet, or never got one. The caller has no
+ * Pane id to ask about, so `panes list` names them. A restart ends such a creation and drops it from here.
+ */
+const lateCreations = new Set<RunpaneLateCreation>();
+/** How long `panes list` names a creation that failed. */
+const FAILED_CREATION_KEPT_MS = 24 * 60 * 60_000;
+
 async function createPaneItem(
   services: AppServices,
   repo: Project,
@@ -3847,6 +3882,13 @@ async function createPaneItem(
 
   let createdSessionId: string | undefined;
   let createdWorktreePath: string | undefined;
+  let lateCreation: Promise<{ sessionId: string }> | undefined;
+  const timeoutText = `${Math.round((options.timeoutMs ?? DEFAULT_PANE_CREATE_TIMEOUT_MS) / 1000)}s create timeout`;
+  const late: RunpaneLateCreation = { name: item.name, repoId: repo.id, state: 'pending' };
+  // This is the retry of a creation that failed.
+  for (const other of lateCreations) {
+    if (other.state === 'failed' && other.repoId === repo.id && other.name === item.name) lateCreations.delete(other);
+  }
 
   try {
     // Checked again under the creation lock; this early check keeps a bad or
@@ -3865,7 +3907,12 @@ async function createPaneItem(
       activateOnCreate: options.activate !== false,
     }, {
       timeoutMs: options.timeoutMs,
-      onSessionCreated: (sessionId) => { createdSessionId = sessionId; },
+      onSessionCreated: (sessionId) => {
+        createdSessionId = sessionId;
+        lateCreations.delete(late);
+        awaitAgentTab(sessionId, 'This Pane is still being set up. Its agent starts after setup.');
+      },
+      onTimeout: (creation) => { lateCreation = creation; },
     });
 
     createdSessionId = sessionResult.sessionId;
@@ -3886,7 +3933,7 @@ async function createPaneItem(
     if (setupState === 'running') {
       launchAgentAfterSetup(services, session, tool, item, options, taskQueue);
       const pending = setupPosition === undefined
-        ? { setupPending: { message: `Setup is still running after the ${Math.round((options.timeoutMs ?? DEFAULT_PANE_CREATE_TIMEOUT_MS) / 1000)}s create timeout. Its agent starts after setup.` } }
+        ? { setupPending: { message: `Setup is still running after the ${timeoutText}. Its agent starts after setup.` } }
         : { setupQueue: { position: setupPosition, message: `${queuedSetupMessage(setupPosition)}. Its agent starts after setup.` } };
       return {
         ok: true,
@@ -3898,6 +3945,7 @@ async function createPaneItem(
         worktreePath: session.worktreePath,
         nextCommand: `runpane panels list --pane ${session.id} --json`,
         tool: describeTool(tool),
+        agentTab: 'pending',
         ...pending,
         association,
         base: sessionResult.base,
@@ -3905,6 +3953,7 @@ async function createPaneItem(
     }
 
     const { panel, readiness, initialInput, promptFile, attachments, warnings } = await createTerminalPanelForSession(services, session, tool, {
+      paneAgent: true,
       expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
       openedBy: panelOpener(options.source, options.callerPanelId),
       activate: options.activate,
@@ -3938,6 +3987,34 @@ async function createPaneItem(
       expectedReport,
     };
   } catch (error) {
+    if (lateCreation) {
+      if (createdSessionId === undefined) lateCreations.add(late);
+      launchAgentAfterCreation(services, lateCreation, (cause) => {
+        if (createdSessionId !== undefined) {
+          agentTabFailed(createdSessionId, cause);
+          return;
+        }
+        late.state = 'failed';
+        late.reason = reasonOf(cause);
+        setTimeout(() => lateCreations.delete(late), FAILED_CREATION_KEPT_MS).unref();
+      }, tool, item, options, taskQueue);
+      const early = createdSessionId === undefined ? undefined : sessionManager.getSession(createdSessionId);
+      if (!early) return createLateItem(index, item, timeoutText);
+      return {
+        ok: true,
+        index,
+        name: item.name,
+        pinned: Boolean(early.isFavorite),
+        sessionId: early.id,
+        paneId: early.id,
+        worktreePath: early.worktreePath,
+        nextCommand: `runpane panels list --pane ${early.id} --json`,
+        tool: describeTool(tool),
+        agentTab: 'pending',
+        setupPending: { message: `The Pane is still being set up after the ${timeoutText}. Its agent starts after setup.` },
+      };
+    }
+    if (createdSessionId !== undefined) agentTabFailed(createdSessionId, error);
     // Two creates for one branch can both pass the early check; name the Pane that won.
     const ownerError = item.branch !== undefined && createdSessionId === undefined
       ? await branchOwnerError(services, repo, item.branch)
@@ -3955,14 +4032,44 @@ function launchAgentAfterSetup(
   options: PaneCreateItemOptions,
   taskQueue: Pick<TaskQueue, 'waitForSetup'>,
 ): void {
+  awaitAgentTab(session.id, 'Setup is still running, or waiting for its turn. The agent starts after setup.');
   void taskQueue.waitForSetup(session.id)
     .then(async () => {
+      const current = services.sessionManager.getSession(session.id);
+      if (!current || current.archived) throw new Error('its Pane was archived or deleted first');
       await createTerminalPanelForSession(services, session, tool, {
-        activate: options.activate, agentSessionId: item.resume, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
+        paneAgent: true, activate: options.activate, agentSessionId: item.resume, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
         openedBy: panelOpener(options.source, options.callerPanelId),
       });
     })
-    .catch(error => console.error(`[Runpane] Pane ${session.id} did not launch after setup:`, error));
+    .catch(error => {
+      agentTabFailed(session.id, error);
+      console.error(`[Runpane] Pane ${session.id} did not launch after setup:`, error);
+    });
+}
+
+/** Starts the agent of a Pane whose creation outlasted the caller's wait, as if the caller had waited. */
+function launchAgentAfterCreation(
+  services: AppServices,
+  creation: Promise<{ sessionId: string }>,
+  onFailed: (cause: unknown) => void,
+  tool: RunpaneResolvedTool,
+  item: RunpanePaneCreateItem,
+  options: PaneCreateItemOptions,
+  taskQueue: Pick<TaskQueue, 'waitForSetup'>,
+): void {
+  void creation
+    .then(async ({ sessionId }) => {
+      const session = services.sessionManager.getSession(sessionId);
+      if (!session) throw new Error(`Created session ${sessionId} was not found`);
+      const association = await associateCreatedPane(services, options.associateSession, sessionId);
+      if (association?.error) console.warn(`[Runpane] ${association.error}`);
+      launchAgentAfterSetup(services, session, tool, item, options, taskQueue);
+    })
+    .catch(error => {
+      onFailed(error);
+      console.error(`[Runpane] Pane "${item.name}" was not created after the create timeout:`, error);
+    });
 }
 
 async function branchOwnerError(services: AppServices, repo: Project, branch: string): Promise<RunpaneCodedError | undefined> {
@@ -8037,6 +8144,22 @@ function describeTool(tool: RunpaneResolvedTool): DescribedTool {
   };
 }
 
+/** The wait for a Pane ended before the Pane existed, and its creation goes on. */
+function createLateItem(index: number, item: RunpanePaneCreateItem, timeoutText: string): RunpanePaneCreateFailureItem {
+  return {
+    ok: false,
+    index,
+    name: item.name,
+    agentTab: 'pending',
+    error: {
+      message: `Pane "${item.name}" is still being created after the ${timeoutText}. It goes on: once the Pane is there, its agent starts by itself. `
+        + 'Do not create it again now. Look for it with `runpane panes list --json`: `lateCreations` there says `pending` while its creation goes on, and `failed`, with the reason, when it ended without a Pane. '
+        + 'Create it again only after `failed`, or when it is in neither list, which means Pane restarted.',
+      code: 'ERR_PANE_CREATE_TIMEOUT',
+    },
+  };
+}
+
 function createFailureItem(
   index: number,
   item: RunpanePaneCreateItem,
@@ -8047,14 +8170,12 @@ function createFailureItem(
 ): RunpanePaneCreateFailureItem {
   const label = item.name ? `Pane "${item.name}"` : `pane ${index}`;
   const reason = reasonOf(cause);
-  // Claim "no Pane" only when that is established: a timed-out wait does not cancel the queued job.
+  // Claim "no Pane" only when that is established: a creation that outlasts the wait goes on (createLateItem).
   const message = sessionId
     ? keptArchived
       ? `Could not create ${label}: ${reason}. Pane ${sessionId} was created, then archived to roll back, but could not be deleted, so it still holds this worktree. Open it under Archived Panes in Pane to restore or delete it before retrying.`
       : `Could not create ${label}: ${reason}. Pane ${sessionId} was created before the failure and was kept. Check it with \`runpane panes list --json\` before retrying, so you do not create a duplicate.`
-    : cause instanceof PaneError && cause.code === 'ERR_PANE_CREATE_TIMEOUT'
-      ? `Could not confirm that ${label} was created: ${reason}. Creation may still finish in the background. Check \`runpane panes list --json\` for it before retrying, so you do not create a duplicate.`
-      : `Could not create ${label}: ${reason}. No Pane was created.`;
+    : `Could not create ${label}: ${reason}. No Pane was created.`;
   return {
     ok: false,
     index,

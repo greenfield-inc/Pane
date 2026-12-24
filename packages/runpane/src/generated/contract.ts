@@ -14495,6 +14495,12 @@ const CONTRACT_SECTION_16 = {
                   },
                   "additionalProperties": false
                 },
+                "agentTab": {
+                  "type": "string",
+                  "enum": [
+                    "pending"
+                  ]
+                },
                 "base": {
                   "type": "object",
                   "required": [
@@ -14566,6 +14572,12 @@ const CONTRACT_SECTION_16 = {
                 },
                 "worktreePath": {
                   "type": "string"
+                },
+                "agentTab": {
+                  "type": "string",
+                  "enum": [
+                    "pending"
+                  ]
                 }
               },
               "additionalProperties": false
@@ -14673,6 +14685,38 @@ const CONTRACT_SECTION_16 = {
                 "pane",
                 "external"
               ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "lateCreations": {
+        "type": "array",
+        "description": "Pane creations that outlasted their caller's wait. Absent when there are none.",
+        "items": {
+          "type": "object",
+          "required": [
+            "name",
+            "repoId",
+            "state"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "repoId": {
+              "type": "number"
+            },
+            "state": {
+              "enum": [
+                "pending",
+                "failed"
+              ],
+              "description": "`pending` until the Pane exists; `failed` when its creation ended without one."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why it failed."
             }
           },
           "additionalProperties": false
@@ -16335,6 +16379,16 @@ const CONTRACT_SECTION_16 = {
           },
           "additionalProperties": false
         }
+      },
+      "agentTab": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "failed"
+        ]
+      },
+      "agentTabReason": {
+        "type": "string"
       }
     },
     "additionalProperties": false
@@ -25098,7 +25152,8 @@ const CONTRACT_SECTION_17 = {
       ],
       "notes": [
         "Without --repo, this lists sessions across saved Pane repositories.",
-        "`status` is `running` while a tool or agent terminal is live, otherwise the stored lifecycle value (`error` and `initializing` always show as stored). The Pane's dock shell (`dock: true` in `panels list`) does not count, so a Pane whose only live terminal is the dock reads its stored value, usually `stopped`. `agentState` is the most urgent state of the live agent panels: `blocked`, `working`, `ready`, or `none`. `agentStatus` (`active`/`idle`) is kept for older clients."
+        "`status` is `running` while a tool or agent terminal is live, otherwise the stored lifecycle value (`error` and `initializing` always show as stored). The Pane's dock shell (`dock: true` in `panels list`) does not count, so a Pane whose only live terminal is the dock reads its stored value, usually `stopped`. `agentState` is the most urgent state of the live agent panels: `blocked`, `working`, `ready`, or `none`. `agentStatus` (`active`/`idle`) is kept for older clients.",
+        "`lateCreations` names each Pane whose creation outlasted its caller's wait (`ERR_PANE_CREATE_TIMEOUT`): `pending` until the Pane exists, or `failed` with a `reason` when it ended without one. Create the Pane again only after `failed`, or when it is in neither list, which means Pane restarted."
       ]
     },
     "panes cost": {
@@ -25360,6 +25415,7 @@ const CONTRACT_SECTION_17 = {
         "With --tool-command, --agent names the agent the command runs (a wrapper such as `agent-farm run`): Pane launches the command unchanged and treats the panel as that agent. Without --agent, Pane detects Claude Code, Codex and Cursor from the foreground process or the agent's screen, and --wait-ready waits for the detected agent's input box; a command that never shows a supported agent is not ready and nothing is typed into it.",
         "At most 2 Panes run setup at once (worktree file sync, dependency install, build script); more wait in line. A queued `panes create` returns the Pane id right away with `setupQueue` ({ position, message }) and no `panelId`; the agent starts when setup finishes. Find its panel later with `runpane panels list --pane <id> --json`.",
         "Setup that outlasts the create timeout (`--timeout`, default 120s), such as a slow dependency install, does not fail the create or drop the agent: the Pane id comes back with `setupPending` ({ message }) and no `panelId`, and the agent starts with its prompt or initial input when setup finishes. If setup fails, no agent starts and the Pane shows the failure. Find its panel later with `runpane panels list --pane <id> --json`.",
+        "While the agent's tab is still to come, the item has `agentTab: \"pending\"` and `panels list` shows the same. Creating the Pane itself (a slow checkout) can also outlast the timeout: the item then has `ok: false`, code `ERR_PANE_CREATE_TIMEOUT` and `agentTab: \"pending\"`, and the Pane and its agent still come by themselves; until the Pane exists, `lateCreations` in `panes list` says how that goes. Never create the Pane or start its agent again while either says `pending`.",
         "A Pane with its own worktree starts at the remote's current tip of a remote-tracking base (the default `origin/main`, or one named with `--base`): Pane fetches that branch first, waiting at most about 10 seconds, and creates started together share the fetch. Each item's `base` reports `{ ref, commit, refresh }`, where `refresh` is `fetched`, `recent` (reused a fetch from the last 30 seconds), `skipped` (a local branch or commit base) or `failed`. A failed refresh never fails the create; the Pane starts from the local ref and `base.notice` says what happened and how to catch up.",
         "`panes create --branch <name>` fails with code `ERR_RUNPANE_BRANCH_HAS_PANE` when another Pane already has that branch checked out. The message names the Pane and gives the next step: `runpane panels create --pane <id> --tool-command \"<cmd>\" --source agent --no-focus`."
       ]
@@ -25912,8 +25968,9 @@ const CONTRACT_SECTION_17 = {
         "The ids returned here are stable inputs for `panels output` and `panels input`.",
         "`agentType` is the agent Pane treats the panel as; `agentDetection` says how it knows (`declared`, `command`, `process`, or `screen`), and `launchCommand` is the command the panel was launched with.",
         "`resumeId` is the agent session ID Pane saved for reopening the panel, and `resumeSource` says which rule resumes with it: `agent-farm` (an `agent-farm run` or `agent-farm agent` command), `configured` (the panel's own resume command), or `agent` (a built-in agent's captured session). Both are omitted when no ID is saved.",
-        "Every Pane has one plain shell titled `Terminal`, its terminal dock: `dock: true` marks it, and the field is omitted on every other panel. Setup progress notices appear there; it is not a tool or agent tab and does not count toward the Pane's `status`. A `--tool-command` tab without `--title` or `--agent` is titled from its command (whole words up to 40 characters).",
-        "`openedBy` says who opened the tab through runpane: `source` (`agent` or `user`) and, when known, `panelId` of the tab that opened it. It is omitted for the person's tabs and tabs from before Pane recorded it; `panels close` closes only tabs whose `openedBy.source` is `agent`."
+        "Every Pane has one plain shell titled `Terminal`, its terminal dock: `dock: true` marks it, and the field is omitted on every other panel. Setup progress notices appear there; it is not a tool or agent tab and does not count toward the Pane's `status`, unless the person typed an agent's command into it and that agent still runs. A `--tool-command` tab without `--title` or `--agent` is titled from its command (whole words up to 40 characters).",
+        "`openedBy` says who opened the tab through runpane: `source` (`agent` or `user`) and, when known, `panelId` of the tab that opened it. It is omitted for the person's tabs and tabs from before Pane recorded it; `panels close` closes only tabs whose `openedBy.source` is `agent`.",
+        "`agentTab` is there only while the agent the Pane was created with has no tab: `pending` until Pane opens it after setup, or `failed` when it never will. `agentTabReason` says what it waits for or what went wrong. A `pending` that is gone without an agent tab means Pane restarted before it opened: start the agent with `agents start --pane <id>`."
       ]
     },
     "panels output": {
@@ -28166,7 +28223,8 @@ const CONTRACT_SECTION_17 = {
       ],
       "notes": [
         "`status` is `working`, `ready`, `blocked`, `idle`, `exited`, or `unknown`. `blocked` means the agent is waiting on a person.",
-        "For an agent on another computer: `runpane workspace <machine> agents status --pane <pane-id>`. A read-only computer answers it too."
+        "For an agent on another computer: `runpane workspace <machine> agents status --pane <pane-id>`. A read-only computer answers it too.",
+        "A Pane whose agent has no tab yet fails with `ERR_AGENT_TAB_PENDING`: check again later, and don't start another agent. `ERR_AGENT_TAB_MISSING` means the Pane has no agent; its terminal dock is never used as one, unless an agent runs in it."
       ]
     },
     "agents send": {

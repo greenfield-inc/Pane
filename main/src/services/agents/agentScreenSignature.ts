@@ -325,6 +325,23 @@ export function claudeFolderTrustKey(text: string, folder: string, columns: numb
   return undefined;
 }
 
+/** Rows above an agent's prompt that tell one frame from another. */
+const FRAME_CONTEXT_ROWS = 4;
+
+/**
+ * The rows detectAgentFromScreen found the agent by, with those just above. An exited agent leaves its
+ * last frame on screen: while it scrolls up it stays the end of this text, and a new frame reads differently.
+ * Without spaces and rules, as a narrower window wraps both onto more rows.
+ */
+export function agentFrameOnScreen(text: string | undefined): string | undefined {
+  if (!detectAgentFromScreen(text)) return undefined;
+  const lines = screenLines(text ?? '').filter(Boolean);
+  const box = findClaudeComposerBox(lines);
+  const last = box?.closed ? box.rows.end : lines.map(line => /^›(?:\s|$)|Yes,\s+I\s+trust|Trust\s+and\s+continue/u.test(line)).lastIndexOf(true);
+  const first = box?.closed ? box.rows.start - 1 : last;
+  return lines.slice(Math.max(0, first - FRAME_CONTEXT_ROWS), last + 1).join('').replace(/[\s─]+/gu, '');
+}
+
 /**
  * Identify an agent from one screen: Claude's closed rule/`❯`/rule composer
  * box, or Codex's `OpenAI Codex` header with its `›` prompt, or either

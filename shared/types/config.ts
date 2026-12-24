@@ -67,6 +67,15 @@ export type HtmlFileOpenMode = 'preview' | 'source';
 /** Settings > General > When I quit Pane. */
 export type QuitBehavior = 'ask' | 'keep-running' | 'stop-agents';
 
+/** Why config.json can't be read now. */
+export interface SettingsFileProblem {
+  path: string;
+  /** The error text, such as where the JSON stops making sense. */
+  reason: string;
+  /** Pane has not read the file since it started, so it runs with default settings. */
+  neverRead: boolean;
+}
+
 /**
  * The settings both processes read: the renderer's whole view of the config.
  * Main adds the fields only it reads in main/src/types/config.ts.
@@ -226,6 +235,8 @@ export interface AppConfig {
   pinnedProfiles?: string[];
   // What a click on an .html file in Explorer opens: the browser preview (default when absent) or its source
   htmlFileOpenMode?: HtmlFileOpenMode;
+  // Set only on config sent to the renderer: config.json can't be read. Never saved.
+  settingsFileProblem?: SettingsFileProblem;
   // PostHog analytics settings
   analytics?: {
     enabled: boolean;
