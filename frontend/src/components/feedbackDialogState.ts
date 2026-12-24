@@ -45,7 +45,8 @@ const EDITED = { status: 'idle', error: undefined, fallbackUrl: undefined, hande
 
 /** An edit starts the report over, but not while it is being sent: the text already on its way must not go twice. */
 function edited(state: FeedbackDialogState, change: Partial<FeedbackDialogState>): FeedbackDialogState {
-  return { ...state, ...change, ...(state.status === 'submitting' ? {} : EDITED) };
+  const edited = { ...state, ...change };
+  return state.status === 'submitting' ? edited : { ...edited, ...EDITED };
 }
 
 export function feedbackDialogReducer(
