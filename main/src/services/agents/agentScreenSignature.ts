@@ -160,6 +160,11 @@ export function hasReadableComposer(agent: string): boolean {
   return READABLE_COMPOSERS.has(agent);
 }
 
+/** Codex 0.160 draws this over a live composer: a typed prompt would continue past it, a leading digit would choose. */
+export function showsCodexSecurityBanner(text: string, agentType: CliAgentType | undefined): boolean {
+  return (agentType === 'codex' || /codex/i.test(text)) && /^\s*[›❯>]?\s*\d+\.\s*Set up security\s*$/im.test(text) && /esc to dismiss/i.test(text);
+}
+
 const PASTE_MARKER = /^\[Pasted (?:text #\d+(?: \+\d+ lines)?|Content \d+ chars)\]$/iu;
 const lettersAndDigits = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, '');
 

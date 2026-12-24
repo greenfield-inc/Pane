@@ -45,7 +45,7 @@ import { snapshotHoldsProfile } from '../agentFarm/sessionSnapshot';
 import type { MovedApproval } from '../notify/notifyService';
 import { keepIgnoredFiles } from './ignoredFiles';
 import { runpaneWaits } from '../agentStatus/midTurn';
-import { movedApprovals, readTabFields, sessionMoveCheckSchema, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveTab, type PackageFile } from './manifest';
+import { assertTyped, movedApprovals, readTabFields, sessionMoveCheckSchema, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveTab, type PackageFile } from './manifest';
 import { resolvePeer, type MovePeer } from './peer';
 import { settleAfterFreeze, type FreezeOutcome, type FreezeWait } from './afterFreeze';
 import { listSessionFolder } from './sessionFolder';
@@ -838,7 +838,9 @@ export class MoveCoordinator {
       }
       // The agent hears what happened when it was stopped mid-turn or was working.
       if (tab.running && (tab.working || tab.interrupted) && tab.kind === 'terminal') {
-        await this.registry.invoke('runpane:panels:submit', [{ panelId: tab.panel.id, input: `[Pane] The move to ${job.progress.target} didn't happen and nothing changed; this Session is running here again.${tab.interrupted ? ' Your last turn was interrupted; pick it up where it stopped.' : ''}`, source: 'agent' }]).catch(() => undefined);
+        await this.registry.invoke('runpane:panels:submit', [{ panelId: tab.panel.id, input: `[Pane] The move to ${job.progress.target} didn't happen and nothing changed; this Session is running here again.${tab.interrupted ? ' Your last turn was interrupted; pick it up where it stopped.' : ''}`, source: 'agent' }])
+          .then(assertTyped)
+          .catch(error => console.warn(`[SessionMove] ${tab.panel.title} was not told that the move didn't happen:`, error));
       }
     }
     await restartRunScripts(this.registry, job.scripts);

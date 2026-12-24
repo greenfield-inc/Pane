@@ -26,7 +26,7 @@ import { isBinaryFile } from '../../utils/binaryFile';
 import { placeConversation, undoConversationPlacement, type PlacedConversation } from './conversations';
 import { addWorktree, applySnapshot, deleteRefs, importBundle, MoveGitError, placeBranch, snapshotMatches } from './gitSnapshot';
 import { FileVersions } from '../../database/fileVersions';
-import { moveManifestSchema, movedApprovals, movedFileVersionsSchema, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
+import { assertTyped, moveManifestSchema, movedApprovals, movedFileVersionsSchema, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
 import { buildPathMap, mapPath, rewriteJson, rewriteJsonText, rewriteLaunchCommand, rewriteText, type PathMap } from './pathMap';
 import { arrivingPreview, previewSourcePath, relativeInside, type MovedRoot } from './filePreviews';
 import { bindMovedApprovals } from './approvals';
@@ -1223,6 +1223,7 @@ export class MoveImporter {
     }
     // The moved line waits for each agent's composer, so it doesn't hold up the source's confirmation.
     void Promise.all(tell.map(({ panelId, title, input }) => this.registry.invoke('runpane:panels:submit', [{ panelId, input, source: 'agent' }])
+      .then(assertTyped)
       .catch(error => console.warn(`[SessionMove] The moved line didn't reach ${title}:`, error))));
     await this.receiver.remove(moveId).catch(() => undefined);
     const done = this.ledger.decide(moveId, 'started');

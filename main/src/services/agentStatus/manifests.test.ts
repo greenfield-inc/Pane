@@ -427,6 +427,15 @@ describe('CODEX_MANIFEST', () => {
       '',
       '  enter continue · esc back',
     ]],
+    ['background server menu', 'daemon_prompt', [
+      '  Background server has incompatible feature settings',
+      '  This session requires api_key_model_discovery to be disabled',
+      '  Restart may interrupt active or queued work.',
+      '',
+      '  1. Run without daemon this time',
+      '  2. Restart with these settings',
+      '› 3. Cancel',
+    ]],
   ])('classifies the %s as blocked', (_name, ruleId, lines) => {
     const r = detectAgentState(CODEX_MANIFEST, screen(lines.join('\n')));
     expect(r.state).toBe('blocked');
@@ -445,6 +454,28 @@ describe('CODEX_MANIFEST', () => {
       '  gpt-5.5 default · ~/repo',
     ].join('\n');
     expect(detectAgentState(CODEX_MANIFEST, screen(s)).matchedRuleId).not.toBe('update_prompt');
+
+    const daemon = [
+      '  Cannot use the background server',
+      '› 1. Run without daemon this time',
+      '  2. Cancel',
+      '',
+      '› Summarize recent commits',
+      '',
+      '  gpt-5.5 default · ~/repo',
+    ].join('\n');
+    expect(detectAgentState(CODEX_MANIFEST, screen(daemon)).state).toBe('idle');
+  });
+
+  // A pattern that can match each line in several ways would never come to an end here.
+  it('reads a long numbered list below the background server menu at once', () => {
+    const s = [
+      '  Cannot use the background server',
+      '  1. Run without daemon this time',
+      ...Array.from({ length: 40 }, (_, step) => `  ${step + 2}. Step`),
+      'Done.',
+    ].join('\n');
+    expect(detectAgentState(CODEX_MANIFEST, screen(s)).matchedRuleId).not.toBe('daemon_prompt');
   });
 
   // Real Codex 0.156.1 boot frame: the composer shows before the trust prompt replaces it.

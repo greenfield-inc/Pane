@@ -217,6 +217,8 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
     warnings: sent.warnings,
     next: delivered
       ? `Check on it with \`runpane agents status ${statusTarget}\`.`
+      : sent.blocked && sent.inputBytes === 0
+        ? `Nothing was typed. Look at the tab with \`runpane agents status --panel ${panelId}\`, then send it again.`
       : sent.nextCommand
         ? `The message is still in the composer. Run \`${sent.nextCommand}\`, then \`runpane agents status --panel ${panelId}\` to verify delivery.`
         : `The message may still be in the composer. Run \`runpane agents status --panel ${panelId}\` to see the screen.`,

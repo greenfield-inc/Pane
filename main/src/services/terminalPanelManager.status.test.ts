@@ -573,6 +573,8 @@ describe('terminal status events', () => {
       const fixture = attach();
       fixture.terminal.agentType = undefined;
       fixture.terminal.pty.process = 'node';
+      // The wrapper runs. Windows' real process list can take longer than these tests wait.
+      access.listShellPrograms = async () => [77];
       access.holdInitialInput('p');
       return fixture;
     }

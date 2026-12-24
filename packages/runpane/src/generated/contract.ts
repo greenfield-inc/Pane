@@ -5542,6 +5542,7 @@ const CONTRACT_SECTION_13 = {
       "Sends text to a terminal panel and normalizes the final terminal Enter to CR. Use this for ordinary prompt answers and shell commands.",
       "",
       "For a Claude or Codex panel with no composer on screen, nothing is sent: the result is ok: false with blocked.kind composer-unknown.",
+      "While the agent asks a question or shows a menu, words are not sent either: blocked.kind is agent-prompt. A single key is pressed as the answer; Enter follows only where the key moved the marker to another option.",
       "",
       "Multi-line or long (over 512 characters) text reaches a Claude or Codex composer as one bracketed paste: CRLF becomes LF, and the submit key goes as its own write once the paste has settled, even while the agent is working.",
       "",
@@ -8512,6 +8513,7 @@ const CONTRACT_SECTION_13 = {
       "Sends text to a terminal panel and normalizes the final terminal Enter to CR. Use this for ordinary prompt answers and shell commands.",
       "",
       "For a Claude or Codex panel with no composer on screen, nothing is sent: the result is ok: false with blocked.kind composer-unknown.",
+      "While the agent asks a question or shows a menu, words are not sent either: blocked.kind is agent-prompt. A single key is pressed as the answer; Enter follows only where the key moved the marker to another option.",
       "",
       "Multi-line or long (over 512 characters) text reaches a Claude or Codex composer as one bracketed paste: CRLF becomes LF, and the submit key goes as its own write once the paste has settled, even while the agent is working.",
       "",
@@ -26211,6 +26213,7 @@ const CONTRACT_SECTION_17 = {
         "The response includes sequenceName, verifiedSubmitted, delivery and nextCommand. For Claude and Codex, `delivery.state` is `taken` (the agent started a turn with the text), `queued` (it holds the text until its current turn ends), `in-composer` (the text is still in the composer) or `unknown`, and `delivery.evidence` is `transcript` (the agent's own transcript) or `screen`. verifiedSubmitted is true for `taken` or `queued`; never resend those. If ok is false, inspect blocked and do not assume the turn started.",
         "Do not follow `panels submit` with `panels submit-composer`; Claude and Codex composer submission is handled atomically.",
         "Use `panels input` for Ctrl-C, escape sequences, or any workflow requiring exact bytes.",
+        "On `blocked.kind: agent-prompt`, the agent asks a question or shows a menu, where typed words could pick an answer, so nothing was typed; if `inputBytes` is not 0, the question opened while Pane typed, or did not react to the one key it was sent, and Pane pressed no Enter. Read `panels screen`, have the question answered (`panels input` presses keys; ask the person before you approve anything), then submit again.",
         "On `blocked.kind: composer-unknown`, nothing was typed. Check `panels screen`; if the agent is at a prompt Pane does not recognise, use `panels input`.",
         "For Claude, text starting with `!`, `#`, `/` or `@` is sent unchanged and the result carries a `warnings` entry (for example `leading-bang-runs-shell`), because Claude Code gives those characters a meaning of its own.",
         "`--as-file-pointer` writes the text to a prompt file readable only by you, inside the Pane's git worktree at `.pane/prompts/` (hidden by the repository's `.git/info/exclude`, never committed) when it has one, otherwise under `<pane-dir>/prompts/<pane-id>/`, so an agent limited to its working directories reads it without a permission prompt, and sends the one line `Read and follow <path>`, with the path relative to the worktree (where the agent starts) when the file is inside it; the result's `promptFile` is always absolute. Prefer it for long prompts.",
@@ -26956,6 +26959,7 @@ const CONTRACT_SECTION_17 = {
       "notes": [
         "Use `panels input` or `panels submit` to write prompt text first; this command only submits the current composer.",
         "Use --strategy auto for agent workflows; explicit strategies are diagnostic escape hatches.",
+        "While the agent asks a question or shows a menu, Enter would pick its marked option, so Pane presses nothing: blocked.kind is agent-prompt and inputBytes is 0. Have the question answered, then run this again.",
         "The JSON result includes sequenceName, verifiedSubmitted and, for Claude and Codex, delivery (`taken`, `queued`, `in-composer` or `unknown`, with `transcript` or `screen` evidence). If ok is false, follow blocked.suggestedCommand instead of assuming submission happened.",
         "With `--strategy auto`, if the staged text is still visible in the composer after the first attempt, Pane retries once and checks again: Tab for working Codex, Enter otherwise. It never retries an empty composer."
       ]
