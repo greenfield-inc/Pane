@@ -133,7 +133,7 @@ test('a restore finishes once while a busy Session keeps changing and its overvi
   });
   // SAFETY: set up above.
   const restore = (restoreId: number) => page.evaluate(id => (window as RestoreTestWindow).__paneTestElectronMock.emitRemoteDaemonResyncRequested({ hostChanged: false, restoreId: id }), restoreId);
-  // JSON has no undefined: a restore without an error reads as null.
+  // SAFETY: set up above. A restore without an error reads as null.
   const reports = () => page.evaluate(() => (window as RestoreTestWindow).__restore.reports.map(error => error ?? null));
 
   await restore(1);
@@ -141,8 +141,10 @@ test('a restore finishes once while a busy Session keeps changing and its overvi
   await page.waitForTimeout(600);
   expect(await reports()).toEqual([null]);
 
+  // SAFETY: set up above.
   await page.evaluate(() => { (window as RestoreTestWindow).__restore.overview = 'fails'; });
   await restore(2);
   await expect.poll(reports).toEqual([null, 'Workspace restoration failed']);
+  // SAFETY: set up above.
   await page.evaluate(() => (window as RestoreTestWindow).__restore.stop());
 });
