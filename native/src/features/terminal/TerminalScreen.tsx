@@ -71,7 +71,7 @@ import { ShareDestination, useTakeShare } from '../receive/useTakeShare';
 import { AttachSheet } from '../upload/AttachSheet';
 import { toPickedFile } from '../upload/pickFiles';
 import { UploadReceipts } from '../upload/UploadReceipts';
-import { useUploads } from '../upload/useUploads';
+import { useUploads, type UploadTarget } from '../upload/useUploads';
 import { dictationMaySend, joinDictation } from '../voice/dictationRules';
 import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
@@ -111,6 +111,8 @@ function isAgentTerminal(panel: ToolPanel): boolean {
   // SAFETY: a terminal tab's custom state is a TerminalPanelState.
   return (panel.state.customState as TerminalPanelState | undefined)?.isCliPanel === true;
 }
+
+const KEY_NOT_SENT = 'Key not sent: the computer did not answer. Press it again when connected.';
 
 /** Room for the Duo's sidebar button (a 44 pt round button, 8 pt from the edge) at the top left. */
 const DUO_SIDEBAR_BUTTON = 52;
@@ -847,7 +849,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
     openPanel.current = panel ?? null;
     if (voice.phase === 'idle') dictatingIn.current = panel ?? null;
   });
-  const uploads = useUploads(paneId, composer.insert);
+  const uploads = useUploads();
   const paused = panel ? pausedMarkOf(panel) : undefined;
   const top = use(FloatTop);
   const view = panel ? tabView(panel) : undefined;
@@ -978,7 +980,6 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   const [controllerShown, setControllerShown] = useControllerShown();
   const [terminalHeight, setTerminalHeight] = useState(0);
   const terminalWidth = useRef(0);
-  const [sendError, setSendError] = useState<string | null>(null);
   // Input waits for a live terminal. While the connection comes back the last screen stays at full
   // strength and keys wait for it (useTerminal); past the grace window it dims.
   const stopped = terminal.status === 'stopped';
@@ -1004,11 +1005,11 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
 
   const sendKey = (data: string) => {
     terminal.scrollToBottom();
-    // A key held behind this phone taking the size, which went unanswered, wasn't sent: say so.
-    void terminal.sendInput(data).catch((error: unknown) => {
+    // A key held behind this phone taking the size, which went unanswered, wasn't sent: say so, until one goes through.
+    void terminal.sendInput(data).then(() => { if (composer.notice === KEY_NOT_SENT) composer.setNotice(); }, (error: unknown) => {
       if (!(error instanceof PaneError) || error.code !== ERR_TERMINAL_SIZE_UNANSWERED) return;
       failureHaptic();
-      setSendError('Key not sent: the computer did not answer. Press it again when connected.');
+      composer.setNotice(KEY_NOT_SENT);
     });
   };
   useEffect(() => {
@@ -1032,7 +1033,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   // box, read-only, until the host confirms it reached the terminal.
   const submit = () => {
     if (composer.sending) return;
-    setSendError(null);
+    composer.setNotice();
     Keyboard.dismiss();
     terminal.scrollToBottom();
     // The client resends through a drop, so a failure here is final. Say whether it may have landed.
@@ -1046,7 +1047,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     }).catch((error: unknown) => {
       const mayHaveLanded = textLanded || error instanceof RemoteUnconfirmedResultError || (error instanceof PaneError && error.code === 'ERR_REMOTE_DELIVERY_UNKNOWN');
       failureHaptic();
-      setSendError(mayHaveLanded
+      composer.setNotice(mayHaveLanded
         ? 'Not confirmed: this may have reached the terminal. Check it before sending again.'
         : 'Not sent. Your text is still in the box; send it again when connected.');
     });
@@ -1078,6 +1079,8 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     composer.insert(text);
     voice.clearError();
   };
+  // A file's path goes in the box it was attached in, whichever tab is open once it has been copied.
+  const thisBox: UploadTarget = { card: `terminal:${panel.id}`, box: panel.id, paneId: panel.sessionId, start: () => ({ land: composer.insertLater(), end: () => undefined, again: () => undefined }) };
   // Files dropped on the box, pasted into it, sent from the keyboard or shared into Pane: upload each and insert its host path.
   const receiveFiles = (content: ReceivedContent) => {
     if (content.error) uploads.setPickError(content.error);
@@ -1086,7 +1089,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       for (const file of content.files) discardReceived(file.uri);
       return explainDemoLimit('Sending files');
     }
-    uploads.attachFiles(content.files.map(file => toPickedFile(file.uri, file.name, file.mimeType)));
+    uploads.attachFiles(content.files.map(file => toPickedFile(file.uri, file.name, file.mimeType)), thisBox);
   };
   useTakeShare(use(ColumnActive) && !readOnly && !disabled, shared => {
     // Another app chose this text: nothing in it may act on the terminal.
@@ -1191,7 +1194,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       {/* The composer: a platform docked under the terminal. */}
       <View style={[styles.inputArea, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
         {dictation.saved ? <VoiceSavedNotice /> : null}
-        <UploadReceipts receipts={uploads.receipts.filter(receipt => !receipt.target)} onCancel={uploads.cancel} onRetry={uploads.retry} />
+        <UploadReceipts receipts={uploads.receipts.filter(receipt => receipt.target.box === panel.id)} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
         <ContentReceiver accepts={ANY_FILE} enabled={!disabled} onReceive={receiveFiles}>
         <TerminalInputBar
@@ -1213,9 +1216,9 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           disabled={disabled}
         />
         </ContentReceiver>
-        {sendError ? (
-          <Pressable testID="send-error" onPress={() => setSendError(null)} accessibilityHint="Dismiss">
-            <Text variant="footnote" tone="danger">{sendError}</Text>
+        {composer.notice ? (
+          <Pressable testID="send-error" onPress={() => composer.setNotice()} accessibilityHint="Dismiss">
+            <Text variant="footnote" tone="danger">{composer.notice}</Text>
           </Pressable>
         ) : null}
         {uploads.pickError ? (
@@ -1224,7 +1227,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           </Pressable>
         ) : null}
       </View>
-      <AttachSheet visible={showAttach} onClose={() => setShowAttach(false)} onPick={source => void uploads.attach(source)} />
+      <AttachSheet visible={showAttach} onClose={() => setShowAttach(false)} onPick={source => void uploads.attach(source, thisBox)} />
       <ShortcutsSheet
         visible={showShortcuts}
         onClose={() => setShowShortcuts(false)}

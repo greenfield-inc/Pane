@@ -173,6 +173,33 @@ function scroll(lines: number): void {
   }
 }
 
+/** The rows on screen while the person has it scrolled up, or none at the bottom. A full-screen app keeps its own place. */
+function rowsScrolledTo(): string[] {
+  const buffer = terminal.buffer.active;
+  if (buffer.type !== 'normal' || buffer.viewportY >= buffer.baseY) return [];
+  return Array.from({ length: terminal.rows }, (_, row) => buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '');
+}
+
+/**
+ * Replaces the screen with the computer's, as every return to the app does, and puts a person who had
+ * scrolled up back on the rows they were reading, however much came in below. Rows that are gone, or
+ * wrapped at another width, leave them as far from the bottom as they were.
+ */
+function reset(data: string): void {
+  const rows = rowsScrolledTo();
+  const up = terminal.buffer.active.baseY - terminal.buffer.active.viewportY;
+  terminal.reset();
+  if (!data) return;
+  terminal.write(data, () => {
+    if (rows.length === 0) return;
+    const buffer = terminal.buffer.active;
+    for (let top = buffer.baseY; top >= 0; top--) {
+      if (rows.every((text, row) => buffer.getLine(top + row)?.translateToString(true) === text)) return terminal.scrollToLine(top);
+    }
+    terminal.scrollLines(-up);
+  });
+}
+
 function write(data: string): void {
   terminal.write(data, () => post({ type: 'written', units: data.length }));
 }
@@ -181,8 +208,7 @@ window.paneTerminal = {
   receive(command) {
     switch (command.type) {
       case 'reset':
-        terminal.reset();
-        if (command.data) terminal.write(command.data);
+        reset(command.data);
         break;
       case 'write':
         write(command.data);
