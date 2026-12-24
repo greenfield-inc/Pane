@@ -16,10 +16,10 @@ export function menuCommands(commands: readonly ChatTabCommand[], clearable: boo
   return [...pane, ...commands.filter(command => !names.has(command.name))];
 }
 
-/** The draft is the /clear command alone. */
-export function isClearCommand(draft: string): boolean { return draft.trim() === `/${CLEAR_COMMAND.name}`; }
+/** The draft is the /clear command alone. A phone's keyboard may have typed it as /Clear. */
+export function isClearCommand(draft: string): boolean { return draft.trim().toLowerCase() === `/${CLEAR_COMMAND.name}`; }
 
 /** A message that is exactly /resume: Pane opens its picker instead of sending it. */
 export function isResumeCommand(text: string): boolean {
-  return text.trim() === `/${RESUME_COMMAND.name}`;
+  return text.trim().toLowerCase() === `/${RESUME_COMMAND.name}`;
 }

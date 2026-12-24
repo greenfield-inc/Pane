@@ -20,5 +20,8 @@ describe('composer commands', () => {
     expect(isResumeCommand('/resumes')).toBe(false);
     expect(isClearCommand(' /clear ')).toBe(true);
     expect(isClearCommand('/clear the cache')).toBe(false);
+    // A phone's keyboard capitalizes the first letter of a message.
+    expect(isClearCommand('/Clear')).toBe(true);
+    expect(isResumeCommand('/Resume')).toBe(true);
   });
 });
