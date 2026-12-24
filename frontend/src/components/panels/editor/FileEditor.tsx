@@ -13,6 +13,7 @@ import { LiveRegion } from '../../ui/LiveRegion';
 import { Bone, Skeleton, SkeletonSwap } from '../../ui/Skeleton';
 import { boundary, decodeBoundary } from '../../../../../shared/validation/boundaryDecoder';
 import { matchPath, pathSearchSegments } from '../../../../../shared/pathSearch';
+import { FILE_SEARCH_LIMIT, fileSearchResults } from './fileSearchResults';
 import { explorerOpenAction, isHtmlFile } from './htmlFile';
 import { previewHtmlFileInBrowser } from './previewHtmlFile';
 import { editorPanelState, openFileInEditor } from '../../../services/openFileInEditor';
@@ -26,8 +27,6 @@ interface FileItem {
 }
 
 const ROOT_ID = '\0root';
-/** The most results the search lists; main caps the rest of a large repo. */
-const SEARCH_LIMIT = 100;
 /** Typing settles this long before the worktree is searched. */
 const SEARCH_DELAY_MS = 120;
 
@@ -291,17 +290,13 @@ export function HeadlessFileTree({
     const search = async () => {
       try {
         const result = decodeBoundary(
-          await window.electronAPI.invoke('file:search', { sessionId, pattern: query, limit: SEARCH_LIMIT, match: 'path' }),
+          await window.electronAPI.invoke('file:search', { sessionId, pattern: query, limit: FILE_SEARCH_LIMIT, match: 'path' }),
           searchResultSchema,
         );
         if (!current) return;
         if (!result.success) setError(`Couldn't search the files: ${result.error ?? 'the search failed'}. Edit the search to try again.`);
         const found: FileItem[] = (result.files ?? []).map(file => ({ ...file, name: file.path.slice(file.path.lastIndexOf('/') + 1) }));
-        const segments = pathSearchSegments(query);
-        const paths = new Set(found.map(file => file.path));
-        const listed = [...filesCacheRef.current.values()].flat().filter(file => !paths.has(file.path) && matchPath(file.path, segments));
-        const score = (file: FileItem) => matchPath(file.path, segments)?.score ?? Infinity;
-        setSearchResults({ query, files: [...found, ...listed].sort((a, b) => score(a) - score(b)), capped: found.length === SEARCH_LIMIT });
+        setSearchResults({ query, ...fileSearchResults(found, [...filesCacheRef.current.values()].flat(), query) });
       } catch (err) {
         if (!current) return;
         console.error('Failed to search files:', err);
@@ -978,7 +973,7 @@ export function HeadlessFileTree({
             <div className="p-4 text-text-secondary text-sm">No matching files</div>
           )}
           {searchResults?.capped && (
-            <div className="px-2 py-1 text-xs text-text-tertiary">Showing the best matches. Type more to narrow them.</div>
+            <div className="px-2 py-1 text-xs text-text-tertiary">Showing the first {FILE_SEARCH_LIMIT} matches. Type more to narrow them.</div>
           )}
         </div>
       )}
