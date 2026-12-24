@@ -18,15 +18,19 @@ function setupRunner(triggers: SessionTrigger[], answers: Array<TriggerSend | Pr
   const wanted: Array<() => boolean> = [];
   const ended: string[] = [];
   const notes: SessionTriggerSent[] = [];
+  const sendIds: string[] = [];
+  const disk = { full: false };
   const runner = new SessionTriggerRunner({
     machine: MACHINE,
     now: () => now,
     triggers: () => [session],
     advance: async (_sessionId, id, change, note) => {
+      if (disk.full) throw new Error('ENOSPC');
       session.triggers = session.triggers.flatMap(item => item.id === id ? [change(item)].filter(changed => changed !== null) : [item]);
       if (note) notes.push(note);
     },
-    send: async (_sessionId, text, _sendId, stillWanted) => {
+    send: async (_sessionId, text, sendId, stillWanted) => {
+      sendIds.push(sendId);
       wanted.push(stillWanted);
       const answer = await (answers.shift() ?? { state: 'sent' });
       if (answer.state === 'sent') sent.push(text);
@@ -35,7 +39,7 @@ function setupRunner(triggers: SessionTrigger[], answers: Array<TriggerSend | Pr
     runEnded: sessionId => { ended.push(sessionId); },
     pauseAgain: async () => false,
   });
-  return { runner, session, sent, wanted, ended, notes, pass: async (ms = 0) => { now += ms; await runner.pass(); } };
+  return { runner, session, sent, sendIds, wanted, ended, notes, disk, pass: async (ms = 0) => { now += ms; await runner.pass(); } };
 }
 
 describe('takeDue', () => {
@@ -266,6 +270,21 @@ describe('SessionTriggerRunner', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(session.triggers[0]).toMatchObject({ runs: [{ status: result.state === 'sent' ? 'ok' : 'failed' }] });
     expect(session.triggers[0].waiting).toBeUndefined();
+  });
+
+  it('sends a message that was changed before the old one\'s result could be saved', async () => {
+    const due = iso(at(15, 7, 30));
+    const { session, sent, sendIds, notes, disk, pass } = setup([trigger({ cron: undefined, at: due, countedTo: due, waiting: { at: due } })], []);
+    disk.full = true;
+    await expect(pass()).rejects.toThrow('ENOSPC');
+    disk.full = false;
+    session.triggers = session.triggers.map(item => ({ ...item, prompt: 'Write the other brief.' }));
+    await pass(30_000);
+    expect(sent).toEqual(['Write the brief.', 'Write the other brief.']);
+    // A chat refuses another message under an ID it already took.
+    expect(new Set(sendIds).size).toBe(2);
+    expect(notes).toMatchObject([{ text: 'Write the other brief.' }]);
+    expect(session.triggers).toEqual([]);
   });
 
   it('is not typed with its old message once the person has changed it', async () => {

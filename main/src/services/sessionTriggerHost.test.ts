@@ -68,10 +68,11 @@ describe('in a terminal where Pane cannot see what is running (Windows, WSL, the
 
   it.each([
     ['the agent never became ready', { ready: false }],
-    ['the agent quit back to its shell', { atPrompt: false }],
+    // Cursor's prompt reads as gone while it holds the person's unsent text.
+    ['the agent quit back to its shell, or its prompt holds text', { atPrompt: false }],
   ])('types nothing and says so when %s', async (_why, left) => {
     const { send, typed } = setup(left);
-    expect(await send()).toEqual({ state: 'failed', reason: expect.stringContaining('typed nothing') });
+    expect(await send()).toEqual({ state: 'failed', reason: expect.stringMatching(/typed nothing.*if it quit, or clear the text in its prompt/) });
     expect(typed).toEqual([]);
   });
 

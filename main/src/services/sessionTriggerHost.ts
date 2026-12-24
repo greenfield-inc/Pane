@@ -82,7 +82,7 @@ export function createTriggerHost(
       if (typed === 'delivered') return { state: 'sent' };
       if (typed === 'unconfirmed') return { state: 'failed', reason: 'Pane could not see the agent take this message, so it will not type it again by itself. Open the Session. If the agent did not get the message, clear what is left of it, then send it again.' };
       if (typed === 'gone') return { state: 'failed', reason: 'This Session has no agent tab.' };
-      if (typed === 'unsupported') return { state: 'failed', reason: 'Pane saw no agent ready at its prompt in this terminal, so it typed nothing. Open the Session, start its agent again if it quit, then send the message again.' };
+      if (typed === 'unsupported') return { state: 'failed', reason: 'Pane saw no agent ready at its prompt in this terminal, so it typed nothing. Open the Session. Start its agent again if it quit, or clear the text in its prompt. Then send the message again.' };
       return { state: 'busy' };
     },
 

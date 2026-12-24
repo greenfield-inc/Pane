@@ -469,7 +469,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
   }
 }
 
-/** Whether the tab's agent is seen working within a few seconds, for agents whose prompt Pane can't read (Cursor). */
+/** Whether the tab's agent is seen working within a few seconds, for text its prompt didn't show leaving: Cursor's prompt can't be read at all. */
 async function startsTurn(panelId: string): Promise<boolean> {
   for (let waited = 0; waited < TURN_START_MS; waited += CHAT_POLL_MS) {
     if (terminalPanelManager.isMidTurn(panelId)) return true;

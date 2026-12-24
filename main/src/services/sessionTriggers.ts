@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
 import {
   TRIGGER_KEPT_RUNS, TRIGGER_NAME_MAX_LENGTH, agentCompacts, agentCompactsWithMessage, triggerNameFrom, triggerScheduleError,
@@ -241,7 +242,8 @@ export class SessionTriggerRunner {
       return current?.waiting?.at === waiting.at && current.prompt === trigger.prompt
         && current.compact === trigger.compact && current.compactMessage === trigger.compactMessage;
     };
-    const sendId = `${compacting ? 'compact' : 'trigger'}:${run}`;
+    // Its text is part of the ID: a message changed since goes out as its own, whatever became of the old one.
+    const sendId = `${compacting ? 'compact' : 'trigger'}:${run}:${createHash('sha256').update(text).digest('hex').slice(0, 16)}`;
     let result = this.unsaved.get(sendId);
     if (!result) {
       try {
