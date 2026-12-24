@@ -95,6 +95,27 @@ export function handOffSrc(ticketUrl: string, preview: RelayPreview, viewing: st
   return here.href;
 }
 
+/** Where a page tab was left: what the tab was set to then, and the page the person had gone on to from there. */
+export interface PageLeft {
+  /** The tab's own address, and when an agent last had it load again. */
+  tab: string;
+  reopenedAt: string | undefined;
+  /** What the page view opened, and what it showed last. */
+  src: string;
+  url: string;
+}
+
+/**
+ * The address a tab's page view opens: the page the person was on, unless the tab was sent to another
+ * address or loaded anew since. `relay` is the page's fresh one-time address on a relay computer, whose
+ * addresses are never the same twice; elsewhere another `src` means the old address may no longer answer.
+ */
+export function openingSrc(src: string, tab: Pick<PageLeft, 'tab' | 'reopenedAt'>, left: PageLeft | null, relay: { ticketUrl: string; preview: RelayPreview } | null): string {
+  if (!left || left.tab !== tab.tab || left.reopenedAt !== tab.reopenedAt || !/^https?:/i.test(left.url)) return src;
+  if (relay) return handOffSrc(relay.ticketUrl, relay.preview, left.url);
+  return left.src === src ? left.url : src;
+}
+
 /** The address's host and the rest, so the row can show the path dimmed. A scheme is dropped. */
 export function splitAddress(address: string): [string, string] {
   const bare = address.replace(/^[a-z]+:\/\//i, '');

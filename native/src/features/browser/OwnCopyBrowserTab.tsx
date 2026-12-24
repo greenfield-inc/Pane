@@ -20,12 +20,15 @@ import { copyStatus, driverAction } from './browserStream';
 import { browserChannels } from './useBrowserStream';
 import { AddressAsker, type AddressFailure } from './addressAsker';
 import { GoogleSignInLine } from './GoogleSignInLine';
-import { browserPage, handOffSrc, htmlFromBase64, relayBrowserPage, reloadFile, splitAddress, type BrowserPage } from './browserPage';
+import { browserPage, handOffSrc, htmlFromBase64, openingSrc, relayBrowserPage, reloadFile, splitAddress, type BrowserPage, type PageLeft } from './browserPage';
 import { StateScreen } from '../tabs/StateScreen';
 import { usePorts } from './usePorts';
 
 const TAILSCALE_APP_URL = 'tailscale://';
 const TAILSCALE_DOWNLOAD_URL = Platform.OS === 'android' ? 'https://tailscale.com/download/android' : 'https://tailscale.com/download/ios';
+
+// Switching tabs, or an agent's live view, takes the page view away; this keeps the page each tab was on until the app closes.
+const pagesLeft = new Map<string, PageLeft>();
 
 /**
  * This phone's own copy of a page tab, shown unless an agent is acting on the page (or the host
@@ -46,8 +49,13 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
   const [inputError, setInputError] = useState<string | null>(null);
   const [nav, setNav] = useState({ back: false, forward: false });
   const [progress, setProgress] = useState(1);
-  // The address the page view is on now, which leaves the tab's address as the person follows links.
-  const [at, setAt] = useState<{ src: string; url: string } | null>(null);
+  // The address the page view is on now, which leaves the tab's address as the person follows links. It starts as the tab was left.
+  const [at, setAt] = useState<PageLeft | null>(() => pagesLeft.get(panel.id) ?? null);
+  const nowAt = (page: PageLeft | null) => {
+    setAt(page);
+    if (page) pagesLeft.set(panel.id, page);
+    else pagesLeft.delete(panel.id);
+  };
   // The load that last finished, so the opening screen covers only a page's first load.
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   // The page view failed to load: an unreachable phone address, or a page that refused.
@@ -102,6 +110,8 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
     setInputError(null);
     setLoadError(null);
     if (next === url) {
+      // Typed again: the tab's own address, not the page it was left on.
+      nowAt(null);
       reload();
       return;
     }
@@ -124,6 +134,20 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
   };
   const src = page.kind === 'web' ? page.src : null;
   const loadKey = `${src}#${reloadKey}`;
+  // Settled as a load starts: following a link must not load the page again.
+  const [start, setStart] = useState<{ key: string; src: string } | null>(null);
+  if (src !== null && start?.key !== loadKey) {
+    const relay = preview && ticket.data ? { ticketUrl: ticket.data.url, preview } : null;
+    setStart({ key: loadKey, src: openingSrc(src, { tab: url, reopenedAt }, at, relay) });
+  }
+  /** The load that failed. What the page view still tells of it is no page to come back to. */
+  const failedLoad = useRef<string | null>(null);
+  const failedToLoad = (message: string) => {
+    failedLoad.current = loadKey;
+    // Reload then tries the tab's own address.
+    nowAt(null);
+    setLoadError({ src: src ?? '', message });
+  };
   const openOutside = () => {
     if (!src) return;
     if (!preview) {
@@ -147,11 +171,22 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
     ...(driver ? [{ id: 'driver-action', title: driver.title, onPress: () => void browserChannels(client).driver(panel.id, driver.to).catch(error => toastFailure('Couldn’t hand the page back', error)) }] : []),
   ];
   const offline = presence === 'unreachable';
+  const loaded = page.kind === 'web' && loadedKey === loadKey;
   const failed = page.kind === 'web' && loadError?.src === page.src;
   // A page's first load, and the wait for its phone address, draw a page skeleton over the body.
   const opening = !offline && (
-    (page.kind === 'web' && loadedKey !== loadKey && !failed)
+    (page.kind === 'web' && !loaded && !failed)
     || (page.kind === 'loading' && !read.error && !addressError)
+  );
+
+  const offlineScreen = (
+    <StateScreen
+      testID="browser-offline"
+      icon={{ ios: 'icloud.slash', android: 'cloud_off' }}
+      title={`${profile.label} is offline`}
+      message="The page opens again when it is back."
+      actions={<Button title="Try again" variant="secondary" onPress={retry} />}
+    />
   );
 
   return (
@@ -167,28 +202,20 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
       ) : null}
       {!offline && page.kind === 'web' && at?.src === page.src ? <GoogleSignInLine url={at.url} onWatchLive={onWatchLive} /> : null}
       <View style={styles.fill}>
-        {offline ? (
-          <StateScreen
-            testID="browser-offline"
-            icon={{ ios: 'icloud.slash', android: 'cloud_off' }}
-            title={`${profile.label} is offline`}
-            message="The page opens again when it is back."
-            actions={<Button title="Try again" variant="secondary" onPress={retry} />}
-          />
-        ) : page.kind === 'web' ? (
+        {offline && !loaded ? offlineScreen : page.kind === 'web' ? (
           <>
             <WebView
               key={loadKey}
               ref={webView}
               testID="browser-webview"
-              source={{ uri: page.src }}
+              source={{ uri: start?.src ?? page.src }}
               originWhitelist={['*']}
               allowsBackForwardNavigationGestures
               allowsInlineMediaPlayback
               setSupportMultipleWindows={false}
               onNavigationStateChange={state => {
                 setNav({ back: state.canGoBack, forward: state.canGoForward });
-                setAt({ src: page.src, url: state.url });
+                if (failedLoad.current !== loadKey) nowAt({ tab: url, reopenedAt, src: page.src, url: state.url });
               }}
               onLoadProgress={event => setProgress(event.nativeEvent.progress)}
               onLoadStart={() => setProgress(0)}
@@ -196,8 +223,8 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
                 setProgress(1);
                 setLoadedKey(loadKey);
               }}
-              onError={event => setLoadError({ src: page.src, message: event.nativeEvent.description })}
-              onHttpError={event => { if (event.nativeEvent.url === page.src) setLoadError({ src: page.src, message: `The page answered HTTP ${event.nativeEvent.statusCode}.` }); }}
+              onError={event => failedToLoad(event.nativeEvent.description)}
+              onHttpError={event => { if (event.nativeEvent.url === (start?.src ?? page.src)) failedToLoad(`The page answered HTTP ${event.nativeEvent.statusCode}.`); }}
               style={[styles.fill, { backgroundColor: colors.background }]}
               webviewDebuggingEnabled={__DEV__}
             />
@@ -225,6 +252,8 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
                 )}
               </View>
             ) : null}
+            {/* Over the page, which stays as it is underneath: its scroll and what was typed in it. */}
+            {offline ? <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>{offlineScreen}</View> : null}
           </>
         ) : page.kind === 'file' ? (
           <FileView key={reloadKey} panelId={panel.id} page={page} onNavigate={setNav} webView={webView} />
