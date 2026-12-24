@@ -12,6 +12,7 @@ import { TerminalSizeOwnerLine } from '../../components/terminal/TerminalSizeOwn
 import { RemoteTerminalInputBar } from './RemoteTerminalInputBar';
 import { TerminalSkeleton } from '../../components/panels/TerminalSkeleton';
 import { LoadingStatus, useSkeletonHold } from '../../components/ui/Skeleton';
+import { isTypingTarget } from '../../utils/typingTarget';
 import { RemoteTerminalScrollJoystick } from './RemoteTerminalScrollJoystick';
 
 interface RemoteTerminalPanelProps {
@@ -100,7 +101,8 @@ function NativeRemoteTerminalPanel({
         onFinalizeStreamingAudio={(request) => adapter.finalizeStreamingVoice(request)}
         onSendInput={async (data) => {
           await sendInput(data);
-          window.requestAnimationFrame(focusTerminal);
+          // Never out of a box the person is typing in: the rest would go straight to the agent.
+          window.requestAnimationFrame(() => { if (!isTypingTarget(document.activeElement)) focusTerminal(); });
         }}
       />}
     </div>

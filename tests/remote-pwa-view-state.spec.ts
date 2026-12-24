@@ -328,6 +328,53 @@ test.describe('phone terminal', () => {
   });
 });
 
+test('typing goes on in the box when the message before it lands', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const host = await openConnectedRemotePwa(page);
+  const draft = page.getByRole('textbox', { name: 'Command or prompt' });
+  let land = () => {};
+  host.held['terminal:input'] = new Promise<void>(resolve => { land = resolve; });
+  await draft.click();
+  await page.keyboard.type('git status');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(' now');
+  land();
+  delete host.held['terminal:input'];
+  await expect(draft).toHaveValue(' now');
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.keyboard.type(' please');
+  await expect(draft).toHaveValue(' now please');
+});
+
+test('typing goes on in the box while the connection is away, and waits there', async ({ page }) => {
+  // The box is only on phone-sized screens.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openConnectedRemotePwa(page);
+  const draft = page.getByRole('textbox', { name: 'Command or prompt' });
+  await draft.click();
+  await page.keyboard.type('git st');
+  await dropRemoteConnection(page);
+  await expect(page.getByRole('button', { name: 'Paste clipboard into input' })).toBeDisabled();
+  await page.keyboard.type('atus');
+  await expect(draft).toHaveValue('git status');
+  await expect(page.getByRole('button', { name: 'Send input' })).toBeDisabled();
+});
+
+test('a Session opened here is read on the computer too, again when the person comes back to the page', async ({ page }) => {
+  const host = await openConnectedRemotePwa(page, { orchestrationSessionNames: ['Release prep'] });
+  const viewed: string[] = [];
+  await page.route('http://anim-pane.test/**/invoke', route => {
+    // SAFETY: this fixture intercepts the PWA's JSON invoke envelope for sessions:mark-viewed(sessionId).
+    const { channel, args } = route.request().postDataJSON() as { channel: string; args: string[] };
+    if (channel === 'sessions:mark-viewed') viewed.push(args[0]);
+    return route.fallback();
+  });
+  await page.getByRole('button', { name: 'Open Session Release prep' }).click();
+  await expect.poll(() => viewed).toEqual([host.sessions[0].internalSessionId]);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => viewed.length).toBe(2);
+});
+
 test('keeps a phone draft and identifies unknown delivery without replaying it', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openConnectedRemotePwa(page);

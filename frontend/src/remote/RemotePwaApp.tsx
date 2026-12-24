@@ -55,6 +55,7 @@ import { DevicePanel } from '../components/panels/device/DevicePanel';
 import { DeviceClientContext } from '../components/panels/device/deviceClient';
 import { remoteDeviceClient } from './components/remoteDeviceClient';
 import { RemoteTodos } from './components/RemoteTodos';
+import { useReadHere } from './hooks/useReadHere';
 import { remoteDictation, startRemoteApprovals } from './runtime/remoteTodosHost';
 import { DictationLayer } from '../controller/ControllerDictation';
 import { isOverlayRoute, parseRouteView, routeParent, routeView, type PhoneTodosRoute } from '../components/todos/phone/phoneRoute';
@@ -1114,11 +1115,18 @@ export function RemotePwaApp() {
 
   useEffect(() => adapter ? subscribeRemotePanelStatus(adapter) : undefined, [adapter]);
 
+  useReadHere(adapter, {
+    paneId: selectedSessionId,
+    session: orchestrationSessions.find(session => session.id === openOrchestrationSession?.session.id),
+    panelId: sidebarOpen ? undefined : selectedPanel?.id,
+  });
+
   // Back online or back in view: retry now instead of waiting out the backoff. The Pane app's shell suspends and resumes instead.
   useEffect(() => {
     if (!adapter || isNativeMobile()) return;
     const retry = () => {
-      if (document.visibilityState === 'visible' && adapter.getStatus().status === 'reconnecting') adapter.retryNow();
+      // After five minutes without the computer the client gives up with an error; coming back tries once more.
+      if (document.visibilityState === 'visible' && ['reconnecting', 'error'].includes(adapter.getStatus().status)) adapter.retryNow();
     };
     window.addEventListener('online', retry);
     document.addEventListener('visibilitychange', retry);
