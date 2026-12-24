@@ -663,7 +663,9 @@ crashes. Nothing is sent for you.
   there, or **Disconnect**, deletes every unsent message to it, since the browser
   may be shared. That covers its other tabs of the web app: one still open keeps
   what it shows, and saves nothing more until it is loaded again. Text in a
-  terminal's box is kept and deleted the same way.
+  terminal's box is kept and deleted the same way, and so is unsaved text in the
+  Files tab when you disconnect or remove the computer. A tab closed while the web
+  app isn't open leaves its text until the 90 days are over.
 - Each chat on each machine has its own. A Session moved to another machine
   leaves its unsent message behind.
 - Messages are saved as one ordered list: the one in the box, then those

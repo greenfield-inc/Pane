@@ -112,6 +112,8 @@ export class KeptDrafts {
   private readonly chats = new WeakMap<ChatTabViewer, KeptChat>();
   private readonly shown = new Map<string, ChatTabViewer>();
   private readonly saved = new Map<string, SavedDraft>();
+  /** Those of `saved` that reached the disk: one no longer there was sent, emptied or closed in another window. */
+  private readonly onDisk = new Set<string>();
   private readonly fileIds = new WeakMap<File, string>();
   private readonly listeners = new Set<() => void>();
   private readonly closing = new Map<string, ReturnType<typeof setTimeout>>();
@@ -122,7 +124,7 @@ export class KeptDrafts {
 
   constructor(private readonly storage: DraftStorage, private readonly parts: DraftParts) {
     this.opening = storage.load().then(drafts => {
-      for (const draft of drafts) this.saved.set(draft.key, draft);
+      for (const draft of drafts) { this.saved.set(draft.key, draft); this.onDisk.add(draft.key); }
       this.opened = true;
     });
     this.opening.catch(() => console.warn('[ChatDrafts] Unsent messages can\'t be kept through a restart: this computer\'s storage did not open.'));
@@ -152,7 +154,7 @@ export class KeptDrafts {
     this.chats.set(viewer, chat);
     this.shown.set(key, viewer);
     viewer.onDraftChange = () => this.changed(viewer);
-    // At once when it can be, so the box is never seen empty first.
+    // As soon as it can be, so the box is hardly seen empty first.
     if (this.opened) this.read(viewer, chat);
     else void this.opening.then(() => { if (this.chats.get(viewer) === chat && !chat.closed) this.read(viewer, chat); }, () => undefined);
   }
@@ -175,6 +177,16 @@ export class KeptDrafts {
     chat.waiting = saved?.messages ?? [];
     chat.missing = saved?.missing ?? [];
     chat.stored = new Set(chat.waiting.flatMap(({ attachments }) => attachments).filter(({ path, lost }) => !path && !lost).map(({ id }) => id));
+    if (!this.onDisk.has(chat.key)) { this.askThenRestore(viewer, chat); return; }
+    void this.storage.keys().then(keys => keys.includes(chat.key), () => true).then(still => {
+      if (this.chats.get(viewer) !== chat || chat.closed) return;
+      if (!still) { chat.waiting = []; chat.missing = []; chat.stored.clear(); }
+      this.askThenRestore(viewer, chat);
+    });
+  }
+
+  /** Puts the saved messages back once the host has said which of them it took. */
+  private askThenRestore(viewer: ChatTabViewer, chat: KeptChat): void {
     const sends = chat.waiting.flatMap(({ sending }) => sending ?? []);
     if (!sends.length) { this.restore(viewer, chat); return; }
     this.changed(viewer);
@@ -512,7 +524,8 @@ export class KeptDrafts {
     this.saved.set(chat.key, draft);
     for (const id of added.keys()) chat.stored.add(id);
     for (const id of removed) chat.stored.delete(id);
-    chat.written = this.storage.save(draft, added, removed).catch(() => {
+    chat.written = this.storage.save(draft, added, removed).then(() => { this.onDisk.add(chat.key); }, () => {
+      this.onDisk.delete(chat.key);
       // Too little room, or a file that can no longer be read: the text is kept without the new files.
       for (const id of added.keys()) { chat.stored.delete(id); chat.refused.add(id); }
       if (added.size && this.chats.get(viewer) === chat) return this.write(viewer, chat);

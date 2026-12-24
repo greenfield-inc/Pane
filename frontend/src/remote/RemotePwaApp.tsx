@@ -798,7 +798,7 @@ export function RemotePwaApp() {
 
     forgetProfilesForBaseUrl(profile.baseUrl, setSavedProfiles);
     // A new code makes this computer a new entry: what was typed under the old one could no longer be reached.
-    for (const replaced of savedProfiles) if (replaced.baseUrl === profile.baseUrl && replaced.id !== profile.id) void forgetTyped(replaced.id);
+    for (const replaced of savedProfiles) if (replaced.baseUrl === profile.baseUrl && replaced.id !== profile.id) void forgetTyped(replaced);
     await connectProfile(profile);
   }, [connectProfile, savedProfiles, setActionError]);
 
@@ -809,7 +809,7 @@ export function RemotePwaApp() {
     setAutoConnectPaused(true);
     updateConnection(INITIAL_CONNECTION);
     resetHostState();
-    if (activeProfile) void forgetTyped(activeProfile.id);
+    if (activeProfile) void forgetTyped(activeProfile);
   }, [activeProfile, resetHostState]);
 
   /** Stops the reconnect on open and shows the connect form, without pausing the next one. */
@@ -824,6 +824,8 @@ export function RemotePwaApp() {
   const forgetProfile = useCallback((profileId: string) => {
     const profile = savedProfiles.find(candidate => candidate.id === profileId);
     if (!profile) return;
+    // Now: a computer that is off takes seconds to give up on, and the page may be closed before.
+    void forgetTyped(profile);
     void (async () => {
       const runtime = activeProfile?.id === profile.id && adapter ? adapter : new RemoteRuntimeAdapter(profile);
       const ownsRuntime = runtime !== adapter;
@@ -835,7 +837,6 @@ export function RemotePwaApp() {
       } finally {
         if (ownsRuntime) runtime.disconnect();
         setSavedProfiles(previous => previous.filter(candidate => candidate.id !== profileId));
-        await forgetTyped(profileId);
       }
     })();
   }, [activeProfile?.id, adapter, savedProfiles]);
@@ -1205,12 +1206,12 @@ export function RemotePwaApp() {
         const payload = event.args[0] as { panelId?: string; sessionId?: string } | undefined;
         if (payload?.panelId && payload.sessionId) {
           const { panelId } = payload;
-          const { hostId, panelsBySessionId } = useRemoteSessionStore.getState();
-          const closed = panelsBySessionId[payload.sessionId]?.find(panel => panel.id === panelId);
+          const { hostId } = useRemoteSessionStore.getState();
           removePanel(payload.sessionId, panelId);
-          // Its unsent text goes with it.
-          if (hostId && closed?.type === 'terminal') terminalClosed(hostId, panelId);
-          if (hostId && closed?.type === 'chat') void import('../components/chatTab/chatDrafts').then(({ keptDrafts }) => keptDrafts?.tabDeleted(hostId, panelId));
+          if (!hostId) return;
+          // Its unsent text goes with it. This page may not know which kind of tab it was: it loads a Pane's tabs as it opens it.
+          terminalClosed(hostId, panelId);
+          void import('../components/chatTab/chatDrafts').then(({ keptDrafts }) => keptDrafts?.tabDeleted(hostId, panelId));
         }
         return;
       }

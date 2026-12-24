@@ -39,6 +39,22 @@ const LEFT = { message: 'The file does not have this text from an earlier edit.'
 const DRAFT_PREFIX = 'pane:unsaved-text:';
 const unsavedTextSchema = boundary.object({ base: boundary.string, content: boundary.string, adopts: boundary.optional(boundary.array(boundary.number)) });
 let editors = 0;
+/** Every editor that may still write its text to this browser's storage. */
+const keeping = new Set<OpenTextFile>();
+/** Files whose unsaved text this window no longer keeps, for as long as it is open. */
+const notKept: Array<(draftKey: string) => boolean> = [];
+
+/**
+ * Deletes the unsaved text of the files whose draft key `matches`, and lets no open editor write it again.
+ * An editor on screen keeps what it shows. With `keepNoMore`, neither does one opened later in this window.
+ */
+export function forgetUnsavedText(matches: (draftKey: string) => boolean, keepNoMore: boolean): void {
+  if (keepNoMore) notKept.push(matches);
+  for (const editor of keeping) editor.forget(matches);
+  try {
+    for (const name of Object.keys(localStorage)) if (name.startsWith(DRAFT_PREFIX) && matches(name.slice(DRAFT_PREFIX.length))) localStorage.removeItem(name);
+  } catch { /* blocked storage kept nothing */ }
+}
 
 /**
  * One text file open in an editor, which other programs may be changing. Its saves and reads run one
@@ -57,6 +73,7 @@ export class OpenTextFile {
   private turn: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private host: TextFileHost;
+  private keeps: boolean;
 
   /** Reads the file and opens it. Answers the read itself when there is no text to edit. */
   static async open(options: OpenTextFileOptions): Promise<OpenTextFile | TextReadResult> {
@@ -95,7 +112,14 @@ export class OpenTextFile {
       this.set({ content: left.content, problem: read.missing ? { message: read.error ?? GONE, missing: true } : read.binary ? UNREADABLE : LEFT });
     }
     this.held = this.state.unsaved;
+    this.keeps = !notKept.some(matches => matches(options.draftKey));
+    keeping.add(this);
     globalThis.window?.addEventListener('pagehide', this.keepDraft);
+  }
+
+  /** From here on nothing typed here is kept in this browser, if its file is one that `matches`. */
+  forget(matches: (draftKey: string) => boolean): void {
+    if (matches(this.options.draftKey)) this.keeps = false;
   }
 
   get = (): OpenTextState => this.state;
@@ -240,6 +264,7 @@ export class OpenTextFile {
     await this.turn;
     clearTimeout(this.timer);
     this.keepDraft();
+    keeping.delete(this);
     globalThis.window?.removeEventListener('pagehide', this.keepDraft);
   }
 
@@ -287,9 +312,10 @@ export class OpenTextFile {
   /**
    * Keeps unsaved text in this browser until it is in the file. Text taken back leaves an empty draft
    * until the computer with the file has let go of it, or it would come back when the file opens again.
-   * False when there is no room for it.
+   * False when there is no room for it, or it is not to be kept.
    */
   keepDraft = (): boolean => {
+    if (!this.keeps) return false;
     const { draftKey } = this.options;
     if (!this.state.unsaved && !this.held) { dropDraft(draftKey, this.writer); return true; }
     const text = this.state.unsaved ? { base: this.base, content: this.state.content } : { base: '', content: '' };
