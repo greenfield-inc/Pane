@@ -3,7 +3,7 @@ import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from './C
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { isProfilesEnabled, shownHostId, useConfigStore } from '../stores/configStore';
 import { Archive, ArrowRightLeft, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Sun, Terminal } from 'lucide-react';
-import { SessionApprovalsCount } from './approvals/ApprovalsCount';
+import { SessionApprovalsCount, SessionRowCounts } from './approvals/ApprovalsCount';
 import { SessionApprovalsCountButton } from './approvals/SessionApprovals';
 import { openApprovalsFromCount } from './approvals/useSessionApprovals';
 import { useNavigationStore } from '../stores/navigationStore';
@@ -37,6 +37,8 @@ import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { cn } from '../utils/cn';
 import { SessionName } from './SessionName';
 import { SessionActivityDot, SessionActivitySummary, SessionWorkingSpinner } from './SessionActivity';
+import { useSessionBlockedPaneCount } from '../hooks/useAgentStatus';
+import { useSessionActivity } from '../services/sessionActivitySync';
 import { readDraggedSessionIds, showDragCount, startSessionDrag, useDraggedSessionId } from '../utils/sessionDrag';
 import { dropOrder, stepOrder, type SessionDropTarget } from '../utils/sessionReorder';
 import { useRowSelection } from '../hooks/useRowSelection';
@@ -52,7 +54,7 @@ import { resumeIfOpenResumes, runPauseAction, setPaused, type PauseTarget } from
 import { usePanelStore } from '../stores/panelStore';
 import { panePausedMark } from '../../../shared/types/panels';
 import { moveMarkLabel } from '../utils/sessionMoveView';
-import { ProfileChangedDot, SessionProfileMenuItems } from './SessionProfileMenu';
+import { SessionProfileMenuItems } from './SessionProfileMenu';
 import type { ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 import { profileChangeBlockedReason, shownProfileHost, type SessionProfileHost } from '../utils/sessionProfileHost';
 import { useMachineProfileChanges } from '../hooks/useMachineProfileChanges';
@@ -60,6 +62,13 @@ import { readProfiles } from '../utils/newOnMachine';
 import { useSessionProfileChange } from '../hooks/useSessionProfileChange';
 import { cursorFollowEnabled, sessionCursorAttributes, settleOnSession, useRowShowsInstantly, useWindowMachineId } from '../services/sessionCursor';
 import { switchMark } from '../../../shared/switchMarks';
+
+/** A row's changed-profile dot and count, from this window's stores. */
+function LocalSessionRowCounts({ session, paneIds }: { session: OrchestrationSessionSummary; paneIds: readonly string[] }) {
+  const blocked = useSessionBlockedPaneCount(paneIds);
+  const { workingPanes } = useSessionActivity(session.id);
+  return <SessionRowCounts session={session} opensApprovals blocked={blocked} working={workingPanes} panes={paneIds.length} />;
+}
 
 interface OrchestrationSessionNavProps {
   compact?: boolean;
@@ -556,10 +565,9 @@ export function OrchestrationSessionNav({
           <>
             {leading(<ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
             <SessionName name={label} session={session} />
-            {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
-            <ProfileChangedDot session={session} />
+            {/* The right side reads the spinner, changed-profile dot, then the approvals badge (or Pane count) (T-63). */}
             <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} />
-            <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
+            <LocalSessionRowCounts session={session} paneIds={visiblePaneIds} />
           </>
         ) : (
           <>
@@ -604,7 +612,7 @@ export function OrchestrationSessionNav({
             </button>
           )}
           {/* Over the row's own count, which is part of its button: the same number, as a button for hover and Tab. */}
-          <span className="absolute right-8 top-1/2 z-10 flex -translate-y-1/2 opacity-0 focus-within:opacity-100 group-hover/orchestration-row:opacity-100">
+          <span className={cn('absolute right-8 top-1/2 z-10 flex -translate-y-1/2 justify-center opacity-0 focus-within:opacity-100 group-hover/orchestration-row:opacity-100', profiles && 'w-[18px]')}>
             <SessionApprovalsCountButton sessionId={session.id} onOpenSession={() => { resumeChatOnOpen(session); void openSession(session.id); }} />
           </span>
           {/* The row's end holds the bolt, and on hover or keyboard focus the "…" in its place, so nothing else on the row moves. */}

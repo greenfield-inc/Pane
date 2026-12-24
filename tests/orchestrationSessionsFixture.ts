@@ -626,6 +626,57 @@ export async function sessionRowParts(row: Locator): Promise<Record<string, Json
   });
 }
 
+/** Where each Session row's changed-profile dot and count sit: their centres, measured from the first row's left edge. */
+export async function rowMarkColumns(rows: Locator): Promise<{ dots: number[]; counts: number[] }> {
+  return rows.evaluateAll(elements => {
+    const left = elements[0].getBoundingClientRect().x;
+    const centres = (selector: string) => elements.flatMap(row => [...row.querySelectorAll(selector)]).map(mark => {
+      const { x, width } = mark.getBoundingClientRect();
+      return Math.round((x + width / 2 - left) * 10) / 10;
+    });
+    return { dots: centres('[data-testid="session-profile-changed"]'), counts: centres('[data-testid="session-approvals-slot"] > *') };
+  });
+}
+
+/**
+ * Every pair of neighbouring rows is one distance apart, New and the rows under it as much as the Sessions, and
+ * all share New's left and right edges, whether or not the list is long enough to scroll.
+ */
+export async function expectEvenRows(page: Page): Promise<void> {
+  const window = page.viewportSize()!;
+  const list = page.locator('.pane-sidebar-list');
+  for (const height of [window.height, 420]) {
+    await page.setViewportSize({ width: window.width, height });
+    await list.evaluate(element => { element.scrollTop = 0; });
+    if (height === 420) expect(await list.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+    const lists = await page.getByTestId('sidebar').evaluate(sidebar => {
+      const boxes = (selector: string) => [...sidebar.querySelectorAll(selector)].map(row => row.getBoundingClientRect());
+      const nav = boxes('[data-sidebar-key="new"], [data-testid="approvals-nav"], [data-testid="todos-nav"], [data-testid="profiles-nav"], [data-testid="mission-control-nav"]');
+      const sessions = boxes('[data-sidebar-row]');
+      const round = (value: number) => Math.round(value * 10) / 10;
+      const steps = (rows: DOMRect[]) => rows.slice(1).map((row, index) => round(row.y - rows[index].y));
+      // A step past two rows is a section heading, which keeps its own space.
+      return { nav: nav.length, steps: [...steps(nav), ...steps(sessions).filter(step => step < 80)], edges: [...nav, ...sessions].map(row => `${round(row.left)}-${round(row.right)}`) };
+    });
+    expect(lists.nav).toBeGreaterThan(1);
+    expect(lists.steps.length).toBeGreaterThan(lists.nav);
+    expect(new Set(lists.steps), `rows ${lists.steps.join(', ')} apart`).toEqual(new Set([39]));
+    expect(new Set(lists.edges), `edges ${lists.edges.join(', ')}`).toHaveProperty('size', 1);
+  }
+  await page.setViewportSize(window);
+}
+
+/** Sidebar widths and app zooms the row marks are checked at; a zoomed app lays out in a smaller window of bigger pixels. */
+export const ROW_MARK_VIEWS = [1, 1.1].flatMap(zoom => [200, 500].map(sidebar => ({ zoom, sidebar })));
+
+/** `count` approvals waiting from one Session, the first of them ready again when asked. */
+export function waitingApprovals(session: { id: string; name: string }, count: number, readyAgain = false): NotifySnapshot['items'] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `q-${session.id}-${index}`, ui: 'approve' as const, title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session },
+    state: 'waiting' as const, createdAt: 1_790_000_000_000 + index, ...(readyAgain && index === 0 && { readyAgain: 1_790_000_000_500 }),
+  }));
+}
+
 /** A Session's repeating trigger. */
 export function triggerFixture(id: string, name: string, fields: Partial<SessionTrigger> = {}): SessionTrigger {
   return {

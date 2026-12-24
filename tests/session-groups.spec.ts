@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
+import { expectEvenRows } from './orchestrationSessionsFixture';
 import { notifyFixture } from './fixtures/notifySnapshot';
 import type { SessionGroup, SessionGroupInput } from '../shared/types/sessionGroups';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
@@ -85,6 +86,13 @@ const savedGroup = (page: Page, id: string) => page.evaluate(async wanted => {
   const answer = await window.electronAPI.sessionGroups!.list();
   return (answer.data ?? []).find((item: SessionGroup) => item.id === wanted);
 }, id);
+
+test('with group tiles above it, New is spaced like the rows under it', async ({ page }) => {
+  await openGroups(page);
+  await expect(page.getByTestId('session-group-new')).toBeVisible();
+  await expect(page.locator('[data-sidebar-row]')).toHaveCount(3);
+  await expectEvenRows(page);
+});
 
 test('New makes a group with an icon and opens its page, where instructions are written as Markdown', async ({ page }) => {
   await openGroups(page);

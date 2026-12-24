@@ -1,4 +1,4 @@
-import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
+import { SessionApprovalsCount, SessionRowCounts } from '../approvals/ApprovalsCount';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, Sun, X } from 'lucide-react';
 import { TriggerMark, TriggerMenuItem } from '../triggers/TriggerMark';
@@ -8,7 +8,7 @@ import { PausedGlyph } from '../ui/AgentStatusDot';
 import { SessionActivityCount, SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
-import { ProfileChangedDot, SessionProfileMenuItems } from '../SessionProfileMenu';
+import { SessionProfileMenuItems } from '../SessionProfileMenu';
 import { useSessionProfileChange } from '../../hooks/useSessionProfileChange';
 import { machineProfileHost, profileChangeBlockedReason } from '../../utils/sessionProfileHost';
 import { readProfiles } from '../../utils/newOnMachine';
@@ -447,6 +447,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
     }
     : { className: 'pointer-events-none' };
   const look = rowLook(profiles, active, machine, row.outage, select?.selected);
+  const actions = <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />;
   return (
     <div
       className="relative"
@@ -531,13 +532,15 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
         {dimmed
           ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-text-muted">{session.name}</span>
           : <SessionName name={session.name} session={session} className="pane-row-fade-end pointer-events-none" />}
-        {/* Profiles on: the right side reads the changed-profile dot, spinner, the approvals badge (or Pane count), then the machine mark,
-            which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
-        {profiles && !dimmed && <ProfileChangedDot session={session} />}
+        {/* Profiles on: the right side reads the read-only pill, spinner, bolt, changed-profile dot, the approvals badge (or Pane count), then the
+            machine mark, which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
+        {profiles && machine.readOnly && actions}
         {spinning && <SessionActivityIcon state="working" neutral {...workingIconProps} />}
         {profiles && !moveLabel && <TriggerMark session={session} machineId={machine.id} className="relative z-10" />}
         {moveLabel ? (
           <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
+        ) : profiles ? (
+          <SessionRowCounts session={session} machineId={machine.id} working={row.workingPanes} panes={row.panes.length} />
         ) : (
           <span className="pane-row-trailing flex flex-shrink-0 items-center">
             <SessionApprovalsCount
@@ -548,7 +551,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
             />
           </span>
         )}
-        <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />
+        {!(profiles && machine.readOnly) && actions}
         {/* Profiles off, no machine mark ends the row, so the bolt does, and the row's actions take its place. */}
         {!profiles && !moveLabel && <TriggerMark session={session} machineId={machine.id} className={cn('relative z-10 h-[18px] w-[18px]', !machine.readOnly && 'group-hover/row:invisible group-has-[[data-row-actions]:focus-visible]/row:invisible')} />}
         {profiles && <MachineLabel machine={machine} outage={row.outage} />}
