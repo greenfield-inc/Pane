@@ -545,6 +545,8 @@ export async function readAccountStatus(id: AccountId): Promise<AgentAccountStat
     usage.set(id, asked);
   }
   const answer: AccountUsage = await asked.asked.catch(() => ({}));
+  // The tool reports success without a number when it couldn't reach its server. That is no answer to keep: the next look asks again.
+  if (!answer.fiveHour && !answer.week && usage.get(id) === asked) usage.delete(id);
   return { ...status, ...answer, ...((answer.fiveHour ?? answer.week) && { limitsAt: new Date(asked.at).toISOString() }) };
 }
 

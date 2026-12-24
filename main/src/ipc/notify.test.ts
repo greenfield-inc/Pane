@@ -7,6 +7,7 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
+import { getChatTabManager } from '../services/chatTabs';
 import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -1435,6 +1436,20 @@ describe('tabTakesText', () => {
 
 describe('typeIntoLocalTab', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it('marks what it sends to a chat as sent by Pane', async () => {
+    const registry = new PaneCommandRegistry();
+    const submit = vi.fn(() => ({ ok: true }));
+    registry.register('runpane:panels:submit', submit);
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue({
+      id: 'tab', sessionId: 'pane', type: 'chat', title: 'Claude',
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    });
+    vi.spyOn(getChatTabManager(), 'isRemovedAutopilotTab').mockReturnValue(false);
+    vi.spyOn(getChatTabManager(), 'agentState').mockReturnValue('idle');
+    expect(await typeIntoLocalTab(registry, 'tab', 'news')).toBe('delivered');
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ input: 'news', operationId: expect.stringMatching(/^pane:/) }));
+  });
 
   it('delivers at a prompt with a background watch, but waits during a turn and checks the foreground agent', async () => {
     const registry = new PaneCommandRegistry();

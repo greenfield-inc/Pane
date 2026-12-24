@@ -228,3 +228,15 @@ if (shots) for (const theme of ['light', 'dark']) {
     await page.screenshot({ path: `${shots}/tall-input-${theme}-${project}.png` });
   });
 }
+
+test('Pane\'s notice to the agent is a quiet line, and the same words from the person stay their message', async ({ page }) => {
+  const notice = encodeURIComponent('[From Pane] New events: run runpane next');
+  const line = page.getByTestId('pane-news-line');
+  await open(page, `conversation=1&sent=${notice}&sentId=user:pane:1&width=${width()}`);
+  await expect(line).toHaveText('Pane told Claude there\'s news');
+  await expect(page.getByText('runpane next')).toHaveCount(0);
+  if (shots) await page.screenshot({ path: `${shots}/news-line-${test.info().project.name}.png` });
+  await open(page, `conversation=1&sent=${notice}&sentId=user:0b6f&width=${width()}`);
+  await expect(page.locator('.chat-user').last()).toHaveText('[From Pane] New events: run runpane next');
+  await expect(line).toHaveCount(0);
+});

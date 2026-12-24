@@ -67,8 +67,10 @@ Beside an account's name Pane shows one thing (`shared/accountLimits.ts`):
 - **62% left**: what is left of its week, in amber under 10%.
 - **Blocked until 3 PM**: its 5 hours or its week are used up. With both used up, it is the later reset. It
   names the day when that isn't today, and the date from a week on.
-- Nothing, when Pane doesn't know: the tool gave no number, the limit has reset since, or the answer is over
-  ten minutes old.
+- **Checking…** while the tool is being asked, which takes a few seconds.
+- **Not known** when the tool gave no number, the limit has reset since, or the answer is over ten minutes old.
+
+The title bar and New Session's button show only the account's name instead of these two.
 
 Only the plan's own limits count. A limit on a single model doesn't block the account, so Pane doesn't show it.
 
@@ -78,7 +80,8 @@ another account by itself.
 
 The numbers come from the tools (`claude auth status`, `claude -p /usage`, `codex login status` and Codex's
 own usage answer), asked when New Session, the Account menu or the Settings page opens, and at most every five
-minutes for usage. With one account, the title bar shows it only while it is low or blocked. It asks
+minutes for usage; an answer without a number isn't kept, so the next look asks again. An account needn't have
+been used first. With one account, the title bar shows it only while it is low or blocked. It asks
 again only about the accounts it already shows, while the window is visible.
 
 With one account, New Session shows only what is left, with nothing to choose.

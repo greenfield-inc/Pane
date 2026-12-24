@@ -29,6 +29,7 @@ import type { MachineConnections } from '../services/machineConnections';
 import { LOCAL_MACHINE_ID, type MachineState } from '../../../shared/types/machineConnections';
 import { buildWindowAppearanceOptions } from '../services/appearanceService';
 import { normalizeAppearance } from '../../../shared/types/appearance';
+import { paneSendId } from '../../../shared/paneNotice';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { statusCard } from '../services/notify/workerContext';
 import { admitCard } from '../services/notify/cardAdmit';
@@ -475,7 +476,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     if (reported === 'working' && !wanted && composerFor(panelId, undefined) !== 'empty') return 'busy';
   }
   try {
-    const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
+    const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true, ...(panel.type === 'chat' && { operationId: paneSendId(randomUUID()) }) }]);
     if (wanted?.() === false) return 'busy';
     const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, wanted)),
       boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string) }));

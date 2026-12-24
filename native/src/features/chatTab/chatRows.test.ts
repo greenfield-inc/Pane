@@ -195,6 +195,13 @@ describe("Pane's own lines about an approval", () => {
   });
 });
 
+it('says in words that Pane told the agent there is news, and keeps the same words from the person', () => {
+  const say = (id: string) => chatRows(chatTurns([{ id, role: 'user', parts: [{ type: 'text', text: '[From Pane] New events: run runpane next' }] }], { running: false }), { open: new Set(), agent: 'Claude' })[0];
+  expect(say('user:pane:1')).toMatchObject({ kind: 'news', text: 'told Claude there\'s news' });
+  expect(say('user:2:7')).toMatchObject({ kind: 'news' });
+  expect(say('user:5a1e')).toMatchObject({ kind: 'user' });
+});
+
 describe('files in the chat', () => {
   const turns = chatTurns(messages, { running: false });
   const start = Date.parse('2026-11-03T10:00:00.000Z');

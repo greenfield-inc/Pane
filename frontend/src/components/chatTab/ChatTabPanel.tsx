@@ -448,6 +448,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // Reading a chat starts no agent for a read-only viewer, so one nobody opened has no transcript to wait for.
   const notRunning = readOnly && !snapshot.transcript && !view?.problem && (view?.status === 'idle' || view?.status === 'stopped');
   const agentName = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
+  const blocks = useMemo<ChatRendering>(() => ({ ...rendering, agent: agentName }), [rendering, agentName]);
   const commands = useMemo(() => menuCommands(view?.commands ?? [], clearable), [view?.commands, clearable]);
   // The same set while the names stay the same, so a published view does not re-render every message.
   const skillsRef = useRef<{ key: string; set: ReadonlySet<string> }>({ key: '', set: new Set() });
@@ -905,7 +906,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           {notRunning && <p role="status" className="chat-notice">This chat isn’t running. Its messages show here once its owner opens it.</p>}
           {!snapshot.transcript && !view?.problem && (view?.status === 'starting' || !view) && <p role="status" className="chat-notice">Starting {agentName}…</p>}
           <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !!view && view.status !== 'starting' && !notRunning} skeleton={<TurnsSkeleton />}>
-            <ChatBlocksContext.Provider value={rendering}><ChatReferencesContext.Provider value={references}><AgentMessagesContext.Provider value={agentMessages}>
+            <ChatBlocksContext.Provider value={blocks}><ChatReferencesContext.Provider value={references}><AgentMessagesContext.Provider value={agentMessages}>
               {turns.length > 0 && <div ref={listRef} className="chat-turns">
                 {turnWindow.before > 0 && <div key="before" aria-hidden style={{ height: turnWindow.before }} />}
                 {turns.slice(turnWindow.range.start, turnWindow.range.end).map((turn, offset) => {
@@ -942,7 +943,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <button type="button" className="chat-button chat-button-outline" onClick={() => setConfirmClear(false)}>Cancel</button>
           <button type="button" className="chat-button chat-button-primary" disabled={disabled} onClick={clearConversation}>Clear</button>
         </dialog>}
-        <ChatQueue queue={view?.queue ?? []} working={working} steers={view?.sendNowSteers} disabled={disabled} skills={skills} label={rendering.queued}
+        <ChatQueue queue={view?.queue ?? []} working={working} steers={view?.sendNowSteers} disabled={disabled} skills={skills} agent={agentName} label={rendering.queued}
           onRemove={operationId => void act(() => client.unqueue(panelId, operationId))}
           onSendNow={operationId => void act(() => client.sendNow(panelId, operationId))}
           onEdit={editQueued} />

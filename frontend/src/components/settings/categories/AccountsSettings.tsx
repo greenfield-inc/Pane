@@ -103,7 +103,7 @@ function SettingsAccount({ account, status, thisComputer, best, now, onMakeDefau
         <span className="flex h-4 w-4 flex-none items-center justify-center">{account.isDefault && <Check className="h-3.5 w-3.5 text-interactive" aria-hidden="true" />}</span>
         <span className="flex min-w-0 flex-1 flex-col">
           {/* Signed out, the button beside it says so. */}
-          <AccountRow account={account} status={signedOut ? undefined : status} best={best} now={now} />
+          <AccountRow account={account} status={signedOut ? undefined : status} said={!signedOut} best={best} now={now} />
           {note && <span className="text-xs text-text-tertiary">{note}</span>}
         </span>
       </button>
