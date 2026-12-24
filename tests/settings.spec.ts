@@ -734,6 +734,60 @@ test.describe('Settings', () => {
     await page.screenshot({ path: 'test-results/settings-dark.png' });
   });
 
+  test.describe('turning on Sessions: Branches and Workers', () => {
+    const machineConnections = (session: JsonObject) => ({
+      machines: [{ id: 'local', label: 'This computer', kind: 'local' as const, status: 'online' as const, offlineSince: null }],
+      reads: { local: { 'orchestration-sessions:list': { success: true, data: { sessions: [{ id: 'checkout', name: 'Checkout', ...session }] } } } },
+    });
+    const turnOn = async (page: Page, options: Parameters<typeof installElectronApiMock>[1]) => {
+      await bootSettings(page, options);
+      await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+      await page.getByRole('switch', { name: 'Sessions: Branches and Workers' }).click();
+    };
+    const existing = (page: Page) => page.getByRole('switch', { name: 'Use Branches and Workers in the Sessions I already have too' });
+    const question = (page: Page) => page.getByRole('dialog', { name: 'Move the Sessions you already have too?' });
+
+    test('asks about the Sessions you have, and moving them turns on the second setting', async ({ page }) => {
+      await turnOn(page, { machineConnections: machineConnections({}) });
+      await question(page).getByRole('button', { name: 'Move them too' }).click();
+      await expect(question(page)).toHaveCount(0);
+      await expect(existing(page)).toBeChecked();
+    });
+
+    test('keeping it to new Sessions, or closing the question, leaves the second setting off', async ({ page }) => {
+      await turnOn(page, { machineConnections: machineConnections({}) });
+      await question(page).getByRole('button', { name: 'Only new Sessions' }).click();
+      await expect(question(page)).toHaveCount(0);
+      await expect(existing(page)).not.toBeChecked();
+
+      const first = page.getByRole('switch', { name: 'Sessions: Branches and Workers' });
+      await first.click();
+      await expect(existing(page)).toHaveCount(0);
+      await first.click();
+      await expect(question(page)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(question(page)).toHaveCount(0);
+      await expect(first).toBeChecked();
+      await expect(existing(page)).not.toBeChecked();
+    });
+
+    test('does not ask when the second setting is on, or no Session would move', async ({ page }) => {
+      const reads = () => page.evaluate(() => {
+        // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+        const bridge = (window as typeof window & { __paneTestElectronMock: { getMachineReads: () => Array<{ channel: string }> } }).__paneTestElectronMock;
+        return bridge.getMachineReads().filter(read => read.channel === 'orchestration-sessions:list').length;
+      });
+      await turnOn(page, { machineConnections: machineConnections({}), initialConfig: { sessionWorkersInExistingEnabled: true } });
+      await expect(existing(page)).toBeChecked();
+      await expect(question(page)).toHaveCount(0);
+
+      await turnOn(page, { machineConnections: machineConnections({ events: true }), initialConfig: { sessionWorkersInExistingEnabled: false } });
+      await expect(existing(page)).not.toBeChecked();
+      await expect.poll(reads).toBeGreaterThan(0);
+      await expect(question(page)).toHaveCount(0);
+    });
+  });
+
   test('exports the kept sections, previews an import, cancels, then applies it', async ({ page }) => {
     await bootSettings(page, { platform: 'darwin' });
     const mock = () => page.evaluate(() => {
