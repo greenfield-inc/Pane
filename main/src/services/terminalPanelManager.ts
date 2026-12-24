@@ -3999,17 +3999,38 @@ export class TerminalPanelManager extends EventEmitter {
   async readForegroundAgent(panelId: string): Promise<boolean | undefined> {
     const terminal = this.terminals.get(panelId);
     if (!terminal || terminal.destroying) return false;
-    if (!this.readForegroundProcessName(terminal)) return undefined;
+    return this.readForegroundProcessName(terminal) ? this.agentHasForeground(terminal) : undefined;
+  }
+
+  private async agentHasForeground(terminal: TerminalProcess): Promise<boolean> {
     let group: ForegroundGroup | undefined;
     try {
       group = await this.readForegroundMembers(terminal.pty.pid);
     } catch (error) {
-      console.warn(`[TerminalPanelManager] Could not read the foreground process group for panel ${panelId}:`, error);
+      console.warn(`[TerminalPanelManager] Could not read the foreground process group for panel ${terminal.panelId}:`, error);
       return false;
     }
     if (!group || group.pgid === terminal.pty.pid) return false;
     return group.members.some(member => resolveAgentTypeFromExecutablePath(member) !== undefined
       || (terminal.agentType !== undefined && isVersionedExecutableName(member)));
+  }
+
+  /**
+   * For a terminal whose foreground can't be read (readForegroundAgent is undefined): whether an agent still seems
+   * to be at its prompt. Its input box is on screen and, where Pane can tell, it hasn't quit: outside Windows it has
+   * the foreground, and on Windows its shell is running something. A WSL shell's programs run inside the distro, and
+   * Windows doesn't list what a script starts in Git Bash (such as an npm-installed agent) under that shell, so in
+   * those two the last screen of an agent that quit passes too.
+   */
+  async seemsAtAgentPrompt(panelId: string): Promise<boolean> {
+    const terminal = this.terminals.get(panelId);
+    if (!terminal || terminal.destroying || !this.showsInputBox(terminal)) return false;
+    if (process.platform !== 'win32') return this.agentHasForeground(terminal);
+    if (terminal.isWSL || terminal.shellProcessName === 'bash') return true;
+    // A process table that can't be read says nothing either way, and on a busy PC one reading came back empty beside
+    // a running agent, so it takes two in a row to say that the agent quit.
+    const runsNothing = () => this.listShellPrograms(terminal.pty.pid).then(programs => programs.length === 0, () => false);
+    return !(await runsNothing() && await runsNothing());
   }
 
   /**

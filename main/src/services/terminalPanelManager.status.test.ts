@@ -65,6 +65,7 @@ interface StatusAccess {
   holdInitialInput(panelId: string): void;
   getProcessCwd(pid: number): Promise<string>;
   listShellPrograms(shellPid: number): Promise<number[]>;
+  readForegroundMembers(shellPid: number): Promise<{ pgid: number; members: string[] } | undefined>;
   endStaleProgramRecordsOnWindows(terminal: TerminalFixture['terminal']): void;
   scheduleAfterShellPrompt(pty: ResumeTerminal['pty'], callback: () => void): void;
   takeProgramResume(panel: ToolPanel, terminal: ResumeTerminal, shellType: string, use: boolean): Promise<string | undefined>;
@@ -1043,6 +1044,38 @@ describe('program status reports (OSC 7501)', () => {
     claude.data('\x1b]7501;state=clear\x07');
     await pollAgentStatus();
     expect((await claude.terminal.screenEmulator.refresh()).programStatus).toBeNull();
+  });
+
+  it('where the foreground can\'t be read, an agent seems at its prompt only while its input box shows and it hasn\'t quit', async () => {
+    let quit = false;
+    access.listShellPrograms = async () => quit ? [] : [4242];
+    const fixture = attach('claude');
+    const shellPid = fixture.terminal.pty.pid;
+    access.readForegroundMembers = async () => quit ? { pgid: shellPid, members: ['zsh'] } : { pgid: shellPid + 1, members: ['/opt/tools/claude'] };
+    const box = '─'.repeat(40);
+    fixture.data(`\x1b[2J\x1b[H${box}\r\n❯ \r\n${box}\r\n  ? for shortcuts`);
+    await pollAgentStatus();
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+
+    // Claude quit, and its last frame is still on screen.
+    quit = true;
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(false);
+    if (process.platform === 'win32') {
+      // One empty process list isn't proof: a busy PC gave one while the agent was running.
+      const lists = [[], [4242]];
+      access.listShellPrograms = async () => lists.shift() ?? [];
+      expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+      expect(await manager.seemsAtAgentPrompt('p')).toBe(false);
+      // An agent that a script started in Git Bash isn't listed under its shell, nor is a WSL tab's.
+      Object.assign(fixture.terminal, { shellProcessName: 'bash' });
+      expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+      Object.assign(fixture.terminal, { shellProcessName: undefined, isWSL: true });
+      expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+    }
+    quit = false;
+    fixture.data('\x1b[2J\x1b[Huser@pc:~/repo$ ');
+    await pollAgentStatus();
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(false);
   });
 
   it('on Windows, ends a running record once the shell is running nothing', async () => {

@@ -32,7 +32,7 @@ function screenLines(text: string): string[] {
 // transcript rule from reading as a box.
 const RULE = /^(?:─{3,}|─{2,}\s.*\s─{2,}|─{3,}\s.*|.*\s─{3,})$/u;
 
-function isRule(line: string | undefined): boolean {
+export function isRule(line: string | undefined): boolean {
   return line !== undefined && RULE.test(line);
 }
 
