@@ -1213,10 +1213,12 @@ window closed, and they move with the Session:
 - **The agent is stopped or the Session is paused:** Pane starts it, sends the
   message, and pauses a paused Session again afterwards.
 - **The agent runs in a terminal on Windows or in WSL, or with the isolated PTY
-  host on:** Pane can't see which program has the terminal there, so it sends the
-  run once the agent's input box is on screen and the shell is running something
-  (in WSL Pane can only check the input box). If the agent isn't ready within 30
-  seconds, the run fails and Pane types nothing.
+  host on:** Pane can't see as much of what runs in the terminal there, so it
+  sends the run once the agent's input box is on screen and the agent hasn't quit
+  (in WSL and Git Bash Pane can only check the input box). It waits up to 30
+  seconds for that; if no agent gets ready, the run fails and Pane types nothing.
+  If Pane can't see the agent take the message, the run fails and says so, and
+  Pane doesn't type it again by itself.
 - **The Session is snoozed:** the run goes out and the Session stays snoozed.
 - **The Session is archived:** its triggers are paused. Undo on the desktop,
   right after the archive, resumes them; a repeating run that was waiting for
