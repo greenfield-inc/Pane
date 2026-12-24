@@ -158,7 +158,7 @@ export async function connectSshRoute(host: string, dependencies: ConnectSshRout
     if (answer === 'refused') {
       throw new PaneError(
         'ERR_SSH_PORT_TAKEN',
-        `Pane is set up on ${host}, but what answers there on port ${remotePort} does not accept the new key, so ${host} is not linked. It is most likely the Pane app on ${host}, with phone access on, or a background host that has run since before Pane was updated there. The unused device "${dependencies.clientLabel}" stays in the host's list until you remove it there.`,
+        `Pane is set up on ${host}, but what answers there on port ${remotePort} does not accept the new key, so ${host} is not linked. It is most likely the Pane app on ${host}, with phone access on, or a background host that has run since before Pane was updated there. The unused device stays allowed there until you delete its entry "${dependencies.clientLabel}" under remoteDaemon.host.clients in ~/.pane_remote/config.json on ${host}; a running host reads that edit by itself.`,
         `On ${host}, update Pane to the newest version (an older one goes back to port 42137), then run "${command} --auto-listen-port", which gives this host a free port. If only Pane's background host runs there, run "npx --yes runpane@latest daemon repair --yes" instead: it restarts that host, which stops the agents and terminals in it. Then try again.`,
       );
     }

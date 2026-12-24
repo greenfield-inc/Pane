@@ -120,6 +120,9 @@ describe('connectSshRoute', () => {
     const saved: ComputerRoute[] = [];
     const { result, progress } = run(fakeHost({ node: 'v22.23.4', setupOutput: freshInstallOutput, acceptsKey: 'the other Pane\'s key' }), saved);
     await expect(result).rejects.toMatchObject({ code: 'ERR_SSH_PORT_TAKEN', message: expect.stringContaining('port 42137'), next: expect.stringContaining('--auto-listen-port') });
+    // Pane has no list of a background host's devices, so it names the entry and its file, never the key.
+    await expect(result).rejects.toThrow(/"parsas-mac" under remoteDaemon\.host\.clients in ~\/\.pane_remote\/config\.json on devbox/u);
+    await expect(result).rejects.not.toThrow(/pairing-token-1/u);
     expect(saved).toEqual([]);
     expect(progress.map(event => event.step)).not.toContain('linked');
   });
