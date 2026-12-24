@@ -8,6 +8,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Session, GitCommands, GitErrorDetails, AttachedImage, AttachedText } from '../types/session';
 import { getScriptTerminalTheme } from '../utils/terminalTheme';
 import { createVisibilityAwareInterval } from '../utils/performanceUtils';
+import { commitAll, useFailedCommit } from './useFailedCommit';
 import { useHotkey } from './useHotkey';
 import { useConfigStore } from '../stores/configStore';
 
@@ -56,8 +57,6 @@ export const useSessionView = (
   const [hasStash, setHasStash] = useState<boolean>(false);
   const [showCommitMessageDialog, setShowCommitMessageDialog] = useState(false);
   const [commitMessage, setCommitMessage] = useState('');
-  /** Commits that failed, by Pane. */
-  const [failedCommits, setFailedCommits] = useState<Readonly<Record<string, { message: string; error: string }>>>({});
   const [dialogType, setDialogType] = useState<'rebase' | 'squash' | 'commit'>('rebase');
   const [showGitErrorDialog, setShowGitErrorDialog] = useState(false);
   const [gitErrorDetails, setGitErrorDetails] = useState<GitErrorDetails | null>(null);
@@ -353,6 +352,9 @@ export const useSessionView = (
       cancelled = true;
     };
   }, [activeSessionId, activeSessionStatus, activeSessionOutputLength, activeSessionMessageLength, forceResetLoadingState]);
+
+  // After the effect above, which clears the Pane left behind's error on a switch.
+  const failedCommit = useFailedCommit(activeSession, setMergeError);
 
   // Consolidated effect for loading output
   useEffect(() => {
@@ -1066,23 +1068,12 @@ export const useSessionView = (
     const paneId = activeSession.id;
     setIsMerging(true);
     setMergeError(null);
-    setFailedCommits(({ [paneId]: _, ...others }) => others);
-    // The message comes back with the reason, in the Pane it was for: now if it is still open, else with its next Commit.
-    const failed = (error: string) => {
-      setMergeError(error);
-      setFailedCommits(commits => ({ ...commits, [paneId]: { message, error } }));
-      if (previousSessionIdRef.current !== paneId) return;
-      setDialogType('commit');
-      setShowCommitMessageDialog(true);
-    };
-    try {
-      const response = await API.sessions.gitStageAndCommit(paneId, message);
-      if (!response.success) failed(response.error || 'Failed to commit changes');
-    } catch (error) {
-      failed(error instanceof Error ? error.message : 'Failed to commit changes');
-    } finally {
-      setIsMerging(false);
-    }
+    const { success } = await commitAll(paneId, message);
+    setIsMerging(false);
+    // The message comes back in the Pane it was for: now if it is still open, else with its next Commit.
+    if (success || previousSessionIdRef.current !== paneId) return;
+    setDialogType('commit');
+    setShowCommitMessageDialog(true);
   };
 
   const handleSetUpstream = async (remoteBranch: string): Promise<boolean> => {
@@ -1182,10 +1173,12 @@ export const useSessionView = (
 
   const handleSquashAndRebaseToMain = async () => {
     if (!activeSession) return;
+    const paneId = activeSession.id;
 
     // Check if worktree needs to be rebased onto main first
     try {
       const changesResponse = await API.sessions.hasChangesToRebase(activeSession.id);
+      if (previousSessionIdRef.current !== paneId) return;
       if (changesResponse.success && changesResponse.data === true) {
         // Show warning that rebase is needed first
         setGitErrorDetails({
@@ -1203,6 +1196,8 @@ export const useSessionView = (
     }
 
     const defaultMessage = await generateDefaultCommitMessage();
+    // Over another Pane, the dialog would merge that one.
+    if (previousSessionIdRef.current !== paneId) return;
     setCommitMessage(defaultMessage);
     setDialogType('squash');
     setShouldSquash(true); // Default to squashing for cleaner merge
@@ -1553,7 +1548,7 @@ export const useSessionView = (
     showCommitMessageDialog,
     setShowCommitMessageDialog,
     commitMessage,
-    failedCommit: activeSession ? failedCommits[activeSession.id] : undefined,
+    failedCommit,
     setCommitMessage,
     dialogType,
     setDialogType,

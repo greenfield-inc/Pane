@@ -75,7 +75,7 @@ export const CommitMessageDialog: React.FC<CommitMessageDialogProps> = ({
       <ModalBody>
           <div className="space-y-4" onKeyDown={handleKeyDown}>
             {error && (
-              <div role="alert" className="select-text whitespace-pre-wrap rounded-md border border-status-error/30 bg-status-error/10 p-3 text-sm text-text-primary">
+              <div role="alert" className="max-h-40 overflow-auto select-text whitespace-pre-wrap rounded-md border border-status-error/30 bg-status-error/10 p-3 text-sm text-text-primary">
                 {error}
               </div>
             )}
