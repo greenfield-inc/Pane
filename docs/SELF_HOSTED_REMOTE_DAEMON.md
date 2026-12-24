@@ -126,7 +126,7 @@ The setup command:
 - emits the raw token only inside the one-time `pane-remote://...` import code
 - attempts to install and start a user-level daemon service (on Linux, it also
   enables lingering so the service keeps running after you log out). On macOS a
-  service that already runs, and its agents, are left alone
+  service that already runs for the same data folder, and its agents, are left alone
 - prints the manual daemon command if service setup is unavailable
 - detects Tailscale Serve where possible and otherwise prints an SSH local-forward command
 
