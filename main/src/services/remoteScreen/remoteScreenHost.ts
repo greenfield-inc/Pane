@@ -72,7 +72,13 @@ export interface ScreenNotice {
 export interface ScreenDevice {
   id: string;
   label: string;
+  kind: 'phone' | 'computer';
+  /** Whether it may still have the screen, by this Mac's settings now. */
+  allowed(): boolean;
 }
+
+/** The two switches in Settings › Advanced: `remoteScreenEnabled` and `remoteScreenComputersEnabled`. */
+export type ScreenSwitches = Record<ScreenDevice['kind'], boolean>;
 
 interface Ticket {
   device: ScreenDevice;
@@ -92,21 +98,23 @@ export class RemoteScreenHost {
     private readonly platform: ScreenPlatform,
     private readonly notice: ScreenNotice,
     private readonly now: () => number = Date.now,
-    /** Settings › Advanced › Use this Mac from your phone or another Mac (`remoteScreenEnabled`). Off: no tickets, no helper, no card. */
-    private on = false,
+    /** Off for a kind of device: no tickets, no helper, no card. */
+    private switches: ScreenSwitches = { phone: false, computer: false },
   ) {}
 
-  get enabled(): boolean {
-    return this.on;
+  enabledFor(kind: ScreenDevice['kind']): boolean {
+    return this.switches[kind];
   }
 
-  /** Follows the setting. Turning it off ends a screen in use, letting go of anything the phone held. */
-  setEnabled(on: boolean): void {
-    if (on === this.on) return;
-    this.on = on;
-    if (on) return;
-    this.tickets.clear();
-    this.current?.end('stopped', 'Turned off on the Mac.');
+  /** This Mac's settings changed: a device they no longer allow loses the screen and its unused tickets at once. */
+  settingsChanged(switches: ScreenSwitches): void {
+    this.switches = switches;
+    for (const [key, { device }] of this.tickets) if (!this.allows(device)) this.tickets.delete(key);
+    if (this.current && !this.allows(this.current.device)) this.current.end('stopped', 'Turned off on the Mac.');
+  }
+
+  private allows(device: ScreenDevice): boolean {
+    return this.switches[device.kind] && device.allowed();
   }
 
   /** Whether the screen could open now: `open`'s answer without a ticket. */
@@ -126,12 +134,12 @@ export class RemoteScreenHost {
     return { ok: true, ticket, permissions, ...(using && using.id !== device.id && { usedBy: using.label }) };
   }
 
-  /** The device a ticket was given to, once; null when it is unknown, used or too old. */
+  /** The device a ticket was given to, once; null when it is unknown, used, too old, or its device isn't allowed any more. */
   redeem(ticket: string | null): ScreenDevice | null {
-    if (!ticket || !this.on) return null;
+    if (!ticket) return null;
     const found = this.tickets.get(ticket);
     this.tickets.delete(ticket);
-    return found && found.expires > this.now() ? found.device : null;
+    return found && found.expires > this.now() && this.allows(found.device) ? found.device : null;
   }
 
   attach(socket: ScreenSocket, device: ScreenDevice): void {

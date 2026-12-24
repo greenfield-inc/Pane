@@ -590,9 +590,10 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     expect(a.getConfig().sessionGroupsEnabled).toBe(false);
     expect(a.getConfig().notesEnabled).toBe(true);
 
-    await a.updateConfig({ remoteScreenEnabled: true });
+    await a.updateConfig({ remoteScreenEnabled: true, remoteScreenComputersEnabled: true });
     await settled();
     expect(b.getConfig().remoteScreenEnabled).toBe(false);
+    expect(b.getConfig().remoteScreenComputersEnabled).toBe(false);
     expect(a.getConfig().remoteScreenEnabled).toBe(true);
   });
 

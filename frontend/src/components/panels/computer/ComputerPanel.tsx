@@ -210,8 +210,8 @@ const Centered = ({ children }: { children: ReactNode }) => <div className="poin
 function SetupCard({ name, phase: { need, permissions } }: { name: string; phase: Extract<ComputerPhase, { kind: 'setup' }> }) {
   const steps = [
     { title: 'Full access', detail: 'It lets this computer use it, not only look.', done: need !== 'access' },
-    ...(need === 'yours' ? [{ title: 'This is my computer', detail: 'In Settings › Remote Access › Computers there, expand this computer and turn it on.', done: false }] : []),
-    ...(need === 'switch' ? [{ title: 'Use this Mac from your phone or another Mac', detail: 'In Settings › Advanced there.', done: false }] : []),
+    ...(need === 'yours' ? [{ title: 'This is my computer', detail: 'In Settings › Remote Access › Computers there, expand this computer and turn it on. Not listed? Link the two again there.', done: false }] : []),
+    ...(need === 'switch' ? [{ title: 'Use this Mac from your other computers', detail: 'In Settings › Advanced there.', done: false }] : []),
     { title: 'Screen Recording', detail: 'So Pane can show the screen.', done: permissions?.screenRecording === true },
     { title: 'Accessibility', detail: 'So your pointer and keys work there.', done: permissions?.accessibility === true },
   ];

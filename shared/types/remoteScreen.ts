@@ -20,6 +20,10 @@ export interface RemoteScreenPermissions {
   accessibility: boolean;
 }
 
+/** What Pane on a computer sends with `open` and `check`, so the host never takes it for a phone. */
+export const FROM_COMPUTER = { from: 'computer' } as const;
+export const fromComputerSchema = boundary.object({ from: boundary.literal('computer') });
+
 /** `remote-screen:open`'s answer. `usedBy` names another device that has the screen now; using the ticket takes it over. */
 export type RemoteScreenOpenResult =
   | { ok: true; ticket: string; permissions: RemoteScreenPermissions; usedBy?: string }

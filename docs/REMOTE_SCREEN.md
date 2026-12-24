@@ -13,11 +13,13 @@ keyboard, emoji and other languages included. A row above the keyboard has esc, 
 (each held for the next key, so ⌘ then a is ⌘A) and the arrows (`screenKeys.ts`). A paired
 keyboard, Speak and Paste work too.
 
-It is experimental and off on every Mac until turned on in Settings › Advanced › Use this Mac
-from your phone or another Mac (`remoteScreenEnabled`). The Mac advertises it to phones in
+It is experimental and off on every Mac until turned on in Settings › Advanced, which has a switch for
+each kind of device: Use this Mac from your phone (`remoteScreenEnabled`) and Use this Mac from your
+other computers (`remoteScreenComputersEnabled`). The Mac advertises the phone's to phones in
 `remote:pwa-affordances` (`remoteScreen`), so a computer with it off, or on older Pane, shows no
-screen button. Off, the Mac refuses `remote-screen:open` with `ERR_REMOTE_SCREEN_OFF` and starts
-nothing; turning it off ends a screen in use and voids unused tickets.
+screen button. With its switch off, a device's `remote-screen:open` is refused with
+`ERR_REMOTE_SCREEN_OFF` and nothing starts; turning one off ends that kind's screen in use and voids
+its unused tickets.
 
 ## The way in
 
@@ -44,6 +46,8 @@ closes like a browser tab. Minimize turns it into a small live picture over ever
   and one canvas for each. The tab shown or clicked last has the canvas; other tabs of that computer
   say Paused over their last picture. Closing the last tab ends the connection at once. A tab that is
   only out of view keeps it for 15 seconds, so switching Sessions doesn't drop it.
+- **Stopped there.** After Stop on the other Mac the tab stays stopped, over a restart too, until the
+  person presses Open again or picks the computer in the plus menu.
 - **In use elsewhere.** A screen a phone or another Mac has is never taken by itself: the tab says who
   has it, with Use it here.
 - **The keyboard** goes to the computer while its picture has focus (`computerKeyboard.ts`), Pane's own
@@ -60,18 +64,21 @@ them crash on an unknown kind. Newer ones show a line saying where the screen is
 ## How it travels
 
 1. The device calls `remote-screen:open`. A full-access phone, or a full-access linked computer this
-   Mac knows as its owner's (This is my computer), gets a single-use ticket, good for 30 seconds
-   (`main/src/daemon/httpApiServer.ts`). `remote-screen:check` gives the same answer without a ticket,
-   for "Set up" in the plus menu. Everyone else is refused: a Read only link gets `ERR_READ_ONLY_ACCESS`,
-   any other computer `ERR_REMOTE_SCREEN_NOT_YOURS`, an agent's call `ERR_REMOTE_SCREEN_AGENT`, and
-   any caller without a link's own token (the Tailscale workspace listener, or a local caller with
-   pairing off) `ERR_REMOTE_SCREEN_PHONES_ONLY`.
+   Mac knows as its owner's (`ownerOf`: This is my computer, or the owner's own Tailscale login), gets a
+   single-use ticket, good for 30 seconds (`main/src/daemon/httpApiServer.ts`). `remote-screen:check`
+   gives the same answer without a ticket, for "Set up" in the plus menu. Pane on a computer says it is
+   one (`FROM_COMPUTER`), so it always needs to be the owner's, whichever way it was linked. Everyone
+   else is refused: a Read only link gets `ERR_READ_ONLY_ACCESS`, any other computer
+   `ERR_REMOTE_SCREEN_NOT_YOURS`, an agent's call `ERR_REMOTE_SCREEN_AGENT`, and any caller without a
+   link's own token (the Tailscale workspace listener, or a local caller with pairing off)
+   `ERR_REMOTE_SCREEN_PHONES_ONLY`.
 2. The phone's web view (`native/screen-web/page.ts`, bundled by
    `node native/scripts/build-screen-web.mjs`) opens a WebSocket at `/screen?ticket=…` on the route
    the app's other requests take: the same Wi-Fi, else the direct (iroh) connection's loopback port,
    else the relay. Each TCP connection is its own QUIC stream, so the screen never holds up chats.
    The ticket stands in for the token, which a web view can't put in a header, and the socket
-   closes within a heartbeat when the phone is removed.
+   closes within a heartbeat when the device is removed, and at once when a setting stops allowing
+   it, such as This is my computer turned off.
 3. On the Mac, `main/src/services/remoteScreen/` starts the `pane-screen` helper
    (`screen-helper/main.swift`): ScreenCaptureKit films the main display, the hardware H.264
    encoder squeezes it in low-latency mode, and CGEvent moves the pointer and types. It sends a

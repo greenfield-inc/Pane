@@ -48,7 +48,8 @@ describe('ScreenInput', () => {
   it('lets go of held keys when the phone leaves', () => {
     const input = new ScreenInput(display);
     input.map({ t: 'key', code: 'ShiftLeft', down: true });
-    expect(input.release()).toEqual([{ t: 'key', keycode: 0x38, down: false, flags: 0 }]);
+    input.map({ t: 'key', code: 'ArrowDown', down: true });
+    expect(input.release()).toEqual([{ t: 'key', keycode: 0x38, down: false, flags: 0 }, { t: 'key', keycode: 0x7d, down: false, flags: 0 }]);
     expect(input.release()).toEqual([]);
   });
 

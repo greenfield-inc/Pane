@@ -89,7 +89,7 @@ test('a computer that isn’t set up says what is missing, and opens by itself a
   await start(page, { answers: { studio: { state: 'refused', code: 'ERR_REMOTE_SCREEN_OFF', message: '' } } });
   await add(page);
   await expect(page.getByTestId('computer-setup')).toContainText('Set up studio-mac once');
-  await expect(page.getByTestId('computer-setup')).toContainText('Use this Mac from your phone or another Mac');
+  await expect(page.getByTestId('computer-setup')).toContainText('Use this Mac from your other computers');
   await page.evaluate(() => { window.standIn.answers = {}; });
   await expect(live(page)).toBeVisible({ timeout: 8_000 });
 });
@@ -243,6 +243,21 @@ test('Stop on the other computer ends it until it is opened again', async ({ pag
   await openStudio(page);
   await page.evaluate(() => window.standIn.say({ machineId: 'studio', t: 'line', line: { t: 'ended', reason: 'stopped' } }));
   await expect(page.getByText('Stopped on studio-mac')).toBeVisible();
+  await openSession(page, 'speed');
+  await openSession(page, 'sale');
+  await expect(page.getByText('Stopped on studio-mac')).toBeVisible();
+  expect((await log(page)).filter(line => line.startsWith('open'))).toHaveLength(1);
   await page.getByRole('button', { name: 'Open again' }).click();
   await expect(live(page)).toBeVisible();
+});
+
+test('picking an open computer brings it back when the split is closed', async ({ page }) => {
+  await start(page);
+  await openStudio(page);
+  await page.getByRole('button', { name: 'Close split' }).click();
+  await expect(tab(page)).toHaveCount(0);
+  await add(page);
+  await expect(live(page)).toBeVisible();
+  await expect(tab(page)).toHaveCount(1);
+  expect(await log(page)).toEqual(['open studio']);
 });

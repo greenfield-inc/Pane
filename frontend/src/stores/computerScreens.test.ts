@@ -10,7 +10,7 @@ const machine = (change: Partial<MachineState> = {}): MachineState => ({ id: 'st
 const permissions = { screenRecording: true, accessibility: true };
 const OPEN: ComputerScreenAnswer = { state: 'open', permissions };
 
-function setup(answers: ComputerScreenAnswer[] = []) {
+function setup(answers: ComputerScreenAnswer[] = [], stopped: string[] = []) {
   let hear: (event: ComputerScreenEvent) => void = () => undefined;
   let machines: (list: MachineState[]) => void = () => undefined;
   let deleted: (panelId: string) => void = () => undefined;
@@ -24,10 +24,11 @@ function setup(answers: ComputerScreenAnswer[] = []) {
     api: () => api,
     // SAFETY: the store only hands the canvas on.
     createPlayer: () => ({ canvas: {} as HTMLCanvasElement, show: () => undefined, close: () => undefined }),
+    stopped: { read: () => stopped, write: (ids) => { stopped = ids; } },
     watch: (onMachines, onDeleted) => { machines = onMachines; deleted = onDeleted; onMachines([machine()]); },
   });
   return {
-    api, screens,
+    api, screens, stopped: () => stopped,
     hear: (event: Omit<Extract<ComputerScreenEvent, { t: 'line' }>, 'machineId'> | { t: 'closed' } | { t: 'picture'; data: ArrayBuffer }) => hear({ machineId: 'studio', ...event }),
     picture: () => hear({ machineId: 'studio', t: 'picture', data: new ArrayBuffer(0) }),
     machines: (list: MachineState[]) => machines(list),
@@ -108,13 +109,36 @@ describe('one live picture per computer', () => {
     expect(t.api.open).toHaveBeenCalledTimes(2);
   });
 
-  it('stays stopped after Stop on the other computer, until asked again', async () => {
+  it('stays stopped after Stop on the other computer, in every tab and over a restart, until the person opens it', async () => {
     const t = setup();
-    t.screens.show(STUDIO, SALE);
+    const leave = t.screens.show(STUDIO, SALE);
     await flush();
     t.hear({ t: 'line', line: { t: 'ended', reason: 'stopped' } });
+    leave();
+    await vi.advanceTimersByTimeAsync(2 * HIDDEN_FOR_MS);
+    t.screens.show(STUDIO, SPEED);
+    t.machines([machine({ status: 'offline' })]);
+    t.machines([machine()]);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(t.studio().phase).toMatchObject({ kind: 'stopped', title: 'Stopped on studio-mac' });
+    expect(t.api.open).toHaveBeenCalledTimes(1);
+
+    const restarted = setup([], t.stopped());
+    restarted.screens.show(STUDIO, SALE);
+    await flush();
+    expect(restarted.studio().phase).toMatchObject({ kind: 'stopped' });
+    expect(restarted.api.open).not.toHaveBeenCalled();
+    restarted.screens.retry(STUDIO.installId);
+    await flush();
+    expect(restarted.api.open).toHaveBeenCalledTimes(1);
+    expect(restarted.stopped()).toEqual([]);
+  });
+
+  it('opens a stopped one again when it is picked in the plus menu', async () => {
+    const t = setup([], [STUDIO.installId]);
+    t.screens.show(STUDIO, SALE);
+    t.screens.picked(STUDIO.installId);
+    await flush();
     expect(t.api.open).toHaveBeenCalledTimes(1);
   });
 

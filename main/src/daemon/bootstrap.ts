@@ -841,11 +841,12 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       return tailnet && workspaceHost.getAccess().visibility !== 'off' ? { dnsName: tailnet.dnsName, machineName: tailnet.machineName, port: WORKSPACE_HTTPS_PORT } : null;
     },
   });
-  // A phone with full access may show this Mac's screen (docs/REMOTE_SCREEN.md).
+  // A phone, or the person's own computer, with full access may show this Mac's screen (docs/REMOTE_SCREEN.md).
   if (mode === 'desktop' && process.platform === 'darwin') {
     const appearanceArguments = () => buildWindowAppearanceOptions(normalizeAppearance(configManager.getConfig()).appearance, false, {}).additionalArguments;
-    const screenHost = new RemoteScreenHost(macScreenPlatform(line => logger.info(line)), screenNoticeWindow(appearanceArguments), Date.now, configManager.getConfig().remoteScreenEnabled === true);
-    configManager.on('config-updated', (config: { remoteScreenEnabled?: boolean }) => screenHost.setEnabled(config.remoteScreenEnabled === true));
+    const screenSwitches = (config: AppConfig) => ({ phone: config.remoteScreenEnabled === true, computer: config.remoteScreenComputersEnabled === true });
+    const screenHost = new RemoteScreenHost(macScreenPlatform(line => logger.info(line)), screenNoticeWindow(appearanceArguments), Date.now, screenSwitches(configManager.getConfig()));
+    configManager.on('config-updated', (config: AppConfig) => screenHost.settingsChanged(screenSwitches(config)));
     setRemoteScreenHost(screenHost);
   }
   if (relayHost) {

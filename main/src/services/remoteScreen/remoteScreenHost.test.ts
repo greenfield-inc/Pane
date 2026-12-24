@@ -1,10 +1,11 @@
 import { EventEmitter } from 'events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RemoteScreenPermissions } from '../../../../shared/types/remoteScreen';
-import { RemoteScreenHost, type ScreenHelperEvents, type ScreenSocket, type ScreenNotice, type ScreenPlatform } from './remoteScreenHost';
+import { RemoteScreenHost, type ScreenDevice, type ScreenHelperEvents, type ScreenSocket, type ScreenNotice, type ScreenPlatform } from './remoteScreenHost';
 import type { HelperCommand } from './screenInput';
 
-const DUO = { id: 'duo', label: 'iPhone Duo' };
+const DUO: ScreenDevice = { id: 'duo', label: 'iPhone Duo', kind: 'phone', allowed: () => true };
+const BOTH = { phone: true, computer: true };
 
 class FakeSocket extends EventEmitter {
   readonly OPEN = 1;
@@ -34,16 +35,16 @@ function setup(initial: RemoteScreenPermissions = { screenRecording: true, acces
   };
   const notice = { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() } satisfies ScreenNotice;
   let now = 1_000;
-  const host = new RemoteScreenHost(platform, notice, () => now, true);
+  const host = new RemoteScreenHost(platform, notice, () => now, BOTH);
   return {
     host, notice, helpers, turnedOn,
     setPermissions: (next: RemoteScreenPermissions) => { permissions = next; },
     setAway: (next: boolean) => { away = next; },
     advance: (ms: number) => { now += ms; },
-    attach: (label = 'iPhone Duo') => {
+    attach: (label = 'iPhone Duo', device: Partial<ScreenDevice> = {}) => {
       const socket = new FakeSocket();
       // SAFETY: ScreenSocket's `on` is ws's overloaded one; FakeSocket's EventEmitter `on` takes the same events.
-      host.attach(socket as ScreenSocket, { id: label, label });
+      host.attach(socket as ScreenSocket, { ...DUO, id: label, label, ...device });
       return socket;
     },
   };
@@ -180,12 +181,56 @@ describe('RemoteScreenHost viewers', () => {
     const helper = t.helpers[0];
     helper.events.onLine({ t: 'hello', width: 100, height: 100, bounds: { x: 0, y: 0, w: 100, h: 100 } });
     socket.emit('message', Buffer.from(JSON.stringify({ t: 'down', x: 0.2, y: 0.3, button: 'left' })), false);
-    t.host.setEnabled(false);
+    t.host.settingsChanged({ phone: false, computer: true });
     expect(socket.lines().at(-1)).toEqual({ t: 'ended', reason: 'stopped', message: 'Turned off on the Mac.' });
     expect(helper.commands.at(-1)).toEqual({ t: 'mouse', kind: 'up', x: 20, y: 30, button: 'left', count: 1 });
     expect(helper.stopped).toBe(true);
     expect(t.notice.hide).toHaveBeenCalled();
     expect(t.host.redeem(unused.ticket)).toBeNull();
+  });
+
+  it('has a switch for phones and one for computers, and each ends only its own', async () => {
+    const t = setup();
+    const laptop = t.attach('travel-laptop', { kind: 'computer' });
+    t.host.settingsChanged({ phone: false, computer: true });
+    expect(laptop.readyState).toBe(1);
+    expect([t.host.enabledFor('phone'), t.host.enabledFor('computer')]).toEqual([false, true]);
+    t.host.settingsChanged({ phone: true, computer: false });
+    expect(laptop.lines().at(-1)).toMatchObject({ t: 'ended', reason: 'stopped' });
+  });
+
+  it('checks who has it again as settings change', async () => {
+    const t = setup();
+    let marked = true;
+    const laptop: ScreenDevice = { id: 'laptop', label: 'travel-laptop', kind: 'computer', allowed: () => marked };
+    const unused = await t.host.open(laptop);
+    if (!unused.ok) throw new Error('expected a ticket');
+    const socket = t.attach('travel-laptop', laptop);
+    await vi.advanceTimersByTimeAsync(0);
+    t.host.settingsChanged(BOTH);
+    expect(socket.readyState).toBe(1);
+    marked = false;
+    t.host.settingsChanged(BOTH);
+    expect(socket.lines().at(-1)).toMatchObject({ t: 'ended', reason: 'stopped' });
+    expect(t.helpers[0].stopped).toBe(true);
+    marked = true;
+    expect(t.host.redeem(unused.ticket)).toBeNull();
+  });
+
+  it.each(['the viewer leaves', 'Stop', 'the switch', 'another device', 'the Mac'])('lets go of every held key when %s ends it', async (by) => {
+    const t = setup();
+    const socket = t.attach();
+    await vi.advanceTimersByTimeAsync(0);
+    const [helper] = t.helpers;
+    for (const code of ['ShiftLeft', 'ArrowDown', 'KeyA']) socket.emit('message', Buffer.from(JSON.stringify({ t: 'key', code, down: true })), false);
+    socket.emit('message', Buffer.from(JSON.stringify({ t: 'key', code: 'KeyA', down: false })), false);
+    helper.commands.length = 0;
+    if (by === 'the viewer leaves') socket.emit('close');
+    else if (by === 'Stop') t.host.stop();
+    else if (by === 'the switch') t.host.settingsChanged({ phone: false, computer: false });
+    else if (by === 'another device') t.attach('Pocket phone');
+    else helper.events.onLine({ t: 'ended', reason: 'sleep' });
+    expect(helper.commands).toEqual([{ t: 'key', keycode: 0x38, down: false, flags: 0 }, { t: 'key', keycode: 0x7d, down: false, flags: 0 }]);
   });
 
   it('passes on why the helper ended, such as the lid closing', async () => {

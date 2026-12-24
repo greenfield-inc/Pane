@@ -209,6 +209,7 @@ export class ConfigManager extends EventEmitter {
       sessionGroupsEnabled: false,
       sessionWorkersEnabled: false,
       remoteScreenEnabled: false,
+      remoteScreenComputersEnabled: false,
       todosEnabled: false,
       // Startup turns it on (PROFILES_TURNED_ON); off here, so a config.json Pane can't read leaves it off.
       sessionProfilesEnabled: false,

@@ -2,7 +2,7 @@ import { EventEmitter } from 'events';
 import { describe, expect, it, vi } from 'vitest';
 import { PaneError } from '../../../shared/paneError';
 import type { ComputerScreenEvent } from '../../../shared/types/computerScreen';
-import { REMOTE_SCREEN_COMMANDS } from '../../../shared/types/remoteScreen';
+import { FROM_COMPUTER, REMOTE_SCREEN_COMMANDS } from '../../../shared/types/remoteScreen';
 import type { JsonObject, JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { ComputerScreens } from './computerScreens';
 
@@ -66,7 +66,7 @@ describe('ComputerScreens', () => {
   it('says why a computer refused, and checks without opening', async () => {
     const { screens, invokeOn, openScreenStream } = setup(async () => { throw new PaneError('ERR_REMOTE_SCREEN_OFF', 'Turned off on it.', 'Turn it on.'); });
     expect(await screens.check('studio')).toMatchObject({ state: 'refused', code: 'ERR_REMOTE_SCREEN_OFF' });
-    expect(invokeOn).toHaveBeenCalledWith('studio', REMOTE_SCREEN_COMMANDS.check, [], expect.any(Number));
+    expect(invokeOn).toHaveBeenCalledWith('studio', REMOTE_SCREEN_COMMANDS.check, [FROM_COMPUTER], expect.any(Number));
     expect(openScreenStream).not.toHaveBeenCalled();
   });
 

@@ -59,6 +59,8 @@ interface ScreenPlayer {
 export interface ComputerScreensDeps {
   api(): ComputerScreensApi | undefined;
   createPlayer(send: (input: ComputerScreenInput) => void, resized: (size: { w: number; h: number }) => void): ScreenPlayer;
+  /** Install ids of the computers whose screen was stopped there, kept over a restart. */
+  stopped: { read(): string[]; write(ids: string[]): void };
   /** Hears every saved machine's state, and each closed tab. */
   watch(onMachines: (machines: MachineState[]) => void, onPanelDeleted: (panelId: string) => void): void;
 }
@@ -115,6 +117,12 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     screens[id] ? { screens: { ...screens, [id]: { ...screens[id], ...change } } } : {}
   ));
   const without = <Value>(record: Record<string, Value>, key: string) => Object.fromEntries(Object.entries(record).filter(([other]) => other !== key));
+  /** What a screen nothing connects to shows. One stopped at the other computer stays so until the person opens it. */
+  const resting = (id: string, name: string): ComputerPhase => (deps.stopped.read().includes(id)
+    ? { kind: 'stopped', title: `Stopped on ${name}`, message: 'Someone there pressed Stop, or turned it off.', retry: true }
+    : { kind: 'idle' });
+  /** The person opened it. */
+  const opened = (id: string) => deps.stopped.write(deps.stopped.read().filter(other => other !== id));
   const phaseOf = (id: string) => store.getState().screens[id]?.phase.kind;
   const machineOf = (id: string) => store.getState().machines.find(machine => machine.installId === id);
   const shown = (id: string) => (links.get(id)?.views.length ?? 0) > 0 || id in store.getState().minimized;
@@ -127,7 +135,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
       player: deps.createPlayer(input => { if (made.machineId) deps.api()?.send(made.machineId, input); }, size => patch(id, { size })),
     };
     links.set(id, made);
-    store.setState(({ screens }) => ({ screens: { ...screens, [id]: { name, phase: { kind: 'idle' }, size: null, live: null } } }));
+    store.setState(({ screens }) => ({ screens: { ...screens, [id]: { name, phase: resting(id, name), size: null, live: null } } }));
     return made;
   }
 
@@ -228,7 +236,10 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
       const { reason, message, by } = event.line;
       at.droppedAt = null;
       if (reason === 'replaced') disconnect(id, { kind: 'used', by: by ?? 'Another device' });
-      else if (reason === 'stopped') disconnect(id, { kind: 'stopped', title: `Stopped on ${name}`, message: 'Someone there pressed Stop, or turned it off.', retry: true });
+      else if (reason === 'stopped') {
+        deps.stopped.write([...new Set([...deps.stopped.read(), id])]);
+        disconnect(id, resting(id, name));
+      }
       else if (reason === 'lid') disconnect(id, { kind: 'stopped', title: `${name}’s lid is closed`, message: 'Open the lid, then try again.', retry: true });
       else if (reason === 'sleep') disconnect(id, { kind: 'stopped', title: `${name} is asleep`, message: 'Wake it there, then try again.', retry: true });
       else disconnect(id, { kind: 'stopped', title: `${name}’s screen stopped`, message: message ?? 'Try again.', retry: true });
@@ -251,7 +262,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     if (!at) return;
     clearTimeout(at.idle);
     at.droppedAt = null;
-    disconnect(id, { kind: 'idle' });
+    disconnect(id, resting(id, store.getState().screens[id]?.name ?? ''));
   }
 
   /** A tab closed. The last one showing a computer ends its connection at once. */
@@ -311,7 +322,17 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     },
     /** "Use it here": takes the screen from the device that has it. */
     takeOver: (id: string) => { void connect(id, true); },
-    retry: (id: string) => { void connect(id, false); },
+    retry(id: string): void {
+      opened(id);
+      void connect(id, false);
+    },
+    /** Picked in the plus menu: one stopped before opens with its tab. */
+    picked(id: string): void {
+      opened(id);
+      if (phaseOf(id) !== 'stopped') return;
+      patch(id, { phase: { kind: 'idle' } });
+      settle(id);
+    },
     send(id: string, input: ComputerScreenInput): void {
       const machineId = links.get(id)?.machineId;
       if (machineId) deps.api()?.send(machineId, input);
@@ -346,6 +367,14 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   };
 }
 
+/** A list of install ids kept on this device. */
+function storedIds(key: string) {
+  return {
+    read: () => (window.localStorage.getItem(key) ?? '').split('\n').filter(Boolean),
+    write: (ids: string[]) => window.localStorage.setItem(key, ids.join('\n')),
+  };
+}
+
 export const computerScreens = createComputerScreens({
   api: () => window.electronAPI?.computerScreens,
   createPlayer: (send, resized) => {
@@ -354,6 +383,7 @@ export const computerScreens = createComputerScreens({
     const pictures = createScreenPictures({ canvas, send: message => { if (message.t !== 'keys' && message.t !== 'clipboard') send(message); }, sharpness: () => 'full', resized });
     return { canvas, show: pictures.show, close: pictures.close };
   },
+  stopped: storedIds('pane.computer-screens.stopped'),
   watch: (onMachines, onPanelDeleted) => {
     const { machines, events } = window.electronAPI;
     void machines.list().then(onMachines).catch(() => undefined);
@@ -377,13 +407,13 @@ export function computerOf(panel: ToolPanel): ComputerPanelState | null {
   return panel.type === 'computer' ? panel.state.customState as ComputerPanelState : null;
 }
 
-const RECENT_KEY = 'pane.computer-screens.recent';
+const recent = storedIds('pane.computer-screens.recent');
 
 /** Install ids of the computers opened on this device, newest first. */
 export function recentComputers(): string[] {
-  return (window.localStorage.getItem(RECENT_KEY) ?? '').split('\n').filter(Boolean);
+  return recent.read();
 }
 
 export function rememberComputer(installId: string): void {
-  window.localStorage.setItem(RECENT_KEY, [installId, ...recentComputers().filter(id => id !== installId)].slice(0, 20).join('\n'));
+  recent.write([installId, ...recentComputers().filter(id => id !== installId)].slice(0, 20));
 }

@@ -53,7 +53,7 @@ const fraction = (value: number) => Math.min(1, Math.max(0, value));
 
 /**
  * Turns one phone's messages into helper commands for the display at `bounds`. It keeps which
- * modifier keys the phone holds, so Command-C from a paired keyboard arrives as Command-C.
+ * keys the phone holds, so Command-C from a paired keyboard arrives as Command-C.
  * Returns no commands for a message that means nothing here (an unknown key, a NaN point).
  */
 export class ScreenInput {
@@ -100,10 +100,8 @@ export class ScreenInput {
       case 'key': {
         const keycode = KEYCODES.get(message.code);
         if (keycode === undefined) return [];
-        if (MODIFIER_FLAGS.has(message.code)) {
-          if (message.down) this.held.add(message.code);
-          else this.held.delete(message.code);
-        }
+        if (message.down) this.held.add(message.code);
+        else this.held.delete(message.code);
         // Each flag is its own bit, and left and right share one, so adding the distinct ones sets them.
         const bits = new Set([...this.held].map(code => MODIFIER_FLAGS.get(code) ?? 0));
         if (NAVIGATION_KEYS.has(message.code)) bits.add(NAVIGATION_FLAGS);

@@ -2,6 +2,7 @@ import type WebSocket from 'ws';
 import { PaneError } from '../../../shared/paneError';
 import type { ComputerScreenAnswer, ComputerScreenEvent } from '../../../shared/types/computerScreen';
 import {
+  FROM_COMPUTER,
   REMOTE_SCREEN_COMMANDS,
   remoteScreenCheckSchema,
   remoteScreenLineSchema,
@@ -43,7 +44,7 @@ export class ComputerScreens {
 
   async check(machineId: string): Promise<ComputerScreenAnswer> {
     return this.ask(async () => {
-      const answer = decodeBoundary(await this.deps.machines.invokeOn(machineId, REMOTE_SCREEN_COMMANDS.check, [], OPEN_TIMEOUT_MS), remoteScreenCheckSchema);
+      const answer = decodeBoundary(await this.deps.machines.invokeOn(machineId, REMOTE_SCREEN_COMMANDS.check, [FROM_COMPUTER], OPEN_TIMEOUT_MS), remoteScreenCheckSchema);
       return answer.ok ? { state: 'open', permissions: answer.permissions } : { state: 'refused', code: answer.reason, message: answer.message };
     });
   }
@@ -53,7 +54,7 @@ export class ComputerScreens {
     const mine = Symbol(machineId);
     this.opening.set(machineId, mine);
     return this.ask(async () => {
-      const answer = decodeBoundary(await this.deps.machines.invokeOn(machineId, REMOTE_SCREEN_COMMANDS.open, [], OPEN_TIMEOUT_MS), remoteScreenOpenSchema);
+      const answer = decodeBoundary(await this.deps.machines.invokeOn(machineId, REMOTE_SCREEN_COMMANDS.open, [FROM_COMPUTER], OPEN_TIMEOUT_MS), remoteScreenOpenSchema);
       if (!answer.ok) return { state: 'refused', code: answer.reason, message: answer.message };
       if (this.opening.get(machineId) !== mine) return { state: 'refused', code: 'closed', message: 'It was closed before it opened.' };
       if (answer.usedBy !== undefined && !takeOver) return { state: 'used', by: answer.usedBy };

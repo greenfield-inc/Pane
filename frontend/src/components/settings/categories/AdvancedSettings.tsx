@@ -166,7 +166,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone or another Mac' : ''} and Attention inbox, which stay as set on each computer.`}>
+      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone, Use this Mac from your other computers' : ''} and Attention inbox, which stay as set on each computer.`}>
         <SettingRow
           settingId="mission-control"
           label="Mission Control"
@@ -218,14 +218,28 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         {platform === 'darwin' && (
           <SettingRow
             settingId="remote-screen"
-            label="Use this Mac from your phone or another Mac (experimental)"
-            description="Your phones linked with Full access get a screen button that shows this Mac full screen, to tap, type and scroll, and your own other computers linked with Full access can open its screen as a tab in a Session. Turning it off ends a screen in use. It applies to this Mac only, never to your other computers, since it hands control of this Mac to them."
+            label="Use this Mac from your phone (experimental)"
+            description="Phones linked with Full access get a screen button that shows this Mac full screen, to tap, type and scroll. Turning it off ends a screen in use. It applies to this Mac only, never to your other computers, since it hands control of this Mac to your phone."
             saveState={persistence.saveStates['remote-screen']}
           >
             <ImmediateToggle
-              label="Use this Mac from your phone or another Mac"
+              label="Use this Mac from your phone"
               value={config.remoteScreenEnabled === true}
               onSave={(value) => persistence.saveConfig('remote-screen', { remoteScreenEnabled: value })}
+            />
+          </SettingRow>
+        )}
+        {platform === 'darwin' && (
+          <SettingRow
+            settingId="remote-screen-computers"
+            label="Use this Mac from your other computers (experimental)"
+            description="Computers linked with Full access that are yours can open this Mac’s screen as a tab in Pane, and use its pointer, keyboard and copied text. Turning it off ends a screen in use. It applies to this Mac only, since it hands control of this Mac to them."
+            saveState={persistence.saveStates['remote-screen-computers']}
+          >
+            <ImmediateToggle
+              label="Use this Mac from your other computers"
+              value={config.remoteScreenComputersEnabled === true}
+              onSave={(value) => persistence.saveConfig('remote-screen-computers', { remoteScreenComputersEnabled: value })}
             />
           </SettingRow>
         )}

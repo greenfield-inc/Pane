@@ -29,7 +29,7 @@ import { isPaneDaemonEventChannel } from './server';
 import { readingMachines } from './readingMachines';
 import { remoteEventStreams } from './remoteEventStreams';
 import { getRemoteScreenHost } from '../services/remoteScreen/remoteScreenHost';
-import { REMOTE_SCREEN_COMMANDS, REMOTE_SCREEN_PATH } from '../../../shared/types/remoteScreen';
+import { fromComputerSchema, REMOTE_SCREEN_COMMANDS, REMOTE_SCREEN_PATH } from '../../../shared/types/remoteScreen';
 import { mayInvoke, mayReceive, readableEvent, readableResult, readOnlyAnswer, readOnlyRefusal, type CallerAccess } from './accessLevel';
 import {
   glassesKeyInput, glassesSubmitInput,
@@ -380,9 +380,7 @@ export class PaneRemoteHttpApiServer {
   private voiceDeepgramWss: WebSocketServer | null = null;
   private portStreamWss: WebSocketServer | null = null;
   /** Open port and glasses voice streams and who opened them; each one closes when its caller loses access. */
-  private readonly admittedSockets = new Map<WebSocket, AdmittedIdentity>();
-  /** Who each unused screen ticket was given to, so the stream it opens closes when they lose access. */
-  private readonly screenTicketOwners = new Map<string, AdmittedIdentity>();
+  private readonly admittedSockets = new Map<WebSocket, { remoteClientId: string | null; allowed: () => boolean }>();
   private admittedSocketCheckTimer: NodeJS.Timeout | null = null;
   private readonly eventClients = new Map<string, ConnectedRemoteEventClient>();
   /** Per remote client/runtime visibility map: clientPrefix -> viewerId -> visible panel IDs. */
@@ -500,7 +498,7 @@ export class PaneRemoteHttpApiServer {
     }
 
     const streams = [...this.admittedSockets.entries()]
-      .filter(([, identity]) => !clientIdSet || (identity.remoteClientId !== null && clientIdSet.has(identity.remoteClientId)))
+      .filter(([, { remoteClientId }]) => !clientIdSet || (remoteClientId !== null && clientIdSet.has(remoteClientId)))
       .map(([stream]) => stream);
     for (const stream of streams) {
       stream.terminate();
@@ -706,7 +704,7 @@ export class PaneRemoteHttpApiServer {
     const glassesClient = glasses?.client;
     const identity = glassesClient ? glassesIdentity(glassesClient) : auth?.ok ? this.admittedIdentity(request, auth, url) : null;
     wss.handleUpgrade(request, socket, head, (client) => {
-      if (identity) this.trackAdmittedSocket(client, identity);
+      if (identity) this.trackAdmittedSocket(client, identity.remoteClientId, () => this.isStillAdmitted(identity));
       relayDeepgramLive(client, deepgramApiKey, { endpoint: this.deepgramListenEndpoint, language: dictationLanguageOf(config) });
     });
   }
@@ -764,7 +762,7 @@ export class PaneRemoteHttpApiServer {
     }
     const identity = this.admittedIdentity(request, auth, url);
     wss.handleUpgrade(request, socket, head, (client) => {
-      this.trackAdmittedSocket(client, identity);
+      this.trackAdmittedSocket(client, identity.remoteClientId, () => this.isStillAdmitted(identity));
       // By name, so a service on either IPv4 or IPv6 loopback answers.
       const upstream = net.connect({ host: 'localhost', port });
       const stream = createWebSocketStream(client);
@@ -782,17 +780,15 @@ export class PaneRemoteHttpApiServer {
    */
   private handleScreenUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, url: URL): void {
     const ticket = url.searchParams.get('ticket');
-    const owner = ticket ? this.screenTicketOwners.get(ticket) : undefined;
-    if (ticket) this.screenTicketOwners.delete(ticket);
     const host = getRemoteScreenHost();
     const device = host?.redeem(ticket);
     const wss = this.portStreamWss;
-    if (!host || !device || !owner || !wss || !this.isStillAdmitted(owner)) {
+    if (!host || !device || !wss) {
       writeRawHttpError(socket, 403, 'This screen link is used or too old. Open the screen again.', 'ERR_REMOTE_SCREEN_TICKET');
       return;
     }
     wss.handleUpgrade(request, socket, head, (client) => {
-      this.trackAdmittedSocket(client, owner);
+      this.trackAdmittedSocket(client, device.id, device.allowed);
       host.attach(client, device);
     });
   }
@@ -810,14 +806,15 @@ export class PaneRemoteHttpApiServer {
     }
     // Only a device with its own token, a phone or a linked computer: not glasses, or a caller with no client record
     // (the Tailscale workspace listener admits other computers and, with tailnet visibility, other people).
-    const computer = auth.client?.kind === 'computer';
-    if (!auth.client || (auth.client.kind !== undefined && !computer)) {
+    // Pane on a computer says so itself, since a link made with a connection code doesn't.
+    const computer = auth.client?.kind === 'computer' || decodeOptionalBoundary(invoked.args[0], fromComputerSchema) !== undefined;
+    if (!auth.client || auth.client.kind === 'glasses') {
       this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_PHONES_ONLY', message: 'Only your phone or your own linked computer shows this computer\'s screen.', next: 'Open it from Pane on one of them.' } } satisfies RemoteInvokeErrorPayload);
       return;
     }
     // A linked computer must be the person's own: someone else's, or one nobody marked, never sees the screen.
     if (computer && this.ownerOf(request, auth) !== 'own') {
-      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_NOT_YOURS', message: 'This computer doesn\'t know the one asking as its owner\'s, so its screen stays closed.', next: 'On this computer, open Settings › Remote Access › Computers, expand the one asking and turn on This is my computer.' } } satisfies RemoteInvokeErrorPayload);
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_NOT_YOURS', message: 'This computer doesn\'t know the one asking as its owner\'s, so its screen stays closed.', next: 'On this computer, open Settings › Remote Access › Computers, expand the one asking and turn on This is my computer. If it isn\'t listed, link the two computers again there.' } } satisfies RemoteInvokeErrorPayload);
       return;
     }
     // runpane and the MCP name the agent they call for; the screen is for the person.
@@ -829,21 +826,20 @@ export class PaneRemoteHttpApiServer {
       this.writeJson(response, 200, { ok: true, result: { ok: false, reason: 'unsupported', message: 'Showing this computer’s screen on another device works on a Mac for now.' } } satisfies RemoteInvokeSuccessPayload);
       return;
     }
-    if (!host.enabled) {
-      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_OFF', message: 'Using this Mac from another device is turned off on it.', next: 'On the Mac, turn on Settings › Advanced › Use this Mac from your phone or another Mac.' } } satisfies RemoteInvokeErrorPayload);
+    const kind = computer ? 'computer' : 'phone';
+    if (!host.enabledFor(kind)) {
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_OFF', message: `Using this Mac from ${computer ? 'another computer' : 'a phone'} is turned off on it.`, next: `On the Mac, turn on Settings › Advanced › Use this Mac from your ${computer ? 'other computers' : 'phone'}.` } } satisfies RemoteInvokeErrorPayload);
       return;
     }
     if (invoked.channel === REMOTE_SCREEN_COMMANDS.check) {
       this.writeJson(response, 200, { ok: true, result: await host.check() } satisfies RemoteInvokeSuccessPayload);
       return;
     }
-    const result = await host.open({ id: auth.client.id, label: auth.client.label ?? (computer ? 'Your computer' : 'Your phone') });
-    if (result.ok) {
-      const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
-      this.screenTicketOwners.set(result.ticket, this.admittedIdentity(request, auth, url));
-      // An unused ticket is forgotten with the host's own (30 s).
-      setTimeout(() => this.screenTicketOwners.delete(result.ticket), 60_000).unref();
-    }
+    const { id, tokenHash, label } = auth.client;
+    const identity = this.admittedIdentity(request, auth, new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`));
+    // Asked again when the ticket is used, when a setting changes and on each heartbeat.
+    const allowed = () => this.isStillAdmitted(identity) && this.hasClient(id, tokenHash) && (!computer || this.ownerOf(request, auth) === 'own');
+    const result = await host.open({ id, label: label ?? (computer ? 'Your computer' : 'Your phone'), kind, allowed });
     this.writeJson(response, 200, { ok: true, result } satisfies RemoteInvokeSuccessPayload);
   }
 
@@ -872,11 +868,11 @@ export class PaneRemoteHttpApiServer {
    * A removed pairing code, narrower visibility, a new password, a revoked glasses device or a
    * removed glasses origin closes the socket within one heartbeat.
    */
-  private trackAdmittedSocket(client: WebSocket, identity: AdmittedIdentity): void {
-    this.admittedSockets.set(client, identity);
+  private trackAdmittedSocket(client: WebSocket, remoteClientId: string | null, allowed: () => boolean): void {
+    this.admittedSockets.set(client, { remoteClientId, allowed });
     this.admittedSocketCheckTimer ??= setInterval(() => {
       for (const [stream, admitted] of this.admittedSockets) {
-        if (!this.isStillAdmitted(admitted)) stream.terminate();
+        if (!admitted.allowed()) stream.terminate();
       }
     }, this.heartbeatIntervalMs);
     this.admittedSocketCheckTimer.unref?.();

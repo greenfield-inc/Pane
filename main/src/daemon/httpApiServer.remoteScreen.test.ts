@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, type RemoteDaemonConfig, type RemoteInvokeRequest } from '../../../shared/types/remoteDaemon';
 import type { ComputerScreenEvent } from '../../../shared/types/computerScreen';
 import type { RemoteComputer } from '../../../shared/types/remoteComputers';
-import { REMOTE_SCREEN_COMMANDS } from '../../../shared/types/remoteScreen';
+import { FROM_COMPUTER, REMOTE_SCREEN_COMMANDS } from '../../../shared/types/remoteScreen';
 import { ComputerScreens } from '../services/computerScreens';
 import { RemoteScreenHost, setRemoteScreenHost, type ScreenHelperEvents, type ScreenPlatform } from '../services/remoteScreen/remoteScreenHost';
 import type { HelperCommand } from '../services/remoteScreen/screenInput';
@@ -29,6 +29,7 @@ const platform: ScreenPlatform = {
   startHelper: () => ({ send: () => undefined, stop: () => undefined }),
 };
 
+const BOTH = { phone: true, computer: true };
 const LAPTOP = 'abcdefghijklmnop';
 /** travel-laptop as this computer saved it, with whatever says whose it is. */
 const saved = (ownership: Pick<RemoteComputer, 'mine' | 'mineOverride' | 'mineRelay' | 'mineLink'>): RemoteComputer => ({
@@ -38,7 +39,7 @@ const saved = (ownership: Pick<RemoteComputer, 'mine' | 'mineOverride' | 'mineRe
 const MARKED = saved({ mineOverride: true, mineRelay: LAPTOP, mineLink: { clientId: 'laptop', computerId: LAPTOP } });
 
 async function start(withHost = true, screenPlatform: ScreenPlatform = platform, computers: RemoteComputer[] = []) {
-  const host = withHost ? new RemoteScreenHost(screenPlatform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }, Date.now, true) : null;
+  const host = withHost ? new RemoteScreenHost(screenPlatform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }, Date.now, BOTH) : null;
   setRemoteScreenHost(host);
   let config: RemoteDaemonConfig = createDefaultRemoteDaemonConfig();
   config.host.config = { ...config.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0 };
@@ -47,6 +48,8 @@ async function start(withHost = true, screenPlatform: ScreenPlatform = platform,
     { id: 'watcher', label: 'Pocket phone', createdAt: '2026-12-01T00:00:00.000Z', tokenHash: hashDeviceToken('pane_read_phone', 'read'), access: 'read' },
     { id: 'laptop', label: 'travel-laptop', createdAt: '2026-12-01T00:00:00.000Z', tokenHash: hashRemoteDaemonToken('link-token'), kind: 'computer', computerId: LAPTOP },
     { id: 'laptop-viewer', label: 'travel-laptop', createdAt: '2026-12-01T00:00:00.000Z', tokenHash: hashDeviceToken('pane_read_laptop', 'read'), access: 'read', kind: 'computer', computerId: LAPTOP },
+    // A link made with a connection code: its entry names no kind of device.
+    { id: 'coded', label: 'garage-mini', createdAt: '2026-12-01T00:00:00.000Z', tokenHash: hashRemoteDaemonToken('coded-token') },
     { id: 'glasses', label: 'Glasses', createdAt: '2026-12-01T00:00:00.000Z', tokenHash: hashRemoteDaemonToken('glasses-token'), kind: 'glasses' },
   ];
   config.client.computers = computers;
@@ -70,7 +73,12 @@ async function start(withHost = true, screenPlatform: ScreenPlatform = platform,
     socket.once('unexpected-response', (_request, response) => resolve({ refused: response.statusCode ?? 0 }));
   });
   const remove = (id: string) => { config = { ...config, host: { ...config.host, clients: config.host.clients.filter(client => client.id !== id) } }; };
-  return { open, connect, remove, host, baseUrl: `http://127.0.0.1:${port}` };
+  /** The person changes which computers are theirs, in Settings. */
+  const mark = (computers: RemoteComputer[]) => {
+    config = { ...config, client: { ...config.client, computers } };
+    host?.settingsChanged(BOTH);
+  };
+  return { open, connect, remove, mark, host, baseUrl: `http://127.0.0.1:${port}` };
 }
 
 describe('a phone opening this computer’s screen', () => {
@@ -109,7 +117,7 @@ describe('a phone opening this computer’s screen', () => {
     const permissions = vi.fn(platform.permissions);
     const startHelper = vi.fn(platform.startHelper);
     const { open, host } = await start(true, { ...platform, permissions, startHelper });
-    host?.setEnabled(false);
+    host?.settingsChanged({ phone: false, computer: false });
     expect(await open('phone-token')).toMatchObject({ statusCode: 409, body: { ok: false, error: { code: 'ERR_REMOTE_SCREEN_OFF' } } });
     expect(permissions).not.toHaveBeenCalled();
     expect(startHelper).not.toHaveBeenCalled();
@@ -118,7 +126,7 @@ describe('a phone opening this computer’s screen', () => {
   it('refuses a ticket given before the setting was turned off', async () => {
     const { open, connect, host } = await start();
     const ticket = (await open('phone-token')).body.result?.ticket ?? '';
-    host?.setEnabled(false);
+    host?.settingsChanged({ phone: false, computer: false });
     expect(await connect(ticket)).toEqual({ refused: 403 });
   });
 
@@ -154,6 +162,59 @@ describe('a linked computer opening this computer’s screen', () => {
     expect(await open(token, { channel: REMOTE_SCREEN_COMMANDS.check })).toMatchObject({ statusCode: 409, body: { ok: false, error: { code } } });
   });
 
+  it('opens only for marked computers, over any kind of link', async () => {
+    const { open } = await start(true, platform, [MARKED]);
+    for (const channel of [REMOTE_SCREEN_COMMANDS.open, REMOTE_SCREEN_COMMANDS.check]) {
+      expect(await open('coded-token', { channel, args: [FROM_COMPUTER] })).toMatchObject({ statusCode: 409, body: { ok: false, error: { code: 'ERR_REMOTE_SCREEN_NOT_YOURS' } } });
+      expect(await open('link-token', { channel, args: [FROM_COMPUTER] })).toMatchObject({ statusCode: 200, body: { ok: true, result: { ok: true } } });
+    }
+  });
+
+  it('follows the mark: a screen in use ends at once and an unused ticket opens nothing', async () => {
+    const { open, connect, mark } = await start(true, platform, [MARKED]);
+    const unused = (await open('link-token')).body.result?.ticket ?? '';
+    const opened = await connect((await open('link-token')).body.result?.ticket ?? '');
+    if (!('socket' in opened)) throw new Error('expected the stream to open');
+    const lines: string[] = [];
+    opened.socket.on('message', data => lines.push(String(data)));
+    const closed = new Promise(resolve => opened.socket.once('close', resolve));
+    mark([saved({ mineOverride: false })]);
+    await closed;
+    expect(lines.at(-1)).toContain('"reason":"stopped"');
+    expect(await connect(unused)).toEqual({ refused: 403 });
+    expect(await open('link-token')).toMatchObject({ statusCode: 409, body: { error: { code: 'ERR_REMOTE_SCREEN_NOT_YOURS' } } });
+  });
+
+  it.each([
+    { on: { phone: true, computer: false }, phone: 200, computer: 409 },
+    { on: { phone: false, computer: true }, phone: 409, computer: 200 },
+  ])('has its own switch beside the phone’s ($on)', async ({ on, phone, computer }) => {
+    const { open, host } = await start(true, platform, [MARKED]);
+    host?.settingsChanged(on);
+    expect((await open('phone-token')).statusCode).toBe(phone);
+    expect((await open('link-token')).statusCode).toBe(computer);
+  });
+
+  it('counts a linked computer on the person’s own Tailscale login as theirs, and no other login’s', async () => {
+    setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }, Date.now, BOTH));
+    const config = createDefaultRemoteDaemonConfig();
+    config.host.clients = [{ id: 'laptop', label: 'travel-laptop', createdAt: '2026-12-01T00:00:00.000Z', tokenHash: hashRemoteDaemonToken('link-token'), kind: 'computer', computerId: LAPTOP }];
+    config.client.computers = [saved({})];
+    const tailnet: WorkspaceAccessPolicy = { ownerLogin: 'owner@example.com', visibility: 'tailnet', tailnetLogins: new Set(['owner@example.com', 'teammate@example.com']), verifySecret: null };
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), { getConfig: () => ({ remoteDaemon: config }) }, { workspace: { listenPort: 0, pathSecret: 'serve-secret', access: () => tailnet } });
+    servers.push(server);
+    await server.start();
+    const ask = async (login: string) => (await fetch(`http://127.0.0.1:${server.getAddress()?.port}/serve-secret/invoke`, {
+      method: 'POST',
+      headers: { 'Tailscale-User-Login': login, Authorization: 'Bearer link-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: REMOTE_SCREEN_COMMANDS.open, args: [FROM_COMPUTER] }),
+    })).status;
+    expect(await ask('owner@example.com')).toBe(200);
+    expect(await ask('teammate@example.com')).toBe(409);
+    config.client.computers = [saved({ mineOverride: false })];
+    expect(await ask('owner@example.com')).toBe(409);
+  });
+
   it('refuses an agent’s call through the person’s own computer', async () => {
     const { open } = await start(true, platform, [MARKED]);
     expect(await open('link-token', { caller: { paneId: 'pane', panelId: 'panel' } })).toMatchObject({ statusCode: 409, body: { ok: false, error: { code: 'ERR_REMOTE_SCREEN_AGENT' } } });
@@ -161,7 +222,7 @@ describe('a linked computer opening this computer’s screen', () => {
 
   it('refuses the person’s own computer while the setting is off', async () => {
     const { open, host } = await start(true, platform, [MARKED]);
-    host?.setEnabled(false);
+    host?.settingsChanged({ phone: false, computer: false });
     expect(await open('link-token')).toMatchObject({ statusCode: 409, body: { ok: false, error: { code: 'ERR_REMOTE_SCREEN_OFF' } } });
   });
 
@@ -184,7 +245,7 @@ describe('callers without a phone token', () => {
   }).then(async response => ({ statusCode: response.status, body: await response.json() }));
 
   it.each(['owner@example.com', 'teammate@example.com'])('refuses %s on the Tailscale workspace listener', async (login) => {
-    setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }, Date.now, true));
+    setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }, Date.now, BOTH));
     const tailnet: WorkspaceAccessPolicy = { ownerLogin: 'owner@example.com', visibility: 'tailnet', tailnetLogins: new Set(['owner@example.com', 'teammate@example.com']), verifySecret: null };
     const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), { getConfig: () => ({}) }, {
       workspace: { listenPort: 0, pathSecret: 'serve-secret', access: () => tailnet },
@@ -196,7 +257,7 @@ describe('callers without a phone token', () => {
   });
 
   it('refuses a local caller when pairing is off', async () => {
-    setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }, Date.now, true));
+    setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }, Date.now, BOTH));
     const config = createDefaultRemoteDaemonConfig();
     config.host.config = { ...config.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0, pairingRequired: false };
     const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), { getConfig: () => ({ remoteDaemon: config }) });
@@ -238,7 +299,7 @@ describe('Pane on the person’s own linked computer, against a real host', () =
     await vi.waitFor(() => expect(copied).toEqual(['from the studio']));
 
     // The setting turned off there ends it and is the reason given next.
-    host?.setEnabled(false);
+    host?.settingsChanged({ phone: false, computer: false });
     await vi.waitFor(() => expect(heard.at(-1)).toMatchObject({ t: 'closed' }));
     expect(await screens.open('studio', false)).toMatchObject({ state: 'refused', code: 'ERR_REMOTE_SCREEN_OFF' });
     screens.closeAll();
