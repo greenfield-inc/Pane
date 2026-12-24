@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { approvalRounds, approvalTimeline } from '../../../../shared/approvalConversation';
+import { answerMarkdown, approvalRounds, approvalTimeline, plainAnswer } from '../../../../shared/approvalConversation';
 import { sendingWords } from '../../../../shared/approvalReply';
 
 const card: NotifyItem = {
@@ -15,6 +15,26 @@ const card: NotifyItem = {
   }],
   revision: { asked: '', whatChanged: ['Folded the bar'], by: 'checkout', at: 2 },
 };
+
+describe('answerMarkdown', () => {
+  it('makes each plain line a paragraph', () => {
+    expect(answerMarkdown('By label: typos are fine.\nBy shelf: any label.\n\nNothing else changed.')).toBe('By label: typos are fine.\n\nBy shelf: any label.\n\nNothing else changed.');
+  });
+
+  it('leaves lists, tables, quotes and code whole, and ends a list at the next plain line', () => {
+    const blocks = ['- a\n  - b\n  more\n- c', '1. a\n2) b', '| a |\n| - |\n| b |', '> a\n> b', '```\na\nb\n```'];
+    for (const block of blocks) expect(answerMarkdown(block)).toBe(block);
+    expect(answerMarkdown('Two ways:\n- a\n- b\nThen this.')).toBe('Two ways:\n\n- a\n- b\n\nThen this.');
+  });
+});
+
+describe('plainAnswer', () => {
+  it('drops the marks and keeps the words', () => {
+    expect(plainAnswer('## Next\n- **By label:** use `seed_tray`\n1. See [the guide](https://example.com/a)\n```\ncode\n```')).toBe('Next\n• By label: use seed_tray\n1. See the guide\ncode\n');
+    const words = 'It costs 2 * 3 * 4, and seed_tray_id stays.';
+    expect(plainAnswer(words)).toBe(words);
+  });
+});
 
 describe('approvalRounds', () => {
   it('names what was added, replaced, renamed, reworded and removed since the version before', () => {

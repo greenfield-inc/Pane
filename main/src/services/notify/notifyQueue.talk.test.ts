@@ -63,13 +63,46 @@ describe('NotifyQueue: comment, or submit and move on', () => {
     vi.useRealTimers();
   });
 
+  describe('the Approval comments switch', () => {
+    it('off, a card takes no comments: words with a pick are its one answer', async () => {
+      const queue = posted(layout, orchestrator, { commentsOn: () => false });
+      expect(card(queue).takesComments).toBeUndefined();
+      queue.run({ type: 'answer', id: 'c1', answer: { picks: ['Grid'], text: 'Only for new accounts' }, version: 1 });
+      await settle();
+      expect(typed).toEqual([['orch', 'reply: Q-20 → "Only for new accounts" (picked: Grid) (by you)']]);
+      expect(card(queue).state).toBe('answered');
+    });
+
+    it('turned off with a comment open, the comment arrives, its answer shows, and the card is then answered as before', async () => {
+      let on = true;
+      tabs.set('orch', 'busy');
+      const queue = posted(layout, orchestrator, { commentsOn: () => on });
+      expect(card(queue).takesComments).toBe(true);
+      comment(queue, 'Why not the list?');
+      await settle();
+      on = false;
+      // Unread words: until they are answered a pick goes with them, so neither is lost.
+      expect(card(queue)).toMatchObject({ takesComments: true, talk: [{ state: 'sending' }] });
+      tabs.clear();
+      queue.flushTabMessages();
+      await settle();
+      expect(typed.map(([, line]) => line)).toEqual([expect.stringContaining('comment: Q-20 → "Why not the list?"')]);
+      void reply(queue, 'The list hides the pictures.');
+      expect(card(queue).talk?.at(-1)).toMatchObject({ text: 'The list hides the pictures.' });
+      expect(card(queue).takesComments).toBeUndefined();
+      pickAlone(queue, ['Grid']);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(card(queue)).toMatchObject({ state: 'answered', answerSummary: 'Grid' });
+    });
+  });
+
   describe('a comment', () => {
     it('is typed once, as not an answer, and leaves the card with the person', async () => {
       const queue = posted();
       comment(queue, 'Why not the list?');
       expect(card(queue).talk).toMatchObject([{ text: 'Why not the list?', state: 'sending' }]);
       await settle();
-      expect(typed).toEqual([['orch', 'comment: Q-20 → "Why not the list?" [not an answer; reply: runpane notify --update Q-20 --what-changed "…"] (by you)']]);
+      expect(typed).toEqual([['orch', 'comment: Q-20 → "Why not the list?" [not an answer; reply: runpane notify --update Q-20 --what-changed "…" (keep it short; Markdown bold and bullets work)] (by you)']]);
       expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ state: 'delivered' }] });
       expect(card(queue).reply).toBeUndefined();
       expect(approvalHolder(card(queue))).toBe('you');
@@ -148,7 +181,7 @@ describe('NotifyQueue: comment, or submit and move on', () => {
       const queue = posted();
       submit(queue, 'Only for new accounts', ['Grid']);
       await settle();
-      expect(typed).toEqual([['orch', 'reply: Q-20 → "Only for new accounts" (picked: Grid) [when done: runpane notify --took Q-20 answer; to reply: runpane notify --update Q-20 --what-changed "…"] (by you)']]);
+      expect(typed).toEqual([['orch', 'reply: Q-20 → "Only for new accounts" (picked: Grid) [when done: runpane notify --took Q-20 answer; to reply: runpane notify --update Q-20 --what-changed "…" (keep it short; Markdown bold and bullets work)] (by you)']]);
       expect(approvalHolder(card(queue))).toBe('agent');
       await turnEnds(queue);
       expect(card(queue)).toMatchObject({ state: 'answered', unconfirmed: true });

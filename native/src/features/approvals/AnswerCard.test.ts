@@ -5,7 +5,7 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { draw, textOf } from '@/testing/miniReact';
 
-const phone = vi.hoisted(() => ({ undoing: false, live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown, offers: [] as unknown[] }));
+const phone = vi.hoisted(() => ({ undoing: false, live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown, offers: [] as unknown[], links: null as unknown }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { announceForAccessibility: (message: string) => void phone.said.push(message) }, ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
@@ -25,6 +25,9 @@ vi.mock('@/features/composer/composerDrafts', async () => {
 });
 vi.mock('./commentsGoing', () => ({ useCommentGoing: () => undefined }));
 vi.mock('./OptionPicture', () => ({ OptionPicture: 'OptionPicture' }));
+// The words as the library gets them; how it draws them is LinkMenu.test.ts's.
+vi.mock('react-native-marked', () => ({ useMarkdown: (text: string) => [createElement('Markdown', { key: 'words' }, text)] }));
+vi.mock('@/features/links/LinkMenu', () => ({ useLinkRenderer: (_code: unknown, options: unknown) => { phone.links = options; } }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Path: 'Path' }));
 vi.mock('@/features/home/HomeNotes', () => ({ useClock: () => 1 }));
 vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: 'WorkingRing' }));
@@ -192,6 +195,12 @@ it('shows an option’s picture beside it, asked for by its approval', () => {
   expect(card().filter(element => element.type === 'OptionPicture').map(element => element.props)).toMatchObject([{ path: '/made-up/bar.png', approval: item.id }]);
 });
 
+it('draws an agent’s words as Markdown, a paragraph a line, and the person’s as typed', () => {
+  item = { ...item, talk: [{ id: 'a', text: 'One\n**two**', at: 1 }, { id: 'b', text: 'One\n**two**', at: 2, by: 'lead' }] };
+  expect(words('approval-said')).toBe('One\n**two**');
+  expect(words('approval-answered')).toBe('One\n\n**two**');
+});
+
 it('shows the talk on one line, with older comments folded and where the last one stands', () => {
   const said = Array.from({ length: 8 }, (_, at) => ({ id: `t${at}`, text: `Comment ${at}`, at, ...(at % 2 ? { by: 'lead' } : { state: 'delivered' as const, ended: 'answered' as const }) }));
   item = { ...item, takesComments: true, talk: [...said, { id: 'last', text: 'And on a small phone?', at: 9, state: 'delivered' }], talkStatus: { kind: 'working' } };
@@ -199,6 +208,7 @@ it('shows the talk on one line, with older comments folded and where the last on
   expect(texts('approval-conversation-earlier')).toEqual(['Show 3 earlier comments']);
   expect(texts('approval-said')).toEqual(['Comment 4', 'Comment 6', 'And on a small phone?']);
   expect(texts('approval-answered')).toEqual(['Comment 3', 'Comment 5', 'Comment 7']);
+  expect(phone.links).toEqual({ linked: true });
   expect(words('approval-talk-status')).toBe('Claude is working on it');
   expect(card().some(element => element.type === 'WorkingRing')).toBe(true);
   expect(find(`answer-send-${item.id}`)?.props.accessibilityLabel).toMatch(/^Submit/);

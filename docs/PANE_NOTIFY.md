@@ -683,20 +683,26 @@ surface: the round sends anything typed as a reply too,
 except on a permission prompt, whose note stays a note. On a card that takes
 comments, words are never the answer by themselves: see below.
 
-**Comment, or submit and move on.** On a card its agent can answer in words, the
+**Comment, or submit and move on.** Settings › Advanced › Experimental › Approval
+comments (`approvalCommentsEnabled`) turns this on. It is off by default and follows
+the person to their other computers. Off, a card has the one reply box and Send above; one
+whose comment still waits on its agent takes comments until that is answered. On a card its agent can answer in words, the
 column has **Add a comment** under the last options, which opens a box with
 **Comment** (or ↩), and **Submit** (or ⌘↩) in the bar at the bottom. Submit
 always takes what is typed along, so Comment is never needed first; with words
 in the box it reads **Submit with comment**:
 
 - A comment is typed as `comment: Q-20 → "…" [not an answer; reply: runpane
-  notify --update Q-20 --what-changed "…"] (by you)`, or returned by the open
+  notify --update Q-20 --what-changed "…" (keep it short; Markdown bold and
+  bullets work)] (by you)`, or returned by the open
   call with `comment: true`. The card stays with the person.
 - Submit with picks alone is an answer, as above. With words, or with a comment
   still unanswered, the card is **Waiting on Claude**: the `reply:` line carries
   `[when done: … --took Q-20 answer; to reply: … --update …]`. `--took` finishes
   the card; `--update` gives it back to the person. `--update` with only
   `--what-changed` replies in words and makes no new version.
+- The card draws the agent's words as Markdown, each plain line a paragraph of its own;
+  no picture loads from the network, and only web links open (mail ones too on the desktop). The person's words stay as typed.
 - On a card that is hard to undo (`--hard-to-undo`, or a merge, release, publish,
   deploy, migration, payment, refund, purchase or deletion named in its title or an option), the
   line says not to act on the pick, and `--took` is refused

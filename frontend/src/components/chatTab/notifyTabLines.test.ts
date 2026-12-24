@@ -73,6 +73,14 @@ describe('the parts of an approval line, for the chat to draw', () => {
     expect(paneApprovalLine(typed(line), 'orch', [card])).toEqual({ kind: 'comment', said: { lead: 'You commented on', title: 'Order the new chairs?', words, itemId: 'n1' } });
   });
 
+  it('still reads the lines an older Pane typed, without the hint on formatting', () => {
+    const { card, line } = commented('Why not the list?');
+    const older = 'comment: "Order the new chairs?" → "Why not the list?" [id n1] [not an answer; reply: runpane notify --update n1 --what-changed "…"] (by you)';
+    expect(line).not.toBe(older);
+    expect(paneApprovalLine(older, 'orch', [card])).toEqual(paneApprovalLine(line, 'orch', [card]));
+    expect(paneApprovalLine(older, 'orch', [card])?.said?.words).toBe('Why not the list?');
+  });
+
   it('keeps the line as typed when the record does not account for all of it', () => {
     const { card, line } = commented('What does it cost?');
     // More words than the record has, and a bracket Pane doesn't write.

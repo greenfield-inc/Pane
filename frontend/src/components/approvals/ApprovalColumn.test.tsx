@@ -47,6 +47,21 @@ function text(markup: string): string {
 describe('ApprovalColumn', () => {
   beforeEach(() => useApprovalColumnStore.setState({ open: {}, advanced: {} }));
 
+  it('draws an agent\'s words as Markdown, and the person\'s exactly as typed', () => {
+    const talk = [
+      { id: 'a', text: '**Why** not?', at: 1 },
+      { id: 'b', at: 2, by: 'doozy-overhaul', text: 'First line\nSecond **bold** <b>raw</b> ![Chart](https://tracker.example/p.png)\n- [site](https://example.com)\n- [run](file:///etc/hosts) [js](javascript:x) [near](./a.md)' },
+    ];
+    const markup = show({ ...q20, takesComments: true, talk });
+    expect(markup).toContain('>**Why** not?</p>');
+    expect(markup).toMatch(/<p>First line<\/p>\s*<p>Second <strong>bold<\/strong> &lt;b&gt;raw&lt;\/b&gt; Chart<\/p>/);
+    const words = markup.slice(markup.indexOf('chat-markdown'), markup.indexOf('approval-add-comment'));
+    expect(words).toMatch(/^chat-markdown" data-link-pane="wp"/);
+    expect([...words.matchAll(/<a href="([^"]*)"/g)].map(match => match[1])).toEqual(['https://example.com']);
+    expect(words).not.toContain('<img');
+    expect(words).toContain('run js near');
+  });
+
   it('waiting: the pager, tabs in order, both questions and one reply box', () => {
     const visible = text(show(q20, ['a', 'q20', 'b'], 'Back to doozy-overhaul'));
     expect(visible).toContain('2 of 3');

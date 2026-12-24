@@ -1,16 +1,18 @@
 import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { useMarkdown } from 'react-native-marked';
 import Svg, { Path } from 'react-native-svg';
 
-import { approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '@shared/approvalConversation';
+import { answerMarkdown, approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '@shared/approvalConversation';
 import { speakerName, talkLine, type TalkLine } from '@shared/approvalTalk';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { useClock } from '@/features/home/HomeNotes';
 import { rowTime } from '@/features/home/homeSessions';
 import { WorkingRing } from '@/features/home/SessionRows';
+import { useLinkRenderer } from '@/features/links/LinkMenu';
 import { LOGO_PATHS } from '@/features/newSession/ProfileAvatar';
-import { useTheme, withAlpha } from '@/theme';
+import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { useCommentGoing } from './commentsGoing';
@@ -46,7 +48,7 @@ export function ApprovalConversation({ item, latest = false, add }: { item: Noti
         if ('round' in entry) return <Round key={`v${entry.round.version}`} round={entry.round} item={item} now={now} />;
         const { said } = entry;
         const at = rowTime(said.at, now);
-        return said.by ? <Answer key={said.id} item={item} by={said.by} at={at} lines={[said.text]} /> : <You key={said.id} text={said.text} at={at} note={submittedNote(said)} />;
+        return said.by ? <Answer key={said.id} item={item} by={said.by} at={at} text={said.text} /> : <You key={said.id} text={said.text} at={at} note={submittedNote(said)} />;
       })}
       {going ? <You text={going} at="now" /> : null}
       {status ? <Status line={status} item={item} /> : null}
@@ -107,9 +109,9 @@ function AgentMark({ item }: { item: NotifyItem }) {
   const { colors } = useTheme();
   const logo = LOGO_PATHS[item.source.agent.toLowerCase()];
   return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.mark, styles.agent, { backgroundColor: colors.text }]}>
-      {logo ? <Svg width={17} height={17} viewBox="0 0 24 24"><Path d={logo} fill={colors.background} /></Svg>
-        : <Text variant="rowDetail" maxScale={1} style={[styles.bold, { color: colors.background }]}>{item.source.agent.charAt(0).toUpperCase()}</Text>}
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.mark, styles.agent, { backgroundColor: colors.skeleton }]}>
+      {logo ? <Svg width={17} height={17} viewBox="0 0 24 24"><Path d={logo} fill={colors.text} /></Svg>
+        : <Text variant="rowDetail" maxScale={1} style={styles.bold}>{item.source.agent.charAt(0).toUpperCase()}</Text>}
     </View>
   );
 }
@@ -118,14 +120,37 @@ function Name({ name, at }: { name: string; at?: string }) {
   return <Text variant="rowValue" style={styles.bold}>{name}{at ? <Text variant="rowDetail" tone="muted">{`  ${at}`}</Text> : null}</Text>;
 }
 
-function Answer({ item, by, at, putAs, lines }: { item: NotifyItem; by: string; at: string; putAs?: string; lines: readonly string[] }) {
+function Answer({ item, by, at, putAs, text }: { item: NotifyItem; by: string; at: string; putAs?: string; text: string }) {
   return (
     <TalkRow mark={<AgentMark item={item} />}>
       <Name name={speakerName(item, by)} at={at} />
       {putAs ? <Text testID="approval-put-as" variant="subhead" tone="secondary" selectable>{`On your question, as the agent put it: ${putAs}`}</Text> : null}
-      {lines.filter(line => line.trim()).map((line, index) => <Text key={index} testID="approval-answered" variant="body" selectable>{line}</Text>)}
+      <AgentWords text={text} />
     </TalkRow>
   );
+}
+
+/** An agent's words as Markdown, at the card's text size. The person's own are never Markdown. */
+function AgentWords({ text }: { text: string }) {
+  const theme = useTheme();
+  const { colors } = theme;
+  // No picture loads from the network, and only web links open.
+  const renderer = useLinkRenderer(undefined, { linked: true });
+  const line = { color: colors.text, fontSize: 16 * theme.uiScale, lineHeight: 24 * theme.uiScale };
+  const title = { ...line, fontWeight: '600' as const, marginVertical: 0, paddingBottom: 0, borderBottomWidth: 0 };
+  const fill = colors.skeleton;
+  const words = useMarkdown(answerMarkdown(text), { colorScheme: theme.scheme, renderer, styles: {
+    text: line, li: line, strong: line, em: line, strikethrough: line,
+    link: { ...line, color: colors.accentText, fontStyle: 'normal' },
+    codespan: { color: colors.text, backgroundColor: fill, fontFamily: monoFontFamily, fontSize: 14 * theme.uiScale, fontStyle: 'normal', fontWeight: '400' },
+    code: { backgroundColor: fill, borderRadius: 8, padding: 10 },
+    codeText: { color: colors.text, fontSize: 13 * theme.uiScale, lineHeight: 20 * theme.uiScale, fontFamily: monoFontFamily },
+    paragraph: { paddingVertical: 0 },
+    h1: title, h2: title, h3: title, h4: title, h5: title, h6: title,
+    table: { borderColor: colors.border },
+    hr: { borderBottomColor: colors.border },
+  } });
+  return <View testID="approval-answered" style={styles.answer}>{words}</View>;
 }
 
 /** The agent's place in the talk while the person's words wait on it. */
@@ -149,7 +174,7 @@ function Round({ round, item, now }: { round: ApprovalRound; item: NotifyItem; n
   return (
     <>
       {round.said ? <You text={round.said} /> : null}
-      <Answer item={item} by={round.by} at={rowTime(round.at, now)} putAs={round.putAs} lines={round.lines} />
+      <Answer item={item} by={round.by} at={rowTime(round.at, now)} putAs={round.putAs} text={round.lines.join('\n')} />
       {round.summary ? (
         <TalkRow small mark={<Icon ios="pencil" android="edit" size={16} />}>
           <Text testID="approval-see-changes" variant="rowValue" tone="muted" accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}>
@@ -189,6 +214,7 @@ const styles = StyleSheet.create({
   round: { borderRadius: MARK / 2 },
   agent: { borderRadius: 8 },
   words: { flex: 1, minWidth: 0, gap: 2, paddingTop: 3, paddingBottom: 16 },
+  answer: { gap: 8 },
   smallWords: { paddingTop: 1, paddingBottom: 12 },
   you: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth * 2, paddingHorizontal: 14, paddingVertical: 10, gap: 2, marginTop: -3 },
   status: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 22 },

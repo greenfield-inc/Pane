@@ -206,6 +206,8 @@ export interface AppConfig {
   sessionGroupsEnabled?: boolean;
   // Experimental: Sessions run their workers with Pane's own commands (off by default, D-807). Nothing reads it yet.
   sessionWorkersEnabled?: boolean;
+  // Experimental: comments on approvals (off by default). Off, a card has one reply box and one Send.
+  approvalCommentsEnabled?: boolean;
   // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
   remoteScreenEnabled?: boolean;
   // Experimental, Mac only: the person's own linked computers may do the same (off by default).
@@ -344,6 +346,8 @@ export interface UpdateConfigRequest {
   sessionGroupsEnabled?: boolean;
   // Experimental: Sessions run their workers with Pane's own commands (off by default, D-807). Nothing reads it yet.
   sessionWorkersEnabled?: boolean;
+  // Experimental: comments on approvals (off by default). Off, a card has one reply box and one Send.
+  approvalCommentsEnabled?: boolean;
   // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
   remoteScreenEnabled?: boolean;
   // Experimental, Mac only: the person's own linked computers may do the same (off by default).

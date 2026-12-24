@@ -1,3 +1,4 @@
+import { plainAnswer } from '@shared/approvalConversation';
 import { receiptLine } from '@shared/approvalReceipts';
 import { questionsOf } from '@shared/approvalReply';
 import { isSubmission, speakerName, talkLine } from '@shared/approvalTalk';
@@ -100,7 +101,7 @@ export function activityLines(item: NotifyItem): ActivityLine[] {
     if (!revision) return index === 0 ? [{ key: 'asked', at: item.createdAt, kind: 'event', icon: 'asked', who, verb: 'Asked', text: version.context?.trim() || item.title }] : [];
     // The asker's wording of a question isn't the person's: Pane keeps their own words when it has them.
     const putAs = !revision.replied && revision.asked.trim() ? [`On your question, as the agent put it: ${revision.asked.trim()}`] : [];
-    const changed = [...putAs, ...revision.whatChanged.map(line => line.trim()).filter(Boolean)];
+    const changed = [...putAs, plainAnswer(revision.whatChanged.map(line => line.trim()).filter(Boolean).join('\n'))];
     return [
       ...(revision.replied ? [{ key: `asked-${version.version}`, at: revision.at - 1, kind: 'you' as const, text: revision.replied }] : []),
       { key: `v${version.version}`, at: revision.at, kind: 'event', icon: 'updated', who: revision.by || who, verb: 'Updated', text: changed.join('\n') },
@@ -109,7 +110,7 @@ export function activityLines(item: NotifyItem): ActivityLine[] {
   for (const said of item.talk ?? []) {
     // Words a version answered are quoted with it, and a submission of picks alone has none.
     if (said.version !== undefined || !said.text) continue;
-    lines.push(said.by ? { key: said.id, at: said.at, kind: 'event', icon: 'asked', who: speakerName(item, said.by), verb: 'Replied', text: said.text } : { key: said.id, at: said.at, kind: 'you', text: said.text });
+    lines.push(said.by ? { key: said.id, at: said.at, kind: 'event', icon: 'asked', who: speakerName(item, said.by), verb: 'Replied', text: plainAnswer(said.text) } : { key: said.id, at: said.at, kind: 'you', text: said.text });
   }
   // A reply an update already answers is quoted with that update.
   if (item.reply && !isSubmission(item) && !lines.some(line => line.kind === 'you' && line.at > (item.reply?.at ?? 0))) lines.push({ key: `reply-${item.reply.id}`, at: item.reply.at, kind: 'you', text: item.reply.text });
