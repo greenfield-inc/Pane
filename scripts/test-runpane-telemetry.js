@@ -179,4 +179,12 @@ for (const wrapper of WRAPPERS) {
       assert.deepEqual(events, [], `${JSON.stringify(optOut)} must send nothing`);
     }
   });
+
+  test(`${wrapper}: DO_NOT_TRACK set to 0 or false is not an opt-out`, async () => {
+    for (const value of ['0', 'False']) {
+      const { codes, events } = await run(wrapper, [['frobnicate']], telemetryEnv(freshPaneDir(), { DO_NOT_TRACK: value }));
+      assert.deepEqual(codes, [1]);
+      assert.equal(events.length, 1, `DO_NOT_TRACK=${value} must still send`);
+    }
+  });
 }
