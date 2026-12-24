@@ -11,7 +11,7 @@ const COPIED_FEEDBACK_MS = 1500;
 const BUTTON = 'flex-shrink-0 rounded-md p-1.5 text-text-secondary transition-colors enabled:hover:bg-surface-hover enabled:hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle disabled:cursor-not-allowed disabled:opacity-30';
 
 /** One action of the page, in the … menu. */
-export interface PageAction {
+interface PageAction {
   label: string;
   icon: ComponentType<{ className?: string }>;
   /** A second line: why it can't work now. */
@@ -49,7 +49,7 @@ interface BrowserBarProps {
   onMenuOpen?(open: boolean): void;
 }
 
-function MenuRow({ icon: Icon, label, detail, end, checked, busy, ...button }: Omit<PageAction, 'onClick'> & { end?: ReactNode; checked?: boolean; onClick(): void }) {
+function MenuRow({ icon: Icon, label, detail, end, checked, busy, ...button }: PageAction & { end?: ReactNode; checked?: boolean }) {
   return (
     <button
       type="button"
