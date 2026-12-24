@@ -33,7 +33,7 @@ vi.mock('@/daemon', () => ({
 const { useAgentStatuses, useMarkPaneSeen } = await import('./hooks');
 
 const STATUSES = ['h', 'runpane:workspace:state'];
-const held: AgentStatusSnapshot = { agentStatus: { p: 'working' }, agentStatusSession: { p: 'a' }, agentType: {}, unseen: { b: true } };
+const held: AgentStatusSnapshot = { agentStatus: { p: 'working' }, agentStatusSession: { p: 'a' }, agentType: {}, unseen: { b: true }, finishedWhileBusy: {} };
 const asks: PanelAgentStatusEvent = { panelId: 'p', sessionId: 'a', state: 'blocked', reason: 'agent-prompt' };
 const state = () => queryClient().getQueryState<AgentStatusSnapshot>(STATUSES);
 let markSeen: (paneId: string) => void;
