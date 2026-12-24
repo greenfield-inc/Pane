@@ -664,7 +664,7 @@ runpane lock acquire --name <name> --ttl <duration> [--wait <milliseconds>] [--n
 runpane lock release --name <name> [--force] [--session <id|name>] [--note <text>] [--pane <pane-id>] [--panel <panel-id>] [--json] [--pane-dir <path>]
 runpane lock list [--session <id|name>] [--json] [--pane-dir <path>]
 runpane machine health [--json] [--pane-dir <path>]
-runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]
+runpane machine cleanup --kind <kind> [--yes] [--dry-run] [--json] [--pane-dir <path>]
 runpane sessions unpin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions pin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions pause --session <id|name> [--json] [--pane-dir <path>]
