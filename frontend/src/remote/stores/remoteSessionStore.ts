@@ -30,6 +30,11 @@ interface RemoteHostState {
   orchestrationError: string | null;
   /** The open Session, set while its workspace Pane is selected. */
   openOrchestrationSession: OrchestrationSessionView<Session> | null;
+  /**
+   * The Pane or Session this screen showed when the host archived or removed it; its name is empty when it isn't known.
+   * While set, nothing opens in its place until the person opens something, or it is back on the host.
+   */
+  gone: { id: string; name: string } | null;
   /** Null until the first archived load. */
   archivedProjects: RemoteProjectWithSessions[] | null;
 }
@@ -40,6 +45,8 @@ interface RemoteSessionState extends RemoteHostState {
   /** Ends a pending Session restore that did not happen, showing a Pane instead. */
   cancelSessionRestore: () => void;
   setProjects: (projects: RemoteProjectWithSessions[]) => void;
+  /** Leaves the Pane or Session on screen, which the host no longer has. */
+  leaveGone: (gone: { id: string; name: string }) => void;
   /** Applies a single `session:updated` payload in place; returns false if the session isn't loaded yet. */
   upsertSession: (session: Session) => boolean;
   selectSession: (sessionId: string | null) => void;
@@ -66,6 +73,7 @@ const INITIAL_HOST_STATE: RemoteHostState = {
   orchestrationAvailability: 'idle',
   orchestrationError: null,
   openOrchestrationSession: null,
+  gone: null,
   archivedProjects: null,
 };
 
@@ -83,11 +91,24 @@ export const useRemoteSessionStore = create<RemoteSessionState>((set, get) => ({
     selectedSessionId: state.selectedSessionId ?? findRememberedPaneId(state.hostId, state.projects) ?? findFirstSessionId(state.projects),
   })),
 
-  setProjects: (projects) => set((state) => ({
-    projects,
-    selectedSessionId: state.selectedSessionId
-      ?? (state.pendingSessionId ? null : findRememberedPaneId(state.hostId, projects) ?? findFirstSessionId(projects)),
-  })),
+  setProjects: (projects) => {
+    const { selectedSessionId: shown, openOrchestrationSession: open, projects: before } = get();
+    if (shown !== null && open?.internalSession.id !== shown && findSessionName(projects, shown) === null) {
+      get().leaveGone({ id: shown, name: findSessionName(before, shown) ?? '' });
+    }
+    set((state) => {
+      // Restored, or a list from before it was made called it gone: it shows again.
+      const back = state.gone && findSessionName(projects, state.gone.id) !== null ? state.gone.id : null;
+      return {
+        projects,
+        gone: back ? null : state.gone,
+        selectedSessionId: state.selectedSessionId ?? back
+          ?? (state.pendingSessionId || state.gone ? null : findRememberedPaneId(state.hostId, projects) ?? findFirstSessionId(projects)),
+      };
+    });
+  },
+
+  leaveGone: (gone) => set({ gone, selectedSessionId: null, selectedPanelId: null, openOrchestrationSession: null }),
 
   upsertSession: (updated) => {
     let matched = false;
@@ -124,6 +145,7 @@ export const useRemoteSessionStore = create<RemoteSessionState>((set, get) => ({
       selectedPanelId: null,
       openOrchestrationSession: null,
       pendingSessionId: null,
+      gone: null,
     });
     const { hostId } = get();
     if (hostId && sessionId) rememberRemoteView(hostId, { paneId: sessionId, sessionId: null });
@@ -139,6 +161,7 @@ export const useRemoteSessionStore = create<RemoteSessionState>((set, get) => ({
       selectedPanelId: rememberedPanelId ?? view.panel.id,
       openOrchestrationSession: view,
       pendingSessionId: null,
+      gone: null,
     });
     if (hostId) rememberRemoteView(hostId, { paneId, sessionId: view.session.id, panelId: rememberedPanelId ? undefined : view.panel.id });
   },
@@ -210,6 +233,15 @@ export function findFirstSessionId(projects: Array<{ sessions?: Session[] }>): s
     if (session) {
       return session.id;
     }
+  }
+  return null;
+}
+
+/** The name of a Pane in the host's list; null when the list does not have it. */
+export function findSessionName(projects: Array<{ sessions?: Session[] }>, sessionId: string): string | null {
+  for (const project of projects) {
+    const session = project.sessions?.find(candidate => candidate.id === sessionId);
+    if (session) return session.name || 'Untitled';
   }
   return null;
 }
