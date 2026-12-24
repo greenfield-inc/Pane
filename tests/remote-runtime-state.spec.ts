@@ -141,8 +141,10 @@ test('a restore finishes once while a busy Session keeps changing and its overvi
   await page.waitForTimeout(600);
   expect(await reports()).toEqual([null]);
 
-  // SAFETY: set up above.
-  await page.evaluate(() => { (window as RestoreTestWindow).__restore.overview = 'fails'; });
+  await page.evaluate(() => {
+    // SAFETY: set up above.
+    (window as RestoreTestWindow).__restore.overview = 'fails';
+  });
   await restore(2);
   await expect.poll(reports).toEqual([null, 'Workspace restoration failed']);
   // SAFETY: set up above.
