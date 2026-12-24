@@ -8,7 +8,7 @@ import { useSessionShow } from '../../../contexts/SessionShowContext';
 import { giveKeysTo, noteFocusBefore, useKeyNote } from '../../../services/computerKeyboard';
 import { computerOf, computerScreens, useComputerScreens, type ComputerPhase } from '../../../stores/computerScreens';
 import { useConfigStore } from '../../../stores/configStore';
-import { browserExpandId, useIsExpanded } from '../../../stores/expandedTabStore';
+import { computerExpandId, useIsExpanded } from '../../../stores/expandedTabStore';
 import { useOrchestrationSessionStore } from '../../../stores/orchestrationSessionStore';
 import { usePanelStore } from '../../../stores/panelStore';
 import { cn } from '../../../utils/cn';
@@ -28,7 +28,7 @@ function ComputerScreenTab({ panel, computer, isActive }: { panel: ToolPanel; co
   const { installId, name } = computer;
   const screen = useComputerScreens(state => state.screens[installId]);
   const sessions = useOrchestrationSessionStore(state => state.sessions);
-  const expandId = browserExpandId(panel.id);
+  const expandId = computerExpandId(panel.id);
   const expanded = useIsExpanded(expandId);
 
   // The sidebar cursor passing over a Session opens nothing.

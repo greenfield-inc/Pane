@@ -8,7 +8,7 @@ import { create } from 'zustand';
  * they were, and the page is never moved in the DOM, so a <webview> keeps its page, sign-ins and
  * scroll (moving one reloads it).
  *
- * Ids: `browser:<panelId>` for a browser, HTML or computer tab in a Pane, `approval:<surface>:<itemId>:<tab>`
+ * Ids: `browser:<panelId>` for a browser or HTML tab in a Pane, `computer:<panelId>` for a computer's screen, `approval:<surface>:<itemId>:<tab>`
  * for a page or file shown in an approval, and `todo:<n>:<attachment>` for a to-do's attachment.
  */
 interface ExpandedTabState {
@@ -59,6 +59,11 @@ export const useExpandedTabStore = create<ExpandedTabState>((set, get) => ({
 
 export function browserExpandId(panelId: string): string {
   return `browser:${panelId}`;
+}
+
+/** Its own prefix: BrowserLayer collapses a `browser:` tab it isn't drawing. */
+export function computerExpandId(panelId: string): string {
+  return `computer:${panelId}`;
 }
 
 export function approvalExpandId(surface: string, itemId: string, tab: string): string {

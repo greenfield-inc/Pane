@@ -33,7 +33,7 @@ import { switchToChatMenuItems } from './switchToChatMenu';
 import { useChatAgents } from '../../stores/chatAgentsStore';
 import { ChatTabIcon } from '../chatTab/chatPhoto';
 import { expandMenuItem } from '../expand/expandMenu';
-import { browserExpandId, useExpandedTabStore } from '../../stores/expandedTabStore';
+import { browserExpandId, computerExpandId, useExpandedTabStore } from '../../stores/expandedTabStore';
 import { useComputerScreens } from '../../stores/computerScreens';
 
 // ---------------------------------------------------------------------------
@@ -421,7 +421,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
         const menuItems: DropdownItem[] = isDisabled || readOnly ? [] : [
           ...(live ? [{ id: 'view-live', label: 'View live', icon: Radio, onClick: () => { viewLive(panel.id, page); onPanelSelect(panel); } }] : []),
           // Fill the window with this tab, then back (T-161); it is shown first so it is the one that expands.
-          ...(panel.type === 'browser' || panel.type === 'computer' ? [expandMenuItem(browserExpandId(panel.id), () => onPanelSelect(panel))] : []),
+          ...(panel.type === 'browser' || panel.type === 'computer' ? [expandMenuItem((panel.type === 'browser' ? browserExpandId : computerExpandId)(panel.id), () => onPanelSelect(panel))] : []),
           ...(!isPermanent && !isDiffPanel ? [{ id: 'rename', label: 'Rename tab…', icon: Pencil, onClick: () => startRename(panel) }] : []),
           ...switchToChatMenuItems(panel, chatTabsEnabled, chatAgents, () => setSwitchingPanel(panel)),
           ...(panel.type === 'terminal' && !movePaused ? [command?.finishedAt

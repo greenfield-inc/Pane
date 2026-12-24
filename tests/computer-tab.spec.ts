@@ -17,6 +17,8 @@ const COMPUTERS = [
 ];
 
 async function start(page: Page, { machines = COMPUTERS, answers = {} }: { machines?: MachineState[]; answers?: Record<string, ComputerScreenAnswer> } = {}) {
+  // CI runs on Linux, where Pane's own keys are Ctrl's.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' }));
   await installSessionsFixture(page, [
     sessionFixture('sale', 'Spring sale launch', '', '', new Date(0).toISOString()),
     sessionFixture('speed', 'Checkout speed', '', '', new Date(0).toISOString()),
@@ -109,6 +111,9 @@ test('it drags to the other side, and expands and collapses', async ({ page }) =
   const before = await layoutBox(picture(page));
   await page.getByTestId('expand-tab').click();
   await expect.poll(async () => (await layoutBox(picture(page))).width).toBeGreaterThan(before.width * 1.3);
+  // It stays: a tab's page that isn't drawn collapses after a second (BrowserLayer).
+  await page.waitForTimeout(1_300);
+  expect((await layoutBox(picture(page))).width).toBeGreaterThan(before.width * 1.3);
   await page.getByTestId('expanded-bar').getByRole('button', { name: /^Collapse/ }).click();
   await expect.poll(async () => Math.round((await layoutBox(picture(page))).width)).toBe(Math.round(before.width));
   expect(await log(page)).toEqual(['open studio']);
