@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -171,6 +172,24 @@ describe('devices Pane booted, when Pane stops', () => {
     const next = setup({ root: first.root });
     await next.service.shutDownLeftovers();
     await expect.poll(alive, { timeout: 5_000 }).toBe(false);
+  }, 20_000);
+
+  it('on quit leaves a program alone that now has the process number in agent-device\'s old record, and has agent-device stop its own', async () => {
+    const { service, root } = setup();
+    const script = path.join(root, 'helpers', 'agent-device-0.21.36_hub-0.22.1', 'agent-device.js');
+    writeFileSync(script, `require('fs').writeFileSync(${JSON.stringify(path.join(root, 'asked.json'))}, JSON.stringify(process.argv.slice(2)));`);
+    const stateDir = path.join(root, 'agent-device');
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1_000)'], { stdio: 'ignore' });
+    const exited = new Promise((resolve) => other.once('exit', () => resolve('stopped')));
+    try {
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(path.join(stateDir, 'daemon.json'), JSON.stringify({ pid: other.pid }));
+      await service.dispose();
+      expect(await Promise.race([exited, pause(1_000).then(() => 'running')])).toBe('running');
+      expect(JSON.parse(readFileSync(path.join(root, 'asked.json'), 'utf8'))).toEqual(['daemon', 'stop', '--state-dir', stateDir]);
+    } finally {
+      other.kill('SIGKILL');
+    }
   }, 20_000);
 
   it('leaves running a leftover that an agent in this run has opened again', async () => {

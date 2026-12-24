@@ -7,7 +7,7 @@ import { promisify } from 'util';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import type { DevicePlatform, DeviceStopCause, DeviceStreamInfo, DeviceSummary } from '../../../../shared/types/devices';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
-import { DeviceHelpers, paneNode, refuseRetarget, runAgentDevice, startHub, type NodeRunner, type RunningHub } from './deviceHelpers';
+import { DeviceHelpers, paneNode, refuseRetarget, runAgentDevice, stopAgentDeviceDaemon, startHub, type NodeRunner, type RunningHub } from './deviceHelpers';
 import { DeviceJobs, type DeviceJobResult } from './deviceJobs';
 import { DeviceLifecycle, type DeviceRecord } from './deviceLifecycle';
 import { probeDevices, type DeviceCapabilities, type ProbeEnvironment } from './deviceProbe';
@@ -1143,13 +1143,12 @@ export class DeviceService {
     if (hub) await (await hub.catch(() => undefined))?.stop();
     rmSync(this.hubStateDir(), { recursive: true, force: true });
     rmSync(this.hubFile(), { force: true });
-    // agent-device's daemon keeps its pid in its state folder.
-    const daemon = path.join(this.stateDir(), 'daemon.json');
-    if (existsSync(daemon)) {
+    if (existsSync(path.join(this.stateDir(), 'daemon.json'))) {
       try {
-        const { pid } = decodeBoundary(JSON.parse(readFileSync(daemon, 'utf8')), boundary.object({ pid: boundary.number }));
-        process.kill(pid, 'SIGTERM');
-      } catch { /* not running */ }
+        await stopAgentDeviceDaemon(this.paths().agentDevice, { node: this.node, stateDir: this.stateDir() });
+      } catch (cause) {
+        this.options.log?.(`[devices] agent-device's daemon could not be stopped: ${reasonOf(cause)}`);
+      }
     }
   }
 
