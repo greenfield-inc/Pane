@@ -18,7 +18,7 @@ import { getMobilePushSender } from '../daemon/mobilePushSender';
 import { databaseService } from '../services/database';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
-import { submitOnlyToAgent } from './runpane';
+import { composerFor, submitOnlyToAgent } from './runpane';
 import { NotifyService } from '../services/notify/notifyService';
 import { ASKING_TAB_CLOSED, cardsOnStatus } from '../services/notify/notifyQueue';
 import { readingMachines } from '../daemon/readingMachines';
@@ -412,13 +412,13 @@ const CHAT_START_MS = 1_500;
 const CHAT_POLL_MS = 100;
 
 /**
- * Types text into this computer's tab, only at a live agent's prompt: an owed answer, or a to-do's
- * message (D-408). `busy` means try again later. `withBackgroundWork` also counts an agent at its prompt
- * that reports itself working because a command it left in the background still runs. `wanted` is asked
- * again right before the send and before each Enter (submitOnlyToAgent); with it, a chat send the agent
+ * Types replies, owed answers, to-do messages and Session updates only at a live agent's prompt.
+ * A command left running in the background can keep the agent's status at working after its turn
+ * ends. `busy` means try again later. Pane checks `wanted` again right before the send
+ * and before each Enter (submitOnlyToAgent). With it, a chat send the agent
  * refuses at once is `busy` too.
  */
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { withBackgroundWork = false, wanted }: { withBackgroundWork?: boolean; wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted }: { wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
   const panel = panelManager.getPanel(panelId);
   // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
   if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
@@ -427,12 +427,15 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
   } else {
     // The status is free to read; the process group costs a `ps`, so only an idle tab pays for it.
-    const status = withBackgroundWork && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : terminalPanelManager.getAgentStatus(panelId);
+    const reported = terminalPanelManager.getAgentStatus(panelId);
+    const status = reported === 'working' && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : reported;
     if (status !== 'idle') return 'busy';
     const agentInForeground = await terminalPanelManager.readForegroundAgent(panelId);
     // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it never types (F-7).
     if (agentInForeground === undefined) return 'unsupported';
     if (!tabTakesText(status, agentInForeground)) return 'busy';
+    // The Session waker checks its own staged text. Other messages need an empty prompt.
+    if (reported === 'working' && !wanted && composerFor(panelId, undefined) !== 'empty') return 'busy';
   }
   try {
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);

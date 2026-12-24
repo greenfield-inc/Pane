@@ -308,6 +308,18 @@ describe('GitFileWatcher pure logic', () => {
       expect(emits).toEqual(['s1']);
     });
 
+    it('asks for fresh status when a change leaves the worktree clean', async () => {
+      buildWsl();
+      const emits: string[] = [];
+      watcher.on('needs-refresh', (sid: string) => emits.push(sid));
+      await watcher.startWatching('s1', '/home/me/repo');
+
+      child.stdout.emit('data', '__PANE_WSL_POLL__\n');
+      await vi.advanceTimersByTimeAsync(1_500);
+
+      expect(emits).toEqual(['s1']);
+    });
+
     it('reports a fetch from the git dir, as the in-distro watcher prints it, and ignores the git dir\'s other files', async () => {
       buildWsl();
       const fetched: string[] = [];

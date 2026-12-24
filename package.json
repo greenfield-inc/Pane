@@ -1,6 +1,6 @@
 {
   "name": "Pane",
-  "version": "2.4.290",
+  "version": "2.4.291",
   "private": true,
   "description": "Pane - Terminal-first AI code assistant manager with Windows support",
   "author": {
@@ -96,11 +96,10 @@
     "test:headed": "playwright test --headed"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.100.0",
-    "@agentclientprotocol/codex-acp": "2.5.0",
-    "@agentclientprotocol/sdk": "2.0.1",
-    "@greenfieldco/agent-farm": "0.3.5",
-    "@anthropic-ai/sdk": "^0.60.0",
+    "@agentclientprotocol/claude-agent-acp": "0.119.2",
+    "@agentclientprotocol/codex-acp": "2.17.0",
+    "@agentclientprotocol/sdk": "2.16.0",
+    "@greenfieldco/agent-farm": "0.3.6",
     "@lydell/node-pty": "1.2.0-beta.18",
     "@modelcontextprotocol/sdk": "^1.12.1",
     "@xterm/addon-serialize": "^0.14.0",

@@ -2698,7 +2698,11 @@ export class TerminalPanelManager extends EventEmitter {
       sessionId: panel.sessionId,
       scrollbackBuffer: '',
       alternateScreenBuffer: '',
-      screenEmulator: this.emulatorHost().createEmulator(spawnCols, spawnRows),
+      screenEmulator: this.emulatorHost().createEmulator(spawnCols, spawnRows, {
+        reconnect: this.emulatorHost,
+        replay: () => terminalProcess.scrollbackBuffer + (terminalProcess.isAlternateScreen
+          ? `\x1b[?1049h${terminalProcess.alternateScreenBuffer}` : ''),
+      }),
       lastActivity: new Date(),
       outputGeneration: 0,
       isWSL: !!(wslContext && process.platform === 'win32'),
@@ -3566,6 +3570,8 @@ export class TerminalPanelManager extends EventEmitter {
     const terminal = this.terminals.get(panelId);
     if (!terminal || terminal.destroying || !terminal.lastStatusScan) return false;
     const { detection, screen } = terminal.lastStatusScan;
+    // A composer read may already show a new turn that the status poll has yet to see.
+    if (terminal.screenEmulator?.state !== screen) return false;
     return terminalRestsWithBackgroundWork({ screenText: screen.screenText, agentType: terminal.agentType, detection, screenChangedAt: terminal.screenChangedAt }, now);
   }
 

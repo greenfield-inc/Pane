@@ -239,7 +239,7 @@ describe('a Session\'s orchestrator through Agent Farm (T-63)', () => {
     expect(written).toEqual([{ folder, profile: 'greenfield/orchestrator', instructions: 'Profile greenfield/orchestrator\n\nLAUNCH CONTEXT\nheadless: false' }]);
     expect(launch.meta?.systemPrompt).toBeUndefined();
     expect(launch.meta?.claudeCode).toEqual({ options: {
-      model: 'claude-opus-5-5', plugins: [{ type: 'local', path: '/bundle/main' }],
+      model: 'claude-opus-5-6', plugins: [{ type: 'local', path: '/bundle/main' }],
       mcpServers: { profile_server: { type: 'stdio', command: 'x', args: [], env: {} } },
       strictMcpConfig: false,
       settings: { deniedMcpServers: [{ serverName: 'plugin:pane:pane' }] },
@@ -273,7 +273,7 @@ describe('a Session\'s orchestrator through Agent Farm (T-63)', () => {
     const { written, grants, resolve } = session('pane/codex', 'codex');
     const launch = await resolve();
     expect(written[0]?.instructions).toBe('Profile pane/codex\n\nLAUNCH CONTEXT\nheadless: false');
-    expect(JSON.parse(launch.command.env.CODEX_CONFIG ?? '{}')).toEqual({ model: 'gpt-6-astra', mcp_servers: {} });
+    expect(JSON.parse(launch.command.env.CODEX_CONFIG ?? '{}')).toEqual({ model: 'gpt-6.3-astra', mcp_servers: {} });
     // Plain Codex asks as before; Codex reaches Pane through its own config, so no HTTP grant.
     expect(launch.command.env.INITIAL_AGENT_MODE).toBeUndefined();
     expect(launch.mode).toBeUndefined();
