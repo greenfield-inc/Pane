@@ -547,7 +547,8 @@ composer marks it in amber like a mode that never asks.
 - **/clear** (or, on desktop and in the web app, **Clear** above the thread) ends the agent and starts a fresh
   conversation in the same tab, with the same agent, launch and settings
   (`chat-tab:clear`). It asks first while a turn runs; a turn cut off this way is
-  marked failed. Queued messages are kept and go to the new conversation, which
+  marked failed. The phone also asks while background tasks run, because it doesn't
+  list them (the desktop does, in its status bar). Queued messages are kept and go to the new conversation, which
   starts with a "Cleared · 2:04 PM" divider. A stopped tab refuses it.
 - **Context and background work**: the view carries the adapter's last
   `usage_update` (`context: { used, size }`, from any agent that sends it) and the

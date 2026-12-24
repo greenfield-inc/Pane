@@ -12,7 +12,7 @@ import { arrangeComposerControls, choiceName, isRiskyMode, paneFullAccessOn, tri
 import { applyPick, commandText, composerPlaceholder, fileReference, messageReferences, moveMarks, skillNames, type ComposerMark } from '@shared/composerMentions';
 import { chatTurns, waitingToolIds, type ChatWorkerLine } from '@shared/chatTabPresentation';
 import { rejectOption } from '@shared/chatTabPermissions';
-import type { ChatTabSend, ChatTabView } from '@shared/types/chatTab';
+import type { ChatTabSend } from '@shared/types/chatTab';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
@@ -46,7 +46,7 @@ import { CLOSED_MENU, menuAfterCaret, menuAfterEdit, type ComposerMenuState } fr
 import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from './ChatTabDock';
 import { CHAT_LIST, ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
 import { chatBody } from './chatBody';
-import { clearChat } from './chatClear';
+import { clearChat, clearQuestion, isWorking } from './chatClear';
 import { chatRows, whileLive } from './chatRows';
 import { awayFromLatest } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments, sendingMessage } from './chatThread';
@@ -72,10 +72,6 @@ function newOperationId(): string {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function isWorking(view: ChatTabView | undefined): boolean {
-  return view?.status === 'working' || view?.status === 'blocked';
 }
 
 export interface ChatTabScreenProps {
@@ -238,22 +234,22 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     // The conversation shows it within moments of the answer; if not, it waits in the queue.
     setTimeout(() => setLeaving(current => current === request ? undefined : current), SHOWS_WITHIN_MS);
   };
-  /** /clear, as on the desktop: a fresh conversation in this tab. While a turn runs it asks first. */
+  /** /clear, as on the desktop: a fresh conversation in this tab. It asks first while a turn or background tasks run. */
   const requestClear = async (text: string) => {
     viewer.setError(undefined);
     try {
       await clearChat({
         whenConnected,
-        working: async () => {
+        question: async () => {
           await viewer.refresh();
           const now = viewer.snapshot();
           if (now.error) throw new Error(now.error);
-          return isWorking(now.view);
+          return clearQuestion(now.view, agent);
         },
-        ask: () => new Promise((resolve, reject) => {
+        ask: question => new Promise((resolve, reject) => {
           // Never over another chat.
           if (!shown.current) return reject(new Error('Nothing was cleared: you left the chat before Pane could ask.'));
-          Alert.alert('Clear the conversation?', `${agent} is working. Clearing stops this turn and starts a fresh conversation.`, [
+          Alert.alert('Clear the conversation?', question, [
             { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
             { text: 'Clear', style: 'destructive', onPress: () => resolve(true) },
           ], { onDismiss: () => resolve(false) });
