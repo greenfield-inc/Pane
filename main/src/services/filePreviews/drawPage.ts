@@ -73,8 +73,15 @@ async function capture(contents: WebContents, url: string, dark: boolean): Promi
   const send = (method: string, parameters: Record<string, JsonValue>) => contents.debugger.sendCommand(method, parameters);
   // An offscreen view in no window has no size of its own.
   await send('Emulation.setDeviceMetricsOverride', { width: PAGE_WIDTH, height: Math.ceil(PAGE_HEIGHT), deviceScaleFactor: SCALE, mobile: true });
-  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
+  const emulate = async () => {
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
+    // A scrollbar fading over the cover would pass for the finished page.
+    await send('Emulation.setScrollbarsHidden', { hidden: true });
+  };
+  await emulate();
   await contents.loadURL(url);
+  // Again: Chromium sometimes loses these as the page moves to a process of its own.
+  await emulate();
   /** The first frame from now on that is, or isn't, the cover. */
   const nextFrame = (covered: boolean) => new Promise<{ tile: NativeImage; pixels: Buffer }>((resolve) => {
     const look = (_event: Event, _dirty: Rectangle, frame: NativeImage) => {
