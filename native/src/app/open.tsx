@@ -3,8 +3,10 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { useHostsStore } from '@/auth/hostsStore';
+import { useDaemon } from '@/daemon';
 import { useAfterWords } from '@/features/approvals/ReplyVoice';
 import { useNavigatorReady } from '@/features/app/useNavigatorReady';
+import { openChatAtNewest } from '@/features/chatTab/useChatTab';
 import { openRoute, resolveOpenTarget } from '@/features/links/links';
 import { useMachinePrefs } from '@/features/machines/machinePrefs';
 import { useSessions } from '@/features/sessions/hooks';
@@ -27,6 +29,7 @@ export default function OpenScreen() {
   const profiles = useHostsStore(state => state.profiles);
   const activeId = useHostsStore(state => state.activeId);
   const setActive = useHostsStore(state => state.setActive);
+  const { client } = useDaemon();
   // Switching computers closes this one's dictation: a reply being dictated lands its words first.
   const afterWords = useAfterWords();
   const switching = useRef(false);
@@ -68,10 +71,11 @@ export default function OpenScreen() {
     router.dismissTo('/');
     // Stepped to or opened from Approvals, on another host: Back goes to the list, as it does here.
     if (from === 'approvals') router.push('/approvals');
+    if (from === 'alert' && panelId) openChatAtNewest(hostId, panelId, client);
     // A Notify alert opens its approval screen over the pane list.
     const route = openRoute({ paneId, panelId, notifyId, sessionId: sessionId ?? chatOf, sessionPaneId, list });
     if (route) router.push(route);
-  }, [ready, hostId, switchHost, waiting, paneId, panelId, notifyId, sessionId, chatOf, sessionPaneId, list, only, from, setActive, afterWords]);
+  }, [ready, hostId, switchHost, waiting, paneId, panelId, notifyId, sessionId, chatOf, sessionPaneId, list, only, from, client, setActive, afterWords]);
 
   if (resolved.type === 'unknown-host') {
     return (

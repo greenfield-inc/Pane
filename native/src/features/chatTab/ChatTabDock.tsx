@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
@@ -83,17 +83,32 @@ function QuestionInput({ field, value, disabled, heading, onChange }: { field: Q
   </View>;
 }
 
+/** A question's answers so far, and the step the person was on. */
+export interface BegunAnswer {
+  values: Readonly<Record<string, JsonValue>>;
+  index: number;
+}
+
 /**
  * An agent's question (ACP form elicitation) as a docked form. Several questions are taken
  * one at a time (D-230): "1 of 2", Next and Back, Skip passes over one, and the last step
  * reviews the answers beside Answer.
  */
-export function QuestionCard({ question, disabled, onAnswer }: { question: ChatTabQuestion; disabled: boolean; onAnswer: (answer: ChatTabAnswer) => void }) {
+export function QuestionCard({ question, begun, onBegun, disabled, onAnswer }: {
+  question: ChatTabQuestion;
+  /** The answers given before the person looked at another tab, and what to keep of these. */
+  begun?: BegunAnswer;
+  onBegun?: (begun: BegunAnswer) => void;
+  disabled: boolean;
+  onAnswer: (answer: ChatTabAnswer) => void;
+}) {
   const theme = useTheme();
   const fields = questionFields(question.schema);
   const steps = questionSteps(fields);
-  const [values, setValues] = useState<Record<string, JsonValue>>({});
-  const [index, setIndex] = useState(0);
+  const [values, setValues] = useState(begun?.values ?? {});
+  const [index, setIndex] = useState(begun?.index ?? 0);
+  const keep = useEffectEvent(() => onBegun?.({ values, index }));
+  useEffect(() => keep(), [values, index]);
   const set = (key: string, value: JsonValue) => setValues(current => ({ ...current, [key]: value }));
   const unshown = unshownRequiredFields(question.schema);
   const stepped = steps.length > 1 && !unshown.length;

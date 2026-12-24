@@ -43,6 +43,15 @@ describe('a chat while the keyboard moves', () => {
     expect(chat.below).toBe(348);
   });
 
+  it('stays where it opened, when the person had left it scrolled up', () => {
+    chat.below = 300;
+    follow.openedUp();
+    says('keyboardWillShow');
+    grows(48);
+    says('keyboardDidShow');
+    expect(chat.below).toBe(348);
+  });
+
   it('goes with the drag that puts the keyboard away', () => {
     follow.dragStart();
     says('keyboardWillHide');
