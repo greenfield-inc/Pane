@@ -50,7 +50,7 @@ export function createLastTabs(files: SavedStateFiles, options: { saves(machineI
 
 /**
  * What a Pane or Session comes back on: the tabs it was left on, unless they hide one whose agent waits for the
- * person (`waiting`). That one shows then, since a row or a widget that says so names only the Pane.
+ * person (`waiting`). That one shows then, since a row on Home that says so names only the Pane.
  */
 export function comeBackOn(last: LastTabs | undefined, waiting: readonly string[]): LastTabs | undefined {
   if (!last || waiting.length === 0 || waiting.includes(focusedTab(last) ?? '')) return last;

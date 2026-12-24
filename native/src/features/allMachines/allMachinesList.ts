@@ -5,7 +5,7 @@ import type { TerminalPausedMark } from '@shared/types/panels';
 import type { PanePermissionRequest } from '@shared/types/permissions';
 
 import { answeredItems, approvalAt, approvalItems, isWithAgent, staleItems, type OfflineMachine } from '@/features/approvals/approvals';
-import { paneAgent, paneDisplayStatus, type AgentStatusSnapshot } from '@/features/panes/agentStatus';
+import { paneAgent, paneDisplayStatus, waitingTabs, type AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import type { ProjectWithPanes } from '@/features/panes/paneList';
 
 /** A machine's lists besides its projects, each its own read. */
@@ -84,7 +84,7 @@ type QuestionRow = WaitingBase & { type: 'question'; item: NotifyItem };
 
 export type WaitingRow =
   | QuestionRow
-  | WaitingBase & { type: 'permission'; request: PanePermissionRequest; paneName: string };
+  | WaitingBase & { type: 'permission'; request: PanePermissionRequest; paneName: string; waitingTab?: string };
 
 export interface AllPane {
   id: string;
@@ -94,6 +94,8 @@ export interface AllPane {
   session?: { id: string; name: string };
   pinned: boolean;
   status: AgentDisplayStatus;
+  /** The tab whose agent waits for the person. A link names it: where it opens, the phone's own statuses can be old. */
+  waitingTab?: string;
   agent?: string;
   paused?: TerminalPausedMark;
   /** Epoch ms of its last activity, or its creation. */
@@ -160,12 +162,15 @@ export function buildAllMachinesList(machines: readonly MachineFeed[], query: st
     const sessionOf = new Map(sessions.flatMap(session => session.associations.map(association => [association.paneId, { id: session.id, name: session.name }] as const)));
     const paneNames = new Map<string, string>();
     const projectOfPane = new Map<string, string>();
+    // Not for a Session's own chat Pane, which is hidden: a link to it opens the Session, and a tab named there would open the bare Pane.
+    const waitingTabOf = new Map<string, string | undefined>();
 
     for (const project of snapshot.projects) {
       for (const pane of project.sessions ?? []) {
         paneNames.set(pane.id, pane.name);
         projectOfPane.set(pane.id, project.name);
         if (pane.archived || pane.isHidden) continue;
+        if (snapshot.statuses) waitingTabOf.set(pane.id, waitingTabs(snapshot.statuses, pane.id)[0]);
         const session = sessionOf.get(pane.id);
         if (!matches(pane.name, project.name, session?.name, machine.name)) continue;
         recent.push({
@@ -178,6 +183,7 @@ export function buildAllMachinesList(machines: readonly MachineFeed[], query: st
             session,
             pinned: Boolean(pane.isFavorite),
             status: blocked.has(pane.id) ? 'blocked' : snapshot.statuses ? paneDisplayStatus(snapshot.statuses, pane.id) : 'unknown',
+            waitingTab: waitingTabOf.get(pane.id),
             agent: snapshot.statuses ? paneAgent(snapshot.statuses, pane.id) : undefined,
             paused: pane.paused,
             activeAt: timeOf(pane.lastActivity) ?? timeOf(pane.createdAt) ?? 0,
@@ -213,6 +219,7 @@ export function buildAllMachinesList(machines: readonly MachineFeed[], query: st
         type: 'permission' as const,
         request,
         paneName: paneNames.get(request.sessionId) ?? 'Pane',
+        waitingTab: waitingTabOf.get(request.sessionId),
         at: request.timestamp,
         waiting: true,
         ...(session ? { session } : {}),

@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionPanelLayout, ToolPanel } from '@shared/types/panels';
 
+import type { MachineFeed } from '@/features/allMachines/allMachinesList';
+import { parseIncomingLink } from '@/features/links/links';
+import { buildWidgetSnapshot } from '@/features/widgets/buildSnapshot';
 import { drawTouchable } from '@/testing/touch';
 
 /** The real `TerminalScreen`, with its bars and its tabs' bodies stood in for: which tab shows after leaving and coming back. */
@@ -242,6 +245,22 @@ describe('coming back to a Pane whose agent waits for an answer', () => {
     await leave();
     phone.agents = { shell: 'working', chat: 'blocked' };
     expect(await open('pane')).toEqual(['chat']);
+  });
+
+  it('opens on the tab the widget says waits, while the phone still has its agent at work', async () => {
+    await open('pane');
+    await pick(diff);
+    await leave();
+    phone.agents = { chat: 'working' };
+    // The widget has read the computer since; the phone, just opened, has not.
+    const feed = { key: 'host-1', name: 'Mac mini', snapshot: {
+      projects: [{ id: 1, name: 'Pane', sessions: [{ id: 'p1', name: 'build', createdAt: '2026-11-30T09:00:00Z' }] }],
+      statuses: { agentStatus: { chat: 'blocked' }, agentStatusSession: { chat: 'p1' }, agentType: {}, unseen: {} },
+    } } as MachineFeed;
+    const [row] = buildWidgetSnapshot({ computers: [{ feed, color: { light: '', dark: '' }, history: null }], updatedAt: 0, now: 0, clock: String }).waiting;
+    expect(row?.question).toBe('Waiting in its terminal');
+    const link = parseIncomingLink(row?.link ?? '');
+    expect(await open('pane', { panelId: link.type === 'open' ? link.target.panelId : undefined })).toEqual(['chat']);
   });
 
   it('opens on the tab it was left on while its agents only work', async () => {

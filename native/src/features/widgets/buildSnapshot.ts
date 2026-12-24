@@ -94,7 +94,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
 
   const waiting: WidgetQuestion[] = [
     ...asking.map(row => question(row, answering.has(row.machineKey) && !byKey.get(row.machineKey)?.readOnly)),
-    ...waitingInTerminal.map(row => terminalQuestion({ id: row.key, from: row.pane.name, asked: TERMINAL_WAIT, at: row.pane.activeAt, link: paneLink(row.machineKey, row.pane.id) })),
+    ...waitingInTerminal.map(row => terminalQuestion({ id: row.key, from: row.pane.name, asked: TERMINAL_WAIT, at: row.pane.activeAt, link: paneLink(row.machineKey, row.pane.id, row.pane.waitingTab) })),
   ];
 
   // Home's counts, and Ready for the widgets on builds from before Pinned replaced it.
@@ -215,7 +215,7 @@ export function quickAnswers(item: Answerable): WidgetQuickAnswer[] {
 function question(row: WaitingRow, reachable: boolean): WidgetQuestion {
   if (row.type === 'permission') {
     // A permission request is answered on the Pane's own sheet, so it opens the Pane.
-    return terminalQuestion({ id: row.key, from: row.paneName, asked: `Allow ${row.request.toolName}?`, at: row.at, link: paneLink(row.machineKey, row.request.sessionId) });
+    return terminalQuestion({ id: row.key, from: row.paneName, asked: `Allow ${row.request.toolName}?`, at: row.at, link: paneLink(row.machineKey, row.request.sessionId, row.waitingTab) });
   }
   const { item } = row;
   // The small text (D-28): the agent's own, else cut down by the rules the desktop uses too. An
@@ -325,6 +325,6 @@ function answeredLists(feed: MachineFeed): MachineFeed {
   return { ...feed, snapshot };
 }
 
-function paneLink(machineKey: string, paneId: string): string {
-  return `pane://pane/${encodeURIComponent(paneId)}?host=${encodeURIComponent(machineKey)}`;
+function paneLink(machineKey: string, paneId: string, tab?: string): string {
+  return `pane://pane/${encodeURIComponent(paneId)}?host=${encodeURIComponent(machineKey)}${tab ? `&panel=${encodeURIComponent(tab)}` : ''}`;
 }
