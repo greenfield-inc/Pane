@@ -43,7 +43,7 @@ export function SessionEmptySide({ sessionId, onAdd }: {
           <figure className="flex w-full max-w-[20rem] flex-grow basis-0 flex-col justify-end gap-1.5 text-center" aria-live="polite">
             <blockquote className="text-balance break-words text-base leading-relaxed text-text-primary">{quote.text}</blockquote>
             <figcaption className="flex items-center justify-between gap-1 text-[13px] text-text-tertiary" data-link-pane={sessionId}>
-              <button type="button" aria-label="Previous quote" onClick={() => setSteps(steps - 1)} className={STEP_BUTTON}><ChevronLeft className="h-4 w-4" aria-hidden="true" /></button>
+              <button type="button" aria-label="Previous quote" onClick={() => setSteps(current => current - 1)} className={STEP_BUTTON}><ChevronLeft className="h-4 w-4" aria-hidden="true" /></button>
               <a href={`https://x.com/${quote.handle}`} aria-label={`${quote.who} on X`}
                 className={`inline-flex min-w-0 items-center gap-1.5 rounded hover:text-text-primary hover:underline ${FOCUS}`}>
                 <span className="truncate">{quote.who}</span>
@@ -51,7 +51,7 @@ export function SessionEmptySide({ sessionId, onAdd }: {
                   <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
                 </svg>
               </a>
-              <button type="button" aria-label="Next quote" onClick={() => setSteps(steps + 1)} className={STEP_BUTTON}><ChevronRight className="h-4 w-4" aria-hidden="true" /></button>
+              <button type="button" aria-label="Next quote" onClick={() => setSteps(current => current + 1)} className={STEP_BUTTON}><ChevronRight className="h-4 w-4" aria-hidden="true" /></button>
             </figcaption>
           </figure>
         )}
