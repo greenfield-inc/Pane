@@ -190,7 +190,7 @@ On macOS the client default is a `dmg`, which only opens in Finder: Pane is inst
 
 The wrapper must stream Pane stdout/stderr without reformatting because `pane --remote-setup` prints the one-time `pane-remote://...` connection code.
 
-`runpane update` defaults to both app and active supported CLI, with independent supervision, staging, durable status, and explicit restoration outcomes. Prerequisites, status fields/exit codes, draft handling and manual recovery are documented in [Update recovery](UPDATE_RECOVERY.md).
+`runpane update` defaults to both app and active supported CLI, with independent supervision, staging, durable status, and explicit restoration outcomes. A Pane that already is the latest release keeps running (`"phase": "current"`), and while agents work or wait for an answer an update that restarts Pane fails with `ERR_UPDATE_STOPS_AGENTS` unless it gets `--yes`. Prerequisites, status fields/exit codes, draft handling and manual recovery are documented in [Update recovery](UPDATE_RECOVERY.md).
 
 `runpane version` prints only wrapper package metadata and does not contact, launch, or focus the Pane app or daemon.
 
@@ -512,7 +512,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 runpane help [command]
 runpane setup
 runpane install [client|daemon] [options]
-  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--wait] [--json]
+  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--yes] [--wait] [--json]
   runpane update --status <operation-id> [--wait] [--pane-dir <path>] [--json]
 runpane version [--pane-dir <path>]
 runpane --version
