@@ -38,6 +38,7 @@ const layout = {
   },
 };
 
+type ShownTabs = Pick<(typeof layout)['root']['children'][number], 'panelIds' | 'activePanelId'>;
 type MockOptions = NonNullable<Parameters<typeof installElectronApiMock>[1]>;
 
 async function openFixture(page: Page, { approvals = false, initialConfig, mock }: { approvals?: boolean; initialConfig?: MockOptions['initialConfig']; mock?: MockOptions } = {}): Promise<void> {
@@ -376,7 +377,7 @@ test('going back from an approval of the Pane you were in shows the tab you had 
 
 test('going back from Approvals leaves a tab alone that was moved to another split meanwhile', async ({ page }) => {
   const [asked] = notifyFixture().items;
-  const splits = (left: object, right: object) => ({ ...layout, root: { ...layout.root, children: [{ type: 'group', id: 'g-left', ...left }, { type: 'group', id: 'g-right', ...right }] } });
+  const splits = (left: ShownTabs, right: ShownTabs): typeof layout => ({ ...layout, root: { ...layout.root, children: [{ type: 'group', id: 'g-left', ...left }, { type: 'group', id: 'g-right', ...right }] } });
   await openFixture(page, {
     approvals: true,
     mock: {
@@ -392,7 +393,7 @@ test('going back from Approvals leaves a tab alone that was moved to another spl
   await page.evaluate(async moved => {
     const modulePath = ['/src/stores', 'panelStore.ts'].join('/');
     // SAFETY: Vite serves this known application module, whose exported store shape is declared here for the browser callback.
-    const { usePanelStore } = await import(modulePath) as { usePanelStore: { getState(): { setLayout(sessionId: string, next: object): void } } };
+    const { usePanelStore } = await import(modulePath) as { usePanelStore: { getState(): { setLayout(sessionId: string, next: typeof layout): void } } };
     usePanelStore.getState().setLayout('nav-a', moved);
   }, splits({ panelIds: ['alpha'], activePanelId: 'alpha' }, { panelIds: ['beta', 'gamma'], activePanelId: 'gamma' }));
   await pressApprovalsKey(page);
