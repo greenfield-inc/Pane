@@ -283,7 +283,7 @@ export function askedText({ question, choices, questions, compact, actIn, summar
   const needsYou = /^[{[]/u.test(text) ? needsYouOf(parse(text), text) : undefined;
   if (!needsYou && summaryTruncated && text.startsWith('{')) return undefined;
   const asked = { question, choices, questions, compact, actIn, says: needsYou ?? workerReportCard(text, question).context };
-  return JSON.stringify(asked, (_key, value: JsonValue | undefined) => (typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim().toLowerCase() : value));
+  return JSON.stringify(asked, (_key, value: JsonValue | undefined) => decodeOptionalBoundary(value, boundary.string)?.replace(/\s+/gu, ' ').trim().toLowerCase() ?? value);
 }
 
 /**
