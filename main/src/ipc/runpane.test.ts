@@ -4746,6 +4746,27 @@ describe('runpane IPC handlers', () => {
       expect(await pending).toMatchObject({ ok: false, verifiedSubmitted: false, blocked: { kind: 'agent-prompt', message: expect.stringContaining('did not press Enter') } });
       expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.calls).toEqual([[terminalPanel.id, 'also run the tests']]);
     });
+
+    it.each(['submit', 'submit-composer'] as const)('suggests no key when the question opens after the Enter of panels %s', async (command) => {
+      const draft = '› also run the tests\n\n  gpt-5.6 high';
+      vi.useFakeTimers();
+      const written: string[] = [];
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => { written.push(data); });
+      vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => written.length);
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(
+        written.includes('\r') ? codexApproval : command === 'submit' && written.length === 0 ? '› Ask Codex to do anything\n\n  gpt-5.6 high' : draft, 'idle', 'codex'));
+      const request = command === 'submit' ? { panelId: terminalPanel.id, input: 'also run the tests' } : { panelId: terminalPanel.id };
+      const pending = createRegistry().invoke(`runpane:panels:${command}`, [request]);
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      const look = expect.stringContaining('runpane panels screen');
+      expect(written).toEqual(command === 'submit' ? ['also run the tests', '\r'] : ['\r']);
+      expect(result).toMatchObject({
+        ok: false, verifiedSubmitted: false, nextCommand: look,
+        blocked: { kind: 'agent-prompt', message: expect.stringContaining('after Pane pressed Enter'), suggestedCommand: look },
+      });
+    });
   });
 
   it('refuses to type into a Claude panel whose composer never appears', async () => {

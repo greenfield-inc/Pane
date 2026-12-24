@@ -2235,7 +2235,7 @@ export function registerRunpaneHandlers(
         delivery: submission.delivery,
         sentAt: submission.sentAt,
         blocked: questionOpened && submission.blocked && submission.inputBytes === 0
-          ? { ...submission.blocked, kind: 'agent-prompt', message: `${agentLabel(agentType)} opened a question or menu while Pane typed the text, so Pane did not press Enter. The text may still be in the input box: check the screen, have the question answered, then send what is left with \`panels submit-composer\`.` }
+          ? questionOpenedState(panel.id, agentType, false)
           : submission.blocked,
         ...promptFields,
         warnings,
@@ -3800,11 +3800,7 @@ async function submitCreateComposerInput(
     staged: lastVerdict === 'staged',
     attempts,
     sentAt: new Date().toISOString(),
-    blocked: questionOpened ? {
-      kind: 'agent-prompt',
-      message: `${agentLabel(tool.agent ?? '')} opened a question or menu while Pane typed the starting message, so Pane did not press Enter. Have the question answered, then send what is in the input box with \`panels submit-composer\`.`,
-      suggestedCommand: nextCommand,
-    } : {
+    blocked: questionOpened ? questionOpenedState(panel.id, tool.agent, attempts > 0) : {
       kind: 'submission_unverified',
       message: `Pane could not verify composer submission after ${attempts} attempt${attempts === 1 ? '' : 's'}; no further submit was sent without stable staged-text evidence.`,
       suggestedCommand: nextCommand,
@@ -4912,6 +4908,15 @@ async function submitComposerForPanel(
     verification = await verifyComposerSubmitted(panel, verification.latestScreen, outputGenerationBeforeRetry, probe);
   }
 
+  // A question that opened after the Enter reads as text left in the input box, and the key suggested for that would answer it.
+  const asking = verification.blocked ? askingAgent(panel.id, delivery.text) : undefined;
+  if (asking) {
+    verification = {
+      ...verification, blocked: questionOpenedState(panel.id, asking, true),
+      delivery: verification.delivery && { state: 'unknown', evidence: 'screen' },
+    };
+  }
+
   return {
     ok: verification.ok,
     panelId: panel.id,
@@ -5184,11 +5189,22 @@ function showsAgentQuestion(panelId: string, text: string, agentType: RunpaneAge
   return terminalPanelManager.showsQuestion(panelId, { text, agentType }, typed);
 }
 
-/** The agent whose question or menu is on this tab's screen right now, if any. */
-function askingAgent(panelId: string): RunpaneAgentId | undefined {
+/** The agent whose question or menu is on this tab's screen right now, if any. `typed` as in showsAgentQuestion. */
+function askingAgent(panelId: string, typed?: string): RunpaneAgentId | undefined {
   const now = terminalPanelManager.getTerminalSnapshot(panelId);
   const agentType = now?.agentType ?? detectAgentFromScreen(now?.screenText ?? '');
-  return showsAgentQuestion(panelId, now?.screenText ?? '', agentType) ? agentType : undefined;
+  return showsAgentQuestion(panelId, now?.screenText ?? '', agentType, typed) ? agentType : undefined;
+}
+
+/** A question opened around Pane's Enter. The next step is to look: any key Pane named here would answer the question. */
+function questionOpenedState(panelId: string, agentType: RunpaneAgentId | undefined, pressedEnter: boolean): RunpanePanelBlockedState {
+  const agent = agentLabel(agentType ?? '');
+  return {
+    kind: 'agent-prompt', suggestedCommand: panelScreenCommand(panelId),
+    message: pressedEnter
+      ? `${agent} opened a question or menu after Pane pressed Enter, so Pane can't tell whether it took the message, and pressed nothing more: another Enter would pick the marked option. Check the screen and have the question answered. Send the message again only if the agent did not get it.`
+      : `${agent} opened a question or menu while Pane typed the text, so Pane did not press Enter. The text may still be in the input box: check the screen, have the question answered, then send what is left with \`panels submit-composer\`.`,
+  };
 }
 
 /**
