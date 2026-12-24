@@ -1,0 +1,114 @@
+diff --git a/dist/async-tasks.js b/dist/async-tasks.js
+index f2b1ec91ac43acf603d641b4c52c94527e5874d2..4392340e0c53c3dc2698e16f9daaed32ec2675a6 100644
+--- a/dist/async-tasks.js
++++ b/dist/async-tasks.js
+@@ -40,6 +40,8 @@ export class AsyncTaskRuntime {
+     outputPathsByToolCall = new Map();
+     /** The task of the autonomous turn that runs now. */
+     autonomousTurn;
++    /** The placeholder results of the autonomous turn that runs now, see {@link autonomousTurnPlaceholder}. */
++    autonomousTurnPlaceholders = 0;
+     /**
+      * Whether a stop interrupted the autonomous turn and its aborted result has
+      * not come yet. Stopping ends the task, so this is the only trace that the
+@@ -359,6 +361,7 @@ export class AsyncTaskRuntime {
+             cause ?? this.lastNotificationSummary ?? "Claude Code started a turn without a prompt.";
+         task.showInTranscript = false;
+         this.lastNotificationSummary = undefined;
++        this.autonomousTurnPlaceholders = 0;
+         this.autonomousTurn = task;
+         await this.announce(task, { withoutToolCall: true });
+     }
+@@ -366,6 +369,26 @@ export class AsyncTaskRuntime {
+     get autonomousTurnOpen() {
+         return this.autonomousTurn !== undefined;
+     }
++    /**
++     * The autonomous turn got a result with `num_turns: 0`. Usually the result
++     * of a model call follows and ends the turn. For a notification that needs no
++     * model call, such as the "This conversation is a copy" note of a fork, none
++     * follows, and only an idle ends the turn, see {@link idleEndsAutonomousTurn}.
++     */
++    autonomousTurnPlaceholder() {
++        if (this.autonomousTurn)
++            this.autonomousTurnPlaceholders++;
++    }
++    /**
++     * Whether an idle ends the cycle that Claude Code started, given how many
++     * trailing idles the results so far owe. An idle that an earlier cycle's
++     * result owes does not. When only placeholder results of this turn owe one,
++     * the turn's own result did not come before the idle and never will. Several
++     * placeholders can share one idle.
++     */
++    idleEndsAutonomousTurn(owedIdles) {
++        return owedIdles <= (this.autonomousTurn ? this.autonomousTurnPlaceholders : 0);
++    }
+     /** Ends the task of the autonomous turn that runs now, if there is one. */
+     async autonomousTurnEnded(state) {
+         const task = this.autonomousTurn;
+diff --git a/dist/v1/acp-agent.js b/dist/v1/acp-agent.js
+index b55b409b834783abb6584a40d9d3147be098a387..05b2a2536f080005246ac9f274a8a7d07683c1a6 100644
+--- a/dist/v1/acp-agent.js
++++ b/dist/v1/acp-agent.js
+@@ -2159,6 +2159,15 @@ export class ClaudeAcpAgent {
+      *  Turn's deferred when that turn ends. Replaces the per-prompt message loop;
+      *  `params` only carries the (session-invariant) `sessionId`. */
+     async runConsumer(session, params) {
++        // Pane: one adapter serves one chat, and a session whose Claude Code ended
++        // cannot be revived, so the adapter ends with it and Pane sees the exit.
++        // Not for a query the adapter closed itself (close, rewind, respawn).
++        const exitWithClaude = (reason) => {
++            if (session.tornDown || session.queryClosed || this.sessions[params.sessionId] !== session)
++                return;
++            console.error(`Claude Code stopped unexpectedly: ${reason}`);
++            process.exit(1);
++        };
+         // Per-turn scratch, reset whenever a turn becomes active. Kept as consumer
+         // locals (rather than per-Turn fields) because they describe the message
+         // currently being processed, which is sequential — exactly one turn is
+@@ -3407,6 +3416,7 @@ export class ClaudeAcpAgent {
+                 pendingNext = null;
+                 const { value: message, done } = raced.result;
+                 if (done || !message) {
++                    exitWithClaude("its output ended");
+                     if (pendingWorkerShutdown) {
+                         pendingWorkerShutdown = false;
+                         if (session.activeTurn) {
+@@ -3813,7 +3823,7 @@ export class ClaudeAcpAgent {
+                                     // mid-cycle, as for a turn in issue #825), so the cycle ends
+                                     // here. An owed idle belongs to an earlier result: it can lag
+                                     // past the cycle's first output.
+-                                    if (session.owedTrailingIdles === 0) {
++                                    if (asyncTasks.idleEndsAutonomousTurn(session.owedTrailingIdles)) {
+                                         if (asyncTasks.autonomousTurnOpen) {
+                                             await asyncTasks.autonomousTurnEnded("completed");
+                                         }
+@@ -4453,11 +4463,15 @@ export class ClaudeAcpAgent {
+                         // before.
+                         const endsOwnCycle = isAutonomousResult || noTurnOwnsCycle();
+                         // A placeholder result (`num_turns: 0`, see below) comes before
+-                        // the followup that answers it, so the autonomous turn goes on.
+-                        if (endsOwnCycle &&
+-                            asyncTasks.autonomousTurnOpen &&
+-                            (message.num_turns > 0 || message.is_error)) {
+-                            await asyncTasks.autonomousTurnEnded(isFailedResult(message) ? "failed" : "completed");
++                        // the followup that answers it, so the autonomous turn goes on. If
++                        // no followup comes, the idle ends it.
++                        if (endsOwnCycle && asyncTasks.autonomousTurnOpen) {
++                            if (message.num_turns > 0 || message.is_error) {
++                                await asyncTasks.autonomousTurnEnded(isFailedResult(message) ? "failed" : "completed");
++                            }
++                            else {
++                                asyncTasks.autonomousTurnPlaceholder();
++                            }
+                         }
+                         const pendingExitPlanModeInterruption = session.pendingExitPlanModeInterruption;
+                         try {
+@@ -5694,6 +5708,7 @@ export class ClaudeAcpAgent {
+             // inline via failActive and never reach here. Reject every in-flight turn;
+             // if the process is gone, tear the session down so the client starts fresh.
+             const message = error instanceof Error ? error.message : String(error);
++            exitWithClaude(message);
+             if (!session.cancelled) {
+                 session.lastTurnFailed = true;
+                 this.sessionIndex.onQueryFailed(params.sessionId);

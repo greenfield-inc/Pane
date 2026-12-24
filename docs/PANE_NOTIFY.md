@@ -713,6 +713,8 @@ in the box it reads **Submit with comment**:
   usage limit even a safe pick goes back. Where Pane can't see the agent, 15
   minutes after delivery stands for the end of its turn. A late `--took` or
   `--update` still works, once.
+- When the agent stops (it exited or crashed) before it answered a comment, the
+  comment is sent again once its tab is back.
 - Words no agent has read when the card's Session or tab goes are kept on it as
   an answer that wasn't delivered.
 

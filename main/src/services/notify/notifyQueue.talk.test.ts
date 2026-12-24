@@ -234,13 +234,36 @@ describe('NotifyQueue: comment, or submit and move on', () => {
   });
 
   describe('an agent whose turn ends with neither', () => {
-    it.each([['idle', 'silent'], ['stopped', 'silent'], ['limit', 'limit']] as const)('%s: a comment stops waiting', async (state, ended) => {
+    it.each([['idle', 'silent'], ['limit', 'limit']] as const)('%s: a comment stops waiting', async (state, ended) => {
       const queue = posted();
       comment(queue, 'Why not the list?');
       await settle();
       await turnEnds(queue, state);
       expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ ended }] });
       expect(card(queue).talkStatus).toBeUndefined();
+    });
+
+    it('sends a comment again once the tab of an agent that stopped is back', async () => {
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      await settle();
+      const [first] = card(queue).talk ?? [];
+      tabs.set('orch', 'busy');
+      queue.noteAgent('c1', 'stopped');
+      await settle();
+      queue.noteAgent('c1', 'stopped');
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ text: 'Why not the list?', state: 'sending' }], talkStatus: { kind: 'stopped' } });
+      expect(card(queue).talk?.[0]).not.toHaveProperty('ended');
+      // An orchestrator's comment is an event, and one with the same id is dropped.
+      expect(card(queue).talk?.[0].id).not.toBe(first.id);
+      tabs.delete('orch');
+      queue.flushTabMessages();
+      await settle();
+      expect(typed).toHaveLength(2);
+      expect(typed[1]).toEqual(typed[0]);
+      expect(card(queue).talk).toMatchObject([{ state: 'delivered' }]);
+      reply(queue, 'The grid fits more cards.');
+      expect(card(queue).talk?.[0].ended).toBe('answered');
     });
 
     it('at its usage limit gives even a safe pick back', async () => {

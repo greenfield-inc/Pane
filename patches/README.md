@@ -2,6 +2,22 @@
 
 pnpm applies these through `patchedDependencies` in `pnpm-workspace.yaml`.
 
+## @agentclientprotocol/claude-agent-acp
+
+1. A chat reopened with a background command unfinished stayed "working" for
+   good. Claude Code notes the command in a turn of its own that calls no model
+   (a result with `num_turns: 0`, then `idle`), and the adapter never ended the
+   turn it had announced, so Pane held every message back. This is upstream's
+   own fix, first in 0.119.3-preview.12.
+2. When Claude Code stops by itself, the adapter exits too (`exitWithClaude` in
+   `dist/v1/acp-agent.js`). Unpatched it stays up, tells nobody, and fails or
+   blankly ends every later prompt. A chat tab has one adapter, so its exit is
+   how Pane learns that the agent is gone.
+
+`main/src/services/chatTabs/claudeAdapterPatch.test.ts` runs the patched adapter
+with a stub `claude`. On a new version, drop the first part from 0.119.3 on and
+reapply the second unless that test passes without it.
+
 ## @greenfieldco/agent-farm
 
 Agent Farm runs Codex in a private home it builds per profile and folder, with

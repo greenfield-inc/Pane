@@ -644,7 +644,8 @@ After Pane restarts, a chat tab starts again when you open it (or on
 replays the history) and shows it. A turn that was running when Pane closed is
 marked *Stopped when Pane closed*; a message sent then continues the same
 conversation. If the agent exits, the tab shows why with **Restart**, which
-loads the same conversation. An agent saves a conversation with its first
+loads the same conversation. Claude's adapter exits when the `claude` it runs
+does ([patches/README.md](../patches/README.md)). An agent saves a conversation with its first
 message, so a tab that never had one starts a new conversation instead.
 
 **An unsent message is kept** (desktop): its text, picked @Sessions and
