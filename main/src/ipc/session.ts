@@ -10,7 +10,7 @@ import { bringBackIgnoredFiles } from '../services/sessionMove/ignoredFiles';
 
 import type { IpcMain } from 'electron';
 import { cleanupSessionLogs, clearSessionLogs, getSessionLogs } from '../services/session-logs';
-import { branchExists, forgetCheckout, rememberCheckout, rememberedCheckout, settleCheckout } from '../services/archivedCheckout';
+import { branchExists, forgetCheckout, keptCommitLoss, rememberCheckout, rememberedCheckout, settleCheckout } from '../services/archivedCheckout';
 import { workOnlyHere } from '../services/gitPlumbingCommands';
 import { ARCHIVE_WOULD_LOSE_WORK } from '../../../shared/constants/archiveCheck';
 import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
@@ -422,21 +422,28 @@ export function registerSessionHandlers(
   };
   services.archiveCleanupManager?.setTeardownHandler(teardownArchivedSession);
 
-  /** Keeps what Restore needs, then says why archiving this Pane would still delete work Restore can't bring back, or that Pane can't tell. */
-  const archiveLoss = async (pane: { id: string; project_id?: number | null; worktree_path?: string | null }): Promise<string | undefined> => {
+  /**
+   * Says why archiving this Pane would delete work Restore can't bring back, or that Pane can't tell. When
+   * nothing would be lost, or the person was `asked`, it keeps what Restore needs: not before, since a Pane
+   * that stays goes on, and what it has now would look lost at its next archive.
+   */
+  const archiveLoss = async (pane: { id: string; project_id?: number | null; worktree_path?: string | null }, asked: boolean): Promise<string | undefined> => {
     const ctx = pane.project_id ? sessionManager.getProjectContextByProjectId(pane.project_id) : null;
     if (!ctx || !pane.worktree_path) return undefined;
-    const remember = rememberCheckout(ctx.project.path, pane.worktree_path, pane.id, ctx.commandRunner);
-    if (!existsSync(ctx.pathResolver.toFileSystem(pane.worktree_path))) {
-      // Nothing left to delete; git may still know what it had checked out.
-      await remember.catch(error => console.warn(`[Session IPC] what ${pane.id} had checked out isn't known:`, error));
-      return undefined;
-    }
+    const gone = !existsSync(ctx.pathResolver.toFileSystem(pane.worktree_path));
     try {
-      await remember;
-      return await workOnlyHere(pane.worktree_path, ctx.commandRunner);
+      if (!asked) {
+        const loss = await keptCommitLoss(ctx.project.path, pane.worktree_path, pane.id, ctx.commandRunner)
+          ?? (gone ? undefined : await workOnlyHere(pane.worktree_path, ctx.commandRunner));
+        if (loss) return loss;
+      }
+      await rememberCheckout(ctx.project.path, pane.worktree_path, pane.id, ctx.commandRunner);
+      return undefined;
     } catch (error) {
-      return `Pane couldn't check it for work that archiving would lose (${reasonOf(error)}).`;
+      if (!gone) return `Pane couldn't check it for work that archiving would lose (${reasonOf(error)}).`;
+      // Nothing left to delete; git may no longer know what it had checked out.
+      console.warn(`[Session IPC] what ${pane.id} had checked out isn't known:`, error);
+      return undefined;
     }
   };
 
@@ -459,8 +466,9 @@ export function registerSessionHandlers(
       }
 
       if (removesWorktree) {
-        const loss = await archiveLoss(dbSession);
-        if (loss && options?.checked !== true) return { success: false, code: ARCHIVE_WOULD_LOSE_WORK, error: `${loss} Nothing was archived.` };
+        const asked = options?.checked === true;
+        const loss = await archiveLoss(dbSession, asked);
+        if (loss && !asked) return { success: false, code: ARCHIVE_WOULD_LOSE_WORK, error: `${loss} Nothing was archived.` };
       }
 
       // Add a message to session output about archiving

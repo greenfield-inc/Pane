@@ -8,6 +8,7 @@ import { DatabaseService } from '../database/database';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { ArchiveCleanupManager } from '../services/archiveCleanupManager';
 import { ArchiveProgressManager } from '../services/archiveProgressManager';
+import { rememberCheckout, rememberedCheckout } from '../services/archivedCheckout';
 import { forgetWorktree, workOnlyHere } from '../services/gitPlumbingCommands';
 import { SessionManager } from '../services/sessionManager';
 import { WorktreeManager } from '../services/worktreeManager';
@@ -150,6 +151,8 @@ describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
       },
     };
     expect(await workOnlyHere(worktree, oldGit)).toBeUndefined();
+    await rememberCheckout(repo, worktree, 'pane', oldGit);
+    expect(await rememberedCheckout(repo, 'pane', oldGit)).toEqual({ branch: 'feature', commit: git(worktree, 'rev-parse', 'HEAD') });
     pauseRebase(worktree);
     expect(await workOnlyHere(worktree, oldGit)).toContain('A rebase is in progress in it.');
   });
@@ -198,6 +201,23 @@ describe('restoring an archived Pane', { timeout: 30_000 }, () => {
     git(repo, 'branch', 'feature');
     expect(await registry.invoke('sessions:restore', ['pane'])).toMatchObject({ success: true, data: { note: expect.stringContaining(head.slice(0, 10)) } });
     expect(kept()).toBe(head);
+
+    // Archiving again would replace what Pane keeps, so it asks until the commit is somewhere else.
+    expect(await registry.invoke('sessions:delete', ['pane'])).toMatchObject({ success: false, code: ARCHIVE_WOULD_LOSE_WORK, error: expect.stringContaining(`git branch <new name> ${head.slice(0, 10)}`) });
+    expect(kept()).toBe(head);
+    git(repo, 'branch', 'rescued', head);
+    await archive();
+    expect(kept()).toBe(git(worktree, 'rev-parse', 'HEAD'));
+  });
+
+  it('doesn\'t ask about a commit replaced after an archive that was refused', async () => {
+    commit('first try');
+    pauseRebase(worktree);
+    expect(await registry.invoke('sessions:delete', ['pane'])).toMatchObject({ success: false, error: expect.stringContaining('A rebase is in progress') });
+    expect(kept()).toBe('');
+    git(worktree, 'rebase', '--continue');
+    git(worktree, 'commit', '-q', '--amend', '--allow-empty', '-m', 'second try');
+    await archive();
   });
 
   it('says that the commits are elsewhere when an older archive kept no branch and there is none by its name', async () => {

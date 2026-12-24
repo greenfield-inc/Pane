@@ -982,7 +982,8 @@ repository: `refs/pane/archived/<pane id>/heads/<branch>`, or `.../detached` for
 commits on no branch. Restore puts the Pane back on that branch, which need not have
 the worktree's name, and brings the branch back at its last commit when it was deleted
 since. The reference goes once the restored worktree has those commits; until then
-Restore says which commit it keeps. Deleting the Pane for good removes it too. For a
+Restore says which commit it keeps, and archiving that Pane again asks first while no
+branch, remote branch or tag has the commit. Deleting the Pane for good removes it too. For a
 Pane archived before Pane kept this, Restore uses the branch named like the worktree.
 When there is none, it makes one and says that the Pane's commits may be on another
 branch.
