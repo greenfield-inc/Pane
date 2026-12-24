@@ -1,4 +1,4 @@
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -80,6 +80,24 @@ async function shot(app: ElectronApplication, name: string): Promise<void> {
   writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(png, 'base64'));
 }
 
+/** The tab's zoom, which its bar shows only away from 100%. */
+const zoomChip = (tab: Locator) => tab.getByTestId('browser-zoom-chip');
+async function expectZoom(tab: Locator, percent: string, timeout?: number): Promise<void> {
+  if (percent === '100%') await expect(zoomChip(tab)).toHaveCount(0, { timeout });
+  else await expect(zoomChip(tab)).toHaveText(percent, { timeout });
+}
+
+/** Zooms in from the bar's … menu, a step at a time, and closes the menu. */
+async function zoomInTo(page: Page, tab: Locator, steps: string[], timeout?: number): Promise<void> {
+  await tab.getByRole('button', { name: 'More', exact: true }).click();
+  for (const step of steps) {
+    await page.getByTestId('browser-zoom-in').click();
+    await expectZoom(tab, step, timeout);
+  }
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('browser-zoom-in')).toHaveCount(0);
+}
+
 async function open(pane: IsolatedPane, from: { paneId: string; panelId: string }, url: string): Promise<void> {
   await runpane(pane, ['panels', 'open', '--url', url, '--source', 'agent', '--yes', '--json'], from);
 }
@@ -107,7 +125,7 @@ async function finishFirstRun(page: Page): Promise<void> {
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
 
-test('a browser tab zooms its page until a tall mock-up is readable, by toolbar, keys and pinch', async ({ baseURL }) => {
+test('a browser tab zooms its page until a tall mock-up is readable, by menu, keys and pinch', async ({ baseURL }) => {
   test.setTimeout(240_000);
   const mod = process.platform === 'darwin' ? 'meta' as const : 'control' as const;
   const { pane, repo } = await preparePane('pane-browser-zoom');
@@ -124,25 +142,21 @@ test('a browser tab zooms its page until a tall mock-up is readable, by toolbar,
     const url = `${origin}/`;
     await open(pane, from, url);
     const tab = page.locator('[data-browser-page-visible="true"]');
-    const percent = tab.getByTestId('browser-zoom-reset');
-    const zoomIn = tab.getByTestId('browser-zoom-in');
-    const zoomOut = tab.getByTestId('browser-zoom-out');
     await expect.poll(() => inPage<string>(app, url, 'document.readyState'), { timeout: 30_000 }).toBe('complete');
     await inPage(app, url, 'document.querySelector(".thumb").click()');
     await shot(app, '01-fitted-split');
-    await expect(percent).toHaveText('100%');
-    // Beside another tab, the address keeps its room: the last tools wrap under it.
+    await expectZoom(tab, '100%');
+    // Beside another tab, the address keeps its room.
     const address = tab.getByPlaceholder('Enter a URL (e.g. localhost:3000)');
     expect((await address.boundingBox())?.width).toBeGreaterThan(100);
-    await expect(zoomOut).toHaveAttribute('aria-disabled', 'true');
+    await tab.getByRole('button', { name: 'More', exact: true }).click();
+    await expect(page.getByTestId('browser-zoom-out')).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press('Escape');
     const fitted = await shown(app, url);
     expect(fitted.bottom - fitted.top).toBeLessThan(fitted.height);
 
-    // The toolbar: the picture grows, though the page fits it to the window's height.
-    for (const step of ['125%', '150%', '200%', '300%', '400%', '600%']) {
-      await zoomIn.click();
-      await expect(percent).toHaveText(step);
-    }
+    // The … menu: the picture grows, though the page fits it to the window's height.
+    await zoomInTo(page, tab, ['125%', '150%', '200%', '300%', '400%', '600%']);
     const zoomed = await shown(app, url);
     expect((zoomed.bottom - zoomed.top) / (fitted.bottom - fitted.top)).toBeCloseTo(6, 1);
     // It grew about the middle of what showed, from its top.
@@ -172,15 +186,15 @@ test('a browser tab zooms its page until a tall mock-up is readable, by toolbar,
     expect((await shown(app, url)).scale).toBeCloseTo(6);
     await browser('screenshot', '--full-page');
     await expect.poll(async () => (await shown(app, url)).scale).toBeCloseTo(6);
-    await expect(percent).toHaveText('600%');
+    await expectZoom(tab, '600%');
 
     // Expanded, the same controls and zoom.
     await tab.getByRole('button', { name: /Expand/ }).click();
-    await expect(zoomIn).toBeVisible();
+    await expect(zoomChip(tab)).toBeVisible();
     await page.waitForTimeout(600);
     await shot(app, '05-zoomed-expanded');
-    await percent.click();
-    await expect(percent).toHaveText('100%');
+    await zoomChip(tab).click();
+    await expectZoom(tab, '100%');
     await shot(app, '06-reset-expanded');
     await tab.getByRole('button', { name: /Collapse/ }).click();
 
@@ -193,17 +207,17 @@ test('a browser tab zooms its page until a tall mock-up is readable, by toolbar,
     }, url);
     await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('WEBVIEW');
     await press(app, url, '=', [mod]);
-    await expect(percent).toHaveText('125%');
+    await expectZoom(tab, '125%');
     await press(app, url, '=', [mod]);
-    await expect(percent).toHaveText('150%');
+    await expectZoom(tab, '150%');
     await press(app, url, '-', [mod]);
-    await expect(percent).toHaveText('125%');
-    // With focus in its toolbar.
+    await expectZoom(tab, '125%');
+    // With focus in its bar.
     await address.click();
     await press(app, 'window', '=', [mod]);
-    await expect(percent).toHaveText('150%');
+    await expectZoom(tab, '150%');
     await press(app, 'window', '0', [mod, 'shift']);
-    await expect(percent).toHaveText('100%');
+    await expectZoom(tab, '100%');
     expect(await windowZoom(app)).toBe(before);
     // Anywhere else they zoom Pane's window (macOS's View menu), never the page.
     await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
@@ -213,28 +227,27 @@ test('a browser tab zooms its page until a tall mock-up is readable, by toolbar,
       await press(app, 'window', '-', [mod]);
       await expect.poll(() => windowZoom(app)).toBe(before);
     }
-    await expect(percent).toHaveText('100%');
+    await expectZoom(tab, '100%');
 
     // A trackpad's pinch reaches a page as a run of wheel turns with Ctrl held. (A synthetic pinch lands on
     // Pane's window here, not on the page.) The first turn only starts Pane listening.
     await turnWheel(app, url, { deltaX: 0, deltaY: 4, modifiers: ['control'] }, 25);
     await expect.poll(async () => (await shown(app, url)).scale).toBeGreaterThan(1.5);
-    await expect(percent).not.toHaveText('100%');
+    await expect(zoomChip(tab)).toBeVisible();
 
     // A reload keeps the zoom; another tab of the same site has its own, and a new page starts at 100%.
-    const kept = await percent.textContent();
+    const kept = await zoomChip(tab).textContent();
     await tab.getByTitle('Refresh').click();
     await page.waitForTimeout(1_000);
-    await expect(percent).toHaveText(kept ?? '');
+    await expectZoom(tab, kept ?? '');
     await address.fill(`${origin}/plain`);
     await address.press('Enter');
-    await expect(percent).toHaveText('100%');
-    await zoomIn.click();
-    await expect(percent).toHaveText('125%');
+    await expectZoom(tab, '100%');
+    await zoomInTo(page, tab, ['125%']);
     await shot(app, '07-plain-page');
     await open(pane, from, `${origin}/?second`);
     await expect.poll(() => inPage<string>(app, `${origin}/?second`, 'document.readyState'), { timeout: 30_000 }).toBe('complete');
-    await expect(percent).toHaveText('100%');
+    await expectZoom(tab, '100%');
     expect(await inPage<number>(app, `${origin}/?second`, 'visualViewport.scale')).toBe(1);
   } finally {
     await app.close();
@@ -287,15 +300,11 @@ test('a browser tab streamed from another computer zooms there, and clicks land 
       await expect(streamed).toBeVisible({ timeout: 60_000 });
       const canvas = streamed.locator('canvas');
       await expect.poll(() => canvas.evaluate(element => (element instanceof HTMLCanvasElement ? element.width : 0)), { timeout: 30_000 }).toBeGreaterThan(0);
-      const percent = streamed.getByTestId('browser-zoom-reset');
-      await expect(percent).toHaveText('100%');
+      await expectZoom(streamed, '100%');
       await shot(B.app, 's1-streamed-fitted');
-      for (const step of ['125%', '150%', '200%', '300%', '400%', '600%']) {
-        await streamed.getByTestId('browser-zoom-in').click();
-        await expect(percent).toHaveText(step, { timeout: 10_000 });
-      }
+      await zoomInTo(B.page, streamed, ['125%', '150%', '200%', '300%', '400%', '600%'], 10_000);
       await expect.poll(async () => (await shown(A.app, url)).scale).toBeCloseTo(6);
-      await expect(A.page.locator('[data-browser-page-visible="true"]').getByTestId('browser-zoom-reset')).toHaveText('600%');
+      await expectZoom(A.page.locator('[data-browser-page-visible="true"]'), '600%');
       await B.page.waitForTimeout(1_500);
       await shot(B.app, 's2-streamed-zoomed');
 
@@ -323,24 +332,21 @@ test('a browser tab streamed from another computer zooms there, and clicks land 
       await expect.poll(async () => (await shown(A.app, url)).top).toBeLessThan(top - 400);
       const windows = [await windowZoom(A.app), await windowZoom(B.app)];
       await press(B.app, 'window', '-', [mod]);
-      await expect(percent).toHaveText('400%');
+      await expectZoom(streamed, '400%');
       await press(B.app, 'window', '0', [mod, 'shift']);
-      await expect(percent).toHaveText('100%');
+      await expectZoom(streamed, '100%');
       expect([await windowZoom(A.app), await windowZoom(B.app)]).toEqual(windows);
       await B.page.keyboard.down('Control');
       for (let turn = 0; turn < 20; turn += 1) await B.page.mouse.wheel(0, -4);
       await B.page.keyboard.up('Control');
       await expect.poll(async () => (await shown(A.app, url)).scale).toBeGreaterThan(1.5);
-      await expect(percent).not.toHaveText('100%');
+      await expect(zoomChip(streamed)).toBeVisible();
 
       // B leaves the tab, so the page gets its own size back, and keeps its zoom: when B returns, the
-      // toolbar is right and a click still lands where it shows.
-      await percent.click();
-      await expect(percent).toHaveText('100%');
-      for (const step of ['125%', '150%', '200%']) {
-        await streamed.getByTestId('browser-zoom-in').click();
-        await expect(percent).toHaveText(step, { timeout: 10_000 });
-      }
+      // bar is right and a click still lands where it shows.
+      await zoomChip(streamed).click();
+      await expectZoom(streamed, '100%');
+      await zoomInTo(B.page, streamed, ['125%', '150%', '200%'], 10_000);
       const pageWidth = () => inPage<number>(A.app, url, 'innerWidth');
       // A narrower window on B, so the page's size says whose it is.
       const own = await pageWidth();
@@ -353,7 +359,7 @@ test('a browser tab streamed from another computer zooms there, and clicks land 
       await expect.poll(async () => (await shown(A.app, url)).scale).toBeCloseTo(2);
       await B.page.getByRole('button', { name: 'mockups', exact: true }).first().click();
       await expect(streamed).toBeVisible({ timeout: 30_000 });
-      await expect(percent).toHaveText('200%');
+      await expectZoom(streamed, '200%');
       await expect.poll(() => canvas.evaluate(element => (element instanceof HTMLCanvasElement ? element.width : 0)), { timeout: 30_000 }).toBeGreaterThan(0);
       await B.page.waitForTimeout(1_500);
       await shot(B.app, 's3-streamed-returned');

@@ -1,10 +1,14 @@
 import { createRoot } from 'react-dom/client';
 import BrowserPanel from '../../frontend/src/components/panels/browser/BrowserPanel';
+import { StreamedBrowserPanel } from '../../frontend/src/components/panels/browser/stream/StreamedBrowserPanel';
 import type { ToolPanel } from '../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../shared/types/listeningPorts';
 import type { RemotePaneConnectionState } from '../../shared/types/remoteDaemon';
 import { useConfigStore } from '../../frontend/src/stores/configStore';
+import { useSessionStore } from '../../frontend/src/stores/sessionStore';
+import type { Session } from '../../frontend/src/types/session';
 import type { AppConfig } from '../../shared/types/config';
+import type { BrowserInput, BrowserTabView } from '../../shared/types/browserStream';
 
 /** Requests wait for the test's answers; an answer given before its request waits for it. */
 function answeredByTest<T>() {
@@ -47,6 +51,14 @@ export interface PortsTest {
   devToolsRejection: string | null;
   /** The page ids main was asked to open DevTools for, in order. */
   devToolsOpenedFor: number[];
+  /** The width main last gave the DevTools view, 0 while a menu must show over it. */
+  devToolsWidth: number;
+  /** What a tab viewed live sent to its host's page, in order. */
+  sentToHost: BrowserInput[];
+  /** How often the tab was asked to show its host's live page. */
+  viewedLive: number;
+  /** Files the editor was asked to open. */
+  openedInEditor: string[];
   /** Whether the panel listens for this event on this `<webview>` now. */
   listensTo(webview: Element, type: string): boolean;
 }
@@ -99,8 +111,17 @@ const portsTest: PortsTest = {
   devToolsError: null,
   devToolsRejection: null,
   devToolsOpenedFor: [],
+  devToolsWidth: 0,
+  sentToHost: [],
+  viewedLive: 0,
+  openedInEditor: [],
   listensTo: (webview, type) => (webviewListeners.get(webview)?.get(type) ?? 0) > 0,
 };
+
+const params = new URLSearchParams(location.hash.slice(1));
+const url = params.get('url') ?? '';
+/** The page as the host of a tab viewed live tells it, once; nothing changes after. */
+const hostView: BrowserTabView = { version: 1, url, title: 'Shop', loading: false, canGoBack: true, canGoForward: false, zoom: 1.25, pointer: 'default', downloads: [], host: 'studio' };
 
 Object.assign(window, {
   portsTest,
@@ -121,9 +142,27 @@ Object.assign(window, {
         if (portsTest.devToolsRejection !== null) return Promise.reject(new Error(portsTest.devToolsRejection));
         return Promise.resolve(portsTest.devToolsError === null ? { success: true } : { success: false, error: portsTest.devToolsError });
       }
+      if (channel === 'browser-panel:resize-devtools') {
+        // SAFETY: the panel sends the view's bounds second.
+        portsTest.devToolsWidth = (args[1] as { width: number }).width;
+        return Promise.resolve({ success: true });
+      }
+      if (channel === 'browser:view') return args[1] === 0 ? Promise.resolve(hostView) : new Promise(() => {});
+      if (channel === 'browser:frame') return new Promise(resolve => { setTimeout(() => resolve({ unchanged: true, seq: 0 }), 200); });
+      if (channel === 'browser:input') {
+        // SAFETY: the stream's client sends the batch third.
+        portsTest.sentToHost.push(...(args[2] as BrowserInput[]));
+        return Promise.resolve({});
+      }
       // This computer is the host, so a file page reads its own disk.
       if (channel === 'browser-panel:prepare-file') return Promise.resolve({ partition: null });
       return Promise.resolve(undefined);
+    },
+    panels: {
+      createPanel: async (_sessionId: string, _type: string, _title: string, initialState: { customState: { filePath: string } }) => {
+        portsTest.openedInEditor.push(initialState.customState.filePath);
+        return { success: false, error: 'No editor here' };
+      },
     },
     events: {
       onListeningPortsChanged: (callback: typeof emitPorts) => {
@@ -142,7 +181,6 @@ Object.assign(window, {
   },
 });
 
-const url = new URLSearchParams(location.hash.slice(1)).get('url') ?? '';
 const panel: ToolPanel = {
   id: 'browser-1',
   sessionId: 'session-1',
@@ -151,4 +189,8 @@ const panel: ToolPanel = {
   state: { isActive: true, customState: { currentUrl: url } },
   metadata: { createdAt: '', lastActiveAt: '', position: 0 },
 };
-createRoot(document.getElementById('root')!).render(<BrowserPanel panel={panel} isActive />);
+// SAFETY: the panel reads only where its Pane's worktree is.
+useSessionStore.setState({ sessions: [{ id: 'session-1', worktreePath: '/repo' } as Session] });
+createRoot(document.getElementById('root')!).render(params.has('live')
+  ? <StreamedBrowserPanel panel={panel} isActive ownCopy={() => null} hostOnly />
+  : <BrowserPanel panel={panel} isActive onViewLive={params.has('offersLive') ? () => { portsTest.viewedLive += 1; } : undefined} />);

@@ -147,7 +147,7 @@ that file, or else a new one (a tab showing anything else is never retargeted).
 The "Open HTML files" setting (Settings → General) switches Explorer clicks to
 editable source, and an HTML file's right-click menu offers both "Open preview
 in browser" and "Open as file". A browser tab showing a worktree file offers
-"View source", and an HTML editor tab offers "Preview", which works like a click. `panels open --file` always
+"Open file in the editor" in its **…** menu, and an HTML editor tab offers "Preview", which works like a click. `panels open --file` always
 opens the source; `--url file://...` renders.
 
 Markdown, CSV/TSV and structured text fetch at most 1 MiB. Markdown renders

@@ -7,18 +7,16 @@ don't run in them. To sign in to a page beside your agent:
   Settings → Secrets, and your agent fills it without seeing it
   ([Filling secrets](BROWSER_AGENTS.md#filling-secrets)). Save its website too,
   and the agent starts there.
-- **Open in your browser.** On the computer that runs the tab, the address
-  bar's **Open in your browser** button (the arrow out of a box, after Copy
-  URL) opens the page in your default browser, where your password manager's
+- **Open in your browser.** On the computer that runs the tab, **Open in
+  your browser** in the bar's **…** menu opens the page in your default browser, where your password manager's
   extension already works. While another screen streams the tab (an agent is
-  working on it), the stream has no such button; the screen's own copy, shown
+  working on it), the stream has no such item; the screen's own copy, shown
   the rest of the time, has its own sign-ins. On a
   desktop connected to a remote host, it opens the address this computer
   reaches the host's port at. A `.html` page, such as a Session's status
   page, opens there too; when the page is on the host, Pane opens a copy of
   it and the files beside it that it uses. When the page can't open, the
-  button's tooltip says why, and clicking it shows the reason under the
-  address bar.
+  menu says why, and choosing it shows the reason under the bar.
 - **Try your password manager's desktop app.** Some fill the focused field in
   any app, which may include a Pane browser tab.
 
