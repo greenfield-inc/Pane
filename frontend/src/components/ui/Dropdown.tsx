@@ -278,7 +278,8 @@ export function Dropdown({
       const rect = el.getBoundingClientRect();
       const viewportHeight = window.innerHeight;
       const viewportWidth = window.innerWidth;
-      const rectKey = `${rect.top},${rect.left},${rect.width},${rect.height},${viewportWidth},${viewportHeight}`;
+      const menuWidth = contentRef.current?.offsetWidth ?? 224;
+      const rectKey = `${rect.top},${rect.left},${rect.width},${rect.height},${viewportWidth},${viewportHeight},${menuWidth}`;
       if (rectKey === lastRectKey) return;
       lastRectKey = rectKey;
 
@@ -305,7 +306,6 @@ export function Dropdown({
       // left edge, `*-right` from its right edge; either way the menu flips to
       // the side that keeps it inside the viewport (a trigger beside the window
       // controls has no room to its left).
-      const menuWidth = contentRef.current?.offsetWidth ?? 224;
       const wantsLeft = position === 'bottom-left' || position === 'top-left';
       const fitsLeftAligned = rect.left + menuWidth <= viewportWidth - 8;
       const fitsRightAligned = rect.right - menuWidth >= 8;

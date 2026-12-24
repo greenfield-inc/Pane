@@ -27,6 +27,11 @@ interface PortsListProps {
   onOpen(port: number): void;
 }
 
+/** Whether this computer can show the port in the tab: a web port here, or one tunnelled here from its host. */
+export function portOpens(port: ListeningPort, canOpen: boolean): boolean {
+  return port.kind === 'web' && (canOpen || port.localPort !== undefined);
+}
+
 /** The host's listening ports, grouped by who opened them. Web ports open in the tab. */
 export const PortsList: React.FC<PortsListProps> = ({ snapshot, currentPort, canOpen, tcpLabel, onOpen }) => {
   return <SkeletonSwap loading={!snapshot} skeleton={<>
@@ -66,7 +71,7 @@ export const PortsList: React.FC<PortsListProps> = ({ snapshot, currentPort, can
 
 const PortRow: React.FC<{ port: ListeningPort; isCurrent: boolean; canOpen: boolean; tcpLabel?: string; onOpen(port: number): void }> = ({ port, isCurrent, canOpen, tcpLabel, onOpen }) => {
   const isWeb = port.kind === 'web';
-  const opens = isWeb && (canOpen || port.localPort !== undefined);
+  const opens = portOpens(port, canOpen);
   const content = (
     <>
       <span className="w-12 flex-shrink-0 font-mono text-xs font-semibold text-text-primary">{port.port}</span>

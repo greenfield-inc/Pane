@@ -271,12 +271,12 @@ The Remote Pane PWA is a browser runtime. It does not have `window.electronAPI`,
 
 A desktop connected to a remote host reaches every port listening on the host as if it were local: terminal links, live reload and its own copy of each browser tab use it. The desktop opens a matching listener on its own `127.0.0.1` and `::1` for each port the host lists. Only the desktop app sets up these listeners; the browser app and phones don't yet.
 
-While an agent acts on a browser tab, the desktop streams the host's own page instead, unless the tab shows a host file or dev server (see [On another screen](BROWSER_AGENTS.md#on-another-screen)). The stream's address bar has back, forward, reload and **Copy URL** (the host's address), and none of the Ports list, Find, DevTools or **Open in your browser**. The rest of this section describes the desktop's own copy.
+While an agent acts on a browser tab, the desktop streams the host's own page instead, unless the tab shows a host file or dev server (see [On another screen](BROWSER_AGENTS.md#on-another-screen)). The stream's bar has back, forward, refresh, the address, full size and, under **…**, **Copy address** (the host's address) and zoom, and none of the Ports list, Find, Developer tools or **Open in your browser**. The rest of this section describes the desktop's own copy.
 
-- A tab's own copy loads through these forwarded ports. Its address bar reads `localhost:5173` with **on &lt;host name&gt;**.
+- A tab's own copy loads through these forwarded ports. Its address reads `localhost:5173` with **on &lt;host name&gt;** at the right end.
 - When something on the desktop already answers on 5173, the desktop uses the next free port, or any free port when the next 19 are taken too. The tab still reads `localhost:5173`, and the Ports list shows the local number as **here :5174**.
 - A tab never loads the desktop's own service in the host's place. While the host's Ports list is loading it waits, and when a port stops listening on the host it says the port isn't reachable, then loads once the port is back.
-- **Copy URL** copies the address that works on the desktop, for its system browser.
+- **Copy address** (under **…**) copies the address that works on the desktop, for its system browser.
 - Clicking a `localhost` link in a terminal opens the host's server in a browser tab beside it, or in your system browser when Settings › Links says so, using the local port number if it moved. A link to a port that isn't forwarded right now doesn't open, so it never reaches the desktop's own service on that port.
 - When a port closes on the host, the desktop closes its listener. Disconnecting closes all of them.
 

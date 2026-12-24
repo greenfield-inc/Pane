@@ -2556,13 +2556,15 @@ test('the empty right side: the name opens the person’s X page like any other 
 });
 
 test('the empty right side: waiting approvals take the quote’s place, and the button opens the first', async ({ page }) => {
-  const item = (id: string, title: string): NotifyItem => ({
-    id, ui: 'options', title, state: 'waiting', createdAt: Date.now() - 60_000, choices: [{ label: 'Yes' }, { label: 'No' }],
+  // The newest opens first.
+  const now = Date.now();
+  const item = (id: string, title: string, createdAt: number): NotifyItem => ({
+    id, ui: 'options', title, state: 'waiting', createdAt, choices: [{ label: 'Yes' }, { label: 'No' }],
     source: { name: 'Other work', agent: 'Claude', session: { id: 'other', name: 'Other work' } },
   });
   const side = await openEmptySide(page, {
     notifySnapshot: {
-      settings: { ...DEFAULT_NOTIFY_SETTINGS }, items: [item('q-banner', 'Which photo goes on the banner?'), item('q-email', 'Send the email?')], queue: ['q-banner', 'q-email'],
+      settings: { ...DEFAULT_NOTIFY_SETTINGS }, items: [item('q-banner', 'Which photo goes on the banner?', now - 60_000), item('q-email', 'Send the email?', now - 120_000)], queue: ['q-banner', 'q-email'],
       hidden: [], strip: null, stripSurface: 'pane', pausedUntil: null, shortcutRegistered: true, showOutsideSupported: true,
       instructionFiles: [], firstRun: false, cardsOn: { kind: 'any' }, thisMachine: { id: '6f1c2a40-0000-4000-8000-00000000mac1', name: 'studio' },
     },

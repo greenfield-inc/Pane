@@ -52,7 +52,7 @@ export function registerWebview(pageId: number, panelId: string, sessionId: stri
 export function openInlineDevTools(window: BrowserWindow, pageId: number, bounds: Rectangle): void {
   const page = webContents.fromId(pageId);
   if (!page || page.isDestroyed()) {
-    throw new PaneError('ERR_BROWSER_PAGE_GONE', 'This tab\'s page closed before its DevTools could open, so no DevTools opened.', 'Wait for the page to load, then press Toggle DevTools again.');
+    throw new PaneError('ERR_BROWSER_PAGE_GONE', 'This tab\'s page closed before its DevTools could open, so no DevTools opened.', 'Wait for the page to load, then choose Developer tools again.');
   }
   removeDevToolsView(pageId);
   const view = new WebContentsView();

@@ -254,7 +254,7 @@ streams again. Anything on the page that its URL doesn't hold (a half-filled for
 position) stays on the host, so a page the agent typed into (`browser_type`, `browser_fill`, `browser_select`,
 `browser_upload` or `browser_press`) keeps streaming until you press **Back to my copy**, the page
 loads a new document or the tab goes to sleep; a screen that opens the tab later streams it too. **View live** shows the
-host's page on any tab an agent has used, until **Back to my copy**: it sits next to the address bar
+host's page on any tab an agent has used, until **Back to my copy**: it sits in the **…** menu
 of the own copy, in the tab's right-click menu and the page's right-click menu on a desktop. In the Pane phone app it is
 **Watch live**, behind the agent's icon in the page's bar, and **View live** in the tab's long-press menu. While you are the driver, the copy shows "You're driving" with **Hand
 to** the agent. Links and redirects you follow in your own copy stay in it: only an address you
@@ -274,8 +274,9 @@ a computer on an older Pane keeps its own copy and says so.
 
 ### Zoom
 
-The toolbar of a browser tab has zoom out, the page's zoom (click it for 100%) and zoom in, from
-100% to 800%. While the tab has focus, in its page or its toolbar, `⌘=`, `⌘-` and `⌘⇧0` (`Ctrl` on
+The **…** menu of a browser tab has zoom out, the page's zoom (click it for 100%) and zoom in, from
+100% to 800%. Away from 100%, the bar shows the zoom; click it to go back. While the tab has focus, in
+its page or its bar, `⌘=`, `⌘-` and `⌘⇧0` (`Ctrl` on
 Windows and Linux) do the same, and a trackpad pinch over the page zooms about the pointer. Scroll
 to move around a zoomed page.
 
@@ -385,10 +386,10 @@ small pages and 100 MB for the GitHub page, 320 MB in all, with no CPU use and a
   show it too. Open in browser and Copy link act on the computer you are using, also from the web
   app. In the phone app, long-press a link in a chat or a file for the same three actions; a tap
   opens the phone's browser.
-- **Leave any page.** On the computer that runs the tab, its **Open in your browser** button
+- **Leave any page.** On the computer that runs the tab, **Open in your browser** in its **…** menu
   sends the page to your system browser, right-clicking a link in a tab offers **Open in System
   Browser**, and the link popover elsewhere offers **Open in browser**. A tab streamed to another
-  screen has neither: its address bar has **Copy URL** (the host's address).
+  screen has neither: its **…** menu has **Copy address** (the host's address).
 
 ## Apps, sign-ins and downloads
 
