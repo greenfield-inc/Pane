@@ -75,6 +75,8 @@ export function feedbackDialogReducer(
     case 'submit-success':
       return { ...state, status: 'success', issueUrl: action.issueUrl };
     case 'submit-error':
+      // Only the link to its issue didn't open: it was sent, and sending it again would post it twice.
+      if (state.status === 'success') return { ...state, error: action.error };
       return { ...state, status: 'error', error: action.error, fallbackUrl: action.fallbackUrl };
   }
 }

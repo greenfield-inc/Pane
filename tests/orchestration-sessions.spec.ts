@@ -3605,11 +3605,20 @@ test('Esc keeps the message you were rewriting in a trigger, and Cancel goes bac
     await expect(sheet.getByTestId('trigger-view')).toContainText('Draft the notes.');
     await sheet.getByRole('button', { name: 'Edit', exact: true }).click();
   };
+  const unsaved = sheet.getByText('Unsaved message from before.');
   await edit();
+  await expect(message).toHaveValue('Draft the notes.');
   await message.fill('Draft the notes, with last week\'s numbers.');
+  await expect(unsaved).toHaveCount(0);
   await page.keyboard.press('Escape');
   await edit();
   await expect(message).toHaveValue('Draft the notes, with last week\'s numbers.');
+  // It says that this is not what the trigger sends, and gives that back.
+  await expect(unsaved).toBeVisible();
+  await sheet.getByRole('button', { name: 'Use the saved one' }).click();
+  await expect(message).toHaveValue('Draft the notes.');
+  await expect(unsaved).toHaveCount(0);
+  await message.fill('Draft the notes, with last week\'s numbers.');
   await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(sheet.getByTestId('trigger-view')).toBeVisible();
   await sheet.getByRole('button', { name: 'Edit', exact: true }).click();

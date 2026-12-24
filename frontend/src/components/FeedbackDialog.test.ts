@@ -79,6 +79,10 @@ describe('FeedbackDialog state', () => {
     expect(opened(typed, failed, { type: 'handed-off' }, { type: 'set-body', value: 'Another bug' }).body).toBe('Another bug');
     // Changed while it was on its way: the first text may still become an issue, so it is not offered again.
     expect(opened(typed, { type: 'submit-start' }, { type: 'set-body', value: 'Pasted, and one word more' }).body).toBe('');
+    // It was sent, and only the link to its issue didn't open.
+    const sent = [typed, { type: 'submit-start' }, { type: 'submit-success', issueUrl: 'https://github.com/greenfield-inc/Pane/issues/999' }, { type: 'submit-error', error: 'Browser launch failed' }] as const;
+    expect(sent.reduce(feedbackDialogReducer, createInitialFeedbackDialogState())).toMatchObject({ status: 'success', error: 'Browser launch failed' });
+    expect(opened(...sent).body).toBe('');
     // Too long for GitHub's page, which opened empty.
     expect(opened(typed, { ...failed, fallbackUrl: 'https://github.com/greenfield-inc/Pane/issues/new' }, { type: 'handed-off' }).body).toBe(request.body);
   });

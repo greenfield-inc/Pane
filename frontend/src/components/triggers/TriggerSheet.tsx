@@ -146,6 +146,8 @@ function TriggerForm({ session, place, trigger, onDone, onClose }: { session: Or
   const [alternate, setAlternate] = useState(0);
   // The message stays when Esc or a click outside closes the sheet. Cancel drops it.
   const [draft] = useState(() => triggerDraft(place, trigger));
+  /** The form opened on a rewrite that was left unsaved, not on the message the trigger sends. */
+  const [leftUnsaved] = useState(trigger !== undefined && draft.prompt !== draft.saved);
   const [prompt, setShownPrompt] = useState(draft.prompt);
   const setPrompt = (text: string) => { draft.prompt = text; setShownPrompt(text); };
   const [name, setName] = useState(trigger?.cron !== undefined || trigger?.name !== triggerNameFrom(trigger?.prompt ?? '') ? trigger?.name ?? '' : '');
@@ -270,6 +272,12 @@ function TriggerForm({ session, place, trigger, onDone, onClose }: { session: Or
           onKeyDown={onMessageKey} />
         {composer.menu && <ChatComposerMenu id={composer.listId} menu={composer.menu} active={composer.active} onHover={composer.hover} onPick={composer.pick} />}
       </div>
+      {leftUnsaved && prompt !== draft.saved && (
+        <p className="flex gap-2 text-xs text-text-secondary">
+          Unsaved message from before.
+          <button type="button" className="text-text-primary hover:underline" onClick={() => { setPrompt(draft.saved); messageRef.current?.focus(); }}>Use the saved one</button>
+        </p>
+      )}
     </div>
   );
 

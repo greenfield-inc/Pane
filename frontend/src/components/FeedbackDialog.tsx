@@ -117,6 +117,7 @@ export function FeedbackDialog({ isOpen, onClose }: FeedbackDialogProps) {
                   <span className="truncate">{state.issueUrl}</span>
                   <ExternalLink className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
                 </button>
+                {state.error && <p role="alert" className="mt-1 text-sm text-text-primary">{state.error}</p>}
               </div>
             </div>
             <p className="text-sm text-text-secondary">
