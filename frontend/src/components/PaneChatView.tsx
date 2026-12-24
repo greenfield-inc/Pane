@@ -43,6 +43,7 @@ import {
 } from '../stores/orchestrationSessionStore';
 import { useSessionWorkspaceLayoutStore } from '../stores/sessionWorkspaceLayoutStore';
 import { usePanelStore } from '../stores/panelStore';
+import { heldPlaceholderId, showHeldSplit, useHeldSplitStore } from '../stores/heldSplitStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { shownSnapshot, useSessionTodosWaiting, useShownHostId, useTodosEnabled, useTodosStore } from '../stores/todosStore';
 import { TodoStatusIcon } from './todos/TodoStatusIcon';
@@ -839,8 +840,9 @@ function SavedSessionSkeleton({ record, name, chromeInline }: { record?: Orchest
   const internalId = record?.internalSessionId;
   const layout = usePanelStore(state => (internalId ? state.layouts[internalId] : undefined));
   const panels = usePanelStore(state => (internalId ? state.panels[internalId] : undefined));
+  const { open, share } = useHeldSplitStore();
   return <SessionWorkspaceSkeleton name={name} tabTitle={agentTabTitle(record)} agentPanelId={record?.panelIds[record.agent]}
-    chain={internalId} layout={layout} panels={panels} chromeInline={chromeInline} />;
+    chain={internalId} layout={layout && internalId && !chromeInline ? showHeldSplit(layout, open, share, heldPlaceholderId(internalId)) : layout} panels={panels} chromeInline={chromeInline} />;
 }
 
 /** Before the Sessions list arrives: the selected Session's workspace, if it is known yet. */

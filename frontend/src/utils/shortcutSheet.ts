@@ -93,6 +93,7 @@ const PLACEMENTS = {
   ],
   view: [
     { command: 'toggle-sidebar' }, { command: 'toggle-detail-panel' }, { command: 'toggle-terminal' },
+    { command: 'toggle-split', label: 'Open or close the split beside a Session’s chat (set your own key)' },
     { commands: ['scroll-focused-surface-up', 'scroll-focused-surface-down'], label: 'Scroll focused surface up / down' },
     { commands: ['page-focused-surface-up', 'page-focused-surface-down'], label: 'Page focused surface up / down' },
   ],

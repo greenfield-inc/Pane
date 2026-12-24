@@ -6,7 +6,7 @@ import { copyLoading, copyText } from '../../utils/copyText';
  * A copy button whose icon turns into a check (or a cross, if copying failed) for a moment.
  * `text` may load what it copies; if that rejects, nothing is copied.
  */
-export function ChatCopyButton({ label, text, className = 'chat-copy', showLabel = false }: { label: string; text: () => string | Promise<string>; className?: string; showLabel?: boolean }) {
+export function ChatCopyButton({ label, text, className = 'chat-copy' }: { label: string; text: () => string | Promise<string>; className?: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   useEffect(() => {
     if (state === 'idle') return;
@@ -27,7 +27,6 @@ export function ChatCopyButton({ label, text, className = 'chat-copy', showLabel
       copying.then(() => setState('copied'), () => setState('failed'));
     }}>
     <span className="chat-copy-icon"><Icon aria-hidden="true" /></span>
-    {showLabel && <span>{status}</span>}
     <span className="sr-only" role="status">{state === 'idle' ? '' : status}</span>
   </button>;
 }

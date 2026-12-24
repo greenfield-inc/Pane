@@ -3832,7 +3832,7 @@ export const THEME_PALETTES: ThemePalettes = {
     '--color-window-wash': '#cfd5dc',
     '--color-platform': '#e8ebef',
     '--color-platform-edge': 'rgba(37, 45, 54, 0.07)',
-    '--color-column': '#e2e5ea',
+    '--color-column': '#d8dce0',
     '--color-field': 'rgba(37, 45, 54, 0.06)',
     '--color-text-secondary-on-base': '#353f4a',
     '--color-text-tertiary-on-base': '#3f4954',

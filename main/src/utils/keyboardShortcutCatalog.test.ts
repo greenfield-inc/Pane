@@ -128,7 +128,7 @@ describe('keyboard shortcut catalog', () => {
       'panel-tab-5', 'panel-tab-6', 'panel-tab-7', 'panel-tab-8', 'panel-tab-9',
       'previous-machine', 'split-down', 'split-right',
       ...Array.from({ length: 9 }, (_, index) => `switch-session-${index + 1}`),
-      'toggle-all-machines', 'toggle-detail-panel', 'toggle-terminal', 'zoom-toggle',
+      'toggle-all-machines', 'toggle-detail-panel', 'toggle-split', 'toggle-terminal', 'zoom-toggle',
     ].sort());
     // Control+digit and Alt+digit are vim's, tmux's and WeeChat's; only an agent's interface gives them up.
     expect(KEYBOARD_SHORTCUT_CATALOG.filter(entry => entry.releaseInTui === 'agents').map(entry => entry.id))

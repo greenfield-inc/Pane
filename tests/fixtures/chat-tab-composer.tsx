@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import ChatTabPanel from '../../frontend/src/components/chatTab/ChatTabPanel';
+import { copyConversation } from '../../frontend/src/components/chatTab/copyConversation';
 import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from '../../frontend/src/components/CreateOrchestrationSessionDialog';
 import { useAllMachinesStore } from '../../frontend/src/stores/allMachinesStore';
 import type { OrchestrationSessionSummary } from '../../shared/types/orchestrationSession';
@@ -357,6 +358,9 @@ const render = (mounted: boolean) => root.render(<StrictMode>
   {realDictation && <RealDictation />}
 </StrictMode>);
 declare global { interface Window { qaSwitchAway: () => Promise<void> } }
+// window.qaCopyConversation(): Copy conversation, as the tab's right-click menu runs it.
+declare global { interface Window { qaCopyConversation: () => Promise<void> } }
+window.qaCopyConversation = () => copyConversation(client, 'composer', 'Claude');
 window.qaSwitchAway = async () => {
   render(false);
   await new Promise(resolve => setTimeout(resolve, 50));
