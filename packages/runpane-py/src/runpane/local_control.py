@@ -2652,6 +2652,11 @@ def print_repo_add_result(result: Dict[str, Any]) -> None:
 
 
 def print_pane_list_result(result: Dict[str, Any]) -> None:
+    for late in result.get("lateCreations") or []:
+        if late.get("state") == "pending":
+            print(f"Pane \"{late.get('name')}\" is still being created.")
+        else:
+            print(f"Pane \"{late.get('name')}\" was not created: {late.get('reason') or 'no reason given'}")
     panes = result.get("panes", [])
     if not panes:
         print("No Pane sessions found.")
@@ -2962,6 +2967,8 @@ def print_agent_doctor_result(result: Dict[str, Any]) -> None:
 def print_panel_list_result(result: Dict[str, Any]) -> None:
     panels = result.get("panels", [])
     pane_id = result.get("paneId")
+    if result.get("agentTab"):
+        print(f"Agent tab {result['agentTab']}: {result.get('agentTabReason') or 'no reason given'}")
     if not panels:
         print(f"No panels found for pane {pane_id}.")
         return

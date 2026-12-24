@@ -791,6 +791,8 @@ export interface RunpanePaneCreateSuccessItem {
   setupQueue?: { position: number; message: string };
   /** Set when setup (dependency install, build script) outlasts the create timeout; its agent starts after setup, so there is no panel yet. */
   setupPending?: { message: string };
+  /** The agent's tab opens later, by itself: don't start another agent for this work. */
+  agentTab?: 'pending';
   /** Set for a Pane with its own worktree: the base it started from and whether that base was refreshed. */
   base?: RunpanePaneBase;
 }
@@ -809,6 +811,8 @@ export interface RunpanePaneCreateFailureItem {
   sessionId?: string;
   paneId?: string;
   worktreePath?: string;
+  /** Creating the Pane outlasted the wait and goes on: the Pane and its agent's tab still come, so don't create it again. */
+  agentTab?: 'pending';
   error: RunpaneErrorPayload;
 }
 
@@ -852,10 +856,21 @@ export interface RunpanePaneListRequest {
   repo?: RunpaneRepoSelector;
 }
 
+/** A Pane creation that outlasted its caller's wait: `pending` until the Pane exists, `failed` when it ended without one. */
+export interface RunpaneLateCreation {
+  name: string;
+  repoId: number;
+  state: 'pending' | 'failed';
+  /** Why it failed. */
+  reason?: string;
+}
+
 export interface RunpanePaneListResult {
   ok: true;
   repo?: RunpaneRepoSummary;
   panes: RunpanePaneSummary[];
+  /** Only while there are any. */
+  lateCreations?: RunpaneLateCreation[];
 }
 
 export interface RunpanePaneCostRequest {
@@ -1162,6 +1177,10 @@ export interface RunpanePanelListResult {
   ok: true;
   paneId: string;
   panels: RunpanePanelSummary[];
+  /** Set while the agent this Pane was created with has no tab: `pending` until Pane opens it, `failed` when it never will. */
+  agentTab?: 'pending' | 'failed';
+  /** What the agent's tab waits for, or why it did not open. */
+  agentTabReason?: string;
 }
 
 export interface RunpanePanelResumeRequest {

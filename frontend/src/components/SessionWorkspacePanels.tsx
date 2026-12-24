@@ -37,6 +37,7 @@ import { escapeApprovalColumn, useLeaveOnClose } from './approvals/useSplitOverl
 import { useProjectViewActionsStore, type ProjectViewActions } from '../stores/projectViewActionsStore';
 import { announceTerminalReflow } from '../utils/terminalReflow';
 import { switchMark } from '../../../shared/switchMarks';
+import { isAgentTypedIntoShell } from '../../../shared/utils/terminalDock';
 import { useSessionShow } from '../contexts/SessionShowContext';
 import { rememberCachedLayout, rememberCachedPanels } from '../stores/sessionViewCache';
 import { HELD_SPLIT_ID, heldPlaceholderId, rightSplitShare, showHeldSplit, useHeldSplitStore } from '../stores/heldSplitStore';
@@ -92,10 +93,11 @@ const TODOS_TAB_ICON = <ListTodo className="h-4 w-4 flex-shrink-0" aria-hidden="
 /** Panels that always live on the Session stage as tabs; Files docks in the inspector. */
 const STAGE_PANEL_TYPES = new Set<ToolPanel['type']>(['editor', 'browser', 'notes', 'device']);
 
-/** A terminal started with a command (an agent or a custom command) is always a tab. */
+/** A terminal started with a command (an agent or a custom command) is always a tab; one the person typed an agent into is not. */
 function launchesCommand(panel: ToolPanel): boolean {
   // SAFETY: The terminal discriminator determines the custom-state shape.
   const state = panel.state.customState as TerminalPanelState | undefined;
+  if (isAgentTypedIntoShell(state)) return false;
   return !!commandOf(panel) || !!state?.initialCommand?.trim() || !!state?.isCliPanel || !!state?.agentType;
 }
 

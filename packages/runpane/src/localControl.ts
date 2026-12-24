@@ -446,6 +446,8 @@ interface PaneCreateSuccessItem {
   /** Set when setup waits for a slot; the agent starts after setup, so there is no panel yet. */
   setupQueue?: { position: number; message: string };
   setupPending?: { message: string };
+  /** The agent's tab opens later, by itself. */
+  agentTab?: 'pending';
   /** The base a worktree Pane started from; `notice` says when it could not be refreshed from the remote. */
   base?: PaneBase;
 }
@@ -539,6 +541,8 @@ interface PaneListResult {
   ok: true;
   repo?: RepoSummary;
   panes: PaneSummary[];
+  /** Creations that outlasted their caller's wait: `pending` until the Pane exists, `failed` when it ended without one. */
+  lateCreations?: Array<{ name: string; repoId: number; state: 'pending' | 'failed'; reason?: string }>;
 }
 
 interface UsageTotalsResult {
@@ -886,6 +890,9 @@ interface PanelListResult {
   ok: true;
   paneId: string;
   panels: PanelSummary[];
+  /** The agent this Pane was created with has no tab: `pending` until Pane opens it, `failed` when it never will. */
+  agentTab?: 'pending' | 'failed';
+  agentTabReason?: string;
 }
 
 interface PanelResumeManyResult {
@@ -1608,6 +1615,12 @@ export const paneListResultSchema: BoundarySchema<PaneListResult> = boundary.obj
   ok: boundary.literal(true),
   repo: boundary.optional(repoSummarySchema),
   panes: boundary.array(paneSummarySchema),
+  lateCreations: boundary.optional(boundary.array(boundary.object({
+    name: boundary.string,
+    repoId: boundary.number,
+    state: boundary.enumeration('pending', 'failed'),
+    reason: boundary.optional(boundary.string),
+  }))),
 });
 const orchestrationLinkSchema: BoundarySchema<OrchestrationLink> = boundary.object({
   label: boundary.nonEmptyString,
@@ -1944,6 +1957,7 @@ export const paneCreateResultSchema: BoundarySchema<PaneCreateResult> = boundary
       setupPending: boundary.optional(boundary.object({
         message: boundary.string,
       })),
+      agentTab: boundary.optional(boundary.literal('pending')),
       base: boundary.optional(boundary.object({
         ref: boundary.string,
         commit: boundary.optional(boundary.string),
@@ -1959,6 +1973,7 @@ export const paneCreateResultSchema: BoundarySchema<PaneCreateResult> = boundary
       paneId: boundary.optional(boundary.string),
       panelId: boundary.optional(boundary.string),
       worktreePath: boundary.optional(boundary.string),
+      agentTab: boundary.optional(boundary.literal('pending')),
       error: boundary.object({
       message: boundary.string,
       code: boundary.optional(boundary.string),
@@ -2108,6 +2123,8 @@ export const panelListResultSchema: BoundarySchema<PanelListResult> = boundary.o
   ok: boundary.literal(true),
   paneId: boundary.string,
   panels: boundary.array(panelSummarySchema),
+  agentTab: boundary.optional(boundary.enumeration('pending', 'failed')),
+  agentTabReason: boundary.optional(boundary.string),
 });
 const panelResumeManyResultSchema: BoundarySchema<PanelResumeManyResult> = boundary.object({
   ok: boundary.boolean,
@@ -5183,6 +5200,9 @@ function printRepoAddResult(result: RepoAddResult): void {
 }
 
 function printPaneListResult(result: PaneListResult): void {
+  for (const late of result.lateCreations ?? []) {
+    console.log(late.state === 'pending' ? `Pane "${late.name}" is still being created.` : `Pane "${late.name}" was not created: ${late.reason ?? 'no reason given'}`);
+  }
   if (result.panes.length === 0) {
     console.log('No Pane sessions found.');
     return;
@@ -5498,6 +5518,7 @@ function printAgentDoctorResult(result: AgentDoctorResult): void {
 }
 
 function printPanelListResult(result: PanelListResult): void {
+  if (result.agentTab) console.log(`Agent tab ${result.agentTab}: ${result.agentTabReason ?? 'no reason given'}`);
   if (result.panels.length === 0) {
     console.log(`No panels found for pane ${result.paneId}.`);
     return;

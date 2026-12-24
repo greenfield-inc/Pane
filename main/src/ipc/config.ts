@@ -24,8 +24,13 @@ import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { VOICE_KEY_FIELDS, voiceKeyProblem, type VoiceKeyField } from '../../../shared/voice/voiceKeys';
 import { isConfiguredAgent } from '../../../shared/agents';
 
-/** The config the renderer sees: analytics off whenever main has it off (the environment, an unread config.json), so it sends nothing. */
-function rendererConfig(config: AppConfig, configManager: ConfigManager): AppConfig {
+/**
+ * The config the renderer sees: why config.json can't be read, if it can't, and analytics off whenever
+ * main has it off (the environment, an unread config.json), so it sends nothing.
+ */
+function rendererConfig(saved: AppConfig, configManager: ConfigManager): AppConfig {
+  const settingsFileProblem = configManager.getFileProblem();
+  const config = settingsFileProblem ? { ...saved, settingsFileProblem } : saved;
   const disabledByEnvironment = analyticsDisabledByEnvironment();
   if (configManager.isAnalyticsEnabled() || (!disabledByEnvironment && config.analytics?.enabled === false)) return config;
   return { ...config, analytics: { ...config.analytics, enabled: false, ...(disabledByEnvironment && { disabledByEnvironment: true }) } };

@@ -6,6 +6,7 @@ import { HealthCardPopups } from './components/machineHealth/HealthCardPopups';
 import { BrowserLayer } from './components/panels/browser/BrowserLayer';
 import { askAgentAbout, isHealthCard } from './components/machineHealth/healthCardActions';
 import { RemoteConnectionBanner } from './components/RemoteConnectionBanner';
+import { SettingsFileBanner } from './components/SettingsFileBanner';
 import { AddDeviceHost } from './components/addDevice/AddDeviceDialog';
 import { StartLinkHost } from './components/startLink/StartLinkDialog';
 import { ConnectionChecklist } from './components/ConnectionChecklist';
@@ -1066,6 +1067,7 @@ function App() {
           {/* Settings draws its own title-bar spacer, which the window controls overlap. */}
           <TailnetHttpsBanner />
         </div>
+        <SettingsFileBanner />
         <RemoteConnectionBanner onSettings={() => openSettings({ category: 'remote-access' })} />
         <AddDeviceHost />
         <StartLinkHost />

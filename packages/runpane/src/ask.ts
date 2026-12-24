@@ -447,7 +447,7 @@ const savedProfilesSchema = boundary.object({
 /** Machines saved in this machine's Pane (All machines). */
 function savedMachineNames(paneDir?: string): string[] {
   try {
-    const config = decodeBoundary(JSON.parse(fs.readFileSync(path.join(resolvePaneDirectory(paneDir), 'config.json'), 'utf8')), savedProfilesSchema);
+    const config = decodeBoundary(JSON.parse(fs.readFileSync(path.join(resolvePaneDirectory(paneDir), 'config.json'), 'utf8').replace(/^\uFEFF/u, '')), savedProfilesSchema);
     const client = config.remoteDaemon?.client;
     if (client?.computers) return client.computers.map(computer => computer.routes.find(route => route.tailnetMachine)?.tailnetMachine ?? computer.label);
     return (client?.profiles ?? []).map(profile => profile.tailnetMachine ?? profile.label);

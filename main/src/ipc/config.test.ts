@@ -80,6 +80,7 @@ function createServicesStub(projects: Project[]): AppServices {
       on: vi.fn(),
       getConfig: () => config,
       isAnalyticsEnabled: () => true,
+      getFileProblem: () => undefined,
       reloadFromDisk: async () => config,
       updateConfig: async (updates: UpdateConfigRequest) => {
         config = {

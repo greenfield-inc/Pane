@@ -4034,6 +4034,28 @@ print(json.dumps(errors))
     exitCodes.push(await localControl.runPanelsLastMessage(parseRunpaneArgs(['panels', 'last-message', '--panel', 'panel-2', '--limit', '500'])));
     exitCodes.push(await runAgentsStatus(parseRunpaneArgs(['agents', 'status', '--panel', 'panel-1', '--json'])));
     exitCodes.push(await runAgentsStatus(parseRunpaneArgs(['agents', 'status', '--panel', 'panel-1'])));
+    // A Pane whose agent has no tab: only its dock is there, which is never taken for the agent.
+    const dock = { id: 'panel-3', panelId: 'panel-3', paneId: 'session-3', type: 'terminal', title: 'Terminal', active: true, dock: true };
+    for (const [late, code, next] of [
+      [{ agentTab: 'pending', agentTabReason: 'Setup is still running.' }, 'ERR_AGENT_TAB_PENDING', /Do not start another agent/],
+      [{ agentTab: 'failed', agentTabReason: 'The agent was not started: pnpm install failed' }, 'ERR_AGENT_TAB_MISSING', /^Start an agent in it/],
+      [{}, 'ERR_AGENT_TAB_MISSING', /may still wait for setup/],
+    ]) {
+      const listed = { ok: true, paneId: 'session-3', panels: [dock], ...late };
+      assertMatchesJsonSchema(listed, schemas.panelListResult, `panels list ${late.agentTab}`);
+      const answer = daemonClient.invokeDaemon;
+      daemonClient.invokeDaemon = async (_channel, _args, schema) => decodeBoundary(listed, schema);
+      try {
+        await assert.rejects(runAgentsStatus(parseRunpaneArgs(['agents', 'status', '--pane', 'session-3'])), (error) => {
+          assert.strictEqual(error.code, code);
+          assert.match(error.next, next);
+          if (late.agentTabReason) assert.ok(error.message.includes(late.agentTabReason), error.message);
+          return true;
+        });
+      } finally {
+        daemonClient.invokeDaemon = answer;
+      }
+    }
   } finally {
     daemonClient.invokeDaemon = originalInvokeDaemon;
     console.log = originalConsoleLog;

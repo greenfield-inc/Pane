@@ -358,7 +358,8 @@ async function readConfig(configPath: string): Promise<
   | { status: 'invalid' }
 > {
   try {
-    const raw = await fs.readFile(configPath, 'utf8');
+    // Windows PowerShell saves UTF-8 with a byte order mark, which JSON.parse refuses.
+    const raw = (await fs.readFile(configPath, 'utf8')).replace(/^\uFEFF/u, '');
     return { status: 'ok', value: decodeBoundary(JSON.parse(raw), boundary.jsonObject) };
   } catch (error) {
     if (isNodeError(error) && error.code === 'ENOENT') {

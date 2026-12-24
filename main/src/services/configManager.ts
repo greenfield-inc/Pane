@@ -2,7 +2,7 @@ import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile'
 import { validateCustomCommandResume } from '../../../shared/types/customCommandResume';
 import { EventEmitter } from 'events';
 import type { AppConfig } from '../types/config';
-import type { AnalyticsIdentity } from '../../../shared/types/config';
+import type { AnalyticsIdentity, SettingsFileProblem } from '../../../shared/types/config';
 import { DEFAULT_PANE_CHAT_AGENT, normalizePaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../shared/types/appearance';
 import { DEFAULT_AUTO_PAUSE_HOURS, DEFAULT_CHAT_RELEASE_MINUTES } from '../../../shared/types/autoPause';
@@ -100,6 +100,25 @@ const INVALID_CONFIG_RETRY_MS = 2_000;
 type DiskRead = { kind: 'missing' } | { kind: 'invalid'; reason: string } | { kind: 'ok'; text: string };
 type ConfigKey = keyof AppConfig;
 
+/**
+ * The lists and maps that may change before config.json was ever read: applyUpdates merges them entry by
+ * entry, except the last choices in the create dialog, which Pane saves by itself.
+ */
+const CHANGEABLE_UNREAD: ReadonlySet<string> = new Set<ConfigKey>([
+  'agentContext', 'analytics', 'keyboardShortcutOverrides', 'machineHealth', 'notify', 'sessionCreationPreferences',
+]);
+
+/**
+ * Where `text` stops being JSON. The error quotes the text around the mistake, which can hold an API key,
+ * so the line it is on stands in for that.
+ */
+function jsonProblem(text: string, message: string): string {
+  const [, problem, snippet] = /^([^,]*(?:',')?[^,]*), (?:\.\.\.)?"([\s\S]*)"(?:\.\.\.)? is not valid JSON$/u.exec(message) ?? [];
+  if (problem === undefined) return message;
+  const at = text.indexOf(snippet);
+  return at < 0 ? `${problem} in JSON` : `${problem} in JSON near line ${text.slice(0, at + snippet.length / 2).split('\n').length}`;
+}
+
 /** The updates whose value differs from `known`: what the caller is changing. */
 function pickChanged(known: AppConfig, updates: Partial<AppConfig>): Partial<AppConfig> {
   const changed: Partial<AppConfig> = {};
@@ -172,6 +191,8 @@ export class ConfigManager extends EventEmitter {
   private hasReadConfigFile = false;
   /** config.json exists but Pane has never read it, so its analytics settings are unknown. */
   private configUnreadSinceLaunch = false;
+  /** Why config.json can't be read now; the window shows it (ipc/config.ts). */
+  private fileProblem: SettingsFileProblem | undefined;
   private diskCheckTimer: ReturnType<typeof setTimeout> | null = null;
   /** Keys changed in memory while config.json did not parse; saved once it does. */
   private pendingKeys = new Set<ConfigKey>();
@@ -319,7 +340,10 @@ export class ConfigManager extends EventEmitter {
         this.configUnreadSinceLaunch = true;
         return unchanged;
       }
-      if (this.hasReadConfigFile && disk.text === this.lastConfigJson) return unchanged;
+      if (this.hasReadConfigFile && disk.text === this.lastConfigJson) {
+        this.setFileProblem(undefined);
+        return unchanged;
+      }
       const loaded = this.tryLoadConfigText(disk.text, persistMigration);
       if (!loaded) {
         this.configUnreadSinceLaunch = true;
@@ -474,13 +498,15 @@ export class ConfigManager extends EventEmitter {
     }
     this.hasReadConfigFile = true;
     this.lastConfigJson = data;
+    this.fileProblem = undefined;
     return { persist: shouldPersistMigration, emit: restamped !== null || switchRestamped !== null || cardsOnRestamped !== null };
   }
 
   private async readConfigFile(): Promise<DiskRead> {
     let text: string;
     try {
-      text = await fs.readFile(this.configPath, 'utf-8');
+      // Windows PowerShell starts a UTF-8 file with a byte order mark, which JSON.parse refuses.
+      text = (await fs.readFile(this.configPath, 'utf-8')).replace(/^\uFEFF/u, '');
     } catch (error) {
       const { code, message } = decodeBoundary(error, boundary.object({
         code: boundary.optional(boundary.string),
@@ -492,17 +518,33 @@ export class ConfigManager extends EventEmitter {
     try {
       JSON.parse(text);
     } catch (error) {
-      return { kind: 'invalid', reason: error instanceof Error ? error.message : 'not JSON' };
+      return { kind: 'invalid', reason: error instanceof Error ? jsonProblem(text, error.message) : 'not JSON' };
     }
     return { kind: 'ok', text };
   }
 
   private logInvalidConfig(reason: string): void {
+    // The watcher sees an edit, not the end of a short read error (another program held the file).
+    if (this.fileWatcher) this.scheduleDiskCheck(INVALID_CONFIG_RETRY_MS);
+    const problem: SettingsFileProblem = { path: this.configPath, reason, neverRead: !this.hasReadConfigFile };
+    if (isDeepStrictEqual(problem, this.fileProblem)) return;
     console.error(
       `[ConfigManager] ${this.configPath} could not be read or is not valid JSON, so Pane is not saving over it. ` +
       'Settings changed meanwhile stay in memory and are saved once the file parses again.',
       reason,
     );
+    this.setFileProblem(problem);
+  }
+
+  /** Why Pane runs without config.json, for the window to show; undefined while the file is fine. */
+  getFileProblem(): SettingsFileProblem | undefined {
+    return this.fileProblem;
+  }
+
+  private setFileProblem(problem: SettingsFileProblem | undefined): void {
+    if (isDeepStrictEqual(problem, this.fileProblem)) return;
+    this.fileProblem = problem;
+    this.emit('config-updated', this.config);
   }
 
   /**
@@ -525,6 +567,7 @@ export class ConfigManager extends EventEmitter {
       // What Pane wrote is what it has read: the watcher and the next write skip reloading it.
       this.lastConfigJson = configJson;
       this.hasReadConfigFile = true;
+      this.setFileProblem(undefined);
       return 'written';
     } catch (error) {
       await fs.unlink(tmpPath).catch(() => {});
@@ -571,6 +614,7 @@ export class ConfigManager extends EventEmitter {
         this.scheduleDiskCheck(WATCH_DEBOUNCE_MS);
       });
       this.fileWatcher.on('error', (error) => console.error('[ConfigManager] Config file watcher failed:', error));
+      if (this.fileProblem) this.scheduleDiskCheck(INVALID_CONFIG_RETRY_MS);
       console.log('[ConfigManager] Watching config file for external changes');
     } catch (err) {
       console.error('[ConfigManager] Failed to start file watcher:', err);
@@ -630,6 +674,7 @@ export class ConfigManager extends EventEmitter {
    * Edits made outside Pane to other keys survive. If the file does not parse,
    * it is left alone: the change is kept in memory and saved once it does, or,
    * with `durable`, refused, for a caller that acts on the change being on disk.
+   * A change to a list or map (CHANGEABLE_UNREAD aside) is refused too while the file was never read.
    */
   async updateConfigWith(update: (current: AppConfig) => Partial<AppConfig>, { durable = false }: { durable?: boolean } = {}): Promise<AppConfig> {
     return this.enqueueConfigWrite(async () => {
@@ -683,6 +728,10 @@ export class ConfigManager extends EventEmitter {
 
   /** The file does not parse: apply the change in memory only, and save it once the file is fixed. */
   private holdUpdate(known: AppConfig, rawUpdates: Partial<AppConfig>): AppConfig {
+    // Before the file was ever read, what its lists hold (paired phones, custom commands, shortcuts) is unknown:
+    // a changed list would replace the one in the file once that is fixed.
+    if (!this.hasReadConfigFile && Object.entries(pickChanged(known, rawUpdates)).some(([key, value]) =>
+      value instanceof Object && !CHANGEABLE_UNREAD.has(key))) throw this.configUnsaved();
     // Before the file was ever read, an analytics write builds on defaults, not the person's settings: drop it.
     const updates = this.hasReadConfigFile ? rawUpdates : { ...rawUpdates, analytics: known.analytics };
     // SAFETY: Object.keys of a Partial<AppConfig> are AppConfig keys.

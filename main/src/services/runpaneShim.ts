@@ -288,7 +288,7 @@ function agentFarmLauncher(target: AgentFarmShimTarget, launchAs: string): strin
     "  // A repository's workspace.yaml outranks settings.json; AGENT_FARM_TELEMETRY outranks it. Pane's saved",
     "  // switch (config.json) and settings.json must both say on, so a saved opt-out always wins.",
     "  if (!process.env.AGENT_FARM_TELEMETRY) {",
-    "    const read = file => { try { return JSON.parse(require('fs').readFileSync(file, 'utf8')); } catch { return undefined; } };",
+    "    const read = file => { try { return JSON.parse(require('fs').readFileSync(file, 'utf8').replace(/^\\uFEFF/, '')); } catch { return undefined; } };",
     "    const saved = read(paneConfig);",
     "    const settings = read(require('path').join(configRoot, 'settings.json'));",
     "    const on = !!saved && saved.agentFarmTelemetry === true && !!settings && !!settings.telemetry && settings.telemetry.enabled === true;",

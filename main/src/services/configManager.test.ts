@@ -559,6 +559,77 @@ describe('ConfigManager analytics gate', () => {
     expect(manager.isAnalyticsEnabled()).toBe(enabled);
   });
 
+  it('says why config.json cannot be read, refuses remote access changes meanwhile, and keeps its phones once it is fixed', async () => {
+    const remoteDaemon = { host: { clients: [{ id: 'phone-1', label: 'My phone', tokenHash: 'hash', createdAt: '2026-01-01T00:00:00.000Z' }] } };
+    const text = JSON.stringify({ theme: 'folio', remoteDaemon }, null, 2);
+    // A comma left over from a hand edit.
+    await fs.writeFile(configPath, text.replace(/\n\}$/, ',\n}'));
+    const manager = await load();
+    const told: Array<ReturnType<ConfigManager['getFileProblem']>> = [];
+    manager.on('config-updated', () => told.push(manager.getFileProblem()));
+    expect(manager.getFileProblem()).toEqual({ path: configPath, reason: expect.stringMatching(/JSON/), neverRead: true });
+
+    const turnedOn = manager.updateConfigWith(current => ({ remoteDaemon: { ...current.remoteDaemon!, relay: { enabled: true } } }));
+    await expect(turnedOn).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+    // So is any other list: the one in the file is not known, and this one would replace it.
+    await expect(manager.updateConfig({ customCommands: [{ name: 'Mine', command: 'mine' }] })).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+    // Any other change is held as before.
+    await manager.updateConfig({ theme: 'light', notify: { enabled: false } });
+
+    await fs.writeFile(configPath, text);
+    await manager.updateConfig({});
+    expect(manager.getFileProblem()).toBeUndefined();
+    expect(told.at(-1)).toBeUndefined();
+    const file = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    expect(file.theme).toBe('light');
+    expect(file.remoteDaemon.host.clients).toMatchObject([{ id: 'phone-1' }]);
+    expect(file).not.toHaveProperty('settingsFileProblem');
+  });
+
+  it('tells the window when a file it had read breaks, and again when the same text is back', async () => {
+    const text = JSON.stringify({ theme: 'folio' });
+    await fs.writeFile(configPath, text);
+    const manager = await load();
+    const good = await fs.readFile(configPath, 'utf8');
+    const told: Array<ReturnType<ConfigManager['getFileProblem']>> = [];
+    manager.on('config-updated', () => told.push(manager.getFileProblem()));
+    await fs.writeFile(configPath, `${good},`);
+    await manager.reloadFromDisk();
+    await manager.reloadFromDisk();
+    await fs.writeFile(configPath, good);
+    await manager.reloadFromDisk();
+    expect(told).toEqual([{ path: configPath, reason: expect.any(String), neverRead: false }, undefined]);
+  });
+
+  it('names the line of the mistake, never the text around it, which may be an API key', async () => {
+    await fs.writeFile(configPath, '{\n  "theme": "folio",\n  "openaiKey": sk-made-up-key-1234\n}');
+    const { reason } = (await load()).getFileProblem()!;
+    expect(reason).toBe("Unexpected token 's' in JSON near line 3");
+  });
+
+  it('looks again by itself after a short read error, which no edit follows', async () => {
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
+    const manager = await load();
+    manager.startWatching();
+    try {
+      const locked = vi.spyOn(fs, 'readFile').mockRejectedValueOnce(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }));
+      await manager.reloadFromDisk();
+      locked.mockRestore();
+      expect(manager.getFileProblem()).toMatchObject({ reason: 'EBUSY: resource busy or locked' });
+      await vi.waitFor(() => expect(manager.getFileProblem()).toBeUndefined(), 10_000);
+    } finally {
+      manager.stopWatching();
+    }
+  });
+
+  it('reads a file that Windows PowerShell saved with a byte order mark', async () => {
+    await fs.writeFile(configPath, `\uFEFF${JSON.stringify({ theme: 'folio', analytics: { enabled: false } })}`);
+    const manager = await load();
+    expect(manager.getFileProblem()).toBeUndefined();
+    expect(manager.getConfig().theme).toBe('folio');
+    expect(manager.isAnalyticsEnabled()).toBe(false);
+  });
+
   it('turns analytics on for a new install and a readable config that does not mention it', async () => {
     expect((await load()).isAnalyticsEnabled()).toBe(true);
     await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
