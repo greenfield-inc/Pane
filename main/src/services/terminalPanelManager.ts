@@ -515,6 +515,8 @@ interface TerminalProcess {
   programExitCheckAfter?: number;
   /** When the next check may read whether an agent typed into this plain shell exited. */
   agentExitCheckAfter?: number;
+  /** The wait before that check looks again; it doubles after each look that changes nothing. */
+  agentExitCheckWait?: number;
   /** Windows: when that check last looked. */
   agentExitCheckedAt?: number;
   /** What an agent that exited left on screen (agentFrameOnScreen): it is not that agent running again. */
@@ -4184,11 +4186,18 @@ export class TerminalPanelManager extends EventEmitter {
     if (Date.now() < (terminal.agentExitCheckAfter ?? 0)) return;
     terminal.agentExitCheckAfter = Number.POSITIVE_INFINITY;
     void this.listShellPrograms(terminal.pty.pid).catch(() => []).then((programs) => {
-      terminal.agentExitCheckAfter = Date.now() + PROGRAM_EXIT_RECHECK_MS;
+      this.waitForNextAgentExitCheck(terminal, programs.length > 0);
       if (programs.length > 0 && this.terminals.get(terminal.panelId) === terminal && !terminal.destroying && !terminal.agentType) {
         this.applyDetectedAgent(terminal, agentType, 'screen');
       }
     });
+  }
+
+  /** Each look on Windows reads the process table, which takes a second: while nothing changes, look less and less often. */
+  private waitForNextAgentExitCheck(terminal: TerminalProcess, changed: boolean): void {
+    const wait = changed ? PROGRAM_EXIT_RECHECK_MS : Math.min(PROGRAM_EXIT_RECHECK_MAX_MS, (terminal.agentExitCheckWait ?? PROGRAM_EXIT_RECHECK_MS) * 2);
+    terminal.agentExitCheckWait = changed ? undefined : wait;
+    terminal.agentExitCheckAfter = Date.now() + wait;
   }
 
   private lookupForegroundExecutable(terminal: TerminalProcess, probe: AgentProbe): void {
@@ -4266,7 +4275,8 @@ export class TerminalPanelManager extends EventEmitter {
       : this.isOwnShellInForeground(terminal);
     void exited.catch(() => undefined).then((gone: boolean | undefined) => {
       // A process list that can't be read says nothing: look again, but not at once.
-      terminal.agentExitCheckAfter = Date.now() + (gone === undefined ? PROGRAM_EXIT_RECHECK_MAX_MS : PROGRAM_EXIT_RECHECK_MS);
+      if (gone === undefined) terminal.agentExitCheckAfter = Date.now() + PROGRAM_EXIT_RECHECK_MAX_MS;
+      else this.waitForNextAgentExitCheck(terminal, gone);
       if (onWindows && gone !== undefined) terminal.agentExitCheckedAt = now;
       const current = panelManager.getPanel(terminal.panelId);
       if (!gone || !current || this.terminals.get(terminal.panelId) !== terminal || terminal.destroying || terminal.agentType !== agentType) return;

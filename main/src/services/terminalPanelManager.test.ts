@@ -3170,6 +3170,40 @@ describe('TerminalPanelManager wrapper agent detection', () => {
       end();
     });
 
+    it.runIf(process.platform === 'win32')('is looked for less and less often while nothing changes, as each look reads the process table', async () => {
+      const now = vi.spyOn(Date, 'now');
+      let time = Date.now();
+      const looksInTwoMinutes = async ({ manager }: ReturnType<typeof attachTyped>, eachSecond?: (second: number) => void) => {
+        vi.mocked(manager.listShellPrograms).mockClear();
+        for (let second = 0; second < 120; second++) {
+          now.mockReturnValue(time += 1_000);
+          eachSecond?.(second);
+          manager.pollAgentStatus();
+          await flushPromises();
+        }
+        return vi.mocked(manager.listShellPrograms).mock.calls.length;
+      };
+      try {
+        // It runs and prints every 8 seconds.
+        const running = attachTyped(typed, [77]);
+        expect(await looksInTwoMinutes(running, second => { if (second % 8 === 0) running.terminal.lastOutputAt = new Date(time); })).toBeLessThanOrEqual(5);
+        expect(running.terminal.agentType).toBe('claude');
+        running.end();
+
+        // It exited, and the idle shell shows a frame that isn't the one it left.
+        const left = attachTyped(typed, []);
+        left.manager.pollAgentStatus();
+        await vi.waitFor(() => expect(left.terminal.agentType).toBeUndefined());
+        left.screenEmulator.write(`An older screen\r\n${rule}\r\n❯ \r\n${rule}`);
+        await left.screenEmulator.refresh();
+        expect(await looksInTwoMinutes(left)).toBeLessThanOrEqual(5);
+        expect(left.terminal.agentType).toBeUndefined();
+        left.end();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it('is not found in the frame it left on screen, also under another program, and is found when it starts again', async () => {
       const programs: number[] = [];
       const { manager, terminal, screenEmulator, end } = attachTyped(typed, programs);
@@ -3191,9 +3225,15 @@ describe('TerminalPanelManager wrapper agent detection', () => {
         await pollFourTimes();
         expect(terminal.agentType).toBeUndefined();
 
-        // A dev server prints below the old frame until its top rows are gone.
+        // A narrower window wraps that frame while a dev server runs.
         programs.push(77);
         terminal.pty.process = 'node';
+        screenEmulator.resize(24, 14);
+        await screenEmulator.refresh();
+        await pollFourTimes();
+        expect(terminal.agentType).toBeUndefined();
+
+        // The server prints below the old frame until its top rows are gone.
         for (const line of ['ready', 'GET /', 'GET /a', 'GET /b', 'GET /c', 'GET /d', 'GET /e']) {
           screenEmulator.write(`${line}\r\n`);
           await screenEmulator.refresh();
