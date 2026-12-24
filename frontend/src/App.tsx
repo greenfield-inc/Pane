@@ -510,7 +510,8 @@ function App() {
   // doesn't store analytics off. A stored false stays off: a fresh install's
   // default is true, and builds before 2026-08-31 stored false by default.
   useEffect(() => {
-    if (!appConfig || hasCheckedAnalyticsDefault || analyticsCheckStarted.current) return;
+    // Main sends the config again once the environment has said whether anything may be sent.
+    if (!appConfig || appConfig.analytics?.disabledByEnvironment === 'asking' || hasCheckedAnalyticsDefault || analyticsCheckStarted.current) return;
     analyticsCheckStarted.current = true;
     let cancelled = false;
 

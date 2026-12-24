@@ -272,7 +272,7 @@ test('DO_NOT_TRACK in the environment sends nothing and locks the Settings switc
     analyticsConsentShown: false,
     initialPreferences: { analytics_default_applied: 'false' },
     initialConfig: {
-      analytics: { enabled: false, disabledByEnvironment: true, posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST },
+      analytics: { enabled: false, disabledByEnvironment: 'opted-out', posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST },
     },
     mainAnalyticsEvents: [{ eventName: 'app_opened', properties: { is_first_launch: true } }],
   });

@@ -169,7 +169,7 @@ for (const wrapper of WRAPPERS) {
   });
 
   test(`${wrapper}: CI and opt-outs send nothing`, async () => {
-    const optOuts = [{ CI: 'true' }, { GITHUB_ACTIONS: 'true' }, { DO_NOT_TRACK: '1' }, { RUNPANE_TELEMETRY_DISABLED: '1' }, { analytics: 'off' }];
+    const optOuts = [{ CI: 'true' }, { GITHUB_ACTIONS: 'true' }, { DO_NOT_TRACK: '1' }, { DO_NOT_TRACK: 'true' }, { RUNPANE_TELEMETRY_DISABLED: '1' }, { analytics: 'off' }];
     for (const optOut of optOuts) {
       const paneDir = freshPaneDir();
       const { analytics, ...env } = optOut;

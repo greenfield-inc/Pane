@@ -568,7 +568,11 @@ describe('ConfigManager analytics gate', () => {
   it.each([
     ['DO_NOT_TRACK', '1', false],
     ['RUNPANE_TELEMETRY_DISABLED', 'yes', false],
+    ['DO_NOT_TRACK', 'true', false],
     ['DO_NOT_TRACK', '0', true],
+    ['DO_NOT_TRACK', 'false', true],
+    // Not set for Pane itself, and the login shell has not been asked.
+    ['DO_NOT_TRACK', '', false],
   ])('with analytics on in config, %s=%s leaves analytics on: %s', async (name, value, expected) => {
     vi.stubEnv(name, value);
     await fs.writeFile(configPath, JSON.stringify({ analytics: { enabled: true } }));

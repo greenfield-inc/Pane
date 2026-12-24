@@ -18,6 +18,7 @@ import { ConfigManager } from '../services/configManager';
 import { Logger } from '../utils/logger';
 import { DatabaseService } from '../database/database';
 import { AnalyticsManager } from '../services/analyticsManager';
+import { askEnvironmentOptOut } from '../utils/environmentOptOut';
 import { setPairingAnalytics } from '../services/pairingAnalytics';
 import { SessionManager } from '../services/sessionManager';
 import { ArchiveProgressManager } from '../services/archiveProgressManager';
@@ -209,6 +210,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const headlessWebviewContextMap = new Map<number, PaneWebviewContext>();
   const getWebviewContextMap = options.getWebviewContextMap ?? (() => headlessWebviewContextMap);
 
+  // Asked while the services start, so analytics has its answer by the time there is something to send.
+  void askEnvironmentOptOut();
   const configManager = new ConfigManager();
   await configManager.initialize();
   readAutoContinueFrom({

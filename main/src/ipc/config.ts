@@ -9,7 +9,8 @@ import { SHORTCUT_LETTER, sharedShortcutLetter } from '../../../shared/utils/ter
 import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
 import { ShellDetector } from '../utils/shellDetector';
 import { machineOs } from '../services/workspaceMachine';
-import { analyticsDisabledByEnvironment, type ConfigManager } from '../services/configManager';
+import type { ConfigManager } from '../services/configManager';
+import { askEnvironmentOptOut, environmentOptOut } from '../utils/environmentOptOut';
 import { syncAutoStartOnBoot } from '../utils/autoStart';
 import { applyManagedAgentsMdSetting } from '../services/agentContextManager';
 import { syncPaneMcpForApp } from '../services/paneMcpRegistration';
@@ -26,9 +27,10 @@ import { isConfiguredAgent } from '../../../shared/agents';
 
 /** The config the renderer sees: analytics off whenever main has it off (the environment, an unread config.json), so it sends nothing. */
 function rendererConfig(config: AppConfig, configManager: ConfigManager): AppConfig {
-  const disabledByEnvironment = analyticsDisabledByEnvironment();
-  if (configManager.isAnalyticsEnabled() || (!disabledByEnvironment && config.analytics?.enabled === false)) return config;
-  return { ...config, analytics: { ...config.analytics, enabled: false, ...(disabledByEnvironment && { disabledByEnvironment: true }) } };
+  const environment = environmentOptOut();
+  if (environment !== 'allowed') return { ...config, analytics: { ...config.analytics, enabled: false, disabledByEnvironment: environment } };
+  if (configManager.isAnalyticsEnabled() || config.analytics?.enabled === false) return config;
+  return { ...config, analytics: { ...config.analytics, enabled: false } };
 }
 
 /**
@@ -45,9 +47,12 @@ export function registerConfigHandlers(
 ): void {
   // The renderer follows config edits made outside it (keyboard overrides from a
   // hand-edited config.json, a second window), not only its own updates.
-  configManager.on('config-updated', (config: AppConfig) => {
+  const sendConfig = (config: AppConfig) => {
     getMainWindow()?.webContents.send('config:updated', rendererConfig(config, configManager));
-  });
+  };
+  configManager.on('config-updated', sendConfig);
+  // The window can open before the login shell has said whether analytics may be sent.
+  if (environmentOptOut() === 'asking') void askEnvironmentOptOut().then(() => sendConfig(configManager.getConfig()));
 
   if (commandRegistry) {
     const buildAffordances = (): HostAffordances => {

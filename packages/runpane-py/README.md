@@ -403,8 +403,8 @@ failures outside `install` and `update` emit nothing. A failure loop sends each 
 failures an hour.
 Distinct `install_id` counts on `runpane_wrapper_*` events measure installs that
 report failures or download activity, not all CLI users. Telemetry is disabled in
-CI, when local analytics is explicitly opted out, or with `DO_NOT_TRACK=1` or
-`RUNPANE_TELEMETRY_DISABLED=1`.
+CI, when local analytics is explicitly opted out, or with `DO_NOT_TRACK` set to
+anything but `0` or `false`, or `RUNPANE_TELEMETRY_DISABLED=1`.
 
 ## Maintenance Notes
 
