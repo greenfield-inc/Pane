@@ -53,7 +53,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
   const creator = (creators.find(computer => computer.feed.key === lastNew) ?? creators[0])?.feed;
   const newOn = creator ? { key: creator.key, name: creator.name } : null;
   const menuFor = (state: 'unpaired' | 'loading') => buildHoldMenu({ state, counts: NO_COUNTS, lost: null, waiting: [], lastOpened: null, pinned: [], opened: [], newOn, clock });
-  const empty: Omit<WidgetSnapshot, 'state' | 'menu'> = { version: WIDGET_SNAPSHOT_VERSION, updatedAt, unreachable: null, counts: NO_COUNTS, machines: [], pinned: [], recent: [], waiting: [], working: [], ready: [], lastOpened: null, topPin: null, live: NO_LIVE };
+  const empty: Omit<WidgetSnapshot, 'state' | 'menu'> = { version: WIDGET_SNAPSHOT_VERSION, updatedAt, unreachable: null, counts: NO_COUNTS, unsure: null, machines: [], pinned: [], recent: [], waiting: [], working: [], ready: [], lastOpened: null, topPin: null, live: NO_LIVE };
   if (computers.length === 0) return { ...empty, state: 'unpaired', menu: menuFor('unpaired') };
   const feeds = computers.map(computer => computer.feed);
   if (feeds.every(feed => feed.snapshot === undefined)) return { ...empty, state: 'loading', menu: menuFor('loading') };
@@ -123,6 +123,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
     state: 'ready',
     unreachable,
     counts,
+    unsure: counts.needs === null && waiting.length === 0 && unheard ? unsureWords(lost ?? unheard) : null,
     machines: computers.map(computer => machineLine(computer, { lost: computer.feed === lost, needs: rowsOn(asking, computer.feed.key) + rowsOn(waitingInTerminal, computer.feed.key), working: tilePanes(panes.filter(row => row.machineKey === computer.feed.key), 'working').length, now, clock })),
     pinned: pinnedRows,
     recent: opened.slice(0, ROWS).map(paneRow),
@@ -137,6 +138,12 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
 }
 
 const TERMINAL_WAIT = 'Waiting in its terminal';
+
+/** Why the phone can't say that nothing waits. */
+const unsureWords = (feed: MachineFeed) => (feed.offlineSince !== undefined || feed.snapshot === undefined
+  ? { text: `Can't reach ${feed.name}`, locked: 'A computer is offline' }
+  // The reason first: a long name is cut at its end.
+  : { text: `Not up to date: ${feed.name}`, locked: 'Not up to date' });
 
 /** The collapsed rail's counts, with All and Working counting Sessions: a tap on either opens that filter of Home's Sessions. */
 const sessionCounts = (list: Parameters<typeof railCounts>[0], sessions: readonly SessionRow[]) => ({ ...railCounts(list, [], sessions), all: sessions.length });

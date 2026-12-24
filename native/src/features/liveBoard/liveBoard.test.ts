@@ -25,7 +25,7 @@ const approval = (id: string, at: number, over: Partial<WidgetQuestion> = {}): W
 const snapshot = (over: Omit<Partial<WidgetSnapshot>, 'live'> & { live?: Partial<WidgetSnapshot['live']> } = {}): WidgetSnapshot => {
   const { live, ...rest } = over;
   return {
-    version: 1, updatedAt: NOW, state: 'ready', unreachable: null,
+    version: 1, updatedAt: NOW, state: 'ready', unreachable: null, unsure: null,
     counts: { all: 7, needs: 0, working: 4, ready: 0, pinned: 3 },
     machines: [{ key: 'box', name: 'studio-mac', color, reachable: true, label: '4 working', labelNeeds: false, strip: null, link: 'pane://machine/box' }],
     pinned: [], recent: [], waiting: [], working: [], ready: [], menu: [], lastOpened: null, topPin: null,

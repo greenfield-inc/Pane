@@ -145,7 +145,7 @@ struct RecentsView: View {
         if allClear {
           AnswerBanner(model: model, question: nil, now: now, look: look)
           if snapshot.needs == nil {
-            Text("Can't reach your computer").font(.system(size: 17, weight: .semibold)).foregroundStyle(look.text)
+            Text(snapshot.unsure ?? "Can't reach your computer").font(.system(size: 17, weight: .semibold)).foregroundStyle(look.text)
           } else {
             Text("All clear").font(.system(size: 17, weight: .semibold)).foregroundStyle(look.ready)
           }

@@ -30,7 +30,7 @@ enum WatchPayload {
   static func cut(_ json: String, number: Int64) -> (json: String, face: String, dropped: Dropped?)? {
     guard let root = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return nil }
     var cut: [String: Any] = ["seq": NSNumber(value: number)]
-    for key in ["version", "updatedAt", "state"] { cut[key] = root[key] }
+    for key in ["version", "updatedAt", "state", "unsure"] { cut[key] = root[key] }
     if let unreachable = root["unreachable"] as? [String: Any] { cut["unreachable"] = ["since": unreachable["since"] ?? ""] }
     let counts = root["counts"] as? [String: Any] ?? [:]
     cut["counts"] = ["needs": counts["needs"] ?? NSNull(), "working": counts["working"] ?? NSNull(), "ready": counts["ready"] ?? NSNull()]

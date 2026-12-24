@@ -71,6 +71,8 @@ struct WatchSnapshot: Equatable {
   var needs: Int?
   var working: Int?
   var ready: Int?
+  /// Why the iPhone can't say that nothing waits, while `needs` is nil: "A computer is offline".
+  var unsure: String?
   var waiting: [WatchQuestion]
   /// The first few Panes at work and the first few ready to look at.
   var workingRows: [WatchPaneRow] = []
@@ -96,6 +98,7 @@ struct WatchSnapshot: Equatable {
     let counts = root["counts"] as? [String: Any] ?? [:]
     let unreachable = root["unreachable"] as? [String: Any]
     let since = unreachable?["since"] as? String
+    let unsure = root["unsure"] as? [String: Any]
     return WatchSnapshot(
       seq: (root["seq"] as? NSNumber)?.int64Value ?? 0,
       updatedAt: time(root["updatedAt"]),
@@ -104,6 +107,7 @@ struct WatchSnapshot: Equatable {
       needs: wholeNumber(counts["needs"]),
       working: wholeNumber(counts["working"]),
       ready: wholeNumber(counts["ready"]),
+      unsure: unsure?["locked"] as? String,
       waiting: (root["waiting"] as? [Any] ?? []).compactMap(question),
       workingRows: rows(root["working"]),
       readyRows: rows(root["ready"])

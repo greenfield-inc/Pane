@@ -255,7 +255,7 @@ struct WatchRectangular: View {
     } else if snapshot.allClear {
       line("All clear", look.ready)
     } else if snapshot.needs == nil {
-      line("Can't reach your computer", look.text)
+      line(snapshot.unsure ?? "Can't reach your computer", look.text)
     } else {
       line("Open Pane to answer", look.text)
     }

@@ -133,6 +133,7 @@ describe('the watch reads the snapshot the phone builds', () => {
     const containers: Record<string, JsonObject[]> = {
       root: samples,
       counts: samples.map(sample => sample.counts as JsonObject),
+      unsure: samples.flatMap(sample => (sample.unsure ? [sample.unsure as JsonObject] : [])),
       unreachable: samples.flatMap(sample => (sample.unreachable ? [sample.unreachable as JsonObject] : [])),
       row: samples.flatMap(sample => [...(sample.working as JsonObject[]), ...(sample.ready as JsonObject[])]),
       question: questions,
