@@ -228,11 +228,14 @@ describe('NamedLockService', () => {
       const served: RunpaneLockOwner[] = [];
       const command = new AbortController();
       await ask(locks, workerA);
-      const stopped = locks.acquire({ name: 'testing-account', ttlMs: 60 * MINUTE, waitMs: 2 * MINUTE, owner: first, signal: command.signal });
+      // Read, not awaited: the clock stands still, so waiting for an answer that never comes would hang.
+      const answer = vi.fn();
+      void locks.acquire({ name: 'testing-account', ttlMs: 60 * MINUTE, waitMs: 2 * MINUTE, owner: first, signal: command.signal }).then(answer);
       void waitInCalls(locks, second, served);
       await vi.advanceTimersByTimeAsync(MINUTE);
       command.abort();
-      await expect(stopped).resolves.toMatchObject({ ok: false, heldBy: workerA });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answer).toHaveBeenCalledWith(expect.objectContaining({ ok: false, heldBy: workerA }));
 
       await vi.advanceTimersByTimeAsync(20_000);
       if (asksAgain) void waitInCalls(locks, first, served);
@@ -240,6 +243,16 @@ describe('NamedLockService', () => {
       locks.release({ name: 'testing-account', owner: workerA });
       await vi.advanceTimersByTimeAsync(0);
       expect(served).toEqual(order);
+    });
+
+    it('is given nothing when its command was gone before it got in line, also when the lock is free', async () => {
+      const locks = createService();
+      const gone = { name: 'testing-account', ttlMs: 60 * MINUTE, waitMs: 2 * MINUTE, owner: first, signal: AbortSignal.abort() };
+      await expect(locks.acquire(gone)).rejects.toThrow('its caller is gone');
+      expect(locks.list()).toEqual([]);
+      await ask(locks, workerA);
+      await expect(locks.acquire(gone)).rejects.toThrow('its caller is gone');
+      expect(locks.list()).toMatchObject([{ owner: workerA }]);
     });
 
     it('gets a lock that expires just as its call ends', async () => {

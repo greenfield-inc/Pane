@@ -33,7 +33,7 @@ export interface NamedLockAcquireInput {
   owner: RunpaneLockOwner;
   /** The owner's Session; undefined puts the lock in the global scope. */
   sessionId?: string;
-  /** Aborted when the caller is gone; its wait then ends. */
+  /** Aborted when the caller is gone; its wait then ends, and it is given no lock. */
   signal?: AbortSignal;
 }
 
@@ -106,6 +106,8 @@ export class NamedLockService implements PaneEventSink {
     this.ensureLoaded();
     const startedAt = this.now();
     this.pruneExpired(startedAt);
+    // Also when the lock is free: nobody would use it or give it back.
+    if (input.signal?.aborted) return Promise.reject(callerGoneError());
     const key = namedLockKey(input.name, input.sessionId);
     const held = this.locks.get(key);
     if (!held || sameOwner(held.owner, input.owner)) {
@@ -113,7 +115,7 @@ export class NamedLockService implements PaneEventSink {
       return Promise.resolve(this.grant(input, startedAt, held));
     }
     const waitMs = Math.max(0, input.waitMs ?? 0);
-    if (waitMs === 0 || input.signal?.aborted) return Promise.resolve(contendedResult(held, 0, false));
+    if (waitMs === 0) return Promise.resolve(contendedResult(held, 0, false));
     const place = this.takePlace(key, input.owner, startedAt) ?? this.nextPlace++;
     return new Promise((resolve, reject) => {
       const waiter: LockWaiter = {
@@ -282,7 +284,7 @@ export class NamedLockService implements PaneEventSink {
     const now = this.now();
     this.keptPlaces.set(key, [...this.keptPlaces.get(key) ?? [], { owner: cloneOwner(input.owner), place, until: now + PLACE_KEPT_MS }]);
     if (holder) resolve(contendedResult(holder, now - startedAt, true));
-    else reject(new Error('Lock wait ended because its caller is gone.'));
+    else reject(callerGoneError());
   }
 
   /** The place this owner's wait had, if its last call ended a moment ago. Each kept place is used once. */
@@ -382,6 +384,10 @@ function validateAcquireInput(input: NamedLockAcquireInput): void {
   if (input.waitMs !== undefined && (!Number.isFinite(input.waitMs) || input.waitMs < 0)) {
     throw new Error('Lock wait must be a non-negative number of milliseconds.');
   }
+}
+
+function callerGoneError(): Error {
+  return new Error('Lock wait ended because its caller is gone.');
 }
 
 function sameOwner(left: RunpaneLockOwner, right: RunpaneLockOwner): boolean {
