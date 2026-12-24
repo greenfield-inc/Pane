@@ -478,6 +478,22 @@ describe('runpane IPC handlers', () => {
     expect(terminalPanelManager.initializeTerminal).toHaveBeenCalledWith(panel, '/sessions/coordinator');
   });
 
+  it('records a Pane on another computer under the id runpane sends, and never guesses between two of one name', async () => {
+    const associateRemote = vi.fn(async (_selector: { sessionId?: string }, member: { machine: { id: string } }) => ({ id: 'coordinator', machine: member.machine }));
+    const computers = [{ id: 'ssh-studio', label: 'studio', routes: [] }, { id: 'relay-studio', label: 'studio', routes: [] }];
+    // SAFETY: This command reaches only the saved computers and these two Session methods.
+    const registry = createRegistry(createServices({
+      configManager: { getConfig: () => ({ remoteDaemon: { client: { computers } } }) } as never,
+      orchestrationSessionManager: { associateRemote, remoteMachineForwardsReports: () => true } as never,
+    }));
+    const join = (machine: string) => registry.invoke('runpane:sessions:associate-remote', [{ selector: { sessionId: 'coordinator' }, machine, paneId: 'pane-1', name: 'build' }]);
+    await expect(join('relay-studio')).resolves.toMatchObject({ machine: { id: 'relay-studio' } });
+    // An older runpane sends the name.
+    await expect(join('studio')).rejects.toMatchObject({ code: 'ERR_WORKSPACE_MACHINE_AMBIGUOUS', next: expect.stringContaining('Update runpane') });
+    await expect(join('mini')).rejects.toMatchObject({ code: 'ERR_MACHINE_NOT_SAVED' });
+    expect(associateRemote).toHaveBeenCalledOnce();
+  });
+
   it('keeps a created Session and names the resume command when its agent cannot start', async () => {
     const create = vi.fn(async () => ({ session: { id: 'coordinator', name: 'Coordinator' }, panel: { id: 'coordinator-panel', type: 'terminal' }, internalSession: { id: 'coordinator-owner', worktreePath: '/sessions/coordinator' } }));
     vi.mocked(terminalPanelManager.initializeTerminal).mockRejectedValueOnce(new Error('spawn claude ENOENT.'));

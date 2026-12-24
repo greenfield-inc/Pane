@@ -12,7 +12,7 @@ import { RunpaneError } from './errors';
 // Machine writes go through one request each; larger files go in parts joined on the destination.
 import { divergedCopy, WRITE_CHUNK_BYTES, type FileDigest } from './checkedCopy';
 import { RUNPANE_CONTRACT } from './generated/contract';
-import { readMachines, readTailnet, resolveMachine, workspaceTarget, type TailnetMachine } from './workspace';
+import { readMachines, readTailnet, resolveMachine, runsHere, workspaceTarget, type TailnetMachine } from './workspace';
 import { agentModelArgs, agentTerminalCommand } from './agents';
 
 /**
@@ -77,7 +77,7 @@ interface MatchedDestination {
   target?: TailnetMachine;
 }
 
-function readDestination(text: string, machines: readonly TailnetMachine[], overrides: DestinationOverrides): MatchedDestination {
+function readDestination(text: string, machines: readonly TailnetMachine[], overrides: DestinationOverrides, savedUnread?: string): MatchedDestination {
   let local = false;
   const words = text.replace(THIS_MACHINE, () => { local = true; return ' '; })
     .split(/[\s,]+/).filter(Boolean);
@@ -105,15 +105,15 @@ function readDestination(text: string, machines: readonly TailnetMachine[], over
 
   let matched: TailnetMachine | undefined;
   if (overrides.machine) {
-    matched = resolveMachine(overrides.machine, machines);
+    matched = resolveMachine(overrides.machine, machines, savedUnread);
   } else if (unknown.length > 1) {
     throw new Error(`Could not read "${unknown.join(' ')}" in "${text}". Name one machine, or pass --machine <name>.`);
   } else if (unknown.length === 1) {
     if (local) throw new Error(`"${text}" names this machine and "${unknown[0]}". Name one.`);
-    matched = resolveMachine(unknown[0], machines);
+    matched = resolveMachine(unknown[0], machines, savedUnread);
   }
 
-  const target = matched?.self ? undefined : matched;
+  const target = matched && !runsHere(matched) ? matched : undefined;
   const destination: HandoffDestination = { machine: target?.name ?? null, agent };
   const model = overrides.model ?? models[0];
   const effort = overrides.effort ?? efforts[0];
@@ -947,8 +947,10 @@ interface HandoffResult {
 
 export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   const cwd = process.cwd();
-  let tailnet = await readTailnet();
-  let self = tailnet.ok ? tailnet.self.name : (process.env.HOSTNAME ?? 'this-machine');
+  const text = parsed.handoffDestination ?? '';
+  // The template needs only this machine's name.
+  const tailnet = parsed.handoffTemplate ? await readTailnet() : await readMachines(parsed.paneDir, `${text} ${parsed.handoffMachine ?? ''}`);
+  const self = tailnet.ok ? tailnet.self.name : (process.env.HOSTNAME ?? 'this-machine');
   // Which tab the receiver reports back to; planCarry may correct PANE_PANEL_ID.
   let senderPanel: string | null | undefined;
   const origin = (state: GitState | null): NoteOrigin => ({
@@ -968,28 +970,12 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
     return 0;
   }
 
-  const text = parsed.handoffDestination ?? '';
   if (!text && !parsed.handoffMachine && !parsed.agent) {
     throw new Error('runpane handoff needs a destination, for example: runpane handoff "claude opus on parsas-macbook-pro" --note-file ~/handoff.md. Start the note with: runpane handoff --template > ~/handoff.md');
   }
-  let machines = tailnet.ok ? [tailnet.self, ...tailnet.machines] : [];
-  const read = (): MatchedDestination => readDestination(text, machines, {
+  const found = readDestination(text, tailnet.ok ? [tailnet.self, ...tailnet.machines] : [], {
     machine: parsed.handoffMachine, agent: parsed.agent, model: parsed.handoffModel, effort: parsed.handoffEffort,
-  });
-  let found: MatchedDestination | undefined;
-  try {
-    // --machine can be a linked computer's id, which must not match the start of a Tailscale name.
-    if (!parsed.handoffMachine) found = read();
-  } catch (error) {
-    if (!(error instanceof RunpaneError) || error.code !== 'ERR_WORKSPACE_MACHINE_UNKNOWN') throw error;
-  }
-  // Tailscale doesn't reach it: a computer linked in Pane is reached over its saved routes.
-  if (!found || found.target?.online === false) {
-    tailnet = await readMachines(parsed.paneDir);
-    if (tailnet.ok) self = tailnet.self.name;
-    machines = tailnet.ok ? [tailnet.self, ...tailnet.machines] : [];
-    found = read();
-  }
+  }, tailnet.savedUnread);
   const { destination } = found;
   let { target } = found;
   if (destination.wsl) throw new Error('Handoff to a WSL receiver is not supported yet. Choose a native destination without wsl; nothing was committed or sent.');

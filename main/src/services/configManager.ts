@@ -887,8 +887,18 @@ export class ConfigManager extends EventEmitter {
 
   /** Off while the environment opts out, or while a config.json that may hold analytics off has never been read. */
   isAnalyticsEnabled(): boolean {
-    const unread = this.configUnreadSinceLaunch && !this.hasReadConfigFile;
-    return !analyticsDisabledByEnvironment() && !unread && (this.config.analytics?.enabled ?? true);
+    return !analyticsDisabledByEnvironment() && !this.isConfigUnread() && (this.config.analytics?.enabled ?? true);
+  }
+
+  private isConfigUnread(): boolean {
+    return this.configUnreadSinceLaunch && !this.hasReadConfigFile;
+  }
+
+  /** Throws while Pane runs on defaults beside a config.json it has never read, for a caller to whom they are not an answer. */
+  assertConfigRead(): void {
+    if (this.isConfigUnread()) {
+      throw new PaneError('CONFIG_INVALID', `Pane can't read its settings file, ${this.configPath}, so what is saved in it is not known.`, 'Fix the file so it is valid JSON, then try again.');
+    }
   }
 
   getAnalyticsDistinctId(): string | undefined {

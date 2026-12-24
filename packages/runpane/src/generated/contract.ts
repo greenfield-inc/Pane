@@ -5173,7 +5173,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane workspace <machine> <runpane command>      (any command that talks to Pane, e.g. sessions list --json)",
       "  runpane workspace enable|disable",
       "",
-      "<machine> is a name from workspace list, an id it is saved under in Pane (such as its relay id), a unique prefix, or a Tailscale IP. Your own machines are reachable, and a teammate's machine when its owner set Who can connect to Everyone on tailnet.",
+      "<machine> is a name from workspace list, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP, always in full. Where two computers share a name, use the id. Your own machines are reachable, and a teammate's machine when its owner set Who can connect to Everyone on tailnet.",
       "A computer saved in Pane is tried route by route (same network, Tailscale, SSH, public URL, Pane relay, in its order); one that does not connect gives way to the next.",
       "Without <machine>, read, write, and exec route a path that cannot exist here (C:\\... on a Mac) to the one joined machine it fits.",
       "Commands that only run here (doctor, agent-context, mcp, docs) run there with: runpane workspace <machine> exec -- 'runpane doctor'"
@@ -6378,7 +6378,7 @@ const CONTRACT_SECTION_13 = {
       "Print a file from a machine on your tailnet; any path form works (C:\\..., /mnt/c/..., /home/..., ~/...).",
       "",
       "Options:",
-      "  <machine>                       Tailscale machine name, unique prefix, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
+      "  <machine>                       Full machine name, saved id, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
       "  <path>                          Absolute path in any form; ~ is that machine's home.",
       "  --json                          Print machine-readable output."
     ],
@@ -6389,7 +6389,7 @@ const CONTRACT_SECTION_13 = {
       "Write --content or stdin to a file on a machine on your tailnet, creating parent folders.",
       "",
       "Options:",
-      "  <machine>                       Tailscale machine name, unique prefix, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
+      "  <machine>                       Full machine name, saved id, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
       "  <path>                          Absolute path in any form.",
       "  --content <text>                Text that replaces the file. Without it, stdin is written.",
       "  --json                          Print machine-readable output."
@@ -6401,7 +6401,7 @@ const CONTRACT_SECTION_13 = {
       "Run a command in another machine's shell and return stdout, stderr, the exit code, OS, and shell.",
       "",
       "Options:",
-      "  <machine>                       Tailscale machine name, unique prefix, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
+      "  <machine>                       Full machine name, saved id, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
       "  --cwd <path>                    Working directory on that machine, in any path form; defaults to its home.",
       "  --timeout-ms <milliseconds>     Stop the command after this long (default 120000, at most 540000).",
       "  --json                          Print machine-readable output.",
@@ -6425,7 +6425,7 @@ const CONTRACT_SECTION_13 = {
       "  <destination>                   Freeform: agent, model, effort, and machine, such as \"codex gpt-5 high on parsas-macbook-pro\".",
       "  --template                      Print the note template, with this checkout's (or Session's) origin and git state filled in.",
       "  --note-file <path|->            The note to check and send; every template section must be filled in.",
-      "  --machine <name>                Destination machine (Tailscale name or unique prefix); overrides the text.",
+      "  --machine <name>                Destination machine (its full name or saved id); overrides the text.",
       "  --agent <codex|claude|cursor|opencode|pi|agy>   Receiving agent; overrides the text.",
       "  --model <model>                 Model for the receiving agent; overrides the text.",
       "  --effort <level>                minimal, low, medium, high, xhigh, or max; supported for Claude, Codex and Antigravity (which takes low to max); overrides the text. Cursor effort is rejected.",
@@ -20369,7 +20369,15 @@ const CONTRACT_SECTION_16 = {
     "properties": {
       "name": {
         "type": "string",
-        "description": "Machine name; pass it as `machine`."
+        "description": "Machine name; pass it as `machine`. Where two machines share a name, this is its `id`, and `sharedName` is that name."
+      },
+      "id": {
+        "type": "string",
+        "description": "What only this machine has: its MagicDNS name, or the id it is saved under in Pane."
+      },
+      "sharedName": {
+        "type": "string",
+        "description": "The name it shares with another machine; naming it that way is refused."
       },
       "dnsName": {
         "type": "string"
@@ -20573,6 +20581,10 @@ const CONTRACT_SECTION_16 = {
             }
           }
         }
+      },
+      "savedUnread": {
+        "type": "string",
+        "description": "Why the list may miss computers saved in Pane here. While it is set, a bare machine name is refused; a MagicDNS name or a Tailscale IP works."
       }
     }
   },
@@ -20596,6 +20608,10 @@ const CONTRACT_SECTION_16 = {
           "null"
         ],
         "description": "The machine read from; null is this machine."
+      },
+      "machineId": {
+        "type": "string",
+        "description": "The id only that computer has: its MagicDNS name, or the id it is saved under in Pane."
       },
       "path": {
         "type": "string"
@@ -20634,6 +20650,10 @@ const CONTRACT_SECTION_16 = {
         ],
         "description": "The machine written to; null is this machine."
       },
+      "machineId": {
+        "type": "string",
+        "description": "The id only that computer has: its MagicDNS name, or the id it is saved under in Pane."
+      },
       "path": {
         "type": "string"
       },
@@ -20663,6 +20683,10 @@ const CONTRACT_SECTION_16 = {
       },
       "machine": {
         "type": "string"
+      },
+      "machineId": {
+        "type": "string",
+        "description": "The id only that computer has: its MagicDNS name, or the id it is saved under in Pane."
       },
       "os": {
         "enum": [
@@ -28871,7 +28895,7 @@ const CONTRACT_SECTION_17 = {
         {
           "name": "<machine>",
           "required": false,
-          "description": "A name from `runpane workspace list`, a unique prefix, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits."
+          "description": "A full name from `runpane workspace list`, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits."
         },
         {
           "name": "<path>",
@@ -28905,7 +28929,7 @@ const CONTRACT_SECTION_17 = {
         {
           "name": "<machine>",
           "required": false,
-          "description": "A name from `runpane workspace list`, a unique prefix, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits."
+          "description": "A full name from `runpane workspace list`, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits."
         },
         {
           "name": "<path>",
@@ -28944,7 +28968,7 @@ const CONTRACT_SECTION_17 = {
         {
           "name": "<machine>",
           "required": false,
-          "description": "A name from `runpane workspace list`, a unique prefix, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to let a --cwd that cannot exist here pick the one joined machine it fits."
+          "description": "A full name from `runpane workspace list`, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to let a --cwd that cannot exist here pick the one joined machine it fits."
         },
         {
           "name": "--cwd",
@@ -28990,7 +29014,7 @@ const CONTRACT_SECTION_17 = {
         {
           "name": "<destination>",
           "required": false,
-          "description": "Freeform text naming the agent (claude, codex, cursor), and optionally the model, the effort, and the machine: a Tailscale machine name or unique prefix (list them with `runpane workspace list`), or \"this machine\". Required unless --agent is given. Examples: \"codex gpt-5 high on parsas-macbook-pro\", \"claude opus on parsa-devbox\", \"cursor on this machine\"."
+          "description": "Freeform text naming the agent (claude, codex, cursor), and optionally the model, the effort, and the machine: a full machine name (list them with `runpane workspace list`), or \"this machine\". Required unless --agent is given. Examples: \"codex gpt-5 high on parsas-macbook-pro\", \"claude opus on parsa-devbox\", \"cursor on this machine\"."
         },
         {
           "name": "--template",
