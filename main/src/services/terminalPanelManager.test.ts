@@ -3366,6 +3366,16 @@ describe('TerminalPanelManager wrapper agent detection', () => {
       end();
     });
 
+    it.runIf(process.platform === 'win32')('is kept when one process list comes back empty while it runs', async () => {
+      const { manager, terminal, end } = attachTyped(typed, [77]);
+      manager.listShellPrograms = vi.fn(async (): Promise<number[]> => [77]).mockResolvedValueOnce([]);
+      manager.pollAgentStatus();
+      await flushPromises();
+      expect(manager.listShellPrograms).toHaveBeenCalledTimes(2);
+      expect(terminal.agentType).toBe('claude');
+      end();
+    });
+
     it.runIf(process.platform === 'win32')('is kept when the process list can\'t be read, and forgotten once it can', async () => {
       const { manager, terminal, end } = attachTyped(typed, []);
       manager.listShellPrograms = vi.fn(async (): Promise<number[]> => []).mockRejectedValueOnce(new Error('no process list'));

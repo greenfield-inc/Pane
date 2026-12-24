@@ -1293,7 +1293,16 @@ export class TerminalPanelManager extends EventEmitter {
     if (terminal.shellProcessName === 'bash') return false;
     // A command's shell is the command itself.
     if (terminal.runsCommand || !isProcessAlive(terminal.pty.pid)) return false;
-    return this.listShellPrograms(terminal.pty.pid).then(programs => programs.length === 0, () => false);
+    return this.shellRunsNothing(terminal).catch(() => false);
+  }
+
+  /**
+   * Windows: whether the terminal's shell runs no program. On a busy PC one reading of the process table came back empty
+   * beside a running agent, so it takes two in a row. Rejects when the table can't be read, which says nothing either way.
+   */
+  private async shellRunsNothing(terminal: TerminalProcess): Promise<boolean> {
+    if ((await this.listShellPrograms(terminal.pty.pid)).length > 0) return false;
+    return (await this.listShellPrograms(terminal.pty.pid)).length === 0;
   }
 
   /** A shell's prompt is the last thing in a Codex tab, so what is above it is Codex's last frame. */
@@ -4185,10 +4194,7 @@ export class TerminalPanelManager extends EventEmitter {
     if (!terminal || terminal.destroying || !this.showsInputBox(terminal, { withText: true })) return false;
     if (process.platform !== 'win32') return this.agentHasForeground(terminal);
     if (terminal.isWSL || terminal.shellProcessName === 'bash') return true;
-    // A process table that can't be read says nothing either way, and on a busy PC one reading came back empty beside
-    // a running agent, so it takes two in a row to say that the agent quit.
-    const runsNothing = () => this.listShellPrograms(terminal.pty.pid).then(programs => programs.length === 0, () => false);
-    return !(await runsNothing() && await runsNothing());
+    return !await this.shellRunsNothing(terminal).catch(() => false);
   }
 
   /**
@@ -4427,7 +4433,7 @@ export class TerminalPanelManager extends EventEmitter {
     const agentType = terminal.agentType;
     terminal.agentExitCheckAfter = Number.POSITIVE_INFINITY;
     const exited = onWindows
-      ? this.listShellPrograms(terminal.pty.pid).then(programs => programs.length === 0 && isProcessAlive(terminal.pty.pid))
+      ? this.shellRunsNothing(terminal).then(nothing => nothing && isProcessAlive(terminal.pty.pid))
       : this.isOwnShellInForeground(terminal);
     void exited.catch(() => undefined).then((gone: boolean | undefined) => {
       // A process list that can't be read says nothing: look again, but not at once.
