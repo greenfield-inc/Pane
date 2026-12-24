@@ -5,6 +5,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { useModalOpen } from '@/features/app/openModals';
 import { useTheme } from '@/theme';
 import { ToastHost } from '@/ui/FeedbackHost';
 import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
@@ -62,6 +63,7 @@ export function ComposerSheet({ visible, onClose, onDismiss, children, testID }:
   });
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
   const scrimStyle = useAnimatedStyle(() => ({ opacity: dragScrimOpacity(offset.value, height.value) }));
+  useModalOpen(visible);
 
   return (
     <Modal

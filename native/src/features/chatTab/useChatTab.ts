@@ -36,7 +36,7 @@ export function chatTabViewerFor(hostId: string, panelId: string, client: Remote
 
 /** Has a chat open at its newest message, wherever it was left scrolled up: an alert is about what came in last. */
 export function openChatAtNewest(hostId: string, panelId: string, client: RemoteDaemonClient): void {
-  chatPlaces.leave(chatTabViewerFor(hostId, panelId, client).viewer, undefined);
+  chatPlaces.toNewest(chatTabViewerFor(hostId, panelId, client).viewer);
 }
 
 /** One chat tab's host state on this phone. Leaving the screen never stops the agent. */

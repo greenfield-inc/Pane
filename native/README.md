@@ -275,7 +275,7 @@ On Android, Pane is in other apps' Share sheet for images and text. Sharing open
 
 **While Pane is open**, a host's alert goes to Notification Center or the shade without a banner or a sound, and Home's "+N" shows what is new; in the background and on a locked phone alerts show as usual (`setNotificationHandler` in `src/features/notifications/device.ts`). The one exception is the alert saying an alert button's answer may not have sent, which still slides in.
 
-Tapping a notification opens `/open?host=…&paneId=…&panelId=…` (plus `notifyId=…` for a Notify question). That screen switches to the matching saved host if it isn't the active one, then replaces itself with the pane, or with the question's approval page. It never connects to a host this phone hasn't paired with. On iOS the host's routing keys sit beside `aps`, so expo-notifications exposes them only as `trigger.payload`, not `content.data`. `parsePushTarget` reads both.
+Tapping a notification opens `/open?host=…&paneId=…&panelId=…` (plus `notifyId=…` for a Notify question). That screen switches to the matching saved host if it isn't the active one, then opens the pane, or the question's approval page. On a phone's width an alert about the active host opens over the screens already open, so Back returns to them, or goes back to the one it is about when that is open (`openOverScreens`). A switch, a link, an open sheet or more than four screens starts from Home. It never connects to a host this phone hasn't paired with. On iOS the host's routing keys sit beside `aps`, so expo-notifications exposes them only as `trigger.payload`, not `content.data`. `parsePushTarget` reads both.
 
 **Links** (rewritten in `src/app/+native-intent.tsx`):
 

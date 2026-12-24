@@ -16,7 +16,7 @@ vi.mock('react-native', () => ({
   useWindowDimensions: () => ({ fontScale: phone.fontScale }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: 'absoluteFill', hairlineWidth: 1 },
 }));
 vi.mock('expo-linking', () => ({}));
-vi.mock('expo-router', () => ({ router: { dismissTo: () => phone.steps.push('leave') }, Stack: { Screen: 'StackScreen' }, useIsFocused: () => true }));
+vi.mock('expo-router', () => ({ useNavigationContainerRef: () => ({ getRootState: () => undefined }), router: { dismissTo: () => phone.steps.push('leave') }, Stack: { Screen: 'StackScreen' }, useIsFocused: () => true }));
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 40, bottom: 0 }) }));
 vi.mock('react-native-webview', () => ({ WebView: 'WebView' }));

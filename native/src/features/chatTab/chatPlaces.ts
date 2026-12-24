@@ -18,6 +18,7 @@ interface Kept {
 
 const UNTOUCHED: Kept = { opened: new Set(), answers: new Map() };
 const kept = new WeakMap<ChatTabViewer, Kept>();
+const screens = new WeakMap<ChatTabViewer, () => void>();
 
 const of = (viewer: ChatTabViewer): Kept => kept.get(viewer) ?? UNTOUCHED;
 
@@ -32,6 +33,16 @@ export const chatPlaces = {
     kept.set(viewer, { ...of(viewer), place });
     // Else it keeps only its newest messages once closed, which can leave this place out.
     viewer.readingUp = place !== undefined;
+  },
+  /** Forgets where the chat was left, and has its screen go to the newest message when it is open. */
+  toNewest(viewer: ChatTabViewer): void {
+    chatPlaces.leave(viewer, undefined);
+    screens.get(viewer)?.();
+  },
+  /** Tells an open chat's screen of `toNewest`, until the returned function is called. */
+  onNewest(viewer: ChatTabViewer, go: () => void): () => void {
+    screens.set(viewer, go);
+    return () => { if (screens.get(viewer) === go) screens.delete(viewer); };
   },
   opened: (viewer: ChatTabViewer): ReadonlySet<string> => of(viewer).opened,
   /** Opens a turn or step, or closes it, and says what is open now. */

@@ -1,5 +1,5 @@
 import * as Linking from 'expo-linking';
-import { router, Stack, useIsFocused } from 'expo-router';
+import { router, Stack, useIsFocused, useNavigationContainerRef } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { createContext, use, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { BackHandler, Platform, Pressable, StyleSheet, View } from 'react-native';
@@ -16,6 +16,7 @@ import { ErrorState, Icon, pressedOpacity, Text, toastFailure } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
 import { showToast } from '@/ui/toast';
 
+import { nearestIs } from '../app/reopenScreen';
 import { goBack } from '../app/goBack';
 import { useOwnsBack } from '../app/backOwner';
 import { addToChatDraft } from '../chatTab/chatDraftAdditions';
@@ -282,6 +283,7 @@ function OpenInBrowser({ url }: { url: string | undefined }) {
 function AskAction({ sessionId, file }: { sessionId: string; file: SessionFile }) {
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
+  const navigation = useNavigationContainerRef();
   const { data } = useSessionView(sessionId);
   if (readOnly || !data) return null;
   const { panel } = data;
@@ -289,7 +291,10 @@ function AskAction({ sessionId, file }: { sessionId: string; file: SessionFile }
     const text = askAbout(file);
     if (tabView(panel) === 'chat') addToChatDraft(panel.id, { text, images: [], focus: true });
     else composerDraftStore.update(draftKey(profile.id, panel.sessionId, panel.id), draft => insertAtSelection(draft, null, text).text);
-    router.dismissTo({ pathname: '/session/[sessionId]', params: { sessionId, panelId: panel.id } });
+    const session = { pathname: '/session/[sessionId]', params: { sessionId, panelId: panel.id } } as const;
+    // Over another Session (an alert's approval opens over it), going back to "the Session" would turn that one into this.
+    if (nearestIs(navigation.getRootState(), session) === false) router.push(session);
+    else router.dismissTo(session);
   };
   return <Action testID="viewer-ask" label="Ask about it" icon={{ ios: 'bubble.left', android: 'chat_bubble' }} onPress={ask} />;
 }

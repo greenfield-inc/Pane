@@ -21,7 +21,7 @@ const SHEETS = new Set([
 ]);
 // Of those, the ones presented as a sheet over the screen under it (`presentation: 'formSheet'`): that screen steps back.
 const FORM_SHEETS = new Set([
-  'menu', 'sort-approvals', 'recent', 'share', 'machine/connect',
+  'menu', 'sort-approvals', 'recent', 'share', 'snooze', 'machine/connect',
   'pane/[paneId]/permission', 'pane/[paneId]/new-panel',
 ]);
 // Never replayed: the signed-out screen, the camera, a pairing prompt (its code works once) and the link router.
@@ -63,6 +63,36 @@ export function topScreen(root: NavigationState | undefined): ScreenToReopen | n
   const top = stackRoutes(root).findLast(route => !SHEETS.has(route.name));
   if (!top || top.name === 'index') return null;
   return screenOf(top);
+}
+
+/** The most screens an alert leaves under the one it opens: each is still running. */
+const UNDER_ALERT = 4;
+
+/** Whether the open screen nearest the top with `target`'s route shows the target too, or something else; undefined with no such screen. */
+export function nearestIs(root: NavigationState | undefined, target: { pathname: string; params: object }): boolean | undefined {
+  const nearest = stackRoutes(root).map(screenOf).findLast(screen => screen.pathname === target.pathname);
+  return nearest && showsSame(nearest, target);
+}
+
+/** Whether two routes name the same Pane, Session or approval, on whichever tab. */
+function showsSame(screen: ScreenToReopen, target: { pathname: string; params: object }): boolean {
+  const wanted = stringParams(target.params);
+  return screen.pathname === target.pathname && [...target.pathname.matchAll(/\[(\w+)\]/g)].every(([, id]) => screen.params[id] === wanted[id]);
+}
+
+/**
+ * How an alert about this computer opens `target` when screens are open under the `/open` route, so that
+ * Back returns to them: `over` them, or `there` when one of them is the target, since two copies of a chat
+ * would each write its draft. Null starts from Home: with a sheet or another `/open` over them, with too many
+ * screens, or with the target under another screen of its kind, where the router can't go back to it.
+ */
+export function openOverScreens(root: NavigationState | undefined, target: { pathname: string; params: object }): 'over' | 'there' | null {
+  const routes = stackRoutes(root);
+  const under = routes.slice(0, -1);
+  if (routes.at(-1)?.name !== 'open' || under[0]?.name !== 'index' || under.length > UNDER_ALERT) return null;
+  if (under.some(route => SHEETS.has(route.name) || FORM_SHEETS.has(route.name))) return null;
+  if (!under.some(route => showsSame(screenOf(route), target))) return 'over';
+  return nearestIs(root, target) ? 'there' : null;
 }
 
 /** Notes every screen and sheet over Home for the computer the app is on. Call it on every navigation change. */
