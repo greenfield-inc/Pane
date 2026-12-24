@@ -11,7 +11,7 @@ import { cn } from '../../utils/cn';
 import { isImeComposing } from '../../utils/ime';
 import { ChatComposerMenu } from '../chatTab/ChatComposerMenu';
 import { ComposerHighlight } from '../chatTab/ComposerHighlight';
-import { menuCommands } from '../chatTab/chatCommands';
+import { menuCommands } from '../../../../shared/chatCommands';
 import { preventComposerMenuEscape, useComposerMenu } from '../chatTab/useComposerMenu';
 import { SegmentedControl } from '../settings/SettingsControls';
 import { Button } from '../ui/Button';

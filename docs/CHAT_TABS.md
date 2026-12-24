@@ -209,7 +209,7 @@ on desktop, the web app and the phone, and a pick goes into the text.
 | --- | --- | --- |
 | `@` | files and folders of the tab's folder; with nothing typed, the files this Pane changed, then top-level folders and files | `@path`, or `@"path"` when it has a space; a folder ends with `/` |
 | `$` | the agent's skills | `$name` |
-| `/` first in the message | the agent's commands and skills, plus Pane's own **/clear** and **/resume** | `/name` for a command, `$name` for a skill |
+| `/` first in the message | the agent's commands and skills, plus Pane's own **/clear** and, except on the phone, **/resume** | `/name` for a command, `$name` for a skill |
 | `/` later in the message | skills whose name it begins | `$name` |
 
 - **Keys**: the first row is chosen. ↑ and ↓ wrap, Enter or Tab picks, Escape closes
@@ -250,7 +250,8 @@ the queue, since they were written for the current conversation (remove them or
 let them send first). Pane lists up to the newest 2,000 conversations of a
 folder; past that the picker says older ones aren't shown. A conversation running
 outside Pane (a plain shell `claude`) can't be detected and is listed like any
-other. The picker works in the desktop chat tab and the remote web app.
+other. The picker works in the desktop chat tab and the remote web app. The phone
+has no picker: `/resume` there isn't sent to the agent, and a line says where to use it.
 
 ## Where the agent runs, and sign-in
 
@@ -546,10 +547,11 @@ composer marks it in amber like a mode that never asks.
   Send now's tooltip says it (`chat-tab:send` with `now`, `chat-tab:send-now`).
   `chat-tab:edit-queued` stays for apps from before Edit used the message box.
   Only Stop stops a steered turn.
-- **/clear** (or **Clear** above the thread) ends the agent and starts a fresh
+- **/clear** (or, on desktop and in the web app, **Clear** above the thread) ends the agent and starts a fresh
   conversation in the same tab, with the same agent, launch and settings
   (`chat-tab:clear`). It asks first while a turn runs; a turn cut off this way is
-  marked failed. Queued messages are kept and go to the new conversation, which
+  marked failed. The phone also asks while background tasks run, because it doesn't
+  list them (the desktop does, in its status bar). Queued messages are kept and go to the new conversation, which
   starts with a "Cleared · 2:04 PM" divider. A stopped tab refuses it.
 - **Context and background work**: the view carries the adapter's last
   `usage_update` (`context: { used, size }`, from any agent that sends it) and the

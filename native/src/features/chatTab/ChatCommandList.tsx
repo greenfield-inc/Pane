@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
+import { menuCommands } from '@shared/chatCommands';
 import { COMPOSER_MENU_TEXT, commandLabel, commandRows, matchedParts, type ComposerTrigger } from '@shared/composerMentions';
 import type { ChatTabClient, ChatTabCommand, ChatTabFile, ChatTabView } from '@shared/types/chatTab';
 
@@ -54,7 +55,7 @@ function CommandRow({ command, trigger, onPick }: { command: ChatTabCommand; tri
   </Row>;
 }
 
-/** The menu above the message box: the tab's files and folders for @, the agent's skills and commands for $ and /. */
+/** The menu above the message box: the tab's files and folders for @, the agent's skills and commands for $ and /, with Pane's own /clear. */
 export function ChatCommandList({ chat, panelId, trigger, view, onPick }: {
   chat: ChatTabClient;
   panelId: string;
@@ -72,7 +73,7 @@ export function ChatCommandList({ chat, panelId, trigger, view, onPick }: {
     if (files.state === 'ready') rows = files.files.map(file => <FileRow key={`${file.path}:${file.isDirectory}`} file={file} query={trigger.query} onPick={onPick} />);
     if (!rows.length) note = files.state === 'searching' ? COMPOSER_MENU_TEXT.searchingFiles : files.state === 'failed' ? COMPOSER_MENU_TEXT.filesFailed : COMPOSER_MENU_TEXT.noFiles;
   } else {
-    const commands = commandRows(trigger, view.commands, view.mentions);
+    const commands = commandRows(trigger, menuCommands(view.commands, true, false), view.mentions);
     if (!commands) return null;
     rows = commands.map(command => <CommandRow key={command.name} command={command} trigger={trigger} onPick={onPick} />);
     if (!rows.length) note = view.status === 'starting' && !view.commands.length ? COMPOSER_MENU_TEXT.loadingSkills : COMPOSER_MENU_TEXT.noSkills;
