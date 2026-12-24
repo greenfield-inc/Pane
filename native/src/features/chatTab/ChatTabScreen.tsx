@@ -11,6 +11,7 @@ import { arrangeComposerControls, choiceName, isRiskyMode, paneFullAccessOn, tri
 import { applyPick, commandText, composerPlaceholder, fileReference, messageReferences, moveMarks, skillNames, type ComposerMark } from '@shared/composerMentions';
 import { chatTurns, waitingToolIds, type ChatWorkerLine } from '@shared/chatTabPresentation';
 import { rejectOption } from '@shared/chatTabPermissions';
+import { takeOffQueue } from '@shared/chatTabQueue';
 import type { ChatTabSend } from '@shared/types/chatTab';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
@@ -461,6 +462,12 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     'jump-to-bottom': toLatest,
   }, use(ColumnActive));
 
+  /** Its words go to the chat's box, also when the person left and came back while the computer answered. */
+  const editQueued = (operationId: string, text: string) => void act(async () => {
+    await takeOffQueue(chat, panelId, operationId);
+    addToChatDraft(panelId, { text: viewer.snapshot().draft.trim() ? `\n${text}` : text, images: [], focus: true });
+  });
+
   const error = snapshot.error ?? unsentNotice;
   const arranged = arrangeComposerControls(view?.controls ?? []);
   // On iPhone the settings open as the system's sheet: it drags closed from anywhere and wears the system's material.
@@ -562,7 +569,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
         </View>}
         {view?.questions.map(question => <QuestionCard key={question.id} question={question} begun={chatPlaces.begun(viewer, question.id)} onBegun={begun => chatPlaces.begin(viewer, question.id, begun)} disabled={disabled || busy} onAnswer={answer => void act(() => chat.answer(panelId, question.id, answer))} />)}
         {view?.permissions.map(permission => <ApprovalCard key={permission.id} permission={permission} agent={agent} disabled={disabled || busy} onAnswer={optionId => void act(() => chat.permission(panelId, permission.id, optionId))} />)}
-        {queued.length > 0 && <QueueList queue={queued} sending={sending?.operationId} label={queuedLabel} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} />}
+        {queued.length > 0 && <QueueList queue={queued} sending={sending?.operationId} label={queuedLabel} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} onEdit={editQueued} />}
         {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}

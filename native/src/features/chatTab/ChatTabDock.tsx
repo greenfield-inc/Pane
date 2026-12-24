@@ -158,9 +158,22 @@ export function QuestionCard({ question, begun, onBegun, disabled, onAnswer }: {
   </View>;
 }
 
+/** The host sends this many characters of a queued message. */
+const QUEUE_PREVIEW = 500;
+
 /** Messages waiting for the agent: not in the conversation yet, so each says when it goes above its words. */
-export function QueueList({ queue, sending, onRemove, label }: { queue: ChatTabQueuedPrompt[]; /** The operation ID of one the computer doesn't have yet. */ sending?: string; onRemove: (operationId: string) => void; label?: (text: string) => string | undefined }) {
+export function QueueList({ queue, sending, onRemove, onEdit, label }: {
+  queue: ChatTabQueuedPrompt[];
+  /** The operation ID of one the computer doesn't have yet. */
+  sending?: string;
+  onRemove: (operationId: string) => void;
+  /** Takes the message off the queue and puts its words in the message box. */
+  onEdit: (operationId: string, text: string) => void;
+  label?: (text: string) => string | undefined;
+}) {
   const theme = useTheme();
+  // The box can't get back a message's images, or the end of a long one: the queue has only its start.
+  const editable = (item: ChatTabQueuedPrompt) => item.operationId !== sending && !item.imageCount && item.text.length < QUEUE_PREVIEW && label?.(item.text) === undefined;
   return <View style={styles.queue}>{queue.map((item, index) => <View key={item.operationId} testID="chat-queued" style={[styles.queued, { backgroundColor: theme.chat.muted }]}>
     <View style={styles.queuedText}>
       <View style={styles.queuedWhen}>
@@ -169,6 +182,7 @@ export function QueueList({ queue, sending, onRemove, label }: { queue: ChatTabQ
       </View>
       <Text variant="subhead" numberOfLines={2} style={{ color: theme.chat.foreground }}>{label?.(item.text) ?? queuedLabel(item)}</Text>
     </View>
+    {editable(item) && <Pressable testID="chat-edit-queued" accessibilityRole="button" accessibilityLabel="Edit queued message" onPress={() => onEdit(item.operationId, item.text)} style={styles.icon}><Icon ios="pencil" android="edit" size={14} color={theme.chat.mutedForeground} /></Pressable>}
     <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" disabled={item.operationId === sending} onPress={() => onRemove(item.operationId)} style={[styles.icon, item.operationId === sending ? { opacity: 0.5 } : null]}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
   </View>)}</View>;
 }

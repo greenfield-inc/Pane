@@ -27,6 +27,8 @@ const phone = vi.hoisted(() => ({
   keyboard: new Map<string, () => void>(),
   voice: { phase: 'idle', preview: '', audio: null, error: null },
   viewer: undefined as ChatTabViewer | undefined,
+  /** What the message box shows. */
+  box: '',
   /** Whether the arrow to the newest message shows. */
   latest: false,
   /** What the agent was answered. */
@@ -60,13 +62,13 @@ vi.mock('@legendapp/list/react-native', () => ({
   },
 }));
 vi.mock('@assistant-ui/react-native', () => {
-  const composer = { setText: () => undefined, getState: () => ({ attachments: [] }) };
+  const composer = { setText: (text: string) => { phone.box = text; }, getState: () => ({ attachments: [] }) };
   return { AssistantRuntimeProvider: Children, ThreadPrimitive: { Root: Children }, useExternalStoreRuntime: () => ({ thread: { composer } }) };
 });
 vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }), useReadOnlyHost: () => false }));
 vi.mock('@/features/perf/usePerfMarks', () => ({ useJourneyMark: () => undefined, useLiveMarks: () => undefined, useScreenJourney: () => undefined }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', scaleType: (style: object) => style, useTheme: () => ({ uiScale: 1, colors: {}, chat: {} }) }));
-vi.mock('@/ui', () => ({ EmptyState: Nothing, ErrorState: Nothing, Icon: Nothing, KeyboardList: Children, LatestButton: Latest, pressedOpacity: () => 1, Skeleton: Nothing, SkeletonSwap: Children, SelectableText: Nothing, Text: Nothing }));
+vi.mock('@/ui', () => ({ failureHaptic: () => undefined, EmptyState: Nothing, ErrorState: Nothing, Icon: Nothing, KeyboardList: Children, LatestButton: Latest, pressedOpacity: () => 1, Skeleton: Nothing, SkeletonSwap: Children, SelectableText: Nothing, Text: Nothing }));
 vi.mock('@/features/panes/RowTouch', () => ({ RowTouch: Children, useRowPress: () => ({}) }));
 vi.mock('@/features/composer/ComposerSheet', () => ({ ComposerSheet: Nothing }));
 vi.mock('@/features/controller/focusContext', async () => ({ ColumnActive: (await import('react')).createContext(true) }));
@@ -93,7 +95,6 @@ vi.mock('./ChatTabSettings', () => ({ ChatTabSettings: Nothing, settingsSheetGro
 vi.mock('./MessageTextSheet', () => ({ MessageTextSheet: Nothing }));
 vi.mock('./pickChatImages', () => ({}));
 vi.mock('./chatThread', () => ({ restorableAttachments: () => [] }));
-vi.mock('./chatDraftAdditions', () => ({ onChatDraftAdded: () => () => undefined, takeChatDraftAddition: () => ({ images: [] }) }));
 vi.mock('./chatDraftFiles', () => ({ chatDrafts: { takePhotos: () => [], keepPhotos: () => undefined } }));
 vi.mock('./useChatTab', () => ({
   useChatAgents: () => undefined,
@@ -112,21 +113,29 @@ const talk = (count: number) => Array.from({ length: count }, (_, index) => say(
 const question: ChatTabView['questions'][number] = { id: 'q1', generation: 1, message: 'Before I start', schema: { type: 'object', properties: Object.fromEntries(['When?', 'Where?'].map(title => [title, { title, type: 'string', enum: [`${title}-a`, `${title}-b`] }])), required: ['When?', 'Where?'] } };
 
 /** The chat on the computer, and what a read of it waits for. */
-const computer = { messages: [] as AgentChatMessage[], questions: [] as ChatTabView['questions'], revision: 0, answers: Promise.resolve() };
-const holds = (messages: AgentChatMessage[], questions: ChatTabView['questions'] = []) => { Object.assign(computer, { messages, questions, revision: computer.revision + 1 }); };
+const computer = {
+  messages: [] as AgentChatMessage[], questions: [] as ChatTabView['questions'], queue: [] as ChatTabView['queue'], revision: 0, answers: Promise.resolve(),
+  /** It has already given the queued message to the agent. */
+  taken: false,
+  /** It took the message off the queue, and its answer got lost. */
+  lost: false,
+};
+const holds = (messages: AgentChatMessage[], questions: ChatTabView['questions'] = [], queue: ChatTabView['queue'] = []) => { Object.assign(computer, { messages, questions, queue, revision: computer.revision + 1 }); };
 // SAFETY: the parts of the chat's client that the viewer and this screen call here.
 const chat = {
   get: async (_panel: string, limit: number): Promise<ChatTabView> => {
     await computer.answers;
-    const { messages, questions, revision } = computer;
+    const { messages, questions, queue, revision } = computer;
     const start = Math.max(0, messages.length - limit);
     return {
-      panelId: 'chat', agent: 'claude', generation: 1, status: 'idle', canAttachImages: false, controls: [], commands: [], permissions: [], questions, queue: [], messageCount: messages.length,
+      panelId: 'chat', agent: 'claude', generation: 1, status: 'idle', canAttachImages: false, controls: [], commands: [], permissions: [], questions, queue, messageCount: messages.length,
       transcript: { panelId: 'chat', generation: 1, revision, start, messages: messages.slice(start) },
     };
   },
   history: async (_panel: string, before: number, limit: number) => computer.messages.slice(Math.max(0, before - limit), before),
   answer: async (_panel: string, _question: string, answer: object) => { phone.answers.push(answer); },
+  receipt: async () => ({ state: computer.lost ? 'failed' : 'completed' }),
+  unqueue: async () => { if (computer.taken || computer.lost) throw new Error('That message is no longer waiting.'); },
   onEvent: () => () => undefined, onState: () => () => undefined,
 } as unknown as ChatTabClient;
 
@@ -163,7 +172,7 @@ beforeEach(async () => {
   phone.answers.length = 0;
   phone.toEnd.mockClear();
   Object.assign(phone.voice, { phase: 'idle', preview: '' });
-  computer.answers = Promise.resolve();
+  Object.assign(computer, { answers: Promise.resolve(), taken: false, lost: false });
   holds(conversation);
   drawTouchable(createElement(Phone));
   await settle();
@@ -281,4 +290,21 @@ it('keeps the words being spoken in the box', async () => {
   await lookAway();
   // With the space the next word needs, as when a recording is stopped.
   expect(phone.viewer!.snapshot().draft).toBe('Fix the login page ');
+});
+
+it('takes a queued message back into the box to edit, after what is there, unless the agent has it already', async () => {
+  const draft = () => phone.viewer!.snapshot().draft;
+  phone.viewer!.setDraft('And bump the version');
+  holds(conversation, [], [{ operationId: 'q1', text: 'Run the tests', queuedAt: '' }]);
+  await openChat();
+  await press('chat-edit-queued');
+  expect(draft()).toBe('And bump the version \nRun the tests ');
+  expect(phone.box).toBe('And bump the version \nRun the tests ');
+  computer.taken = true;
+  phone.viewer!.setDraft('');
+  await press('chat-edit-queued');
+  expect(draft()).toBe('');
+  Object.assign(computer, { taken: false, lost: true });
+  await press('chat-edit-queued');
+  expect(draft()).toBe('Run the tests ');
 });
