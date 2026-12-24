@@ -198,7 +198,9 @@ type GitRunner = Pick<CommandRunner, 'execFile' | 'wslContext'>;
 
 /** A path in this worktree's own git folder, which goes with the worktree. */
 async function ownGitPath(cwd: string, name: string, runner: GitRunner): Promise<string> {
-  return (await runner.execFile('git', ['rev-parse', '--path-format=absolute', '--git-path', name], cwd, { silent: true, timeout: 10_000 })).stdout.trim();
+  // Resolved here: `--path-format=absolute` needs git 2.31.
+  const { stdout } = await runner.execFile('git', ['rev-parse', '--git-path', name], cwd, { silent: true, timeout: 10_000 });
+  return (runner.wslContext ? path.posix : path).resolve(cwd, stdout.trim());
 }
 
 /** The git folders of the submodules under `folder`, also of ones whose checkout was removed. */
@@ -225,20 +227,39 @@ async function submoduleWork(cwd: string, runner: GitRunner): Promise<string | u
     const folder = `${cwd}/${name}`;
     if (!entry.startsWith('160000 ') || !await directoryExists(`${folder}/.git`, runner.wslContext)) continue;
     if (await run(['status', '--porcelain', '--untracked-files=normal'], folder)) return `The git submodule ${name} in it has uncommitted changes.`;
-    if (await onlyHere([], folder)) return `The git submodule ${name} in it has commits that are on no remote.`;
+    if (await onlyHere([], folder)) return `Pane can't find the latest commits of the git submodule ${name} in it on a remote.`;
     const inside = await submoduleWork(folder, runner);
     if (inside) return inside;
   }
   for (const folder of await submoduleGitFolders(await ownGitPath(cwd, 'modules', runner), runner)) {
-    if (await onlyHere([`--git-dir=${folder}`])) return 'A git submodule that was set up in it has commits that are on no remote.';
+    if (await onlyHere([`--git-dir=${folder}`])) return 'Pane can\'t find the latest commits of a git submodule that was set up in it on a remote.';
   }
   return undefined;
 }
 
 /** Every worktree git has a record of in this repository, as git writes their paths. */
-async function listWorktreePaths(cwd: string, runner: Pick<CommandRunner, 'execFile'>): Promise<string[]> {
-  const { stdout } = await runner.execFile('git', ['worktree', 'list', '--porcelain', '-z'], cwd, { silent: true, timeout: 30_000 });
-  return stdout.split('\0').filter(field => field.startsWith('worktree ')).map(field => field.slice('worktree '.length));
+export async function listWorktreePaths(cwd: string, runner: Pick<CommandRunner, 'execFile'>): Promise<string[]> {
+  // Without `-z`, which needs git 2.36.
+  const { stdout } = await runner.execFile('git', ['worktree', 'list', '--porcelain'], cwd, { silent: true, timeout: 30_000 });
+  return stdout.split(/\r?\n/).filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length));
+}
+
+/** Work in one worktree's own git folder, which goes with it, as a sentence, or undefined. */
+async function gitFolderWork(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  const submodule = await submoduleWork(cwd, runner);
+  if (submodule) return submodule;
+  if (await directoryExists(await ownGitPath(cwd, 'rebase-merge', runner), runner.wslContext) || await directoryExists(await ownGitPath(cwd, 'rebase-apply', runner), runner.wslContext)) {
+    return 'A rebase is in progress in it. Archiving ends the rebase and deletes any changes git set aside for it.';
+  }
+  return undefined;
+}
+
+/** Says so when this worktree is on a commit that no branch or other reference holds. */
+async function commitsOnNoBranch(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  const run = async (args: string[]) => (await runner.execFile('git', args, cwd, { silent: true, timeout: 30_000 })).stdout.trim();
+  // On a branch, the branch holds the commit.
+  if (await run(['branch', '--show-current']) || await run(['for-each-ref', '--count=1', '--contains', 'HEAD'])) return undefined;
+  return 'Its latest commits are on no branch, so Restore can\'t bring them back.';
 }
 
 /**
@@ -248,16 +269,16 @@ async function listWorktreePaths(cwd: string, runner: Pick<CommandRunner, 'execF
  */
 export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<string | undefined> {
   const run = async (args: string[], at = cwd) => (await runner.execFile('git', args, at, { silent: true, timeout: 30_000 })).stdout.trim();
-  const submodule = await submoduleWork(cwd, runner);
-  if (submodule) return submodule;
-  if (await directoryExists(await ownGitPath(cwd, 'rebase-merge', runner), runner.wslContext) || await directoryExists(await ownGitPath(cwd, 'rebase-apply', runner), runner.wslContext)) {
-    return 'A rebase is in progress in it. Archiving ends the rebase and deletes any changes git set aside for it.';
-  }
+  const own = await gitFolderWork(cwd, runner);
+  if (own) return own;
   // Such as the ones Claude Code makes for its own agents in `.claude/worktrees`.
   const top = await run(['rev-parse', '--show-toplevel']);
   for (const inside of await listWorktreePaths(cwd, runner)) {
     if (!inside.startsWith(`${top}/`) || !await directoryExists(inside, runner.wslContext)) continue;
-    if (await run(['status', '--porcelain', '--untracked-files=normal'], inside)) return `Another git worktree inside it, ${inside.slice(top.length + 1)}, has uncommitted changes.`;
+    const name = inside.slice(top.length + 1);
+    if (await run(['status', '--porcelain', '--untracked-files=normal'], inside)) return `Another git worktree inside it, ${name}, has uncommitted changes.`;
+    const work = await gitFolderWork(inside, runner) ?? await commitsOnNoBranch(inside, runner);
+    if (work) return `Another git worktree inside it, ${name}, is deleted with it. ${work}`;
   }
   return undefined;
 }
