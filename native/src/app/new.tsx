@@ -17,7 +17,7 @@ import { newId } from '@/features/newSession/attempt';
 import { creatable, machineBlocked, machineDetail, reachable, startMachine } from '@/features/newSession/newMachine';
 import { newPaneDraft, NewPane } from '@/features/newSession/NewPane';
 import { BarButton, useTextSizeKey } from '@/features/newSession/NewParts';
-import { newBack, useNewDrafts, type NewPage } from '@/features/newSession/newDrafts';
+import { newBack, openedDraft, useNewDrafts, type NewPage } from '@/features/newSession/newDrafts';
 import { NewSession } from '@/features/newSession/NewSession';
 import { PickerSheet } from '@/features/newSession/PickerSheet';
 import { Notice } from '@/features/panes/PaneKit';
@@ -59,8 +59,8 @@ function NewScreen({ newKey, page, setPage, dictating, setDictating, finishing, 
   const machines = useMachines();
   const { lastNew, newKind, setLastNew, setNewKind } = useMachinePrefs();
   const here = params.projectId !== undefined || params.sessionId !== undefined || params.groupId !== undefined;
-  const { session, machineKey, mayLeave, setMachineKey, entered, left } = useNewDrafts();
-  const [pickedKey, setPickedKey] = useState(() => startMachine(machines, { named: params.host, last: machineKey ?? lastNew, here }));
+  const { session, mayLeave, setMachineKey, setShownKey, entered, left } = useNewDrafts();
+  const [pickedKey, setPickedKey] = useState(() => startMachine(machines, { named: params.host, draft: openedDraft(useNewDrafts.getState()).machineKey, last: lastNew, here }));
   const pickMachine = (key: string) => {
     setPickedKey(key);
     setMachineKey(key);
@@ -104,6 +104,10 @@ function NewScreen({ newKey, page, setPage, dictating, setDictating, finishing, 
       left(newKey);
     };
   }, [entered, left, newKey]);
+  const shownKey = machine?.key;
+  useEffect(() => {
+    if (shownKey) setShownKey(shownKey);
+  }, [setShownKey, shownKey]);
   const inFront = () => mounted.current && navigation.isFocused();
   const created = (target: { paneId: string } | { sessionId: string }) => {
     if (!machine) return;

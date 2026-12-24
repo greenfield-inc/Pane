@@ -36,21 +36,41 @@ const written = (draft: SessionDraft) =>
 const SAVED_WORDS = 'new-session';
 const savedWordsSchema = boundary.object({
   text: boundary.string, name: boundary.string, goal: boundary.string, behavior: boundary.optional(boundary.string),
-  /** The last create of them had no answer: what New said about it, and on which computer. */
-  mayExist: boundary.optional(boundary.object({ machineKey: boundary.string, message: boundary.string })),
+  /** The computer New last showed them for. */
+  machineKey: boundary.optional(boundary.string),
+  /** The computer that never answered their last create. */
+  mayExistOn: boundary.optional(boundary.string),
 });
 
-/** The draft as it was when the app last quit, with the warning that its Session may exist already. */
-function savedDraft(): Pick<NewDraftsState, 'session' | 'problem'> {
+type OpenedDraft = Pick<NewDraftsState, 'session' | 'problem' | 'machineKey'>;
+const emptyDraft = (): OpenedDraft => ({ session: newSessionDraft(), problem: null, machineKey: null });
+const pairedComputer = (key: string | null | undefined) => useHostsStore.getState().profiles.find(profile => profile.id === key);
+
+/** The draft as it was when the app last quit, on the computer it was written for. */
+function savedDraft(): OpenedDraft {
   let saved;
   try {
     saved = decodeOptionalBoundary(JSON.parse(composerDraftStore.read(SAVED_WORDS).text || 'null'), savedWordsSchema);
   } catch {
     // Unreadable: New opens empty.
   }
-  const { mayExist, ...words } = saved ?? {};
+  // A computer signed out of or removed takes its words with it.
+  if (!saved || !pairedComputer(saved.machineKey)) return emptyDraft();
+  const { machineKey = null, mayExistOn, ...words } = saved;
   const session = { ...newSessionDraft(), ...words };
-  return { session, problem: mayExist ? { ...mayExist, draft: session, unconfirmed: true } : null };
+  const tried = pairedComputer(mayExistOn);
+  // What Create needs to look for that Session went with the app (attempt.ts), so this doesn't say it will.
+  const message = tried && `The Session may already be on ${tried.label}. Look there first: Create makes a new one.`;
+  return { session, machineKey, problem: tried && message ? { machineKey: tried.id, message, draft: session, unconfirmed: true } : null };
+}
+
+/** The draft as a New that opens now finds it: the demo's or the person's own, back once after a start of the app, and only while its computer is on this phone. */
+export function openedDraft(state: NewDraftsState): OpenedDraft {
+  const { demo } = useHostsStore.getState();
+  if (state.demo !== demo) return demo ? emptyDraft() : savedDraft();
+  if (!demo && !state.restored && !written(state.session)) return savedDraft();
+  const writtenFor = state.machineKey ?? state.shownKey;
+  return demo || !writtenFor || pairedComputer(writtenFor) ? state : emptyDraft();
 }
 
 /** Why the last create from New didn't end in a Session, and the draft it was made of. */
@@ -70,6 +90,8 @@ interface NewDraftsState {
   demo: boolean;
   /** The machine picked for the draft; null until the person picks one. */
   machineKey: string | null;
+  /** The machine New last showed, picked or not. */
+  shownKey: string | null;
   /** Each New on the stack, by its own key: one can stay under a Session opened from it. */
   news: readonly string[];
   /** The New whose dictation sends itself, once its words are in: that New's next render sends the draft. */
@@ -83,6 +105,7 @@ interface NewDraftsState {
   mayLeave: boolean;
   patchSession(change: Partial<SessionDraft> | ((draft: SessionDraft) => Partial<SessionDraft>)): void;
   setMachineKey(key: string): void;
+  setShownKey(key: string): void;
   /**
    * Puts dictated words into the text as it is now, and asks `from`, the New that recorded them, to
    * send it in the same step. Once that New has closed, or was asked to, they are only kept.
@@ -106,6 +129,7 @@ export const useNewDrafts = create<NewDraftsState>(set => ({
   restored: false,
   demo: false,
   machineKey: null,
+  shownKey: null,
   news: [],
   sendAsked: null,
   closing: null,
@@ -119,6 +143,7 @@ export const useNewDrafts = create<NewDraftsState>(set => ({
     return (Object.keys(session) as (keyof SessionDraft)[]).every(key => session[key] === state.session[key]) ? {} : { session };
   }),
   setMachineKey: machineKey => set({ machineKey }),
+  setShownKey: shownKey => set({ shownKey }),
   dictated: (from, insert, send) => set(state => {
     const text = insert(state.session.text);
     return { session: text === state.session.text ? state.session : { ...state.session, text }, ...(send && state.news.includes(from) && state.closing !== from ? { sendAsked: from } : null) };
@@ -126,11 +151,9 @@ export const useNewDrafts = create<NewDraftsState>(set => ({
   sendTaken: () => set({ sendAsked: null }),
   setClosing: closing => set({ closing }),
   entered: key => set(state => {
-    const news = [...state.news, key];
+    const { session, problem, machineKey } = openedDraft(state);
     const { demo } = useHostsStore.getState();
-    if (state.demo !== demo) return { news, demo, restored: !demo, machineKey: null, ...(demo ? { session: newSessionDraft(), problem: null } : savedDraft()) };
-    if (state.restored || demo) return { news };
-    return { news, restored: true, ...(written(state.session) ? null : savedDraft()) };
+    return { news: [...state.news, key], session, problem, machineKey, demo, restored: !demo };
   }),
   began: () => set({ sending: true, problem: null }),
   sent: draft => set(state => ({ sending: false, ...(state.session === draft ? { session: newSessionDraft(), machineKey: null } : null) })),
@@ -148,14 +171,14 @@ export const useNewDrafts = create<NewDraftsState>(set => ({
   }),
 }));
 
-useNewDrafts.subscribe(({ session, sending, restored, demo, problem }) => {
+useNewDrafts.subscribe(({ session, sending, restored, demo, problem, machineKey, shownKey }) => {
   // The demo keeps nothing.
   if (!restored || demo || useHostsStore.getState().demo) return;
   // On its way, it may be a Session already: an app that ends now doesn't offer it again. A create that failed saves it back.
   const kept = !sending && written({ ...session, images: [], readingImages: false });
   const { text, name, goal, behavior } = session;
-  const mayExist = problem?.unconfirmed ? { machineKey: problem.machineKey, message: problem.message } : undefined;
-  composerDraftStore.update(SAVED_WORDS, kept ? JSON.stringify({ text, name, goal, behavior, mayExist }) : '');
+  const words = { text, name, goal, behavior, machineKey: machineKey ?? shownKey ?? undefined, mayExistOn: problem?.unconfirmed ? problem.machineKey : undefined };
+  composerDraftStore.update(SAVED_WORDS, kept ? JSON.stringify(words) : '');
 });
 
 /** A failure belongs to the computer and the draft it happened with; one that may have gone through stays in view, also in the next New. */

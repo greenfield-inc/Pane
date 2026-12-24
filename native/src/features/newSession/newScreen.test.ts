@@ -23,6 +23,8 @@ const phone = vi.hoisted(() => ({
   fontScale: 1, resized: new Set<() => void>(), marks: 0, boxes: 0, markScrolls: false, ends: 0, grew: undefined as (() => void) | undefined, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
   /** The system's bars around the window, and the style of New's whole screen. */
   insets: {} as object, screen: {} as ViewStyle,
+  /** The words of an unsent Session in the phone's file. */
+  kept: '',
   /** A sheet's list: its height, and what scrolls at its end. */
   list: {} as { height?: number; below?: ViewProps },
   /** Every line of text New drew, and the style each was last drawn with. */
@@ -46,8 +48,8 @@ vi.mock('react-native', async () => ({
 }));
 vi.mock('expo-haptics', () => ({ notificationAsync: () => undefined, selectionAsync: () => undefined, NotificationFeedbackType: {} }));
 vi.mock('expo-file-system', () => ({}));
-vi.mock('../composer/composerDrafts', () => ({ composerDraftStore: { read: () => ({ text: '' }), update: () => undefined } }));
-vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ demo: false }) } }));
+vi.mock('../composer/composerDrafts', () => ({ composerDraftStore: { read: () => ({ text: phone.kept }), update: (_key: string, text: string) => { phone.kept = text; } } }));
+vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ demo: false, profiles: [{ id: 'mac', label: 'MacBook' }, { id: 'mini', label: 'Mini' }] }) } }));
 vi.mock('expo-router', () => ({
   router: { back: () => void phone.went.push('back'), push: () => void phone.went.push('push'), replace: () => void phone.went.push('replace') },
   Stack: { Screen: () => null }, useLocalSearchParams: () => ({ kind: phone.kind, groupId: phone.groupId }), useNavigation: () => ({ isFocused: () => phone.inFront }),
@@ -155,7 +157,7 @@ beforeEach(() => {
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
     },
   });
-  useNewDrafts.setState({ session: newSessionDraft(), machineKey: null, news: [], sendAsked: null, closing: null, sending: false, problem: null, mayLeave: false });
+  useNewDrafts.setState({ session: newSessionDraft(), restored: true, machineKey: null, shownKey: null, news: [], sendAsked: null, closing: null, sending: false, problem: null, mayLeave: false });
 });
 afterEach(async () => {
   // New runs one create at a time, so each test's has to end before the next.
@@ -196,6 +198,27 @@ it.each([
   await settle();
   useMachinePrefs.setState({ lastNew: null });
   expect(['MacBook', 'Mini'].filter(name => phone.said.includes(name))).toEqual([on]);
+});
+
+it('comes back after a restart on the computer the message was for, with the warning about it', async () => {
+  Object.assign(phone, { others: [{ key: 'mini', name: 'Mini', profile: { id: 'mini', label: 'Mini' }, state: 'solid', current: false, readOnly: false }] });
+  open('session');
+  await settle();
+  composer().onText('Fix the cart');
+  sheet('new-machine-sheet').onPick('mini');
+  await settle();
+  drafts().failed({ machineKey: 'mini', draft: drafts().session, message: 'no answer', unconfirmed: true });
+  // The app ends and starts again: only its file is left.
+  const { kept } = phone;
+  close();
+  await settle();
+  useNewDrafts.setState({ session: newSessionDraft(), restored: false, machineKey: null, shownKey: null, problem: null });
+  Object.assign(phone, { kept, said: [] });
+  open('session');
+  await settle();
+  expect(composer().text).toBe('Fix the cart');
+  expect(['MacBook', 'Mini'].filter(name => phone.said.includes(name))).toEqual(['Mini']);
+  expect(shownProblem(drafts(), 'mini')).toContain('may already be on Mini');
 });
 
 describe('New, on Pane', () => {

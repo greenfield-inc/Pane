@@ -4,13 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import { DEFAULT_SESSION_PROFILE } from '@shared/types/sessionProfile';
 
-/** The phone's file of drafts, and whether the demo is on. */
-const phone = vi.hoisted(() => ({ saved: new Map<string, string>(), demo: false }));
+/** The phone's file of drafts, its computers, and whether the demo is on. */
+const phone = vi.hoisted(() => ({ saved: new Map<string, string>(), computers: [] as string[], demo: false }));
 vi.mock('../composer/composerDrafts', async () => {
   const { DraftStore } = await import('../composer/draftStore');
   return { composerDraftStore: new DraftStore({ read: key => phone.saved.get(key) ?? '', write: (key, text) => void phone.saved.set(key, text) }) };
 });
-vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ demo: phone.demo }) } }));
+vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ demo: phone.demo, profiles: phone.computers.map(id => ({ id, label: `the ${id}` })) }) } }));
 
 import { withAttempt } from './attempt';
 import { newBack, newSessionDraft, oneAtATime, savedBehavior, shownProblem, useNewDrafts } from './newDrafts';
@@ -18,13 +18,14 @@ import { newBack, newSessionDraft, oneAtATime, savedBehavior, shownProblem, useN
 const drafts = () => useNewDrafts.getState();
 const write = (change: Partial<ReturnType<typeof newSessionDraft>>) => drafts().patchSession(change);
 beforeEach(() => {
-  phone.demo = false;
-  useNewDrafts.setState({ session: newSessionDraft(), restored: true, demo: false, machineKey: null, news: ['a'], sendAsked: null, closing: null, sending: false, problem: null, mayLeave: false });
+  Object.assign(phone, { demo: false, computers: ['mac', 'mini'] });
+  useNewDrafts.setState({ session: newSessionDraft(), restored: true, demo: false, machineKey: null, shownKey: 'mac', news: ['a'], sendAsked: null, closing: null, sending: false, problem: null, mayLeave: false });
 });
 /** The app ends, wherever it was, starts again, and New opens. */
 const restart = () => {
-  useNewDrafts.setState({ session: newSessionDraft(), restored: false, demo: false, news: [], sending: false, problem: null });
+  useNewDrafts.setState({ session: newSessionDraft(), restored: false, demo: false, machineKey: null, shownKey: null, news: [], sending: false, problem: null });
   drafts().entered('b');
+  drafts().setShownKey(drafts().machineKey ?? phone.computers[0]);
   return drafts().session;
 };
 
@@ -120,17 +121,43 @@ describe('after the app has quit', () => {
     expect(drafts().session.text).toBe('my own');
   });
 
-  it('still says that a Session may exist already, where its create had no answer', () => {
+  it('is on the computer the words were for, picked or not', () => {
     write({ text: 'fix the login' });
+    restart();
+    expect(drafts().machineKey).toBe('mac');
+    drafts().setMachineKey('mini');
+    restart();
+    expect(drafts()).toMatchObject({ machineKey: 'mini', session: { text: 'fix the login' } });
+  });
+
+  it('has no words for a computer that is no longer on this phone, and neither has a New opened without a restart', () => {
+    for (const next of [restart, () => { drafts().left('a'); drafts().entered('b'); return drafts().session; }]) {
+      phone.computers = ['mac', 'mini'];
+      write({ text: 'for the mac' });
+      phone.computers = ['mini'];
+      expect(next()).toEqual(newSessionDraft());
+      // Nor are they still in the file, should that computer be paired again.
+      phone.computers = ['mac', 'mini'];
+      expect(restart().text).toBe('');
+      useNewDrafts.setState({ news: ['a'], shownKey: 'mac' });
+    }
+  });
+
+  it('still says that a Session may exist already, but not that Create looks for it: that ended with the app', () => {
+    write({ text: 'fix the login' });
+    drafts().setMachineKey('mini');
     drafts().began();
-    drafts().failed({ machineKey: 'mac', draft: drafts().session, message: 'may already be there', unconfirmed: true });
+    drafts().failed({ machineKey: 'mini', draft: drafts().session, message: 'Create looks for it before making one.', unconfirmed: true });
     expect(restart().text).toBe('fix the login');
-    expect(shownProblem(drafts(), 'mac')).toBe('may already be there');
+    expect(shownProblem(drafts(), 'mini')).toBe('The Session may already be on the mini. Look there first: Create makes a new one.');
+    // A second restart says the same.
+    restart();
+    expect(shownProblem(drafts(), 'mini')).toBe('The Session may already be on the mini. Look there first: Create makes a new one.');
     // Sent again and refused: that one is not there.
     drafts().began();
-    drafts().failed({ machineKey: 'mac', draft: drafts().session, message: 'No space left', unconfirmed: false });
+    drafts().failed({ machineKey: 'mini', draft: drafts().session, message: 'No space left', unconfirmed: false });
     restart();
-    expect(shownProblem(drafts(), 'mac')).toBeUndefined();
+    expect(shownProblem(drafts(), 'mini')).toBeUndefined();
   });
 });
 
