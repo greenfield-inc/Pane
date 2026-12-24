@@ -6824,7 +6824,7 @@ function compareAgentContextParity() {
     const wrongWord = spawnContext(runtime, ['sessions', 'nope']);
     assert.notStrictEqual(wrongWord.status, 0);
     assertIncludes(wrongWord.stderr, 'Unknown sessions command: nope');
-    assertIncludes(wrongWord.stderr, 'runpane sessions list');
+    assertIncludes(wrongWord.stderr, 'runpane sessions <list|create|');
   }
 }
 
