@@ -45,7 +45,7 @@ import { CLOSED_MENU, menuAfterCaret, menuAfterEdit, type ComposerMenuState } fr
 import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from './ChatTabDock';
 import { CHAT_LIST, ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
 import { chatBody } from './chatBody';
-import { chatRows, whileLive } from './chatRows';
+import { chatRows, whileLive, type ChatRowOptions } from './chatRows';
 import { awayFromLatest } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments, sendingMessage } from './chatThread';
 import { firstMessageWaiting } from './firstMessage';
@@ -81,6 +81,7 @@ export interface ChatTabScreenProps {
   workers?: ChatWorkerLine[];
   onOpenWorker?: (paneId: string) => void;
   onOpenDevice?: (panelId: string) => void;
+  onOpenApproval?: (itemId: string) => void;
   onViewDiff?: (path: string) => void;
   /** The Session orchestrator's chat, for its placeholder. */
   session?: boolean;
@@ -94,8 +95,8 @@ export interface ChatTabScreenProps {
   /** A queued message's label instead of its raw text, or undefined to keep it. */
   queuedLabel?: (text: string) => string | undefined;
   userNotice?: (text: string) => string | undefined;
-  /** Whether a message is Pane's own line about an approval, not the person's. */
-  paneLine?: (text: string) => boolean;
+  /** A message as Pane's own line about an approval, not the person's. */
+  paneLine?: ChatRowOptions['paneLine'];
   /** The Session's approvals, shown where they were asked and drawn by `renderApproval`. */
   approvals?: readonly NotifyItem[];
   renderApproval?: (item: NotifyItem) => ReactNode;
@@ -113,7 +114,7 @@ export interface ChatTabScreenProps {
  * desktop, an assistant-ui external-store runtime owns the composer; Pane draws the
  * rows (Legend List over chatRows), the dock and the composer's parts.
  */
-export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker, onOpenDevice, onOpenApproval, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, unsentNotice, returned, whenConnected } = useChatTab(panelId);
@@ -162,9 +163,9 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   // Stable across streamed events, so rows that kept their identity skip rendering.
   const rowActions = useMemo<ChatRowActions>(() => whileLive(live, {
     onToggleTurn: turnId => setOpen(current => { const next = new Set(current); if (next.has(turnId)) next.delete(turnId); else next.add(turnId); return next; }),
-    onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile, onSelectText: setSelecting, onOpenPicture: (pictures, at) => setViewing({ pictures: pictures.map(({ src }, index) => ({ src, label: `Attached image ${index + 1}` })), at }),
+    onViewDiff, onOpenWorker, onOpenDevice, onOpenApproval, skills, onOpenFile: openFile, onSelectText: setSelecting, onOpenPicture: (pictures, at) => setViewing({ pictures: pictures.map(({ src }, index) => ({ src, label: `Attached image ${index + 1}` })), at }),
     renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval, renderFiles,
-  }), [live, onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval, renderFiles]);
+  }), [live, onViewDiff, onOpenWorker, onOpenDevice, onOpenApproval, skills, openFile, blocks, renderApproval, renderFiles]);
   const starting = view?.status === 'starting';
   const body = chatBody(snapshot, rows.length, readOnly);
   const queued = [...stillQueued(view?.queue ?? [], messages).filter(item => item.operationId !== sending?.operationId), ...(sending && working ? [sendingPrompt(sending)] : [])];

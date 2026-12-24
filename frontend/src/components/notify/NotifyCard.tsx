@@ -319,7 +319,7 @@ function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark }
   if (form === 'inbox') {
     return (
       <div className="flex items-center gap-2 px-3.5 pt-3 text-[12px] text-text-tertiary">
-        <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-text-primary text-[10px] font-bold text-bg-primary" aria-hidden="true">P</span>
+        <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-surface-tertiary text-[10px] font-bold text-text-primary" aria-hidden="true">P</span>
         {/* The origin line, with the machine apart so it keeps its mark. */}
         <span className="truncate font-medium text-text-secondary" data-testid="notify-card-origin">{originLine(item, '')}</span>
         {item.machine && (

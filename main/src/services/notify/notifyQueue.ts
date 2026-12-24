@@ -37,7 +37,7 @@ import type { AppConfig } from '../../types/config';
 import { PaneError } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { leadingQn } from '../../../../shared/leadingQn';
-import { answerLine, askerRef, closedLine, idTag, NOT_ANSWERED, oneLine, picksText, replyLine, wordsLine } from '../../../../shared/notifyTabLines';
+import { answerLine, askerRef, closedLine, closedTail, correctedAnswerLine, correctionLine, idTag, NOT_ANSWERED, oneLine, picksText, replyLine, wordsLine } from '../../../../shared/notifyTabLines';
 import { canTakeComments, isHardToUndo, isSubmission, joinedWords, keptUnread, openWords, submissionReply, submitsAnswer, unansweredWords, wordsNext } from '../../../../shared/approvalTalk';
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
@@ -1534,7 +1534,7 @@ export class NotifyQueue extends EventEmitter {
     const heardOnCall = entry.waiter !== undefined || (entry.resumeLoop && !outlivesCall(entry.item));
     this.closeOpen(entry, { by: 'you', reason }, closedResult(`The person closed this question${reason ? `: ${reason}` : ''}.`));
     if (!heardOnCall && entry.item.source.panelId) {
-      const tail = `(by you)${reason ? `: ${reason}` : ''}`;
+      const tail = closedTail(reason);
       this.enqueueTabMessage(entry.item, closedLine([askerRef(entry.item)], tail), false, undefined, { ref: askerRef(entry.item), tail });
     }
   }
@@ -1590,7 +1590,7 @@ export class NotifyQueue extends EventEmitter {
     const summary = summarize(entry.item, toResult(entry.item, answer));
     entry.item.corrections = [...entry.item.corrections ?? [], { summary, by, at: Date.now() }];
     this.save(entry);
-    if (entry.item.source.panelId) this.enqueueTabMessage(entry.item, `correction: ${askerRef(entry.item)} → ${summary} (by you)`, false);
+    if (entry.item.source.panelId) this.enqueueTabMessage(entry.item, correctionLine(entry.item, summary), false);
     this.changed();
   }
 
@@ -1661,7 +1661,7 @@ export class NotifyQueue extends EventEmitter {
     }
     // Its relay call was still open, so it has the answer.
     if (relayed) return;
-    this.enqueueTabMessage(item, answerLine(item).replace(/^answer:/u, 'correction:'), false, { panelId: item.relayedBy.panelId });
+    this.enqueueTabMessage(item, correctedAnswerLine(item), false, { panelId: item.relayedBy.panelId });
   }
 
   /** Close all on the upgrade's summary card. */

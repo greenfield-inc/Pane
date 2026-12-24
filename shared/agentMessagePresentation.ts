@@ -1,3 +1,4 @@
+import type { PaneApprovalLine } from './notifyTabLines';
 import { parseMessageRef, type AgentMessageRecord } from './types/agentMessages';
 
 /**
@@ -34,7 +35,7 @@ export type ChatAgentLine =
   /** A line naming M-n that the loaded records can't vouch for: shown as typed, credited to nobody. */
   | { type: 'unverified'; ref: string }
   /** Pane's own line about an approval (`answer: Q-4 → … (by you)`), vouched for by its record: a system line (T-133). */
-  | { type: 'pane'; kind: 'answer' | 'reply' | 'comment' | 'closed' | 'correction'; refs: string[] };
+  | ({ type: 'pane' } & PaneApprovalLine);
 
 const ROUTE_HEAD = /(?:Reply with|No reply is needed;) runpane reply (M-[0-9]+) "…":? (?:it )?reaches /u;
 const ROUTE_END = /, who never sees your own chat\.\s*$/u;

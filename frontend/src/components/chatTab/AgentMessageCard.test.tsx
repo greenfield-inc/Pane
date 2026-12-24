@@ -295,13 +295,14 @@ describe('own workers\' messages, retries and Pane\'s lines (T-133)', () => {
     expect(markup).toContain('M-17: not delivered: Terminal panel x is not initialized');
   });
 
-  it('shows Pane\'s answer line as a system line only when its approval vouches for it', () => {
+  it('shows an answer line as what the person did only when its approval vouches for it', () => {
     const line = 'answer: Q-4 → Yes: create by default (by you)';
     const approval: NotifyItem = { id: 'n1', ui: 'options', title: 'Q-4: Create bots?', state: 'answered', createdAt: 1, source: { panelId: 'orch', name: 'Omni Chat', agent: 'Claude' }, answerSummary: 'Yes: create by default', answeredBy: { by: 'you' } };
     const markup = render(view('orch', [], new Map(), new Set(), { approvals: [approval] }), turn('t', line));
-    expect(markup).toContain('data-testid="pane-approval-line"');
+    expect(markup).toContain('data-testid="pane-approval-said"');
     expect(markup).not.toContain('class="chat-user"');
-    expect(text(markup)).toContain(`Pane ${line}`);
+    expect(text(markup)).toContain('You answered Q-4: Create bots?');
+    expect(text(markup)).not.toContain('(by you)');
     // Typed by the person with no approval behind it: their own bubble.
     expect(render(view('orch', []), turn('t', line))).toContain('class="chat-user"');
   });

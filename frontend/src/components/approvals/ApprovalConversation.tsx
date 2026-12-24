@@ -74,7 +74,7 @@ function PersonBadge() {
 }
 
 function AgentMark({ item }: { item: NotifyItem }) {
-  return <span className="talk-mark rounded-[7px] bg-[var(--color-text-primary)] text-[var(--color-bg-primary)]">{getCliBrandIcon(item.source.agent, 'h-4 w-4') ?? <MessageSquare className="h-3.5 w-3.5" />}</span>;
+  return <span className="talk-mark rounded-[7px] bg-surface-tertiary text-text-primary">{getCliBrandIcon(item.source.agent, 'h-4 w-4') ?? <MessageSquare className="h-3.5 w-3.5" />}</span>;
 }
 
 /** The line's end: a plus until the box is used, then the person's badge beside it. */

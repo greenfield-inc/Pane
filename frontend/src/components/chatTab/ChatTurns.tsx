@@ -25,6 +25,8 @@ export interface ChatTurnActions {
   onOpenFile?: (path: string) => Promise<boolean>;
   /** Opens a Session worker's Pane, at the given tab when one is named. */
   onOpenWorker?: (paneId: string, panelId?: string) => void;
+  /** Opens an approval beside the chat, from the line about it; without it the title is plain text. */
+  onOpenApproval?: (itemId: string) => void;
   /** Opens one of a message's pictures in the viewer, with the others a key away. */
   onOpenPicture?: (pictures: readonly ChatPicture[], at: number) => void;
   /** Device cards at device_open steps; without it, the step is a plain row. */
@@ -295,7 +297,7 @@ function SteeredMessage({ id, message, actions }: { id: string; message: AgentCh
   const line = useChatLine(text);
   const { agent } = useContext(ChatBlocksContext);
   if (isEventsNotice(message)) return <NewsLine anchorId={id} agent={agent} />;
-  if (line && textOnly(message)) return <AgentLineView line={line} anchorId={id} text={text} renderText={renderAgentText} />;
+  if (line && textOnly(message)) return <AgentLineView line={line} anchorId={id} text={text} renderText={renderAgentText} onOpenApproval={actions.onOpenApproval} />;
   return <div className="chat-user-row"><div className="chat-user" data-pane-part="chat-message" data-anchor-id={id}><UserParts message={message} actions={actions} /></div></div>;
 }
 
@@ -308,7 +310,7 @@ function UserMessage({ turn, actions }: { turn: ChatTurn; actions: ChatTurnActio
   const custom = userMessage?.(text);
   if (custom !== undefined) return <>{custom}</>;
   if (isEventsNotice(turn.user)) return <NewsLine anchorId={turn.user.id} agent={agent} startedAt={turn.startedAt} />;
-  if (line && textOnly(turn.user)) return <AgentLineView line={line} anchorId={turn.user.id} startedAt={turn.startedAt} text={text} renderText={renderAgentText} />;
+  if (line && textOnly(turn.user)) return <AgentLineView line={line} anchorId={turn.user.id} startedAt={turn.startedAt} text={text} renderText={renderAgentText} onOpenApproval={actions.onOpenApproval} />;
   return <div className="chat-user-row" title={messageTime(turn.startedAt)?.full}>
     <div className="chat-user" data-pane-part="chat-message" data-anchor-id={turn.user.id}><UserParts message={turn.user} actions={actions} /></div>
     {userMarkdown(turn) && <div className="chat-message-actions"><ChatCopyButton label="Copy message" text={() => userMarkdown(turn)} /></div>}
