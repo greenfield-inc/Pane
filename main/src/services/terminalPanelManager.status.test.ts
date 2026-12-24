@@ -1108,6 +1108,23 @@ describe('program status reports (OSC 7501)', () => {
     expect(await manager.seemsAtAgentPrompt('p')).toBe(false);
   });
 
+  // "No agent" would fail a trigger's run; the send itself waits until that text is gone.
+  it.each([
+    ['empty', '› \x1b[2mAsk Codex to do anything\x1b[0m'],
+    ['holding the person\'s unsent text', '› tidy the readme and'],
+  ])('Codex still seems at its prompt with its input box %s', async (_name, composer) => {
+    let quit = false;
+    access.listShellPrograms = async () => quit ? [] : [4242];
+    const fixture = attach('codex');
+    const shellPid = fixture.terminal.pty.pid;
+    access.readForegroundMembers = async () => quit ? { pgid: shellPid, members: ['zsh'] } : { pgid: shellPid + 1, members: ['/opt/tools/codex'] };
+    fixture.data(`\x1b[2J\x1b[H${composer}\r\n\r\n  gpt-5.1-codex · ~/repo`);
+    await pollAgentStatus();
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+    quit = true;
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(false);
+  });
+
   it('on Windows, ends a running record once the shell is running nothing', async () => {
     let descendants = [4242];
     const listed = vi.fn(async () => descendants);

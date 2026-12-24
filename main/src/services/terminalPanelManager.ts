@@ -1304,8 +1304,9 @@ export class TerminalPanelManager extends EventEmitter {
   /**
    * Positive evidence the agent can take typed input: its idle rule matched its screen, or its empty
    * composer is there. A window title is none: a shell sets one too, once the agent has exited.
+   * `withText` also accepts a composer that holds text, for a caller whose send waits for that text itself.
    */
-  private showsInputBox(terminal: TerminalProcess): boolean {
+  private showsInputBox(terminal: TerminalProcess, { withText = false } = {}): boolean {
     // First: the last status an agent reported stays after it has exited.
     if (this.codexLeftShellPrompt(terminal) || this.firstDigitWouldChoose(terminal)) return false;
     const detection = terminal.lastStatusScan?.detection;
@@ -1314,7 +1315,7 @@ export class TerminalPanelManager extends EventEmitter {
       typedText: this.getInputScreenText(terminal.panelId),
       ghostText: this.getGhostScreenText(terminal.panelId),
     });
-    return composer.isPresent && !composer.hasUndeliveredText;
+    return composer.isPresent && (withText || !composer.hasUndeliveredText);
   }
 
   /** The starting message begins with a digit, which would choose in Codex's security banner: it waits until that is closed. */
@@ -4174,14 +4175,14 @@ export class TerminalPanelManager extends EventEmitter {
 
   /**
    * For a terminal whose foreground can't be read (readForegroundAgent is undefined): whether an agent still seems
-   * to be at its prompt. Its input box is on screen and, where Pane can tell, it hasn't quit: outside Windows it has
+   * to be at its prompt. Its input box is on screen, empty or not, and, where Pane can tell, it hasn't quit: outside Windows it has
    * the foreground, and on Windows its shell is running something. A WSL shell's programs run inside the distro, and
    * Windows doesn't list what a script starts in Git Bash (such as an npm-installed agent) under that shell, so in
    * those two the last screen of an agent that quit passes too.
    */
   async seemsAtAgentPrompt(panelId: string): Promise<boolean> {
     const terminal = this.terminals.get(panelId);
-    if (!terminal || terminal.destroying || !this.showsInputBox(terminal)) return false;
+    if (!terminal || terminal.destroying || !this.showsInputBox(terminal, { withText: true })) return false;
     if (process.platform !== 'win32') return this.agentHasForeground(terminal);
     if (terminal.isWSL || terminal.shellProcessName === 'bash') return true;
     // A process table that can't be read says nothing either way, and on a busy PC one reading came back empty beside
