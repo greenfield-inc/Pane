@@ -1,3 +1,4 @@
+import { isAgentFarmLaunchCommand } from '../../../../shared/types/customCommandResume';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { decodeChatPanelState } from '../chatTabs/state';
@@ -6,7 +7,9 @@ import { panelManager } from '../panelManager';
 import type { CodexTab } from './codex';
 import { isTranscriptAgent, type TranscriptLocator } from './index';
 
-const agentState = boundary.object({ agentSessionId: boundary.optional(boundary.string), agentType: boundary.optional(boundary.string) });
+const agentState = boundary.object({
+  agentSessionId: boundary.optional(boundary.string), agentType: boundary.optional(boundary.string), initialCommand: boundary.optional(boundary.string),
+});
 
 /** Codex tabs closed since Pane started, by folder: their chats stay there. */
 const closedCodexTabs = new Map<string, CodexTab[]>();
@@ -19,12 +22,14 @@ function createdMs(panel: ToolPanel): number | undefined {
   return Number.isNaN(createdAt) ? undefined : createdAt;
 }
 
-/** The panel as a Codex tab, terminal or chat; undefined for any other. */
+/** The panel as a Codex tab, terminal or chat, that keeps its chats in the person's own Codex folder; undefined for any other. */
 function codexTab(panel: ToolPanel): CodexTab | undefined {
   const customState = panel.state?.customState ?? {};
   const chat = panel.type === 'chat' ? decodeChatPanelState(customState) : undefined;
   const terminal = panel.type === 'terminal' ? decodeOptionalBoundary(customState, agentState) : undefined;
   if (!isCodex(chat?.agent) && !isCodex(terminal?.agentType)) return undefined;
+  // Agent Farm starts Codex with a private home folder, so none of the chats here can be its.
+  if (chat?.launch.kind === 'profile' || isAgentFarmLaunchCommand(terminal?.initialCommand)) return undefined;
   return { threadId: chat?.acpSessionId ?? terminal?.agentSessionId, createdMs: createdMs(panel) ?? 0 };
 }
 

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ChatPanelState } from '../../../../shared/types/chatTab';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import { databaseService } from '../database';
 import { panelManager } from '../panelManager';
@@ -41,6 +42,23 @@ describe('panelTranscriptLocator for Codex', () => {
         { threadId: undefined, createdMs: Date.parse(at('17:50')), closedMs: Date.parse(at('19:00')) },
       ],
     });
+  });
+
+  it('leaves out tabs Agent Farm started, whose chats are in a folder of their own', () => {
+    const mine = codexTab('mine', 'pane', '18:00');
+    const withState = (id: string, type: 'terminal' | 'chat', customState: ToolPanel['state']['customState']): ToolPanel => ({ ...codexTab(id, 'pane', '18:30'), type, state: { isActive: false, customState } });
+    const chat = (launch: ChatPanelState['launch']): ChatPanelState => ({ agent: 'codex', cwd: '/repo', launch, status: 'idle' });
+    const panels = [
+      mine,
+      withState('farm', 'terminal', { agentType: 'codex', agentSessionId: 'launch-1', initialCommand: 'agent-farm run reviewer' }),
+      withState('farm chat', 'chat', chat({ kind: 'profile', profile: 'reviewer' })),
+      withState('own chat', 'chat', { ...chat({ kind: 'agent' }), acpSessionId: 'thread-2' }),
+    ];
+    vi.spyOn(databaseService, 'getPanesInWorktree').mockReturnValue([{ id: 'pane', closedMs: null }]);
+    vi.spyOn(databaseService, 'getPanelsForSession').mockReturnValue(panels);
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue(mine);
+
+    expect(panelTranscriptLocator(mine, '/repo', 'codex')?.otherTabs?.map(tab => tab.threadId)).toEqual(['thread-2']);
   });
 
   it('asks for no other tabs once Pane knows the chat\'s id', () => {
