@@ -6819,6 +6819,12 @@ function compareAgentContextParity() {
     assert.strictEqual(text.stdout, '');
     assertIncludes(text.stderr, 'Unknown runpane command: sesions lst.');
     assertIncludes(text.stderr, 'Closest commands: sessions list');
+
+    // A wrong word after a command group is named, with that group's own commands.
+    const wrongWord = spawnContext(runtime, ['sessions', 'nope']);
+    assert.notStrictEqual(wrongWord.status, 0);
+    assertIncludes(wrongWord.stderr, 'Unknown sessions command: nope');
+    assertIncludes(wrongWord.stderr, 'runpane sessions list');
   }
 }
 

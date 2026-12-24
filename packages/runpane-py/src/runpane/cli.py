@@ -741,7 +741,9 @@ def parse_args(argv: List[str]) -> ParsedArgs:
     if not matched:
         group = [command["name"] for command in RUNPANE_CONTRACT["commands"] if command["name"].startswith(f"{first} ")]
         if group:
-            problem = f"Unknown {first} command: {args[1]}" if len(args) > 1 and not args[1].startswith("-") else f"runpane {first} needs a command."
+            # After `workspace <computer>`, the word that follows is the wrong one.
+            words = args[2:3] if first == "workspace" and args[2:3] and not args[2].startswith("-") else args[1:2]
+            problem = f"Unknown {first} command: {words[0]}" if words and not words[0].startswith("-") else f"runpane {first} needs a command."
             commands = help_text(first, todos_on()) if first in RUNPANE_CONTRACT["help"]["pip"] else "\n".join(["Commands:", *(f"  runpane {name}" for name in group)])
             raise ValueError(f"{problem}\n\n{commands}")
         raise ValueError(f"Unknown command: {first}\n\n{help_text(None, todos_on())}")

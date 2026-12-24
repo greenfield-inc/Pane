@@ -2140,7 +2140,6 @@ if (launchRemoteSetup) {
   sessionGroupSync?.stop();
   void machineMirror?.stop();
   profileSync()?.stop();
-  void machineConnections?.stop();
   analyticsManager?.stopHeartbeat();
   powerSaveManager?.dispose();
   powerSaveManager = null;
@@ -2210,6 +2209,9 @@ if (launchRemoteSetup) {
     // jobs stop, the devices Pane booted shut down (here and on linked Macs), then the device helpers
     // stop; devices the person booted keep running.
     await disposeDevices().catch(error => console.error('[Main] Device helpers could not all stop; continuing shutdown:', error));
+
+    // Not sooner: closing an approval archived just now on another computer, and a device on a linked Mac, goes over these.
+    await machineConnections?.stop().catch(error => console.error('[Main] Connections to other computers could not all close; continuing shutdown:', error));
 
     // Kill all terminal panel PTY processes so Claude doesn't survive as an orphan
     logToFile('Destroying all terminal panel processes');
