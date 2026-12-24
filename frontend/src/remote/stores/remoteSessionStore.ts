@@ -227,7 +227,7 @@ export const useRemoteSessionStore = create<RemoteSessionState>((set, get) => ({
   },
 }));
 
-export function findFirstSessionId(projects: Array<{ sessions?: Session[] }>): string | null {
+function findFirstSessionId(projects: Array<{ sessions?: Session[] }>): string | null {
   for (const project of projects) {
     const session = project.sessions?.[0];
     if (session) {
