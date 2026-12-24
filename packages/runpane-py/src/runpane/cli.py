@@ -223,6 +223,15 @@ FLAG_OWNERS = {
     "--hook": ("panels conversation",),
     "--web": ("links create",),
 }
+# Commands that can rehearse. Any other refuses --dry-run: ignored, it would let the real thing run.
+DRY_RUN_COMMANDS = {
+    "install", "update", "repos add", "repos update", "panes create", "panes adopt", "panes archive",
+    "panes pin", "panes unpin", "panes rename", "panels close", "machine cleanup",
+    # The npm CLI runs this one, and Python says so.
+    "handoff",
+}
+# Commands that pick their computer with --machine. Any other refuses it: ignored, it would let the command run on this one.
+MACHINE_COMMANDS = {"handoff", "ask", "models"}
 HEAD_PATTERN = re.compile(r"[0-9a-fA-F]{7,40}")
 # sessions add-trigger's (and send-later's) and groups' value options, and where each is kept.
 GROUP_VALUE_FLAGS = {
@@ -1086,7 +1095,27 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
             parsed.help_topic = parsed.command
             parsed.command = "help"
         elif arg == "--dry-run":
+            if parsed.command != "help" and parsed.command not in DRY_RUN_COMMANDS:
+                raise RunpaneError(
+                    "ERR_RUNPANE_NO_DRY_RUN",
+                    f"runpane {parsed.command} has no dry run, so it does not take --dry-run. Nothing was changed.",
+                    f"Read `runpane help {parsed.command}`, and run it without --dry-run only when you mean to do it.",
+                )
             parsed.dry_run = True
+        elif arg.startswith("--dry-run="):
+            # Setup on a new host passes on flags it doesn't know, so a misread one would let the real thing run.
+            raise ValueError("--dry-run takes no value: write it on its own. Nothing was changed.")
+        elif arg == "--machine" and parsed.command not in MACHINE_COMMANDS:
+            form = (
+                parsed.command[len("workspace "):]
+                if parsed.command in {"workspace read", "workspace write", "workspace exec"}
+                else f"exec -- runpane {parsed.command}"
+            )
+            raise RunpaneError(
+                "ERR_RUNPANE_INVALID_ARGUMENT",
+                f"runpane {parsed.command} does not take --machine. Nothing was changed.",
+                f"To use another computer, name it after workspace: runpane workspace <machine> {form}.",
+            )
         elif arg in {"--yes", "-y"}:
             parsed.yes = True
         elif arg == "--verbose":

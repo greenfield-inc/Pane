@@ -3027,7 +3027,10 @@ const CONTRACT_SECTION_11 = [
     "confirmDescription": "Delete the listed items (the CLI's --yes). Without it the call is a dry run that lists them and deletes nothing.",
     "summary": "Free disk space that Pane made: list one kind of tier 1 or 2 item with its size (a dry run), or delete them with --yes.",
     "usage": [
-      "runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]"
+      "runpane machine cleanup --kind <kind> [--yes] [--dry-run] [--json] [--pane-dir <path>]"
+    ],
+    "cliOnlyFlags": [
+      "--dry-run"
     ],
     "mutates": true,
     "toolsets": [
@@ -3675,7 +3678,7 @@ const CONTRACT_SECTION_12 = {
     },
     {
       "name": "--dry-run",
-      "description": "Print the plan without downloading or installing."
+      "description": "Print the plan and change nothing. A command without a dry run refuses it."
     },
     {
       "name": "--yes",
@@ -6961,7 +6964,7 @@ const CONTRACT_SECTION_13 = {
       "",
       "Commands:",
       "  runpane machine health [--json] [--pane-dir <path>]",
-      "  runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]"
+      "  runpane machine cleanup --kind <kind> [--yes] [--dry-run] [--json] [--pane-dir <path>]"
     ],
     "machine health": [
       "Usage:",
@@ -6976,7 +6979,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "machine cleanup": [
       "Usage:",
-      "runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]",
+      "runpane machine cleanup --kind <kind> [--yes] [--dry-run] [--json] [--pane-dir <path>]",
       "",
       "Without --yes, lists the tier 1 and 2 items of that kind from the last scan and their total size,",
       "and deletes nothing. With --yes, Pane re-checks each item, deletes it, and reports what it skipped and why.",
@@ -6987,6 +6990,7 @@ const CONTRACT_SECTION_13 = {
       "                               update-snapshot, migration-backup, archived-pane-folder,",
       "                               orphaned-worktree-folder, agent-temp, paused-scratch.",
       "  --yes                        Delete them. Without --yes, list them and delete nothing.",
+      "  --dry-run                    List them and delete nothing, also with --yes.",
       "  --json                       Print JSON output.",
       "  --pane-dir <path>            Connect to a specific Pane data directory."
     ],
@@ -9674,7 +9678,7 @@ const CONTRACT_SECTION_13 = {
       "",
       "Commands:",
       "  python -m runpane machine health [--json] [--pane-dir <path>]",
-      "  python -m runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]"
+      "  python -m runpane machine cleanup --kind <kind> [--yes] [--dry-run] [--json] [--pane-dir <path>]"
     ],
     "machine health": [
       "Usage:",
@@ -9689,7 +9693,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "machine cleanup": [
       "Usage:",
-      "python -m runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]",
+      "python -m runpane machine cleanup --kind <kind> [--yes] [--dry-run] [--json] [--pane-dir <path>]",
       "",
       "Without --yes, lists the tier 1 and 2 items of that kind from the last scan and their total size,",
       "and deletes nothing. With --yes, Pane re-checks each item, deletes it, and reports what it skipped and why.",
@@ -9700,6 +9704,7 @@ const CONTRACT_SECTION_13 = {
       "                               update-snapshot, migration-backup, archived-pane-folder,",
       "                               orphaned-worktree-folder, agent-temp, paused-scratch.",
       "  --yes                        Delete them. Without --yes, list them and delete nothing.",
+      "  --dry-run                    List them and delete nothing, also with --yes.",
       "  --json                       Print JSON output.",
       "  --pane-dir <path>            Connect to a specific Pane data directory."
     ],
@@ -31112,6 +31117,11 @@ const CONTRACT_SECTION_17 = {
           "name": "--yes",
           "required": false,
           "description": "Delete the items. Without it, list them and delete nothing."
+        },
+        {
+          "name": "--dry-run",
+          "required": false,
+          "description": "List the items and delete nothing, also with --yes."
         },
         {
           "name": "--json",

@@ -6454,6 +6454,7 @@ async function checkMachineParity() {
     ['machine', 'cleanup', '--kind', 'foreign-pane-data'],
     ['machine', 'cleanup', '--kind', 'foreign-pane-data', '--yes', '--json'],
     ['machine', 'cleanup', '--kind', 'bogus', '--yes'],
+    ['machine', 'cleanup', '--kind', 'update-snapshot', '--dry-run', '--yes'],
   ];
 
   const originalInvokeDaemon = daemonClient.invokeDaemon;
@@ -6515,7 +6516,9 @@ print(json.dumps(results))
     stdout: scenarios[index].includes('--json') && result.stdout.length > 0 ? JSON.parse(result.stdout.join('\n')) : result.stdout,
   }));
   assert.deepStrictEqual(comparable(python), comparable(node));
-  const [health, healthJson, dryRun, dryRunJson, cleanup, cleanupJson, refused, refusedYes, unknown] = comparable(node);
+  const [health, healthJson, dryRun, dryRunJson, cleanup, cleanupJson, refused, refusedYes, unknown, rehearsed] = comparable(node);
+  // --dry-run wins over --yes: it lists, and never asks Pane to delete.
+  assert.deepStrictEqual(rehearsed, dryRun);
 
   assert.deepStrictEqual(health.calls, [
     { channel: 'resource-monitor:machine-health', args: [] },

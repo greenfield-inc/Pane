@@ -344,3 +344,67 @@ print(json.dumps(results))
   // A Pane with the host but not the handoff keeps its Settings advice.
   assert.equal(output[1].code, 'ERR_UPDATE_IN_APP_UNAVAILABLE');
 });
+
+test('only the commands that document --dry-run take it, and every other refuses it', () => {
+  const contract = require(path.join(root, 'contracts/runpane/contract.json'));
+  // From the help and the agent guide, not from the parser's own list.
+  const documented = name => (contract.help.npm[name] ?? []).some(line => line.includes('--dry-run'))
+    || (contract.agentContext.commands[name]?.arguments ?? []).some(argument => argument.name === '--dry-run');
+  // Help changes nothing, and the relay reads its own flags.
+  const names = contract.commands.map(command => command.name).filter(name => name !== 'help' && name !== 'relay');
+  const argv = names.map(name => [...name.split(' '), '--dry-run', '--yes']);
+  const pythonRefused = JSON.parse(runPython(`
+import json, sys
+from runpane.cli import parse_args
+refused = []
+for args in json.load(sys.stdin):
+    try:
+        parse_args(args)
+    except Exception as error:
+        if getattr(error, 'code', None) == 'ERR_RUNPANE_NO_DRY_RUN':
+            refused.append(' '.join(args[:-2]))
+print(json.dumps(refused))
+`, argv));
+  const { parseRunpaneArgs } = require(path.join(root, 'packages/runpane/dist/commands'));
+  const refused = argv.filter(args => {
+    try { parseRunpaneArgs(args); return false; } catch (error) { return error.code === 'ERR_RUNPANE_NO_DRY_RUN'; }
+  }).map(args => args.slice(0, -2).join(' '));
+  const expected = names.filter(name => !documented(name));
+  assert.deepEqual(refused, expected);
+  // Python leaves these to the npm CLI, and says so when they run.
+  assert.deepEqual(pythonRefused, expected.filter(name => !/^(browser|devices) /.test(name)));
+  for (const name of ['panes push', 'groups delete', 'sessions pause', 'secrets delete', 'run']) assert.ok(expected.includes(name), name);
+});
+
+test('--machine and --dry-run=<value> never reach a command that would then run here for real', () => {
+  const refused = [
+    ['run', '--machine', 'studio', '--', 'ls'],
+    ['panes', 'create', '--machine', 'studio', '--name', 'x'],
+    ['agents', 'start', '--machine', 'studio'],
+    ['workspace', 'exec', '--machine', 'studio', '--', 'ls'],
+    // Setup on a new host passes on flags it doesn't know.
+    ['install', 'daemon', '--machine', 'studio'],
+    ['install', 'daemon', '--dry-run=true'],
+  ];
+  const { parseRunpaneArgs } = require(path.join(root, 'packages/runpane/dist/commands'));
+  const node = refused.map(args => {
+    try { parseRunpaneArgs(args); return null; } catch (error) { return { message: error.message, next: error.next ?? null }; }
+  });
+  assert.deepEqual(JSON.parse(runPython(`
+import json, sys
+from runpane.cli import parse_args
+results = []
+for args in json.load(sys.stdin):
+    try:
+        parse_args(args)
+        results.append(None)
+    except Exception as error:
+        results.append({"message": str(error), "next": getattr(error, 'next', None)})
+print(json.dumps(results))
+`, refused)), node);
+  assert.match(node[0].next, /runpane workspace <machine> exec -- runpane run\.$/);
+  assert.match(node[3].next, /runpane workspace <machine> exec\.$/);
+  assert.match(node[4].message, /install does not take --machine/);
+  assert.match(node[5].message, /--dry-run takes no value/);
+  assert.equal(parseRunpaneArgs(['ask', '--machine', 'studio', '--agent', 'claude', '--prompt', 'hi']).handoffMachine, 'studio');
+});
