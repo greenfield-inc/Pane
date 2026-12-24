@@ -118,18 +118,21 @@ export function cardRows(card: Card): CardRow[] {
 
 /**
  * C3: dimmed terminal context, the question, the choices. The choices keep their four rows first,
- * the question gets up to three lines (cut with "…"), and the context takes what is left.
+ * the question gets up to three lines (cut with "…"), and the context takes what is left. A card
+ * `updated` while it was open says so there, bright, with the start of its own new context.
  */
-export function cardPage(card: Card, contextLines: readonly string[]): Page {
+export function cardPage(card: Card, contextLines: readonly string[], updated = false): Page {
   const { lines: question } = wrapClamped(questionText(card), innerWidth(BAR_PAD), QUESTION_MAX_LINES);
   const questionH = question.length * LINE_H + 9;
   const questionY = CHOICES_Y - questionH;
   const contextH = questionY - 4;
   const boxes: Box[] = [];
   const contextFit = linesFor(contextH, BAR_PAD);
-  const context = contextLines.flatMap((line) => wrap(line, innerWidth(BAR_PAD))).filter((line) => line.trim()).slice(-contextFit);
+  const context = updated
+    ? wrapClamped(`This question was updated. ${card.context ?? ''}`.trim(), innerWidth(BAR_PAD), contextFit).lines
+    : contextLines.flatMap((line) => wrap(line, innerWidth(BAR_PAD))).filter((line) => line.trim()).slice(-contextFit);
   if (contextH >= LINE_H && context.length) {
-    boxes.push({ kind: 'text', name: 'context', x: 0, y: 0, w: SCREEN_W, h: contextH, pad: BAR_PAD, lines: context, brightness: DIMMER });
+    boxes.push({ kind: 'text', name: 'context', x: 0, y: 0, w: SCREEN_W, h: contextH, pad: BAR_PAD, lines: context, brightness: updated ? BRIGHT : DIMMER });
   }
   boxes.push(
     { kind: 'text', name: 'question', x: 0, y: questionY, w: SCREEN_W, h: questionH, pad: BAR_PAD, lines: question, brightness: BRIGHT },

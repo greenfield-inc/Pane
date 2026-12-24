@@ -58,6 +58,8 @@ const every: Array<[string, Page]> = [
   ['home list, empty', homeListPage([], { selected: 0 }, () => '9:40')],
   ['card', cardPage(question, ['expected 200, got 401', 'The refresh mock returns 401 before the retry fires.'])],
   ['long card', cardPage(longQuestion, ['expected 200, got 401'])],
+  ['updated card', cardPage(question, [], true)],
+  ['long updated card', cardPage(longQuestion, [], true)],
   ['approve card', cardPage({ ...question, ui: 'approve', title: 'the G2 remote cover sheet.' }, [])],
   ['secret card', cardPage({ ...question, ui: 'secret', title: 'Stripe test secret key' }, [])],
   ['full question', fullQuestionPage(longQuestion)],

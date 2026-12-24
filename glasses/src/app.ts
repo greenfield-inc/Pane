@@ -105,8 +105,12 @@ function sameQuestion(before: Asked, now: Asked): boolean {
   if (before.menu !== null || now.menu !== null) return before.menu === now.menu;
   return (!before.needsYou && !now.needsYou) || before.rows === now.rows;
 }
+/** What an Esc or Tab press answers. Output that only moves on asks nothing new. */
+const keysAnswer = ({ menu, needsYou, rows }: Asked) => menu ?? (needsYou ? rows : '');
 /** Changes when a card asks again: its asker updated it, or the last reply to it could not be read. */
 const cardMark = (card: Card) => `${card.version ?? 1}:${card.replyId ?? ''}`;
+/** What a card asks. An older computer sends no version, so its words count too. */
+const cardAsks = (card: Card) => JSON.stringify([card.key, card.version ?? 1, card.title, card.context ?? '', cardRows(card).map((row) => row.label)]);
 /** A failed send's title: words or keys that may have arrived are not called unsent. */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- A send's failure is whatever the source threw; only GlassesError's code is read.
 const notSentTitle = (name: string, unsent: string, error: unknown, where = 'terminal') => `${name} · ${error instanceof GlassesError && error.code === SEND_UNCONFIRMED ? `check the ${where}` : unsent}`;
@@ -208,10 +212,15 @@ const NEW_TERMINAL: Omit<TerminalState, 'computerId' | 'entry'> = {
   mode: 'scroll', refusal: null, notice: null, menu: null, dismissed: null, answered: null, picking: null, hold: null,
 };
 
+/** An open card: the question it was last drawn with, and whether that changed since it was opened. */
+interface CardView { name: 'card'; key: string; context: string[]; asks: string; updated: boolean }
+/** `card` just opened: its own context shows at once, a terminal's rows once they are read. */
+const cardView = (card: Card): CardView => ({ name: 'card', key: card.key, context: card.context && !card.panelId ? [card.context] : [], asks: cardAsks(card), updated: false });
+
 type View =
   | { name: 'home' }
-  | { name: 'card'; key: string; context: string[] }
-  | { name: 'full'; key: string }
+  | CardView
+  | { name: 'full'; key: string; back: CardView }
   | { name: 'info'; key: string }
   /** Hold on a card: `card` is the question as it read when you started to speak. */
   | { name: 'voice-answer'; card: Card; transcript: string }
@@ -358,7 +367,17 @@ export class GlassesApp {
   // ---------- drawing ----------
 
   private render(): void {
+    this.noteUpdate();
     this.deps.show(this.quiet ? this.quietPage(this.quiet) : this.page());
+  }
+
+  /** A card whose question changed since it was drawn says so, also when it was under another page meanwhile. */
+  private noteUpdate(): void {
+    const { view } = this;
+    const card = view.name === 'card' ? this.card(view.key) : undefined;
+    if (view.name !== 'card' || !card) return;
+    const asks = cardAsks(card);
+    if (asks !== view.asks) this.view = { ...view, asks, updated: true };
   }
 
   private quietPage(quiet: { banner: string[] }): Page {
@@ -385,7 +404,7 @@ export class GlassesApp {
         return this.homePage();
       case 'card': {
         const card = this.card(view.key);
-        return card ? cardPage(card, view.context) : this.homePage();
+        return card ? { ...cardPage(card, view.context, view.updated), asks: view.asks } : this.homePage();
       }
       case 'full': {
         const card = this.card(view.key);
@@ -461,7 +480,7 @@ export class GlassesApp {
       case 'keys-refused':
         return keysRefusedPage(state.entry, state.refusal?.message ?? '', state.refusal?.next);
       case 'key-list':
-        return keyListPage(cursorRows(state.screen), terminalFooter(elsewhere));
+        return { ...keyListPage(cursorRows(state.screen), terminalFooter(elsewhere)), asks: `${state.entry.panelId} ${keysAnswer(askedBy({ lines: state.screen, status: state.entry.status }))}` };
       case 'keys':
         return terminalPage({
           entry: state.entry, keys: true, scrolledUp: 0, lines: terminalLines(state.screen).slice(-TERMINAL_LINES),
@@ -472,7 +491,7 @@ export class GlassesApp {
     }
     const footer = terminalFooter(elsewhere);
     const menu = this.pickerMenu(state);
-    if (menu) return pickerPage(state.entry, menu.question, menu.choices, state.picking !== null, footer);
+    if (menu) return { ...pickerPage(state.entry, menu.question, menu.choices, state.picking !== null, footer), asks: `${state.entry.panelId} ${menuKey(menu)}` };
     const page = { entry: state.entry, scrolledUp: state.scrolledUp, footer, dim: state.dim };
     const hold = state.hold;
     if (hold && hold.start !== null) {
@@ -525,7 +544,7 @@ export class GlassesApp {
     switch (view.name) {
       case 'home': this.onHome(gesture); break;
       case 'card': this.onCard(view, gesture); break;
-      case 'full': if (gesture.type === 'double' || gesture.type === 'press') this.go({ name: 'card', key: view.key, context: [] }); break;
+      case 'full': if (gesture.type === 'double' || gesture.type === 'press') this.go(view.back); break;
       case 'info':
         // Leaving an info card marks it read, so its row leaves the list.
         if (gesture.type === 'double') {
@@ -653,7 +672,7 @@ export class GlassesApp {
   }
 
   private openCard(card: Card): void {
-    this.go({ name: 'card', key: card.key, context: card.context && !card.panelId ? [card.context] : [] });
+    this.go(cardView(card));
     if (!card.panelId) return;
     void this.deps.source.screen(card.computerId, card.panelId).then((screen) => {
       const view = this.view;
@@ -665,7 +684,7 @@ export class GlassesApp {
     });
   }
 
-  private onCard(view: { key: string }, gesture: Gesture): void {
+  private onCard(view: CardView, gesture: Gesture): void {
     const card = this.card(view.key);
     if (!card) {
       this.goHome();
@@ -676,7 +695,7 @@ export class GlassesApp {
     else if (gesture.type === 'select') {
       const row = cardRows(card)[gesture.index];
       if (!row) return;
-      if (row.kind === 'read-all') this.go({ name: 'full', key: card.key });
+      if (row.kind === 'read-all') this.go({ name: 'full', key: card.key, back: view });
       else if (row.kind === 'choice') void this.sendAnswer(card, { choice: row.label }, `Answered ${card.paneName}: ${row.label}`);
       else if (row.kind === 'approve') void this.sendAnswer(card, { approved: row.approved }, `Answered ${card.paneName}: ${row.label}`);
     }
@@ -701,7 +720,7 @@ export class GlassesApp {
     // A spoken secret would pass through the transcription provider.
     if (card.ui === 'secret') return;
     if (!spokenAnswer(card, 'words')) {
-      this.showProblem(card.paneName, new GlassesError('ERR_GLASSES_CHOICES_ONLY', "This question takes only its own choices, so it can't be answered by voice.", card.questions?.length ? 'Answer it on your phone or computer.' : 'Pick one from its list.'), { name: 'card', key: card.key, context: [] });
+      this.showProblem(card.paneName, new GlassesError('ERR_GLASSES_CHOICES_ONLY', "This question takes only its own choices, so it can't be answered by voice.", card.questions?.length ? 'Answer it on your phone or computer.' : 'Pick one from its list.'), cardView(card));
       return;
     }
     this.go({ name: 'voice-answer', card, transcript: '' });
@@ -714,13 +733,13 @@ export class GlassesApp {
         }
       });
     } catch (error) {
-      this.showProblem(`${card.paneName} · ${card.machine}`, error, { name: 'card', key: card.key, context: [] });
+      this.showProblem(`${card.paneName} · ${card.machine}`, error, cardView(card));
     }
   }
 
   /** Sends what you said to the question you heard, never to one that took its place: if it can't, you are told. */
   private async finishVoiceAnswer(card: Card): Promise<void> {
-    const back = (): View => (this.card(card.key) ? { name: 'card', key: card.key, context: [] } : { name: 'home' });
+    const back = (): View => (this.card(card.key) ? cardView(card) : { name: 'home' });
     let text = '';
     try {
       text = await this.stopListening();

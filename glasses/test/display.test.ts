@@ -19,9 +19,20 @@ const listPage: Page = {
   ],
 };
 
+/** A list under a line of output; a press on it answers `question`. */
+const asking = (question: string, output: string): Page => ({
+  asks: question,
+  boxes: [
+    { kind: 'text', name: 'header', x: 0, y: 0, w: 576, h: 32, lines: ['pick one'] },
+    { kind: 'text', name: 'context', x: 0, y: 32, w: 576, h: 60, lines: [output] },
+    { kind: 'list', name: 'choices', x: 0, y: 96, w: 576, h: 88, items: ['Approve', 'Not yet'], capture: true },
+  ],
+});
+
 describe('Display', () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('creates the startup page once, then upgrades only the text that changed', async () => {
@@ -46,18 +57,64 @@ describe('Display', () => {
     expect(display.lastWriteAt).toBe(5_000);
   });
 
-  it('says it is writing until the glasses have the page', async () => {
+  it('times a question from when it reached the lenses, not from output that moves on above its list', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     const bridge = new FakeBridge();
     const display = new Display(bridge);
-    await display.show(page('1/2', 'first'));
-    expect(display.writing).toBe(false);
+    vi.setSystemTime(1_000);
+    await display.show(asking('staging', 'line 1'));
+    vi.setSystemTime(5_000);
+    await display.show(asking('staging', 'line 2'));
+    expect(display.lastWriteAt).toBe(5_000);
+    expect(display.askedAt).toBe(1_000);
+
     let land = () => {};
-    bridge.rebuildPageContainer = () => new Promise<boolean>((resolve) => { land = () => resolve(true); });
-    const shown = display.show(listPage);
-    expect(display.writing).toBe(true);
+    bridge.textContainerUpgrade = () => new Promise<boolean>((resolve) => { land = () => resolve(true); });
+    const shown = display.show(asking('production', 'line 3'));
+    expect(display.askedAt).toBe(Infinity);
+    vi.setSystemTime(6_000);
     land();
     await shown;
-    expect(display.writing).toBe(false);
+    expect(display.askedAt).toBe(6_000);
+
+    // Drawn in full again, its list starts at the first row again.
+    display.invalidate();
+    vi.setSystemTime(9_000);
+    await display.show(asking('production', 'line 3'));
+    expect(display.askedAt).toBe(9_000);
+  });
+
+  it.each([
+    ['is lost', () => Promise.reject(new Error('lost'))],
+    ['is not taken', () => Promise.resolve(false)],
+  ])('a write that %s does not count as shown, and the page is sent again until it lands', async (_what, fail: () => Promise<boolean>) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const bridge = new FakeBridge();
+    const resends: Array<{ again: () => void; ms: number }> = [];
+    const display = new Display(bridge, (again, ms) => {
+      resends.push({ again, ms });
+      return { cancel: () => {} };
+    });
+    await display.show(asking('staging', 'Target: staging'));
+    const rebuild = bridge.rebuildPageContainer.bind(bridge);
+    bridge.textContainerUpgrade = fail;
+    bridge.rebuildPageContainer = fail;
+    await display.show(asking('production', 'Target: production'));
+    expect(display.askedAt).toBe(Infinity);
+    const resend = async () => {
+      resends.at(-1)?.again();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    await resend();
+    expect(display.askedAt).toBe(Infinity);
+    expect(resends.map(({ ms }) => ms)).toEqual([500, 1_000]);
+
+    bridge.rebuildPageContainer = rebuild;
+    await resend();
+    const last = bridge.calls.at(-1);
+    expect(last?.method === 'rebuild' && last.page.textObject?.[1]?.content).toBe('Target: production');
+    expect(display.askedAt).toBeLessThan(Infinity);
+    expect(resends).toHaveLength(2);
   });
 
   it('redraws a whole new screen at once, so no frame mixes the old body with the new header', async () => {

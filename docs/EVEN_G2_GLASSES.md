@@ -146,8 +146,10 @@ Esc and Tab. You can't dictate in keys mode; leave it first.
   to hear says so. Enter, Esc and dictated
   words read the screen again first, and send nothing if the question you were looking at changed:
   the menu, or, while the agent needs you at a prompt Pane finds no menu in, any row on its screen. A
-  press on a list (a card's choices, a menu, Esc / Tab) is ignored while the picture is redrawn and
-  for half a second after, so it can't answer a question you have not seen yet: press again. Enter
+  press on a list (a card's choices, a menu, Esc / Tab) counts only once its question has been on the
+  lenses for half a second: press again if nothing happens. Output that moves on above the list does
+  not start that wait again, and a picture the glasses did not take is sent again until it lands. An
+  open card that its agent changes says "This question was updated" and shows its new context. Enter
   in keys mode is not held back like that, so if the question changes just before you press, it
   answers the new one. A prompt whose own text keeps changing, such as a countdown, has to be answered on the computer. In
   a plain shell, or while Pane doesn't know that the agent needs you, a prompt without a menu can't

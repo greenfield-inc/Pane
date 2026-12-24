@@ -21,8 +21,8 @@ export type Gesture =
 const SWIPE_QUIET_MS = 300;
 /** Text updates can make the firmware report a boundary scroll right after a write. */
 const PHANTOM_SCROLL_MS = 120;
-/** A list press this soon after a redraw was meant for the page before it: a new question could take its answer. */
-const REDRAWN_PRESS_MS = 500;
+/** A list press this soon after its question reached the lenses was meant for what they showed before. */
+const NEW_QUESTION_MS = 500;
 /** The release of a long press can also arrive as a click. */
 const RELEASE_CLICK_MS = 500;
 
@@ -40,7 +40,7 @@ export class InputRouter {
 
   constructor(
     private readonly emit: (gesture: Gesture) => void,
-    private readonly display: Pick<Display, 'lastWriteAt' | 'writing'>,
+    private readonly display: Pick<Display, 'lastWriteAt' | 'askedAt'>,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -93,7 +93,7 @@ export class InputRouter {
         this.emit({ type: 'exit' });
         return;
       case OsEventTypeList.CLICK_EVENT:
-        if (event.listEvent && (this.display.writing || now - this.display.lastWriteAt < REDRAWN_PRESS_MS)) return;
+        if (event.listEvent && now - this.display.askedAt < NEW_QUESTION_MS) return;
         if (now - this.releasedAt < RELEASE_CLICK_MS || !this.debounce('press', 250, now)) return;
         // A list press names its row; row 0 arrives without an index (protobuf omits 0).
         if (event.listEvent) this.emit({ type: 'select', index: event.listEvent.currentSelectItemIndex ?? 0 });

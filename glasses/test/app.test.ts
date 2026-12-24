@@ -1034,6 +1034,44 @@ describe('a key or spoken answer never lands on another question', () => {
     expect(shown()).toBe(true);
   });
 
+  it('an open card whose question changed says so and shows its new context, also from under the full question', async () => {
+    const deploy = { ...card('a', 1), ui: 'approve' as const, context: 'Target: staging', version: 1 };
+    const long = `Run the deploy? ${'It takes a while and restarts every service. '.repeat(6)}`;
+    for (const title of ['Run the deploy?', long]) {
+      const asked = { ...deploy, title };
+      const { source, press, text, page } = startScripted({ cards: [asked] });
+      await press({ type: 'down' });
+      await press({ type: 'press' });
+      expect(text()[0]).toBe('Target: staging');
+      const before = page()?.asks;
+      if (title === long) await press({ type: 'select', index: 2 });
+      source.cardList = [{ ...asked, version: 2, context: 'Target: production' }];
+      source.changed();
+      if (title === long) await press({ type: 'double' });
+      expect(text()[0]).toBe('This question was updated. Target: production');
+      expect(before).toBeDefined();
+      expect(page()?.asks).not.toBe(before);
+    }
+  });
+
+  it('the Esc / Tab list asks the same while output moves on, and anew once a question is there', async () => {
+    const { source, press, text, page, clock } = await openScriptedRow([paneRow('fix-login')], 0, 'working');
+    source.screenLines = ['building 1'];
+    await press({ type: 'press' });
+    await settle();
+    await press({ type: 'hold' });
+    expect(text()[1]).toBe('building 1');
+    const before = page()?.asks;
+    expect(before).toBeDefined();
+    source.screenLines = ['building 2'];
+    await clock.advance(1_100);
+    expect(text()[1]).toBe('building 2');
+    expect(page()?.asks).toBe(before);
+    source.screenLines = permission(0);
+    await clock.advance(1_100);
+    expect(page()?.asks).not.toBe(before);
+  });
+
   it('a lease takes only its own buttons, so it offers no reply', () => {
     const lease = { ...card('a', 1), ui: 'approve' as const, lease: { project: 'pane', names: ['API_KEY'] } };
     expect(spokenAnswer(lease, 'yes')).toBeNull();
