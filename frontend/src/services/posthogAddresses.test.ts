@@ -60,12 +60,13 @@ describe('addresses in what PostHog sends', () => {
 
   it('still says who an event is about when their git name is an address', async () => {
     const distinctId = 'git_name:https://github.com/ada';
-    const identify = await sentBy(() => initPostHog({
+    // Someone PostHog already knows gets a $set event, where a new person gets $identify.
+    const known = await sentBy(() => initPostHog({
       enabled: true, identity: { distinctId, identitySource: 'git_name', installId: 'install_ada', gitUserName: 'https://github.com/ada' },
-    }), '$identify');
+    }), '$set');
     const opened = await sentBy(() => capture('app_opened', { is_first_launch: true }), 'app_opened');
 
-    expect(identify).toMatchObject({ properties: { distinct_id: distinctId }, $set: { git_user_name: 'https://github.com/ada' } });
+    expect(known?.properties).toMatchObject({ distinct_id: distinctId, $set: { git_user_name: 'https://github.com/ada' } });
     expect(opened?.properties).toMatchObject({ distinct_id: distinctId });
   });
 
