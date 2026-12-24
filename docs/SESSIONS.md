@@ -1114,12 +1114,17 @@ The Pane stays here with its worktree, and the done screen says why, when:
 - files in it changed after the pack (an edit you saved while the other machine
   was setting up), or Pane couldn't check;
 - a tab was opened in it after the pack;
+- archiving it would lose work that `sessions:delete` checks for (above), such as
+  commits on no branch in a git worktree inside it;
 - its ignored files can't be set aside. The done screen says which files wait where.
 
 The compare is the last step before the archive. An edit saved after it, in the
 moments the archive takes to remove the folder, isn't seen, so don't edit files in
 a Pane that is moving. A worktree you adopted is never removed, so it keeps its
 ignored files and isn't compared.
+
+If Pane quits before the Panes are archived, it archives the rest at its next start.
+There is no done screen then, so the Session's activity says what stayed and why.
 
 If Pane here quits before the other machine starts the tabs, the move didn't
 happen: at its next start Pane lets the stopped tabs go (each starts when you open
