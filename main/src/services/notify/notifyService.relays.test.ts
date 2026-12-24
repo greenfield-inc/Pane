@@ -81,7 +81,7 @@ describe('NotifyService relayed worker questions', () => {
     const first = report({ state: 'blocked', question: 'Q-3: Which invoice field?' });
     const relayed = service.queue.ask({ question: { ui: 'options', title: 'Q-3: Invoice id or number?', choices: [{ label: 'id' }, { label: 'number' }] }, relays: first.id, source: orchestrator });
 
-    const second = report({ state: 'blocked', question: 'Q-3: Which invoice field? (still blocked)' });
+    const second = report({ state: 'blocked', question: 'Q-3:  which invoice field? ' });
     expect(second.id).not.toBe(first.id);
     const cards = waiting(service);
     expect(cards.map(card => [card.id, card.reportId, card.title])).toEqual([[first.id, second.id, 'Q-3: Invoice id or number?']]);
@@ -148,6 +148,22 @@ describe('NotifyService relayed worker questions', () => {
     expect(await relayed).toEqual({ unavailable: 'Closed: the worker asked a new question.', next: `Relay its new question with \`runpane notify --relays ${third.id}\`.` });
   });
 
+  it('never lets a Yes to the old words answer the same Q-n asked in new ones', async () => {
+    const service = start();
+    const choices = [{ label: 'Yes' }, { label: 'No' }];
+    const first = report({ state: 'blocked', question: 'Q-7: Delete the staging database?', choices });
+    const relayed = service.queue.ask({ question: { ui: 'options', title: 'Q-7: Delete the staging database?', choices }, relays: first.id, source: orchestrator });
+
+    const second = report({ state: 'blocked', question: 'Q-7: Delete the production database?', choices });
+    expect(waiting(service).map(card => [card.id, card.title])).toEqual([[second.id, 'Q-7: Delete the production database?']]);
+    expect(await relayed).toEqual({ unavailable: 'Closed: the worker asked a new question.', next: `Relay its new question with \`runpane notify --relays ${second.id}\`.` });
+
+    // A Yes pressed on the old card, as from a phone that has not caught up, reaches no one.
+    service.queue.run({ type: 'answer', id: first.id, answer: { text: 'Yes' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual([]);
+  });
+
   it('moves a carried card with its newer report when its Session moves, once on each machine', async () => {
     const source = start();
     const first = report({ state: 'blocked', question: 'Q-3: Which invoice field?' });
@@ -155,7 +171,7 @@ describe('NotifyService relayed worker questions', () => {
     expect(source.holdMovingApprovals('move-1', [first.id], ['w1'])).toEqual([first.id]);
 
     // The worker re-asks while the move holds its card: the held card carries over to the newer report.
-    const second = report({ state: 'blocked', question: 'Q-3: Which invoice field? (still blocked)' });
+    const second = report({ state: 'blocked', question: 'Q-3: Which invoice field?' });
     expect(waiting(source).map(card => [card.id, card.reportId])).toEqual([[first.id, second.id]]);
     expect(source.movingApprovals([first.id]).map(approval => [approval.item.id, approval.report?.id])).toEqual([[first.id, second.id]]);
 
@@ -193,12 +209,23 @@ describe('sameWorkerQuestion', () => {
   const asks = (question: string, extra: Partial<TerminalAgentReport> = {}): TerminalAgentReport => ({ state: 'blocked', reportedAt: '2026-12-23T10:00:00.000Z', question, ...extra });
   const same = (before: string, after: string) => sameWorkerQuestion(asks(before), asks(after));
 
-  it('matches the same Q-n, or the same words when there is none', () => {
-    expect(same('Q-3: Which field?', 'Q-3: Which field, id or number?')).toBe(true);
+  it('matches the same words only, spaces and letter case aside', () => {
+    expect(same('Q-3: Which field?', 'Q-3:  which\nfield? ')).toBe(true);
+    expect(same('Q-3: Which field?', 'Q-3: Which field, id or number?')).toBe(false);
     expect(same('Q-3: Which field?', 'Q-4: Which field?')).toBe(false);
     expect(same('Q-3: Which field?', 'Which field?')).toBe(false);
     expect(same('Which  field?', 'which field? ')).toBe(true);
     expect(same('Which field?', 'Which currency?')).toBe(false);
+  });
+
+  it('compares all the card says, not only the question line', () => {
+    const ask = (extra: Partial<TerminalAgentReport>) => asks('Q-7: May I go ahead?', extra);
+    const needsYou = (why: string) => ({ summary: JSON.stringify({ needs_you: { questions: [{ q: 'May I go ahead?', why, options: ['Yes', 'No'] }] } }) });
+    expect(sameWorkerQuestion(ask(needsYou('It deletes staging.')), ask(needsYou('It  deletes Staging.')))).toBe(true);
+    expect(sameWorkerQuestion(ask(needsYou('It deletes staging.')), ask(needsYou('It deletes production.')))).toBe(false);
+    expect(sameWorkerQuestion(ask({ summary: 'It deletes staging.' }), ask({ summary: 'It deletes production.' }))).toBe(false);
+    expect(sameWorkerQuestion(ask({ compact: { headline: 'Delete staging' } }), ask({ compact: { headline: 'Delete production' } }))).toBe(false);
+    expect(sameWorkerQuestion(ask({ summary: 'It deletes C:\\new.' }), ask({ summary: 'It deletes C:\\ ew.' }))).toBe(false);
   });
 
   it('takes choices from the status file too, and never guesses when that was cut short before them', () => {

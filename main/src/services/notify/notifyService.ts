@@ -4,7 +4,6 @@ import { raiseWindow } from '../../utils/windowActivation';
 import type { LinksOpenIn } from '../../../../shared/types/browser';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import { isDeepStrictEqual } from 'util';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import {
@@ -41,8 +40,7 @@ import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestra
 import type { ApprovalStore } from '../approvals/approvalStore';
 import type { JsonStoreImportOutcome } from '../../database/jsonStoreImport';
 import type { SessionInboxEnded } from '../sessionInbox';
-import { needsYouOptions, workerCard, workerReportCard } from './workerContext';
-import { leadingQn } from '../../../../shared/leadingQn';
+import { askedText, workerCard } from './workerContext';
 import type { TerminalAgentReport } from '../../../../shared/types/panels';
 import { agentConfig } from '../../../../shared/agents';
 import { todosEnabled } from '../todos/todosFeature';
@@ -406,7 +404,7 @@ export class NotifyService {
     // The same question again (#1353): its card, and the call relaying it, carry over to the newer report.
     if (next?.report && report && nextQuestion && sameWorkerQuestion(report, next.report) && this.queue.carryWorkerQuestion(id, next.id)) return;
     if (next && nextQuestion) {
-      // A different question, or other choices, gets its own card, which the relaying call can take up.
+      // Other words or other choices get their own card, which the relaying call can take up.
       this.queue.endWorkerQuestion(id, 'the worker asked a new question', { next: `Relay its new question with \`runpane notify --relays ${next.id}\`.` });
       return;
     }
@@ -1093,23 +1091,11 @@ function workerReportId(item: NotifyItem): string {
   return item.reportId ?? item.id;
 }
 
-/** A worker re-asking its question: the same Q-n, or the same words, with the same choices. */
+/**
+ * A worker asking the same thing again: the same words and choices, spaces and letter case aside,
+ * so an answer never lands on a question the person did not read.
+ */
 export function sameWorkerQuestion(before: TerminalAgentReport, after: TerminalAgentReport): boolean {
-  const asked = before.question?.trim();
-  if (!asked || !after.question) return false;
-  const qn = leadingQn(asked);
-  const words = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
-  if (qn ? leadingQn(after.question) !== qn : words(asked) !== words(after.question)) return false;
-  const offered = reportChoices(before);
-  return offered !== undefined && isDeepStrictEqual(offered, reportChoices(after));
-}
-
-/** What a report's card offers, as buttons or written in its text. Undefined when its status file was cut short before that. */
-function reportChoices({ summary, summaryTruncated, question = '', choices, questions }: TerminalAgentReport): Pick<TerminalAgentReport, 'choices' | 'questions'> & { written?: string[][] } | undefined {
-  if (questions?.length) return { questions };
-  if (choices?.length) return { choices };
-  const written = needsYouOptions(summary);
-  if (!written && summaryTruncated && summary?.trimStart().startsWith('{')) return undefined;
-  const card = workerReportCard(summary, question);
-  return { choices: card.choices, questions: card.questions, written: written ?? [] };
+  const asked = askedText(before);
+  return asked !== undefined && asked === askedText(after);
 }

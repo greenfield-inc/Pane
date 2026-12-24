@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { NOTIFY_LINK_LABEL_MAX, NOTIFY_QUESTIONS_MAX, tabLink, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
+import type { TerminalAgentReport } from '../../../../shared/types/panels';
 import { PaneError } from '../../../../shared/paneError';
 import { admitCard, type AdmittedCard } from './cardAdmit';
 import { fitLinks } from './cardCheck';
@@ -271,14 +272,18 @@ export function workerReportCard(summary: string | undefined, question: string):
 }
 
 /**
- * The options in a report's needs_you, one list per question that has any: a card with no buttons
- * for them writes them in its text. Undefined when the summary holds no whole needs_you.
+ * All that a report's card asks the person, as one string to compare with another report's: spaces
+ * and letter case don't count, every other change does. Undefined when the report asks nothing, or
+ * its status file was cut short before a whole needs_you, so what it asks can't be known.
  */
-export function needsYouOptions(summary: string | undefined): string[][] | undefined {
+export function askedText({ question, choices, questions, compact, actIn, summary, summaryTruncated }: TerminalAgentReport): string | undefined {
+  if (!question?.trim()) return undefined;
   const text = summary?.trim() ?? '';
-  if (!text.startsWith('{')) return undefined;
-  const needsYou = needsYouOf(parse(text), text);
-  return needsYou && (needsYou.questions ?? []).map(question => (question.options ?? []).map(optionText)).filter(options => options.length > 0);
+  // The whole needs_you, not the card made from it, which caps long text and drops a repeated question.
+  const needsYou = /^[{[]/u.test(text) ? needsYouOf(parse(text), text) : undefined;
+  if (!needsYou && summaryTruncated && text.startsWith('{')) return undefined;
+  const asked = { question, choices, questions, compact, actIn, says: needsYou ?? workerReportCard(text, question).context };
+  return JSON.stringify(asked, (_key, value: JsonValue | undefined) => (typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim().toLowerCase() : value));
 }
 
 /**
