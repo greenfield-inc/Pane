@@ -62,7 +62,7 @@ import { PlaceholderTab } from '../tabs/PlaceholderTab';
 import { ChatTabBody } from '../chatTab/ChatTabBody';
 import { copyLastReply } from '../chatTab/messageMenu';
 import { chatTabViewerFor } from '../chatTab/useChatTab';
-import { LinkPane } from '../links/LinkMenu';
+import { LinkPane, useOpenLink } from '../links/LinkPane';
 import { ContentReceiver } from '../receive/ContentReceiver';
 import { discardReceived, newReceivedFile } from '../receive/discard';
 import { ANY_FILE, plainSharedText } from '../receive/received';
@@ -850,20 +850,22 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
       ) : panel && paused ? (
         <PausedTerminal key={panel.id} panelId={panel.id} mark={paused} resuming={resuming} onResume={onResume ? () => onResume(panel) : undefined} />
       ) : panel ? (
-        <TerminalPanel
-          key={panel.id}
-          panel={panel}
-          actions={actions}
-          draft={composer.draft}
-          onChangeDraft={composer.setDraft}
-          composer={composer}
-          uploads={uploads}
-          voice={voice}
-          shortcuts={shortcuts}
-          shortcutsLoading={shortcutsLoading}
-          onOpenShortcuts={onOpenShortcuts}
-          onPans={onTerminalPans}
-        />
+        <LinkPane value={{ paneId: panel.sessionId, follows: true }}>
+          <TerminalPanel
+            key={panel.id}
+            panel={panel}
+            actions={actions}
+            draft={composer.draft}
+            onChangeDraft={composer.setDraft}
+            composer={composer}
+            uploads={uploads}
+            voice={voice}
+            shortcuts={shortcuts}
+            shortcutsLoading={shortcutsLoading}
+            onOpenShortcuts={onOpenShortcuts}
+            onPans={onTerminalPans}
+          />
+        </LinkPane>
       ) : empty}
       </SkeletonSwap>
       </ColumnActive>}
@@ -871,9 +873,10 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   );
 }
 
-/** A tab that is not a terminal, drawn by its type; its links open in Pane in the tab's Pane. */
+/** A tab that is not a terminal, drawn by its type; its links open in Pane in the tab's Pane. The screen stays on a Session's approvals and files. */
 function TabBody({ panel, title, panels, uploads }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[]; uploads: ReturnType<typeof useUploads> }) {
-  return <LinkPane value={panel.sessionId}><TabView panel={panel} title={title} panels={panels} uploads={uploads} /></LinkPane>;
+  const view = tabView(panel);
+  return <LinkPane value={{ paneId: panel.sessionId, follows: view !== 'approvals' && view !== 'files' }}><TabView panel={panel} title={title} panels={panels} uploads={uploads} /></LinkPane>;
 }
 
 function TabView({ panel, title, panels, uploads }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[]; uploads: ReturnType<typeof useUploads> }) {
@@ -935,7 +938,8 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
   const { live } = useConnectionPresence();
-  const terminal = useTerminal(panel.id, panel.sessionId);
+  const { openInPane } = useOpenLink();
+  const terminal = useTerminal(panel.id, panel.sessionId, openInPane);
   const pans = readOnly || terminal.sizeOwner !== null;
   useEffect(() => {
     onPans(pans);
@@ -1079,6 +1083,10 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       toastFailure('Couldn’t read the clipboard. Paste into the box instead');
     }
   };
+  const onTap = (x: number, y: number) => {
+    terminal.tap(x, y);
+    if (!readOnly) void terminal.fitToPhone();
+  };
   const openShortcuts = () => {
     onOpenShortcuts();
     setShowShortcuts(true);
@@ -1097,7 +1105,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       >
         <Dimmed dimmed={disabled} style={styles.fill}>
           <Focusable style={styles.screen} preferred context="terminal" onActivate={() => sendKey(KEYS.enter)}>
-            <TerminalTouchSurface rows={terminal.rows} onScrollLines={terminal.scrollLines} onTap={readOnly ? undefined : terminal.fitToPhone} onPan={pans ? terminal.pan : undefined}>
+            <TerminalTouchSurface rows={terminal.rows} onScrollLines={terminal.scrollLines} onTap={onTap} onPan={pans ? terminal.pan : undefined}>
               <TerminalWebView
                 ref={terminal.webView}
                 onMessage={terminal.onMessage}

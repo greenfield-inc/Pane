@@ -1,5 +1,7 @@
+import { plainAnswer } from '@shared/approvalConversation';
 import { receiptLine } from '@shared/approvalReceipts';
 import { questionsOf } from '@shared/approvalReply';
+import { isSubmission, speakerName, talkLine } from '@shared/approvalTalk';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 import { placedQuestions } from './answerInPlace';
@@ -22,11 +24,17 @@ export function approvalParts(item: NotifyItem): { id: ApprovalPart; title: stri
   const files = item.links?.length ?? 0;
   const activity = activityLines(item).length;
   return [
-    { id: 'questions', title: 'Questions', count: questions, counts: questions === 1 ? 'question' : 'questions' },
+    { id: 'questions', title: 'Decide', count: questions, counts: questions === 1 ? 'question' : 'questions' },
     { id: 'files', title: 'Files', count: files, counts: files === 1 ? 'file' : 'files' },
     ...(summaryItemId(item) ? [{ id: 'explainer' as const, title: 'Explainer' }] : []),
     { id: 'activity', title: 'Activity', count: activity, counts: activity === 1 ? 'entry' : 'entries' },
   ];
+}
+
+/** Whether what stands here was submitted and its agent has it. Not once there is something new to submit, or the agent can't answer. */
+export function submittedAsItStands(item: NotifyItem, picks: readonly string[], text: string): boolean {
+  return item.state === 'waiting' && item.readyAgain === undefined && isSubmission(item) && talkLine(item)?.tone !== 'warning'
+    && !text.trim() && picks.every((pick, at) => !pick || pick === item.reply?.picks?.[at]);
 }
 
 /** The button under a question. */
@@ -37,15 +45,15 @@ export type QuestionStep =
 
 /**
  * Send once every question has an answer, and on the last one once any has. Until then: Next, to the
- * next question, or from the last one the first still open.
+ * next question, or from the last one the first still open. `said`: there are comments to submit.
  */
-export function questionStep(questions: readonly { name: string; answered: boolean }[], at: number): QuestionStep {
+export function questionStep(questions: readonly { name: string; answered: boolean }[], at: number, said = false): QuestionStep {
   const answered = questions.filter(question => question.answered).length;
   if (questions.length === 1 || answered === questions.length) return { kind: 'send' };
   const here = questions[at]?.answered === true;
   const next = questions[at + 1];
   if (next) return { kind: 'go', to: at + 1, title: 'Next', ready: here };
-  if (answered > 0) return { kind: 'send' };
+  if (answered > 0 || said) return { kind: 'send' };
   return { kind: 'go', to: questions.findIndex(question => !question.answered), title: `${answered} of ${questions.length} answered`, ready: false };
 }
 
@@ -91,14 +99,21 @@ export function activityLines(item: NotifyItem): ActivityLine[] {
   const lines: ActivityLine[] = versions.flatMap((version, index): ActivityLine[] => {
     const { revision } = version;
     if (!revision) return index === 0 ? [{ key: 'asked', at: item.createdAt, kind: 'event', icon: 'asked', who, verb: 'Asked', text: version.context?.trim() || item.title }] : [];
-    const changed = revision.whatChanged.map(line => line.trim()).filter(Boolean);
+    // The asker's wording of a question isn't the person's: Pane keeps their own words when it has them.
+    const putAs = !revision.replied && revision.asked.trim() ? [`On your question, as the agent put it: ${revision.asked.trim()}`] : [];
+    const changed = [...putAs, plainAnswer(revision.whatChanged.map(line => line.trim()).filter(Boolean).join('\n'))];
     return [
-      ...(revision.asked.trim() ? [{ key: `asked-${version.version}`, at: revision.at - 1, kind: 'you' as const, text: revision.asked.trim() }] : []),
+      ...(revision.replied ? [{ key: `asked-${version.version}`, at: revision.at - 1, kind: 'you' as const, text: revision.replied }] : []),
       { key: `v${version.version}`, at: revision.at, kind: 'event', icon: 'updated', who: revision.by || who, verb: 'Updated', text: changed.join('\n') },
     ];
   });
+  for (const said of item.talk ?? []) {
+    // Words a version answered are quoted with it, and a submission of picks alone has none.
+    if (said.version !== undefined || !said.text) continue;
+    lines.push(said.by ? { key: said.id, at: said.at, kind: 'event', icon: 'asked', who: speakerName(item, said.by), verb: 'Replied', text: plainAnswer(said.text) } : { key: said.id, at: said.at, kind: 'you', text: said.text });
+  }
   // A reply an update already answers is quoted with that update.
-  if (item.reply && !lines.some(line => line.kind === 'you' && line.at > (item.reply?.at ?? 0))) lines.push({ key: `reply-${item.reply.id}`, at: item.reply.at, kind: 'you', text: item.reply.text });
+  if (item.reply && !isSubmission(item) && !lines.some(line => line.kind === 'you' && line.at > (item.reply?.at ?? 0))) lines.push({ key: `reply-${item.reply.id}`, at: item.reply.at, kind: 'you', text: item.reply.text });
   if (item.state === 'sent' || item.state === 'answered') {
     const by = item.answeredBy?.by;
     lines.push({ key: 'answered', at: item.resolvedAt ?? item.createdAt, kind: 'event', icon: 'done', who: by === 'autopilot' ? 'Autopilot' : by === 'orchestrator' ? 'The orchestrator' : 'You', verb: 'Answered', text: item.answerSummary ?? '' });

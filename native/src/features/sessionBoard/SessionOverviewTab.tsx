@@ -9,7 +9,7 @@ import { useDaemonEvent, useInvokeQuery } from '@/daemon';
 import { openSessionApproval } from '@/features/approvals/SessionApprovalsPill';
 import { sessionOpenApprovals } from '@/features/approvals/sessionApprovals';
 import { useSessionTodoScope } from '@/features/approvals/useSessionTodoScope';
-import { openOutside } from '@/features/links/openOutside';
+import { useOpenLink } from '@/features/links/LinkPane';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme, withAlpha } from '@/theme';
 import { Button, ErrorState, Icon, pressedOpacity, Skeleton, SkeletonSwap, Text } from '@/ui';
@@ -262,9 +262,10 @@ function Fold({ title, hint, children }: { title: string; hint?: string; childre
 
 function FoldLine({ text, note, link }: { text: string; note?: string; link?: string }) {
   const target = linkTarget(link);
+  const { openLink } = useOpenLink();
   const open = () => {
     if (target?.kind === 'pane') openPane(target);
-    else if (target) openOutside(target.url);
+    else if (target) openLink(target.url);
   };
   return (
     <Text variant="subhead" selectable={!target} accessibilityRole={target ? 'link' : undefined} tone={target ? 'accent' : 'primary'} onPress={target ? open : undefined}>
