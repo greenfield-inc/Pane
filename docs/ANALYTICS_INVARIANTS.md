@@ -70,7 +70,11 @@ install heartbeat. It is off when any of these holds:
   the renderer captures, such as `onboarding_started`. A yes sends them and a no
   throws them away (a crash that ends Pane before then is not reported). A shell that gives
   no answer in 10 seconds, or that a startup file replaces with another program,
-  leaves it off until Pane restarts. A `DO_NOT_TRACK` in Pane's own environment
+  leaves it off until Pane restarts. Pane asks that one shell only, so it does
+  not see an opt-out made only inside a WSL distro, or only in a second Windows
+  shell (a PowerShell profile while the terminals use Git Bash). Settings tells
+  people on Windows to set it there, as a Windows environment variable. A
+  `DO_NOT_TRACK` in Pane's own environment
   outranks both of the shell's. The leaderboard, which a person joins by hand,
   sends nothing while `DO_NOT_TRACK` is set; `RUNPANE_TELEMETRY_DISABLED` and a
   shell that gave no answer don't stop it.
