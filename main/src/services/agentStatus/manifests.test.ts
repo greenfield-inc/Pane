@@ -467,6 +467,17 @@ describe('CODEX_MANIFEST', () => {
     expect(detectAgentState(CODEX_MANIFEST, screen(daemon)).state).toBe('idle');
   });
 
+  // A pattern that can match each line in several ways would never come to an end here.
+  it('reads a long numbered list below the background server menu at once', () => {
+    const s = [
+      '  Cannot use the background server',
+      '  1. Run without daemon this time',
+      ...Array.from({ length: 40 }, (_, step) => `  ${step + 2}. Step`),
+      'Done.',
+    ].join('\n');
+    expect(detectAgentState(CODEX_MANIFEST, screen(s)).matchedRuleId).not.toBe('daemon_prompt');
+  });
+
   // Real Codex 0.156.1 boot frame: the composer shows before the trust prompt replaces it.
   it('classifies the boot screen as working, not idle', () => {
     const s = [

@@ -307,7 +307,7 @@ export const CODEX_MANIFEST: AgentManifest = {
       region: 'whole_recent',
       visibleBlocker: true,
       any: [{ contains: ['cannot use the background server'] }, { contains: ['background server has incompatible'] }],
-      regex: [/\d+\. run without daemon this time[ \t]*(?:\n[ \t]*[›>]?[ \t]*\d+\. [^\n]*)*\s*$/i],
+      regex: [/\d+\. run without daemon this time[ \t]*(?:\n[ \t]*(?:[›>][ \t]*)?\d+\. [^\n]*)*\s*$/i],
     },
     {
       // Folder trust since 0.160 ("esc back"); the 0.156 footer is in live_strong_blocker.
