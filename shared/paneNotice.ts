@@ -6,6 +6,11 @@ import type { AgentChatMessage } from './types/agentChat';
  */
 export const EVENTS_NOTICE = '[From Pane] New events: run runpane next';
 
+/** What Pane types, once, into the tab of an orchestrator that runs while its Session's commands change; as short, for the same reason. */
+export const commandsChangedLine = (toNew: boolean): string => toNew
+  ? '[From Pane] New commands: stop any runpane watch, then read AGENTS.md again and use them'
+  : '[From Pane] Your earlier commands are back: read AGENTS.md again and use them';
+
 /** Starts the send ID of every message Pane itself types into a chat; a person's never does. */
 const PANE_SEND = 'pane:';
 export const paneSendId = (id: string): string => `${PANE_SEND}${id}`;

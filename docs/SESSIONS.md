@@ -2811,9 +2811,29 @@ instead, whatever its instruction mode: `runpane start`, `send`, `next`, `ask` a
 `pane-orchestration`, `runpane` and `orchestrate-sessions` there, makes `/wrap-up`
 point to the guide, and has `runpane start` add how to report to each brief.
 
-Every Session created with the setting on works this way. To switch over one you
-already have, tell it: "Run `runpane next`, then read AGENTS.md again." With the
+Every Session created with the setting on works this way, and so does one whose
+orchestrator runs `runpane next` itself. **Use it in the Sessions I already have too**,
+the setting under it, moves all the others: open ones at once, archived ones when they
+are reopened. Pane reads that from the setting and marks nothing in the Session, so
+turning it off gives exactly those Sessions their old instructions back. With the first
 setting off, each Session has the instructions of its mode again.
+
+A running orchestrator is told once, at its empty prompt, to read AGENTS.md again; one that isn't running
+reads it when it starts, and none is started for this. Until a running agent restarts,
+its context also holds the old text; the old commands keep working. In Windows, WSL
+and PTY-host terminals Pane can't type the line, so the agent learns at its next start.
+After a move back it also learns from an error: a waiting `runpane next` ends with it, and
+until Pane restarts or the setting is on again, `next` and `ask` give it instead of moving
+the Session. `next` still hands over unread events first.
+
+Work in progress carries on across the move, in both directions:
+
+- A worker's report reaches a `watch` that still runs, the inbox and, on the new
+  commands, the events. The guide says to act on it once.
+- An answer goes to the `notify` call that still waits. With none waiting it is an event
+  on the new commands, and a typed line on the old ones.
+- Inbox items from before stay there; the guide says to run `runpane inbox` once.
+- Events still unread when a Session moves back are typed about and read with `runpane next`.
 
 ## Terminal and Files
 

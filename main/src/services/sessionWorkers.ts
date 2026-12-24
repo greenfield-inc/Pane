@@ -4,6 +4,7 @@ import type { RunpaneWorkspaceEntry } from '../../../shared/types/runpaneOrchest
 import type { ChatTabStatus, ChatTurnTime } from '../../../shared/types/chatTab';
 import type { TerminalAgentReport } from '../../../shared/types/panels';
 import type { CliAgentType } from './agents/agentIdentity';
+import { agentFarmProfileOf } from './sessionMove/rules';
 import { USAGE_LIMIT_WORDS, usageLimitNotice } from './agents/agentScreenSignature';
 
 /**
@@ -51,12 +52,18 @@ export function nameWorkers(names: Record<string, string>, panes: readonly Worke
     const base = slug(pane.name) || 'worker';
     for (const tab of pane.tabs) {
       if (next[tab.panelId]) continue;
-      const name = freeName(pane.tabs.some(other => next[other.panelId]) ? slug(`${base}-${tab.title}`) : base, taken);
+      const name = freeName(pane.tabs.some(other => next[other.panelId]) ? slug(`${base}-${tabLabel(tab.title)}`) : base, taken);
       next = { ...next, [tab.panelId]: name };
       taken.add(name);
     }
   }
   return next;
+}
+
+/** What sets a tab apart in its Pane: its title, but a title that is only its launch command says no more than the profile in it. */
+function tabLabel(title: string): string {
+  const profile = agentFarmProfileOf(title, true)?.split('/').at(-1);
+  return profile ?? (/^['"]?(?:[~.]?\/|agent-farm\b)/u.test(title) ? '' : title);
 }
 
 export function freeName(base: string, taken: ReadonlySet<string>): string {

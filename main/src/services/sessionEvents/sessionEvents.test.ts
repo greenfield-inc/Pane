@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { commandsChangedLine } from '../../../../shared/paneNotice';
 import type { AgentMessageParty } from '../../../../shared/types/agentMessages';
 import { AgentMessageStore } from '../agentMessages/agentMessageStore';
 import { AGAIN_MS, GROUP_MS, HANDED_MS, MAX_BYTES, NOTICE, SessionEvents, TAKEN_MS, type SessionEventsHost } from './sessionEvents';
@@ -17,7 +18,8 @@ class FakeHost implements SessionEventsHost {
   resumes = 0;
   gate: Promise<void> | undefined;
   getsEvents = () => this.on;
-  askedForEvents = () => true;
+  open = true;
+  isOpen = () => this.open;
   sessionOf = (panelId: string) => this.on && panelId === this.tab ? SHOP : undefined;
   orchestratorPanel = () => this.tab;
   orchestrator = (): AgentMessageParty => ({ panelId: this.tab, paneId: 'chat', sessionId: SHOP, name: 'the "Shop" Session orchestrator', orchestrator: true });
@@ -268,6 +270,73 @@ describe('SessionEvents', () => {
     events.dropAnswer('card-1:2:');
     events.dropAnswer('card-2:1:');
     expect(await texts()).toEqual(['reply: Q-1 → "why?"', 'correction: Q-1 → "No"']);
+  });
+
+  describe('when the Session\'s commands change', () => {
+    it('tells a running orchestrator once, before its events, and never over what is in its box or in a paused tab', async () => {
+      host.shows = 'other';
+      await events.tellCommandsChanged([SHOP]);
+      host.shows = 'empty';
+      host.paused = true;
+      await later();
+      expect(host.typed).toEqual([]);
+      host.paused = false;
+      report('search', 'done');
+      await later();
+      expect(host.typed.map(({ text }) => text)).toEqual([commandsChangedLine(true)]);
+      await later();
+      await later(AGAIN_MS);
+      expect(host.typed.map(({ text }) => text)).toEqual([commandsChangedLine(true), NOTICE, NOTICE]);
+    });
+
+    it('starts no agent for it, and leaves one that isn\'t running to read AGENTS.md at its start', async () => {
+      host.down = true;
+      await events.tellCommandsChanged([SHOP]);
+      host.down = false;
+      await later();
+      expect([host.resumes, host.typed]).toEqual([0, []]);
+    });
+
+    it('says only what is true now when it changes back before the line went, and tries a failed Enter again', async () => {
+      host.result = 'busy';
+      await events.tellCommandsChanged([SHOP]);
+      host.on = false;
+      host.result = 'delivered';
+      await events.tellCommandsChanged([SHOP]);
+      await later(AGAIN_MS);
+      expect(host.typed).toEqual([{ panelId: 'boss', text: commandsChangedLine(false) }]);
+    });
+
+    it('still gets it to read what came in before it moved back', async () => {
+      events.recordCardLine('boss', 'card-1', 'answer: Q-4 → "Search" (by you)');
+      host.on = false;
+      await events.tellCommandsChanged([SHOP]);
+      await later();
+      expect(host.typed.map(({ text }) => text)).toEqual([commandsChangedLine(false), NOTICE]);
+      expect(events.hasUnread(SHOP)).toBe(true);
+      expect(await texts()).toEqual(['answer: Q-4 → "Search" (by you)']);
+    });
+
+    it('ends a waiting next when the Session stops getting events, also where Pane can\'t type', async () => {
+      host.result = 'unsupported';
+      const waiting = events.next(SHOP, 60_000);
+      host.on = false;
+      events.arrived();
+      await expect(waiting).rejects.toMatchObject({ code: 'ERR_EVENTS_MOVED_BACK' });
+    });
+
+    it('refuses the new commands after a move back, told or not, until it is moved again', async () => {
+      const refuse = () => events.refuseMovedBack(SHOP);
+      expect(refuse).not.toThrow();
+      host.on = false;
+      await events.tellCommandsChanged([SHOP]);
+      expect(host.typed).toHaveLength(1);
+      expect(refuse).toThrow(expect.objectContaining({ code: 'ERR_EVENTS_MOVED_BACK' }));
+      expect(refuse).toThrow();
+      host.on = true;
+      await events.tellCommandsChanged([SHOP]);
+      expect(refuse).not.toThrow();
+    });
   });
 
   /** What `runpane next` prints, in its longer form. */

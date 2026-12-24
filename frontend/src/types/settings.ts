@@ -145,6 +145,7 @@ export type SettingsSettingId =
   | 'notes'
   | 'session-groups'
   | 'session-workers'
+  | 'session-workers-existing'
   | 'approval-comments'
   | 'remote-screen'
   | 'remote-screen-computers'

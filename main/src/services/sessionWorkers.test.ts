@@ -21,6 +21,12 @@ describe('worker names', () => {
     });
   });
 
+  it('leaves a launch command out of a name, but for its profile', () => {
+    const titled = (...titles: string[]) => [{ name: 'Checkout', tabs: titles.map((title, index) => ({ panelId: `${index}`, title })) }];
+    expect(Object.values(nameWorkers({}, titled('Claude', 'agent-farm run shop/reviewer:codex', '/opt/tools/bin/agent-farm…', '~/bin/agent --fast', 'QA / phone'))))
+      .toEqual(['checkout', 'checkout-reviewer', 'checkout-2', 'checkout-3', 'checkout-qa-phone']);
+  });
+
   it('keeps a name when the Pane is renamed, and never gives a closed tab\'s name to another worker', () => {
     const before = nameWorkers({}, [pane('Login', 'a:Claude')]);
     expect(nameWorkers(before, [pane('Something else', 'a:Claude')])).toBe(before);

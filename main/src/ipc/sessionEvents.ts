@@ -4,6 +4,7 @@ import { leadingQn } from '../../../shared/leadingQn';
 import type { AskCardResult, SessionNextResult } from '../../../shared/types/sessionEvents';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { paneCommandCaller, paneCommandSignal, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { sessionGetsEvents } from '../services/sessionEvents/sessionEventsHost';
 import type { NotifyService } from '../services/notify/notifyService';
 import type { AppServices } from './types';
 
@@ -17,13 +18,14 @@ const postedSchema = boundary.object({
   warnings: boundary.optional(boundary.array(boundary.string)),
 });
 
-/** The Session whose orchestrator calls; from its first call on, it gets events. With the switch off, `next` still reads what was recorded. */
+/** The Session whose orchestrator calls; from its first call on, it gets events. Where it gets none now, `next` still reads what was recorded. */
 async function requireEventSession(services: Pick<AppServices, 'configManager' | 'orchestrationSessionManager' | 'sessionEvents'>, reads = false): Promise<string> {
   const manager = services.orchestrationSessionManager;
   const caller = paneCommandCaller();
   const session = caller?.panelId ? manager?.todoSessionOfPanel(caller.panelId, caller.paneId) : undefined;
   const on = services.configManager.getConfig().sessionWorkersEnabled === true;
-  if (!manager || !on && !(reads && session && services.sessionEvents?.hasUnread(session.sessionId))) {
+  const leftover = reads && session !== undefined && services.sessionEvents?.hasUnread(session.sessionId) === true;
+  if (!manager || !on && !leftover) {
     throw new PaneError('ERR_EVENTS_OFF', 'Session events are off on this computer. Nothing was changed.',
       'Use runpane watch, inbox and notify, or ask the person to turn on Settings > Advanced > Experimental > Sessions: Branches and Workers.');
   }
@@ -34,7 +36,10 @@ async function requireEventSession(services: Pick<AppServices, 'configManager' |
       : 'This command runs in a Session\'s orchestrator tab, and this is not one. Nothing was changed.',
     'A worker tells its orchestrator something with runpane report.');
   }
-  if (on) await manager.turnOnEvents(current.id);
+  if (sessionGetsEvents(services, current.id) || leftover) return current.id;
+  services.sessionEvents?.refuseMovedBack(current.id);
+  await manager.turnOnEvents(current.id);
+  void services.sessionEvents?.tellCommandsChanged([current.id]);
   return current.id;
 }
 
