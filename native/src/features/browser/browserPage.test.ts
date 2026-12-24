@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ListeningPortsSnapshot } from '@shared/types/listeningPorts';
 
-import { browserPage, handOffSrc, htmlFromBase64, openingSrc, relayBrowserPage, reloadFile, splitAddress } from './browserPage';
+import { browserPage, handOffSrc, htmlFromBase64, onTailnet, openingSrc, relayBrowserPage, reloadFile, splitAddress } from './browserPage';
 
 const on: ListeningPortsSnapshot = {
   host: 'studio-mac',
@@ -14,6 +14,10 @@ const on: ListeningPortsSnapshot = {
   phone: { state: 'on', filesUrl: 'https://studio-mac.tail1.ts.net:44300' },
 };
 const off: ListeningPortsSnapshot = { ...on, phone: { state: 'off', reason: 'a password protects this computer' } };
+
+it('knows an address on a tailnet by its host, not by what else is in it', () => {
+  expect(['https://studio-mac.tail1.ts.net:44301/', 'https://example.com/?from=a.ts.net', 'https://a.ts.net.example.com/', 'no address'].map(onTailnet)).toEqual([true, false, false, false]);
+});
 
 describe('browserPage', () => {
   it('loads a dev server through its phone address, and opens the same address in Safari', () => {

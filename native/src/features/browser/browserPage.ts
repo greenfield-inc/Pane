@@ -116,6 +116,15 @@ export function openingSrc(src: string, tab: Pick<PageLeft, 'tab' | 'reopenedAt'
   return left.src === src ? left.url : src;
 }
 
+/** Whether `address` is on a tailnet, where nothing answers a phone without Tailscale. */
+export function onTailnet(address: string): boolean {
+  try {
+    return new URL(address).hostname.endsWith('.ts.net');
+  } catch {
+    return false;
+  }
+}
+
 /** The address's host and the rest, so the row can show the path dimmed. A scheme is dropped. */
 export function splitAddress(address: string): [string, string] {
   const bare = address.replace(/^[a-z]+:\/\//i, '');

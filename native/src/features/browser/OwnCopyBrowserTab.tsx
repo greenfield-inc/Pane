@@ -20,7 +20,7 @@ import { copyStatus, driverAction } from './browserStream';
 import { browserChannels } from './useBrowserStream';
 import { AddressAsker, type AddressFailure } from './addressAsker';
 import { GoogleSignInLine } from './GoogleSignInLine';
-import { browserPage, handOffSrc, htmlFromBase64, openingSrc, relayBrowserPage, reloadFile, splitAddress, type BrowserPage, type PageLeft } from './browserPage';
+import { browserPage, handOffSrc, htmlFromBase64, onTailnet, openingSrc, relayBrowserPage, reloadFile, splitAddress, type BrowserPage, type PageLeft } from './browserPage';
 import { StateScreen } from '../tabs/StateScreen';
 import { usePorts } from './usePorts';
 
@@ -232,7 +232,7 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
             />
             {failed ? (
               <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>
-                {page.src.includes('.ts.net') && !loadError?.answered ? (
+                {onTailnet(page.src) && !loadError?.answered ? (
                   <StateScreen
                     testID="browser-tailscale"
                     icon={{ ios: 'shield', android: 'shield' }}
