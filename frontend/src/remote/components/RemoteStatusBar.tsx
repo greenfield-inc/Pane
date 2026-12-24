@@ -5,6 +5,7 @@ import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { ListTodo, LogOut, Menu } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '../../../../shared/types/remoteDaemon';
+import { sessionWhenShort } from '../../../../shared/utils/sessionWhen';
 
 interface RemoteStatusBarProps {
   profile: RemotePaneConnectionProfile;
@@ -39,7 +40,10 @@ export const RemoteStatusBar = memo(function RemoteStatusBar({
   // Through Pane's servers, the connection bar under this header says what is wrong in plain words;
   // the client's own reason (a dropped stream, a refused token) stays out of the header.
   const relay = profile.relay !== undefined;
-  const lastError = relay && !connected ? null : reportedError;
+  // While a direct connection retries, that reason is a raw one ("Failed to fetch"): the computer isn't answering.
+  const retrying = !relay && status === 'reconnecting' && reportedError !== null;
+  const lastError = retrying || (relay && !connected) ? null : reportedError;
+  const unreachable = retrying && !updateIntent;
   // A refused token only stops a relay connection: retrying cannot help, a new code does.
   const canRetry = status === 'reconnecting' || (status === 'error' && !relay);
   // `error` is a settled state and stays still; only the two states where the
@@ -99,8 +103,8 @@ export const RemoteStatusBar = memo(function RemoteStatusBar({
             {readOnly && <ReadOnlyPill />}
           </p>
           <p className="truncate text-xs text-text-tertiary">
-            {lastError || (updateIntent ? `Updating remote Pane. Session saved; reconnecting automatically. Operation ${updateIntent.id}, checkpoint confirmed.` : hostDetail)}
-            {lastSeenAt ? ` · seen ${formatLastSeen(lastSeenAt)}` : ''}
+            {lastError || (updateIntent ? `Updating remote Pane. Session saved; reconnecting automatically. Operation ${updateIntent.id}, checkpoint confirmed.` : unreachable ? 'Computer not reachable' : hostDetail)}
+            {lastSeenAt ? (unreachable ? `, last seen ${sessionWhenShort(Date.parse(lastSeenAt), Date.now())}` : ` · seen ${formatLastSeen(lastSeenAt)}`) : ''}
           </p>
         </div>
       </div>

@@ -489,6 +489,12 @@ export function parseRunpaneArgs(argv: string[]): ParsedArgs {
   const workspaceMachine = takeWorkspaceMachine(args);
   const matched = matchCommand(args);
   if (!matched) {
+    const group = RUNPANE_CONTRACT.commands.filter(command => command.name.startsWith(`${first} `));
+    if (group.length > 0) {
+      const problem = args[1] && !args[1].startsWith('-') ? `Unknown ${first} command: ${args[1]}` : `runpane ${first} needs a command.`;
+      const commands = first in RUNPANE_CONTRACT.help.npm ? helpText(first, todosOn()) : ['Commands:', ...group.map(command => `  runpane ${command.name}`)].join('\n');
+      throw new Error(`${problem}\n\n${commands}`);
+    }
     throw new Error(`Unknown command: ${first}\n\n${helpText(undefined, todosOn())}`);
   }
 

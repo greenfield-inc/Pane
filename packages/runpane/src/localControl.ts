@@ -101,7 +101,7 @@ interface OrchestrationSessionRecord {
   /** Set while snoozed: it wakes at `until` and sends `message`. */
   snooze?: { until: string; message?: string; at: string };
   /** Messages Pane sends the Session's agent once (`at`) or on a schedule (`cron`), each with who set it and its last runs, newest first. */
-  triggers?: Array<{ id: string; name: string; prompt: string; cron?: string; at?: string; setBy?: { by: string; at: string; agent?: string; why?: string }; scheduleText?: string; enabled: boolean; compact?: true; compactMessage?: string; nextRunAt?: string; runs: Array<{ at: string; status: string; detail: string }> }>;
+  triggers?: Array<{ id: string; name: string; prompt: string; cron?: string; at?: string; setBy?: { by: string; at: string; agent?: string; why?: string }; scheduleText?: string; enabled: boolean; compact?: true; compactMessage?: string; nextRunAt?: string; waiting?: { at: string }; runs: Array<{ at: string; status: string; detail: string }> }>;
   /** When its Claude agent checks back by itself. */
   checkBack?: { at: string; reason?: string };
   /** Its Session Group, if any. */
@@ -1681,6 +1681,7 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
     id: boundary.nonEmptyString, name: boundary.string, prompt: boundary.string, cron: boundary.optional(boundary.string), at: boundary.optional(boundary.string), scheduleText: boundary.optional(boundary.string),
     setBy: boundary.optional(boundary.object({ by: boundary.string, at: boundary.string, agent: boundary.optional(boundary.string), why: boundary.optional(boundary.string) })),
     enabled: boundary.boolean, compact: boundary.optional(boundary.literal(true)), compactMessage: boundary.optional(boundary.string), nextRunAt: boundary.optional(boundary.string),
+    waiting: boundary.optional(boundary.object({ at: boundary.string })),
     runs: boundary.array(boundary.object({ at: boundary.string, status: boundary.string, detail: boundary.string })),
   }))),
   checkBack: boundary.optional(boundary.object({ at: boundary.nonEmptyString, reason: boundary.optional(boundary.string) })),
@@ -2949,6 +2950,10 @@ function printSessionResult(result: RunpaneSessionResult, json: boolean, action:
   if (effective) console.log(`  profile: ${effective.ref} (${effective.source === 'agentProfile' ? 'the Session\'s profile' : effective.source === 'lead-tab' ? 'what its lead tab starts' : 'the agent on its own'})`);
   const ignored = result.session.launchCommandIgnored;
   if (ignored) console.log(`  launchCommand names ${ignored.ref}, which nothing starts; to run it: ${ignored.next}`);
+  for (const trigger of result.session.triggers ?? []) {
+    const when = !trigger.enabled ? 'paused' : trigger.nextRunAt ? `next ${trigger.nextRunAt}` : trigger.waiting ? 'waiting to be sent' : 'did not run';
+    console.log(`  trigger: ${trigger.name} (${trigger.id}) ${trigger.scheduleText ?? trigger.cron ?? 'Once'}, ${when}`);
+  }
   if (result.panes) {
     console.log(`  archived ${result.panes.archivedPaneIds.length} Pane(s)`);
     for (const pane of result.panes.keptPanes) console.log(`  kept open: ${pane.name} (${pane.paneId}) ${pane.code}; check it with \`runpane panes archive --pane ${pane.paneId} --dry-run\``);

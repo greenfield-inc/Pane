@@ -543,6 +543,9 @@ def print_session_result(result: Dict[str, Any], as_json: bool, action: str) -> 
     ignored = session.get("launchCommandIgnored")
     if ignored:
         print(f"launchCommand names {ignored.get('ref')}, which nothing starts; to run it: {ignored.get('next')}")
+    for trigger in session.get("triggers") or []:
+        when = "paused" if not trigger.get("enabled") else f"next {trigger['nextRunAt']}" if trigger.get("nextRunAt") else "waiting to be sent" if trigger.get("waiting") else "did not run"
+        print(f"Trigger: {trigger.get('name')} ({trigger.get('id')}) {trigger.get('scheduleText') or trigger.get('cron') or 'Once'}, {when}")
     panes = result.get("panes")
     if panes:
         print(f"Archived {len(panes.get('archivedPaneIds', []))} Pane(s)")
