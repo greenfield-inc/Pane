@@ -71,7 +71,8 @@ struct WatchSnapshot: Equatable {
   var needs: Int?
   var working: Int?
   var ready: Int?
-  /// Why the iPhone can't say that nothing waits, while `needs` is nil: "A computer is offline".
+  /// Why the iPhone can't say that nothing more waits: "A computer is offline".
+  /// Set whenever a computer didn't say, also beside questions known to wait.
   var unsure: String?
   var waiting: [WatchQuestion]
   /// The first few Panes at work and the first few ready to look at.
@@ -200,31 +201,38 @@ extension WatchSnapshot {
     return short == "now" ? short : "\(short) ago"
   }
 
-  /// Nothing waits on the person, and the iPhone vouches for that count.
-  var allClear: Bool {
-    state == .ready && needs == 0
+  /// Nothing waits on the person, and the iPhone vouched for that within the hour.
+  func allClear(now: Date) -> Bool {
+    state == .ready && needs == 0 && !isAmber(now: now)
+  }
+
+  /// The count that needs you, or nil for a zero the iPhone no longer vouches for.
+  func knownNeeds(now: Date) -> Int? {
+    needs == 0 && !allClear(now: now) ? nil : needs
+  }
+
+  /// With no question left to show: why something may wait all the same, in
+  /// place of "All clear". Nil when nothing does.
+  func doubt(now: Date) -> String? {
+    guard state == .ready else { return nil }
+    if let unsure { return unsure }
+    if needs == nil || unreachableSince != nil { return "Can't reach your computer" }
+    return isStale(now: now) ? "Not up to date" : nil
   }
 
   /// "3 need you · 4 working", for the line above the time and for VoiceOver.
-  var summary: String {
+  /// Once the data is old its age takes the working count's place, so the
+  /// line still fits above the time: "3 need you · 2 h ago".
+  func datedSummary(now: Date) -> String {
     switch state {
     case .unpaired: return "No computer paired"
     case .loading: return "Open Pane on iPhone"
     case .ready:
-      let first = needs.map { $0 == 0 ? "All clear" : ($0 == 1 ? "1 needs you" : "\($0) need you") }
-      let second = working.map { "\($0) working" }
-      let parts = [first, second].compactMap { $0 }
-      return parts.isEmpty ? "Can't reach your computer" : parts.joined(separator: " · ")
+      let known = knownNeeds(now: now).map { $0 == 0 ? "All clear" : ($0 == 1 ? "1 needs you" : "\($0) need you") }
+      let first = known ?? doubt(now: now) ?? "Not up to date"
+      let second = isAmber(now: now) ? ageText(now: now) : working.map { "\($0) working" }
+      return [first, second].compactMap { $0 }.joined(separator: " · ")
     }
-  }
-
-  /// The summary, ending with the data's age once it is old: "3 need you ·
-  /// 2 h ago". The age takes the working count's place, so the line still
-  /// fits above the time.
-  func datedSummary(now: Date) -> String {
-    guard isAmber(now: now), let age = ageText(now: now), let needs else { return summary }
-    let first = needs == 0 ? "All clear" : (needs == 1 ? "1 needs you" : "\(needs) need you")
-    return "\(first) · \(age)"
   }
 }
 

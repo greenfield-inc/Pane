@@ -136,14 +136,14 @@ struct WatchCircular: View {
   }
 
   @ViewBuilder private func centre(side: CGFloat) -> some View {
-    if snapshot.allClear {
+    if snapshot.allClear(now: now) {
       WatchGlyph(kind: .ready, size: side * 0.3, look: look)
     } else if snapshot.state == .ready {
-      Text(watchCountText(snapshot.needs))
+      Text(watchCountText(snapshot.knownNeeds(now: now)))
         .font(.system(size: side * 0.42, weight: .bold, design: .rounded))
         .minimumScaleFactor(0.6)
         .lineLimit(1)
-        .foregroundStyle(snapshot.needs == nil ? look.muted : look.needs)
+        .foregroundStyle(snapshot.knownNeeds(now: now) == nil ? look.muted : look.needs)
         .widgetAccentable()
         .padding(.horizontal, side * 0.2)
     } else {
@@ -169,14 +169,14 @@ struct WatchCorner: View {
 
   var body: some View {
     Group {
-      if snapshot.allClear {
+      if snapshot.allClear(now: now) {
         WatchGlyph(kind: .ready, size: 20, look: look)
       } else {
-        Text(snapshot.state == .ready ? watchCountText(snapshot.needs) : "–")
+        Text(snapshot.state == .ready ? watchCountText(snapshot.knownNeeds(now: now)) : "–")
           .font(.system(size: 25, weight: .bold, design: .rounded))
           .minimumScaleFactor(0.6)
           .lineLimit(1)
-          .foregroundStyle(snapshot.state == .ready && snapshot.needs != nil ? look.needs : look.muted)
+          .foregroundStyle(snapshot.state == .ready && snapshot.knownNeeds(now: now) != nil ? look.needs : look.muted)
           .widgetAccentable()
       }
     }
@@ -229,7 +229,7 @@ struct WatchRectangular: View {
   private var counts: some View {
     HStack(spacing: 10) {
       // Amber is for something waiting: a zero is drawn like the other counts.
-      count(.needs, snapshot.needs, snapshot.needs == 0 ? look.text : look.needs, "need you")
+      count(.needs, snapshot.knownNeeds(now: now), snapshot.needs == 0 ? look.text : look.needs, "need you")
         .widgetAccentable()
       count(.working, snapshot.working, look.text, "working")
       count(.ready, snapshot.ready, look.text, "ready")
@@ -252,10 +252,10 @@ struct WatchRectangular: View {
       // Anyone near the wrist could read a question, so the watch hides it
       // when it is locked and on the always-on face.
       line(top.question.isEmpty ? top.from : top.question, look.text).privacySensitive()
-    } else if snapshot.allClear {
+    } else if snapshot.allClear(now: now) {
       line("All clear", look.ready)
-    } else if snapshot.needs == nil {
-      line(snapshot.unsure ?? "Can't reach your computer", look.text)
+    } else if snapshot.knownNeeds(now: now) == nil {
+      line(snapshot.doubt(now: now) ?? "Not up to date", look.text)
     } else {
       line("Open Pane to answer", look.text)
     }
@@ -320,7 +320,7 @@ struct WatchCard: View {
     } else if hidden > 0 {
       VStack(alignment: .leading, spacing: 1) {
         Text("Sent").font(.system(size: 15, weight: .semibold)).foregroundStyle(look.ready).widgetAccentable()
-        Text("Nothing else needs you").font(.system(size: 13)).foregroundStyle(look.text).lineLimit(1)
+        Text(snapshot.doubt(now: now) ?? "Nothing else needs you").font(.system(size: 13)).foregroundStyle(look.text).lineLimit(1)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     } else {

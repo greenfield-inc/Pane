@@ -73,7 +73,7 @@ private struct ListParts {
   /// "Updated 3 min ago", amber once the data is old.
   @ViewBuilder func footer(_ snapshot: WatchSnapshot, now: Date) -> some View {
     if let age = snapshot.ageText(now: now) {
-      Text(snapshot.needs == nil ? "Can't reach your computer · \(age)" : (age == "now" ? "Updated now" : "Updated \(age)"))
+      Text(snapshot.needs == nil && snapshot.unsure == nil ? "Can't reach your computer · \(age)" : (age == "now" ? "Updated now" : "Updated \(age)"))
         .font(.system(size: 13))
         .foregroundStyle(snapshot.isAmber(now: now) ? look.needs : look.muted)
         .padding(.top, 2)
@@ -144,8 +144,8 @@ struct RecentsView: View {
       VStack(alignment: .leading, spacing: 5) {
         if allClear {
           AnswerBanner(model: model, question: nil, now: now, look: look)
-          if snapshot.needs == nil {
-            Text(snapshot.unsure ?? "Can't reach your computer").font(.system(size: 17, weight: .semibold)).foregroundStyle(look.text)
+          if let doubt = snapshot.doubt(now: now) {
+            Text(doubt).font(.system(size: 17, weight: .semibold)).foregroundStyle(look.text)
           } else {
             Text("All clear").font(.system(size: 17, weight: .semibold)).foregroundStyle(look.ready)
           }

@@ -123,7 +123,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
     state: 'ready',
     unreachable,
     counts,
-    unsure: counts.needs === null && waiting.length === 0 && unheard ? unsureWords(lost ?? unheard) : null,
+    unsure: unheard ? unsureWords(lost ?? unheard) : null,
     machines: computers.map(computer => machineLine(computer, { lost: computer.feed === lost, needs: rowsOn(asking, computer.feed.key) + rowsOn(waitingInTerminal, computer.feed.key), working: tilePanes(panes.filter(row => row.machineKey === computer.feed.key), 'working').length, now, clock })),
     pinned: pinnedRows,
     recent: opened.slice(0, ROWS).map(paneRow),
@@ -139,7 +139,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
 
 const TERMINAL_WAIT = 'Waiting in its terminal';
 
-/** Why the phone can't say that nothing waits. */
+/** Why the phone can't say that nothing more waits. */
 const unsureWords = (feed: MachineFeed) => (feed.offlineSince !== undefined || feed.snapshot === undefined
   ? { text: `Can't reach ${feed.name}`, locked: 'A computer is offline' }
   // The reason first: a long name is cut at its end.

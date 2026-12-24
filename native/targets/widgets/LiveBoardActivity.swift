@@ -250,7 +250,7 @@ private struct LiveBoardLine: View {
       }
     } else if board.state == "offline" {
       // Which computer is offline is in the header, hidden while locked; never a name here.
-      Text("Can't reach your computers")
+      Text("Can't check every computer")
         .font(look.font(.body))
         .foregroundStyle(look.muted)
         .lineLimit(1)
@@ -291,7 +291,7 @@ private struct LiveBoardSmall: View {
           small(board.counts?.pinned, nil)
         }
         // No computer's name: the watch shows this card while locked too.
-        Text(stale ? "No update since \(board.updatedClock)" : board.state == "clear" ? "All clear" : board.offline != nil ? "A computer is offline" : "Working")
+        Text(stale ? "No update since \(board.updatedClock)" : board.state == "clear" ? "All clear" : board.offline != nil ? "Can't check every computer" : "Working")
           .font(look.font(.label))
           .foregroundStyle(stale ? look.needs : look.muted)
           .lineLimit(1)

@@ -203,9 +203,9 @@ export interface WidgetSnapshot {
    */
   counts: { all: number | null; needs: number | null; working: number | null; ready: number | null; pinned: number | null };
   /**
-   * Set while nothing is known to wait but a computer didn't say (`counts.needs` is null): what the
-   * Needs you widget says in place of "All clear", and in `locked` with no computer named, for the
-   * lock screen and the Watch. Builds from before runtime 1.25 don't read it.
+   * Set when a computer didn't say what waits on it: what the Needs you widget says in place of
+   * "All clear" while nothing is known to wait, and in `locked` with no computer named, for the lock
+   * screen and the Watch. Builds from before runtime 1.25 don't read it.
    */
   unsure: { text: string; locked: string } | null;
   /** Saved computers in saved order. */
