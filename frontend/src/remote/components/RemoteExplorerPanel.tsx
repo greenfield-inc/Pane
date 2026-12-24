@@ -18,7 +18,7 @@ interface RemoteExplorerPanelProps {
   sessionId: string;
   /** The host's phone addresses; media previews load from its files address. */
   ports: ListeningPortsSnapshot | null;
-  onError(message: string): void;
+  onError(message: string | null): void;
 }
 
 const TOOL_BUTTON = 'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-40';
@@ -65,6 +65,7 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
   }, [loadFolder]);
 
   const toggleFolder = (path: string) => {
+    onError(null);
     const next = new Set(expanded);
     if (next.has(path)) {
       next.delete(path);
@@ -76,6 +77,7 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
   };
 
   const refresh = async () => {
+    onError(null);
     setRefreshing(true);
     // Collapsed folders load again when next opened.
     setFolders(previous => Object.fromEntries(Object.entries(previous).filter(([path]) => path === '' || expanded.has(path))));
@@ -281,7 +283,7 @@ function MediaFileView({ file, kind, media, onBack, onError }: {
   kind: FilePreviewKind;
   media: { url: string } | { reason: string };
   onBack(): void;
-  onError(message: string): void;
+  onError(message: string | null): void;
 }) {
   const url = 'url' in media ? media.url : null;
   // Kept by address, so a new files address after phone pages recover loads again.
@@ -290,6 +292,7 @@ function MediaFileView({ file, kind, media, onBack, onError }: {
   const setFailed = () => setFailedUrl(url);
   const openOutside = () => {
     if (!url) return;
+    onError(null);
     if (isNativeMobile()) openNativeExternalUrl(url).catch(() => onError('Could not open the file outside Pane.'));
     else window.open(url, '_blank', 'noopener,noreferrer');
   };

@@ -1,3 +1,4 @@
+import { panelCloseSuccessor } from '../utils/panel-close-successor';
 import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { ResourcesView } from './machineHealth/ResourcesView';
 import { useRef, useEffect, useState, memo, useMemo, useCallback } from 'react';
@@ -1038,9 +1039,7 @@ export const SessionView = memo(() => {
           // active tab; closing a background tab keeps the current one
           // (matching VS Code).
           if (group && group.activePanelId === panel.id) {
-            const remainingInGroup = group.panelIds.filter(id => id !== panel.id);
-            const panelIndex = group.panelIds.indexOf(panel.id);
-            const nextInGroup = remainingInGroup[Math.min(panelIndex, remainingInGroup.length - 1)];
+            const nextInGroup = panelCloseSuccessor(group.panelIds, group.activePanelId, panel.id);
             if (nextInGroup) {
               // Update the group's activePanelId
               function fixActive(node: SessionPanelLayout['root']): SessionPanelLayout['root'] {
@@ -1061,18 +1060,18 @@ export const SessionView = memo(() => {
         }
       } else {
         // Fallback: no layout, use old logic
-        const panelIndex = sessionPanels.findIndex(p => p.id === panel.id);
-        const nextPanel = sessionPanels[panelIndex + 1] || sessionPanels[panelIndex - 1];
-        if (nextPanel) {
-          setActivePanelInStore(sid, nextPanel.id);
-          await panelApi.setActivePanel(sid, nextPanel.id);
+        const activeId = currentActivePanel?.id;
+        const nextId = panelCloseSuccessor(tabBarPanels.map(p => p.id), activeId, panel.id);
+        if (nextId && nextId !== activeId) {
+          setActivePanelInStore(sid, nextId);
+          await panelApi.setActivePanel(sid, nextId);
         }
       }
 
       // Delete on backend
       await panelApi.deletePanel(panel.id);
     },
-    [activeSession, sessionPanels, removePanel, setActivePanelInStore, applyLayout]
+    [activeSession, currentActivePanel, tabBarPanels, removePanel, setActivePanelInStore, applyLayout]
   );
 
   const handlePanelCreate = useCallback(
@@ -1521,6 +1520,7 @@ export const SessionView = memo(() => {
   }, []);
 
   const hook = useSessionView(activeSession);
+  const activeSessionIdRef = useCommittedRef(activeSession?.id);
 
   // Handler to open set tracking dialog
   const handleOpenSetTracking = async () => {
@@ -1531,8 +1531,8 @@ export const SessionView = memo(() => {
         API.sessions.getRemoteBranches(activeSession.id),
         API.sessions.getUpstream(activeSession.id)
       ]);
-      // Guard against stale responses if session changed during async call
-      if (activeSession.id !== sessionIdAtStart) return;
+      // The person may have opened another Pane while Git answered.
+      if (activeSessionIdRef.current !== sessionIdAtStart) return;
       if (branchesResponse.success && branchesResponse.data) {
         setRemoteBranches(branchesResponse.data);
       }
@@ -1547,9 +1547,10 @@ export const SessionView = memo(() => {
 
   const handleSelectUpstream = async (branch: string) => {
     if (!activeSession) return;
+    const sessionIdAtStart = activeSession.id;
     setShowSetTrackingDialog(false);
     const success = await hook.handleSetUpstream(branch);
-    if (success) {
+    if (success && activeSessionIdRef.current === sessionIdAtStart) {
       setCurrentUpstream(branch);
     }
   };
@@ -1805,8 +1806,8 @@ export const SessionView = memo(() => {
         onClick: hook.handleGitStashPop,
         disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !hook.hasStash,
         variant: 'default' as const,
-        description: hook.hasStash ? 'Apply and remove most recent stash' : 'No stash to pop',
-        disabledReason: busyReason ?? (hook.hasStash ? undefined : 'No stash to pop'),
+        description: hook.hasStash ? 'Apply and remove the newest stash made on this branch' : 'No stash made on this branch',
+        disabledReason: busyReason ?? (hook.hasStash ? undefined : 'No stash made on this branch'),
       },
       // --- Commit & push ---
       {

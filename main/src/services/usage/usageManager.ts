@@ -1,13 +1,15 @@
 import { existsSync } from 'fs';
 import { createPausableInterval, type PausableInterval } from '../../utils/pausableInterval';
+import { mapWithConcurrency } from '../../utils/concurrency';
 import { stat } from 'fs/promises';
 import { homedir } from 'os';
 import { join } from 'path';
 import { glob } from 'glob';
 import { databaseService } from '../database';
-import { UsageRepository } from './usageRepository';
+import { UsageRepository, type UsageFileCursor } from './usageRepository';
 import { UsageAggregator, resolveReportRange } from './usageAggregator';
 import { isFileUnchanged, resolveStartOffset, scanJsonlFile } from './jsonlScanner';
+import type { CodexContextSnapshot } from './usageParser';
 import { getPricingSource } from './modelPricing';
 import { OpenRouterPriceProvider } from './openRouterPriceProvider';
 import { getAppDirectory } from '../../utils/appDirectory';
@@ -19,6 +21,7 @@ import {
   DEFAULT_USAGE_RANGE_DAYS,
   USAGE_PARSER_VERSION,
   USAGE_RETENTION_DAYS,
+  type UsageEvent,
   type UsageIndexStatus,
   type UsageByPaneReport,
   type UsageProvider,
@@ -43,9 +46,30 @@ interface PaneCostsReport {
 
 /** Yield to the event loop every N files so a first scan never blocks the UI. */
 const YIELD_EVERY_FILES = 25;
+/** Bounded concurrency for parallel file stat checks and transcript JSONL scans. */
+const STAT_CONCURRENCY = 16;
+const SCAN_CONCURRENCY = 6;
 /** Complete discovery runs even when CLI transcript roots do not exist yet. */
 const USAGE_POLL_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface PendingFileCommit {
+  cursor: UsageFileCursor;
+  events: Array<{ event: UsageEvent; byteOffset: number }>;
+  nowMs: number;
+  replaceExisting: boolean;
+  rateLimits: UsageRateLimitSample[];
+}
+
+interface PendingFileScan {
+  path: string;
+  provider: UsageProvider;
+  sizeBytes: number;
+  mtimeMs: number;
+  startOffset: number;
+  seedContext: CodexContextSnapshot | null;
+  replaceExisting: boolean;
+}
 
 function transcriptRoots(): TranscriptRoot[] {
   const home = homedir();
@@ -239,38 +263,95 @@ export class UsageManager {
   private async runFullScan(generation: number): Promise<void> {
     this.status = { ...this.status, scanning: true, lastScanStartedMs: Date.now(), filesScanned: 0, filesTotal: 0 };
     let scanError: string | null = null;
+    const recordError = (filePath: string, message: string): void => {
+      if (scanError === null) {
+        scanError = message;
+        console.warn(`[Usage] Skipped ${filePath}:`, scanError);
+      }
+    };
 
     try {
       const roots = this.dependencies.roots?.() ?? transcriptRoots();
-      this.status.missingRoots = roots.filter(root => !existsSync(root.path)).map(root => root.path);
-
-      const files: Array<{ path: string; provider: UsageProvider }> = [];
+      const existingRoots: TranscriptRoot[] = [];
+      const missingRoots: string[] = [];
       for (const root of roots) {
-        if (!existsSync(root.path)) continue;
-        const matches = await glob('**/*.jsonl', { cwd: root.path, absolute: true, nodir: true });
-        if (generation !== this.generation) return;
-        for (const path of matches) files.push({ path, provider: root.provider });
+        if (existsSync(root.path)) existingRoots.push(root);
+        else missingRoots.push(root.path);
       }
+      this.status.missingRoots = missingRoots;
 
+      const rootMatches = await Promise.all(
+        existingRoots.map(async (root) => {
+          const matches = await glob('**/*.jsonl', { cwd: root.path, absolute: true, nodir: true });
+          return matches.map(path => ({ path, provider: root.provider }));
+        }),
+      );
+      if (generation !== this.generation) return;
+
+      const files = rootMatches.flat();
       this.status.filesTotal = files.length;
-      for (const file of files) {
+      if (files.length === 0) return;
+
+      const cursors = this.repository.getAllFileCursors();
+
+      const statResults = await mapWithConcurrency(
+        files,
+        STAT_CONCURRENCY,
+        async (file): Promise<PendingFileScan | null> => {
+          if (generation !== this.generation) return null;
+          try {
+            const pending = await this.statForScan(file.path, file.provider, cursors, generation);
+            if (generation !== this.generation) return null;
+            if (pending !== null) return pending;
+          } catch (error) {
+            if (generation !== this.generation) return null;
+            // Keep indexing readable files, but report the pass as incomplete.
+            recordError(file.path, error instanceof Error ? error.message : String(error));
+          }
+          if (generation !== this.generation) return null;
+          this.status.filesScanned += 1;
+          if (this.status.filesScanned % YIELD_EVERY_FILES === 0) {
+            await new Promise<void>(resolve => setImmediate(resolve));
+          }
+          return null;
+        },
+      );
+      if (generation !== this.generation) return;
+
+      const pendingScans = statResults.filter((item): item is PendingFileScan => item !== null);
+      const pendingCommits: PendingFileCommit[] = [];
+      const flushCommits = (): void => {
+        if (pendingCommits.length === 0 || generation !== this.generation) return;
+        const batch = pendingCommits.splice(0, pendingCommits.length);
+        this.repository.commitFiles(batch);
+        const rateLimits = batch.flatMap(entry => entry.rateLimits);
+        if (rateLimits.length > 0) this.repository.recordRateLimits(rateLimits);
+      };
+
+      await mapWithConcurrency(pendingScans, SCAN_CONCURRENCY, async (pending) => {
         if (generation !== this.generation) return;
         try {
-          await this.scanOne(file.path, file.provider, generation);
+          const commit = await this.scanPending(pending, generation);
+          if (generation !== this.generation) return;
+          if (commit) {
+            pendingCommits.push(commit);
+            if (pendingCommits.length >= YIELD_EVERY_FILES) {
+              flushCommits();
+            }
+          }
         } catch (error) {
           if (generation !== this.generation) return;
           // Keep indexing readable files, but report the pass as incomplete.
-          if (scanError === null) {
-            scanError = error instanceof Error ? error.message : String(error);
-            console.warn(`[Usage] Skipped ${file.path}:`, scanError);
-          }
+          recordError(pending.path, error instanceof Error ? error.message : String(error));
         }
         if (generation !== this.generation) return;
         this.status.filesScanned += 1;
         if (this.status.filesScanned % YIELD_EVERY_FILES === 0) {
+          flushCommits();
           await new Promise<void>(resolve => setImmediate(resolve));
         }
-      }
+      });
+      flushCommits();
     } catch (error) {
       if (generation !== this.generation) return;
       scanError = error instanceof Error ? error.message : String(error);
@@ -290,56 +371,91 @@ export class UsageManager {
   }
 
   /**
-   * Index one transcript, resuming from its stored cursor. Files whose size
-   * and mtime are unchanged are skipped without being opened, which is what
-   * makes subsequent launches fast.
+   * Stat one discovered transcript against the preloaded cursor map. Files
+   * whose size and mtime are unchanged return null without being opened.
    */
-  private async scanOne(path: string, provider: UsageProvider, generation: number): Promise<void> {
+  private async statForScan(
+    path: string,
+    provider: UsageProvider,
+    cursors: ReadonlyMap<string, UsageFileCursor>,
+    generation: number,
+  ): Promise<PendingFileScan | null> {
     try {
       const stats = await stat(path);
-      if (generation !== this.generation) return;
-      let recorded = this.repository.getFileCursor(path);
+      if (generation !== this.generation) return null;
+      let recorded = cursors.get(path) ?? null;
 
       // A parser fix must reach transcripts that were already indexed, so a
       // version mismatch re-reads the file in full and replaces its rows.
       const replaceExisting = recorded !== null && recorded.parserVersion !== USAGE_PARSER_VERSION;
       if (replaceExisting) recorded = null;
 
-      if (isFileUnchanged(recorded, stats)) return;
+      if (isFileUnchanged(recorded, stats)) return null;
 
       const startOffset = resolveStartOffset(recorded, stats.size);
       // A file being re-read from the top states its own attribution again, and
       // a stored context would describe bytes that are no longer there — this is
       // the rotation and truncation case.
       const seedContext = startOffset > 0 ? recorded?.parseContext ?? null : null;
-      const scanned = await (this.dependencies.scanFile ?? scanJsonlFile)(path, provider, startOffset, stats.mtimeMs, seedContext);
-      if (generation !== this.generation) return;
-
-      this.repository.commitFile(
-        {
-          path,
-          provider,
-          sizeBytes: stats.size,
-          mtimeMs: stats.mtimeMs,
-          offsetBytes: scanned.nextOffsetBytes,
-          lastScannedMs: Date.now(),
-          parserVersion: USAGE_PARSER_VERSION,
-          parseContext: scanned.context,
-        },
-        scanned.events,
-        Date.now(),
-        { replaceExisting }
-      );
-
-      this.repository.recordRateLimits(scanned.rateLimits);
+      return {
+        path,
+        provider,
+        sizeBytes: stats.size,
+        mtimeMs: stats.mtimeMs,
+        startOffset,
+        seedContext,
+        replaceExisting,
+      };
     } catch (error) {
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return null;
       // A disappeared transcript must not abort the pass.
       // SAFETY: Node filesystem failures may carry the optional errno code.
       const code = (error as NodeJS.ErrnoException)?.code;
       if (code === 'ENOENT') {
         this.repository.forgetFile(path);
-        return;
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /** Index one changed or new transcript and return its commit payload for batched persistence. */
+  private async scanPending(pending: PendingFileScan, generation: number): Promise<PendingFileCommit | null> {
+    try {
+      const scanned = await (this.dependencies.scanFile ?? scanJsonlFile)(
+        pending.path,
+        pending.provider,
+        pending.startOffset,
+        pending.mtimeMs,
+        pending.seedContext,
+      );
+      if (generation !== this.generation) return null;
+
+      const nowMs = Date.now();
+      return {
+        cursor: {
+          path: pending.path,
+          provider: pending.provider,
+          sizeBytes: pending.sizeBytes,
+          mtimeMs: pending.mtimeMs,
+          offsetBytes: scanned.nextOffsetBytes,
+          lastScannedMs: nowMs,
+          parserVersion: USAGE_PARSER_VERSION,
+          parseContext: scanned.context,
+        },
+        events: scanned.events,
+        nowMs,
+        replaceExisting: pending.replaceExisting,
+        rateLimits: scanned.rateLimits,
+      };
+    } catch (error) {
+      if (generation !== this.generation) return null;
+      // A disappeared transcript must not abort the pass.
+      // SAFETY: Node filesystem failures may carry the optional errno code.
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT') {
+        this.repository.forgetFile(pending.path);
+        return null;
       }
       throw error;
     }

@@ -6,6 +6,7 @@ import type { OrchestrationSessionSummary } from '../../../../shared/types/orche
 import { LOCAL_MACHINE_ID, type SessionTimerCall } from '../../../../shared/types/machineConnections';
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
+import { windowMachineId } from '../../services/sessionCursor';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { commandOnMachine } from '../../utils/machineRowActions';
 
@@ -27,6 +28,20 @@ export const useTriggerSheet = create<{ request: TriggerSheetRequest | null; ope
   open: request => set({ request }),
   close: () => set({ request: null }),
 }));
+
+/** New Trigger's unsent message for each Session. It is also the `draftOwner` of the references picked in it. */
+const drafts = new Map<string, { prompt: string }>();
+const draftKey = (place: TriggerPlace) => `${place.machineId ?? windowMachineId()}:${place.sessionId}`;
+
+export function newTriggerDraft(place: TriggerPlace): { prompt: string } {
+  const kept = drafts.get(draftKey(place)) ?? { prompt: '' };
+  drafts.set(draftKey(place), kept);
+  return kept;
+}
+
+export function forgetNewTriggerDraft(place: TriggerPlace): void {
+  drafts.delete(draftKey(place));
+}
 
 const isHere = (place: TriggerPlace) => !place.machineId || place.machineId === LOCAL_MACHINE_ID;
 
@@ -78,6 +93,28 @@ export const seeTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(
 export const setTriggerOn = (place: TriggerPlace, trigger: SessionTrigger, enabled: boolean) => saveTrigger(place, {
   id: trigger.id, name: trigger.name, prompt: trigger.prompt, cron: trigger.cron, at: trigger.at, compact: trigger.compact === true, compactMessage: trigger.compactMessage, enabled,
 });
+
+/** The Session's triggers with a run to come: the ones archiving it stops. */
+export function scheduledTriggers(session: Pick<OrchestrationSessionSummary, 'triggers'> | undefined): SessionTrigger[] {
+  return (session?.triggers ?? []).filter(trigger => trigger.enabled && (trigger.nextRunAt || trigger.waiting));
+}
+
+/** What archiving does to those triggers, for its dialog; '' for none. */
+export function archivePausesText(triggers: readonly SessionTrigger[]): string {
+  if (triggers.length === 0) return '';
+  const names = nameList(triggers.map(trigger => `“${trigger.name}”`));
+  return triggers.length === 1
+    ? `Its trigger ${names} will be paused, and stays paused if you restore the Session later.`
+    : `Its triggers ${names} will be paused, and stay paused if you restore the Session later.`;
+}
+
+/** "api-fix, web-fix and docs", or the first three and how many more. */
+export function nameList(all: readonly string[]): string {
+  const names = all.slice(0, 3);
+  const more = all.length - names.length;
+  if (more > 0) return `${names.join(', ')} and ${more} more`;
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
 
 export const RUN_CLASS = {
   ok: 'bg-status-success',

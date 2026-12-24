@@ -1,8 +1,11 @@
+import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { create as createStore } from 'zustand';
 import { API } from '../utils/api';
-import { showActionError } from '../stores/errorStore';
+import { showActionError, useErrorStore } from '../stores/errorStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import type { Session } from '../types/session';
+import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
+import { archivePausesText, scheduledTriggers } from './triggers/triggerView';
 
 /** An archive waiting for the person to confirm it. */
 export interface ArchiveRequest {
@@ -31,17 +34,39 @@ function paneLabel(pane: Pick<Session, 'name' | 'gitStatus'>): string {
   return pane.gitStatus?.prTitle || pane.name || 'Untitled';
 }
 
-function paneArchiveEffect(pane: Pick<Session, 'isMainRepo' | 'worktreeOwnership'>): string {
-  if (pane.isMainRepo) return 'Its agents stop. The repository folder stays as it is.';
-  if (pane.worktreeOwnership === 'external') return 'Its agents stop. The externally managed worktree stays as it is.';
-  return 'Its agents stop and its git worktree is removed, uncommitted changes included.';
+/** What archiving does, and what Restore brings back; `where` is where the archive icon is. */
+function paneArchiveMessage(pane: Pick<Session, 'isMainRepo' | 'worktreeOwnership' | 'gitStatus'>, where: string): string {
+  const restore = (what: string) => `\n\nYou can restore ${what} from the archive icon ${where}.`;
+  if (pane.isMainRepo) return `Its agents stop. The repository folder stays as it is.${restore('it')}`;
+  if (pane.worktreeOwnership === 'external') return `Its agents stop. The externally managed worktree stays as it is.${restore('it')}`;
+  const changed = pane.gitStatus?.hasUncommittedChanges || pane.gitStatus?.hasUntrackedFiles;
+  return `Its agents stop and its git worktree is removed. ${changed ? 'Its' : 'Any'} uncommitted changes will be lost.${restore('the Pane and its commits')}`;
+}
+
+/** What deleting a project takes, for every place that asks. */
+export const DELETE_PROJECT_EFFECT = 'Its agents stop. Its Panes, archived ones too, and the git worktrees Pane made for them are deleted for good, uncommitted changes included. The repository folder and its branches stay as they are. If Pane leaves a worktree on disk, it tells you where.';
+
+const keptFoldersSchema = boundary.object({ keptFolders: boundary.array(boundary.object({ path: boundary.string, reason: boundary.string })) });
+
+/** Deletes a project. Throws when it is still there; names the folders that stayed on disk, and why, when it is gone. */
+export async function deleteProject(projectId: number): Promise<void> {
+  const response = await API.projects.delete(String(projectId));
+  if (!response.success) throw new Error(response.error || 'Failed to delete project');
+  // A host older than this answer says only that the project went.
+  const kept = decodeOptionalBoundary(response.data, keptFoldersSchema)?.keptFolders ?? [];
+  if (kept.length === 0) return;
+  useErrorStore.getState().showError({
+    title: 'The project is deleted, but some folders are still on disk',
+    error: 'Pane left these folders alone. Delete them yourself once you no longer need them.',
+    details: kept.map(({ path, reason }) => `${path}: ${reason}`).join('\n'),
+  });
 }
 
 /** Asks before archiving a Pane on this machine. */
 export function confirmPaneArchive(pane: Session, options: { label?: string; returnFocus?: HTMLElement | null } = {}): void {
   confirmArchive({
     name: options.label ?? paneLabel(pane),
-    message: `${paneArchiveEffect(pane)}\n\nYou can restore it from the archive icon at the bottom of the sidebar.`,
+    message: paneArchiveMessage(pane, 'at the bottom of the sidebar'),
     returnFocus: options.returnFocus,
     archive: async () => {
       try {
@@ -56,12 +81,16 @@ export function confirmPaneArchive(pane: Session, options: { label?: string; ret
 
 /** Asks before archiving a Pane or Session on another machine, from All machines. */
 export function confirmMachineArchive(
-  target: { kind: 'pane'; pane: Session } | { kind: 'session'; name: string },
+  target: { kind: 'pane'; pane: Session } | { kind: 'session'; session: Pick<OrchestrationSessionSummary, 'name' | 'triggers'> },
   machineName: string,
   archive: () => Promise<void>,
   returnFocus?: HTMLElement | null,
 ): void {
   confirmArchive(target.kind === 'pane'
-    ? { name: paneLabel(target.pane), message: `On ${machineName}: ${paneArchiveEffect(target.pane)}\n\nYou can restore it from the archive icon on that machine.`, archive, returnFocus }
-    : { name: target.name || 'Untitled', message: `On ${machineName}: archiving this Session also archives its Panes. You can restore it from the archive icon on that machine.`, archive, returnFocus });
+    ? { name: paneLabel(target.pane), message: `On ${machineName}: ${paneArchiveMessage(target.pane, 'on that machine')}`, archive, returnFocus }
+    : {
+      name: target.session.name || 'Untitled',
+      message: [`On ${machineName}: archiving this Session also archives its Panes, except ones with work in progress.`, archivePausesText(scheduledTriggers(target.session)), 'You can restore it from the archive icon on that machine.'].filter(Boolean).join(' '),
+      archive, returnFocus,
+    });
 }

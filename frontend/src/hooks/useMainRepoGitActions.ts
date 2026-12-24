@@ -191,9 +191,9 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
       id: 'stash-pop', label: 'Pop', icon: ArchiveRestore, onClick: handleStashPop,
       disabled: actionsBusy || !hasStash, variant: 'default' as const,
       description: hasStash
-        ? 'Apply and remove the newest repository stash (shared by all worktrees)'
-        : 'No stash to pop',
-      disabledReason: busyReason ?? (hasStash ? undefined : 'No stash to pop'),
+        ? 'Apply and remove the newest stash made on this branch'
+        : 'No stash made on this branch',
+      disabledReason: busyReason ?? (hasStash ? undefined : 'No stash made on this branch'),
     },
     {
       id: 'commit', label: 'Commit', icon: GitCommitHorizontal,

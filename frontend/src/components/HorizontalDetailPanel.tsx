@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { AlertTriangle, ArrowLeftRight, ChevronDown, ChevronUp, Code2, GitBranch, Settings } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, ChevronDown, ChevronUp, Code2, GitBranch, Link, Settings } from 'lucide-react';
 import { useSession } from '../contexts/SessionContext';
 import { ideMenuItems } from '../utils/ideMenuItems';
 import { useNavigationStore } from '../stores/navigationStore';
@@ -89,6 +89,8 @@ export function HorizontalDetailPanel({
     gitCommands,
     onOpenIDEWithCommand,
     onConfigureIDE,
+    onSetTracking,
+    trackingBranch,
     isRemoteMode,
   } = sessionContext;
   const gitStatus = session.gitStatus;
@@ -183,12 +185,13 @@ export function HorizontalDetailPanel({
               </Tooltip>
             )}
 
-            {!gitUnavailable && !isProject && gitBranchActions?.map(action => (
+            {!gitUnavailable && gitBranchActions?.map(action => (
               <Tooltip key={action.id} content={action.label + (action.description ? ` — ${action.description}` : '')} side="top">
                 <Button
                   variant="ghost"
                   size="sm"
                   className="!px-1.5 !py-0.5 text-xs h-6 flex-shrink-0"
+                  aria-label={action.label}
                   onClick={action.onClick}
                   disabled={action.disabled || isMerging}
                 >
@@ -197,10 +200,18 @@ export function HorizontalDetailPanel({
               </Tooltip>
             ))}
 
+            {!gitUnavailable && onSetTracking && (
+              <Tooltip content={trackingBranch ? `Set upstream tracking branch (currently ${trackingBranch})` : 'Set upstream tracking branch for git pull/push'} side="top">
+                <Button variant="ghost" size="sm" className="!px-1.5 !py-0.5 text-xs h-6 flex-shrink-0" aria-label="Set Tracking" onClick={onSetTracking} disabled={isMerging}>
+                  <Link className="w-3 h-3" />
+                </Button>
+              </Tooltip>
+            )}
+
             {onOpenIDEWithCommand && (isRemoteMode ? (
               <Tooltip content={remoteIdeTooltip} side="top">
                 <span>
-                  <Button variant="ghost" size="sm" className="!px-1.5 !py-0.5 text-xs h-6 flex-shrink-0" disabled>
+                  <Button variant="ghost" size="sm" className="!px-1.5 !py-0.5 text-xs h-6 flex-shrink-0" aria-label="Open in IDE" disabled>
                     <Code2 className="w-3 h-3" />
                   </Button>
                 </span>
@@ -209,7 +220,7 @@ export function HorizontalDetailPanel({
               <Dropdown
                 trigger={(
                   <Tooltip content="Open in IDE" side="top">
-                    <Button variant="ghost" size="sm" className="!px-1.5 !py-0.5 text-xs h-6 flex-shrink-0">
+                    <Button variant="ghost" size="sm" className="!px-1.5 !py-0.5 text-xs h-6 flex-shrink-0" aria-label="Open in IDE">
                       <Code2 className="w-3 h-3" />
                     </Button>
                   </Tooltip>
