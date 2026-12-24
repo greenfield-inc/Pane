@@ -54,7 +54,7 @@ import { listSessionFolder } from './sessionFolder';
 import { FileVersions } from '../../database/fileVersions';
 import { packageFile, sendFile, writeResultSchema, type ChunkSender, type WriteRequest } from './transfer';
 import { CommandRunner } from '../../utils/commandRunner';
-import { workMoveLeavesOut } from '../gitPlumbingCommands';
+import { workMoveLeavesOut, workOnlyHere } from '../gitPlumbingCommands';
 import { ownsRemovableWorktree } from '../../utils/owns-removable-worktree';
 import { windowsProgramToStart } from '../../utils/windowsProgram';
 
@@ -541,12 +541,13 @@ export class MoveCoordinator {
     };
   }
 
-  /** Pane quit while it archived the Panes of a Session that had moved: archives the rest. */
+  /** Pane quit while it archived the Panes of a Session that had moved: archives the rest. No done screen shows then, so the Session's activity says what stayed. */
   private async finishArchiving(record: OrchestrationSessionRecord, move: SessionMoveMark): Promise<void> {
     const outDir = path.join(getAppDirectory(), 'moves-out', move.moveId);
     const saved = await readSavedMove(outDir);
     if (!saved) return;
-    await this.archiveMoved(this.recoveredJob(record, move, outDir, saved));
+    const kept = await this.archiveMoved(this.recoveredJob(record, move, outDir, saved));
+    if (kept.length) await this.manager().setMoveMark(record.id, move, `Not everything was archived here after the move to ${move.machine}. ${kept.join(' ')}`);
     await fs.promises.rm(outDir, { recursive: true, force: true });
   }
 
@@ -853,7 +854,10 @@ export class MoveCoordinator {
         return `Pane couldn't check whether its files changed after the move packed them (${reasonOf(error)}). ${thenArchive}`;
       }
     };
-    const early = await changed();
+    // Asked before the ignored files go: a git worktree in an ignored folder would go with them, unseen by the archive's own check.
+    const lost = () => workOnlyHere(worktree, new CommandRunner({ path: worktree }))
+      .then(work => work && `archiving it would lose work. ${work} ${thenArchive}`, error => `Pane couldn't check it for work that archiving would lose (${reasonOf(error)}). ${thenArchive}`);
+    const early = await changed() ?? await lost();
     if (early) {
       // An earlier try that a quit cut short may have set them aside.
       await bringBackIgnoredFiles(worktree, paneId);

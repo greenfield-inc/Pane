@@ -247,8 +247,9 @@ async function hiddenEdit(cwd: string, runner: GitRunner): Promise<string | unde
     const flagged = /^[Sa-z] 100\d+ ([0-9a-f]+) 0\t([\s\S]+)$/.exec(entry);
     // A sparse checkout flags the files it leaves out: nothing there to lose.
     if (!flagged || !await directoryExists(`${cwd}/${flagged[2]}`, runner.wslContext)) continue;
-    const content = await runner.execFile('git', ['hash-object', '--', flagged[2]], cwd, { silent: true, timeout: 30_000 });
-    if (content.stdout.trim() !== flagged[1]) return flagged[2];
+    const same = async (...options: string[]) => (await runner.execFile('git', ['hash-object', ...options, '--', flagged[2]], cwd, { silent: true, timeout: 30_000 })).stdout.trim() === flagged[1];
+    // With core.autocrlf, git converts line endings first, so a file committed with Windows ones matches only as it is.
+    if (!await same() && !await same('--no-filters')) return flagged[2];
   }
   return undefined;
 }
@@ -263,7 +264,9 @@ export async function workMoveLeavesOut(cwd: string, runner: GitRunner): Promise
     if (await directoryExists(await ownGitPath(cwd, name, runner), runner.wslContext)) return `A ${operation} is in progress in it. Finish or abort it.`;
   }
   const hidden = await hiddenEdit(cwd, runner);
-  return hidden && `${hidden} was edited, but git was told to skip it (skip-worktree or assume-unchanged). Undo the edit, or let git see it: git update-index --no-skip-worktree --no-assume-unchanged ${hidden}`;
+  if (hidden) return `${hidden} was edited, but git was told to skip it (skip-worktree or assume-unchanged). Undo the edit, or let git see it: git update-index --no-skip-worktree --no-assume-unchanged ${hidden}`;
+  const inside = await workInside(cwd, runner);
+  return inside && `${inside} Commit it there on a branch, or remove that worktree.`;
 }
 
 /** Every worktree git has a record of in this repository, as git writes their paths. */
@@ -292,15 +295,9 @@ async function commitsOnNoBranch(cwd: string, runner: GitRunner): Promise<string
   return 'Its latest commits are on no branch, so Restore can\'t bring them back.';
 }
 
-/**
- * Why removing this worktree would delete work that Restore can't bring back though its files look
- * clean, as a sentence for the person, or undefined. Rejects when git can't answer.
- */
-export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<string | undefined> {
+/** Work in a git worktree inside this one, such as the ones Claude Code makes for its own agents in `.claude/worktrees`, as a sentence, or undefined. */
+async function workInside(cwd: string, runner: GitRunner): Promise<string | undefined> {
   const run = async (args: string[], at = cwd) => (await runner.execFile('git', args, at, { silent: true, timeout: 30_000 })).stdout.trim();
-  const own = await gitFolderWork(cwd, runner);
-  if (own) return own;
-  // Such as the ones Claude Code makes for its own agents in `.claude/worktrees`.
   const top = await run(['rev-parse', '--show-toplevel']);
   for (const inside of await listWorktreePaths(cwd, runner)) {
     if (!inside.startsWith(`${top}/`) || !await directoryExists(inside, runner.wslContext)) continue;
@@ -309,6 +306,16 @@ export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<stri
     const work = await gitFolderWork(inside, runner) ?? await commitsOnNoBranch(inside, runner);
     if (work) return `Another git worktree inside it, ${name}, is deleted with it. ${work}`;
   }
+  return undefined;
+}
+
+/**
+ * Why removing this worktree would delete work that Restore can't bring back though its files look
+ * clean, as a sentence for the person, or undefined. Rejects when git can't answer.
+ */
+export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  const work = await gitFolderWork(cwd, runner) ?? await workInside(cwd, runner);
+  if (work) return work;
   return commitsOnNoBranch(cwd, runner);
 }
 

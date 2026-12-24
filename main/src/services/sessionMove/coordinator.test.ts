@@ -319,6 +319,8 @@ describe('what a move leaves on this machine', { timeout: 30_000 }, () => {
   let panels: Map<string, ToolPanel>;
   let record: MovedSession;
   let archived: string[];
+  /** What the Session's activity says. */
+  let activity: string[];
   let ownership: 'pane' | 'external';
   /** Why archiving a Pane is refused, when it is. */
   let refusal: string | undefined;
@@ -352,7 +354,7 @@ describe('what a move leaves on this machine', { timeout: 30_000 }, () => {
       configManager: { getConfig: () => ({}) },
       orchestrationSessionManager: {
         get: async () => record, list: async () => ({ sessions: [record] }), holdTimersForMove: () => undefined,
-        setMoveMark: async (_id: string, mark: SessionMoveMark | undefined) => { record.move = mark; },
+        setMoveMark: async (_id: string, mark: SessionMoveMark | undefined, message?: string) => { record.move = mark; if (message) activity.push(message); },
       },
       sessionManager: { getSession: (id: string) => panes.get(id) },
     };
@@ -384,6 +386,7 @@ describe('what a move leaves on this machine', { timeout: 30_000 }, () => {
     panes = new Map();
     panels = new Map();
     archived = [];
+    activity = [];
     asked = [];
     during = {};
     ownership = 'pane';
@@ -445,6 +448,12 @@ describe('what a move leaves on this machine', { timeout: 30_000 }, () => {
     ['Pane can\'t compare it with the pack', () => { git(repo, 'update-ref', '-d', 'refs/pane/move/api'); }, 'Pane couldn\'t check whether its files changed', 'packed'],
     ['archiving it is refused', () => { refusal = 'It has git submodules.'; }, 'Pane couldn\'t archive it (It has git submodules.)', 'packed'],
     ['a tab was opened in it after the pack', () => openTab('late', 'api'), 'a tab was opened in it after the move packed it', 'packed'],
+    ['a worktree in an ignored folder of it has commits on no branch', () => {
+      fs.writeFileSync(path.join(repo, '.git', 'info', 'exclude'), '.claude/\n');
+      const inside = path.join(root, 'api', '.claude', 'worktrees', 'agent');
+      git(repo, 'worktree', 'add', '-q', '--detach', inside);
+      git(inside, 'commit', '-q', '--allow-empty', '-m', 'only here');
+    }, 'archiving it would lose work. Another git worktree inside it, .claude/worktrees/agent, is deleted with it. Its latest commits are on no branch', 'packed'],
   ])('keeps a Pane\'s folder, ignored files included, when %s', async (_name, meanwhile, reason, work) => {
     during[SESSION_MOVE_TARGET_CHANNELS.build] = meanwhile;
     expect((await move())?.stayedHere).toEqual([expect.stringContaining(reason)]);
@@ -464,6 +473,7 @@ describe('what a move leaves on this machine', { timeout: 30_000 }, () => {
     ['an edit to a file git was told to skip', (worktree: string) => { git(worktree, 'update-index', '--skip-worktree', 'settings.yml'); fs.writeFileSync(path.join(worktree, 'settings.yml'), 'mine'); }, 'settings.yml was edited, but git was told to skip it'],
     ['a merge in progress', (worktree: string) => { git(repo, 'commit', '-q', '--allow-empty', '-m', 'main moved'); git(worktree, 'commit', '-q', '--allow-empty', '-m', 'mine'); git(worktree, 'merge', '-q', '--no-commit', '--no-ff', git(repo, 'rev-parse', 'HEAD')); }, 'A merge is in progress in it.'],
     ['a commit in a submodule that is on no remote', (worktree: string) => { git(worktree, 'init', '-q', 'lib'); git(path.join(worktree, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'only here'); git(worktree, 'add', 'lib'); }, 'Pane can\'t find the latest commits of the git submodule lib in it on a remote.'],
+    ['a worktree inside it with uncommitted changes', (worktree: string) => { fs.writeFileSync(path.join(repo, '.git', 'info', 'exclude'), '.claude/\n'); const inside = path.join(worktree, '.claude', 'worktrees', 'agent'); git(repo, 'worktree', 'add', '-q', '-b', 'agent', inside); fs.writeFileSync(path.join(inside, 'draft.txt'), 'draft'); }, 'Another git worktree inside it, .claude/worktrees/agent, has uncommitted changes. Commit it there on a branch'],
   ])('refuses to go, changing nothing, while a Pane has %s', async (_name, prepare, reason) => {
     prepare(path.join(root, 'api'));
     const coordinator = startPane();
@@ -534,5 +544,21 @@ describe('what a move leaves on this machine', { timeout: 30_000 }, () => {
     await startPane().resume();
     expect(archived).toEqual(['api']);
     expect(asked).toEqual([]);
+    expect(activity).toEqual(['Moved to studio.']);
+  });
+
+  it('says in the Session\'s activity which Pane stayed, and why, when Pane quit in the middle of archiving', async () => {
+    let archiving = false;
+    await startPane(() => { archiving = true; return new Promise(() => undefined); }).start({ sessionId: 'session', target: 'studio' });
+    await vi.waitFor(() => { expect(archiving).toBe(true); }, { timeout: 20_000 });
+
+    fs.writeFileSync(path.join(root, 'api', 'work'), 'saved later');
+    await startPane().resume();
+    expect(archived).toEqual([]);
+    expect(record.move?.state).toBe('moved');
+    expect(activity).toEqual(['Moved to studio.', expect.stringMatching(/^Not everything was archived here after the move to studio\. Pane “api” stays here with its worktree, .*files in it changed after the move packed them/)]);
+    // Said once: the next start has nothing left to finish.
+    await startPane().resume();
+    expect(activity).toHaveLength(2);
   });
 });
