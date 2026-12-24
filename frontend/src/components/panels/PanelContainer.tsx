@@ -1,4 +1,5 @@
 import { DevicePanel } from './device/DevicePanel';
+import { ComputerPanel } from './computer/ComputerPanel';
 import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { PanelContainerProps } from '../../types/panelComponents';
 import { PanelLoadingFallback } from './PanelLoadingFallback';
@@ -119,6 +120,8 @@ export const PanelContainer: React.FC<PanelContainerProps> = React.memo(({
         return <BrowserSlot panel={panel} isActive={isActive} />;
       case 'device':
         return <DevicePanel panel={panel} isActive={isActive} />;
+      case 'computer':
+        return <ComputerPanel panel={panel} isActive={isActive} />;
       default:
         return (
           <div className="h-full w-full flex items-center justify-center p-8">

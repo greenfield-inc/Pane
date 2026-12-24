@@ -1,8 +1,8 @@
-// pane-screen: films the Mac's main display for one phone, and moves the pointer and types for it.
+// pane-screen: films the Mac's main display for one phone or computer, and moves the pointer and types for it.
 // Pane's main process starts it per viewer (main/src/services/remoteScreen/screenHelper.ts) and
 // talks to it over stdio. It exits when stdin closes, so it never outlives Pane.
 //
-// stdin: one JSON command per line (`start`, `ack`, `ping`, `set`, `mouse`, `scroll`, `key`, `text`).
+// stdin: one JSON command per line (`start`, `ack`, `ping`, `set`, `mouse`, `scroll`, `key`, `text`, `keys`, `clipboard`).
 // stdout: frames of [type u8][length u32 LE][payload]. Type 1 is a JSON line, type 2 a picture
 // (shared/types/remoteScreen.ts has its header).
 //
@@ -296,6 +296,33 @@ func type(_ text: String) {
   }
 }
 
+// MARK: Clipboard: text only, and only while the viewer has the keyboard (`keys`). Its text is never printed or logged.
+
+let pasteboard = NSPasteboard.general
+/// The clipboard as last seen; anything newer was copied on this Mac since.
+var clipboardSeen = 0
+var clipboardTimer: DispatchSourceTimer?
+
+func sendCopied() {
+  guard pasteboard.changeCount != clipboardSeen else { return }
+  clipboardSeen = pasteboard.changeCount
+  if let text = pasteboard.string(forType: .string) { emitJSON(["t": "clipboard", "text": text]) }
+}
+func watchClipboard(_ on: Bool) {
+  clipboardTimer?.cancel(); clipboardTimer = nil
+  guard on else { return }
+  clipboardSeen = pasteboard.changeCount
+  let t = DispatchSource.makeTimerSource(queue: q)
+  t.schedule(deadline: .now() + 0.2, repeating: 0.2); t.setEventHandler(handler: sendCopied); t.resume(); clipboardTimer = t
+}
+func setClipboard(_ text: String) {
+  guard clipboardTimer != nil else { return }
+  pasteboard.clearContents()
+  pasteboard.setString(text, forType: .string)
+  // The viewer's own text isn't sent back to it.
+  clipboardSeen = pasteboard.changeCount
+}
+
 // MARK: Commands from Pane
 
 let viewer = Viewer()
@@ -314,6 +341,8 @@ func handle(_ line: Data) {
     post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(num("dy")), wheel2: Int32(num("dx")), wheel3: 0))
   case "key": key(Int(num("keycode")), m["down"] as? Bool ?? false, UInt64(num("flags")))
   case "text": type(m["text"] as? String ?? "")
+  case "keys": watchClipboard(m["on"] as? Bool ?? false)
+  case "clipboard": if let text = m["text"] as? String { setClipboard(text) }
   default: break
   }
 }

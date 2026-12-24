@@ -36,6 +36,7 @@ const BROWSER_SPECS = [
   'controller.spec.ts',
   'create-new.spec.ts',
   'commit-dialog.spec.ts',
+  'computer-tab.spec.ts',
   'desktop-notifications.spec.ts',
   'device-tab.spec.ts',
   'dictation.spec.ts',

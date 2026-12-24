@@ -34,10 +34,10 @@ describe('the Profiles switch', () => {
 
 describe('the remote screen switch', () => {
   it('is offered on a Mac, off until turned on', () => {
-    expect(render({})).toContain('Use this Mac from your phone (experimental)');
+    expect(render({})).toContain('Use this Mac from your phone or another Mac (experimental)');
   });
 
   it('is not offered on other systems', () => {
-    expect(render({}, 'win32')).not.toContain('Use this Mac from your phone');
+    expect(render({}, 'win32')).not.toContain('Use this Mac from your phone or another Mac');
   });
 });

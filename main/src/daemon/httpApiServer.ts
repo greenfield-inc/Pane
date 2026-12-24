@@ -777,49 +777,67 @@ export class PaneRemoteHttpApiServer {
   }
 
   /**
-   * A phone's screen stream. The WebSocket carries a single-use ticket from `remote-screen:open`
-   * instead of the phone's token, which a web view can't put in a header.
+   * The screen stream. The WebSocket carries a single-use ticket from `remote-screen:open` instead
+   * of the device's token, which a phone's web view can't put in a header.
    */
   private handleScreenUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, url: URL): void {
     const ticket = url.searchParams.get('ticket');
     const owner = ticket ? this.screenTicketOwners.get(ticket) : undefined;
     if (ticket) this.screenTicketOwners.delete(ticket);
     const host = getRemoteScreenHost();
-    const phone = host?.redeem(ticket);
+    const device = host?.redeem(ticket);
     const wss = this.portStreamWss;
-    if (!host || !phone || !owner || !wss || !this.isStillAdmitted(owner)) {
-      writeRawHttpError(socket, 403, 'This screen link is used or too old. Open the screen again from the phone.', 'ERR_REMOTE_SCREEN_TICKET');
+    if (!host || !device || !owner || !wss || !this.isStillAdmitted(owner)) {
+      writeRawHttpError(socket, 403, 'This screen link is used or too old. Open the screen again.', 'ERR_REMOTE_SCREEN_TICKET');
       return;
     }
     wss.handleUpgrade(request, socket, head, (client) => {
       this.trackAdmittedSocket(client, owner);
-      host.attach(client, phone);
+      host.attach(client, device);
     });
   }
 
-  /** `remote-screen:open`: a phone with full access gets a ticket for its screen stream. */
-  private async openRemoteScreen(request: IncomingMessage, response: ServerResponse, auth: Extract<RemoteRequestAuthResult, { ok: true }>): Promise<void> {
+  /**
+   * `remote-screen:open`: a phone, or the person's own linked computer, with full access gets a ticket for
+   * its screen stream. `remote-screen:check` has the same callers and gives none.
+   */
+  private async openRemoteScreen(request: IncomingMessage, response: ServerResponse, auth: Extract<RemoteRequestAuthResult, { ok: true }>, invoked: RemoteInvokeRequest): Promise<void> {
     const host = getRemoteScreenHost();
     // 409, not 403: clients take a 403 on /invoke to mean their sign-in was rejected.
     if (accessOf(auth) !== 'full') {
       this.writeJson(response, 409, { ok: false, error: readOnlyRefusal('this computer\'s screen') } satisfies RemoteInvokeErrorPayload);
       return;
     }
-    // Only a phone paired with its own token: not a linked computer, glasses, or a caller with no client record
+    // Only a device with its own token, a phone or a linked computer: not glasses, or a caller with no client record
     // (the Tailscale workspace listener admits other computers and, with tailnet visibility, other people).
-    if (!auth.client || auth.client.kind !== undefined) {
-      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_PHONES_ONLY', message: 'Only a phone shows this computer\'s screen; a linked computer can\'t.', next: 'Open it from the Pane app on your phone.' } } satisfies RemoteInvokeErrorPayload);
+    const computer = auth.client?.kind === 'computer';
+    if (!auth.client || (auth.client.kind !== undefined && !computer)) {
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_PHONES_ONLY', message: 'Only your phone or your own linked computer shows this computer\'s screen.', next: 'Open it from Pane on one of them.' } } satisfies RemoteInvokeErrorPayload);
+      return;
+    }
+    // A linked computer must be the person's own: someone else's, or one nobody marked, never sees the screen.
+    if (computer && this.ownerOf(request, auth) !== 'own') {
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_NOT_YOURS', message: 'This computer doesn\'t know the one asking as its owner\'s, so its screen stays closed.', next: 'On this computer, open Settings › Remote Access › Computers, expand the one asking and turn on This is my computer.' } } satisfies RemoteInvokeErrorPayload);
+      return;
+    }
+    // runpane and the MCP name the agent they call for; the screen is for the person.
+    if (invoked.caller) {
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_AGENT', message: 'An agent can\'t open a computer\'s screen.', next: 'Ask the person to open it from the plus menu in Pane.' } } satisfies RemoteInvokeErrorPayload);
       return;
     }
     if (!host) {
-      this.writeJson(response, 200, { ok: true, result: { ok: false, reason: 'unsupported', message: 'Showing this computer’s screen on a phone works on a Mac for now.' } } satisfies RemoteInvokeSuccessPayload);
+      this.writeJson(response, 200, { ok: true, result: { ok: false, reason: 'unsupported', message: 'Showing this computer’s screen on another device works on a Mac for now.' } } satisfies RemoteInvokeSuccessPayload);
       return;
     }
     if (!host.enabled) {
-      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_OFF', message: 'Using this Mac from a phone is turned off on it.', next: 'On the Mac, turn on Settings › Advanced › Use this Mac from your phone.' } } satisfies RemoteInvokeErrorPayload);
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_OFF', message: 'Using this Mac from another device is turned off on it.', next: 'On the Mac, turn on Settings › Advanced › Use this Mac from your phone or another Mac.' } } satisfies RemoteInvokeErrorPayload);
       return;
     }
-    const result = await host.open(auth.client.label ?? 'Your phone');
+    if (invoked.channel === REMOTE_SCREEN_COMMANDS.check) {
+      this.writeJson(response, 200, { ok: true, result: await host.check() } satisfies RemoteInvokeSuccessPayload);
+      return;
+    }
+    const result = await host.open({ id: auth.client.id, label: auth.client.label ?? (computer ? 'Your computer' : 'Your phone') });
     if (result.ok) {
       const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
       this.screenTicketOwners.set(result.ticket, this.admittedIdentity(request, auth, url));
@@ -1092,8 +1110,8 @@ export class PaneRemoteHttpApiServer {
       this.writeJson(response, auth.statusCode, auth);
       return;
     }
-    if (invokeRequest.channel === REMOTE_SCREEN_COMMANDS.open) {
-      await this.openRemoteScreen(request, response, auth);
+    if (invokeRequest.channel === REMOTE_SCREEN_COMMANDS.open || invokeRequest.channel === REMOTE_SCREEN_COMMANDS.check) {
+      await this.openRemoteScreen(request, response, auth, invokeRequest);
       return;
     }
     // A computer linked with full access (QR pairing) is the owner's own device, so it runs machine commands as

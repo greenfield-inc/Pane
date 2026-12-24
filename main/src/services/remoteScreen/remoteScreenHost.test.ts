@@ -4,6 +4,8 @@ import type { RemoteScreenPermissions } from '../../../../shared/types/remoteScr
 import { RemoteScreenHost, type ScreenHelperEvents, type ScreenSocket, type ScreenNotice, type ScreenPlatform } from './remoteScreenHost';
 import type { HelperCommand } from './screenInput';
 
+const DUO = { id: 'duo', label: 'iPhone Duo' };
+
 class FakeSocket extends EventEmitter {
   readonly OPEN = 1;
   readyState = 1;
@@ -38,10 +40,10 @@ function setup(initial: RemoteScreenPermissions = { screenRecording: true, acces
     setPermissions: (next: RemoteScreenPermissions) => { permissions = next; },
     setAway: (next: boolean) => { away = next; },
     advance: (ms: number) => { now += ms; },
-    attach: (phone = 'iPhone Duo') => {
+    attach: (label = 'iPhone Duo') => {
       const socket = new FakeSocket();
       // SAFETY: ScreenSocket's `on` is ws's overloaded one; FakeSocket's EventEmitter `on` takes the same events.
-      host.attach(socket as ScreenSocket, phone);
+      host.attach(socket as ScreenSocket, { id: label, label });
       return socket;
     },
   };
@@ -50,12 +52,12 @@ function setup(initial: RemoteScreenPermissions = { screenRecording: true, acces
 describe('RemoteScreenHost tickets', () => {
   it('opens a stream once per ticket, within 30 seconds', async () => {
     const { host, advance } = setup();
-    const first = await host.open('iPhone Duo');
+    const first = await host.open(DUO);
     if (!first.ok) throw new Error('expected a ticket');
     expect(first.permissions).toEqual({ screenRecording: true, accessibility: true });
-    expect(host.redeem(first.ticket)).toBe('iPhone Duo');
+    expect(host.redeem(first.ticket)).toEqual(DUO);
     expect(host.redeem(first.ticket)).toBeNull();
-    const second = await host.open('iPhone Duo');
+    const second = await host.open(DUO);
     if (!second.ok) throw new Error('expected a ticket');
     advance(30_001);
     expect(host.redeem(second.ticket)).toBeNull();
@@ -67,7 +69,7 @@ describe('RemoteScreenHost tickets', () => {
     // SAFETY: open asks supported() first and stops when it is false.
     const platform = { supported: () => false } as ScreenPlatform;
     const host = new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() });
-    await expect(host.open('iPhone Duo')).resolves.toMatchObject({ ok: false, reason: 'unsupported' });
+    await expect(host.open(DUO)).resolves.toMatchObject({ ok: false, reason: 'unsupported' });
   });
 });
 
@@ -119,10 +121,21 @@ describe('RemoteScreenHost viewers', () => {
     await vi.advanceTimersByTimeAsync(0);
     const second = t.attach('Pocket phone');
     await vi.advanceTimersByTimeAsync(0);
-    expect(first.lines()).toContainEqual({ t: 'ended', reason: 'replaced', message: 'Pocket phone took over the screen.' });
+    expect(first.lines()).toContainEqual({ t: 'ended', reason: 'replaced', message: 'Pocket phone took over the screen.', by: 'Pocket phone' });
     expect(first.readyState).toBe(3);
     expect(t.helpers[0].stopped).toBe(true);
     expect(second.readyState).toBe(1);
+  });
+
+  it('passes copied text to the viewer, and its keyboard and clipboard to the helper', async () => {
+    const t = setup();
+    const socket = t.attach('travel-laptop');
+    await vi.advanceTimersByTimeAsync(0);
+    socket.emit('message', Buffer.from('{"t":"keys","on":true}'), false);
+    socket.emit('message', Buffer.from('{"t":"clipboard","text":"SPRING"}'), false);
+    expect(t.helpers[0].commands.slice(-2)).toEqual([{ t: 'keys', on: true }, { t: 'clipboard', text: 'SPRING' }]);
+    t.helpers[0].events.onLine({ t: 'clipboard', text: 'copied there' });
+    expect(socket.lines()).toContainEqual({ t: 'clipboard', text: 'copied there' });
   });
 
   it('lets go of a held mouse button and key when the phone leaves mid-drag', async () => {
@@ -160,7 +173,7 @@ describe('RemoteScreenHost viewers', () => {
 
   it('turning the setting off ends a screen in use, lets go of what the phone held, and voids unused tickets', async () => {
     const t = setup();
-    const unused = await t.host.open('iPhone Duo');
+    const unused = await t.host.open(DUO);
     if (!unused.ok) throw new Error('expected a ticket');
     const socket = t.attach();
     await vi.advanceTimersByTimeAsync(0);

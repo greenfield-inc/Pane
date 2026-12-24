@@ -166,7 +166,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone' : ''} and Attention inbox, which stay as set on each computer.`}>
+      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone or another Mac' : ''} and Attention inbox, which stay as set on each computer.`}>
         <SettingRow
           settingId="mission-control"
           label="Mission Control"
@@ -218,12 +218,12 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         {platform === 'darwin' && (
           <SettingRow
             settingId="remote-screen"
-            label="Use this Mac from your phone (experimental)"
-            description="Phones linked with Full access get a screen button that shows this Mac full screen, to tap, type and scroll. Turning it off ends a screen in use. It applies to this Mac only, never to your other computers, since it hands control of this Mac to your phone."
+            label="Use this Mac from your phone or another Mac (experimental)"
+            description="Your phones linked with Full access get a screen button that shows this Mac full screen, to tap, type and scroll, and your own other computers linked with Full access can open its screen as a tab in a Session. Turning it off ends a screen in use. It applies to this Mac only, never to your other computers, since it hands control of this Mac to them."
             saveState={persistence.saveStates['remote-screen']}
           >
             <ImmediateToggle
-              label="Use this Mac from your phone"
+              label="Use this Mac from your phone or another Mac"
               value={config.remoteScreenEnabled === true}
               onSave={(value) => persistence.saveConfig('remote-screen', { remoteScreenEnabled: value })}
             />

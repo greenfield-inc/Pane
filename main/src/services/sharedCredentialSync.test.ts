@@ -576,7 +576,7 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     return { a: a.configManager, b: b.configManager };
   }
 
-  it('keeps two real machines on the same Experimental switches, newest change winning both ways, and never shares Use this Mac from your phone', async () => {
+  it('keeps two real machines on the same Experimental switches, newest change winning both ways, and never shares Use this Mac from your phone or another Mac', async () => {
     const { a, b } = await pairedMachines();
 
     await a.updateConfig({ sessionGroupsEnabled: true });

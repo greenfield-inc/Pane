@@ -56,7 +56,7 @@ const SIDE_CHECK_BACKOFF_MAX_MS = 60 * 60 * 1000;
 const LAST_HEARD_COUNTS_WITHIN_MS = STALE_STREAM_TIMEOUT_MS + 18_000;
 
 type RemoteClientOptions = NonNullable<ConstructorParameters<typeof RemotePaneClient>[1]>;
-export type MachineClient = Pick<RemotePaneClient, 'connect' | 'disconnect' | 'retryNow' | 'invoke' | 'suspend' | 'resume' | 'openPortStream' | 'measureLatency' | 'lastHeardAt' | 'profile'>;
+export type MachineClient = Pick<RemotePaneClient, 'connect' | 'disconnect' | 'retryNow' | 'invoke' | 'suspend' | 'resume' | 'openPortStream' | 'openScreenStream' | 'measureLatency' | 'lastHeardAt' | 'profile'>;
 export type CreateMachineClient = (profile: RemotePaneConnectionProfile, options: RemoteClientOptions) => MachineClient;
 
 export interface MachineConnectionsDeps {
@@ -289,6 +289,14 @@ export class MachineConnections {
     if (!machine) throw unknownMachine(machineId);
     refuseReadOnly(machine);
     return machine.client.openPortStream(port);
+  }
+
+  /** A saved machine's screen, for the ticket it gave this computer. Main only (`ComputerScreens`). */
+  openScreenStream(machineId: string, ticket: string): WebSocket {
+    const machine = this.machines.get(machineId);
+    if (!machine) throw unknownMachine(machineId);
+    refuseReadOnly(machine);
+    return machine.client.openScreenStream(ticket);
   }
 
   /**
@@ -778,7 +786,7 @@ const MEMBER_READ_TIMEOUT_MS = 4_000;
 const panelOverviewSchema: BoundarySchema<OrchestrationPanelOverview> = boundary.object({
   panelId: boundary.string,
   title: boundary.string,
-  type: boundary.optional(boundary.enumeration('terminal', 'chat', 'diff', 'explorer', 'editor', 'logs', 'dashboard', 'setup-tasks', 'browser', 'notes', 'device')),
+  type: boundary.optional(boundary.enumeration('terminal', 'chat', 'diff', 'explorer', 'editor', 'logs', 'dashboard', 'setup-tasks', 'browser', 'notes', 'device', 'computer')),
   agentType: boundary.optional(configuredAgentSchema),
   state: boundary.enumeration('blocked', 'working', 'idle', 'unknown'),
   initialized: boundary.boolean,

@@ -16,7 +16,9 @@ export type HelperCommand =
   | { t: 'mouse'; kind: 'move' | 'down' | 'up'; x: number; y: number; button: 'left' | 'right'; count: number }
   | { t: 'scroll'; x: number; y: number; dx: number; dy: number }
   | { t: 'key'; keycode: number; down: boolean; flags: number }
-  | { t: 'text'; text: string };
+  | { t: 'text'; text: string }
+  | { t: 'keys'; on: boolean }
+  | { t: 'clipboard'; text: string };
 
 /** Longest text one message may type: a pasted page, not a book. */
 const MAX_TEXT_LENGTH = 20_000;
@@ -81,8 +83,8 @@ export class ScreenInput {
         if (message.t === 'down') this.buttons.add(message.button);
         if (message.t === 'up') this.buttons.delete(message.button);
         if (message.t === 'move') return [{ t: 'mouse', kind: 'move', ...at, button: 'left', count: 1 }];
-        if (message.t !== 'click') return [{ t: 'mouse', kind: message.t, ...at, button: message.button, count: 1 }];
-        const count = Number.isFinite(message.count) ? Math.min(3, Math.max(1, Math.round(message.count))) : 1;
+        const count = message.count !== undefined && Number.isFinite(message.count) ? Math.min(3, Math.max(1, Math.round(message.count))) : 1;
+        if (message.t !== 'click') return [{ t: 'mouse', kind: message.t, ...at, button: message.button, count }];
         return [
           { t: 'mouse', kind: 'down', ...at, button: message.button, count },
           { t: 'mouse', kind: 'up', ...at, button: message.button, count },
@@ -108,6 +110,8 @@ export class ScreenInput {
         const flags = [...bits].reduce((sum, bit) => sum + bit, 0);
         return [{ t: 'key', keycode, down: message.down, flags }];
       }
+      case 'keys':
+      case 'clipboard': return [message];
       case 'text': return message.text.length > 0 && message.text.length <= MAX_TEXT_LENGTH ? [{ t: 'text', text: message.text }] : [];
     }
   }

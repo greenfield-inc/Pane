@@ -1,6 +1,6 @@
 /**
  * The Settings › Advanced › Experimental switches that follow the person to their other computers,
- * by their key in config. Left out: "Use this Mac from your phone" (`remoteScreenEnabled`), which hands
+ * by their key in config. Left out: "Use this Mac from your phone or another Mac" (`remoteScreenEnabled`), which hands
  * control of one Mac to phones, and Auto-continue Sessions, which starts agents' turns on that
  * computer's plan.
  */

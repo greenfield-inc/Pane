@@ -24,6 +24,12 @@ describe('ScreenInput', () => {
     expect(input.map({ t: 'click', x: 0, y: 0, button: 'left', count: 9 })[0]).toMatchObject({ count: 3 });
   });
 
+  it('keeps the click count a computer’s mouse gives a press and a release', () => {
+    const input = new ScreenInput(display);
+    expect(input.map({ t: 'down', x: 0, y: 0, button: 'left', count: 2 })[0]).toMatchObject({ kind: 'down', count: 2 });
+    expect(input.map({ t: 'up', x: 0, y: 0, button: 'left' })[0]).toMatchObject({ kind: 'up', count: 1 });
+  });
+
   it('scrolls by the finger’s move in display points', () => {
     const input = new ScreenInput(display);
     expect(input.map({ t: 'scroll', x: 0.5, y: 0.5, dx: 0, dy: -0.1 })).toEqual([{ t: 'scroll', x: 756, y: 491, dx: 0, dy: -98 }]);

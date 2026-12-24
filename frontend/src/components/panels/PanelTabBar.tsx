@@ -386,8 +386,9 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
       // Exclude permanent panels
       if (capabilities.permanent) return false;
 
-      // Logs is created by running scripts, editor tabs by opening files, device tabs by device_open
-      if (type === 'logs' || type === 'editor' || type === 'device') return false;
+      // Logs is created by running scripts, editor tabs by opening files, device tabs by device_open,
+      // and another computer's screen from a Session's plus menu
+      if (type === 'logs' || type === 'editor' || type === 'device' || type === 'computer') return false;
 
       // Enforce singleton panels
       if (capabilities.singleton) {

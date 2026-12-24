@@ -445,6 +445,20 @@ export function movePanel(
 // ---------------------------------------------------------------------------
 
 /**
+ * Put a tab that left the layout back where it was in `before`: exactly, when nothing else moved since, else in the
+ * group it was in, else in the right split. It becomes that group's active tab, and the group has focus.
+ */
+export function restorePanelToLayout(now: SessionPanelLayout, panelId: string, before: SessionPanelLayout): SessionPanelLayout {
+  const without = (root: PanelLayoutNode) => removePanelFromLayout(root, panelId);
+  const placing = (node: PanelLayoutNode | null): string => (!node ? '' : node.type === 'group' ? `[${node.panelIds.join()}]` : `${node.direction}(${node.children.map(placing).join()})`);
+  const rest = without(now.root);
+  if (placing(rest) === placing(without(before.root))) return activatePanelInLayout({ ...now, root: before.root }, panelId);
+  const group = findGroupContainingPanel(before.root, panelId);
+  const root = rest && group && findGroup(rest, group.id) ? addPanelToGroup(rest, group.id, panelId) : placePanelInSplit(rest ?? now.root, panelId);
+  return activatePanelInLayout({ ...now, root }, panelId);
+}
+
+/**
  * Remove a panel id from the layout. Returns null if the tree collapses entirely.
  */
 export function removePanelFromLayout(
