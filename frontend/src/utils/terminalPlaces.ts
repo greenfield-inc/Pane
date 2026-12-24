@@ -14,12 +14,17 @@ const places = new Map<string, TerminalPlace>();
 
 const rowAt = (terminal: Terminal, line: number) => terminal.buffer.active.getLine(line)?.translateToString(true) ?? '';
 
-/** Notes where a terminal that goes away was scrolled to. A full-screen program keeps its own place. */
-export function keepTerminalPlace(panelId: string, terminal: Terminal): void {
-  if (places.has(panelId)) return;
+/** Where a terminal is scrolled up to; undefined at its end. A full-screen program keeps its own place. */
+export function placeOf(terminal: Terminal): TerminalPlace | undefined {
   const { type, baseY, viewportY } = terminal.buffer.active;
-  if (type !== 'normal' || viewportY >= baseY) return;
-  places.set(panelId, { rows: Array.from({ length: terminal.rows }, (_, row) => rowAt(terminal, viewportY + row)), up: baseY - viewportY });
+  if (type !== 'normal' || viewportY >= baseY) return undefined;
+  return { rows: Array.from({ length: terminal.rows }, (_, row) => rowAt(terminal, viewportY + row)), up: baseY - viewportY };
+}
+
+/** Notes where a terminal that goes away was scrolled to. */
+export function keepTerminalPlace(panelId: string, terminal: Terminal): void {
+  const place = places.has(panelId) ? undefined : placeOf(terminal);
+  if (place) places.set(panelId, place);
 }
 
 export function terminalPlace(panelId: string): TerminalPlace | undefined {

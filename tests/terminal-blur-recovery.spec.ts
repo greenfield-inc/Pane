@@ -522,6 +522,33 @@ test('a terminal left scrolled up comes back to the same lines from another Pane
   await expect(panel.getByTitle('Jump to bottom')).toBeVisible();
 });
 
+test('a terminal that prints as you come back stays on the same lines', async ({ page }) => {
+  const { panel } = await bootFixture(page);
+  await xtermEvaluate(panel, terminal => { terminal.scrollLines(-Math.min(20, terminal.buffer.active.baseY)); });
+  const before = await readSnapshot(panel);
+  const topRow = before.lines[before.viewportY];
+  await page.getByRole('button', { name: otherSession.name, exact: true }).click();
+  await expect(page.getByRole('tabpanel', { name: otherPanel.title }).getByTestId('terminal-activation-mask')).toHaveCount(0);
+  // Coming back replays the terminal twice; eight more lines came in each time.
+  await page.evaluate(panelId => {
+    const invoke = window.electronAPI.invoke;
+    let printed = '';
+    window.electronAPI.invoke = async (channel, ...args) => {
+      const answer = await invoke(channel, ...args);
+      if (channel !== 'terminal:getState' || args[0] !== panelId) return answer;
+      printed += Array.from({ length: 8 }, (_, line) => `printed-${printed.length}-${line}\r\n`).join('');
+      return { ...answer, scrollbackBuffer: answer.scrollbackBuffer + printed };
+    };
+  }, primaryPanel.id);
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  await expect.poll(async () => (await readSnapshot(panel)).lines.filter(line => line.startsWith('printed-')).length).toBe(16);
+  await expect.poll(async () => { const now = await readSnapshot(panel); return now.lines[now.viewportY]; }).toBe(topRow);
+  // It stays there.
+  await page.waitForTimeout(600);
+  const after = await readSnapshot(panel);
+  expect(after.lines[after.viewportY]).toBe(topRow);
+});
+
 for (const alternateScreen of [false, true]) {
   test(`Windows hot activation (${alternateScreen ? 'alternate' : 'normal'}) waits for backstop resize then only lingers once`, async ({ page }) => {
     const { panel } = await bootFixture(page, 'performance', false, false, 'win32');

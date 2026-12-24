@@ -61,7 +61,7 @@ import { TerminalSizeOwnerLine } from '../terminal/TerminalSizeOwnerLine';
 import { onTerminalReflow } from '../../utils/terminalReflow';
 import { createMaskOwnership } from '../../utils/maskOwnership';
 import { markTerminalRevealed, wasTerminalRevealed } from '../../utils/revealedTerminals';
-import { forgetTerminalPlace, keepTerminalPlace, lineOfPlace, terminalPlace } from '../../utils/terminalPlaces';
+import { forgetTerminalPlace, keepTerminalPlace, lineOfPlace, placeOf, terminalPlace } from '../../utils/terminalPlaces';
 import { TerminalSkeleton } from './TerminalSkeleton';
 import { noteTerminalCell } from '../../utils/terminalCellSize';
 import { REVEAL_MS, useSkeletonHold } from '../ui/Skeleton';
@@ -233,7 +233,8 @@ function waitForNextPaint(): Promise<void> {
  * dispose WebGL, addons, and the xterm instance. Remounts restore from
  * `terminal:getState` (capped payload) and replay once into a fresh xterm.
  * One left scrolled up is put back on the rows it showed as that replay ends,
- * under the same mask (terminalPlaces.ts).
+ * under the same mask, and each later replay keeps the rows on screen
+ * (terminalPlaces.ts).
  * This differs intentionally from terminal clients that retain every renderer
  * and its DOM node for every session: Pane bounds renderer memory, listeners,
  * WebGL resources, and duplicate output parsing to the mounted top-level Pane
@@ -970,8 +971,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           wasNearBottom: isNearBottomRef.current || distanceFromBottom <= NEAR_BOTTOM_THRESHOLD_ROWS,
         };
       })();
-      // Set only for the first replay of a terminal that was left scrolled up and taken away.
-      const left = terminalPlace(panel.id);
+      // Where it was left, for the first replay after it was taken away; else the rows on screen now.
+      // Lines that come in while this replay runs move its end, and not these rows.
+      const left = terminalPlace(panel.id) ?? (scrollSnapshot.wasNearBottom ? undefined : placeOf(terminal));
       const restoreScrollPosition = () => {
         forgetTerminalPlace(panel.id);
         if (left && terminal.buffer.active.type === 'normal') {
