@@ -271,6 +271,17 @@ export function workerReportCard(summary: string | undefined, question: string):
 }
 
 /**
+ * The options in a report's needs_you, one list per question that has any: a card with no buttons
+ * for them writes them in its text. Undefined when the summary holds no whole needs_you.
+ */
+export function needsYouOptions(summary: string | undefined): string[][] | undefined {
+  const text = summary?.trim() ?? '';
+  if (!text.startsWith('{')) return undefined;
+  const needsYou = needsYouOf(parse(text), text);
+  return needsYou && (needsYou.questions ?? []).map(question => (question.options ?? []).map(optionText)).filter(options => options.length > 0);
+}
+
+/**
  * This machine's status file, read whole up to MAX_STATUS_FILE, in place of a report summary the
  * journal cut short (it keeps 2,000 characters, and a long needs_you runs past that). Only a regular
  * file holding JSON counts: a pipe, a device or prose leaves the summary as it is.

@@ -207,5 +207,13 @@ describe('sameWorkerQuestion', () => {
     expect(sameWorkerQuestion(asks('Q-7: Which region?', status(['us-east', 'us-west'], 'one')), asks('Q-7: Which region?', status(['us-east', 'eu-west'], 'one')))).toBe(false);
     const cut = { summary: '{"step":"one","log":"… [summary truncated]', summaryTruncated: true } as const;
     expect(sameWorkerQuestion(asks('Q-7: Which region?', cut), asks('Q-7: Which region?', cut))).toBe(false);
+    const cutAfter = { summary: '{"needs_you":{"questions":[{"q":"Which region?"}]},"log":"… [summary truncated]', summaryTruncated: true } as const;
+    expect(sameWorkerQuestion(asks('Q-7: Which region?', cutAfter), asks('Q-7: Which region?', cutAfter))).toBe(true);
+  });
+
+  it('compares options the card can only write out, because another question has none', () => {
+    const status = (options: string[]) => ({ summary: JSON.stringify({ needs_you: { questions: [{ q: 'Which region?', options }, { q: 'Anything else?' }] } }) });
+    expect(sameWorkerQuestion(asks('Q-7: Two things', status(['us-east', 'us-west'])), asks('Q-7: Two things', status(['us-east', 'us-west'])))).toBe(true);
+    expect(sameWorkerQuestion(asks('Q-7: Two things', status(['us-east', 'us-west'])), asks('Q-7: Two things', status(['us-east', 'eu-west'])))).toBe(false);
   });
 });

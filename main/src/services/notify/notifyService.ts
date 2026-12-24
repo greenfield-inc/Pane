@@ -41,7 +41,7 @@ import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestra
 import type { ApprovalStore } from '../approvals/approvalStore';
 import type { JsonStoreImportOutcome } from '../../database/jsonStoreImport';
 import type { SessionInboxEnded } from '../sessionInbox';
-import { workerCard, workerReportCard } from './workerContext';
+import { needsYouOptions, workerCard, workerReportCard } from './workerContext';
 import { leadingQn } from '../../../../shared/leadingQn';
 import type { TerminalAgentReport } from '../../../../shared/types/panels';
 import { agentConfig } from '../../../../shared/agents';
@@ -1093,22 +1093,23 @@ function workerReportId(item: NotifyItem): string {
   return item.reportId ?? item.id;
 }
 
-/** A worker re-asking its question: the same Q-n, or the same words, with the same buttons. */
+/** A worker re-asking its question: the same Q-n, or the same words, with the same choices. */
 export function sameWorkerQuestion(before: TerminalAgentReport, after: TerminalAgentReport): boolean {
   const asked = before.question?.trim();
   if (!asked || !after.question) return false;
   const qn = leadingQn(asked);
   const words = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
   if (qn ? leadingQn(after.question) !== qn : words(asked) !== words(after.question)) return false;
-  const buttons = reportButtons(before);
-  return buttons !== undefined && isDeepStrictEqual(buttons, reportButtons(after));
+  const offered = reportChoices(before);
+  return offered !== undefined && isDeepStrictEqual(offered, reportChoices(after));
 }
 
-/** The choices and questions a report puts on its card. Undefined when its status file was cut short before them. */
-function reportButtons({ summary, summaryTruncated, question = '', choices, questions }: TerminalAgentReport): Pick<TerminalAgentReport, 'choices' | 'questions'> | undefined {
-  if (questions?.length) return { choices: undefined, questions };
-  if (choices?.length) return { choices, questions: undefined };
+/** What a report's card offers, as buttons or written in its text. Undefined when its status file was cut short before that. */
+function reportChoices({ summary, summaryTruncated, question = '', choices, questions }: TerminalAgentReport): Pick<TerminalAgentReport, 'choices' | 'questions'> & { written?: string[][] } | undefined {
+  if (questions?.length) return { questions };
+  if (choices?.length) return { choices };
+  const written = needsYouOptions(summary);
+  if (!written && summaryTruncated && summary?.trimStart().startsWith('{')) return undefined;
   const card = workerReportCard(summary, question);
-  if (summaryTruncated && summary?.trimStart().startsWith('{') && !card.choices && !card.questions) return undefined;
-  return { choices: card.choices, questions: card.questions };
+  return { choices: card.choices, questions: card.questions, written: written ?? [] };
 }
