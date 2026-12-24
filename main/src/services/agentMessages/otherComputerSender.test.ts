@@ -19,8 +19,8 @@ const tailscale = (owner = ME, suffix = 'tail.example') => async () => JSON.stri
   Peer: { a: { DNSName: `studio.${suffix}.`, OS: 'macOS', UserID: owner, Online: true, TailscaleIPs: ['100.64.0.2'] } },
   User: { [ME]: { LoginName: 'me@example.com' }, [TEAMMATE]: { LoginName: 'teammate@example.com' } },
 });
-const noTailscale = async () => null;
-const machineIn = async (computers: RemoteComputer[], read = noTailscale as () => Promise<string | null>) => /runpane workspace (\S+) /u.exec(await otherComputerLine(sender, computers, read))?.[1];
+const noTailscale = async (): Promise<string | null> => null;
+const machineIn = async (computers: RemoteComputer[], read = noTailscale) => /runpane workspace (\S+) /u.exec(await otherComputerLine(sender, computers, read))?.[1];
 
 describe('the line that ends a message from another computer', () => {
   it('names the sender and the command that answers it, by Session for an orchestrator and by tab otherwise', async () => {
