@@ -89,6 +89,20 @@ describe('chat tab manager', () => {
     expect(manager.view('p1').promptSuggestion).toBeUndefined();
   });
 
+  it('never offers one of the lines Pane types as the person\'s next message', async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const offered = async (operationId: string, text: string) => {
+      manager.send('p1', { operationId, text: `suggest say ${text}` });
+      await expect.poll(() => manager.receipt('p1', operationId)?.state).toBe('completed');
+      return manager.view('p1').promptSuggestion;
+    };
+    const typed = ['[From Pane] New events: run runpane next', '[From Pane, To-dos] T-1 is yours.', 'answer: Q-4 → Yes (by you)', 'reply: M-12 → "Yes." (from Billing)'];
+    for (const [index, text] of typed.entries()) expect(await offered(`pane-${index}`, text), text).toBeUndefined();
+    expect(await offered('person', 'answer the open question')).toBe('answer the open question');
+  });
+
   it('hides predictions live and turns off both adapter generators on the next launch', async () => {
     const { manager, store, directory, states } = harness();
     store.add('p1', newTab(directory));

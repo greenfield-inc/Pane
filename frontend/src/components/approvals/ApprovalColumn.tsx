@@ -335,11 +335,11 @@ function ColumnHeader({ index, total, closeLabel, onClose, onStep, goTo, narrow 
 }) {
   const goLabel = goTo?.place.kind === 'session' ? 'Go to Session' : 'Go to Pane';
   const GoIcon = goTo?.place.kind === 'session' ? MessageSquare : GitBranch;
-  const headerButton = 'my-2 inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded px-1.5 text-text-secondary hover:bg-surface-hover hover:text-text-primary';
+  const headerButton = 'my-[5px] inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded px-1.5 text-text-secondary hover:bg-surface-hover hover:text-text-primary';
   const stepButton = cn('inline-flex h-7 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-40', narrow ? 'w-6' : 'w-7');
   return (
-    <div className="flex shrink-0 items-start border-b border-border-primary px-2.5 text-[13px] [container-type:inline-size]" data-testid="approval-column-header">
-      <div className={cn('flex h-11 shrink-0 items-center', narrow ? 'mr-1' : 'mr-3 gap-0.5')}>
+    <div className="flex shrink-0 items-start bg-column px-2.5 text-[13px] [container-type:inline-size]" data-testid="approval-column-header">
+      <div className={cn('flex h-[38px] shrink-0 items-center', narrow ? 'mr-1' : 'mr-3 gap-0.5')}>
         <Tooltip content={<KeyTip label="Previous approval" keys="←" />} side="bottom">
           <button type="button" className={stepButton} aria-label="Previous approval" disabled={total < 2} onClick={() => onStep(-1)} {...approvalStepProps('previous')}><ChevronLeft className="h-4 w-4" aria-hidden="true" /></button>
         </Tooltip>
@@ -381,7 +381,7 @@ function canExpand(tab: CardTab): boolean {
 function TabBar({ tabs, active, focused, narrow, onPick, menuFor, trailing }: { tabs: HeaderTab[]; active: string; focused?: boolean; narrow?: boolean; onPick: (key: string) => void; menuFor: (tab: CardTab) => DropdownItem[]; trailing?: ReactNode }) {
   return (
     // In a narrow column tabs wrap onto a second row rather than scroll out of sight.
-    <div role="tablist" aria-label="Approval" className="flex min-w-0 flex-1 flex-wrap items-stretch" data-testid="approval-tabs">
+    <div role="tablist" aria-label="Approval" className={cn('approval-tab-strip flex min-w-0 flex-1 flex-wrap items-stretch', focused === false && 'panel-tab-strip-dimmed')} data-testid="approval-tabs">
       {tabs.map((tab) => {
         const selected = tab.key === active;
         const button = (
@@ -391,7 +391,7 @@ function TabBar({ tabs, active, focused, narrow, onPick, menuFor, trailing }: { 
             role="tab"
             aria-selected={selected}
             onClick={() => onPick(tab.key)}
-            className={cn('-mb-px inline-flex h-[45px] min-w-0 items-center gap-1.5 border-b-2 text-[13px]', narrow ? 'px-1' : 'px-3', selected ? cn('font-semibold text-text-primary', focused === false ? 'border-transparent' : 'border-interactive') : 'border-transparent text-text-secondary hover:text-text-primary')}
+            className={cn('inline-flex h-[38px] min-w-0 items-center gap-1.5 text-[13px]', narrow ? 'px-1' : 'px-3', selected ? 'font-semibold text-text-primary' : 'text-text-secondary hover:text-text-primary')}
             data-testid="approval-tab"
             data-approval-tab
             data-focused={selected && focused !== undefined ? focused : undefined}

@@ -4,7 +4,6 @@ import type { ChatPanelState } from '../../../../shared/types/chatTab';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import type { ChatPhoto } from './chatRendering';
-import { ChatProfileHeading } from './ChatProfileHeading';
 
 const avatar = (ref: string, size: number) => <ProfileAvatar profileRef={ref} size={size} />;
 
@@ -18,5 +17,5 @@ export function useChatPhoto(state: ChatPanelState | undefined): ChatPhoto | und
   const current = state ? launchProfileRef(state.agent, state.launch) : undefined;
   const named = state?.launch.kind === 'profile' && !plainProfileAgent(state.launch.profile);
   const shown = on && !!state && (!!state.orchestrationSessionId || named);
-  return useMemo(() => shown ? { current, avatar, heading: current ? <ChatProfileHeading profile={current} /> : null } : undefined, [current, shown]);
+  return useMemo(() => shown ? { current, avatar } : undefined, [current, shown]);
 }

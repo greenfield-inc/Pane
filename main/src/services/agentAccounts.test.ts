@@ -29,6 +29,7 @@ const TEAM: AccountId = 'codex/team';
 /** Stand-ins for the vendors' tools: signed in when the folder they are pointed at holds a `signed-in` file. */
 const CLAUDE = `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "2.1.400 (Claude Code)"; exit 0; fi
+if [ "$2" = "/usage" ]; then echo asked >> "$CLAUDE_CONFIG_DIR/asked"; cat "$CLAUDE_CONFIG_DIR/usage.json"; exit 0; fi
 dir="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 if [ -n "$ANTHROPIC_API_KEY" ]; then echo '{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY"}'
 elif grep -qs apiKeyHelper .claude/settings.json; then echo '{"loggedIn":true,"authMethod":"api_key_helper"}'
@@ -260,6 +261,18 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
     expect(refused).toMatchObject({ code: 'ACCOUNT_NOT_USED', message: expect.stringContaining('an API key (ANTHROPIC_API_KEY)') });
     expect(JSON.stringify([refused, String(refused)])).not.toContain('sk-made-up');
     await expect(readAccountStatus(WORK)).resolves.toEqual({ state: 'other-login', detail: 'an API key (ANTHROPIC_API_KEY)' });
+  });
+
+  it('asks an account that was never used, and asks again when the tool had no number, but not once it has one', async () => {
+    const folder = accountFolder(WORK);
+    const says = (result: string) => fs.writeFileSync(path.join(folder, 'usage.json'), JSON.stringify({ result }));
+    // Claude Code 2.1's words, as a success, when it can't reach its server.
+    says('You are currently using your subscription to power your Claude Code usage');
+    expect(await readAccountStatus(WORK)).toEqual({ state: 'signed-in', plan: 'Max' });
+    says('Current week (all models): 100% used · resets Dec 25 at 9pm (UTC)');
+    expect(await readAccountStatus(WORK)).toMatchObject({ week: { leftPercent: 0 }, limitsAt: expect.any(String) });
+    await readAccountStatus(WORK);
+    expect(fs.readFileSync(path.join(folder, 'asked'), 'utf8').trim().split('\n')).toHaveLength(2);
   });
 
   it('gives a chat tab and an Agent Farm profile the account\'s folder, and leaves the saved chat key out', async () => {

@@ -91,6 +91,8 @@ const FRAME_DELIMITER = '\n';
 const UNIX_SOCKET_BASE_DIRECTORY = '/tmp';
 const DAEMON_SOCKET_FILENAME = 'daemon.sock';
 const DEFAULT_TIMEOUT_MS = 130_000;
+/** How long a create waits: ten minutes for git to check out a big repository, and two for the rest. Pane finishes the create either way. */
+export const PANE_CREATE_TIMEOUT_MS = 720_000;
 
 const paneDaemonFrameSchema: BoundarySchema<PaneDaemonFrame> = boundary.union(
   boundary.object({

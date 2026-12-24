@@ -198,6 +198,21 @@ export const SplitLayout: React.FC<SplitLayoutProps> = React.memo(({
     }
     if (!sized) setSized(true);
   }, [mounted, sized]);
+  // Allotment shares the width equally when a root split opens or its last pane is swapped; the model
+  // says how wide each is (the split every Session shares), so its widths go on before paint.
+  const rootPx = useRef(0);
+  const rootPanes = layout.root.type === 'split' ? `${layout.root.id}:${layout.root.children.map(child => child.id).join('|')}` : layout.root.id;
+  const drawnPanes = useRef(rootPanes);
+  useLayoutEffect(() => {
+    if (drawnPanes.current === rootPanes) return;
+    const before = drawnPanes.current;
+    drawnPanes.current = rootPanes;
+    const root = layout.root;
+    // The same split with a pane more or less keeps what Allotment draws (useAllotmentSizeSync).
+    if (root.type !== 'split' || before.startsWith(`${root.id}:`) || !rootPx.current) return;
+    const total = root.sizes.reduce((sum, size) => sum + size, 0);
+    if (total > 0) handles.current.get(root.id)?.resize(root.sizes.map(size => (size / total) * rootPx.current));
+  }, [rootPanes, layout.root]);
   /** A pane's content: at its measured size while Allotment lays out, then filling the pane. */
   const paneContent = useCallback((id: string, content: React.ReactNode) => {
     const box = sized ? undefined : mounted?.boxes.get(id);
@@ -252,6 +267,7 @@ export const SplitLayout: React.FC<SplitLayoutProps> = React.memo(({
       if (node.type === 'split') onSizesChange(node.id, sizes);
     };
     const handleChange = (sizes: number[]) => {
+      if (isRoot) rootPx.current = sizes.reduce((sum, size) => sum + size, 0);
       if (node.type === 'split') recordLiveSizes(node.id, sizes);
     };
 

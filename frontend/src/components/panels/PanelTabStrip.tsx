@@ -7,9 +7,10 @@
 
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import React, { useCallback, useEffect, useState, useRef, useMemo, useSyncExternalStore } from 'react';
-import { Keyboard, Pause, Pencil, Play, Radio, Square, X } from 'lucide-react';
+import { Copy, Keyboard, Pause, Pencil, Play, Radio, Square, X } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { ToolPanel, LogsPanelState, commandOf, pausedMarkOf, type BrowserPanelState } from '../../../../shared/types/panels';
+import type { ChatPanelState } from '../../../../shared/types/chatTab';
 import { offersViewLive, streamChoices, streamingKey, viewLive } from '../../../../shared/utils/streamChoice';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
 import { runPauseAction } from '../../utils/pause';
@@ -32,6 +33,8 @@ import { SwitchToChatDialog } from './SwitchToChat';
 import { switchToChatMenuItems } from './switchToChatMenu';
 import { useChatAgents } from '../../stores/chatAgentsStore';
 import { ChatTabIcon } from '../chatTab/chatPhoto';
+import { copyConversation } from '../chatTab/copyConversation';
+import { chatAgentLabel } from '../../../../shared/chatAgentMenu';
 import { expandMenuItem } from '../expand/expandMenu';
 import { browserExpandId, computerExpandId, useExpandedTabStore } from '../../stores/expandedTabStore';
 import { useComputerScreens } from '../../stores/computerScreens';
@@ -418,11 +421,18 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
         // Only a tab this desktop streams from another computer has a choice (StreamedBrowserPanel).
         const choice = streamChoices.all().get(panel.id);
         const live = choice !== undefined && offersViewLive(choice, page);
-        const menuItems: DropdownItem[] = isDisabled || readOnly ? [] : [
+        // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
+        const chat = panel.type === 'chat' ? panel.state.customState as ChatPanelState | undefined : undefined;
+        const copyItems: DropdownItem[] = chat ? [{
+          id: 'copy-conversation', label: 'Copy conversation', icon: Copy,
+          onClick: () => void copyConversation(window.electronAPI.chatTab, panel.id, chatAgentLabel(chatAgents, chat.agent)),
+        }] : [];
+        const menuItems: DropdownItem[] = isDisabled ? [] : readOnly ? copyItems : [
           ...(live ? [{ id: 'view-live', label: 'View live', icon: Radio, onClick: () => { viewLive(panel.id, page); onPanelSelect(panel); } }] : []),
           // Fill the window with this tab, then back (T-161); it is shown first so it is the one that expands.
           ...(panel.type === 'browser' || panel.type === 'computer' ? [expandMenuItem((panel.type === 'browser' ? browserExpandId : computerExpandId)(panel.id), () => onPanelSelect(panel))] : []),
           ...(!isPermanent && !isDiffPanel ? [{ id: 'rename', label: 'Rename tab…', icon: Pencil, onClick: () => startRename(panel) }] : []),
+          ...copyItems,
           ...switchToChatMenuItems(panel, chatTabsEnabled, chatAgents, () => setSwitchingPanel(panel)),
           ...(panel.type === 'terminal' && !movePaused ? [command?.finishedAt
             ? { id: 'run-again', label: 'Run again', icon: FilledPlay, onClick: () => void runCommandAgain(panel) }

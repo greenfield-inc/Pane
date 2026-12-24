@@ -54,6 +54,11 @@ export function useSessionTools(): SessionTool[] {
   ], [customCommands, notesEnabled]);
 }
 
+/** A tool as a menu row shows it. */
+export const toolLabel = ({ icon, name }: SessionTool) => (
+  <span className="flex min-w-0 items-center gap-2">{icon}<span className="truncate">{name}</span></span>
+);
+
 /**
  * The Session stage's "+" menu: the same tools a pane's Add tool menu offers —
  * a terminal, a browser, the built-in agents, and saved custom commands — opened
@@ -68,7 +73,7 @@ export function SessionAddToolMenu({ onAdd, disabled = false }: {
   const computers = useComputerItems(open, onAdd);
   const items = useMemo<DropdownItem[]>(() => tools.map(tool => ({
     id: tool.id,
-    label: <span className="flex min-w-0 items-center gap-2">{tool.icon}<span className="truncate">{tool.name}</span></span>,
+    label: toolLabel(tool),
     onClick: () => onAdd(tool.spec),
   })), [tools, onAdd]);
 

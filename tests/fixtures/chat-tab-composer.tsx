@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import ChatTabPanel from '../../frontend/src/components/chatTab/ChatTabPanel';
+import { copyConversation } from '../../frontend/src/components/chatTab/copyConversation';
 import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from '../../frontend/src/components/CreateOrchestrationSessionDialog';
 import { useAllMachinesStore } from '../../frontend/src/stores/allMachinesStore';
 import type { OrchestrationSessionSummary } from '../../shared/types/orchestrationSession';
@@ -220,11 +221,11 @@ const EMPTY_FILES: ChatTabFile[] = params.get('placeholder') === 'session' ? [fo
   : [changed('frontend/src/components/chatTab/ChatTabPanel.tsx'), changed('frontend/src/components/chatTab/chatTab.css'), folder('docs'), folder('frontend'), folder('main'), folder('native'), file('README.md')];
 declare global { interface Window { qaQueries: string[] } }
 window.qaQueries = [];
-// ?sent=<text>: a message already sent.
+// ?sent=<text>: a message already sent, with the ID ?sentId= when it matters who sent it.
 // ?send=slow: the host's answer waits for window.qaReleaseSend(). ?send=lost: the connection drops, so the send and its receipt check both fail.
 const sendParam = params.get('send');
 const sentText = params.get('sent');
-if (sentText) view.transcript!.messages.push({ id: 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
+if (sentText) view.transcript!.messages.push({ id: params.get('sentId') ?? 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
 const client: ChatTabClient = {
   get: async () => structuredClone(view), history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
     window.qaSent.push(request);
@@ -357,6 +358,9 @@ const render = (mounted: boolean) => root.render(<StrictMode>
   {realDictation && <RealDictation />}
 </StrictMode>);
 declare global { interface Window { qaSwitchAway: () => Promise<void> } }
+// window.qaCopyConversation(): Copy conversation, as the tab's right-click menu runs it.
+declare global { interface Window { qaCopyConversation: () => Promise<void> } }
+window.qaCopyConversation = () => copyConversation(client, 'composer', 'Claude');
 window.qaSwitchAway = async () => {
   render(false);
   await new Promise(resolve => setTimeout(resolve, 50));

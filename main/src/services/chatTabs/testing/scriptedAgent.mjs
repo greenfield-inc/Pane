@@ -21,6 +21,7 @@
 //   run COMMAND         runs COMMAND in a shell as a tool call (the real one, with this tab's
 //                       environment), then replies with its output
 //   usage               reports context usage (usage_update 1234 of 200000), then replies
+//   suggest say <text>  offers <text> as the follow-up prediction
 //   suggest [clear|wait|draft|after|delayed|cancel|fail|own-cancel|malformed]  offers or tests follow-up predictions
 //   task [quick]        starts a background shell (an async task) and replies; it runs until stopped
 //                       with _session/async_task/stop, or with "quick" ends by itself shortly after
@@ -294,6 +295,11 @@ async function prompt({ params, client }) {
           { bad: true, _meta: deep },
           { prompt: [{ type: 'text', text: 'Valid after deep metadata', _meta: deep }], _meta: deep },
         ] } });
+        return { stopReason: 'end_turn' };
+      }
+      if (rest[0] === 'say') {
+        await say('Done.');
+        await offer([{ text: rest.slice(1).join(' ') }]);
         return { stopReason: 'end_turn' };
       }
       if (rest[0] === 'delayed') {

@@ -1735,6 +1735,14 @@ export const SessionView = memo(() => {
     action: () => { const bridged = projectActions(); if (bridged?.toggleTerminal) bridged.toggleTerminal(); else toggleTerminalCollapse(); },
   });
 
+  useHotkey({
+    id: 'toggle-split',
+    label: 'Open or Close Split',
+    category: 'view',
+    enabled: () => isSessionsView && Boolean(projectActions()?.toggleSplit),
+    action: () => projectActions()?.toggleSplit?.(),
+  });
+
   // Ctrl+Shift+B: toggle detail panel (right sidebar)
   useHotkey({
     id: 'toggle-detail-panel',
@@ -1911,7 +1919,7 @@ export const SessionView = memo(() => {
       return (
         <div className="flex flex-1 flex-col overflow-hidden bg-bg-primary">
           <LoadingStatus label="Loading project" />
-          <TabStripSkeleton titles={['Terminal']} inset="pr-2" />
+          <TabStripSkeleton titles={['Terminal']} />
           <div className="relative min-h-0 flex-1 bg-[var(--color-terminal-bg)]"><TerminalSkeleton /></div>
         </div>
       );

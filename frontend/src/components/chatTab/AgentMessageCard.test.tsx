@@ -29,6 +29,28 @@ const text = (markup: string) => markup.replace(/<[^>]+>/g, ' ').replace(/\s+/g,
 const Q = 'Can reply mark it answered on the phone?';
 const ROUTE = '\n\nReply with runpane reply M-123 "…": it reaches the "Omni Chat" Session orchestrator, who never sees your own chat.';
 
+describe('Pane\'s notice that events wait', () => {
+  const NOTICE = '[From Pane] New events: run runpane next';
+  const sentAs = (id: string, words = NOTICE): ChatTurn => ({ ...turn('t', words), user: { id, role: 'user', parts: [{ type: 'text', text: words }] } });
+  const isLine = (item: ChatTurn) => render(view('worker', []), item).includes('data-testid="pane-news-line"');
+
+  it('is a line when Pane sent it, whether it began the turn or went into one', () => {
+    expect(isLine(sentAs('user:pane:1'))).toBe(true);
+    const steered = sentAs('user:mine', 'Fix the import');
+    expect(isLine({ ...steered, items: [{ type: 'user', id: 'steer:pane:2', message: { id: 'steer:pane:2', role: 'user', parts: [{ type: 'text', text: NOTICE }] } }] })).toBe(true);
+  });
+
+  it('is a line in a conversation read back from the agent, which no longer says who sent it', () => {
+    expect(isLine(sentAs('user:3:12'))).toBe(true);
+    expect(isLine(sentAs('0c9ab1f2-agent-id'))).toBe(true);
+  });
+
+  it('is the person\'s message when they typed it, and so are words like it', () => {
+    expect(isLine(sentAs('user:5a1e'))).toBe(false);
+    expect(isLine(sentAs('user:3:12', `${NOTICE}. What does that mean?`))).toBe(false);
+  });
+});
+
 describe('agent-sent messages in a chat', () => {
   it('draws an agent\'s message as its sender\'s card, waiting for a reply, without the reply line', () => {
     const markup = render(view('worker', [record(123)]), turn('t', `Can reply mark it answered on the phone?${ROUTE}`));

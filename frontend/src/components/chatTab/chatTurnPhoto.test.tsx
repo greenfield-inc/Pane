@@ -9,7 +9,7 @@ import { ProfileAvatar } from '../profiles/ProfileAvatar';
 const user = (id: string, text: string): AgentChatMessage => ({ id, role: 'user', parts: [{ type: 'text', text }] });
 const say = (id: string, text: string): AgentChatMessage => ({ id, role: 'assistant', parts: [{ type: 'text', text }] });
 const divider: AgentChatMessage = { id: 'divider:1', role: 'assistant', parts: [{ type: 'content', content: { type: 'pane_divider', text: 'Switched to Business · conversation kept', at: '2026-11-27T10:00:00.000Z', profile: 'greenfield/business', previous: 'greenfield/orchestrator' } }] };
-const photo: ChatPhoto = { current: 'greenfield/business', avatar: (ref, size) => <i data-photo={ref} data-size={size} />, heading: null };
+const photo: ChatPhoto = { current: 'greenfield/business', avatar: (ref, size) => <i data-photo={ref} data-size={size} /> };
 const none = new Set<string>();
 
 describe('the agent photo in chat turns (T-63 round 5)', () => {

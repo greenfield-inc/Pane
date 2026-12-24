@@ -51,10 +51,9 @@ test('each message copies as Markdown, and its icon confirms', async ({ page }) 
 
 test('the whole conversation copies with speaker labels', async ({ page }) => {
   await open(page);
-  const copy = page.getByRole('button', { name: 'Copy conversation' });
-  await copy.click();
-  // The conversation loads before it is written, so wait for the button to confirm.
-  await expect(copy).toHaveAttribute('data-state', 'copied');
+  // Nothing sits above the conversation: Copy conversation is in the tab's menu, and /clear clears.
+  await expect(page.getByRole('button', { name: /Copy conversation|^Clear$/ })).toHaveCount(0);
+  await page.evaluate(() => window.qaCopyConversation());
   const conversation = await clipboard(page);
   expect(conversation.startsWith(onClipboard('**You:**\n\nWhy does pnpm test fail?\n\n**Claude:**\n\n'))).toBe(true);
   expect(conversation).toContain('- Ran `pnpm test` (failed)');

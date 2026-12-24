@@ -21,8 +21,11 @@ export function usageText(usage: AccountUsage, now: number, alone = false): stri
 
 export const usageTone = (usage: AccountUsage) => usage.state === 'blocked' ? 'text-status-error' : usage.low ? 'font-medium text-status-warning' : 'text-text-secondary';
 
-/** One account in a list: its name, and at the right what is left, or why it can't be used. */
-export function AccountRow({ account, status, best, now }: { account: AgentAccount; status: AgentAccountStatus | undefined; best: boolean; now: number }) {
+/** At the right of an account that can be used but has no number: still being asked, or asked without one. */
+const noNumber = (status: AgentAccountStatus | undefined) => status ? 'Not known' : 'Checking…';
+
+/** One account in a list: its name, and at the right (unless not `said`) what is left, or why it can't be used. */
+export function AccountRow({ account, status, best, now, said = true }: { account: AgentAccount; status: AgentAccountStatus | undefined; best: boolean; now: number; said?: boolean }) {
   const usage = accountUsage(status, now);
   const usable = canUseAccount(account, status);
   return (
@@ -30,7 +33,7 @@ export function AccountRow({ account, status, best, now }: { account: AgentAccou
       <span className={cn('min-w-0 truncate', usable && usage?.state !== 'blocked' ? 'text-text-primary' : 'text-text-tertiary')} title={account.name}>{account.name}</span>
       {best && <span className="flex-none text-[11px] text-text-tertiary">has the most</span>}
       <span className={cn('ml-auto flex-none whitespace-nowrap pl-2 text-xs tabular-nums', usage ? usageTone(usage) : 'text-text-tertiary')}>
-        {usage ? usageText(usage, now) : usable ? null : account.removed ? 'Removed' : status?.state === 'signed-out' ? 'Not signed in' : 'Not used'}
+        {!said ? null : usage ? usageText(usage, now) : usable ? noNumber(status) : account.removed ? 'Removed' : status?.state === 'signed-out' ? 'Not signed in' : 'Not used'}
       </span>
     </span>
   );

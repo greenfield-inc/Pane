@@ -78,7 +78,7 @@ export function ChatTabRoute({ panel }: { panel: ToolPanel }) {
   const triggerSent = usePlacedSession(sessionId ? { sessionId } : null)?.triggerSent;
   const fromTrigger = useTriggerLines(triggerSent);
   const rendering = useMemo<ChatRendering>(() => ({ paneId: panel.sessionId, fromTrigger }), [panel.sessionId, fromTrigger]);
-  // The agent's photo beside its replies, or at the top of a narrow chat (T-63 round 5; Profiles on only).
+  // The agent's photo beside its replies (T-63 round 5; Profiles on only).
   const photo = useChatPhoto(state);
   return <ChatTabPanel
     rendering={rendering}

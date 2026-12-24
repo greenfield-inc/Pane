@@ -150,7 +150,8 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   if (leaving && sending !== leaving) setLeaving(undefined);
   // Where the computer will put it: the conversation, or behind the running turn.
   const sendingRow = sending && !working && !snapshot.hasNewer ? sendingMessage(sending) : undefined;
-  const rows = chatRows(chatTurns(sendingRow ? [...messages, sendingRow] : messages, { running: working }), { sending: sendingRow, open, workers, waiting, blocks: new Set(Object.keys(blocks ?? {})), notice: userNotice, paneLine, approvals, files, hasEarlier: (snapshot.transcript?.start ?? 0) > 0 });
+  const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
+  const rows = chatRows(chatTurns(sendingRow ? [...messages, sendingRow] : messages, { running: working }), { sending: sendingRow, open, workers, waiting, blocks: new Set(Object.keys(blocks ?? {})), notice: userNotice, agent, paneLine, approvals, files, hasEarlier: (snapshot.transcript?.start ?? 0) > 0 });
   const commands = useMemo(() => view?.commands ?? [], [view?.commands]);
   // A view carries its whole command list each time; rows re-render only when a skill's name changes.
   const skillKey = [...skillNames(commands)].sort().join('\n');
@@ -164,7 +165,6 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile, onSelectText: setSelecting, onOpenPicture: (pictures, at) => setViewing({ pictures: pictures.map(({ src }, index) => ({ src, label: `Attached image ${index + 1}` })), at }),
     renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval, renderFiles,
   }), [live, onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval, renderFiles]);
-  const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
   const starting = view?.status === 'starting';
   const body = chatBody(snapshot, rows.length, readOnly);
   const queued = [...stillQueued(view?.queue ?? [], messages).filter(item => item.operationId !== sending?.operationId), ...(sending && working ? [sendingPrompt(sending)] : [])];
@@ -525,7 +525,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
         </View>}
         {view?.questions.map(question => <QuestionCard key={question.id} question={question} disabled={disabled || busy} onAnswer={answer => void act(() => chat.answer(panelId, question.id, answer))} />)}
         {view?.permissions.map(permission => <ApprovalCard key={permission.id} permission={permission} agent={agent} disabled={disabled || busy} onAnswer={optionId => void act(() => chat.permission(panelId, permission.id, optionId))} />)}
-        {queued.length > 0 && <QueueList queue={queued} sending={sending?.operationId} label={queuedLabel} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} />}
+        {queued.length > 0 && <QueueList queue={queued} agent={agent} sending={sending?.operationId} label={queuedLabel} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} />}
         {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installElectronApiMock, gotoApp } from './electronApiMock';
+import { installElectronApiMock, gotoApp, type ElectronApiMockOptions } from './electronApiMock';
 
 // Enter goes to the chat (D-328): with a chat tab on screen and focus on no
 // control, Enter moves focus into its message box; opening a Pane with Enter
@@ -33,8 +33,8 @@ const panels = [
   terminal('other', 'term-b', 'Work', 1, true),
 ];
 
-async function openFixture(page: Page): Promise<void> {
-  await installElectronApiMock(page, { initialProjects: [project], initialSessions: sessions, initialPanels: panels, activeProjectId: project.id });
+async function openFixture(page: Page, options: ElectronApiMockOptions = {}): Promise<void> {
+  await installElectronApiMock(page, { ...options, initialProjects: [project], initialSessions: sessions, initialPanels: panels, activeProjectId: project.id });
   await gotoApp(page);
   await page.getByRole('button', { name: 'Expand project Chat fixture', exact: true }).click();
 }
@@ -171,4 +171,18 @@ test('Enter stays in its own split: a chat tab opens into its own message box, n
   await page.keyboard.type('xyz');
   await expect(right).toHaveValue('xyz');
   await expect(left).toHaveValue('');
+});
+
+test('Copy conversation is in the chat tab\'s right-click menu, with nothing above the chat', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await openFixture(page, { chatMessages: { chat: [{ id: 'user:1', role: 'user', text: 'Which shelf is it on?' }, { id: 'a1', role: 'assistant', text: 'The top one.' }] } });
+  await page.getByRole('button', { name: 'chat-pane', exact: true }).click();
+  await expect(page.getByText('The top one.')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^(Clear|Copy conversation)$/ })).toHaveCount(0);
+  // Another tab in front: the chat still copies.
+  await page.getByRole('tab', { name: 'Shell' }).click();
+  await expect(page.getByText('The top one.')).toHaveCount(0);
+  await page.getByRole('tab', { name: /Claude/ }).first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Copy conversation' }).click();
+  await expect.poll(async () => (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n')).toContain('Which shelf is it on?\n\n**Claude:**\n\nThe top one.');
 });

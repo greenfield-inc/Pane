@@ -388,6 +388,8 @@ def run_sessions_overview(parsed: Any) -> int:
 
 # One daemon call waits at most this long; longer waits chain calls, each blocking in the daemon.
 LOCK_WAIT_PER_CALL_MS = 120_000
+# Ten minutes for git to check out a big repository, and two for the rest. Pane finishes the create either way.
+PANE_CREATE_TIMEOUT_MS = 720_000
 
 
 def run_lock_acquire(parsed: Any) -> int:
@@ -936,7 +938,7 @@ def run_panes_create(parsed: Any) -> int:
         "runpane:panes:create",
         [request],
         pane_dir=parsed.pane_dir,
-        timeout_ms=(parsed.timeout_ms or 120_000) + (parsed.ready_timeout_ms or 30_000) + 10_000,
+        timeout_ms=(parsed.timeout_ms or PANE_CREATE_TIMEOUT_MS) + (parsed.ready_timeout_ms or 30_000) + 10_000,
     )
     if parsed.wait_for_result:
         items = result.get("items") or []

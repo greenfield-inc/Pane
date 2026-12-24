@@ -40,7 +40,7 @@ export function PaneWorkspaceSkeleton({ name, swapped, dockHeight, inspectorWidt
     <QuietSkeletons quiet={Boolean(stagePanelId && wasTerminalRevealed(stagePanelId))}>
     <div data-testid="pane-workspace-skeleton" className="flex flex-1 flex-col overflow-hidden bg-bg-primary">
       <LoadingStatus label={`Opening ${name}`} />
-      <Skeleton chain={chain} className="flex min-h-[39px] flex-shrink-0 items-center border-b border-border-primary bg-bg-chrome pr-2">
+      <Skeleton chain={chain} className="flex min-h-[38px] flex-shrink-0 items-center bg-column pr-2">
         <div className="inline-flex h-[38px] min-w-[8rem] items-center gap-2 px-3 text-sm leading-none">
           <span className="inline-flex h-3 w-3 items-center justify-center"><Bone className="h-2 w-2 rounded-full" /></span>
           <Bone className="h-4 w-4" />
