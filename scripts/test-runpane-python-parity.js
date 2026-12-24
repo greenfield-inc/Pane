@@ -402,7 +402,8 @@ for args in json.load(sys.stdin):
         results.append({"message": str(error), "next": getattr(error, 'next', None)})
 print(json.dumps(results))
 `, refused)), node);
-  assert.match(node[0].next, /runpane workspace <machine> exec -- runpane run\.$/);
+  // The plain form also works on a computer that is shared read-only; exec is for what runs only on its own computer.
+  assert.match(node[1].next, /: runpane workspace <machine> panes create\. .* runpane workspace <machine> exec -- runpane panes create\.$/);
   assert.match(node[3].next, /runpane workspace <machine> exec\.$/);
   assert.match(node[4].message, /install does not take --machine/);
   assert.match(node[5].message, /--dry-run takes no value/);

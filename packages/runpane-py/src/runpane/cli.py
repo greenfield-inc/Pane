@@ -1106,15 +1106,16 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
             # Setup on a new host passes on flags it doesn't know, so a misread one would let the real thing run.
             raise ValueError("--dry-run takes no value: write it on its own. Nothing was changed.")
         elif arg == "--machine" and parsed.command not in MACHINE_COMMANDS:
-            form = (
-                parsed.command[len("workspace "):]
-                if parsed.command in {"workspace read", "workspace write", "workspace exec"}
-                else f"exec -- runpane {parsed.command}"
+            own_form = parsed.command in {"workspace read", "workspace write", "workspace exec"}
+            form = parsed.command[len("workspace "):] if own_form else parsed.command
+            through_exec = "" if own_form else (
+                " A command that runs only on its own computer goes through exec: "
+                f"runpane workspace <machine> exec -- runpane {parsed.command}."
             )
             raise RunpaneError(
                 "ERR_RUNPANE_INVALID_ARGUMENT",
                 f"runpane {parsed.command} does not take --machine. Nothing was changed.",
-                f"To use another computer, name it after workspace: runpane workspace <machine> {form}.",
+                f"To use another computer, name it after workspace: runpane workspace <machine> {form}.{through_exec}",
             )
         elif arg in {"--yes", "-y"}:
             parsed.yes = True

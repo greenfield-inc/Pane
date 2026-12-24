@@ -880,10 +880,12 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
     // Setup on a new host passes on flags it doesn't know, so a misread one would let the real thing run.
     if (arg.startsWith('--dry-run=')) throw new Error('--dry-run takes no value: write it on its own. Nothing was changed.');
     if (arg === '--machine' && !MACHINE_COMMANDS.has(parsed.command)) {
+      const ownForm = /^workspace (?:read|write|exec)$/.test(parsed.command);
       throw new RunpaneError(
         'ERR_RUNPANE_INVALID_ARGUMENT',
         `runpane ${parsed.command} does not take --machine. Nothing was changed.`,
-        `To use another computer, name it after workspace: runpane workspace <machine> ${/^workspace (?:read|write|exec)$/.test(parsed.command) ? parsed.command.slice('workspace '.length) : `exec -- runpane ${parsed.command}`}.`,
+        `To use another computer, name it after workspace: runpane workspace <machine> ${ownForm ? parsed.command.slice('workspace '.length) : parsed.command}.`
+          + (ownForm ? '' : ` A command that runs only on its own computer goes through exec: runpane workspace <machine> exec -- runpane ${parsed.command}.`),
       );
     }
     if (arg === '--yes' || arg === '-y') {
