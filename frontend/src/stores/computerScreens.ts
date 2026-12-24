@@ -288,9 +288,10 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     deps.watch((machines) => {
       store.setState({ machines });
       for (const id of links.keys()) {
-        const kind = phaseOf(id);
+        const phase = store.getState().screens[id]?.phase;
+        const kind = phase?.kind;
         const status = machineOf(id)?.status;
-        if (shown(id) && (kind === 'offline' || kind === 'stopped' && !machineOf(id)) && status === 'online') void connect(id, false);
+        if (shown(id) && (kind === 'offline' || (phase?.kind === 'stopped' && !phase.retry)) && status === 'online') void connect(id, false);
         else if (status === 'offline' && (kind === 'opening' || kind === 'live')) disconnect(id, { kind: 'offline' });
       }
     }, closed);

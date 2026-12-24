@@ -10,7 +10,7 @@ const machine = (change: Partial<MachineState> = {}): MachineState => ({ id: 'st
 const permissions = { screenRecording: true, accessibility: true };
 const OPEN: ComputerScreenAnswer = { state: 'open', permissions };
 
-function setup(answers: ComputerScreenAnswer[] = [], stopped: string[] = []) {
+function setup(answers: ComputerScreenAnswer[] = [], stopped: string[] = [], known = [machine()]) {
   let hear: (event: ComputerScreenEvent) => void = () => undefined;
   let machines: (list: MachineState[]) => void = () => undefined;
   let deleted: (panelId: string) => void = () => undefined;
@@ -25,7 +25,7 @@ function setup(answers: ComputerScreenAnswer[] = [], stopped: string[] = []) {
     // SAFETY: the store only hands the canvas on.
     createPlayer: () => ({ canvas: {} as HTMLCanvasElement, show: () => undefined, close: () => undefined }),
     stopped: { read: () => stopped, write: (ids) => { stopped = ids; } },
-    watch: (onMachines, onDeleted) => { machines = onMachines; deleted = onDeleted; onMachines([machine()]); },
+    watch: (onMachines, onDeleted) => { machines = onMachines; deleted = onDeleted; onMachines(known); },
   });
   return {
     api, screens, stopped: () => stopped,
@@ -132,6 +132,25 @@ describe('one live picture per computer', () => {
     await flush();
     expect(restarted.api.open).toHaveBeenCalledTimes(1);
     expect(restarted.stopped()).toEqual([]);
+  });
+
+  it.each([
+    { saved: 'opens by itself', stopped: [], opens: 1, phase: { kind: 'live' } },
+    { saved: 'stays stopped after Stop', stopped: [STUDIO.installId], opens: 0, phase: { kind: 'stopped', title: 'Stopped on studio-mac' } },
+  ])('a saved tab $saved after a restart, once Pane has learned its computer', async ({ stopped, opens, phase }) => {
+    const t = setup([], stopped, []);
+    t.screens.show(STUDIO, SALE);
+    await flush();
+    t.machines([machine({ status: 'connecting', installId: undefined })]);
+    await flush();
+    expect(t.api.open).not.toHaveBeenCalled();
+    t.machines([machine()]);
+    await flush();
+    t.machines([machine()]);
+    await flush();
+    expect(t.api.open).toHaveBeenCalledTimes(opens);
+    if (opens) t.picture();
+    expect(t.studio().phase).toMatchObject(phase);
   });
 
   it('opens a stopped one again when it is picked in the plus menu', async () => {
