@@ -1821,6 +1821,11 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           const interceptor = new TerminalInterceptor({
             onStateChange: (state) => setInterceptorState(state.active ? state : null),
             onFlush: (data) => sendTerminalInput(panel.id, data),
+            characterBeforeCursor: () => {
+              const buffer = terminal?.buffer.active;
+              const line = buffer?.getLine(buffer.baseY + buffer.cursorY)?.translateToString(false, 0, buffer.cursorX);
+              return line?.at(-1) ?? '';
+            },
           });
           interceptorRef.current = interceptor;
 
@@ -2423,7 +2428,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         <InterceptorDropdown
           visible={interceptorState.active}
           terminals={interceptorState.handlerState?.terminals ?? []}
-          selectedIndex={interceptorState.handlerState?.selectedIndex ?? 0}
+          selectedIndex={interceptorState.handlerState?.selectedIndex ?? -1}
           lineCountPresetIndex={interceptorState.handlerState?.lineCountPresetIndex ?? 0}
           pasteMode={interceptorState.handlerState?.pasteMode ?? 'raw'}
           filterText={interceptorState.buffer}

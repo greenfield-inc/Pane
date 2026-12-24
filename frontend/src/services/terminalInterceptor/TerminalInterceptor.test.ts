@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { TerminalInterceptor } from './TerminalInterceptor';
 import { createAtTerminalHandler } from './handlers/atTerminalHandler';
 
-function setup(enabled = true) {
+function setup(enabled = true, characterBeforeCursor = () => ' ') {
   const onFlush = vi.fn();
   const onCopy = vi.fn(async () => {});
-  const interceptor = new TerminalInterceptor({ onStateChange: vi.fn(), onFlush });
+  const interceptor = new TerminalInterceptor({ onStateChange: vi.fn(), onFlush, characterBeforeCursor });
   interceptor.registerHandler('@', createAtTerminalHandler({
     sessionId: 'session',
     currentPanelId: 'current',
@@ -43,6 +43,9 @@ describe('TerminalInterceptor keyboard protocols', () => {
     await vi.waitFor(() => expect(interceptor.getState().handlerState).toMatchObject({
       terminals: [{ panelId: 'one' }, { panelId: 'two' }],
     }));
+    // Nothing is chosen until a key chooses, so the first Down lands on the first terminal.
+    expect(interceptor.handleInput(down)).toEqual({ consumed: true });
+    expect(interceptor.getState().handlerState).toMatchObject({ selectedIndex: 0 });
     expect(interceptor.handleInput(down)).toEqual({ consumed: true });
     expect(interceptor.handleInput(enter)).toEqual({ consumed: true });
     expect(onCopy).toHaveBeenCalledWith('two', 500, 'raw');
@@ -105,5 +108,86 @@ describe('TerminalInterceptor keyboard protocols', () => {
     expect(interceptor.handleInput('\x1b[50;3;64;1;18;1_').consumed).toBe(false);
     expect(interceptor.handleInput('\x1b[50;3;64;0;16;1_').consumed).toBe(false);
     expect(interceptor.getState().active).toBe(false);
+  });
+});
+
+describe('an @ that belongs to the command', () => {
+  /** What reaches the shell when these keys are typed one after another. */
+  function typeKeys(keys: string[], characterBeforeCursor?: () => string) {
+    const { interceptor, onFlush, onCopy } = setup(true, characterBeforeCursor);
+    let sent = '';
+    onFlush.mockImplementation((text: string) => { sent += text; });
+    const type = (key: string) => { if (!interceptor.handleInput(key).consumed) sent += key; };
+    return { interceptor, onCopy, type, run: async () => {
+      for (const key of keys) {
+        type(key);
+        // The list of terminals loads while the person types.
+        await Promise.resolve();
+      }
+      return sent;
+    } };
+  }
+
+  it('runs a command that ends in @ on Enter', async () => {
+    const { run, onCopy } = typeKeys([...'git show @', '\r']);
+    expect(await run()).toBe('git show @\r');
+    expect(onCopy).not.toHaveBeenCalled();
+  });
+
+  it.each(['npm i foo@2', 'ssh me@first', 'git show HEAD@{1}'])('never opens the picker inside a word: %s', async (command) => {
+    const { interceptor, onCopy, run } = typeKeys([...command, '\r']);
+    expect(await run()).toBe(`${command}\r`);
+    expect(interceptor.getState().active).toBe(false);
+    expect(onCopy).not.toHaveBeenCalled();
+  });
+
+  it('reads the screen after a key such as Tab or an arrow, which can change the line', () => {
+    const inWord = typeKeys([], () => 'o');
+    inWord.type('\x1b[A');
+    inWord.type('@');
+    expect(inWord.interceptor.getState().active).toBe(false);
+
+    const afterSpace = typeKeys([], () => ' ');
+    afterSpace.type('\t');
+    afterSpace.type('@');
+    expect(afterSpace.interceptor.getState().active).toBe(true);
+  });
+
+  it('reads the screen first in a terminal drawn again, whose line may hold typed text', () => {
+    // Typed `npm i foo`, opened another Pane and came back.
+    const { interceptor, type } = typeKeys([], () => 'o');
+    for (const key of '@2') type(key);
+    expect(interceptor.getState().active).toBe(false);
+  });
+
+  it.each(['>', '$', ''])('opens right behind a prompt that ends in "%s"', (promptEnd) => {
+    const { interceptor, type } = typeKeys([], () => promptEnd);
+    type('@');
+    expect(interceptor.getState().active).toBe(true);
+  });
+
+  it('opens at the start of a line, and again after Escape and a space', () => {
+    const { interceptor, type } = typeKeys([], () => 'o');
+    for (const key of ['l', 's', '\r', '@']) type(key);
+    expect(interceptor.getState().active).toBe(true);
+    for (const key of ['\x1b', '@']) type(key);
+    expect(interceptor.getState().active).toBe(false);
+    for (const key of [' ', '@']) type(key);
+    expect(interceptor.getState().active).toBe(true);
+  });
+
+  it('pastes the terminal that the typed text names', async () => {
+    const { interceptor, onCopy, type } = typeKeys([]);
+    type('@');
+    await vi.waitFor(() => expect(interceptor.getState().handlerState?.terminals).toHaveLength(2));
+    for (const key of ['s', 'e', '\r']) type(key);
+    expect(onCopy).toHaveBeenCalledWith('two', 500, 'raw');
+  });
+
+  it('sends the text on when Enter comes before the terminals have loaded', () => {
+    const { interceptor, onCopy, type } = typeKeys([]);
+    for (const key of ['@', 'f', '\r']) type(key);
+    expect(interceptor.getState().active).toBe(false);
+    expect(onCopy).not.toHaveBeenCalled();
   });
 });

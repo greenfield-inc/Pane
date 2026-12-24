@@ -29,7 +29,7 @@ const DEFAULT_PRESET_INDEX = LINE_COUNT_PRESETS.indexOf(DEFAULT_SETTINGS_PREFERE
 function createDefaultState(): AtTerminalHandlerState {
   return {
     terminals: [],
-    selectedIndex: 0,
+    selectedIndex: -1,
     lineCountPresetIndex: DEFAULT_PRESET_INDEX,
     lineCount: LINE_COUNT_PRESETS[DEFAULT_PRESET_INDEX],
     pasteMode: DEFAULT_SETTINGS_PREFERENCES.atTerminalPasteMode,
@@ -60,18 +60,14 @@ export function createAtTerminalHandler(
   const updateFiltered = (filter: string): void => {
     currentFilter = filter;
     filteredTerminals = filterTerminals(state.terminals, filter);
-    // Clamp selectedIndex
-    if (filteredTerminals.length > 0) {
-      state = {
-        ...state,
-        selectedIndex: Math.min(
-          state.selectedIndex,
-          filteredTerminals.length - 1,
-        ),
-      };
-    } else {
-      state = { ...state, selectedIndex: 0 };
-    }
+    state = { ...state, selectedIndex: Math.min(state.selectedIndex, Math.max(0, filteredTerminals.length - 1)) };
+    // Typed text names a terminal, so its first match is chosen.
+    if (filter !== '') choose();
+  };
+
+  /** A key that is meant for the picker: from here Enter pastes. */
+  const choose = (): void => {
+    state = { ...state, selectedIndex: Math.max(0, state.selectedIndex) };
   };
 
   return {
@@ -147,6 +143,7 @@ export function createAtTerminalHandler(
           const newPresetIndex = Math.max(0, state.lineCountPresetIndex - 1);
           const newLineCount = LINE_COUNT_PRESETS[newPresetIndex];
           state = { ...state, lineCountPresetIndex: newPresetIndex, lineCount: newLineCount };
+          choose();
           setPreference(SETTINGS_PREFERENCE_KEYS.atTerminalLineCount, String(newLineCount));
           onStateChange();
           return { type: 'consume' };
@@ -160,6 +157,7 @@ export function createAtTerminalHandler(
           );
           const newLC = LINE_COUNT_PRESETS[newPresetIndex];
           state = { ...state, lineCountPresetIndex: newPresetIndex, lineCount: newLC };
+          choose();
           setPreference(SETTINGS_PREFERENCE_KEYS.atTerminalLineCount, String(newLC));
           onStateChange();
           return { type: 'consume' };
@@ -169,21 +167,21 @@ export function createAtTerminalHandler(
           // Tab — toggle paste mode between raw and embed
           const newMode = state.pasteMode === 'raw' ? 'embed' : 'raw';
           state = { ...state, pasteMode: newMode };
+          choose();
           setPreference(SETTINGS_PREFERENCE_KEYS.atTerminalPasteMode, newMode);
           onStateChange();
           return { type: 'consume' };
         }
 
         case '\r': {
-          // Enter — execute copy on selected terminal
+          // Enter — execute copy on selected terminal. With none chosen, it runs the command that ends in @.
           const selected = filteredTerminals[state.selectedIndex];
-          if (selected !== undefined) {
-            // -1 means "All" — pass a very large number
-            const lines = state.lineCount === -1 ? 999999 : state.lineCount;
-            onCopy(selected.panelId, lines, state.pasteMode).catch(() => {
-              // Silently ignore copy errors
-            });
-          }
+          if (selected === undefined) return { type: 'cancel' };
+          // -1 means "All" — pass a very large number
+          const lines = state.lineCount === -1 ? 999999 : state.lineCount;
+          onCopy(selected.panelId, lines, state.pasteMode).catch(() => {
+            // Silently ignore copy errors
+          });
           return {
             type: 'execute',
             payload: { action: 'copy', data: {} },
