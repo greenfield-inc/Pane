@@ -6,6 +6,7 @@ import type { AppConfig } from '../../types/config';
 import type { NotifySource } from '../../../../shared/types/notify';
 import type { TerminalAgentReport } from '../../../../shared/types/panels';
 import type { RunpaneWorkspaceEntry } from '../../../../shared/types/runpaneOrchestration';
+import { journalAgentReport } from '../agentReport';
 import { ApprovalStore } from '../approvals/approvalStore';
 import { SessionInbox } from '../sessionInbox';
 import { WorkspaceJournal } from '../workspaceJournal';
@@ -54,7 +55,7 @@ describe('NotifyService relayed worker questions', () => {
     return service;
   };
   const report = (extra: Partial<NonNullable<Entry['report']>> & { state: NonNullable<Entry['report']>['state'] }) => {
-    journal.append({ kind: 'agent.report', paneId: 'wp', paneName: 'workos-sso', panelId: 'w1', agentType: 'claude', source: 'agent', report: { reportedAt: new Date().toISOString(), ...extra } });
+    journal.append({ kind: 'agent.report', paneId: 'wp', paneName: 'workos-sso', panelId: 'w1', agentType: 'claude', source: 'agent', report: journalAgentReport({ reportedAt: new Date().toISOString(), ...extra }) });
     const items = inbox.list('session-a');
     return items[items.length - 1];
   };
@@ -164,6 +165,24 @@ describe('NotifyService relayed worker questions', () => {
 
     // A Yes pressed on the old card, as from a phone that has not caught up, reaches no one.
     service.queue.run({ type: 'answer', id: first.id, answer: { text: 'Yes' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual([]);
+  });
+
+  it('never lets a Yes to the old Explainer page answer the same question asked with a changed one', async () => {
+    const service = start();
+    const ask = (summaryPath: string, summary: string) => report({ state: 'blocked', question: 'Q-7: May I go ahead?', choices: [{ label: 'Yes' }, { label: 'No' }], summaryPath, summary });
+    const first = ask('/work/plan-a.html', '<h1>Plan</h1>');
+    const second = ask('/work/plan-b.html', '<h1>Plan</h1>');
+    expect(waiting(service).map(card => [card.id, card.summaryPage])).toEqual([[second.id, '/work/plan-b.html']]);
+
+    // The same path, with the page rewritten past what the journal keeps.
+    const long = (end: string) => `<style>${'a{}'.repeat(1_000)}</style>${end}`;
+    const third = ask('/work/plan-b.html', long('Delete staging'));
+    const fourth = ask('/work/plan-b.html', long('Delete production'));
+    expect(waiting(service).map(card => card.id)).toEqual([fourth.id]);
+
+    for (const { id } of [first, second, third]) service.queue.run({ type: 'answer', id, answer: { text: 'Yes' } });
     await vi.advanceTimersByTimeAsync(3_000);
     expect(typed).toEqual([]);
   });
@@ -284,6 +303,23 @@ describe('sameWorkerQuestion', () => {
     expect(sameWorkerQuestion(ask({ summary: 'It deletes staging.' }), ask({ summary: 'It deletes production.' }))).toBe(false);
     expect(sameWorkerQuestion(ask({ compact: { headline: 'Delete staging' } }), ask({ compact: { headline: 'Delete production' } }))).toBe(false);
     expect(sameWorkerQuestion(ask({ summary: 'It deletes C:\\new.' }), ask({ summary: 'It deletes C:\\ ew.' }))).toBe(false);
+    expect(sameWorkerQuestion(ask({ summary: 'See the plan.', summaryPath: '/work/plan.html' }), ask({ summary: 'See the plan.', summaryPath: '/work/plan.html' }))).toBe(true);
+    expect(sameWorkerQuestion(ask({ summary: 'See the plan.', summaryPath: '/work/a.json' }), ask({ summary: 'See the plan.', summaryPath: '/work/b.json' }))).toBe(false);
+  });
+
+  it('compares the status file line a card shows when needs_you holds only the question', () => {
+    const status = (step: string, why?: string) => asks('Q-7: May I go ahead?', { summary: JSON.stringify({ step, needs_you: { questions: [{ q: 'May I go ahead?', why }] } }) });
+    expect(sameWorkerQuestion(status('Delete the staging database'), status('Delete the staging database'))).toBe(true);
+    expect(sameWorkerQuestion(status('Delete the staging database'), status('Delete the production database'))).toBe(false);
+    // A step the card does not show changes nothing.
+    expect(sameWorkerQuestion(status('one', 'It frees 2 GB.'), status('two', 'It frees 2 GB.'))).toBe(true);
+  });
+
+  it('never guesses when a page or long text was cut short', () => {
+    for (const summary of ['<!doctype html><title>Plan</title>… [summary truncated]', 'A long plan… [summary truncated]']) {
+      const cut = asks('Q-7: May I go ahead?', { summary, summaryTruncated: true });
+      expect(sameWorkerQuestion(cut, cut)).toBe(false);
+    }
   });
 
   it('takes choices from the status file too, and never guesses when that was cut short before them', () => {
@@ -292,8 +328,12 @@ describe('sameWorkerQuestion', () => {
     expect(sameWorkerQuestion(asks('Q-7: Which region?', status(['us-east', 'us-west'], 'one')), asks('Q-7: Which region?', status(['us-east', 'eu-west'], 'one')))).toBe(false);
     const cut = { summary: '{"step":"one","log":"… [summary truncated]', summaryTruncated: true } as const;
     expect(sameWorkerQuestion(asks('Q-7: Which region?', cut), asks('Q-7: Which region?', cut))).toBe(false);
-    const cutAfter = { summary: '{"needs_you":{"questions":[{"q":"Which region?"}]},"log":"… [summary truncated]', summaryTruncated: true } as const;
-    expect(sameWorkerQuestion(asks('Q-7: Which region?', cutAfter), asks('Q-7: Which region?', cutAfter))).toBe(true);
+    const cutAfter = (question: string) => asks('Q-7: Which region?', { summary: `{"needs_you":{"questions":[${question}]},"log":"… [summary truncated]`, summaryTruncated: true });
+    const whole = cutAfter('{"q":"Which region?","options":["us-east","us-west"]}');
+    expect(sameWorkerQuestion(whole, whole)).toBe(true);
+    // Only the question: the card shows a line of the status file, which may be past the cut.
+    const bare = cutAfter('{"q":"Which region?"}');
+    expect(sameWorkerQuestion(bare, bare)).toBe(false);
   });
 
   it('compares options the card can only write out, because another question has none', () => {

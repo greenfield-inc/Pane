@@ -4047,9 +4047,17 @@ const inboxAckResultSchema: BoundarySchema<InboxAckResult> = boundary.object({
   undelivered: boundary.optional(boundary.array(inboxAnswerSchema)),
 });
 
-/** One line per answer Pane could not type into its worker's tab, with the command that passes it on. */
+/**
+ * One line per answer Pane could not type into its worker's tab, with the command that passes it on.
+ * The text names the question, because the worker may have asked another one since.
+ */
 function undeliveredAnswerLines(answers: readonly InboxAnswer[] | undefined): string[] {
-  return (answers ?? []).map(answer => `Not delivered to ${answer.worker}: "${answer.answer}" (${answer.undelivered ?? 'not typed into its tab'}). Pass it on: runpane panels submit --panel ${answer.panelId ?? '<panel-id>'} --text "answer: ${answer.answer}" --yes`);
+  return (answers ?? []).map(answer => `Not delivered to ${answer.worker}: "${answer.answer}" (${answer.undelivered ?? 'not typed into its tab'}). Pass it on: runpane panels submit --panel ${answer.panelId ?? '<panel-id>'} --text "answer to your earlier question '${inQuotes(clip(oneLine(answer.title)))}': ${inQuotes(answer.answer)}" --yes`);
+}
+
+/** Text a shell reads as written inside "…", in bash, zsh and PowerShell. */
+function inQuotes(text: string): string {
+  return text.replace(/["`]/gu, "'").replace(/\\/gu, '/').replace(/\$/gu, '');
 }
 
 const MAX_INBOX_DETAIL_LENGTH = 300;
