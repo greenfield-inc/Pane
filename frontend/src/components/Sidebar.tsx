@@ -138,7 +138,6 @@ interface SidebarProps {
   /** Opens Remote Access with this Tailscale machine's password field. */
   onMachinePasswordRequest: (machineName: string) => void;
   width: number;
-  onResize: (e: React.MouseEvent) => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   /** Title-bar slot the toggle and menu render into; null keeps them in the sidebar header. */
@@ -167,7 +166,7 @@ const HelpCircleIcon = ({ className }: { className?: string }) => (
   </svg>
 );
 
-export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRemoteSettingsClick, onMachinePasswordRequest, width, onResize, collapsed, onToggleCollapse, titleBarControlsSlot, onHelpClick, onShortcutsClick, onDocsClick, onFeedbackClick, onDiscordClick, onUpdateAvailableClick }: SidebarProps) {
+export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRemoteSettingsClick, onMachinePasswordRequest, width, collapsed, onToggleCollapse, titleBarControlsSlot, onHelpClick, onShortcutsClick, onDocsClick, onFeedbackClick, onDiscordClick, onUpdateAvailableClick }: SidebarProps) {
   // Five icons and Home share the bottom row; below 240 px they shrink so Home keeps its icon.
   const footerIconSize = width < 240 ? 'h-7 w-7' : 'h-8 w-8';
   const footerIconClassName = `pane-press inline-flex ${footerIconSize} flex-shrink-0 items-center justify-center rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle`;
@@ -1027,16 +1026,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
         className={`pane-sidebar-shell${allMachines ? ' pane-sidebar-roomy' : ''} bg-surface-secondary text-text-primary h-full flex flex-col relative flex-shrink-0`}
         style={{ width: maximized ? '100%' : `${width}px` }}
       >
-        {/* Resize handle */}
-        <div
-          className="absolute top-0 right-0 w-1 h-full cursor-col-resize group z-10"
-          onMouseDown={onResize}
-        >
-          {/* Visual indicator: the theme's border-hover tone, not the accent */}
-          <div className="absolute inset-0 group-hover:bg-border-hover group-active:bg-border-hover" />
-          {/* Larger grab area */}
-          <div className="absolute -left-2 -right-2 top-0 bottom-0" />
-        </div>
         {maximized && (
           <div className="absolute right-2 top-1 z-20">
             <RestoreRegionButton onRestore={() => setMaximizedRegion(null)} />

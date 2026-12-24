@@ -67,7 +67,7 @@ async function startPane(chatTabsEnabled: boolean) {
   orchestrationSessionManager.attachChatTabs(getChatTabManager());
   const services = stub<AppServices>({
     sessionManager, orchestrationSessionManager, databaseService, configManager,
-    claudeCodeManager: silent(), runCommandManager: silent(), gitStatusManager: silent(),
+    claudeCodeManager: silent(), runCommandManager: silent(), gitStatusManager: stub<AppServices['gitStatusManager']>(Object.assign(new EventEmitter(), { getCachedStatus: () => null })),
   });
   const registry = new PaneCommandRegistry();
   registerRunpaneHandlers(ipcMain, services, registry);
