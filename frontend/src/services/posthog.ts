@@ -51,8 +51,8 @@ function compactProperties(properties: AnalyticsProperties): CompactAnalyticsPro
 
 // What PostHog fills with an address, or with the window title (the open Pane's name).
 const ADDRESS_KEY = /^(?:\$.*(?:url|host|pathname|referrer|referring_domain)|attr__href|title)$/;
-// Any other value that is an address or a path.
-const ADDRESS_VALUE = /:\/\/|^(?:mailto:|(?:~|\.{1,2}|[a-z]:)?[\\/])/i;
+// Any other name or value that is an address or a path.
+const ADDRESS = /:\/\/|^(?:mailto:|(?:~|\.{1,2}|[a-z]:)?[\\/])/i;
 
 /**
  * The last step before the SDK sends an event. PostHog adds addresses after its own masking: a clicked link's,
@@ -64,7 +64,7 @@ function removeAddresses(event: CaptureResult | null): CaptureResult | null {
   // The SDK sends events as JSON, so reading them back as JSON loses nothing that would have been sent.
   const cleaned: Pick<CaptureResult, 'properties' | '$set' | '$set_once'> = JSON.parse(
     JSON.stringify({ properties, $set, $set_once }),
-    (key, value) => ADDRESS_KEY.test(key) || (typeof value === 'string' && ADDRESS_VALUE.test(value)) ? undefined : value,
+    (key, value) => ADDRESS_KEY.test(key) || ADDRESS.test(key) || ADDRESS.test(value) ? undefined : value,
   );
   // The clicked elements come a second time as one string, the link's address inside. Write it again without.
   if (properties.$elements_chain) {

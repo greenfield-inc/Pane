@@ -79,7 +79,7 @@ PostHog adds addresses to events after its own masking: a clicked link's (`attr_
 their `$initial_` and `$session_entry_` copies) and its referrer. A page view also carries the
 window title, which is the open Pane's name. `removeAddresses` in
 `frontend/src/services/posthog.ts` takes all of them out as the SDK's `before_send` step, along
-with any other value that is an address or a path. Keep it the last step.
+with any other name or value that is an address or a path. Keep it the last step.
 
 ## Required Event Context
 
@@ -360,7 +360,7 @@ or add coverage in:
 - `main/src/services/analyticsManager.test.ts` (error events and the heartbeat)
 - `main/src/utils/analyticsEnvironment.test.ts` (environment tags)
 - `frontend/src/services/posthog.test.ts` (aliases and environment tags on events)
-- `frontend/src/services/posthogAddresses.test.ts` (no address or path in what the SDK sends)
+- `frontend/src/services/posthogAddresses.test.ts` (no address or path in what the SDK sends; clicked links are in `tests/analytics-consent.spec.ts`)
 - `main/src/services/pairingAnalytics.test.ts` and `frontend/src/hooks/pairingReport.test.ts` (pairing and certificate events)
 - `tests/analytics-consent.spec.ts`
 
