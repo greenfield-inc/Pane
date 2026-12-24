@@ -550,7 +550,7 @@ describe('CURSOR_MANIFEST', () => {
       ' ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀',
     ].join('\n');
     const r = detectAgentState(CURSOR_MANIFEST, screen(s));
-    expect(r.state).toBe('working');
+    expect(r).toMatchObject({ state: 'working', matchedRuleId: 'loading_conversation' });
   });
 
   it('classifies the fresh composer as idle', () => {

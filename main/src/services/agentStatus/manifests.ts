@@ -417,12 +417,21 @@ export const CURSOR_MANIFEST: AgentManifest = {
       any: [{ contains: ['run (once) (y)'] }, { contains: ['esc or n'] }],
     },
     {
+      // Resuming an old chat: busy, but at no turn (TerminalPanelManager doesn't count it as work).
+      id: 'loading_conversation',
+      state: 'working',
+      priority: 500,
+      region: 'bottom_non_empty_lines(8)',
+      visibleWorking: true,
+      lineRegex: [/^\s*[⠀-⣿][⠀-⣿\s]*\s*Loading conversation\b/],
+    },
+    {
       id: 'spinner_status_line',
       state: 'working',
       priority: 500,
       region: 'bottom_non_empty_lines(8)',
       visibleWorking: true,
-      lineRegex: [/^\s*[⠀-⣿][⠀-⣿\s]*\s*(Working|Running|Loading conversation)\b/],
+      lineRegex: [/^\s*[⠀-⣿][⠀-⣿\s]*\s*(Working|Running)\b/],
     },
     {
       id: 'interruptible_composer',

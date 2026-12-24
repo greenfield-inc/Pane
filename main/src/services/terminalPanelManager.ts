@@ -3680,8 +3680,8 @@ export class TerminalPanelManager extends EventEmitter {
           : undefined;
         const newFinish = finish !== undefined && finish !== terminal.announcedFinish;
         terminal.announcedFinish = finish;
-        // Codex loading its model on start is busy, but at nothing anyone asked for (#1028).
-        const startingUp = detection.matchedRuleId === 'startup_loading';
+        // Codex loading its model and Cursor loading an old chat are busy, but at nothing anyone asked for (#1028).
+        const startingUp = detection.matchedRuleId === 'startup_loading' || detection.matchedRuleId === 'loading_conversation';
         if ((detection.visibleWorking && !startingUp) || newFinish) terminal.workedVisibly = true;
         const next = this.agentStatusMonitor.update(terminal.panelId, detection, Date.now());
         const promptLines = () => {
