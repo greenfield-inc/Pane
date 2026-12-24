@@ -60,7 +60,8 @@ export interface ApprovalLineSaid {
 
 const KINDS = ['answer', 'reply', 'comment', 'correction'] as const;
 const LINE = /^(answer|reply|comment|correction): (Q-[0-9]+|"[^\n]*?") → [^\n]*\(by [^\n()]+\)$/u;
-const CLOSED = /^closed: ((?:Q-[0-9]+|"[^\n]*?")(?:, (?:Q-[0-9]+|"[^\n]*?"))*) \(by [^\n()]+\)/u;
+// From the first quote to the last is one part: titles can hold `", "`, and splitting there takes exponential time.
+const CLOSED = /^closed: ((?:Q-[0-9]+, )*(?:Q-[0-9]+|"[^\n]*?"(?:, Q-[0-9]+)*)) \(by [^\n()]+\)/u;
 
 /** Only the shape: a line shaped like Pane's proves nothing by itself (the person can type one). */
 function lineKindOf(text: string): { kind: PaneApprovalLine['kind']; refs: string[] } | undefined {
