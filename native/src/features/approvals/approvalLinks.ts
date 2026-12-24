@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { isTabLink, type NotifyItem, type NotifyLink, type NotifySharedState, type NotifyTabLink } from '@shared/types/notify';
 import { viewLive } from '@shared/utils/streamChoice';
 
+import { openOnce } from '@/features/app/openOnce';
 import { approvalFile } from '@/features/sessionFiles/sessionFiles';
 import { openFileViewer } from '@/features/sessionFiles/openFile';
 import { toastFailure } from '@/ui';
@@ -23,7 +24,7 @@ export function openTabLink(item: NotifyItem, link: NotifyTabLink, beside: boole
   }
   viewLive(link.panel, undefined);
   if (open.kind === 'tab' && beside) router.setParams({ panelId: open.panelId });
-  else router.push({ pathname: '/pane/[paneId]', params: { paneId: link.pane, panelId: link.panel } });
+  else openOnce({ pathname: '/pane/[paneId]', params: { paneId: link.pane, panelId: link.panel } });
 }
 
 /**

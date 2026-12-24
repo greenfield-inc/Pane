@@ -70,7 +70,16 @@ const UNDER_ALERT = 4;
 
 /** Whether the open screen nearest the top with `target`'s route shows the target too, or something else; undefined with no such screen. */
 export function nearestIs(root: NavigationState | undefined, target: { pathname: string; params: object }): boolean | undefined {
-  const nearest = stackRoutes(root).map(screenOf).findLast(screen => screen.pathname === target.pathname);
+  return nearestShows(stackRoutes(root).map(screenOf), target);
+}
+
+/** `nearestIs` for what opens a screen from outside a component: on the screens open now, as last noted. */
+export function nearestOpenIs(target: { pathname: string; params: object }): boolean | undefined {
+  return nearestShows(remembered?.screens ?? [], target);
+}
+
+function nearestShows(screens: ScreenToReopen[], target: { pathname: string; params: object }): boolean | undefined {
+  const nearest = screens.findLast(screen => screen.pathname === target.pathname);
   return nearest && showsSame(nearest, target);
 }
 

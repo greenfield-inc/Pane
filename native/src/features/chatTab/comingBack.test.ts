@@ -265,6 +265,21 @@ it('goes to the newest message when an alert about the chat is tapped while it i
   expect(phone.toEnd).not.toHaveBeenCalled();
 });
 
+it('reads the newest messages again for an alert when paging back had let go of them', async () => {
+  holds(talk(1_500));
+  await openChat();
+  for (let page = 0; page < 6; page++) await phone.viewer!.loadEarlier();
+  await settle();
+  await scrollUp();
+  expect(phone.viewer!.snapshot().hasNewer).toBe(true);
+  expect(row('turn:new-1498:user')).toBe(-1);
+  phone.toEnd.mockClear();
+  chatPlaces.toNewest(phone.viewer!);
+  await settle();
+  expect(row('turn:new-1498:user')).toBeGreaterThan(0);
+  expect(phone.toEnd).toHaveBeenCalledWith({ animated: false });
+});
+
 it('keeps the turn and the step that were opened', async () => {
   await openChat();
   const steps = () => phone.list!.data.filter(item => item.kind === 'steps').map(item => item.open);
