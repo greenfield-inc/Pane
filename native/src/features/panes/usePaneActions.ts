@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Alert } from 'react-native';
 
 import type { NotifySharedState } from '@shared/types/notify';
+import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
 import type { TodosSnapshot } from '@shared/types/todos';
 
 import { useDaemon } from '@/daemon';
@@ -79,9 +80,11 @@ export function usePaneActions() {
     toggleSessionPinned(sessionId: string, isPinned: boolean) {
       updateSession(sessionId, { isPinned }).catch(fail('Couldn’t update the Session pin'));
     },
-    // Desktop archives Sessions without asking; Restore brings them back.
-    archiveSession(sessionId: string) {
-      updateSession(sessionId, { archived: true }).catch(fail('Couldn’t archive the Session'));
+    archiveSession(session: Pick<OrchestrationSessionRecord, 'id' | 'name' | 'triggers'>) {
+      Alert.alert(`Archive “${session.name || 'Untitled'}”?`, archiveSessionSays(session.triggers), [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Archive', style: 'destructive', onPress: () => updateSession(session.id, { archived: true }).catch(fail('Couldn’t archive the Session')) },
+      ]);
     },
     restoreSession(sessionId: string) {
       updateSession(sessionId, { archived: false }).catch(fail('Couldn’t restore the Session'));
@@ -90,6 +93,13 @@ export function usePaneActions() {
       setSessionPaused(sessionId, paused).then(showPauseNote).catch(fail(paused ? 'Couldn’t pause the Session' : 'Couldn’t resume the Session'));
     },
   };
+}
+
+/** What archiving a Session does, for its question: restoring it later brings back neither its Panes nor its triggers. */
+function archiveSessionSays(triggers: OrchestrationSessionRecord['triggers']): string {
+  const on = (triggers ?? []).filter(trigger => trigger.enabled && (trigger.nextRunAt || trigger.waiting)).length;
+  const pauses = on === 0 ? '' : on === 1 ? ' Its trigger pauses, and stays paused when you restore it.' : ` Its ${on} triggers pause, and stay paused when you restore it.`;
+  return `Its agent stops, and its Panes are archived too, except ones with work in progress.${pauses} You can still find it under Archived.`;
 }
 
 export type PaneActions = ReturnType<typeof usePaneActions>;
