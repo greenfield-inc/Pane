@@ -86,6 +86,7 @@ export interface ListeningPortMonitor {
    * Reads the host's listening ports now and returns the new list. A program Pane did not start may
    * wait for one connection only, such as a sign-in's answer, so its port is probed only when someone
    * asks: `all` while a Ports list is on screen, or the one port a phone opens. Until then it is `tcp` with `unasked`.
+   * A port that `awaitsSignIn` is known to wait: only a phone opening it has it probed.
    */
   refresh(ask?: PortsAsk): Promise<ListeningPortsSnapshot>;
   /**
@@ -175,9 +176,9 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
     // Forget what an unprobed port answered before, so it is probed afresh once allowed again.
     for (const skipped of unprobed) kinds.delete(skipped);
     // A silent port was connected to before, so asking it again takes nothing from its program.
-    const asked = (socket: ListeningSocket, { group, sessionId, process: named }: Owner) => ask === 'all' || ask === socket.port || group === 'pane'
+    const asked = (socket: ListeningSocket, { group, sessionId, process: named }: Owner) => ask === socket.port || group === 'pane'
       || kinds.has(key(socket)) || openedByPhone.has(`${socket.port}:${named ?? socket.process}`)
-      || (group === 'pane-terminal' && !(sessionId && options.awaitsSignIn?.(sessionId, socket.port)));
+      || ((ask === 'all' || group === 'pane-terminal') && !(sessionId && options.awaitsSignIn?.(sessionId, socket.port)));
     await Promise.all(sockets.filter(socket => !unprobed.has(key(socket)) && (kinds.get(key(socket))?.retriesLeft ?? 1) > 0).map(async socket => {
       const { owner, skipProbe } = classifiedOf(socket);
       if (skipProbe) {

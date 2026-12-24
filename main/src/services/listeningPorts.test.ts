@@ -532,6 +532,13 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
     expect(ports.find(entry => entry.port === signIn.port)).toMatchObject({ group: 'pane-terminal', kind: 'tcp', unasked: true });
     expect(ports.find(entry => entry.port === devServer.port)).toMatchObject({ group: 'pane-terminal', kind: 'web' });
     expect(signIn.connections()).toBe(0);
+
+    const list = (await monitor.refresh('all')).ports;
+    expect(list.find(entry => entry.port === signIn.port)).toMatchObject({ kind: 'tcp', unasked: true });
+    expect(signIn.connections()).toBe(0);
+    // A phone opening the port asks for that one.
+    await monitor.refresh(signIn.port);
+    expect(signIn.connections()).toBeGreaterThan(0);
   });
 
   describe('probe settings', () => {

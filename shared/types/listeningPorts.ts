@@ -26,9 +26,9 @@ export interface ListeningPort {
   /** Set when probes are off or exclude this port: nothing connected to it, so `kind` is `tcp` unchecked. */
   unprobed?: true;
   /**
-   * `kind` is `tcp` unchecked. Nothing connected to it yet, because Pane did not start its program or it waits
-   * for a sign-in's answer (a Ports list on screen or a phone opening it has it checked), or a phone just
-   * opened it and it has not answered yet.
+   * `kind` is `tcp` unchecked. Nothing connected to it yet, because Pane did not start its program (a Ports list
+   * on screen or a phone opening it has it checked) or it waits for a sign-in's answer (only a phone opening it
+   * does), or a phone just opened it and it has not answered yet.
    */
   unasked?: true;
   /** The Pane whose terminal or agent tab started the process, for `pane-terminal` ports. */
