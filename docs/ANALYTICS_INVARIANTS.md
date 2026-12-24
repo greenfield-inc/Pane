@@ -79,7 +79,9 @@ PostHog adds addresses to events after its own masking: a clicked link's (`attr_
 their `$initial_` and `$session_entry_` copies) and its referrer. A page view also carries the
 window title, which is the open Pane's name. `removeAddresses` in
 `frontend/src/services/posthog.ts` takes all of them out as the SDK's `before_send` step, along
-with any other name or value that is an address or a path. Keep it the last step.
+with any other name or value that is a whole path or holds a full address. The names that say who the
+event is about (`distinct_id`, `git_user_name`) stay. It is a net, not a licence: a path inside a
+sentence, a relative path and Pane's direct captures don't pass through it, so never put one in an event. Keep it the last step.
 
 ## Required Event Context
 

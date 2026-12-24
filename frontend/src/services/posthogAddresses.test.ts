@@ -58,6 +58,17 @@ describe('addresses in what PostHog sends', () => {
     for (const part of ['/Users/ada', 'index.html', 'secret-', 'file:']) expect(JSON.stringify(sent)).not.toContain(part);
   });
 
+  it('still says who an event is about when their git name is an address', async () => {
+    const distinctId = 'git_name:https://github.com/ada';
+    const identify = await sentBy(() => initPostHog({
+      enabled: true, identity: { distinctId, identitySource: 'git_name', installId: 'install_ada', gitUserName: 'https://github.com/ada' },
+    }), '$identify');
+    const opened = await sentBy(() => capture('app_opened', { is_first_launch: true }), 'app_opened');
+
+    expect(identify).toMatchObject({ properties: { distinct_id: distinctId }, $set: { git_user_name: 'https://github.com/ada' } });
+    expect(opened?.properties).toMatchObject({ distinct_id: distinctId });
+  });
+
   it('drops a path from one of Pane\'s own events, as a value and as a name, and keeps the rest', async () => {
     const properties = { is_first_launch: true, opened_from: '/Users/ada/secret-repo', counts: { 'file:///Users/ada/secret-repo': 1, all: 2 } };
     const opened = await sentBy(() => capture('app_opened', properties), 'app_opened');

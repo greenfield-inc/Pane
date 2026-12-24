@@ -51,12 +51,16 @@ function compactProperties(properties: AnalyticsProperties): CompactAnalyticsPro
 
 // What PostHog fills with an address, or with the window title (the open Pane's name).
 const ADDRESS_KEY = /^(?:\$.*(?:url|host|pathname|referrer|referring_domain)|attr__href|title)$/;
-// Any other name or value that is an address or a path.
+// Any other name or value that is a whole path, or holds a full address.
 const ADDRESS = /:\/\/|^(?:mailto:|(?:~|\.{1,2}|[a-z]:)?[\\/])/i;
+
+// Who the event is about. A git name can be an address, and PostHog can't place an event without these.
+const IDENTITY_KEY = /^(?:distinct_id|alias|\$user_id|\$device_id|\$anon_distinct_id|git_user_name)$/;
 
 /**
  * The last step before the SDK sends an event. PostHog adds addresses after its own masking: a clicked link's,
- * this page's, and where the page was opened from. Settings › Privacy says that none of them leaves this computer.
+ * this page's, and where the page was opened from. A link can name a private repository and a page's path the
+ * person's account, and Settings › Privacy says Pane never collects repository paths.
  */
 function removeAddresses(event: CaptureResult | null): CaptureResult | null {
   if (!event) return null;
@@ -64,7 +68,7 @@ function removeAddresses(event: CaptureResult | null): CaptureResult | null {
   // The SDK sends events as JSON, so reading them back as JSON loses nothing that would have been sent.
   const cleaned: Pick<CaptureResult, 'properties' | '$set' | '$set_once'> = JSON.parse(
     JSON.stringify({ properties, $set, $set_once }),
-    (key, value) => ADDRESS_KEY.test(key) || ADDRESS.test(key) || ADDRESS.test(value) ? undefined : value,
+    (key, value) => !IDENTITY_KEY.test(key) && (ADDRESS_KEY.test(key) || ADDRESS.test(key) || ADDRESS.test(value)) ? undefined : value,
   );
   // The clicked elements come a second time as one string, the link's address inside. Write it again without.
   if (properties.$elements_chain) {
