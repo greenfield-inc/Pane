@@ -4,7 +4,8 @@ import { messageRef, type AgentMessageParty, type AgentMessageRecord } from '../
 import { AGENT_MESSAGE_RETENTION_MS, messageRecord, type AgentMessageStore, type MessagePointer, type StoredMessage } from './agentMessageStore';
 import { UNDELIVERED, replyLine, undeliveredNext, withReplyRoute } from './agentMessageText';
 
-export type MessageTypeResult = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
+/** `not-ready`: Pane can't see what runs in the tab, and no agent shows its prompt there now. */
+export type MessageTypeResult = 'delivered' | 'busy' | 'gone' | 'not-ready' | 'unsupported' | 'outdated';
 
 /** A tab as messages see it: who it is, and whether an agent runs in it (a shell tab is the person). */
 export interface MessagePanelInfo extends AgentMessageParty {
@@ -44,6 +45,8 @@ export interface OutgoingMessage {
 }
 
 const RESUME_TRIES = 3;
+/** How long a reply keeps being tried in a tab that is `not-ready`: its agent may be starting, or showing a view that hides its prompt. */
+const NOT_READY_MS = 30_000;
 /** Passes one flush makes when replies' routes keep moving under it; the 3s timer picks up the rest. */
 const MAX_REROUTE_PASSES = 3;
 const MAX_REPLY_CHARS = 8000;
@@ -66,8 +69,10 @@ function party(info: MessagePanelInfo): AgentMessageParty {
 export class AgentMessageService extends EventEmitter {
   private readonly outbox: number[] = [];
   private readonly resumeFailures = new Map<number, number>();
-  /** Replies whose `runpane reply` has yet to return: it says itself how they went. */
-  private readonly replying = new Set<number>();
+  /** The tab a reply last found `not-ready`, and since when. */
+  private readonly notReady = new Map<number, { panelId: string; since: number }>();
+  /** Replies whose `runpane reply` has yet to return, with what it says to do about one that failed. */
+  private readonly replying = new Map<number, string | undefined>();
   private flushing: Promise<void> | null = null;
 
   constructor(private readonly store: AgentMessageStore, private readonly host: AgentMessageHost, private readonly now: () => number = Date.now) {
@@ -142,7 +147,7 @@ export class AgentMessageService extends EventEmitter {
   }
 
   /** `runpane reply M-n "…"`: records the reply, marks the original answered, and sends it to the original's sender. */
-  async reply(input: { to: number; body: string; callerPanelId: string | undefined }): Promise<{ reply: AgentMessageRecord; delivery: 'delivered' | 'queued' | 'undelivered' }> {
+  async reply(input: { to: number; body: string; callerPanelId: string | undefined }): Promise<{ reply: AgentMessageRecord; delivery: 'delivered' | 'queued' | 'undelivered'; next?: string }> {
     const original = this.store.get(input.to);
     if (!original) {
       throw new PaneError('ERR_MESSAGE_NOT_FOUND', `There is no message ${messageRef(input.to)} on this computer, so nothing was sent.`, 'See recent messages with `runpane messages list`, then reply to one of those.');
@@ -159,14 +164,17 @@ export class AgentMessageService extends EventEmitter {
     this.store.markAnswered(original.number, this.now());
     this.outbox.push(reply.number);
     this.changed();
-    this.replying.add(reply.number);
+    this.replying.set(reply.number, undefined);
+    let next: string | undefined;
     try {
       await this.flush();
     } finally {
+      next = this.replying.get(reply.number);
       this.replying.delete(reply.number);
     }
     const record = this.record(reply.number);
-    return { reply: record, delivery: record.deliveredVia === 'tab' ? 'delivered' : record.state === 'undelivered' ? 'undelivered' : 'queued' };
+    const delivery = record.deliveredVia === 'tab' ? 'delivered' : record.state === 'undelivered' ? 'undelivered' : 'queued';
+    return next ? { reply: record, delivery, next } : { reply: record, delivery };
   }
 
   /**
@@ -269,6 +277,8 @@ export class AgentMessageService extends EventEmitter {
    * Session that switched orchestrator meanwhile gets the reply in its new tab, never the old one.
    */
   private async deliver(reply: StoredMessage, panelId: string): Promise<'rerouted' | undefined> {
+    const waited = this.notReady.get(reply.number);
+    this.notReady.delete(reply.number);
     if (await this.host.isPanelDown(panelId)) {
       // A tab the Session left while Pane checked it isn't resumed: the reply goes to the new route.
       const before = this.store.get(reply.number);
@@ -302,11 +312,18 @@ export class AgentMessageService extends EventEmitter {
     };
     const result = await this.host.typeIntoTab(panelId, replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name), wanted);
     if (result === 'busy') return undefined;
+    if (result === 'not-ready') {
+      const since = waited?.panelId === panelId ? waited.since : this.now();
+      if (this.now() - since < NOT_READY_MS) {
+        this.notReady.set(reply.number, { panelId, since });
+        return undefined;
+      }
+    }
     if (result !== 'delivered') {
       // The tab closed while it was typed into, and the Session has another orchestrator tab now: try that one.
       const moved = this.targetOf(current);
       if (result === 'gone' && moved !== null && moved !== panelId) return 'rerouted';
-      this.settleUndelivered(reply, UNDELIVERED[result]);
+      this.settleUndelivered(reply, UNDELIVERED[result], panelId);
       return undefined;
     }
     this.dropFromOutbox(reply.number);
@@ -338,14 +355,18 @@ export class AgentMessageService extends EventEmitter {
     this.settleUndelivered(reply, why);
   }
 
-  private settleUndelivered(reply: StoredMessage, why: string): void {
+  /** `tab` is the one it was tried in, when looking at that tab helps. */
+  private settleUndelivered(reply: StoredMessage, why: string, tab: string | null = null): void {
     this.dropFromOutbox(reply.number);
     this.store.markUndelivered(reply.number, why);
     this.host.log(`[Messages] ${messageRef(reply.number)} can't reach ${reply.receiver.name}: ${why}`);
-    // Its command returned with "queued", so nothing else tells the agent that sent it.
+    const next = undeliveredNext(this.record(reply.number), tab);
     const { sender } = reply;
-    if (!this.replying.has(reply.number) && sender.panelId && this.host.panel(sender.panelId)?.agent) {
-      const note = this.store.create({ kind: 'reply', replyTo: reply.number, sender: PANE, receiver: sender, body: undeliveredNext(this.record(reply.number)), state: 'queued', now: this.now() });
+    if (this.replying.has(reply.number)) {
+      this.replying.set(reply.number, next);
+    } else if (sender.panelId && this.host.panel(sender.panelId)?.agent) {
+      // Its command returned with "queued", so nothing else tells the agent that sent it.
+      const note = this.store.create({ kind: 'reply', replyTo: reply.number, sender: PANE, receiver: sender, body: `${next} This note needs no answer.`, state: 'queued', now: this.now() });
       this.outbox.push(note.number);
     }
     this.changed();

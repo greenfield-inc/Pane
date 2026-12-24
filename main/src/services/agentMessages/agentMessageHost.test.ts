@@ -14,6 +14,8 @@ function partial<Contract>(value: Partial<Contract>): Contract {
   return value as Contract;
 }
 
+type TerminalSnapshot = NonNullable<ReturnType<typeof terminalPanelManager.getTerminalSnapshot>>;
+
 let db: Database.Database;
 let service: AgentMessageService;
 let typed: string[];
@@ -22,6 +24,8 @@ let resumed: string[];
 let composer: () => { hasUndeliveredText: boolean };
 /** Whether `runpane panels submit` refuses to type. */
 let blocked: boolean;
+/** The agent in the sender's tab. */
+let agentType: string;
 interface SubmitAnswer { ok: boolean; inputBytes?: number; verifiedSubmitted?: boolean }
 /** What `runpane panels submit` says of text it typed. */
 let submitted: SubmitAnswer;
@@ -31,10 +35,12 @@ beforeEach(() => {
   resumed = [];
   composer = () => ({ hasUndeliveredText: false });
   blocked = false;
+  agentType = 'claude';
   submitted = { ok: true };
   vi.spyOn(panelManager, 'getPanel').mockImplementation(id => partial<ToolPanel>({
     id, sessionId: `pane-${id}`, type: 'terminal', title: id, state: { isActive: true, customState: { agentType: 'claude' } },
   }));
+  vi.spyOn(terminalPanelManager, 'getTerminalSnapshot').mockImplementation(() => partial<TerminalSnapshot>({ agentType }));
   vi.spyOn(terminalPanelManager, 'isTerminalInitialized').mockReturnValue(true);
   vi.spyOn(terminalPanelManager, 'hasLaunchCommandExited').mockResolvedValue(false);
   vi.spyOn(terminalPanelManager, 'isMidTurn').mockReturnValue(false);
@@ -88,7 +94,7 @@ it("resumes a sender's tab whose agent exited to its shell before it types the r
 // Windows, WSL and the PTY host: Pane can't see which program has the terminal.
 it.each([
   { when: 'the agent shows its input box and takes it', atPrompt: true, took: { ok: true, inputBytes: 4, verifiedSubmitted: true }, delivery: 'delivered', times: 1, why: null },
-  { when: 'no agent is at its prompt', atPrompt: false, took: { ok: true }, delivery: 'undelivered', times: 0, why: 'no agent was ready at its prompt there' },
+  { when: 'no agent is at its prompt yet', atPrompt: false, took: { ok: true }, delivery: 'queued', times: 0, why: null },
   { when: 'the agent is not seen to take it', atPrompt: true, took: { ok: false, inputBytes: 4, verifiedSubmitted: false }, delivery: 'undelivered', times: 1, why: 'Pane typed it but could not see the agent take it' },
 ])("types a reply at most once where it can't see what runs in the tab: $delivery when $when", async ({ atPrompt, took, delivery, times, why }) => {
   vi.mocked(terminalPanelManager.readForegroundAgent).mockResolvedValue(undefined);
@@ -97,4 +103,12 @@ it.each([
   expect(await reply()).toMatchObject({ delivery, reply: { undeliveredReason: why } });
   await service.flush();
   expect(typed).toHaveLength(times);
+});
+
+it.each(['cursor', 'pi', 'opencode'])("types nothing for %s where it can't see what runs in the tab: its prompt can't be read either", async agent => {
+  agentType = agent;
+  vi.mocked(terminalPanelManager.readForegroundAgent).mockResolvedValue(undefined);
+  vi.spyOn(terminalPanelManager, 'seemsAtAgentPrompt').mockResolvedValue(true);
+  expect(await reply()).toMatchObject({ delivery: 'undelivered', reply: { undeliveredReason: "Pane can't read this agent's prompt there" } });
+  expect(typed).toEqual([]);
 });

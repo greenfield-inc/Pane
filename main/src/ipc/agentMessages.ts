@@ -6,7 +6,6 @@ import {
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { paneCommandCaller, paneCommandSignal, type IpcMainHandleLike, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AgentMessageService } from '../services/agentMessages/agentMessageService';
-import { undeliveredNext } from '../services/agentMessages/agentMessageText';
 
 interface AgentMessageHandlerServices {
   agentMessageService?: AgentMessageService;
@@ -51,7 +50,7 @@ export function registerAgentMessageHandlers(ipcMain: IpcMainHandleLike, service
     const result = await service().reply({ to: requireRef(request.message), body: request.text, callerPanelId: callerPanel(request.callerPanelId) });
     const next = result.delivery === 'queued'
       ? `Pane types it into ${result.reply.receiver.name}'s tab at its next prompt. Check with runpane messages show ${result.reply.replyTo ?? result.reply.ref}.`
-      : result.delivery === 'undelivered' ? undeliveredNext(result.reply) : undefined;
+      : result.next;
     return next ? { ok: true, ...result, next } : { ok: true, ...result };
   });
 

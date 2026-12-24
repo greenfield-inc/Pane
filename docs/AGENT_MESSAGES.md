@@ -72,12 +72,17 @@ Delivery reuses the path that owed answers take
 (`typeIntoLocalTab`):
 
 - Pane types the reply only at a live agent's prompt. In Windows, WSL, and PTY-host
-  terminals, Pane can't see which program has the terminal. There it types the
-  reply once the agent's input box is on screen and, where Pane can tell, the
-  agent hasn't quit (in WSL and Git Bash it can only check the input box). If no
-  agent is ready there, Pane types nothing and the reply is `undelivered`. If
-  Pane typed it and couldn't see the agent take it, the reply is `undelivered`
-  too, and Pane doesn't type it again.
+  terminals, Pane can't see which program has the terminal. There it types a
+  reply only to Claude and Codex, whose prompt it can read, once the agent's
+  input box is on screen and, where Pane can tell, the agent hasn't quit (in WSL
+  and Git Bash it can only check the input box). If no agent is ready, the reply
+  stays `queued` and Pane keeps trying for about 30 seconds, while replies to
+  other tabs go out. After that it is `undelivered`. If Pane typed it and
+  couldn't see the agent take it, the reply is `undelivered` too, and Pane
+  doesn't type it again.
+- Replies to other agents in those terminals (Cursor, Pi, OpenCode) are
+  `undelivered` at once. Pane can't read their prompt, so a reply could go out
+  together with your unsent text, or run in the shell after the agent quit.
 - Whoever sent an undelivered reply hears about it. `runpane reply` exits 1, says
   why and what to do next. With `--json`, `ok` only means the reply was recorded:
   read `delivery`; a warning also goes to stderr. When a `queued` reply fails
