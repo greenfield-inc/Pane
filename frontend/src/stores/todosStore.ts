@@ -1,6 +1,6 @@
 import { isReadStateChange } from '../../../shared/sessionUnread';
 import { isReadOnlyHost } from './readOnlyHostStore';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import type { TodoAction, TodoActionResult, TodoCreateInput, TodoDetail, TodoListRow, TodoRecord, TodosSnapshot } from '../../../shared/types/todos';
 import { isMac } from '../utils/platformUtils';
@@ -694,19 +694,10 @@ export function useSessionTodoScope(sessionId: string, machineId?: string): Todo
   return useMemo(() => (enabled ? todoApprovalScope(rows ?? [], sessionId, machine) : emptyTodoScope(machine)), [enabled, rows, sessionId, machine]);
 }
 
-/** As useSessionTodoScope, for a count over many Sessions: a new function whenever a scope may have changed. */
-export function useSessionTodoScopes(): typeof sessionTodoScope {
-  const shownHost = useShownHostId();
-  const enabled = useTodosEnabled();
-  const snapshot = useTodosStore(state => state.snapshot);
-  const snapshotMachine = useTodosStore(state => state.snapshotMachine);
-  const desktop = useTodosStore(state => state.desktop);
-  const remote = useTodosStore(state => state.remote);
-  return useCallback((sessionId, machineId) => {
-    const machine = sessionTodoMachine(machineId, shownHost);
-    if (!enabled) return emptyTodoScope(machine);
-    return todoApprovalScope(machineRows({ snapshot, snapshotMachine, desktop, remote }, machine, shownHost) ?? [], sessionId, machine);
-  }, [shownHost, enabled, snapshot, snapshotMachine, desktop, remote]);
+/** No to-dos, only the machine whose cards a Session takes: for a count that leaves its to-dos out. */
+export function useSessionMachineScope(machineId?: string): TodoApprovalScope {
+  const machine = sessionTodoMachine(machineId, useShownHostId());
+  return useMemo(() => emptyTodoScope(machine), [machine]);
 }
 
 /**

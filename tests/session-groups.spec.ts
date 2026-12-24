@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
-import { expectEvenRows } from './orchestrationSessionsFixture';
+import { expectEvenRows, layoutBox, waitingApprovals } from './orchestrationSessionsFixture';
 import { notifyFixture } from './fixtures/notifySnapshot';
+import type { MachineState } from '../shared/types/machineConnections';
 import type { SessionGroup, SessionGroupInput } from '../shared/types/sessionGroups';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
 
@@ -27,23 +28,26 @@ const GROUPS = [
   group('support', 'Support', 1, { glyph: glyph('life-buoy', 'S'), color: '#4b8467', instructions: '# Support\n\n| Queue | Owner |\n|---|---|\n| Email | Mia |\n' }),
 ];
 
-/** Two machines in All machines, with the host's groups kept in the page as main keeps them. */
-async function openGroups(page: Page, groups = GROUPS, saveMs = 0) {
-  await page.setViewportSize({ width: 1440, height: 900 });
+const MACHINES: MachineState[] = [
+  { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
+  { id: 'travel', label: 'travel', kind: 'remote', status: 'online', offlineSince: null },
+];
+
+/** Two machines in All machines (or `oneComputer`'s Sessions alone), with the host's groups kept in the page as main keeps them. */
+async function openGroups(page: Page, groups = GROUPS, saveMs = 0, mock: Parameters<typeof installElectronApiMock>[1] = {}, oneComputer?: ReturnType<typeof session>[]) {
+  if (!page.viewportSize() || page.viewportSize()?.width === 1280) await page.setViewportSize({ width: 1440, height: 900 });
   const queue = notifyFixture();
   await installElectronApiMock(page, {
     platform: 'darwin',
     initialPreferences: { sidebar_all_machines_layout: JSON.stringify({ open: ['section:sessions'], sessions: null, projects: null, panes: {}, seeded: [] }) },
     workspaceAccess: { machineName: 'studio' },
     machineConnections: {
-      machines: [
-        { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
-        { id: 'travel', label: 'travel', kind: 'remote', status: 'online', offlineSince: null },
-      ],
+      machines: MACHINES,
       reads: { local: lists([session('s1', 'Checkout latency fix'), session('s2', 'Support inbox triage', 'support')]), travel: lists([session('t1', 'Warehouse price sync', 'platform')]) },
     },
     initialConfig: { appearanceMode: 'system', sessionProfilesEnabled: true, sessionGroupsEnabled: true },
     notifySnapshot: { ...queue, items: [{ ...queue.items[0], source: { name: 'Support inbox triage', agent: 'Claude', session: { id: 's2', name: 'Support inbox triage', paneId: 's2-internal' } } }] },
+    ...mock,
   });
   await page.addInitScript(({ initial, delay }: { initial: SessionGroup[]; delay: number }) => {
     let groups = initial;
@@ -73,6 +77,14 @@ async function openGroups(page: Page, groups = GROUPS, saveMs = 0) {
       },
     });
   }, { initial: groups, delay: saveMs });
+  if (oneComputer) {
+    await page.addInitScript(sessions => {
+      const list = async () => ({ success: true, data: { sessions } });
+      Object.assign(window.electronAPI, { orchestrationSessions: { ...window.electronAPI.orchestrationSessions, list } });
+    }, oneComputer);
+    await gotoApp(page);
+    return;
+  }
   await gotoApp(page);
   await page.evaluate(() => window.electronAPI.remoteDaemon.upsertConnectionProfile({
     id: 'travel', label: 'travel', baseUrl: 'https://travel.tail1234.ts.net:8443', token: '', transport: 'http+sse', tailnetMachine: 'travel', tailnetDomain: 'tail1234.ts.net',
@@ -143,6 +155,56 @@ test('New makes a group with an icon and opens its page, where instructions are 
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
   });
   await expect(groupPage.getByTestId('group-instructions-plain')).toHaveValue(/Fridays\n\n\| a \| b \|\n\|---\|---\|\n$/);
+});
+
+for (const zoom of [1, 1.1]) test(`each group's tile counts what its Sessions' badges add up to, clear of the icon, the … button and the next tile (zoom ${zoom})`, async ({ browser }, testInfo) => {
+  const page = await browser.newPage({ viewport: { width: Math.round(1440 / zoom), height: Math.round(900 / zoom) }, deviceScaleFactor: 2 * zoom });
+  const names = { s1: 'Checkout latency fix', s2: 'Support inbox triage', s3: 'Refund replies', t1: 'Warehouse price sync' };
+  await openGroups(page, [...GROUPS, group('website', 'Website', 2, {})], 0, {
+    machineConnections: { machines: MACHINES, reads: {
+      local: lists([session('s1', names.s1, 'website'), session('s2', names.s2, 'support'), session('s3', names.s3, 'support')]),
+      travel: lists([session('t1', names.t1, 'platform')]),
+    } },
+    notifySnapshot: { ...notifyFixture(), items: [
+      ...waitingApprovals({ id: 's2', name: names.s2 }, 9), ...waitingApprovals({ id: 's3', name: names.s3 }, 3),
+      ...waitingApprovals({ id: 't1', name: names.t1 }, 100).map(item => ({ ...item, machineId: 'travel' })),
+    ] },
+  });
+  const rows = page.getByTestId('all-machines-session-row');
+  await expect(rows).toHaveCount(4);
+  for (const [id, total] of [['platform', 100], ['support', 12], ['website', 0]] as const) {
+    const tile = page.getByTestId(`session-group-tile-${id}`);
+    const badge = tile.getByTestId('session-group-waiting');
+    await expect(badge).toHaveText(total ? [String(total)] : []);
+    await tile.getByRole('tab').click();
+    const badges = await rows.getByTestId('session-approvals-count').allTextContents();
+    expect(badges.reduce((sum, text) => sum + Number(text), 0)).toBe(total);
+    if (!total) continue;
+    await tile.hover();
+    const box = await layoutBox(badge);
+    for (const other of [tile.getByRole('tab').locator('> *'), tile.getByRole('button', { name: /^Open / }), tile.locator('xpath=following-sibling::*[1]').getByRole('tab')]) {
+      const { x, y, width, height } = await layoutBox(other);
+      expect(box.x + box.width <= x || x + width <= box.x || box.y + box.height <= y || y + height <= box.y).toBe(true);
+    }
+    // All of it shows: nothing above or beside the tile cuts it off.
+    expect(await badge.evaluate(element => {
+      const strip = element.closest('[role="tablist"]')!.getBoundingClientRect();
+      const { left, right, top } = element.getBoundingClientRect();
+      return left >= strip.left && right <= strip.right && top >= strip.top;
+    })).toBe(true);
+  }
+  await expect(page.getByRole('tab', { name: 'All', exact: true }).locator('xpath=ancestor::*[contains(@class, "group/tile")]').getByTestId('session-group-waiting')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('group-badges.png'), clip: { x: 0, y: 0, width: 320, height: 420 } });
+  await page.close();
+});
+
+test('on one computer, a snoozed Session, whose row has no badge, is left out of its group\'s count', async ({ page }) => {
+  const at = '2026-12-16T09:00:00Z';
+  const sessions = [session('s2', 'Support inbox triage', 'support'), { ...session('s3', 'Refund replies', 'support'), snooze: { at, until: '2099-01-01T09:00:00.000Z' } }];
+  await openGroups(page, GROUPS, 0, { notifySnapshot: { ...notifyFixture(), items: [...waitingApprovals({ id: 's2', name: 'Support inbox triage' }, 2), ...waitingApprovals({ id: 's3', name: 'Refund replies' }, 3)] } }, sessions);
+  await expect(page.getByTestId('snoozed-section')).toBeVisible();
+  await expect(page.getByTestId('session-approvals-count')).toHaveText(['2']);
+  await expect(page.getByTestId('session-group-tile-support').getByTestId('session-group-waiting')).toHaveText('2');
 });
 
 test('a tile filters every machine\'s Sessions, then opens the page, which renames and deletes the group', async ({ page }) => {

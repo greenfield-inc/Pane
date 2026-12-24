@@ -82,7 +82,7 @@ export function SessionGroupTiles() {
 
   return (
     <div data-testid="session-group-tiles">
-      <div className="-mx-1 -mt-1 flex">
+      <div className="-mt-1 flex">
         <div ref={rowRef} role="tablist" aria-label="Session Groups"
           className={cn('flex min-w-0 overflow-x-auto pt-2 [scrollbar-width:none]', more && '[mask-image:linear-gradient(to_right,black_calc(100%-32px),transparent)]')}>
           <Tile label="All" keyId="switch-group-all" selected={chosen === null} onClick={() => choose(null)} {...dropOn(ALL)}>
