@@ -174,6 +174,25 @@ describe('an @ that belongs to the command', () => {
     expect(afterSpace.interceptor.getState().active).toBe(true);
   });
 
+  it('opens at the start of the line that Shift+Enter begins, which Pane sends itself', () => {
+    const { interceptor, type } = typeKeys([], () => 's');
+    for (const key of 'look at this') type(key);
+    interceptor.noteSentByPane('\x1b\r');
+    type('@');
+    expect(interceptor.getState().active).toBe(true);
+  });
+
+  it('reads the screen after a key from a controller\'s key pad, and sends a held @ before it', async () => {
+    const { interceptor, run, type } = typeKeys([], () => 'o');
+    type(' ');
+    type('@');
+    expect(interceptor.getState().active).toBe(true);
+    interceptor.noteSentByPane('\x1b[A');
+    expect(await run()).toBe(' @');
+    type('@');
+    expect(interceptor.getState().active).toBe(false);
+  });
+
   it('reads the screen first in a terminal drawn again, whose line may hold typed text', () => {
     // Typed `npm i foo`, opened another Pane and came back.
     const { interceptor, type } = typeKeys([], () => 'o');

@@ -357,6 +357,11 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const isCliPanelRef = useRef(isCliPanel);
   // The toolbar's mic; its words show on the bottom line, then are pasted at the prompt (the controller target below).
   const dictation = usePanelDictation(panel.id, false);
+  /** Input that Pane sends itself, past the terminal's own: the @ picker still has to know what is on the line. */
+  const sendOwnInput = useCallback((data: string) => {
+    interceptorRef.current?.noteSentByPane(data);
+    sendTerminalInput(panel.id, data);
+  }, [panel.id]);
   // Dictation, Send (Y), a game controller's key pad and jump to bottom (frontend/src/controller).
   useControllerTarget(terminalRef, {
     panelId: panel.id,
@@ -372,14 +377,14 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     },
     send: () => {
       claimTerminalSize();
-      sendTerminalInput(panel.id, '\r');
+      sendOwnInput('\r');
       noteSendConfirmed(panel.id);
     },
     sendsOnStop: () => isCliPanel,
     jumpToBottom: () => xtermRef.current?.scrollToBottom(),
     pressKey: key => {
       claimTerminalSize();
-      sendTerminalInput(panel.id, terminalKeyBytes(key, xtermRef.current?.modes.applicationCursorKeysMode ?? false));
+      sendOwnInput(terminalKeyBytes(key, xtermRef.current?.modes.applicationCursorKeysMode ?? false));
     },
   });
 
@@ -1375,7 +1380,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         // Pasting, from the paste key and from a browser paste event alike (terminalPaste.ts).
         const pasteTarget: TerminalPasteTarget = {
           paste: text => terminal?.paste(text),
-          sendInput: data => sendTerminalInput(panel.id, data),
+          sendInput: sendOwnInput,
           pasteFiles: files => pasteFilesRef.current?.(files),
           saveClipboardImage: async () => decodeOptionalBoundary(await window.electronAPI.invoke(
             'terminal:clipboard-paste-image',
@@ -1449,7 +1454,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
                 console.warn('[TerminalPanel] Failed to persist scrollback clear:', error);
               });
           },
-          sendInput: data => sendTerminalInput(panel.id, data),
+          sendInput: sendOwnInput,
           onDecision: (event, decision) => {
             // AltGr typing "@" (German AltGr+Q) is text: the @ picker skips this keystroke.
             if (event.type === 'keydown' && decision.owner === 'program' && isAltGrAtSign(event)) skipNextInterceptRef.current = true;

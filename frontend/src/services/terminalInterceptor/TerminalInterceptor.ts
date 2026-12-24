@@ -1,3 +1,4 @@
+import { TERMINAL_NEWLINE_SEQUENCE } from '../../../../shared/terminal/terminalKeyPolicy';
 import { isPrintable } from './input';
 import type {
   InterceptHandler,
@@ -51,8 +52,8 @@ const PROMPT_ENDS = ['>', '$', '#', '%'];
 
 /** What input leaves right before the cursor: a character, '' for a new line, or null when only the screen can tell. */
 function lastTypedCharacter(data: string): string | null {
-  // Enter, Ctrl+C and Ctrl+U leave an empty line.
-  if (['\r', '\n', '\x03', '\x15'].includes(data)) return '';
+  // Enter, Shift+Enter, Ctrl+C and Ctrl+U leave an empty line.
+  if (['\r', '\n', TERMINAL_NEWLINE_SEQUENCE, '\x03', '\x15'].includes(data)) return '';
   const last = [...data].at(-1) ?? '';
   return data.startsWith('\x1b') || last < ' ' || last === '\x7f' ? null : last;
 }
@@ -98,6 +99,15 @@ export class TerminalInterceptor {
       else this.consumedWin32Keys.delete(key);
     }
     return result;
+  }
+
+  /**
+   * Pane is about to send this to the terminal itself: Shift+Enter, a controller's Send or key pad. An @ the
+   * open list holds was typed before it, so it goes first.
+   */
+  noteSentByPane(data: string): void {
+    this.forceCancel();
+    this.typedBefore = lastTypedCharacter(data);
   }
 
   private handleTextInput(data: string): InterceptResult {
