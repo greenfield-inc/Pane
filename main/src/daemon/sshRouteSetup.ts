@@ -181,19 +181,21 @@ export async function connectSshRoute(host: string, dependencies: ConnectSshRout
 
 /**
  * Waits until the host accepts `token`, the key setup just made. `refused`: something answers there but does not
- * accept it, also after the time a host needs to start or to read the new device from its settings.
+ * accept it, also after the time a host needs to start or to read the new device from its settings. One refusal is
+ * enough to say so: a later try that gets no answer in time doesn't mean that nothing is there.
  */
 async function hostAnswer(baseUrl: string, token: string, timeoutMs: number): Promise<'accepted' | 'refused' | 'none'> {
   const deadline = Date.now() + timeoutMs;
-  let last: 'accepted' | 'refused' | 'none' = 'none';
+  let answer: 'refused' | 'none' = 'none';
   while (Date.now() < deadline) {
-    last = await answerToKey(baseUrl, token, Math.min(5_000, Math.max(1, deadline - Date.now())));
+    const last = await answerToKey(baseUrl, token, Math.min(5_000, Math.max(1, deadline - Date.now())));
     if (last === 'accepted') return last;
+    if (last === 'refused') answer = last;
     const sleepMs = Math.min(500, Math.max(0, deadline - Date.now()));
     if (sleepMs <= 0) break;
     await new Promise((resolve) => setTimeout(resolve, sleepMs));
   }
-  return last;
+  return answer;
 }
 
 /** One try at the host's event stream, the first thing a linked computer opens. Any other page there is some other program's. */

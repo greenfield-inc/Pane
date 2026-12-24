@@ -11,9 +11,10 @@ const ok = (stdout: string): SshCommandResult => ({ code: 0, stdout, stderr: '',
 
 /**
  * A host reached over ssh: `node` answers the version check, `npx` prints `setupOutput` line by
- * line, and a forward serves a Pane that accepts `acceptsKey` once `readyAfter` requests were refused.
+ * line, and a forward serves a Pane that accepts `acceptsKey` once `readyAfter` requests were refused, or
+ * stops answering after `silentAfter` of them.
  */
-function fakeHost(options: { node: string; setupOutput?: string[]; acceptsKey?: string; readyAfter?: number }): SshRunner & { commands: string[] } {
+function fakeHost(options: { node: string; setupOutput?: string[]; acceptsKey?: string; readyAfter?: number; silentAfter?: number }): SshRunner & { commands: string[] } {
   const commands: string[] = [];
   return {
     commands,
@@ -32,7 +33,7 @@ function fakeHost(options: { node: string; setupOutput?: string[]; acceptsKey?: 
         const known = request.headers.authorization === `Bearer ${options.acceptsKey ?? 'pairing-token-1'}`;
         if (request.url === '/health') response.end('ok');
         else if (known && refused >= (options.readyAfter ?? 0)) response.writeHead(200, { 'Content-Type': 'text/event-stream' }).write(': open\n\n');
-        else { refused += 1; response.writeHead(401).end(); }
+        else if (refused < (options.silentAfter ?? Infinity)) { refused += 1; response.writeHead(401).end(); }
       });
       server.listen(localPort, '127.0.0.1');
       let end = () => {};
@@ -121,6 +122,13 @@ describe('connectSshRoute', () => {
     await expect(result).rejects.toMatchObject({ code: 'ERR_SSH_PORT_TAKEN', message: expect.stringContaining('port 42137'), next: expect.stringContaining('--auto-listen-port') });
     expect(saved).toEqual([]);
     expect(progress.map(event => event.step)).not.toContain('linked');
+  });
+
+  it('says the port is taken when what refused the new key answers no more in the end', async () => {
+    const saved: ComputerRoute[] = [];
+    const { result } = run(fakeHost({ node: 'v22.23.4', setupOutput: freshInstallOutput, acceptsKey: 'the other Pane\'s key', silentAfter: 1 }), saved);
+    await expect(result).rejects.toMatchObject({ code: 'ERR_SSH_PORT_TAKEN' });
+    expect(saved).toEqual([]);
   });
 
   it('does not say "linked" when another web server answers every address with a page', async () => {
