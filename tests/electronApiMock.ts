@@ -2534,6 +2534,11 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           syncRemoteDaemonConfig();
           emit('relay:paired', { clientId, label });
         },
+        /** The config changed outside this window; main announces it. */
+        emitConfigUpdated(updates: JsonObject) {
+          Object.assign(configState, updates);
+          emit('config:updated', clone(configState));
+        },
         /** Another computer or a phone changed this computer's devices; main announces the new config. */
         emitHostClientsChanged(clients: RemoteDaemonClientRecord[]) {
           remoteDaemonConfig.host.clients = clone(clients);

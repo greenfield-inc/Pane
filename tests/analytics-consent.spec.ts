@@ -280,7 +280,11 @@ test('nothing is sent while the shell is asked about DO_NOT_TRACK, and onboardin
   expect(requests).toEqual([]);
 
   // The shell exports nothing: main sends the config again, and what waited goes out.
-  await page.evaluate(async (allowed) => { await window.electronAPI.config.update({ analytics: allowed }); }, { ...analytics, enabled: true });
+  await page.evaluate((allowed) => {
+    // SAFETY: installElectronApiMock installs __paneTestElectronMock before navigation.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { emitConfigUpdated(updates: JsonObject): void } };
+    mockWindow.__paneTestElectronMock.emitConfigUpdated({ analytics: allowed });
+  }, { ...analytics, enabled: true });
   await expect.poll(() => requests.length).toBeGreaterThan(0);
 });
 

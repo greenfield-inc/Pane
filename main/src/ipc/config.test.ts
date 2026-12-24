@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { nativeTheme, type BrowserWindow, type IpcMain } from 'electron';
+import { nativeTheme, type IpcMain } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Project } from '../database/models';
 import type { AppServices } from './types';
@@ -286,10 +286,7 @@ describe('config IPC handlers', () => {
     const configManager = await createTempConfigManager();
     await configManager.initialize();
     const send = vi.fn();
-    const services = createServicesStub([]);
-    services.configManager = configManager;
-    // SAFETY: registerConfigHandlers only sends to this window's webContents.
-    services.getMainWindow = () => ({ webContents: { send } }) as unknown as BrowserWindow;
+    const services = Object.assign(createServicesStub([]), { configManager, getMainWindow: () => ({ webContents: { send } }) });
     const ipcMain = createIpcMainStub();
     // SAFETY: The stub implements the IpcMain handle surface exercised by registerConfigHandlers.
     registerConfigHandlers(ipcMain as IpcMain, services);
