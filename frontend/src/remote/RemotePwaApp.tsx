@@ -43,7 +43,7 @@ import { RelayConnectionBar } from './components/RelayConnectionBar';
 import { getClientLabel, getRuntimeId } from './runtime/remoteDaemonBrowserClient';
 import { addNativeAppListener, isNativeMobile } from './runtime/nativeMobile';
 import { consumeNativePushRoute, getNativePushStatus, installNativePushRouting, revokeNativePush, setupNativePush, updateNativePushControls, type NativePushRoute } from './runtime/nativePush';
-import { findFirstSessionId, phoneShows, useRemoteSessionStore, visibleTabs } from './stores/remoteSessionStore';
+import { findSessionName, phoneShows, useRemoteSessionStore, visibleTabs } from './stores/remoteSessionStore';
 import { readRemoteView } from './stores/remoteViewMemory';
 import { useRemoteBrowserHistory, type RemoteHistoryView } from './remoteBrowserHistory';
 import { subscribeRemotePanelStatus } from './runtime/remotePanelStatus';
@@ -274,6 +274,7 @@ export function RemotePwaApp() {
   const projects = useRemoteSessionStore(state => state.projects);
   const selectedSessionId = useRemoteSessionStore(state => state.selectedSessionId);
   const selectedPanelId = useRemoteSessionStore(state => state.selectedPanelId);
+  const gone = useRemoteSessionStore(state => state.gone);
   const selectedSessionPanels = useRemoteSessionStore(state => (
     state.selectedSessionId ? state.panelsBySessionId[state.selectedSessionId] : undefined
   ));
@@ -389,14 +390,6 @@ export function RemotePwaApp() {
       const nextProjects = await runtime.getProjectsWithSessions();
       if (runtime !== activeRuntimeRef.current) return null;
       setProjects(nextProjects);
-      const { selectedSessionId: currentSessionId, openOrchestrationSession: openView, pendingSessionId } = useRemoteSessionStore.getState();
-      const hasSelectedSession = Boolean(pendingSessionId) || Boolean(currentSessionId && (
-        openView?.internalSession.id === currentSessionId
-        || nextProjects.some(project => project.sessions?.some(session => session.id === currentSessionId))
-      ));
-      if (!hasSelectedSession) {
-        selectSession(findFirstSessionId(nextProjects));
-      }
       setLoadError(null);
       return nextProjects;
     } catch (error) {
@@ -405,7 +398,7 @@ export function RemotePwaApp() {
     } finally {
       if (runtime === activeRuntimeRef.current) setLoading(false);
     }
-  }, [adapter, selectSession, setProjects, setLoadError]);
+  }, [adapter, setProjects, setLoadError]);
 
   const loadPanels = useCallback(async (sessionId: string, runtime: RemoteRuntimeAdapter | null = adapter) => {
     if (!runtime) return;
@@ -479,6 +472,9 @@ export function RemotePwaApp() {
   const openRemoteOrchestrationSession = useCallback(async (sessionId: string, runtime: RemoteRuntimeAdapter | null = adapter): Promise<boolean> => {
     if (!runtime) return false;
     const request = ++navigationRequestRef.current;
+    // What was archived under this page no longer waits to come back (`refreshOrchestrationSessions`). The page
+    // that says so stays until the Session opens: without it, a refresh meanwhile would open some Pane.
+    useRemoteSessionStore.setState(({ gone }) => ({ gone: gone && { ...gone, id: '' } }));
     try {
       const view = await runtime.openOrchestrationSession(sessionId);
       if (runtime !== activeRuntimeRef.current || request !== navigationRequestRef.current) return true;
@@ -597,10 +593,15 @@ export function RemotePwaApp() {
       setOrchestrationSessions(sessions);
       const state = useRemoteSessionStore.getState();
       const openView = state.openOrchestrationSession;
-      if (!openView) return;
+      if (!openView) {
+        // The Session this page showed is back: Undo, or restored on another device.
+        const back = sessions.find(session => session.id === state.gone?.id && session.archived !== true);
+        if (back) await openRemoteOrchestrationSession(back.id, runtime);
+        return;
+      }
       const record = sessions.find(session => session.id === openView.session.id);
       if (!record || record.archived === true) {
-        state.selectSession(findFirstSessionId(state.projects));
+        state.leaveGone({ id: openView.session.id, name: (record ?? openView.session).name || 'Untitled' });
       } else if (record.agent !== openView.agent) {
         // Desktop switched the Session's agent; show the new agent's chat if the Session is still open.
         await runtime.openOrchestrationSession(record.id).then(view => {
@@ -617,7 +618,7 @@ export function RemotePwaApp() {
         if (required) throw error;
       }
     }
-  }, [adapter, openSession, setOrchestrationFailure, setOrchestrationSessions]);
+  }, [adapter, openRemoteOrchestrationSession, openSession, setOrchestrationFailure, setOrchestrationSessions]);
 
   const loadArchivedIfShown = useCallback(async (runtime: RemoteRuntimeAdapter) => {
     if (useRemoteSessionStore.getState().archivedProjects !== null) await loadArchived(runtime, { force: true });
@@ -653,6 +654,28 @@ export function RemotePwaApp() {
     setTodosRoute(null);
   }, [resetRemoteHost]);
 
+  const reopeningRef = useRef<{ runtime: RemoteRuntimeAdapter; done: Promise<void> } | null>(null);
+  /**
+   * Reopens the Session this client had open, unless the person already went elsewhere. The first
+   * connect and the restore step both ask, in either order, and share one try.
+   */
+  const reopenRememberedSession = useCallback((runtime: RemoteRuntimeAdapter): Promise<void> => {
+    if (reopeningRef.current?.runtime === runtime) return reopeningRef.current.done;
+    const { pendingSessionId, orchestrationSessions } = useRemoteSessionStore.getState();
+    if (!pendingSessionId || activeRuntimeRef.current !== runtime) return Promise.resolve();
+    const reopen = async () => {
+      if (orchestrationSessions.some(session => session.id === pendingSessionId && session.archived !== true)) {
+        await openRemoteOrchestrationSession(pendingSessionId, runtime);
+      }
+      if (activeRuntimeRef.current === runtime && useRemoteSessionStore.getState().pendingSessionId === pendingSessionId) {
+        useRemoteSessionStore.getState().cancelSessionRestore();
+      }
+    };
+    const done = reopen();
+    reopeningRef.current = { runtime, done };
+    return done;
+  }, [openRemoteOrchestrationSession]);
+
   const connectProfile = useCallback(async (profile: RemotePaneConnectionProfile) => {
     const runtime = new RemoteRuntimeAdapter(profile);
     activeRuntimeRef.current?.disconnect();
@@ -670,16 +693,10 @@ export function RemotePwaApp() {
       ]);
       if (signal.aborted || runtime !== activeRuntimeRef.current) return;
       setProjects(nextProjects);
-      const { selectedSessionId: currentSessionId, openOrchestrationSession: openView, pendingSessionId } = useRemoteSessionStore.getState();
-      const hasSelectedSession = Boolean(pendingSessionId) || Boolean(currentSessionId && (
-        openView?.internalSession.id === currentSessionId
-        || nextProjects.some(project => project.sessions?.some(session => session.id === currentSessionId))
-      ));
-      const paneId = hasSelectedSession ? currentSessionId : findFirstSessionId(nextProjects);
-      if (!hasSelectedSession) selectSession(paneId);
-      if (paneId && !signal.aborted && runtime === activeRuntimeRef.current) {
-        await loadPanels(paneId, runtime);
-      }
+      // The first connect may have failed, and this is the retry that got through. Not awaited: `connected` waits for this step.
+      void reopenRememberedSession(runtime);
+      const paneId = useRemoteSessionStore.getState().selectedSessionId;
+      if (paneId) await loadPanels(paneId, runtime);
       setLoadError(null);
     });
 
@@ -690,16 +707,7 @@ export function RemotePwaApp() {
       setAutoConnectPaused(false);
       saveProfile(profile, setSavedProfiles);
       await Promise.all([refreshProjects(runtime), refreshOrchestrationSessions(runtime), loadAffordances(runtime)]);
-      // Reopen the Session this client had open, unless the person already went elsewhere.
-      const { pendingSessionId, orchestrationSessions } = useRemoteSessionStore.getState();
-      if (pendingSessionId && activeRuntimeRef.current === runtime) {
-        if (orchestrationSessions.some(session => session.id === pendingSessionId && session.archived !== true)) {
-          await openRemoteOrchestrationSession(pendingSessionId, runtime);
-        }
-        if (activeRuntimeRef.current === runtime && useRemoteSessionStore.getState().pendingSessionId === pendingSessionId) {
-          useRemoteSessionStore.getState().cancelSessionRestore();
-        }
-      }
+      await reopenRememberedSession(runtime);
       return activeRuntimeRef.current === runtime ? runtime : null;
     } catch {
       if (activeRuntimeRef.current !== runtime) return null;
@@ -709,7 +717,7 @@ export function RemotePwaApp() {
       // alive through an initial network failure; auth errors stop immediately.
       return runtime;
     }
-  }, [loadAffordances, loadArchivedIfShown, loadPanels, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, resetHostState, selectSession, setLoadError, setProjects]);
+  }, [loadAffordances, loadArchivedIfShown, loadPanels, refreshOrchestrationSessions, refreshProjects, reopenRememberedSession, resetHostState, setLoadError, setProjects]);
 
   useEffect(() => {
     if (!pendingPushRoute || profilesLoading) return;
@@ -1463,6 +1471,7 @@ export function RemotePwaApp() {
 
           <RemoteSessionList
             session={selectedSession}
+            goneName={gone?.name ?? null}
             panels={selectedPanels}
             onCreateTerminal={createTerminal}
           />
@@ -1605,16 +1614,6 @@ function UnsupportedPanel({ session, panel }: { session: Session; panel: ToolPan
 
 function firstSupportedPanel(panels: ToolPanel[]): ToolPanel | null {
   return panels.find(phoneShows) ?? panels[0] ?? null;
-}
-
-function findSessionName(projects: Array<{ sessions?: Session[] }>, sessionId: string): string | null {
-  for (const project of projects) {
-    const session = project.sessions?.find(candidate => candidate.id === sessionId);
-    if (session) {
-      return session.name || 'Untitled';
-    }
-  }
-  return null;
 }
 
 function findSessionIdByName(projects: Array<{ id?: number; sessions?: Session[] }>, projectId: number, sessionName: string): string | null {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowLeft, ChevronRight, ExternalLink, File, Folder, Loader2, RotateCw } from 'lucide-react';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
 import { filePreviewKind, type FilePreviewKind } from '../../../../shared/utils/filePreview';
@@ -6,6 +6,7 @@ import { cn } from '../../utils/cn';
 import type { RemoteFileEntry, RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { isNativeMobile, openNativeExternalUrl } from '../runtime/nativeMobile';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../components/ui/Skeleton';
+import { recalledScroll, rememberScroll } from '../../components/todos/phone/phoneParts';
 import { TextFileNotices } from '../../components/panels/editor/TextFileNotices';
 import { OpenTextFile } from '../../services/openTextFile';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
@@ -30,8 +31,10 @@ const filesChangedSchema = boundary.object({ sessionId: boundary.string, paths: 
 const noText = () => null;
 const neverChanges = () => () => undefined;
 
-// Switching tabs or panes unmounts the Explorer. These keep its open file, by panel, and the text
-// files with unsaved or still saving text, by computer, pane and path, until the app closes.
+// Switching tabs or panes unmounts the Explorer. These keep its folders and its open file, by panel, and the
+// text files with unsaved or still saving text, by computer, pane and path, until the app closes.
+interface FolderTree { folders: Record<string, RemoteFileEntry[]>; expanded: ReadonlySet<string> }
+const trees = new Map<string, FolderTree>();
 const openFiles = new Map<string, RemoteFileEntry>();
 /** Shows `file` in an Explorer tab the next time it opens. */
 export function showInExplorer(panelId: string, file: RemoteFileEntry): void { openFiles.set(panelId, file); }
@@ -41,8 +44,9 @@ export function showInExplorer(panelId: string, file: RemoteFileEntry): void { o
  * and previews for images, PDFs, video and audio from the host's phone files address.
  */
 export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onError }: RemoteExplorerPanelProps) {
-  const [folders, setFolders] = useState<Record<string, RemoteFileEntry[]>>({});
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [folders, setFolders] = useState<FolderTree['folders']>(() => trees.get(panelId)?.folders ?? {});
+  const [expanded, setExpanded] = useState<FolderTree['expanded']>(() => trees.get(panelId)?.expanded ?? new Set());
+  useEffect(() => { trees.set(panelId, { folders, expanded }); }, [panelId, folders, expanded]);
   const [openFile, setOpenFileState] = useState<RemoteFileEntry | null>(() => openFiles.get(panelId) ?? null);
   const setOpenFile = (file: RemoteFileEntry | null) => {
     if (file) openFiles.set(panelId, file);
@@ -51,18 +55,27 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
   };
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadFolder = useCallback(async (path: string) => {
+  // The tree is gone while a file shows, too: it comes back where it was scrolled to.
+  const list = useRef<HTMLDivElement>(null);
+  const scrollKey = `remote-explorer:${panelId}`;
+  useLayoutEffect(() => {
+    if (!openFile && list.current) list.current.scrollTop = recalledScroll(scrollKey);
+  }, [openFile, scrollKey]);
+
+  const loadFolder = useCallback(async (path: string, quiet = false) => {
     try {
       const entries = await adapter.listFiles(sessionId, path);
       setFolders(previous => ({ ...previous, [path]: entries }));
     } catch (error) {
-      onError(error instanceof Error ? error.message : 'Could not list files.');
+      if (!quiet) onError(error instanceof Error ? error.message : 'Could not list files.');
     }
   }, [adapter, sessionId, onError]);
 
   useEffect(() => {
     void loadFolder('');
-  }, [loadFolder]);
+    // Folders left open show what they last had until they are read again. One deleted since is gone from its parent.
+    for (const path of trees.get(panelId)?.expanded ?? []) void loadFolder(path, true);
+  }, [loadFolder, panelId]);
 
   const toggleFolder = (path: string) => {
     onError(null);
@@ -71,7 +84,8 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
       next.delete(path);
     } else {
       next.add(path);
-      if (!folders[path]) void loadFolder(path);
+      // One opened before shows what it last had until it is read again.
+      void loadFolder(path);
     }
     setExpanded(next);
   };
@@ -82,7 +96,8 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
     // Collapsed folders load again when next opened.
     setFolders(previous => Object.fromEntries(Object.entries(previous).filter(([path]) => path === '' || expanded.has(path))));
     try {
-      await Promise.all(['', ...expanded].map(loadFolder));
+      // A folder deleted while it was open has no row any more, so it can't be read, or closed.
+      await Promise.all(['', ...expanded].map(path => loadFolder(path, path !== '')));
     } finally {
       setRefreshing(false);
     }
@@ -147,7 +162,7 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
           {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto py-1">{renderFolder('', 0)}</div>
+      <div ref={list} onScroll={event => rememberScroll(scrollKey, event.currentTarget.scrollTop)} className="min-h-0 flex-1 overflow-y-auto py-1">{renderFolder('', 0)}</div>
     </div>
   );
 }
