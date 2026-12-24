@@ -102,10 +102,11 @@ type ConfigKey = keyof AppConfig;
 
 /**
  * The lists and maps that may change before config.json was ever read: applyUpdates merges them entry by
- * entry, except the last choices in the create dialog, which Pane saves by itself.
+ * entry, except the last choices in the create dialog, which Pane saves by itself. Not agentContext: Pane's
+ * copy has a default for each of its fields, and those would replace the ones in the file.
  */
 const CHANGEABLE_UNREAD: ReadonlySet<string> = new Set<ConfigKey>([
-  'agentContext', 'analytics', 'keyboardShortcutOverrides', 'machineHealth', 'notify', 'sessionCreationPreferences',
+  'analytics', 'keyboardShortcutOverrides', 'machineHealth', 'notify', 'sessionCreationPreferences',
 ]);
 
 /**

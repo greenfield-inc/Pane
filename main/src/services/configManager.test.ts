@@ -561,7 +561,8 @@ describe('ConfigManager analytics gate', () => {
 
   it('says why config.json cannot be read, refuses remote access changes meanwhile, and keeps its phones once it is fixed', async () => {
     const remoteDaemon = { host: { clients: [{ id: 'phone-1', label: 'My phone', tokenHash: 'hash', createdAt: '2026-01-01T00:00:00.000Z' }] } };
-    const text = JSON.stringify({ theme: 'folio', remoteDaemon }, null, 2);
+    const agentContext = { managedAgentsMd: true, homeSkill: false, registerMcp: false, defaultsVersion: 2 };
+    const text = JSON.stringify({ theme: 'folio', remoteDaemon, agentContext }, null, 2);
     // A comma left over from a hand edit.
     await fs.writeFile(configPath, text.replace(/\n\}$/, ',\n}'));
     const manager = await load();
@@ -573,6 +574,8 @@ describe('ConfigManager analytics gate', () => {
     await expect(turnedOn).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
     // So is any other list: the one in the file is not known, and this one would replace it.
     await expect(manager.updateConfig({ customCommands: [{ name: 'Mine', command: 'mine' }] })).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+    // And the agent settings: Pane's defaults for the others would go into the file with the changed one.
+    await expect(manager.updateConfig({ agentContext: { mcpToolsets: [] } })).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
     // Any other change is held as before.
     await manager.updateConfig({ theme: 'light', notify: { enabled: false } });
 
@@ -583,6 +586,7 @@ describe('ConfigManager analytics gate', () => {
     const file = JSON.parse(await fs.readFile(configPath, 'utf8'));
     expect(file.theme).toBe('light');
     expect(file.remoteDaemon.host.clients).toMatchObject([{ id: 'phone-1' }]);
+    expect(file.agentContext).toMatchObject(agentContext);
     expect(file).not.toHaveProperty('settingsFileProblem');
   });
 
