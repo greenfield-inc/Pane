@@ -131,10 +131,13 @@ async function readHead(file: string): Promise<string> {
   }
 }
 
-/** Sub-agent threads and runs nobody typed in, such as `codex exec` (`sessionImport/sources/codex.ts` skips the same ones). */
-const NOT_A_TABS_CHAT = /"parent_thread_id":"|"originator":"codex_exec"|"source":(?:"(?:exec|mcp|internal|subagent)"|\{"(?:subagent|internal)")/u;
+/**
+ * Sub-agent threads and runs nobody typed in, such as `codex exec` (`sessionImport/sources/codex.ts` skips the same ones),
+ * and the conversations of Pane's chat tabs: one that was cleared would count as some terminal tab's.
+ */
+const NOT_A_TABS_CHAT = /"parent_thread_id":"|"originator":"(?:codex_exec|pane|@agentclientprotocol\/codex-acp)"|"source":(?:"(?:exec|mcp|internal|subagent)"|\{"(?:subagent|internal)")/u;
 
-/** The rollout's folder and start, or null when it is no tab's chat (a sub-agent thread, a `codex exec` run) or can't be read. */
+/** The rollout's folder and start, or null when it is no terminal tab's chat (a sub-agent thread, a `codex exec` run, a chat tab's) or can't be read. */
 async function rolloutChat(file: string): Promise<RolloutChat | null> {
   const cached = rolloutChats.get(file);
   if (cached !== undefined) return cached;

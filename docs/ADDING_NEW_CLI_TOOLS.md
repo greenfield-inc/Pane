@@ -350,10 +350,12 @@ from the agent's own transcript when Pane can find it
   `queue-operation` `enqueue` entry, then a `user` entry once taken.
 - Codex: the rollout named by the thread id once Pane knows it. Until then, the
   newest rollout under `~/.codex/sessions/YYYY/MM/DD/` whose `session_meta.cwd`
-  is the worktree, leaving out `codex exec`, MCP and sub-agent runs. With other
-  Codex tabs in that folder, open or closed, a chat counts for the tab that was
-  open when it started; when that can be more than one, Pane reads none of them
-  and says so. A taken turn is a `response_item` user message. Codex writes a
+  is the worktree, leaving out `codex exec`, MCP and sub-agent runs and the
+  conversations of Pane's chat tabs. With other Codex tabs in that folder, open
+  or closed, a chat counts for the tab that was open when Codex opened it
+  (`session_meta.payload.timestamp`); when that can be more than one, Pane reads
+  none of them and says so. Agent Farm tabs don't count: their Codex has a home
+  folder of its own. A taken turn is a `response_item` user message. Codex writes a
   queued message only once it takes it, so `queued` comes from its screen
   (`Messages to be submitted after next tool call` / `↳ <message>`).
 

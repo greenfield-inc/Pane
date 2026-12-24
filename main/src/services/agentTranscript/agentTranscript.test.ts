@@ -354,7 +354,9 @@ describe('lastAssistantMessage', () => {
     ['a run under another client name', { originator: 'my-script', source: 'exec' }],
     ['an MCP run', { source: 'mcp' }],
     ['a sub-agent', { source: { subagent: { thread_spawn: { depth: 1 } } } }],
-  ])('skips %s, which is no tab\'s chat', async (_name, meta) => {
+    ['a chat tab\'s cleared conversation', { originator: 'pane', source: 'vscode' }],
+    ['a chat tab\'s cleared conversation, through its adapter', { originator: '@agentclientprotocol/codex-acp', source: 'vscode' }],
+  ])('skips %s, which is no terminal tab\'s chat', async (_name, meta) => {
     writeCodex('run', [codex.meta(worktree, '2026-09-27T18:25:00.000Z', meta), codex.assistant('No findings', '2026-09-27T18:26:00.000Z')]);
     await expect(lastAssistantMessage(codexLocator())).resolves.toBeUndefined();
   });
