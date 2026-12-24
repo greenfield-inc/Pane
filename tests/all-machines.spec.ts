@@ -5,7 +5,7 @@ import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { ProfilesOverview } from '../shared/types/profileEditor';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import { notifyFixture } from './fixtures/notifySnapshot';
-import { layoutBox, sessionRowParts, triggerFixture } from './orchestrationSessionsFixture';
+import { expectEvenRows, layoutBox, ROW_MARK_VIEWS, rowMarkColumns, sessionRowParts, triggerFixture, waitingApprovals } from './orchestrationSessionsFixture';
 
 /** Profiles on (T-63): avatar rows. */
 const PROFILES_ON = { appearanceMode: 'system', sessionProfilesEnabled: true };
@@ -599,7 +599,7 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(actionsBox.x);
     expect(countBox.x + countBox.width).toBeLessThanOrEqual(actionsBox.x);
     // The count stays readable on hover: nothing fades it out.
-    await expect(row.locator('.pane-row-trailing')).toHaveCSS('opacity', '1');
+    await expect(row.getByTestId('session-approvals-slot')).toHaveCSS('opacity', '1');
   });
 }
 
@@ -739,6 +739,58 @@ test('on hover, a row\'s actions button sits after its changed-profile dot, neve
   const actionsBox = await layoutBox(actions);
   expect(dotBox.x + dotBox.width).toBeLessThanOrEqual(actionsBox.x);
 });
+
+for (const { zoom, sidebar } of ROW_MARK_VIEWS) {
+  test(`every Session row's changed-profile dot sits in one column, whatever else the row shows (zoom ${zoom}, sidebar ${sidebar})`, async ({ browser }, testInfo) => {
+    const page = await browser.newPage({ viewport: { width: Math.round(1280 / zoom), height: Math.round(1000 / zoom) }, deviceScaleFactor: 2 * zoom });
+    await page.addInitScript(width => localStorage.setItem('pane-sidebar-width', String(width)), sidebar);
+    const triggers = [triggerFixture('t1', 'weekly-notes')];
+    const paneIds = Array.from({ length: 17 }, (_, index) => `w${index}`);
+    const panes = paneIds.map(id => pane(id, `task-${id}`, 1, '2026-10-30T09:00:00Z'));
+    const row = (id: string, name: string, paneCount = 0, rest: JsonObject = {}) => ({ ...session(id, name, paneIds.slice(0, paneCount)), ...onOrchestrator, ...rest });
+    const local = { ...lists([project(1, 'acme-web', panes)], [
+      row('m1', 'Spring sale launch', 3, { isPinned: true }),
+      row('m2', 'Checkout copy'),
+      row('m3', 'Search tuning', 17, { triggers }),
+      row('m4', 'Invoice export', 3),
+      row('m5', 'Price import'),
+      row('m6', 'Login page', 2, { triggers }),
+      row('m7', 'Release notes', 0, { triggers }),
+    ]), 'orchestration-sessions:activity-list': { success: true, data: ['m5', 'm6'].map(sessionId => ({ sessionId, state: 'working', workingPanes: 0 })) } };
+    const build = lists([project(2, 'infra', [pane('b2', 'terraform-upgrade', 2, '2026-10-30T08:40:00Z')])], [{ ...session('r1', 'Backup rotation', ['b2']), ...onOrchestrator }]);
+    const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
+      ...waitingApprovals({ id: 'm4', name: 'Invoice export' }, 1), ...waitingApprovals({ id: 'm5', name: 'Price import' }, 12), ...waitingApprovals({ id: 'm6', name: 'Login page' }, 2, true),
+    ] };
+    // build-box is read-only here, so its row also has the pill that says so.
+    const watched = machines.map(machine => machine.id === 'build' ? { ...machine, access: 'read' as const } : machine);
+    await openAllMachines(page, 'light', { open: false, extra: { machineConnections: { machines: watched, reads: { ...reads, local, build } }, notifySnapshot, initialConfig: PROFILES_ON } });
+    const rows = sessionRows(page);
+    await expect(rows).toHaveCount(8);
+    await expect(rows.getByTestId('session-approvals-count')).toHaveText(['1', '12', '2']);
+    await expect(rows.getByTestId('session-approvals-ready-dot')).toHaveCount(1);
+    await expect(rows.locator('[data-testid="session-activity-icon"][data-state="working"]')).toHaveCount(2);
+    await expect(rows.getByTestId('session-trigger')).toHaveCount(3);
+    await page.locator('.pane-sidebar-list').evaluate((el) => { el.scrollTop = 0; });
+    await page.mouse.move(900, 600);
+    await page.screenshot({ path: testInfo.outputPath('row-marks.png'), clip: { x: 0, y: 0, width: sidebar + 8, height: 800 } });
+    const { dots, counts } = await rowMarkColumns(rows);
+    expect(dots).toHaveLength(8);
+    expect(new Set(dots), `dots at ${dots.join(', ')}`).toHaveProperty('size', 1);
+    expect(counts).toHaveLength(6);
+    expect(new Set(counts), `counts at ${counts.join(', ')}`).toHaveProperty('size', 1);
+    await page.close();
+  });
+}
+
+for (const profilesOn of [false, true]) {
+  test(`New, the rows under it and the Sessions are evenly spaced, with the same edges, in All machines (Profiles ${profilesOn ? 'on' : 'off'})`, async ({ page }) => {
+    const local = lists([project(1, 'acme-web', [])], ['Spring sale launch', 'Checkout copy', 'Search tuning', 'Invoice export', 'Price import'].map((name, index) => ({ ...session(`e${index}`, name, []), isPinned: index < 2 })));
+    await openAllMachines(page, 'light', { open: false, extra: { machineConnections: { machines, reads: { ...reads, local } }, notifySnapshot: { ...notifyFixture(), items: [] }, initialConfig: { ...PROFILES_ON, sessionProfilesEnabled: profilesOn } } });
+    await expect(sessionRows(page)).toHaveCount(6);
+    await expect(page.getByTestId('approvals-nav')).toBeVisible();
+    await expectEvenRows(page);
+  });
+}
 
 // D-526: with Profiles on, a Session row has no machine bar and names its machine with its mark at the right
 // end, as in build 19; with Profiles off it has the faint machine bar (D-122).
