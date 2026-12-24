@@ -57,6 +57,10 @@ export interface NewSessionProps {
   /** A dictation runs: who, where and the pages hold until its words are in. */
   dictating: boolean;
   onDictating: (dictating: boolean) => void;
+  /** New is closing and waits for the dictation's words. */
+  finishing: boolean;
+  /** They are in, or the dictation left a message to read. */
+  onFinished: (message: boolean) => void;
   page: NewPage;
   setPage: (page: NewPage) => void;
   onPickMachine: () => void;
@@ -70,7 +74,7 @@ export interface NewSessionProps {
 }
 
 /** New's Session side: the message is the main thing, who and where sit above it, and the rest is behind Options. */
-export function NewSession({ newKey, machine, block, onRetry, busy, dictating, onDictating, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent, groupId, duo = false }: NewSessionProps) {
+export function NewSession({ newKey, machine, block, onRetry, busy, dictating, onDictating, finishing, onFinished, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent, groupId, duo = false }: NewSessionProps) {
   const queryClient = useQueryClient();
   const send = useMachineCommand();
   const { profile } = machine;
@@ -237,7 +241,8 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
         block ? <BlockedNote key="blocked" block={block} onRetry={onRetry} /> : blocked ? <NewNote key="waiting" message={blocked} /> : null,
       ]} action={(
         <NewComposer
-          text={draft.text} onText={text => patch({ text })} onDictated={(insert, send) => dictated(newKey, insert, send)} onDictating={onDictating}
+          text={draft.text} onText={text => patch({ text })} onDictating={onDictating} finishing={finishing} onFinished={onFinished}
+          onDictated={(insert, send) => dictated(newKey, insert, send)}
           images={draft.images} onRemoveImage={key => patch(current => ({ images: current.images.filter(image => image.key !== key) }))}
           readingImages={draft.readingImages}
           onAttach={() => void addImages(pickChatImages)}

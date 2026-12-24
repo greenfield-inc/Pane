@@ -13,14 +13,15 @@ export function creatable(machines: readonly Machine[]): Machine[] {
 }
 
 /**
- * Where New starts: the machine a link names, else the one it last created on, else the machine the
- * phone is on. A repository's own +, a Session's New Pane and a Session Group's New Session name
- * something on the machine the phone is on (`here`), so they start there.
+ * Where New starts: the machine a link names, else the one the message in New was picked for (`draft`),
+ * also while that is offline, else the one it last created on, else the machine the phone is on. A
+ * repository's own +, a Session's New Pane and a Session Group's New Session name something on the
+ * machine the phone is on (`here`), so they start there.
  */
-export function startMachine(machines: readonly Machine[], { named, last, here }: { named?: string; last: string | null; here: boolean }): string | undefined {
+export function startMachine(machines: readonly Machine[], { named, draft, last, here }: { named?: string; draft?: string | null; last: string | null; here: boolean }): string | undefined {
   const usable = creatable(machines);
   const find = (key: string | null | undefined) => usable.find(machine => machine.key === key && reachable(machine));
-  return (find(named) ?? (here ? undefined : find(last)) ?? usable.find(machine => machine.current) ?? usable[0])?.key;
+  return (find(named) ?? (here ? undefined : usable.find(machine => machine.key === draft) ?? find(last)) ?? usable.find(machine => machine.current) ?? usable[0])?.key;
 }
 
 /** Why nothing can be created on a machine now, and whether Retry can help. */
