@@ -163,9 +163,8 @@ export class TerminalInterceptor {
         return { consumed: true };
 
       case 'update':
-        if (isPrintable(data)) {
-          this.buffer += data;
-        }
+        // What a cancel sends: an erased letter must not come back.
+        this.buffer = `${this.activeTrigger ?? ''}${action.buffer}`;
         this.filterBuffer = action.buffer;
         this.notifyStateChange();
         return { consumed: true };

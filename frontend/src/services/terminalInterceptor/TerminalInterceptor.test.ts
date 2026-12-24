@@ -134,6 +134,27 @@ describe('an @ that belongs to the command', () => {
     expect(onCopy).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { name: 'Left', keys: ['\x1b[D'] },
+    { name: 'Right', keys: ['\x1b[C'] },
+    { name: 'Tab', keys: ['\t'] },
+    { name: 'a letter that is erased again', keys: ['f', '\x7f'] },
+  ])('runs a command that ends in @ on Enter after $name, which chooses no terminal', async ({ keys }) => {
+    const { interceptor, onCopy, type, run } = typeKeys([...keys, '\r']);
+    for (const key of 'git show @') type(key);
+    await vi.waitFor(() => expect(interceptor.getState().handlerState?.terminals).toHaveLength(2));
+    expect(await run()).toBe('git show @\r');
+    expect(onCopy).not.toHaveBeenCalled();
+  });
+
+  it('pastes with the lines and mode that Left, Right and Tab set once Down chooses a terminal', async () => {
+    const { interceptor, onCopy, type } = typeKeys([]);
+    type('@');
+    await vi.waitFor(() => expect(interceptor.getState().handlerState?.terminals).toHaveLength(2));
+    for (const key of ['\t', '\x1b[B', '\r']) type(key);
+    expect(onCopy).toHaveBeenCalledWith('one', 500, 'embed');
+  });
+
   it.each(['npm i foo@2', 'ssh me@first', 'git show HEAD@{1}'])('never opens the picker inside a word: %s', async (command) => {
     const { interceptor, onCopy, run } = typeKeys([...command, '\r']);
     expect(await run()).toBe(`${command}\r`);
