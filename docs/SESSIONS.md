@@ -2818,6 +2818,9 @@ are reopened. Pane reads that from the setting and marks nothing in the Session,
 turning it off gives exactly those Sessions their old instructions back. With the first
 setting off, each Session has the instructions of its mode again.
 
+Turning the first setting on asks whether to move them too, when the second is off and an
+open Session on a computer that answers would move. Closing the question leaves it off.
+
 A running orchestrator is told once, at its empty prompt, to read AGENTS.md again; one that isn't running
 reads it when it starts, and none is started for this. Until a running agent restarts,
 its context also holds the old text; the old commands keep working. In Windows, WSL

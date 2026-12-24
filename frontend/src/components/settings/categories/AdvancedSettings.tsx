@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ConfirmDialog } from '../../ConfirmDialog';
 import { Button } from '../../ui/Button';
 import { Textarea } from '../../ui/Input';
 import { Skeleton, SkeletonSwap, TextBone, LoadingStatus } from '../../ui/Skeleton';
@@ -6,6 +7,7 @@ import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
+import { hasSessionsToMove } from '../../../utils/sessionsToMove';
 import { autoContinueEnabled } from '../../../../../shared/autoContinue';
 import { isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isSessionGroupsEnabled } from '../../../stores/configStore';
 import type { Journey, JourneyTimingSummary } from '../../../../../shared/types/journeyTimings';
@@ -33,6 +35,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
   const [pathsText, setPathsText] = useState(persistedPaths.join('\n'));
   const dirty = pathsText !== persistedPaths.join('\n');
   const [journeyTimings, setJourneyTimings] = useState<JourneyTimingSummary[] | null>(null);
+  const [askingToMove, setAskingToMove] = useState(false);
 
   useEffect(() => {
     void window.electronAPI.invoke('journeys:summary')
@@ -50,6 +53,16 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
     const saved = await persistence.saveConfig('additional-paths', { additionalPaths: paths });
     if (saved) onDirtyChange(false);
   };
+
+  const saveSessionWorkers = async (value: boolean) => {
+    const saved = await persistence.saveConfig('session-workers', { sessionWorkersEnabled: value });
+    if (saved && value && config.sessionWorkersInExistingEnabled !== true) {
+      // Not awaited: a slow computer must not hold the switch.
+      void hasSessionsToMove().then(setAskingToMove, () => undefined);
+    }
+    return saved;
+  };
+  const moveExistingSessions = (value: boolean) => persistence.saveConfig('session-workers-existing', { sessionWorkersInExistingEnabled: value });
 
   return (
     <SettingsPage title="Advanced" description="Application diagnostics, terminal backend isolation, process environment, and experimental features.">
@@ -212,7 +225,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
           <ImmediateToggle
             label="Sessions: Branches and Workers"
             value={config.sessionWorkersEnabled === true}
-            onSave={(value) => persistence.saveConfig('session-workers', { sessionWorkersEnabled: value })}
+            onSave={saveSessionWorkers}
           />
         </SettingRow>
         {config.sessionWorkersEnabled === true && (
@@ -225,10 +238,21 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             <ImmediateToggle
               label="Use Branches and Workers in the Sessions I already have too"
               value={config.sessionWorkersInExistingEnabled === true}
-              onSave={(value) => persistence.saveConfig('session-workers-existing', { sessionWorkersInExistingEnabled: value })}
+              onSave={moveExistingSessions}
             />
           </SettingRow>
         )}
+        <ConfirmDialog
+          isOpen={askingToMove && config.sessionWorkersEnabled === true && config.sessionWorkersInExistingEnabled !== true}
+          onClose={() => setAskingToMove(false)}
+          onConfirm={() => void moveExistingSessions(true)}
+          title="Move the Sessions you already have too?"
+          message="They can switch to the new commands now, or you can use them only in new Sessions. Work in progress carries on, and you can change this in the setting below."
+          confirmText="Move them too"
+          cancelText="Only new Sessions"
+          variant="primary"
+          focusCancel
+        />
         <SettingRow
           settingId="approval-comments"
           label="Approval comments"
