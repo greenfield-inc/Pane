@@ -15,9 +15,9 @@ let replies: Reply[];
 let activityReplies: JsonValue[] = [];
 let cleanup: () => void;
 
-const statusEvent = (panelId: string, sessionId: string, state: string): RemoteDaemonEventEnvelope => ({
+const statusEvent = (panelId: string, sessionId: string, state: string, workedVisibly = state === 'idle'): RemoteDaemonEventEnvelope => ({
   channel: 'panel:agentStatus',
-  args: [{ panelId, sessionId, state, reason: null }],
+  args: [{ panelId, sessionId, state, reason: null, workedVisibly }],
   timestamp: '2026-10-08T00:00:00.000Z',
 });
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -128,6 +128,15 @@ describe('remote panel status', () => {
     expect(isDone('Q')).toBe(true);
     expect(isDone('P')).toBe(false);
     useRemoteSessionStore.getState().selectSession('Q');
+    expect(isDone('Q')).toBe(false);
+  });
+
+  it('does not call a Pane done when no agent was seen working there (#1028)', async () => {
+    replies[0]([]);
+    await flush();
+    emit(statusEvent('q1', 'Q', 'working'));
+    emit(statusEvent('q1', 'Q', 'idle', false));
+    expect(paneStatus('Q')).toBe('idle');
     expect(isDone('Q')).toBe(false);
   });
 

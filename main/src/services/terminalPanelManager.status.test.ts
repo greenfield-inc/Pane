@@ -859,6 +859,34 @@ describe('program status reports (OSC 7501)', () => {
     expect(readGroup).toHaveBeenCalledTimes(2);
   });
 
+  it("doesn't count an agent that only started as one that worked (#1028)", async () => {
+    const fixture = attach('codex');
+    vi.setSystemTime(20_000);
+    fixture.data('│ model:     loading   /model to change │\r\n› Ask Codex to do anything\r\n');
+    await pollAgentStatus();
+    expect(statuses().at(-1)).toMatchObject({ state: 'working', reason: 'startup_loading' });
+    fixture.data('\x1b[2J\x1b[H│ model:     gpt-5.5 high   /model to change │\r\n\r\n› Ask Codex to do anything\r\n');
+    vi.setSystemTime(60_000);
+    await pollAgentStatus();
+    vi.setSystemTime(80_000);
+    await pollAgentStatus();
+    expect(statuses().at(-1)).toMatchObject({ state: 'idle', workedVisibly: false });
+  });
+
+  it("doesn't count a Cursor tab that only loaded an old chat as one that worked (#1028)", async () => {
+    const fixture = attach('cursor');
+    vi.setSystemTime(20_000);
+    fixture.data('  ⠀⠞ Loading conversation\r\n  → Add a follow-up\r\n');
+    await pollAgentStatus();
+    expect(statuses().at(-1)).toMatchObject({ state: 'working', reason: 'loading_conversation' });
+    fixture.data('\x1b[2J\x1b[H  → Add a follow-up\r\n  /repo/path | Gemini 3.5 Flash\r\n');
+    vi.setSystemTime(60_000);
+    await pollAgentStatus();
+    vi.setSystemTime(80_000);
+    await pollAgentStatus();
+    expect(statuses().at(-1)).toMatchObject({ state: 'idle', workedVisibly: false });
+  });
+
   it("doesn't count the next ordinary command after a done report as another finish", async () => {
     const fixture = attach();
     fixture.terminal.agentType = undefined;

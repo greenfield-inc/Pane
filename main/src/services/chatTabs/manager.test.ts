@@ -293,7 +293,8 @@ describe('chat tab manager', () => {
     const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event) });
     store.add('p1', newTab(directory));
     await manager.ensure('p1');
-    // Starting the agent reads as working, then idle.
+    // Starting the agent reads as working, then idle, and is no finished turn (#1028).
+    expect(statuses.map(event => [event.state, event.workedVisibly])).toEqual([['working', undefined], ['idle', false]]);
     statuses.length = 0;
     const ended = () => statuses.filter(event => event.turnEndedWithText !== undefined);
     manager.send('p1', { operationId: 'op-1', text: 'slow' });
@@ -303,10 +304,15 @@ describe('chat tab manager', () => {
     expect(ended()[0]).toMatchObject({ turnEndedWithText: true, turnCutOff: true });
     manager.send('p1', { operationId: 'op-2', text: 'hello' });
     await expect.poll(() => ended().length).toBe(2);
-    expect(ended()[1]).toMatchObject({ turnEndedWithText: true, turnCutOff: false, turnText: 'You said: hello' });
+    expect(ended()[1]).toMatchObject({ turnEndedWithText: true, turnCutOff: false, turnText: 'You said: hello', workedVisibly: true });
     manager.send('p1', { operationId: 'op-3', text: 'crash' });
     await expect.poll(() => manager.receipt('p1', 'op-3')?.state).toBe('failed');
     expect(ended().slice(2).filter(event => event.turnEndedWithText && !event.turnCutOff)).toEqual([]);
+    // Started again, the agent goes idle without finishing the turn it died in.
+    statuses.length = 0;
+    await manager.ensure('p1');
+    await expect.poll(() => statuses.at(-1)?.state).toBe('idle');
+    expect(statuses.filter(event => event.workedVisibly)).toEqual([]);
   });
 
   it('passes a picked Session reference to the agent alongside the visible message', async () => {

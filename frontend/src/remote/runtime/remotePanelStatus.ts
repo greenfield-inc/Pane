@@ -12,6 +12,7 @@ const agentStatusSchema = boundary.object({
   sessionId: boundary.string,
   state: boundary.enumeration('blocked', 'working', 'idle', 'unknown'),
   reason: boundary.optional(boundary.nullable(boundary.string)),
+  workedVisibly: boundary.optional(boundary.boolean),
 });
 const activityStatusSchema = boundary.object({
   panelId: boundary.string,
@@ -90,7 +91,7 @@ export function subscribeRemotePanelStatus(adapter: StatusAdapter): () => void {
     unsubscribeViewed();
     unsubscribeReady();
     // Statuses belong to this host; the next host starts from its own baseline.
-    usePanelStore.setState({ agentStatus: {}, agentStatusSession: {}, activityStatus: {}, lastActivityAt: {}, unviewedCompletedActivity: {} });
+    usePanelStore.setState({ agentStatus: {}, agentStatusSession: {}, activityStatus: {}, lastActivityAt: {}, unviewedCompletedActivity: {}, finishedWhileBusy: {} });
   };
 }
 

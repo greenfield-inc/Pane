@@ -126,6 +126,8 @@ interface Tab {
   /** The notice that stays up when the turn of the opening message ends. */
   noticeAfterOpening?: string;
   published?: AgentState;
+  /** A turn ran since the tab last read idle. Starting the agent reads as working too, and is not one. */
+  worked?: boolean;
   launch?: ResolvedLaunch;
   /** /clear is replacing the agent with a fresh conversation; it has not stopped. */
   clearing?: boolean;
@@ -1114,6 +1116,8 @@ export class ChatTabManager {
     tab.noticeAfterOpening = undefined;
     // A new agent process runs none of the old one's tool calls (one that died mid-call never ended them).
     tab.toolsRunning = undefined;
+    // The turn a dead agent left is not finished by the next one's start.
+    tab.worked = undefined;
     const generation = tab.generation;
     // A resume from pause reads as idle while it starts; a crash Restart does not (watch must not see READY early).
     tab.resuming = !!this.required(panelId).paused;
@@ -1670,6 +1674,7 @@ export class ChatTabManager {
     if (agentConfig(view.agent)?.chat?.legacyClients) this.options.send('chat-tab:state', view);
     this.options.onView?.(view);
     const agentState = publishedState(view, tab);
+    if (view.status === 'working') tab.worked = true;
     if (tab.published === agentState) return;
     const previous = tab.published;
     tab.published = agentState;
@@ -1679,8 +1684,9 @@ export class ChatTabManager {
     const event: PanelAgentStatusEvent = {
       panelId, sessionId: panel.sessionId, agentType: state.agent, state: agentState,
       reason: agentState === 'blocked' ? view.problem?.message ?? (view.questions.length ? 'Agent asked a question' : 'Agent asked for approval') : null,
-      workedVisibly: agentState === 'idle' ? previous === 'working' : undefined,
+      workedVisibly: agentState === 'idle' ? previous === 'working' && tab.worked === true : undefined,
     };
+    if (agentState === 'idle') tab.worked = false;
     // A turn that ended: whether it ended with text the person can read (unread Sessions, T-117).
     if (agentState === 'idle' && previous === 'working') event.turnEndedWithText = tab.turnText !== undefined;
     const turnText = event.turnEndedWithText ? tab.turnText : undefined;
