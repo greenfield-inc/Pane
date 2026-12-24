@@ -913,7 +913,12 @@ export function registerRunpaneHandlers(
     return withRunpaneAction(services, 'sessions:associate-remote', {}, async () => {
       const manager = requireOrchestrationSessionManager(services);
       const normalized = decodeBoundary(request, remoteAssociationRequestSchema);
-      const profile = savedMachineProfile(services.configManager.getConfig(), normalized.machine);
+      const [profile, namesake] = savedMachineProfiles(services.configManager.getConfig(), normalized.machine);
+      if (namesake) {
+        throw new PaneError('ERR_WORKSPACE_MACHINE_AMBIGUOUS',
+          `Several computers saved here are called ${normalized.machine}, so its Pane ${normalized.name} can't join the Session: which one it is on is not certain. The Pane was created there and keeps running.`,
+          'Update runpane on this computer (runpane update), which names the computer by its id. Panes this Session creates there afterwards join it.');
+      }
       if (!profile) {
         throw new PaneError('ERR_MACHINE_NOT_SAVED',
           `${normalized.machine} is not a saved machine on this computer, so its Pane ${normalized.name} can't join the Session: only saved machines send their reports here. The Pane was created there and keeps running.`,
@@ -8255,11 +8260,17 @@ const remoteAssociationRequestSchema = boundary.object({
   panelIds: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
 
-/** The saved computer a name refers to: its Tailscale machine name, its label, or its id. */
-function savedMachineProfile(config: AppConfig, name: string): { id: string; label: string } | undefined {
-  const wanted = name.trim().toLowerCase().replace(/\..*$/, '');
-  return (config.remoteDaemon?.client.computers ?? []).find(computer => [computerTailnetName(computer)?.machine, computer.label, computer.id]
-    .some(value => value?.toLowerCase() === wanted || value?.toLowerCase() === name.trim().toLowerCase()));
+/** The saved computers a name can mean: the one with that id, else all with it as their Tailscale machine name or label. */
+function savedMachineProfiles(config: AppConfig, name: string): Array<{ id: string; label: string }> {
+  const computers = config.remoteDaemon?.client.computers ?? [];
+  const byId = computers.find(computer => computer.id === name.trim());
+  if (byId) return [byId];
+  // An older runpane sends the name. Where two computers share it, neither is certain.
+  const wanted = name.trim().toLowerCase();
+  return computers.filter(computer => {
+    const tailnet = computerTailnetName(computer);
+    return [computer.id, tailnet?.machine, tailnet && `${tailnet.machine}.${tailnet.domain}`, computer.label].some(value => value?.toLowerCase() === wanted);
+  });
 }
 
 /** `runpane sessions snooze|wake`: the Session (else the caller's own), and the typed time with the CLI's zone. */

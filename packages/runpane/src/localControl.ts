@@ -5,7 +5,7 @@ import type { Readable } from 'node:stream';
 import { stdin as input, stdout as output } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { boundary, decodeBoundary } from './boundaryDecoder';
-import { invokeDaemon, PaneDaemonClientError, routedOtherMachine } from './daemonClient';
+import { invokeDaemon, PaneDaemonClientError, routedOtherMachine, routedOtherMachineId } from './daemonClient';
 import { confirmMutation } from './daemonActions';
 import { RunpaneError, describeFailure } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
@@ -4693,7 +4693,7 @@ async function joinRemoteMembers(parsed: ParsedArgs, result: PaneCreateResult, s
     try {
       const joined = await invokeDaemon('runpane:sessions:associate-remote', [{
         selector: { sessionId },
-        machine,
+        machine: routedOtherMachineId() ?? machine,
         paneId: item.paneId,
         name: item.name ?? item.paneId,
       }], remoteAssociationResultSchema, { paneDir: parsed.paneDir, thisMachine: true });

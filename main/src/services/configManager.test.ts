@@ -526,7 +526,13 @@ describe('ConfigManager analytics gate', () => {
     await fs.writeFile(configPath, text);
     const manager = await load();
     expect(manager.isAnalyticsEnabled()).toBe(false);
+    // Nor are the defaults an answer to which computers are saved.
+    expect(() => manager.assertConfigRead()).toThrow(configPath);
     expect(await fs.readFile(configPath, 'utf8')).toBe(text);
+
+    await fs.writeFile(configPath, '{}');
+    await manager.reloadFromDisk();
+    expect(() => manager.assertConfigRead()).not.toThrow();
   });
 
   it('keeps the known GitHub name and email hash when a launch cannot look them up', async () => {
