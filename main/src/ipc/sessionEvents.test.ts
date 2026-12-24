@@ -3,6 +3,7 @@ import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import type { ConfigManager } from '../services/configManager';
 import type { NotifyService } from '../services/notify/notifyService';
 import type { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
+import { PaneError } from '../../../shared/paneError';
 import type { SessionEvents } from '../services/sessionEvents/sessionEvents';
 import { registerSessionEventHandlers } from './sessionEvents';
 import type { AppServices } from './types';
@@ -13,7 +14,7 @@ function partial<Contract>(value: Partial<Contract>): Contract {
 }
 
 /** A Session whose orchestrator works in tab `boss`, called as that tab. */
-function wired(state: { gets: boolean; unread?: boolean; untold?: boolean }) {
+function wired(state: { gets: boolean; unread?: boolean; movedBack?: boolean }) {
   const registry = new PaneCommandRegistry();
   const turnOnEvents = vi.fn(async () => { state.gets = true; });
   const tellCommandsChanged = vi.fn(async () => undefined);
@@ -27,7 +28,7 @@ function wired(state: { gets: boolean; unread?: boolean; untold?: boolean }) {
     }),
     sessionEvents: partial<SessionEvents>({
       hasUnread: () => state.unread === true,
-      takeUntold: () => { const untold = state.untold === true; state.untold = false; return untold; },
+      refuseMovedBack: () => { if (state.movedBack) throw new PaneError('ERR_EVENTS_MOVED_BACK', 'Moved back.', 'Read AGENTS.md.'); },
       tellCommandsChanged,
       next: async () => ({ events: [], waiting: 0 }),
     }),
@@ -46,16 +47,15 @@ describe('runpane next in a Session on the earlier commands', () => {
   });
 
   it('only reads what came in before the Session moved back', async () => {
-    const { next, turnOnEvents } = wired({ gets: false, unread: true, untold: true });
+    const { next, turnOnEvents } = wired({ gets: false, unread: true, movedBack: true });
     await next();
     expect(turnOnEvents).not.toHaveBeenCalled();
   });
 
-  it('tells an orchestrator that still follows the new text, instead of switching the Session again', async () => {
-    const { next, turnOnEvents } = wired({ gets: false, untold: true });
+  it('refuses each time in a Session that was moved back, instead of switching it again', async () => {
+    const { next, turnOnEvents } = wired({ gets: false, movedBack: true });
+    await expect(next()).rejects.toMatchObject({ code: 'ERR_EVENTS_MOVED_BACK' });
     await expect(next()).rejects.toMatchObject({ code: 'ERR_EVENTS_MOVED_BACK' });
     expect(turnOnEvents).not.toHaveBeenCalled();
-    await next();
-    expect(turnOnEvents).toHaveBeenCalledOnce();
   });
 });

@@ -316,6 +316,27 @@ describe('SessionEvents', () => {
       expect(events.hasUnread(SHOP)).toBe(true);
       expect(await texts()).toEqual(['answer: Q-4 → "Search" (by you)']);
     });
+
+    it('ends a waiting next when the Session stops getting events, also where Pane can\'t type', async () => {
+      host.result = 'unsupported';
+      const waiting = events.next(SHOP, 60_000);
+      host.on = false;
+      events.arrived();
+      await expect(waiting).rejects.toMatchObject({ code: 'ERR_EVENTS_MOVED_BACK' });
+    });
+
+    it('refuses the new commands after a move back, told or not, until it is moved again', async () => {
+      const refuse = () => events.refuseMovedBack(SHOP);
+      expect(refuse).not.toThrow();
+      host.on = false;
+      await events.tellCommandsChanged([SHOP]);
+      expect(host.typed).toHaveLength(1);
+      expect(refuse).toThrow(expect.objectContaining({ code: 'ERR_EVENTS_MOVED_BACK' }));
+      expect(refuse).toThrow();
+      host.on = true;
+      await events.tellCommandsChanged([SHOP]);
+      expect(refuse).not.toThrow();
+    });
   });
 
   /** What `runpane next` prints, in its longer form. */

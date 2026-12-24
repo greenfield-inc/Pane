@@ -2821,8 +2821,10 @@ setting off, each Session has the instructions of its mode again.
 A running orchestrator is told once, at its empty prompt, to read AGENTS.md again; one that isn't running
 reads it when it starts, and none is started for this. Until a running agent restarts,
 its context also holds the old text; the old commands keep working. In Windows, WSL
-and PTY-host terminals Pane can't type the line, so the agent learns at its next start,
-or from the error `runpane next` gives after a move back.
+and PTY-host terminals Pane can't type the line, so the agent learns at its next start.
+After a move back it also learns from an error: a waiting `runpane next` ends with it, and
+until Pane restarts or the setting is on again, `next` and `ask` give it instead of moving
+the Session. `next` still hands over unread events first.
 
 Work in progress carries on across the move, in both directions:
 

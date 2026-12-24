@@ -1,4 +1,5 @@
 import { messageRef, type AgentMessageParty } from '../../../../shared/types/agentMessages';
+import { PaneError } from '../../../../shared/paneError';
 import { commandsChangedLine, EVENTS_NOTICE } from '../../../../shared/paneNotice';
 import type { SessionEvent, SessionEventKind } from '../../../../shared/types/sessionEvents';
 import type { AgentMessageStore, StoredMessage } from '../agentMessages/agentMessageStore';
@@ -87,6 +88,8 @@ export class SessionEvents {
   private readonly untypable = new Set<string>();
   /** Sessions whose commands changed under a running orchestrator that doesn't know yet, and when to try the line next. */
   private readonly untold = new Map<string, number>();
+  /** Sessions moved back to their earlier commands since Pane started. */
+  private readonly movedBack = new Set<string>();
 
   constructor(private readonly store: AgentMessageStore, private readonly host: SessionEventsHost, private readonly changed: () => void, private readonly now: () => number = Date.now) {}
 
@@ -132,6 +135,7 @@ export class SessionEvents {
   async next(sessionId: string, waitMs: number, signal?: AbortSignal): Promise<{ events: SessionEvent[]; waiting: number }> {
     if (this.owed(sessionId).length === 0 && waitMs > 0) await this.arrival(sessionId, waitMs, signal);
     if (signal?.aborted) return { events: [], waiting: 0 };
+    if (waitMs > 0 && this.stopped(sessionId) && this.owed(sessionId).length === 0) throw movedBackError();
     const due = this.owed(sessionId);
     for (const { number } of due) this.handed.set(number, this.now() + HANDED_MS);
     const all = await Promise.all(due.map(async message => ({ number: message.number, event: await this.describe(message) })));
@@ -153,13 +157,19 @@ export class SessionEvents {
 
   /** These Sessions' commands changed. A running orchestrator gets one line; one that isn't running reads its AGENTS.md when it starts. */
   async tellCommandsChanged(sessionIds: readonly string[]): Promise<void> {
-    for (const sessionId of sessionIds) this.untold.set(sessionId, 0);
+    for (const sessionId of sessionIds) {
+      this.untold.set(sessionId, 0);
+      if (this.host.getsEvents(sessionId)) this.movedBack.delete(sessionId);
+      else this.movedBack.add(sessionId);
+    }
     await this.flush();
   }
 
-  /** Whether the orchestrator still had to be told; the caller tells it now. */
-  takeUntold(sessionId: string): boolean {
-    return this.untold.delete(sessionId);
+  /** A call in a Session that was moved back follows the old text, so it isn't its orchestrator's choice to switch. */
+  refuseMovedBack(sessionId: string): void {
+    if (!this.movedBack.has(sessionId)) return;
+    this.untold.delete(sessionId);
+    throw movedBackError();
   }
 
   /** Called when something arrives, when a tab goes idle, and by a timer. */
@@ -177,7 +187,7 @@ export class SessionEvents {
     for (const sessionId of [...this.reaches.keys()]) this.forget(sessionId);
   }
 
-  /** A message changed: a waiting `next` looks again. */
+  /** A message or the settings changed: a waiting `next` looks again. */
   arrived(): void {
     for (const waiting of this.waiters.values()) for (const wake of [...waiting]) wake();
   }
@@ -192,6 +202,11 @@ export class SessionEvents {
     return this.host.getsEvents(sessionId) ? queued : queued.filter(message => message.kind !== 'reply');
   }
 
+  /** The Session is open and gets no events now, so a waiting `next` has nothing to wait for. */
+  private stopped(sessionId: string): boolean {
+    return this.host.isOpen(sessionId) && !this.host.getsEvents(sessionId);
+  }
+
   private arrival(sessionId: string, waitMs: number, signal?: AbortSignal): Promise<void> {
     const waiting = this.waiters.get(sessionId) ?? new Set();
     this.waiters.set(sessionId, waiting);
@@ -202,7 +217,7 @@ export class SessionEvents {
         waiting.delete(wake);
         resolve();
       };
-      const wake = () => { if (this.owed(sessionId).length > 0) done(); };
+      const wake = () => { if (this.owed(sessionId).length > 0 || this.stopped(sessionId)) done(); };
       const timer = setTimeout(done, waitMs);
       waiting.add(wake);
       if (signal?.aborted) done();
@@ -323,6 +338,10 @@ export class SessionEvents {
     }
     this.changed();
   }
+}
+
+function movedBackError(): PaneError {
+  return new PaneError('ERR_EVENTS_MOVED_BACK', 'This Session is back on its earlier Pane commands. Nothing was changed.', 'Read AGENTS.md in this folder again and use the commands it gives.');
 }
 
 /** With `--json`, since `messages show` otherwise prints a message's first line only. */

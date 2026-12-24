@@ -707,7 +707,11 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       void orchestrationSessionManager.refreshSessionInstructions((_instructions, session) => {
         if (session.events !== true && now.others !== before.others) moved.push(session.id);
         return session.events === true ? now.marked !== before.marked : now.others !== before.others;
-      }).then(() => duties.housekeeping ? sessionEvents.tellCommandsChanged(moved) : undefined)
+      }).then(() => {
+        // Only now is the old text back for an orchestrator whose waiting `next` ends.
+        sessionEvents.arrived();
+        return duties.housekeeping ? sessionEvents.tellCommandsChanged(moved) : undefined;
+      })
         .catch(error => logger.warn('[Sessions] Could not rewrite Session folders after Branches and Workers changed', error instanceof Error ? error : undefined));
     }
     const next = sessionTextState();

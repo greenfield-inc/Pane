@@ -37,10 +37,7 @@ async function requireEventSession(services: Pick<AppServices, 'configManager' |
     'A worker tells its orchestrator something with runpane report.');
   }
   if (sessionGetsEvents(services, current.id) || leftover) return current.id;
-  // Moved back while its orchestrator worked: this call follows the old text, so it isn't its choice to switch.
-  if (services.sessionEvents?.takeUntold(current.id)) {
-    throw new PaneError('ERR_EVENTS_MOVED_BACK', 'This Session is back on its earlier Pane commands. Nothing was changed.', 'Read AGENTS.md in this folder again and use the commands it gives.');
-  }
+  services.sessionEvents?.refuseMovedBack(current.id);
   await manager.turnOnEvents(current.id);
   void services.sessionEvents?.tellCommandsChanged([current.id]);
   return current.id;
