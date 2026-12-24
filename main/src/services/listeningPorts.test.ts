@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configuredAgent } from '../../../shared/agents';
+import { readProcessTable } from '../utils/processTree';
 import { createListeningPortMonitor } from './listeningPorts';
 import { parsePortRanges, type PortProbeSettings } from '../../../shared/types/portProbes';
 
@@ -452,6 +453,17 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
       expect(later).toMatchObject({ kind: 'web' });
       expect(later).not.toHaveProperty('unasked');
       expect(server.connections()).toBe(connections);
+    });
+
+    it('are left alone by the reads after one whose process table could not be read', async () => {
+      const server = await startCountingServer(true);
+      const readProcesses = vi.fn(readProcessTable).mockResolvedValueOnce([]);
+      const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [], readProcesses });
+      const listed = async () => (await monitor.refresh()).ports.find(entry => entry.port === server.port);
+
+      expect(await listed()).toMatchObject({ kind: 'tcp', unasked: true });
+      expect(await listed()).toMatchObject({ group: 'other', kind: 'tcp', unasked: true });
+      expect(server.connections()).toBe(0);
     });
 
     it('are asked by a Ports list that opens while a background read is under way', async () => {

@@ -58,6 +58,8 @@ export interface ListeningPortMonitorOptions {
   /** Root of Pane's own process tree. */
   panePid?: number;
   terminalPanes(): TerminalPane[];
+  /** Reads this machine's processes; empty when that fails. Absent: the real process table. */
+  readProcesses?(): Promise<ProcessTableRow[]>;
   /** When any terminal or agent last printed, in ms since the epoch. Absent: read every poll. */
   lastOutputAt?(): number;
   /**
@@ -160,7 +162,7 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
     const provisional = new Map<string, ClassifiedOwner>();
     const terminalPanes = options.terminalPanes();
     if (unknownOwners.length > 0) {
-      const table = await readProcessTable();
+      const table = await (options.readProcesses ?? readProcessTable)();
       const terminals = new Map(terminalPanes.map(terminal => [terminal.pid, terminal]));
       // An empty table means the read failed: use the answer once and ask again next poll.
       const target = table.length > 0 ? owners : provisional;
@@ -183,11 +185,9 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
         return;
       }
       // Windows netstat names no program; if the process-table read failed, wait for the next poll
-      // rather than probing a one-shot relay or agent listener blind.
-      if (provisional.has(key(socket)) && !(owner.process || socket.process)) {
-        kinds.set(key(socket), { kind: 'tcp', retriesLeft: 1 });
-        return;
-      }
+      // rather than probing a one-shot relay or agent listener blind. No kind is kept: that would say
+      // Pane connected to the port, and the next poll would probe it whoever started its program.
+      if (provisional.has(key(socket)) && !(owner.process || socket.process)) return;
       if (!asked(socket, owner)) return;
       const answer = await probe(socket.port);
       const previous = kinds.get(key(socket));
