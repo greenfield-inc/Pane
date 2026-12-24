@@ -83,6 +83,6 @@ export function subscribeRemotePanelStatus(adapter: StatusAdapter): () => void {
     unsubscribeActivity();
     unsubscribeViewed();
     // Statuses belong to this host; the next host starts from its own baseline.
-    usePanelStore.setState({ agentStatus: {}, agentStatusSession: {}, activityStatus: {}, lastActivityAt: {}, unviewedCompletedActivity: {} });
+    usePanelStore.setState({ agentStatus: {}, agentStatusSession: {}, activityStatus: {}, lastActivityAt: {}, unviewedCompletedActivity: {}, finishedWhileBusy: {} });
   };
 }

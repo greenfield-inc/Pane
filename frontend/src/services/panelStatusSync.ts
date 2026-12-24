@@ -50,6 +50,13 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
   let changedDuringRead = new Set<string>();
   const deleted = new Set<string>();
 
+  /** Marks a Pane done when all its tabs have settled and one of its agents finished, then or while another tab was busy. */
+  const markIfSettled = (sessionId: string) => {
+    const { agentStatus, agentStatusSession, finishedWhileBusy, markUnviewedCompletedActivity } = usePanelStore.getState();
+    if (!Object.values(finishedWhileBusy).includes(sessionId)) return;
+    if (rollupSessionAgentState(agentStatus, agentStatusSession, sessionId) === 'idle') markUnviewedCompletedActivity(sessionId);
+  };
+
   const unsubscribeStatus = source.onAgentStatus(data => {
     changedDuringRead.add(data.panelId);
     if (deleted.has(data.panelId)) return;
@@ -62,6 +69,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
         agentStatusReason: { ...state.agentStatusReason, [data.panelId]: data.reason },
         agentStatusSnapshotVersion: state.agentStatusSnapshotVersion + 1,
       }));
+      markIfSettled(data.sessionId);
       return;
     }
     const store = usePanelStore.getState();
@@ -69,17 +77,13 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
     store.setAgentStatus(data.panelId, data.sessionId, data.state, data.reason);
     // Visible work before idle is a real turn. Startup, stray output and a plain command are not,
     // though they read as working while they print (#1028).
-    if (data.state !== 'idle' || !data.workedVisibly) return;
-    useAttentionInboxStore.getState().markFinished(data.sessionId);
-    if (prevState === 'working') usePanelStore.setState({ lastFinish: { panelId: data.panelId } });
-    if (prevState === 'working' || isReportedFinish(data.reason)) {
-      const next = usePanelStore.getState();
-      const viewedSessionId = source.viewedSessionId();
-      const sessionSettled = rollupSessionAgentState(next.agentStatus, next.agentStatusSession, data.sessionId) === 'idle';
-      if (sessionSettled && viewedSessionId !== data.sessionId) {
-        next.markUnviewedCompletedActivity(data.sessionId);
-      }
+    if (data.state === 'idle' && data.workedVisibly) {
+      useAttentionInboxStore.getState().markFinished(data.sessionId);
+      if (prevState === 'working') usePanelStore.setState({ lastFinish: { panelId: data.panelId } });
+      const finished = prevState === 'working' || isReportedFinish(data.reason);
+      if (finished && source.viewedSessionId() !== data.sessionId) store.noteFinished(data.panelId, data.sessionId);
     }
+    markIfSettled(data.sessionId);
   });
   const unsubscribeActivity = source.onActivityStatus(data => {
     if (!deleted.has(data.panelId)) {
@@ -90,6 +94,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
     changedDuringRead.add(data.panelId);
     deleted.add(data.panelId);
     usePanelStore.getState().removePanel(data.sessionId, data.panelId);
+    markIfSettled(data.sessionId);
   });
   const unsubscribeCreated = source.onPanelCreated(panel => {
     changedDuringRead.add(panel.id);
@@ -125,6 +130,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
         }
         return { agentStatus, agentStatusSession, agentStatusReason, activityStatus, agentStatusSnapshotVersion: state.agentStatusSnapshotVersion + 1 };
       });
+      for (const sessionId of new Set(Object.values(usePanelStore.getState().finishedWhileBusy))) markIfSettled(sessionId);
     } catch (error) {
       if (!disposed && currentRequest === requestId) console.error('[panelStatusSync] Failed to refresh agent statuses:', error);
     }

@@ -50,6 +50,7 @@ import { LogsTab } from '../runScript/LogsTab';
 import { useOpenedOnPhone } from '../home/useOpenedOnPhone';
 import { othersOwnBack, useOwnsBack } from '../app/backOwner';
 import { useAgentStatuses, useMarkPaneSeen } from '../panes/hooks';
+import { hasUnseenFinish } from '../panes/agentStatus';
 import { SessionOverviewTab } from '../sessionBoard/SessionOverviewTab';
 import { SessionFilesTab } from '../sessionFiles/SessionFilesTab';
 import { useSessionFiles, useSessionFilesLive } from '../sessionFiles/hooks';
@@ -207,7 +208,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   }, [paneId, ownOnly]);
   // An agent that finishes while its Pane is on screen was seen finishing, so Home beside it never marks it Ready.
   const focused = useIsFocused();
-  const finishedUnseen = focused && !ownOnly && Boolean(statuses.data?.unseen[paneId]);
+  const finishedUnseen = focused && !ownOnly && statuses.data !== undefined && hasUnseenFinish(statuses.data, paneId);
   useEffect(() => {
     if (finishedUnseen) markSeen(paneId);
   }, [finishedUnseen, paneId]);

@@ -9,6 +9,7 @@ import {
   markSeen,
   paneAgent,
   paneDisplayStatus,
+  type AgentStatusSnapshot,
 } from './agentStatus';
 
 function workspace(panes: Array<{ paneId: string; panels: Array<{ panelId: string; agentType?: string; agentState: 'idle' | 'working' | 'blocked' }> }>): RunpaneWorkspaceStateResult {
@@ -90,6 +91,23 @@ describe('applyAgentStatusEvent', () => {
     let snapshot = applyAgentStatusEvent(emptyAgentStatus, { panelId: 'p', sessionId: 'a', state: 'working', reason: null });
     snapshot = applyAgentStatusEvent(snapshot, { panelId: 'p', sessionId: 'a', state: 'idle', reason: null, workedVisibly: false });
     expect(paneDisplayStatus(snapshot, 'a')).toBe('idle');
+  });
+
+  it('marks a pane ready once another tab that was busy when its agent finished settles, unless the pane was opened or the agent works again', () => {
+    const shell = (snapshot: AgentStatusSnapshot, state: 'working' | 'idle') => applyAgentStatusEvent(snapshot, { panelId: 'shell', sessionId: 'a', state, reason: null, ...(state === 'idle' ? { workedVisibly: false } : {}) });
+    const agent = (snapshot: AgentStatusSnapshot, state: 'working' | 'idle') => applyAgentStatusEvent(snapshot, { panelId: 'p', sessionId: 'a', state, reason: null, ...(state === 'idle' ? { workedVisibly: true } : {}) });
+    const finished = agent(shell(agent(emptyAgentStatus, 'working'), 'working'), 'idle');
+    expect(paneDisplayStatus(finished, 'a')).toBe('working');
+
+    expect(paneDisplayStatus(shell(finished, 'idle'), 'a')).toBe('done');
+    expect(paneDisplayStatus(shell(markSeen(finished, 'a'), 'idle'), 'a')).toBe('idle');
+    expect(paneDisplayStatus(shell(agent(finished, 'working'), 'idle'), 'a')).toBe('working');
+    // Read again while the tab is still busy, or after it settled.
+    const panels = (state: 'working' | 'idle') => workspace([{ paneId: 'a', panels: [{ panelId: 'p', agentType: 'claude', agentState: 'idle' }, { panelId: 'q', agentType: 'codex', agentState: state }] }]);
+    const readAgain = agentStatusFromWorkspace(panels('working'), finished);
+    expect(paneDisplayStatus(readAgain, 'a')).toBe('working');
+    expect(paneDisplayStatus(applyAgentStatusEvent(readAgain, { panelId: 'q', sessionId: 'a', state: 'idle', reason: null, workedVisibly: false }), 'a')).toBe('done');
+    expect(paneDisplayStatus(agentStatusFromWorkspace(panels('idle'), finished), 'a')).toBe('done');
   });
 
   it('does not call an agent that was already idle ready', () => {
