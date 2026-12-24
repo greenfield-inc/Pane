@@ -72,11 +72,21 @@ Delivery reuses the path that owed answers take
 (`typeIntoLocalTab`):
 
 - Pane types the reply only at a live agent's prompt. In Windows, WSL, and PTY-host
-  terminals, Pane cannot verify the foreground agent and marks the typed delivery
-  undelivered. Use a chat tab for automatic delivery or read the reply with
-  `messages wait` or `messages show`. `runpane reply` then says the reply is
-  recorded and prints the `runpane panels submit --panel <id>` command that
-  types it into that tab, since the tab is still there.
+  terminals, Pane can't see which program has the terminal. There it types a
+  reply only to Claude and Codex, whose prompt it can read, once the agent's
+  input box is on screen and, where Pane can tell, the agent hasn't quit (in WSL
+  and Git Bash it can only check the input box). If no agent is ready, the reply
+  stays `queued` and Pane keeps trying for about 30 seconds, while replies to
+  other tabs go out. After that it is `undelivered`. If Pane typed it and
+  couldn't see the agent take it, the reply is `undelivered` too, and Pane
+  doesn't type it again.
+- Replies to other agents in those terminals (Cursor, Pi, OpenCode) are
+  `undelivered` at once. Pane can't read their prompt, so a reply could go out
+  together with your unsent text, or run in the shell after the agent quit.
+- Whoever sent an undelivered reply hears about it. `runpane reply` exits 1, says
+  why and what to do next. With `--json`, `ok` only means the reply was recorded:
+  read `delivery`; a warning also goes to stderr. When a `queued` reply fails
+  later, Pane types the reason into its sender's tab, as a reply from Pane.
 - Claude Code can still report that it is working at an empty prompt while
   `runpane watch` runs in the background. Pane types the reply at once when
   Claude's turn-end line shows the same shell count as the footer. Otherwise,
