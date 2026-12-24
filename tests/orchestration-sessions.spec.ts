@@ -4429,14 +4429,15 @@ test('leaving a trigger over the main area for somewhere else asks first, once',
     if (await list.isVisible()) await page.keyboard.press('Escape');
   }
 
-  // Esc from the sidebar leaves it too, and Close is there as in the dialog.
+  // Esc from the sidebar goes back to the dialog, with what was typed; Close on the page asks.
   await openNew();
   await expand();
   await message.fill('Import the price list');
   await delta.focus();
   await page.keyboard.press('Escape');
-  await expect(discardNew).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'New trigger' })).toBeVisible();
+  await expect(message).toHaveValue('Import the price list');
+  await expand();
   await expanded.getByRole('button', { name: 'Close modal' }).click();
   await discardNew.getByRole('button', { name: 'Discard', exact: true }).click();
   await expect(expanded).toHaveCount(0);
