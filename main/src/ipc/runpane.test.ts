@@ -4706,6 +4706,17 @@ describe('runpane IPC handlers', () => {
       expect(result).toMatchObject({ ok: true, inputBytes: 1 });
     });
 
+    it.each([
+      ['the menu redraws a description and waits for Enter', codexApproval.replace('› 1.', '  1.').replace('  3.', '› 3.').replace('  Press enter', '  Codex stops here\n\n  Press enter'), true],
+      ['the menu ignores the key while a timer ticks', codexApproval.replace('• Running rm', '• Working (12s) rm'), true],
+      ['the question closes', '• Working (1s)\n\n› Ask Codex to do anything\n\n  gpt-5.6 high', false],
+    ])('says after a key whether a question is still open: %s', async (_name, after, open) => {
+      const { result, typed } = await pressKey(after);
+
+      expect(typed).toEqual(['3']);
+      expect(result).toMatchObject({ ok: true, delivery: open ? { state: 'unknown', message: expect.stringContaining('A question is still open') } : undefined });
+    });
+
     it('confirms with Enter where the key moved the marker', async () => {
       const { typed } = await pressKey(codexApproval.replace('› 1.', '  1.').replace('  3.', '› 3.'));
 

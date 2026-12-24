@@ -5226,12 +5226,17 @@ async function answerWithKey(panel: ToolPanel, key: string, before: RunpanePanel
   const after = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
   const taken = after.text !== before.text;
   const withoutMarker = (text: string) => text.replace(/[›❯→>]/gu, ' ').replace(/\s+/gu, ' ');
-  const confirms = taken && withoutMarker(after.text) === withoutMarker(before.text)
-    && showsAgentQuestion(panel.id, after.text, screenAgentType(after));
+  const stillAsks = taken && showsAgentQuestion(panel.id, after.text, screenAgentType(after));
+  const confirms = stillAsks && withoutMarker(after.text) === withoutMarker(before.text);
   if (confirms) terminalPanelManager.writeToTerminal(panel.id, '\r');
   return {
     ok: taken, panelId: panel.id, paneId: panel.sessionId, inputBytes: Buffer.byteLength(key, 'utf8') + (confirms ? 1 : 0),
     enter: 'cr', sequenceName: 'enter-cr', verifiedSubmitted: false, sentAt: new Date().toISOString(),
+    // Not in `warnings`: an installed runpane refuses a result with a warning code it doesn't know.
+    delivery: stillAsks && !confirms ? {
+      state: 'unknown', evidence: 'screen',
+      message: `A question is still open after Pane pressed ${key}: the next one, or the same one still waiting for an answer. Look at the screen before you press anything else.`,
+    } : undefined,
     blocked: taken ? undefined : {
       kind: 'agent-prompt', suggestedCommand: panelScreenCommand(panel.id),
       message: `Pane pressed ${key} in the agent's question, and nothing on the screen changed. Pane did not press Enter, which would pick the marked option. Check the screen, then answer with \`panels input --keys\`.`,
