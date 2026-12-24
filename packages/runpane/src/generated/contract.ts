@@ -20584,7 +20584,11 @@ const CONTRACT_SECTION_16 = {
       },
       "savedUnread": {
         "type": "string",
-        "description": "Why the list may miss computers saved in Pane here. While it is set, a bare machine name is refused; a MagicDNS name or a Tailscale IP works."
+        "description": "Why the list may miss computers saved in Pane here. While it is set, a bare machine name is refused; a MagicDNS name, a Tailscale IP or an id works."
+      },
+      "tailnetUnread": {
+        "type": "string",
+        "description": "Why the list misses the computers on your tailnet: Tailscale did not answer in time, or its status could not be read. While it is set, a bare machine name is refused; an id works. Not set when Tailscale is signed out or not installed."
       }
     }
   },

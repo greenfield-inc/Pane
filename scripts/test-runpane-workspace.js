@@ -277,9 +277,9 @@ const READ_ONLY_RESULTS = {
  * this machine's phone access (`relay:status`), or none. `peers` are the tailnet machines whose Pane
  * answers, by MagicDNS name (with a port for a second Pane there), each with its install id; the others do
  * not resolve. `closed` leaves this machine's Pane closed, with the computers in its config file, where a
- * Pane older than computers has its `profiles` too.
+ * Pane older than computers has its `profiles` too. `tailscale` replaces the fake command's script.
  */
-async function withComputer({ computers, tailnet = null, relay = null, peers = {}, closed = false }, check) {
+async function withComputer({ computers, tailnet = null, relay = null, peers = {}, closed = false, tailscale }, check) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-computer-'));
   const peerAnswers = path.join(home, 'peers.js');
   fs.writeFileSync(peerAnswers, `
@@ -309,7 +309,7 @@ https.request = (url, options, callback) => {
 `);
   // Signed out unless `tailnet` is given; this fake comes first, so a real Tailscale app is never asked.
   const status = tailnet ?? { BackendState: 'NeedsLogin' };
-  fs.writeFileSync(path.join(home, 'tailscale'), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(status)}\nEOF\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(home, 'tailscale'), tailscale ?? `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(status)}\nEOF\n`, { mode: 0o755 });
   const certificate = (name) => {
     const key = path.join(home, `${name}-key.pem`);
     const cert = path.join(home, `${name}-cert.pem`);
@@ -375,7 +375,7 @@ https.request = (url, options, callback) => {
       cwd: home,
       env: {
         ...process.env, PATH: `${home}${path.delimiter}/usr/bin${path.delimiter}/bin`, PANE_DIR: home, RUNPANE_TELEMETRY_DISABLED: '1',
-        NODE_EXTRA_CA_CERTS: laptop.cert,
+        NODE_EXTRA_CA_CERTS: laptop.cert, WSL_DISTRO_NAME: '',
       },
     });
     let output = '';
@@ -620,6 +620,32 @@ test('a saved computer never reaches another one that took its Tailscale name', 
   const second = (addresses) => { const [saved] = computers(addresses).computers; saved.routes[0].baseUrl = 'https://travel-laptop.tail.invalid:8543'; return { computers: [saved] }; };
   await withComputer({ ...setup, peers: { ...setup.peers, 'travel-laptop.tail.invalid:8543': 'install-7f3a2c' }, computers: second }, async (run) => {
     assert.match((await run('workspace', 'install-7f3a2c', 'exec', '--', 'make')).output, ranOnTailnet);
+  });
+});
+
+test('while Tailscale does not answer, only a name no other computer can have is used', posixOnly, async () => {
+  const ranOnNamedLaptop = /^ran on the laptop\n\[travel-laptop \(relay-k3x9linked0000aa\): Linux, bash, exit 0\]\n$/;
+  const computers = ({ laptop, keys }) => ({ computers: [travelLaptop([
+    { id: 'tailscale', kind: 'tailscale', source: 'found', baseUrl: 'https://travel-laptop.tail.invalid:8443', token: '', tailnetMachine: 'travel-laptop', tailnetDomain: 'tail.invalid' },
+    relayRoute(laptop, keys.laptop),
+  ])] });
+  for (const [tailscale, why] of [['#!/bin/sh\nsleep 5\n', /Tailscale did not answer within 3 seconds/], ['#!/bin/sh\necho starting\n', /Tailscale status could not be read/]]) {
+    // Another computer has the saved one's Tailscale name now.
+    await withComputer({ tailscale, peers: { 'travel-laptop.tail.invalid': 'install-new' }, computers }, async (run, requests) => {
+      for (const args of [['travel-laptop', 'exec', '--', 'make'], ['other.tail.invalid', 'exec', '--', 'make'], ['read', 'C:\\notes.md']]) {
+        const { status, output } = await run('workspace', ...args);
+        assert.equal(status, 1, output);
+        assert.match(output, why);
+        assert.match(output, /Nothing was sent/);
+      }
+      assert.deepEqual(requests, []);
+      for (const id of ['relay-k3x9linked0000aa', 'install-7f3a2c', 'k3x9linked0000aa']) assert.match((await run('workspace', id, 'exec', '--', 'make')).output, ranOnNamedLaptop, id);
+      assert.match((await run('workspace', 'list')).output, /Computers on your tailnet are missing here: /);
+    });
+  }
+  // A command that only fails, as without Tailscale's service, reaches no tailnet: the bare name works.
+  await withComputer({ tailscale: '#!/bin/sh\nexit 1\n', computers }, async (run) => {
+    assert.match((await run('workspace', 'travel-laptop', 'exec', '--', 'make')).output, ranOnNamedLaptop);
   });
 });
 

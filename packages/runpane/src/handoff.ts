@@ -12,7 +12,7 @@ import { RunpaneError } from './errors';
 // Machine writes go through one request each; larger files go in parts joined on the destination.
 import { divergedCopy, WRITE_CHUNK_BYTES, type FileDigest } from './checkedCopy';
 import { RUNPANE_CONTRACT } from './generated/contract';
-import { readMachines, readTailnet, resolveMachine, runsHere, workspaceTarget, type TailnetMachine } from './workspace';
+import { listGap, readMachines, readTailnet, resolveMachine, runsHere, workspaceTarget, type TailnetMachine } from './workspace';
 import { agentModelArgs, agentTerminalCommand } from './agents';
 
 /**
@@ -77,7 +77,7 @@ interface MatchedDestination {
   target?: TailnetMachine;
 }
 
-function readDestination(text: string, machines: readonly TailnetMachine[], overrides: DestinationOverrides, savedUnread?: string): MatchedDestination {
+function readDestination(text: string, machines: readonly TailnetMachine[], overrides: DestinationOverrides, gap?: string): MatchedDestination {
   let local = false;
   const words = text.replace(THIS_MACHINE, () => { local = true; return ' '; })
     .split(/[\s,]+/).filter(Boolean);
@@ -105,12 +105,12 @@ function readDestination(text: string, machines: readonly TailnetMachine[], over
 
   let matched: TailnetMachine | undefined;
   if (overrides.machine) {
-    matched = resolveMachine(overrides.machine, machines, savedUnread);
+    matched = resolveMachine(overrides.machine, machines, gap);
   } else if (unknown.length > 1) {
     throw new Error(`Could not read "${unknown.join(' ')}" in "${text}". Name one machine, or pass --machine <name>.`);
   } else if (unknown.length === 1) {
     if (local) throw new Error(`"${text}" names this machine and "${unknown[0]}". Name one.`);
-    matched = resolveMachine(unknown[0], machines, savedUnread);
+    matched = resolveMachine(unknown[0], machines, gap);
   }
 
   const target = matched && !runsHere(matched) ? matched : undefined;
@@ -975,7 +975,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   }
   const found = readDestination(text, tailnet.ok ? [tailnet.self, ...tailnet.machines] : [], {
     machine: parsed.handoffMachine, agent: parsed.agent, model: parsed.handoffModel, effort: parsed.handoffEffort,
-  }, tailnet.savedUnread);
+  }, listGap(tailnet));
   const { destination } = found;
   let { target } = found;
   if (destination.wsl) throw new Error('Handoff to a WSL receiver is not supported yet. Choose a native destination without wsl; nothing was committed or sent.');
