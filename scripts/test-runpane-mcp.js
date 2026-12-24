@@ -104,7 +104,9 @@ async function withStubDaemon(paneDir, results, action) {
   const { getPaneDaemonEndpoint } = require(dist('daemonClient.js'));
   const endpoint = getPaneDaemonEndpoint(paneDir);
   if (endpoint.transport === 'unix') {
-    fs.mkdirSync(path.dirname(endpoint.path), { recursive: true });
+    const socketDir = path.dirname(endpoint.path);
+    fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(socketDir, 0o700);
     fs.rmSync(endpoint.path, { force: true });
   }
   const requests = [];
@@ -220,6 +222,73 @@ test('a new contract command becomes a tool with inputs from its usage and agent
   assert.throws(() => buildToolArgv(tool, { widget: 'w1', color: 'red' }), /Unknown argument\(s\) for widgets_frob: color/);
 });
 
+test('the bundled tools, with and without To-dos, are built once per process and frozen, so every handler shares them (#1624)', () => {
+  const { buildMcpTools, mcpContractWithoutTodos } = require(dist('mcpTools.js'));
+  const decoder = require(dist('boundaryDecoder.js'));
+  const { RUNPANE_CONTRACT } = require(dist('generated/contract.js'));
+  const first = buildMcpTools();
+  const firstWithoutTodos = buildMcpTools(mcpContractWithoutTodos());
+  const original = decoder.decodeBoundary;
+  let decodes = 0;
+  decoder.decodeBoundary = (...args) => { decodes += 1; return original(...args); };
+  let second;
+  let secondWithoutTodos;
+  try {
+    second = buildMcpTools();
+    secondWithoutTodos = buildMcpTools(mcpContractWithoutTodos());
+    // Each handler Pane builds (one per toolsets setting) builds both To-dos views again.
+    const { createPaneMcpHttpHandler } = require(dist('mcpHttp.js'));
+    createPaneMcpHttpHandler({ toolsets: ['all'], runCli: async () => ({ code: 0, stdout: '', stderr: '' }) });
+  } finally {
+    decoder.decodeBoundary = original;
+  }
+  assert.equal(second, first);
+  assert.equal(secondWithoutTodos, firstWithoutTodos);
+  assert.notEqual(firstWithoutTodos, first);
+  assert.equal(decodes, 0, 'a later build decodes nothing');
+  assert.equal(firstWithoutTodos.some((tool) => tool.name.startsWith('todos_')), false);
+  assert.ok(first.some((tool) => tool.name.startsWith('todos_')));
+  // The To-dos-off contract is one frozen object; freezing it leaves the bundled contract alone.
+  const withoutTodos = mcpContractWithoutTodos();
+  assert.equal(mcpContractWithoutTodos(), withoutTodos);
+  for (const value of [withoutTodos, withoutTodos.commands, withoutTodos.commands[0], withoutTodos.flags, withoutTodos.jsonSchemas]) {
+    assert.ok(Object.isFrozen(value));
+  }
+  assert.equal(Object.isFrozen(RUNPANE_CONTRACT.jsonSchemas), false);
+  // A caller's own contract, even one made the same way, still builds fresh.
+  assert.notEqual(mcpContractWithoutTodos(JSON.parse(JSON.stringify(RUNPANE_CONTRACT))), withoutTodos);
+  for (const tools of [first, firstWithoutTodos]) {
+    const tool = tools.find((candidate) => candidate.outputSchema.properties !== undefined);
+    for (const value of [tools, tool, tool.parameters, tool.inputSchema, tool.inputSchema.properties, tool.outputSchema, tool.outputSchema.properties, tool.annotations]) {
+      assert.ok(Object.isFrozen(value));
+    }
+    tool.outputSchema.properties.added = {};
+    assert.equal('added' in tool.outputSchema.properties, false, 'a caller cannot change the shared tools');
+  }
+});
+
+test('building tools decodes each schema once, not once per node (#1624)', () => {
+  const { buildMcpTools } = require(dist('mcpTools.js'));
+  const decoder = require(dist('boundaryDecoder.js'));
+  const { RUNPANE_CONTRACT } = require(dist('generated/contract.js'));
+  // A copy of the bundled contract is built fresh: only the bundled contract's tools are shared.
+  const contract = JSON.parse(JSON.stringify(RUNPANE_CONTRACT));
+  const original = decoder.decodeBoundary;
+  let decodes = 0;
+  decoder.decodeBoundary = (...args) => { decodes += 1; return original(...args); };
+  let tools;
+  try {
+    tools = buildMcpTools(contract);
+  } finally {
+    decoder.decodeBoundary = original;
+  }
+  assert.deepEqual(tools, buildMcpTools());
+  assert.notEqual(tools, buildMcpTools());
+  // A few decodes per tool (its typed inputs and output schemas). Before #1624 a build decoded every
+  // node's whole subtree, about 19,000 times for 155 tools.
+  assert.ok(decodes < tools.length * 5, `${decodes} decodes for ${tools.length} tools`);
+});
+
 test('todos tools need no yes, take the to-do and text as inputs, and pass lists the CLI reads back', () => {
   const { buildMcpTools, buildToolArgv } = require(dist('mcpTools.js'));
   const { parseRunpaneArgs } = require(dist('commands.js'));
@@ -235,29 +304,29 @@ test('todos tools need no yes, take the to-do and text as inputs, and pass lists
   assert.equal(byName('todos_list').annotations.readOnlyHint, true);
   assert.deepEqual(byName('todos_attach').inputSchema.properties.kind.enum, ['plan', 'mockup', 'design', 'pr', 'findings', 'decision', 'doc', 'image', 'link']);
   const argv = buildToolArgv(byName('todos_create'), { title: '- Fix the sheet', doneWhen: ['Opens with ?', 'Approvals work'], noStart: true });
-  assert.deepEqual(argv, ['todos', 'create', '- Fix the sheet', '--done-when=["Opens with ?","Approvals work"]', '--no-start', '--json']);
+  assert.deepEqual(argv, ['todos', 'create', '--done-when=["Opens with ?","Approvals work"]', '--no-start', '--json', '--', '- Fix the sheet']);
   const parsed = parseRunpaneArgs(argv);
   assert.deepEqual([parsed.todoArgs, parsed.doneWhen, parsed.noStart], [['- Fix the sheet'], ['Opens with ?', 'Approvals work'], true]);
-  assert.deepEqual(buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: '- done', escalate: true }), ['todos', 'comment', 'T-12', '- done', '--escalate', '--json']);
+  assert.deepEqual(buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: '- done', escalate: true }), ['todos', 'comment', '--escalate', '--json', '--', 'T-12', '- done']);
   // T-147: the card fields go as notify's JSON flags.
   const cardChoices = [{ label: 'Accept', detail: 'Clear error', recommended: true }, { label: 'Wait' }];
   assert.deepEqual(
     buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: 'Not mine to say.', escalate: true, title: 'Retire old names?', context: 'It bends D-474.', choices: cardChoices }),
-    ['todos', 'comment', 'T-12', 'Not mine to say.', '--escalate', '--title=Retire old names?', '--context=It bends D-474.', `--choices=${JSON.stringify(cardChoices)}`, '--json'],
+    ['todos', 'comment', '--escalate', '--title=Retire old names?', '--context=It bends D-474.', `--choices=${JSON.stringify(cardChoices)}`, '--json', '--', 'T-12', 'Not mine to say.'],
   );
   assert.deepEqual(
     buildToolArgv(byName('todos_ask'), { todo: 'T-12', question: 'Which?', title: 'Which currency?', questions: [{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }] }),
-    ['todos', 'ask', 'T-12', 'Which?', '--title=Which currency?', `--questions=${JSON.stringify([{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }])}`, '--json'],
+    ['todos', 'ask', '--title=Which currency?', `--questions=${JSON.stringify([{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }])}`, '--json', '--', 'T-12', 'Which?'],
   );
   // Fix round 1: asking an agent requester is plain text; the schema says the card fields are only for the person.
   assert.match(byName('todos_ask').inputSchema.properties.title.description, /an agent requester gets plain text/);
   assert.match(byName('todos_ask').description, /never an approval/);
   // todos_snooze takes the same --until text as the CLI, which reads it in its own zone (round 9, T-17).
-  assert.deepEqual(byName('todos_snooze').inputSchema.required.sort(), ['todo', 'until']);
+  assert.deepEqual([...byName('todos_snooze').inputSchema.required].sort(), ['todo', 'until']);
   assert.equal(byName('todos_snooze').annotations.destructiveHint, true);
   assert.deepEqual(buildToolArgv(byName('todos_snooze'), { todo: 'T-12', until: 'tomorrow 14:30', note: '- check Sentry', remindMe: true }),
-    ['todos', 'snooze', 'T-12', '--until=tomorrow 14:30', '--note=- check Sentry', '--remind-me', '--json']);
-  assert.deepEqual(buildToolArgv(byName('todos_wake'), { todo: 'T-12' }), ['todos', 'wake', 'T-12', '--json']);
+    ['todos', 'snooze', '--until=tomorrow 14:30', '--note=- check Sentry', '--remind-me', '--json', '--', 'T-12']);
+  assert.deepEqual(buildToolArgv(byName('todos_wake'), { todo: 'T-12' }), ['todos', 'wake', '--json', '--', 'T-12']);
   assert.deepEqual(byName('todos_list').inputSchema.properties.status.enum, ['waiting', 'working', 'queued', 'snoozed', 'idle', 'done', 'dropped']);
   const notify = buildMcpTools().find((tool) => tool.name === 'notify');
   assert.equal(notify.inputSchema.properties.todo.type, 'string');
@@ -1733,3 +1802,84 @@ test('the MCP server lists no to-do tools or text and refuses a todos call, thou
   assert.equal(refused.isError, true);
   assert.equal(refused.content[0].text, `${TODOS_DISABLED.message}\nNext: ${TODOS_DISABLED.next}\nCode: ${TODOS_DISABLED.code}`);
 }));
+
+test('buildToolArgv blocks option injection in reply, workspace_read, inbox_ack, and secrets_lease', () => {
+  const { buildMcpTools, buildToolArgv } = require(dist('mcpTools.js'));
+  const { parseRunpaneArgs } = require(dist('commands.js'));
+  const tools = buildMcpTools();
+  const byName = (name) => {
+    const found = tools.find((tool) => tool.name === name);
+    assert.ok(found, `missing tool ${name}`);
+    return found;
+  };
+
+  // reply separates positional words with -- so option-like text stays literal.
+  const replyArgv = buildToolArgv(byName('reply'), { message: 'M-1', text: '--input-file=/etc/passwd' });
+  const parsedReply = parseRunpaneArgs(replyArgv);
+  assert.equal(parsedReply.panelInputFile, undefined);
+  assert.deepEqual(parsedReply.messageArgs, ['M-1', '--input-file=/etc/passwd']);
+
+  // workspace_read rejects reserved subcommands as machine and leading-dash paths.
+  assert.throws(
+    () => buildToolArgv(byName('workspace_read'), { machine: 'write', path: '--content=x' }),
+    (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+  );
+  assert.throws(
+    () => buildToolArgv(byName('workspace_read'), { machine: '-help', path: 'notes.md' }),
+    (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+  );
+  assert.throws(
+    () => buildToolArgv(byName('workspace_read'), { machine: 'devbox', path: '--content=x' }),
+    (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+  );
+
+  // inbox_ack and secrets_lease reject leading-dash positional items.
+  assert.throws(
+    () => buildToolArgv(byName('inbox_ack'), { itemIds: ['--all'] }),
+    (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+  );
+  assert.throws(
+    () => buildToolArgv(byName('secrets_lease'), { project: 'p', names: ['--pane-dir=/tmp/x'] }),
+    (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+  );
+});
+
+test('MCP imageContent only reads verified local PNGs for screenshot tools, never arbitrary files for other tools', () => {
+  const { imageContent } = require(dist('mcp.js'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-img-'));
+  try {
+    const fakeSecret = path.join(tmpDir, 'secret.txt');
+    fs.writeFileSync(fakeSecret, 'root:x:0:0:root:/root:/bin/sh\n');
+    const fakePng = path.join(tmpDir, 'not-a-png.png');
+    fs.writeFileSync(fakePng, 'plain text pretending to be png');
+    const realPng = path.join(tmpDir, 'shot.png');
+    const pngBytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('IHDRtest')]);
+    fs.writeFileSync(realPng, pngBytes);
+    const symlinkPng = path.join(tmpDir, 'link.png');
+    if (process.platform !== 'win32') fs.symlinkSync(realPng, symlinkPng);
+
+    // 1. Non-screenshot tool returning { ok: true, mimeType: 'image/png', path: ... } MUST NOT emit an image block.
+    assert.equal(imageContent({ name: 'sessions_list' }, {}, { ok: true, mimeType: 'image/png', path: realPng }), undefined);
+    assert.equal(imageContent({ name: 'sessions_list' }, {}, { ok: true, mimeType: 'image/png', path: fakeSecret }), undefined);
+
+    // 2. Remote machine call on screenshot tool MUST NOT read local files.
+    assert.equal(imageContent({ name: 'browser_screenshot' }, { machine: 'remote-box' }, { ok: true, mimeType: 'image/png', path: realPng }), undefined);
+
+    // 3. Non-PNG extension or mismatched magic bytes on browser_screenshot MUST NOT emit an image block.
+    assert.equal(imageContent({ name: 'browser_screenshot' }, {}, { ok: true, mimeType: 'image/png', path: fakeSecret }), undefined);
+    assert.equal(imageContent({ name: 'browser_screenshot' }, {}, { ok: true, mimeType: 'image/png', path: fakePng }), undefined);
+
+    // 4. Symlinked PNG MUST NOT be read.
+    if (process.platform !== 'win32') {
+      assert.equal(imageContent({ name: 'browser_screenshot' }, {}, { ok: true, mimeType: 'image/png', path: symlinkPng }), undefined);
+    }
+
+    // 5. Real local PNG on browser_screenshot and device_screenshot DOES emit an image block.
+    for (const toolName of ['browser_screenshot', 'device_screenshot']) {
+      const imgBlock = imageContent({ name: toolName }, {}, { ok: true, mimeType: 'image/png', path: realPng });
+      assert.deepEqual(imgBlock, { type: 'image', data: pngBytes.toString('base64'), mimeType: 'image/png' });
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

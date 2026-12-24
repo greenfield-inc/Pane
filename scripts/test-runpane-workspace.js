@@ -232,7 +232,11 @@ test('without a machine name, local reads and writes go through this machine\'s 
 async function fakeLocalPane(paneDir, answer) {
   const { getPaneDaemonEndpoint } = require(path.join(__dirname, '..', 'packages', 'runpane', 'dist', 'daemonClient.js'));
   const endpoint = getPaneDaemonEndpoint(paneDir);
-  fs.mkdirSync(path.dirname(endpoint.path), { recursive: true });
+  if (endpoint.transport === 'unix') {
+    const socketDir = path.dirname(endpoint.path);
+    fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(socketDir, 0o700);
+  }
   fs.rmSync(endpoint.path, { force: true });
   const requests = [];
   const server = net.createServer((socket) => {

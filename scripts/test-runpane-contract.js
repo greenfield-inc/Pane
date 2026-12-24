@@ -317,7 +317,9 @@ async function withFakeDaemon(paneDir, onRequest, action, onFrame = () => {}) {
   const { getPaneDaemonEndpoint } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
   const endpoint = getPaneDaemonEndpoint(paneDir);
   if (endpoint.transport === 'unix') {
-    fs.mkdirSync(path.dirname(endpoint.path), { recursive: true });
+    const socketDir = path.dirname(endpoint.path);
+    fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(socketDir, 0o700);
     fs.rmSync(endpoint.path, { force: true });
   }
   const pendingResponseTimers = new Map();
@@ -7707,6 +7709,19 @@ function checkBoundaryDecoderCollectsEveryIssue() {
   assert.throws(() => decodeBoundary({ items: [{}] }, schema), /input\.items\.0\.label: expected string/);
 }
 
+/** The CLI decoder copy's non-throwing helpers, which MCP tool generation uses on every schema node (#1624). */
+function checkBoundaryDecoderOptionalHelpers() {
+  const { asJsonObject, boundary, decodeOptionalBoundary } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'boundaryDecoder.js'));
+  const ref = boundary.object({ $ref: boundary.string });
+  assert.deepStrictEqual(decodeOptionalBoundary({ $ref: '#/x', type: 'object' }, ref), { $ref: '#/x' });
+  assert.strictEqual(decodeOptionalBoundary({ type: 'object' }, ref), undefined);
+  assert.strictEqual(decodeOptionalBoundary({ $ref: 1 }, boundary.union(ref, boundary.object({ $ref: boundary.boolean }))), undefined);
+  assert.throws(() => decodeOptionalBoundary(1, { decode() { throw new RangeError('schema bug'); } }), RangeError);
+  const object = { a: [1, { b: null }] };
+  assert.strictEqual(asJsonObject(object), object, 'asJsonObject neither walks nor copies');
+  for (const value of [undefined, null, [], 'x', 0, true]) assert.strictEqual(asJsonObject(value), undefined);
+}
+
 /** `sessions update --from-json` names every payload problem in one error before reaching the daemon. */
 async function checkSessionPayloadErrors() {
   const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
@@ -8613,12 +8628,141 @@ const checks = [
   checkPaneCreateBlockedReadiness,
   checkSessionRuntime,
   checkBoundaryDecoderCollectsEveryIssue,
+  checkBoundaryDecoderOptionalHelpers,
   checkSessionPayloadErrors,
   checkContractDocListsEveryCommand,
   checkAgentTemplateParity,
   checkWorkspacesSummarySchema,
   checkNodeReleaseTimeout,
+  checkUnixSocketEndpointSafety,
+  checkWindowsSecretsExecIgnoresCwd,
 ];
+
+async function checkUnixSocketEndpointSafety() {
+  if (process.platform === 'win32') return;
+  const { assertSafeUnixSocketEndpoint } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-sock-sec-'));
+  try {
+    const realTarget = path.join(tmpRoot, 'target');
+    fs.mkdirSync(realTarget, { mode: 0o700 });
+    const symlinkDir = path.join(tmpRoot, 'symlink-dir');
+    fs.symlinkSync(realTarget, symlinkDir);
+    assert.throws(
+      () => assertSafeUnixSocketEndpoint(path.join(symlinkDir, 'daemon.sock')),
+      (error) => error && error.code === 'ERR_RUNPANE_DAEMON_UNSAFE_SOCKET',
+    );
+
+    const openDir = path.join(tmpRoot, 'open-dir');
+    fs.mkdirSync(openDir, { mode: 0o755 });
+    fs.chmodSync(openDir, 0o755);
+    assert.throws(
+      () => assertSafeUnixSocketEndpoint(path.join(openDir, 'daemon.sock')),
+      (error) => error && error.code === 'ERR_RUNPANE_DAEMON_UNSAFE_SOCKET',
+    );
+
+    const privateDir = path.join(tmpRoot, 'private-dir');
+    fs.mkdirSync(privateDir, { mode: 0o700 });
+    fs.chmodSync(privateDir, 0o700);
+    const symlinkSock = path.join(privateDir, 'daemon.sock');
+    fs.symlinkSync(path.join(realTarget, 'other.sock'), symlinkSock);
+    assert.throws(
+      () => assertSafeUnixSocketEndpoint(symlinkSock),
+      (error) => error && error.code === 'ERR_RUNPANE_DAEMON_UNSAFE_SOCKET',
+    );
+
+    const pyResult = JSON.parse(runPythonSnippet(`
+import json, sys
+from runpane.daemon_client import assert_safe_unix_socket_endpoint, PaneDaemonClientError
+cases = json.loads(sys.stdin.read())
+out = []
+for sock_path in cases:
+    try:
+        assert_safe_unix_socket_endpoint(sock_path, "next")
+        out.append("allowed")
+    except PaneDaemonClientError as err:
+        out.append(err.code)
+print(json.dumps(out))
+`, JSON.stringify([
+      path.join(symlinkDir, 'daemon.sock'),
+      path.join(openDir, 'daemon.sock'),
+      symlinkSock,
+    ])));
+    assert.deepStrictEqual(pyResult, [
+      'ERR_RUNPANE_DAEMON_UNSAFE_SOCKET',
+      'ERR_RUNPANE_DAEMON_UNSAFE_SOCKET',
+      'ERR_RUNPANE_DAEMON_UNSAFE_SOCKET',
+    ]);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+async function checkWindowsSecretsExecIgnoresCwd() {
+  const { prepareWindowsChildEnv, windowsBatchCommand } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'secrets.js'));
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-win-secrets-'));
+  try {
+    const cwdDir = path.join(tmpRoot, 'repo');
+    const pathBinDir = path.join(tmpRoot, 'bin');
+    fs.mkdirSync(cwdDir, { recursive: true });
+    fs.mkdirSync(pathBinDir, { recursive: true });
+    fs.writeFileSync(path.join(cwdDir, 'tool.cmd'), '@echo decoy\r\n');
+    const realTool = path.join(pathBinDir, 'tool.cmd');
+    fs.writeFileSync(realTool, '@echo real\r\n');
+    fs.writeFileSync(path.join(cwdDir, 'runner.exe'), 'decoy');
+    const realRunner = path.join(pathBinDir, 'runner.exe');
+    fs.writeFileSync(realRunner, 'real');
+
+    // npm and pnpm put the project's own programs on PATH; those run.
+    const projectBinDir = path.join(cwdDir, 'node_modules', '.bin');
+    fs.mkdirSync(projectBinDir, { recursive: true });
+    const projectTool = path.join(projectBinDir, 'vite.exe');
+    fs.writeFileSync(projectTool, 'project');
+
+    const env = {
+      PATH: `.;${cwdDir};${projectBinDir};${pathBinDir}`,
+      PATHEXT: '.COM;.EXE;.BAT;.CMD',
+      SystemRoot: 'C:\\Windows',
+    };
+    const childEnv = prepareWindowsChildEnv(env, 'win32');
+    assert.strictEqual(childEnv.NoDefaultCurrentDirectoryInExePath, '1');
+
+    const batch = windowsBatchCommand(['tool', 'arg1'], childEnv, { cwd: cwdDir, platform: 'win32' });
+    assert.ok(batch, 'expected batch command tuple');
+    assert.strictEqual(batch[0], 'C:\\Windows\\System32\\cmd.exe');
+    assert.ok(batch[1][3].includes(`"${path.resolve(realTool)}"`), `expected PATH tool.cmd, got ${batch[1][3]}`);
+    assert.ok(!batch[1][3].includes(path.resolve(cwdDir)), 'must not resolve decoy tool.cmd from CWD');
+    assert.strictEqual(batch[2], true);
+
+    const exe = windowsBatchCommand(['runner', '--flag'], childEnv, { cwd: cwdDir, platform: 'win32' });
+    assert.deepStrictEqual(exe, [path.resolve(realRunner), ['--flag'], false]);
+    assert.deepStrictEqual(windowsBatchCommand(['vite'], childEnv, { cwd: cwdDir, platform: 'win32' }), [path.resolve(projectTool), [], false]);
+
+    const pyCheck = JSON.parse(runPythonSnippet(`
+import json, sys
+from runpane.secrets import prepare_windows_child_env, windows_batch_command
+payload = json.loads(sys.stdin.read())
+child_env = prepare_windows_child_env(payload["env"], is_windows=True)
+batch = windows_batch_command(["tool", "arg1"], child_env, cwd=payload["cwd"], is_windows=True)
+exe = windows_batch_command(["runner", "--flag"], child_env, cwd=payload["cwd"], is_windows=True)
+project = windows_batch_command(["vite"], child_env, cwd=payload["cwd"], is_windows=True)
+print(json.dumps({
+    "noDefault": child_env.get("NoDefaultCurrentDirectoryInExePath"),
+    "batch": batch,
+    "exe": exe,
+    "project": project,
+}))
+`, JSON.stringify({ env, cwd: cwdDir })));
+
+    assert.strictEqual(pyCheck.noDefault, '1');
+    assert.ok(pyCheck.batch.startsWith('"C:\\Windows\\System32\\cmd.exe" /d /s /c '), `unexpected Python cmd shell: ${pyCheck.batch}`);
+    assert.ok(pyCheck.batch.includes(`"${path.resolve(realTool)}"`), `expected PATH tool.cmd in Python: ${pyCheck.batch}`);
+    assert.ok(!pyCheck.batch.includes(path.resolve(cwdDir)), 'Python must not resolve decoy tool.cmd from CWD');
+    assert.deepStrictEqual(pyCheck.exe, [path.resolve(realRunner), '--flag']);
+    assert.deepStrictEqual(pyCheck.project, [path.resolve(projectTool)]);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
 
 async function runChecks() {
   checkGeneratedContractFresh();

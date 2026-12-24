@@ -1,6 +1,7 @@
 import path from 'path';
 import os from 'os';
 import fs from 'fs/promises';
+import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { linuxToUNCPath, parseWSLPath, posixJoin } from './wslUtils';
 
 export type ProjectEnvironment = 'wsl' | 'windows' | 'linux' | 'macos';
@@ -41,6 +42,62 @@ export function expandUserRepoPath(input: string, options: ExpandUserRepoPathOpt
     : path.resolve(homeDir, expanded);
 
   return resolved;
+}
+
+const MAX_SYMLINK_HOPS = 40;
+const errnoSchema = boundary.object({ code: boundary.optional(boundary.string) });
+
+async function resolveRealPath(targetPath: string, remainingHops = MAX_SYMLINK_HOPS): Promise<string | null> {
+  const normalized = path.resolve(targetPath);
+  try {
+    return await fs.realpath(normalized);
+  } catch (error: unknown) {
+    const code = decodeOptionalBoundary(error, errnoSchema)?.code;
+    if (code === 'ELOOP' || remainingHops <= 0) {
+      return null;
+    }
+  }
+
+  const pendingSegments: string[] = [];
+  let current = normalized;
+  while (true) {
+    try {
+      const stat = await fs.lstat(current);
+      if (stat.isSymbolicLink()) {
+        if (remainingHops <= 0) {
+          return null;
+        }
+        const linkTarget = await fs.readlink(current);
+        const parent = path.dirname(current);
+        const resolvedParent = parent === current ? parent : await resolveRealPath(parent, remainingHops - 1);
+        if (!resolvedParent) {
+          return null;
+        }
+        const nextTarget = path.isAbsolute(linkTarget)
+          ? linkTarget
+          : path.resolve(resolvedParent, linkTarget);
+        const combined = pendingSegments.length > 0
+          ? path.join(nextTarget, ...pendingSegments.reverse())
+          : nextTarget;
+        return resolveRealPath(combined, remainingHops - 1);
+      }
+      const resolvedCurrent = await fs.realpath(current);
+      return pendingSegments.length > 0
+        ? path.join(resolvedCurrent, ...pendingSegments.reverse())
+        : resolvedCurrent;
+    } catch (error: unknown) {
+      const code = decodeOptionalBoundary(error, errnoSchema)?.code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        return null;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return null;
+      }
+      pendingSegments.push(path.basename(current));
+      current = parent;
+    }
+  }
 }
 
 export class PathResolver {
@@ -89,23 +146,27 @@ export class PathResolver {
     return rel;
   }
 
-  /** Check if targetPath is within basePath — resolves symlinks. Both must be filesystem-format paths (UNC for WSL, native for other platforms). */
+  /** Check if targetPath is within basePath — resolves symlinks (including dangling symlinks and symlinked ancestors). Both must be filesystem-format paths (UNC for WSL, native for other platforms). */
   async isWithin(basePath: string, targetPath: string): Promise<boolean> {
-    // Resolve symlinks to prevent escape via symlinked paths
-    const resolvedBase = await fs.realpath(basePath).catch(() => basePath);
-    // For existing paths, resolve fully. For non-existent paths (new files),
-    // resolve the parent directory to catch symlink traversal, then re-append the filename.
-    let resolvedTarget: string;
-    try {
-      resolvedTarget = await fs.realpath(targetPath);
-    } catch {
-      const parentDir = path.dirname(targetPath);
-      const fileName = path.basename(targetPath);
-      const resolvedParent = await fs.realpath(parentDir).catch(() => parentDir);
-      resolvedTarget = path.join(resolvedParent, fileName);
+    const resolvedBase = await resolveRealPath(basePath);
+    if (!resolvedBase) {
+      return false;
+    }
+    const resolvedTarget = await resolveRealPath(targetPath);
+    if (!resolvedTarget) {
+      return false;
     }
     const rel = path.relative(resolvedBase, resolvedTarget);
     // rel === '' means paths are equal (base is within itself) — that's valid
-    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    return (
+      rel === ''
+      || (
+        rel !== '..'
+        && !rel.startsWith(`..${path.sep}`)
+        && !rel.startsWith('../')
+        && !rel.startsWith('..\\')
+        && !path.isAbsolute(rel)
+      )
+    );
   }
 }

@@ -1,5 +1,6 @@
-import { boundary, decodeBoundary, type JsonObject, type JsonValue } from './boundaryDecoder';
-import { splitWorkspacePassThrough } from './commands';
+import { asJsonObject, boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from './boundaryDecoder';
+import { splitWorkspacePassThrough, WORKSPACE_SUBCOMMANDS } from './commands';
+import { RunpaneError } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { isTodoCommand, mentionsTodos, withoutTodoArguments, withoutTodoLines } from './todosFeature';
 
@@ -124,11 +125,22 @@ const CONFIRM_DESCRIPTION = 'Confirm this change (the CLI\'s --yes). Pane refuse
 
 type ContractFlag = McpToolContract['flags'][string][number];
 
+/** The bundled contract without To-dos, made on first use; see `mcpContractWithoutTodos`. */
+let bundledContractWithoutTodos: McpToolContract | undefined;
+
 /**
  * The contract as MCP serves it, now that To-dos is removed: no todos commands, no `--todo` input
- * on notify, report and agents start, and no to-do flag descriptions.
+ * on notify, report and agents start, and no to-do flag descriptions. For the bundled contract it
+ * returns the same frozen object every time, so `buildMcpTools` shares the tools built from it.
  */
 export function mcpContractWithoutTodos(contract: McpToolContract = RUNPANE_CONTRACT): McpToolContract {
+  if (contract !== RUNPANE_CONTRACT) return contractWithoutTodos(contract);
+  // A clone, so freezing it leaves the parts it would share with RUNPANE_CONTRACT unfrozen.
+  bundledContractWithoutTodos ??= deepFreeze(contractWithoutTodos(structuredClone(contract)));
+  return bundledContractWithoutTodos;
+}
+
+function contractWithoutTodos(contract: McpToolContract): McpToolContract {
   return {
     ...contract,
     commands: contract.commands
@@ -145,7 +157,31 @@ export function mcpContractWithoutTodos(contract: McpToolContract = RUNPANE_CONT
   };
 }
 
-export function buildMcpTools(contract: McpToolContract = RUNPANE_CONTRACT): McpTool[] {
+/**
+ * The tools of this build's own contract, with and without To-dos, each built on first use; see
+ * `buildMcpTools`. Keyed by contract object: only `RUNPANE_CONTRACT` and the object
+ * `mcpContractWithoutTodos()` returns for it are ever keys.
+ */
+const bundledTools = new Map<McpToolContract, readonly McpTool[]>();
+
+/**
+ * The contract's commands as MCP tools. The bundled contract is fixed for a build, so its tools
+ * (with To-dos, and without them via `mcpContractWithoutTodos()`) are built once per process and
+ * every caller shares them: Pane's endpoint builds a handler on its main thread for each toolsets
+ * setting, and each handler takes both views. The shared tools are frozen, so a caller that
+ * changes one fails instead of changing every other caller's. Any other contract builds fresh.
+ */
+export function buildMcpTools(contract: McpToolContract = RUNPANE_CONTRACT): readonly McpTool[] {
+  if (contract !== RUNPANE_CONTRACT && contract !== mcpContractWithoutTodos()) return buildTools(contract);
+  let tools = bundledTools.get(contract);
+  if (!tools) {
+    tools = Object.freeze(buildTools(contract).map(freezeTool));
+    bundledTools.set(contract, tools);
+  }
+  return tools;
+}
+
+function buildTools(contract: McpToolContract): McpTool[] {
   const globalFlags = new Map(Object.values(contract.flags).flat().map((flag) => [flag.name, flag]));
   const schemas = decodeBoundary(JSON.parse(JSON.stringify(contract.jsonSchemas)), boundary.jsonObject);
   return contract.commands
@@ -298,6 +334,40 @@ function buildOutputSchema(names: readonly string[], schemas: JsonObject): JsonO
   return outputSchema;
 }
 
+/** Freezes a tool and everything it holds, so the tools callers share can't be changed. */
+function freezeTool(tool: McpTool): McpTool {
+  Object.freeze(tool.words);
+  Object.freeze(tool.toolsets);
+  for (const parameter of tool.parameters) Object.freeze(parameter);
+  Object.freeze(tool.parameters);
+  for (const property of Object.values(tool.inputSchema.properties)) freezeJson(property);
+  Object.freeze(tool.inputSchema.properties);
+  if (tool.inputSchema.required) Object.freeze(tool.inputSchema.required);
+  Object.freeze(tool.inputSchema);
+  freezeJson(tool.outputSchema);
+  Object.freeze(tool.annotations);
+  return Object.freeze(tool);
+}
+
+function freezeJson(value: JsonValue): void {
+  if (Array.isArray(value)) {
+    for (const item of value) freezeJson(item);
+    Object.freeze(value);
+    return;
+  }
+  const object = asJsonObject(value);
+  if (!object) return;
+  for (const item of Object.values(object)) freezeJson(item);
+  Object.freeze(object);
+}
+
+/** Freezes a value and everything it holds. Primitives read as frozen, so they end the walk. */
+function deepFreeze<T>(value: T): T {
+  if (value === null || value === undefined || Object.isFrozen(value)) return value;
+  for (const item of Object.values(value)) deepFreeze(item);
+  return Object.freeze(value);
+}
+
 const CONTRACT_REF_PREFIX = '#/jsonSchemas/';
 
 const refSchema = boundary.object({ $ref: boundary.string });
@@ -306,12 +376,12 @@ function inlineContractRefs(node: JsonValue | undefined, schemas: JsonObject, de
   if (depth > 32) throw new Error('runpane contract schema refs nest too deeply');
   if (node === undefined) throw new Error('runpane contract names a JSON schema that does not exist');
   if (Array.isArray(node)) return node.map((item) => inlineContractRefs(item, schemas, depth + 1));
-  const object = asObject(node);
+  const object = asJsonObject(node);
   if (!object) return node;
   const ref = asRef(object);
   if (ref?.startsWith(CONTRACT_REF_PREFIX)) {
     const target = ref.slice(CONTRACT_REF_PREFIX.length).split('/')
-      .reduce<JsonValue | undefined>((current, segment) => (Array.isArray(current) ? current[Number(segment)] : asObject(current)?.[segment]), schemas);
+      .reduce<JsonValue | undefined>((current, segment) => (Array.isArray(current) ? current[Number(segment)] : asJsonObject(current)?.[segment]), schemas);
     return inlineContractRefs(target, schemas, depth + 1);
   }
   const inlined = Object.fromEntries(Object.entries(object).map(([key, value]) => [key, inlineContractRefs(value, schemas, depth + 1)]));
@@ -321,21 +391,35 @@ function inlineContractRefs(node: JsonValue | undefined, schemas: JsonObject, de
   return { ...rest, anyOf: type.map((member) => ({ type: member })) };
 }
 
-function asObject(value: JsonValue | undefined): JsonObject | undefined {
-  if (value === undefined || value === null || Array.isArray(value)) return undefined;
-  try {
-    return decodeBoundary(value, boundary.jsonObject);
-  } catch {
-    return undefined;
-  }
+// inlineContractRefs visits every node of every schema, so it reads nodes in place (asJsonObject)
+// and a node without a $ref builds no error: decoding each node in full made a build take a second.
+function asRef(value: JsonObject): string | undefined {
+  return decodeOptionalBoundary(value, refSchema)?.$ref;
 }
 
-function asRef(value: JsonObject): string | undefined {
-  try {
-    return decodeBoundary(value, refSchema).$ref;
-  } catch {
-    return undefined;
+function supportsDashDashPositional(command: string): boolean {
+  return command === 'reply' || command.startsWith('messages ') || command.startsWith('todos ');
+}
+
+function validatePositionalValue(tool: McpTool, parameter: McpToolParameter, value: string): string {
+  if (parameter.flag === '<machine>') {
+    if (!value || value.startsWith('-') || WORKSPACE_SUBCOMMANDS.has(value)) {
+      throw new RunpaneError(
+        'ERR_INVALID_ARGUMENT',
+        `Invalid machine name "${value}" for ${tool.name}.`,
+        'Pass a computer name from `workspace_list` that does not start with "-" and is not a workspace subcommand.',
+      );
+    }
+    return value;
   }
+  if (value.startsWith('-')) {
+    throw new RunpaneError(
+      'ERR_INVALID_ARGUMENT',
+      `Invalid value "${value}" for ${parameter.property}: positional values cannot start with "-".`,
+      `Provide a valid ${parameter.property} without a leading "-".`,
+    );
+  }
+  return value;
 }
 
 /** Builds the argv for one tool call; the result is `runpane <argv>` with `--json`. */
@@ -344,10 +428,26 @@ export function buildToolArgv(tool: McpTool, input: JsonObject = {}): string[] {
     const value = parameter && input[parameter.property];
     return value === undefined || value === null ? undefined : String(decodeBoundary(value, flagValueSchema));
   };
+  const useDashDashPositionals = supportsDashDashPositional(tool.command);
+  const deferredPositionals: string[] = [];
   const argv = tool.words.flatMap((word) => {
     const parameter = tool.parameters.find((candidate) => (candidate.positional === 'word' || candidate.positional === 'words') && candidate.flag === word);
-    if (parameter?.positional === 'words') return decodeBoundary(input[parameter.property] ?? [], boundary.array(boundary.string));
-    return parameter ? positionalValue(parameter) ?? [] : [word];
+    if (!parameter) return [word];
+    if (parameter.positional === 'words') {
+      const items = decodeBoundary(input[parameter.property] ?? [], boundary.array(boundary.string));
+      if (useDashDashPositionals) {
+        deferredPositionals.push(...items);
+        return [];
+      }
+      return items.map((item) => validatePositionalValue(tool, parameter, item));
+    }
+    const value = positionalValue(parameter);
+    if (value === undefined) return [];
+    if (useDashDashPositionals) {
+      deferredPositionals.push(value);
+      return [];
+    }
+    return [validatePositionalValue(tool, parameter, value)];
   });
   const known = new Set(tool.parameters.map((parameter) => parameter.property));
   if (tool.otherMachines) {
@@ -378,14 +478,17 @@ export function buildToolArgv(tool: McpTool, input: JsonObject = {}): string[] {
       continue;
     }
     // `--flag=value` keeps values that start with "-" (like "- [ ] item") from reading as flags.
-    const text = parameter.json && (Array.isArray(value) || asObject(value))
+    const text = parameter.json && (Array.isArray(value) || asJsonObject(value))
       ? JSON.stringify(value)
       : String(decodeBoundary(value, flagValueSchema));
     argv.push(`${parameter.flag}=${text}`);
   }
   argv.push('--json');
   const rest = positionalValue(tool.parameters.find((parameter) => parameter.positional === 'rest'));
-  if (rest !== undefined) argv.push('--', rest);
+  if (deferredPositionals.length > 0 || rest !== undefined) {
+    argv.push('--', ...deferredPositionals);
+    if (rest !== undefined) argv.push(rest);
+  }
   return argv;
 }
 

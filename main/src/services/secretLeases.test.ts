@@ -204,4 +204,38 @@ describe('SecretLeaseStore', () => {
     await vi.waitFor(() => expect(ended).toEqual([[lease.id]]));
     store.dispose();
   });
+
+  it('isolates strict login leases in a separate lease-login namespace and refuses reading encoded logins via read()', async () => {
+    const dir = await dataDir();
+    const clock = { now: Date.parse('2026-11-18T12:00:00Z') };
+    const store = storeIn(dir, clock);
+    const lease = await store.grant(grant({
+      secrets: [{ name: 'PASSWORD', reference: 'op://v/i/pw', value: 'hunter2', sites: ['https://app.example'] }],
+    }));
+
+    const storedValues = JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).values;
+    expect(Object.keys(storedValues)).toEqual([`lease-login:${lease.id}:PASSWORD`]);
+    expect(await store.readLogin('stripe', 'PASSWORD')).toEqual({ value: 'hunter2', sites: ['https://app.example'] });
+    await expect(store.read('stripe', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' });
+    store.dispose();
+
+    // Tampering with secret-leases.json to strip `login: true` cannot expose the strict login via read().
+    const recordFile = path.join(dir, 'secret-leases.json');
+    const tampered = JSON.parse(readFileSync(recordFile, 'utf8'));
+    delete tampered.leases[0].secrets[0].login;
+    await fs.writeFile(recordFile, JSON.stringify(tampered));
+
+    const reloaded = storeIn(dir, clock);
+    await expect(reloaded.read('stripe', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_UNREADABLE' });
+    // Even if someone manually copied the encoded login blob under the plain namespace, read() rejects it.
+    const secretsFile = path.join(dir, 'secrets.json');
+    const rawSecrets = JSON.parse(readFileSync(secretsFile, 'utf8'));
+    rawSecrets.values[`lease:${lease.id}:PASSWORD`] = rawSecrets.values[`lease-login:${lease.id}:PASSWORD`];
+    await fs.writeFile(secretsFile, JSON.stringify(rawSecrets));
+
+    await expect(reloaded.read('stripe', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' });
+    await reloaded.end(lease.id);
+    expect(JSON.parse(readFileSync(secretsFile, 'utf8')).values).toEqual({});
+    reloaded.dispose();
+  });
 });

@@ -200,7 +200,13 @@ import { PaneError, paneErrorText } from '../../shared/paneError';
 import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
-import { hardenWebviewPreferences } from './services/webviewPreferences';
+import {
+  hardenWebviewPreferences,
+  installAppNavigationGuard,
+  installAppSessionPermissions,
+  installWebviewSessionPermissions,
+  type AppOriginPolicy,
+} from './services/webviewPreferences';
 import { approvalPagePreferences, confineApprovalPage, isApprovalPageWebview } from './services/approvalPageRules';
 import { approvalPageSession, registerApprovalPageIpc } from './services/approvalPageSession';
 import { closeInlineDevTools, openInlineDevTools, resizeInlineDevTools } from './services/browser/browserPanelHost';
@@ -229,9 +235,9 @@ let focusedBrowserTab: string | undefined;
 let devToolsHandlersRegistered = false;
 let appearanceConfigSyncRegistered = false;
 
-// Track partitions that already have the localhost header-stripping hook registered,
-// so we don't add duplicate listeners when multiple webviews share the same partition.
-const registeredPartitions = new Set<string>();
+// Track sessions that already have permission handlers installed so we don't duplicate
+// or collide across in-memory partitions whose storagePath is null.
+const registeredPartitions = new WeakSet<Electron.Session>();
 
 // Module-level shutdown guard to prevent multiple shutdown attempts
 let shutdownInProgress = false;
@@ -804,9 +810,23 @@ async function createWindow() {
       ? { ...storedColors, height: WINDOW_CONTROLS_OVERLAY_HEIGHT }
       : { height: WINDOW_CONTROLS_OVERLAY_HEIGHT };
   }
+  const appOriginPolicy: AppOriginPolicy = {
+    isDevelopment,
+    devPort: getViteDevPort(),
+    allowedRoots: [
+      path.join(app.getAppPath(), 'frontend/dist'),
+      path.resolve(__dirname, '../../../../frontend/dist'),
+    ],
+  };
+  if (!registeredPartitions.has(session.defaultSession)) {
+    registeredPartitions.add(session.defaultSession);
+    installAppSessionPermissions(session.defaultSession, appOriginPolicy);
+  }
+
   const win = new BrowserWindow(mainWindowOptions);
   const launchInBackground = startsInBackground(getAppDirectory());
   mainWindow = win;
+  installAppNavigationGuard(win.webContents, appOriginPolicy);
   win.webContents.once('did-navigate', (_event, url) => { paneDocument = withoutQueryOrHash(url); });
   resumeHostingPages();
   ensureNativeThemeForwarding(() => mainWindow);
@@ -1014,43 +1034,19 @@ async function createWindow() {
       }
     });
 
-    // Apply the same localhost header-stripping to the webview's session/partition.
-    // Without this, webview partitions don't inherit the defaultSession's onHeadersReceived
-    // hook, so localhost apps that send X-Frame-Options headers would be blocked.
-    // Only register once per partition to avoid duplicate listeners accumulating.
+    // Enforce deny-by-default permissions on each webview session/partition.
     const wvSession = wvContents.session;
-    const partitionKey = wvSession.storagePath ?? 'default';
-    if (wvSession !== session.defaultSession && !registeredPartitions.has(partitionKey)) {
-      registeredPartitions.add(partitionKey);
+    // The approval pages' session has its own walls, which deny every permission.
+    if (wvSession !== session.defaultSession && wvSession !== approvalPageSession() && !registeredPartitions.has(wvSession)) {
+      registeredPartitions.add(wvSession);
       // A page asking the OS to open an app link (zoommtg:, slack:) waits for the person's OK in its
-      // tab (appLinks.ts). Every other permission keeps Electron's default, which grants it.
-      wvSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-        if (permission !== 'openExternal') return callback(true);
-        callback(false);
-        const context = contents ? webviewContextMap.get(contents.id) : undefined;
-        if (context && 'externalURL' in details && details.externalURL) offerAppLink(details.externalURL, context.panelId, sendTabNotice);
+      // tab (appLinks.ts). Everything outside webviewPreferences.ts's list is denied.
+      installWebviewSessionPermissions(wvSession, {
+        onOpenExternal: (contents, externalUrl) => {
+          const context = contents ? webviewContextMap.get(contents.id) : undefined;
+          if (context) offerAppLink(externalUrl, context.panelId, sendTabNotice);
+        },
       });
-      wvSession.webRequest.onHeadersReceived(
-        { urls: [
-          'http://localhost:*/*', 'http://127.0.0.1:*/*',
-          'https://localhost:*/*', 'https://127.0.0.1:*/*',
-          'http://[::1]:*/*', 'https://[::1]:*/*'
-        ] },
-        (details, callback) => {
-          const responseHeaders = { ...details.responseHeaders };
-          for (const key of Object.keys(responseHeaders)) {
-            if (key.toLowerCase() === 'x-frame-options') {
-              delete responseHeaders[key];
-            }
-            if (key.toLowerCase() === 'content-security-policy') {
-              responseHeaders[key] = responseHeaders[key].map((value: string) =>
-                value.replace(/frame-ancestors\s+[^;]+;?\s*/gi, '')
-              );
-            }
-          }
-          callback({ responseHeaders });
-        }
-      );
     }
   });
 

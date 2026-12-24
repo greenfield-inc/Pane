@@ -9,6 +9,7 @@ import {
   CallToolRequestSchema, 
   ListToolsRequestSchema 
 } from '@modelcontextprotocol/sdk/types.js';
+import { randomUUID } from 'crypto';
 import net from 'net';
 import type { PermissionResponse } from './permissionManager';
 import type { PanePermissionInput } from '../../../shared/types/daemon';
@@ -28,25 +29,43 @@ if (!sessionId || !ipcPath) {
 let ipcClient: net.Socket | null = null;
 const pendingRequests = new Map<string, (response: PermissionResponse) => void>();
 
+const MAX_IPC_BUFFER_BYTES = 1024 * 1024;
+
 function connectToMainProcess() {
   ipcClient = net.createConnection(ipcPath);
+  let buffer = '';
   
   ipcClient.on('connect', () => {
     // Connected successfully
   });
   
-  ipcClient.on('data', (data) => {
-    try {
-      const message = JSON.parse(data.toString());
-      if (message.type === 'permission-response' && message.requestId) {
-        const resolver = pendingRequests.get(message.requestId);
-        if (resolver) {
-          resolver(message.response);
-          pendingRequests.delete(message.requestId);
+  ipcClient.on('data', (chunk) => {
+    buffer += chunk.toString('utf8');
+    if (Buffer.byteLength(buffer, 'utf8') > MAX_IPC_BUFFER_BYTES) {
+      console.error('[MCP Bridge] IPC message exceeded maximum size');
+      ipcClient?.destroy();
+      return;
+    }
+
+    let newlineIndex = buffer.indexOf('\n');
+    while (newlineIndex !== -1) {
+      const line = buffer.slice(0, newlineIndex).trim();
+      buffer = buffer.slice(newlineIndex + 1);
+      if (line) {
+        try {
+          const message = JSON.parse(line);
+          if (message.type === 'permission-response' && message.requestId) {
+            const resolver = pendingRequests.get(message.requestId);
+            if (resolver) {
+              resolver(message.response);
+              pendingRequests.delete(message.requestId);
+            }
+          }
+        } catch (error) {
+          console.error(`[MCP Bridge] Error parsing IPC message: ${error}`);
         }
       }
-    } catch (error) {
-      console.error(`[MCP Bridge] Error parsing IPC message: ${error}`);
+      newlineIndex = buffer.indexOf('\n');
     }
   });
   
@@ -61,20 +80,20 @@ function connectToMainProcess() {
 
 async function requestPermission(toolName: string, input: PanePermissionInput): Promise<PermissionResponse> {
   return new Promise((resolve, reject) => {
-    const requestId = `${Date.now()}-${Math.random()}`;
+    const requestId = randomUUID();
     
     pendingRequests.set(requestId, (response) => {
       resolve(response);
     });
     
     if (ipcClient && !ipcClient.destroyed) {
-      ipcClient.write(JSON.stringify({
+      ipcClient.write(`${JSON.stringify({
         type: 'permission-request',
         requestId,
         sessionId,
         toolName,
         input
-      }));
+      })}\n`);
     } else {
       pendingRequests.delete(requestId);
       reject(new Error('IPC client not connected'));
