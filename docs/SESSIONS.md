@@ -1050,8 +1050,9 @@ only waiting in `runpane watch` counts as idle and stops at once. The dialog
 lists the agents still working; **Stop now** interrupts them, and they pick up
 the interrupted turn on the other machine. A stopped tab shows "Moving to
 <machine>" and refuses input, including messages and Notify answers, until the
-move is done. Run scripts stop too. **Cancel move** restarts everything here,
-unchanged.
+move is done. A tab or Pane opened in the Session while others finish their
+turns stops and moves too. Run scripts stop too. **Cancel move** restarts
+everything here, unchanged.
 
 Pane then packs, sends and rebuilds the Session:
 
@@ -1114,9 +1115,35 @@ behind move into the repository's `.git/pane-moved/<pane id>/` first, so
 with their work and those files while the archive lasts. Restore only when the other machine no longer runs it. Moving the
 Session back later replaces that archived copy, but only once the move back
 succeeds: until then its tabs, history and terminal output wait out of sight,
-and a failed move back leaves the archive as it was. If a Pane's ignored files
-can't be set aside, that Pane stays here, paused, with its worktree, and the
-summary says which files wait where.
+and a failed move back leaves the archive as it was. The ignored files go back
+into the worktree before its setup runs. If setup writes over one of them, or a
+file with that name now came with the branch, the kept copies stay in
+`.git/pane-moved/<pane id>/` and the done screen names that folder. A later move
+never deletes kept files: a set that is still there is renamed to
+`<pane id>.earlier-<time>`.
+
+Before it archives a Pane, Pane compares its worktree with what the move packed.
+The Pane stays here with its worktree, and the done screen says why, when:
+
+- files in it changed after the pack (an edit you saved while the other machine
+  was setting up), or Pane couldn't check;
+- a tab was opened in it after the pack;
+- archiving it would lose work that `sessions:delete` checks for (above), such as
+  commits on no branch in a git worktree inside it;
+- its ignored files can't be set aside. The done screen says which files wait where.
+
+The compare is the last step before the archive. An edit saved after it, in the
+moments the archive takes to remove the folder, isn't seen, so don't edit files in
+a Pane that is moving. A worktree you adopted is never removed, so it keeps its
+ignored files and isn't compared.
+
+If Pane quits before the Panes are archived, it archives the rest at its next start.
+There is no done screen then, so the Session's activity says what stayed and why.
+
+If Pane here quits before the other machine starts the tabs, the move didn't
+happen: at its next start Pane lets the stopped tabs go (each starts when you open
+it) and asks the other machine to remove what it set up. While that machine can't be
+reached, Pane asks again at each start and each time you check a move of that Session.
 
 If anything fails before the other machine starts the tabs, it removes
 everything it set up, this machine restarts the tabs and removes the snapshot
