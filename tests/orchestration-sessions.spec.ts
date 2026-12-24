@@ -2352,16 +2352,15 @@ async function openEmptySide(page: Page, options: Parameters<typeof installSessi
   return side;
 }
 
-for (const [tile, tab, command] of [
-  ['Open a browser', 'Browser', undefined],
-  ['Open a terminal', 'Terminal', undefined],
-  ['Start Codex', 'Codex', 'codex'],
-] as const) {
-  test(`the empty right side: "${tile}" opens one ${tab} tab there`, async ({ page }) => {
+for (const [name, command] of [['Browser', undefined], ['Terminal', undefined], ['Codex', 'codex']] as const) {
+  test(`the empty right side: ${name} opens one tab there, even on a double click`, async ({ page }) => {
     const side = await openEmptySide(page);
-    await side.getByRole('button', { name: tile }).dblclick();
+    if (command) {
+      await side.getByRole('button', { name: 'Agent', exact: true }).click();
+      await page.getByRole('menuitem', { name }).dblclick();
+    } else await side.getByRole('button', { name, exact: true }).dblclick();
     const strips = page.locator('.panel-group-tab-bar');
-    await expect.poll(() => tabNames(strips.nth(1))).toEqual([expect.stringContaining(tab)]);
+    await expect.poll(() => tabNames(strips.nth(1))).toEqual([expect.stringContaining(name)]);
     await expect(strips.nth(0).getByRole('tab')).toHaveCount(1);
     await expect(side).toHaveCount(0);
     const creates = await page.evaluate(() => {
@@ -2374,7 +2373,40 @@ for (const [tile, tab, command] of [
   });
 }
 
-test('the empty right side: its approvals tile counts what waits and opens it there', async ({ page }) => {
+test('the empty right side: its buttons show their names and its agents are those of the "+" menu', async ({ page }) => {
+  const side = await openEmptySide(page);
+  await side.getByRole('button', { name: 'Browser', exact: true }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Browser');
+  await page.locator('.panel-group-tab-bar').nth(1).getByRole('button', { name: 'Add tool' }).click();
+  const all = await page.getByRole('menuitem').allInnerTexts();
+  await page.keyboard.press('Escape');
+  await side.getByRole('button', { name: 'Terminal', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('tooltip')).toHaveText('Agent');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem').first()).toBeFocused();
+  expect(await page.getByRole('menuitem').allInnerTexts()).toEqual(all.filter(name => !['Notes', 'Terminal', 'Browser'].includes(name)));
+});
+
+test('the empty right side: the quote changes after midnight, and a view-only connection keeps only it', async ({ page }) => {
+  await page.clock.install({ time: new Date(2026, 11, 23, 23, 58) });
+  const side = await openEmptySide(page);
+  const quote = side.getByRole('blockquote');
+  const before = await quote.innerText();
+  await page.clock.runFor(60_000);
+  await expect(quote).toHaveText(before);
+  await page.clock.runFor(120_000);
+  await expect(quote).not.toHaveText(before);
+  await page.evaluate(() => {
+    // SAFETY: installElectronApiMock adds this control before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { setConnectionState: (state: { mode: 'remote'; status: 'connected'; access: 'read' }) => void } };
+    mockWindow.__paneTestElectronMock.setConnectionState({ mode: 'remote', status: 'connected', access: 'read' });
+  });
+  await expect(side.getByRole('button')).toHaveCount(0);
+  await expect(quote).toBeVisible();
+});
+
+test('the empty right side: waiting approvals take the quote’s place, and the button opens the first', async ({ page }) => {
   const item = (id: string, title: string): NotifyItem => ({
     id, ui: 'options', title, state: 'waiting', createdAt: Date.now() - 60_000, choices: [{ label: 'Yes' }, { label: 'No' }],
     source: { name: 'Other work', agent: 'Claude', session: { id: 'other', name: 'Other work' } },
@@ -2386,10 +2418,8 @@ test('the empty right side: its approvals tile counts what waits and opens it th
       instructionFiles: [], firstRun: false, cardsOn: { kind: 'any' }, thisMachine: { id: '6f1c2a40-0000-4000-8000-00000000mac1', name: 'studio' },
     },
   });
-  const tile = side.getByTestId('empty-side-approvals');
-  await expect(tile).toContainText('2Approvals waiting');
-  // The whole tile opens them, not only its button.
-  await tile.click({ position: { x: 10, y: 10 } });
+  await expect(side.getByRole('blockquote')).toHaveCount(0);
+  await side.getByRole('button', { name: '2 approvals waiting' }).click();
   const column = page.getByTestId('session-approval-overlay');
   await expect(column).toBeVisible();
   await expect(column).toContainText('Which photo goes on the banner?');

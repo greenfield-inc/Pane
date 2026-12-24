@@ -167,7 +167,7 @@ export function SessionWorkspacePanels({
   tileMaximized = false,
   onToggleTileMaximize,
 }: {
-  session: Pick<OrchestrationSessionRecord, 'id' | 'agent'>;
+  session: Pick<OrchestrationSessionRecord, 'id'>;
   agentPanel: ToolPanel; agentPanelIds: string[];
   /**
    * The sidebar's Overview: the Session's live board. Given the call that brings the stage back from
@@ -571,8 +571,8 @@ export function SessionWorkspacePanels({
 
   // The empty right split a Session draws while another Session's split is held.
   const emptySide = useMemo(
-    () => <SessionEmptySide sessionId={session.id} agent={session.agent} onAdd={tool => addTool(tool, placeholderId)} />,
-    [session.id, session.agent, addTool, placeholderId],
+    () => <SessionEmptySide sessionId={session.id} onAdd={tool => addTool(tool, placeholderId)} />,
+    [session.id, addTool, placeholderId],
   );
 
   // The sidebar's To-dos open in the split's To-dos tab, put back beside the conversation if it was moved away.

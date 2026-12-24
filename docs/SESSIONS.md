@@ -851,9 +851,10 @@ A Session opens on its conversation. A page, file or browser tab opened beside
 the chat makes a split to its right, and closing the last one closes the split.
 An open split holds across Sessions: another Session draws its own split at the
 same width, or an empty one, so the chat never moves on a switch. The empty one
-has **+**, ✕ and tiles that open a browser, a terminal or an agent there, from
-the same list as **+**. Its approvals tile turns amber, with a count and
-**Open**, while the Session has approvals waiting. Closing a split yourself closes it everywhere;
+has **+**, ✕, a quote that changes each day, and buttons that open a browser, a
+terminal or an agent there, from the same list as **+**. While the Session has
+approvals waiting, an amber button with their count takes the quote's place and
+opens the first. Closing a split yourself closes it everywhere;
 tiled Sessions keep their own.
 The panel button at the top right (or **Toggle Right Panel**) opens the right
 sidebar, which starts closed. Its tabs are **Overview**, which it opens on,
