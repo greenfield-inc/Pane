@@ -128,6 +128,11 @@ describe('relayBrowserPage', () => {
       .toEqual({ kind: 'web', src: ticket, address: 'report.html' });
   });
 
+  it('opens a port the computer has not checked yet', () => {
+    const unasked: ListeningPortsSnapshot = { ...on, ports: [{ port: 9000, pid: 4, process: 'docker', group: 'other', kind: 'tcp', unasked: true }] };
+    expect(relayBrowserPage('http://localhost:9000/', { ports: unasked }, 'panel-1', 'Studio Mac', null)).toMatchObject({ kind: 'loading' });
+  });
+
   it('says nothing listens before asking for an address', () => {
     expect(relayBrowserPage('http://localhost:4000/', { ports: off }, 'panel-1', 'Studio Mac', null))
       .toMatchObject({ kind: 'refused', port: 4000 });

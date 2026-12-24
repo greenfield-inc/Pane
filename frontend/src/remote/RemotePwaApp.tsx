@@ -3,7 +3,7 @@ import { setHostAccess, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import type { OrchestrationSessionSummary, OrchestrationSessionView } from '../../../shared/types/orchestrationSession';
-import { pausedMarkOf, type PanelActivationRequest, type ToolPanel, type ToolPanelType } from '../../../shared/types/panels';
+import { pausedMarkOf, type BrowserPanelState, type PanelActivationRequest, type ToolPanel, type ToolPanelType } from '../../../shared/types/panels';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus, RemotePwaAffordances } from '../../../shared/types/remoteDaemon';
 import type { Session } from '../types/session';
 import {
@@ -32,6 +32,7 @@ import { AgentFarmProfileDialog } from '../components/chatTab/AgentFarmProfileDi
 import type { ChatTabCreate } from '../../../shared/types/chatTab';
 import { refreshChatAgents, useChatAgentsStore } from '../stores/chatAgentsStore';
 import { useRemoteListeningPorts } from './hooks/useRemoteListeningPorts';
+import { PORTS_QUIET_INTERVAL_MS } from '../../../shared/types/listeningPorts';
 import { decodeRemoteConnectionCode } from '../../../shared/remoteClient/pairing';
 import { RemoteRuntimeAdapter, type RemoteProjectWithSessions } from './runtime/remoteRuntimeAdapter';
 import { loadRemoteProfiles, saveRemoteProfiles } from './runtime/remoteProfileStorage';
@@ -367,9 +368,18 @@ export function RemotePwaApp() {
   const deviceClient = useMemo(() => adapter && remoteDeviceClient(adapter, isNativeMobile() ? 'phone' : 'browser'), [adapter]);
   // A browser tab coming on screen shows the host's ports (a new tab lists them), so read them now.
   const browserPanelShown = selectedPanel?.type === 'browser' ? selectedPanel.id : null;
+  // SAFETY: The browser panel type discriminator establishes BrowserPanelState.
+  const listsPorts = browserPanelShown !== null && !(selectedPanel?.state.customState as BrowserPanelState | undefined)?.currentUrl;
   useEffect(() => {
-    if (browserPanelShown) refreshListeningPorts();
-  }, [browserPanelShown, refreshListeningPorts]);
+    if (!browserPanelShown) return;
+    refreshListeningPorts(listsPorts ? 'all' : undefined);
+    if (!listsPorts) return;
+    // A program that starts while the list is on screen is found out about too.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshListeningPorts('all');
+    }, PORTS_QUIET_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [browserPanelShown, listsPorts, refreshListeningPorts]);
 
   useEffect(() => {
     if (!selectedPanel || selectedPanel.type !== 'terminal') return;
@@ -1516,7 +1526,7 @@ export function RemotePwaApp() {
               {selectedPanel.type === 'browser' && adapter && (
                 // The page's own copy, or the host's stream while an agent acts on it.
                 <RemoteStreamedBrowser key={selectedPanel.id} adapter={adapter} panel={selectedPanel} hostName={activeProfile?.label ?? listeningPorts?.host ?? 'the computer'} ownCopy={onViewLive => (
-                  <RemoteBrowserPanel panel={selectedPanel} ports={listeningPorts} onRefreshPorts={refreshListeningPorts} onNavigate={url => navigateBrowser(selectedPanel, url)} onRequestAddress={requestPhoneAddress} onError={setActionError} onRelayAddress={isRelayComputer ? relayAddress : undefined} onViewLive={onViewLive} />
+                  <RemoteBrowserPanel panel={selectedPanel} ports={listeningPorts} onRefreshPorts={() => refreshListeningPorts('all')} onNavigate={url => navigateBrowser(selectedPanel, url)} onRequestAddress={requestPhoneAddress} onError={setActionError} onRelayAddress={isRelayComputer ? relayAddress : undefined} onViewLive={onViewLive} />
                 )} />
               )}
               {selectedPanel.type === 'explorer' && adapter && (

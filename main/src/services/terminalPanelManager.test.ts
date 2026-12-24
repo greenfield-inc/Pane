@@ -2799,6 +2799,48 @@ type AgentStatusAccess = {
   destroyTerminal(panelId: string, options?: { saveState?: boolean }): Promise<void> | void;
 };
 
+describe('TerminalPanelManager sign-in links', () => {
+  const printed = (scrollbackBuffer: string) => {
+    const manager = testAccess<AgentStatusAccess & Pick<TerminalPanelManager, 'printedSignInLinkTo'>>(new TerminalPanelManager());
+    const terminal = createTerminal();
+    terminal.scrollbackBuffer = scrollbackBuffer;
+    manager.terminals.set(terminal.panelId, terminal);
+    return (port: number, sessionId = terminal.sessionId) => manager.printedSignInLinkTo(sessionId, port);
+  };
+
+  it("finds the port a sign-in's answer comes back to, in this Pane's terminals only", () => {
+    // What gcloud prints, coloured and wrapped by the terminal inside the port.
+    const waits = printed('Your browser has been opened to visit:\r\n\r\n    \x1b[36mhttps://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A80\r\n85%2F&scope=openid\x1b[0m\r\n');
+    expect(waits(8085)).toBe(true);
+    expect(waits(80)).toBe(false);
+    expect(waits(8086)).toBe(false);
+    expect(waits(8085, 'another-pane')).toBe(false);
+  });
+
+  it('reads a link that is not encoded, and one to 127.0.0.1', () => {
+    expect(printed('https://login.example.com/authorize?redirect_uri=http://localhost:1455/auth/callback')(1455)).toBe(true);
+    expect(printed('https://login.example.com/authorize?redirect_uri=http%3a%2f%2f127.0.0.1%3a41234')(41234)).toBe(true);
+  });
+
+  it("takes no dev server's own address for a sign-in", () => {
+    expect(printed('  Local:   http://localhost:5173/\r\n')(5173)).toBe(false);
+  });
+
+  it('forgets a link that much output has followed, such as one a dev server logged', () => {
+    const link = 'GET https://login.example.com/authorize?redirect_uri=http://localhost:3000/callback\r\n';
+    expect(printed(link)(3000)).toBe(true);
+    expect(printed(`${link}${'compiled /page in 120 ms\r\n'.repeat(1_000)}`)(3000)).toBe(false);
+  });
+
+  it('reads a link a full-screen program shows', () => {
+    const manager = testAccess<AgentStatusAccess & Pick<TerminalPanelManager, 'printedSignInLinkTo'>>(new TerminalPanelManager());
+    const terminal = createTerminal();
+    terminal.alternateScreenBuffer = '\x1b[2J\x1b[HOpen https://login.example.com/authorize?redirect_uri=http://localhost:1455/auth';
+    manager.terminals.set(terminal.panelId, terminal);
+    expect(manager.printedSignInLinkTo(terminal.sessionId, 1455)).toBe(true);
+  });
+});
+
 describe('TerminalPanelManager latest output', () => {
   it('counts a terminal closing as output, so port reads notice its server is gone', async () => {
     // The fake shell pid may be a real process here: destroy must not read the process table or track it.

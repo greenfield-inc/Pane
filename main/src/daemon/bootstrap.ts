@@ -94,7 +94,7 @@ import { PaneError } from '../../../shared/paneError';
 import { appScratchDirectory, appScratchRoot } from '../services/archiveRetention';
 import { panePausedMark } from '../../../shared/types/panels';
 import { MACHINE_HEALTH_CHANGED_EVENT, MACHINE_HEALTH_FINISHED_CHANGED_EVENT, MACHINE_HEALTH_INVENTORY_CHANGED_EVENT, MACHINE_HEALTH_RESTART_PROCESS_CHANNEL, MACHINE_HEALTH_STOP_PROCESSES_CHANNEL, type LeakWarning } from '../../../shared/types/machineHealth';
-import type { PaneCommandRegistry } from './commandRegistry';
+import type { PaneCommandRegistry, PaneCommandValue } from './commandRegistry';
 import { syncRemoteTransportForMode } from './remoteTransportStartup';
 import { panelManager } from '../services/panelManager';
 import { pausedMarkOf, type TerminalPanelState } from '../../../shared/types/panels';
@@ -742,6 +742,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     // ask for a read while they are on screen (useListeningPorts).
     watched: () => [remoteTransportController.getServer(), workspaceHost].some(server => server?.hasEventSubscriber('ports:changed')),
     probes: portProbes,
+    awaitsSignIn: (sessionId, port) => terminalPanelManager.printedSignInLinkTo(sessionId, port),
     onChange: snapshot => {
       latestPorts = snapshot;
       publishPorts();
@@ -793,9 +794,13 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const publishPorts = () => {
     if (latestPorts) getPaneEventSink().send('ports:changed', phonePreviews.decorate(latestPorts));
   };
-  commandRegistry.register('ports:list', async () => phonePreviews.decorate(await listeningPortMonitor.refresh()));
+  // `all`: a Ports list is on screen, so programs Pane did not start are probed too.
+  commandRegistry.register('ports:list', async (ask: PaneCommandValue) => phonePreviews.decorate(await listeningPortMonitor.refresh(ask === 'all' ? 'all' : undefined)));
   // A phone opening a web port; its address arrives with the next ports:changed.
-  commandRegistry.register('ports:phone-address', async (port: number) => { await phonePreviews.request(port); });
+  commandRegistry.register('ports:phone-address', async (port: number) => {
+    await listeningPortMonitor.open(port);
+    await phonePreviews.request(port);
+  });
 
   let paneDaemonServer: PaneDaemonServer | null = null;
   // Phone access through Pane's relays (QR pairing); idle until turned on in Remote Access.

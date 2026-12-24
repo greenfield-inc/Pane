@@ -99,6 +99,8 @@ const FINAL_LOGGED_SESSION_ID_READ_MS = 1000;
 const AGENT_STATUS_POLL_MS = 500; // cadence for re-deriving blocked/working/done from the live screen
 /** After a script run by Pane's own shell program is seen holding the foreground, check again this often. */
 const PROGRAM_EXIT_RECHECK_MS = 5_000;
+/** How much of a terminal's latest output is searched for a sign-in link; the longest links are a few thousand characters. */
+const SIGN_IN_LINK_WINDOW = 16_000;
 /** On Windows each look for a reported program's exit reads the process table, so quiet tabs are asked less and less often. */
 const PROGRAM_EXIT_RECHECK_MAX_MS = 60_000;
 /** How often Pane checks that the owners of OSC 7577 resume records are still running. */
@@ -3068,6 +3070,18 @@ export class TerminalPanelManager extends EventEmitter {
 
   getLastOutputAt(panelId: string): string | undefined {
     return this.terminals.get(panelId)?.lastOutputAt?.toISOString();
+  }
+
+  /**
+   * Whether a terminal of this Pane just printed a sign-in link whose answer comes back to `port` on this
+   * computer. A sign-in waits right below its link; an older link is an app's own, such as one its dev server logged.
+   */
+  printedSignInLinkTo(sessionId: string, port: number): boolean {
+    const link = new RegExp(`redirect_ur[il]=http(?::|%3A)(?:/|%2F){2}(?:localhost|127\\.0\\.0\\.1|\\[::1\\]|%5B%3A%3A1%5D)(?::|%3A)${port}(?!\\d)`, 'iu');
+    return [...this.terminals.values()].some(terminal => terminal.sessionId === sessionId
+      // A long link wraps across the terminal's lines.
+      && [terminal.scrollbackBuffer, terminal.alternateScreenBuffer].some(output =>
+        link.test(this.stripAnsiSequences(output.slice(-SIGN_IN_LINK_WINDOW)).replace(/\s+/gu, ''))));
   }
 
   /** When any terminal last printed or exited, in ms since the epoch; 0 when none has. */
