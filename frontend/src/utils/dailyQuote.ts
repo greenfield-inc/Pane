@@ -49,6 +49,8 @@ export const QUOTES: readonly Quote[] = [
   { text: "I quickly realized I didn't like reading other people's code.", who: 'Yohei Nakajima', handle: 'yoheinakajima', source: 'https://www.cognitiverevolution.ai/ai-agents-vc-insights-on-ai-and-building-in-public-with-yohei-nakajima-creator-of-babyagi' },
   // MLOps Community podcast #370, April 2026
   { text: 'It was never true that if you doubled an engineering team, you doubled output.', who: 'Mihail Eric', handle: 'mihail_eric', source: 'https://home.mlops.community/public/videos/the-modern-software-engineer' },
+  // AI Engineer World's Fair 2025 talk (automatic transcript)
+  { text: 'May your vibes be immaculate.', who: 'Ian Butler', handle: 'KinglyCrow', source: 'https://ai.engineer/talks/g03m-WFEu1U-improve-your-vibe-coding' },
   // MLOps Community podcast, 2026
   { text: "Nobody knows what's happening six months from now in the AI field.", who: 'David Soria Parra', handle: 'dsp_', source: 'https://home.mlops.community/home/videos/what-an-anthropic-engineer-thinks-about-mcp' },
   // article, October 2026
