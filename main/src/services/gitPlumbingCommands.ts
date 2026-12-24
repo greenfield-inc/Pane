@@ -237,6 +237,38 @@ async function submoduleWork(cwd: string, runner: GitRunner): Promise<string | u
   return undefined;
 }
 
+/**
+ * A file git was told to skip (skip-worktree or assume-unchanged) that was edited all the same, or
+ * undefined. Status, `git add` and a snapshot leave such edits out without a word.
+ */
+async function hiddenEdit(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  const { stdout } = await runner.execFile('git', ['ls-files', '-v', '--stage', '-z'], cwd, { silent: true, timeout: 30_000 });
+  for (const entry of stdout.split('\0')) {
+    const flagged = /^[Sa-z] 100\d+ ([0-9a-f]+) 0\t([\s\S]+)$/.exec(entry);
+    // A sparse checkout flags the files it leaves out: nothing there to lose.
+    if (!flagged || !await directoryExists(`${cwd}/${flagged[2]}`, runner.wslContext)) continue;
+    const same = async (...options: string[]) => (await runner.execFile('git', ['hash-object', ...options, '--', flagged[2]], cwd, { silent: true, timeout: 30_000 })).stdout.trim() === flagged[1];
+    // With core.autocrlf, git converts line endings first, so a file committed with Windows ones matches only as it is.
+    if (!await same() && !await same('--no-filters')) return flagged[2];
+  }
+  return undefined;
+}
+
+const OPERATIONS = { 'rebase-merge': 'rebase', 'rebase-apply': 'rebase', MERGE_HEAD: 'merge', CHERRY_PICK_HEAD: 'cherry-pick', REVERT_HEAD: 'revert' } as const;
+
+/** Work in this worktree that a move to another computer can't carry, as a sentence with what to do, or undefined. Rejects when git can't answer. */
+export async function workMoveLeavesOut(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  const submodule = await submoduleWork(cwd, runner);
+  if (submodule) return `${submodule} Commit and push there first.`;
+  for (const [name, operation] of Object.entries(OPERATIONS)) {
+    if (await directoryExists(await ownGitPath(cwd, name, runner), runner.wslContext)) return `A ${operation} is in progress in it. Finish or abort it.`;
+  }
+  const hidden = await hiddenEdit(cwd, runner);
+  if (hidden) return `${hidden} was edited, but git was told to skip it (skip-worktree or assume-unchanged). Undo the edit, or let git see it: git update-index --no-skip-worktree --no-assume-unchanged ${hidden}`;
+  const inside = await workInside(cwd, runner);
+  return inside && `${inside} Commit it there on a branch, or remove that worktree.`;
+}
+
 /** Every worktree git has a record of in this repository, as git writes their paths. */
 export async function listWorktreePaths(cwd: string, runner: Pick<CommandRunner, 'execFile'>): Promise<string[]> {
   // Without `-z`, which needs git 2.36.
@@ -244,14 +276,15 @@ export async function listWorktreePaths(cwd: string, runner: Pick<CommandRunner,
   return stdout.split(/\r?\n/).filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length));
 }
 
-/** Work in one worktree's own git folder, which goes with it, as a sentence, or undefined. */
+/** Work in one worktree that git's status of it leaves out, as a sentence, or undefined. */
 async function gitFolderWork(cwd: string, runner: GitRunner): Promise<string | undefined> {
   const submodule = await submoduleWork(cwd, runner);
   if (submodule) return submodule;
   if (await directoryExists(await ownGitPath(cwd, 'rebase-merge', runner), runner.wslContext) || await directoryExists(await ownGitPath(cwd, 'rebase-apply', runner), runner.wslContext)) {
     return 'A rebase is in progress in it. Archiving ends the rebase and deletes any changes git set aside for it.';
   }
-  return undefined;
+  const hidden = await hiddenEdit(cwd, runner);
+  return hidden && `${hidden} was edited, but git was told to skip it, so it doesn't count as a change.`;
 }
 
 /** Says so when this worktree is on a commit that no branch or other reference holds. */
@@ -262,16 +295,9 @@ async function commitsOnNoBranch(cwd: string, runner: GitRunner): Promise<string
   return 'Its latest commits are on no branch, so Restore can\'t bring them back.';
 }
 
-/**
- * Why removing this worktree would delete work that Restore can't bring back though its files look
- * clean, as a sentence for the person, or undefined. Rejects when git can't answer. Its commits are
- * safe, on a branch or not: archiving keeps them (archivedCheckout.ts).
- */
-export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<string | undefined> {
+/** Work in a git worktree inside this one, such as the ones Claude Code makes for its own agents in `.claude/worktrees`, as a sentence, or undefined. */
+async function workInside(cwd: string, runner: GitRunner): Promise<string | undefined> {
   const run = async (args: string[], at = cwd) => (await runner.execFile('git', args, at, { silent: true, timeout: 30_000 })).stdout.trim();
-  const own = await gitFolderWork(cwd, runner);
-  if (own) return own;
-  // Such as the ones Claude Code makes for its own agents in `.claude/worktrees`.
   const top = await run(['rev-parse', '--show-toplevel']);
   for (const inside of await listWorktreePaths(cwd, runner)) {
     if (!inside.startsWith(`${top}/`) || !await directoryExists(inside, runner.wslContext)) continue;
@@ -281,6 +307,15 @@ export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<stri
     if (work) return `Another git worktree inside it, ${name}, is deleted with it. ${work}`;
   }
   return undefined;
+}
+
+/**
+ * Why removing this worktree would delete work that Restore can't bring back though its files look
+ * clean, as a sentence for the person, or undefined. Rejects when git can't answer. Its commits are
+ * safe, on a branch or not: archiving keeps them (archivedCheckout.ts).
+ */
+export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  return await gitFolderWork(cwd, runner) ?? workInside(cwd, runner);
 }
 
 /**

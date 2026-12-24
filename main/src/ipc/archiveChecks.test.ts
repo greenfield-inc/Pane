@@ -111,6 +111,7 @@ describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
     ['has a stash in a submodule', () => { const lib = submodule(); fs.writeFileSync(path.join(lib, 'draft.txt'), 'draft'); git(lib, 'stash', '-q', '-u'); }, 'Pane can\'t find the latest commits of the git submodule lib in it on a remote.'],
     ['has such a commit in a submodule whose folder was removed', () => { git(submodule(), 'commit', '-q', '--allow-empty', '-m', 'only here'); git(worktree, 'submodule', 'deinit', '-q', '-f', 'lib'); }, 'Pane can\'t find the latest commits of a git submodule that was set up in it on a remote.'],
     ['has a nested repository added by mistake', () => { git(worktree, 'init', '-q', 'nested'); git(path.join(worktree, 'nested'), 'commit', '-q', '--allow-empty', '-m', 'inner'); git(worktree, 'add', 'nested'); git(worktree, 'commit', '-qm', 'Add nested'); }, 'Pane can\'t find the latest commits of the git submodule nested in it on a remote.'],
+    ['has an edit to a file git was told to skip', () => { fs.writeFileSync(path.join(worktree, 'settings.yml'), 'shared'); git(worktree, 'add', 'settings.yml'); git(worktree, 'commit', '-qm', 'Settings'); git(worktree, 'update-index', '--assume-unchanged', 'settings.yml'); fs.writeFileSync(path.join(worktree, 'settings.yml'), 'my settings'); }, 'settings.yml was edited, but git was told to skip it'],
     ['is in the middle of a rebase', () => pauseRebase(worktree), 'A rebase is in progress in it.'],
     ['has a worktree inside it with uncommitted changes', () => fs.writeFileSync(path.join(agentWorktree('-b', 'agent'), 'draft.txt'), 'draft'), 'Another git worktree inside it, .claude/worktrees/agent, has uncommitted changes.'],
     ['has a worktree inside it with commits that are on no branch', () => { git(agentWorktree('--detach'), 'commit', '-q', '--allow-empty', '-m', 'only here'); }, 'Another git worktree inside it, .claude/worktrees/agent, is deleted with it. Its latest commits are on no branch'],
@@ -128,6 +129,7 @@ describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
 
   it.each([
     ['whose submodule was never set up', () => undefined],
+    ['with a skipped file that has Windows line endings and wasn\'t edited', () => { fs.writeFileSync(path.join(worktree, 'run.bat'), 'echo\r\n'); git(worktree, '-c', 'core.autocrlf=false', 'add', 'run.bat'); git(worktree, 'commit', '-qm', 'Script'); git(worktree, 'config', 'core.autocrlf', 'true'); git(worktree, 'update-index', '--skip-worktree', 'run.bat'); }],
     ['whose submodule has nothing of its own', () => { submodule(); }],
     ['with a submodule .gitmodules doesn\'t name, never set up', () => { git(worktree, 'rm', '-q', '--cached', '.gitmodules'); fs.rmSync(path.join(worktree, '.gitmodules')); git(worktree, 'commit', '-qm', 'Forget .gitmodules'); }],
     ['whose commits are on no branch', () => { git(worktree, 'checkout', '-q', '--detach'); commit('only here'); }],

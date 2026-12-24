@@ -38,7 +38,6 @@ import { sessionWorkspacePath } from '../sessionWorkspace';
 import { terminalPanelManager } from '../terminalPanelManager';
 import { databaseService } from '../database';
 import { locateConversation } from './conversations';
-import { workOnlyHere } from '../gitPlumbingCommands';
 import { createBundle, createSnapshot, ignoredPaths, putBackRef, snapshotMatches } from './gitSnapshot';
 import { agentFarmProfiles, cliVersion, type TargetPreflight, type TargetStatus } from './importer';
 import { heldBackChecks, sessionApprovals, tabAgentFarmLaunch, type SessionApprovals } from './rules';
@@ -54,9 +53,10 @@ import { settleAfterFreeze, TargetAnswerError, type FreezeOutcome, type FreezeWa
 import { listSessionFolder } from './sessionFolder';
 import { FileVersions } from '../../database/fileVersions';
 import { packageFile, sendFile, writeResultSchema, type ChunkSender, type WriteRequest } from './transfer';
+import { CommandRunner } from '../../utils/commandRunner';
+import { workMoveLeavesOut, workOnlyHere } from '../gitPlumbingCommands';
 import { ownsRemovableWorktree } from '../../utils/owns-removable-worktree';
 import { windowsProgramToStart } from '../../utils/windowsProgram';
-import { CommandRunner } from '../../utils/commandRunner';
 
 const run = promisify(execFile);
 const POLL_MS = 1_000;
@@ -412,7 +412,7 @@ export class MoveCoordinator {
         checks.push({ id: `diverged:${pane.id}`, level: 'block', title: `Branch ${pane.branch} has diverged on ${target}`, detail: `It exists there with ${count ?? 'some'} commit${count === '1' ? '' : 's'} this machine doesn't have. Push or delete branch ${pane.branch} on ${target}, then check again.` });
       }
     }
-    checks.push(...this.heldBackChecks(record));
+    checks.push(...this.heldBackChecks(record), ...await this.leftOutChecks(record));
     // Tabs as the person counts them: terminals and chats (Explorer and Diff come along on their own).
     const tabCount = manifest.panes.reduce((sum, pane) => sum + pane.tabs.filter(tab => tab.type === 'terminal' || tab.type === 'chat').length, 0);
     const bytes = await this.estimate(manifest);
@@ -422,6 +422,18 @@ export class MoveCoordinator {
   private heldBackChecks(record: OrchestrationSessionRecord, stopped = false): SessionMoveCheck[] {
     const tabs = this.tabsOf(record).map(tab => ({ panelId: tab.panel.id, title: tab.panel.title, running: tab.running, queued: queuedMessages(tab.panel) }));
     return heldBackChecks(this.approvalsOf(record), tabs, stopped);
+  }
+
+  /** Panes with work the snapshot would leave out: the move would say it all arrived, and this machine's copy goes after it. */
+  private async leftOutChecks(record: OrchestrationSessionRecord): Promise<SessionMoveCheck[]> {
+    const checks = await Promise.all(this.memberPaneIds(record).map(async (paneId): Promise<SessionMoveCheck[]> => {
+      const pane = this.services.sessionManager.getSession(paneId);
+      if (!pane?.worktreePath || !fs.existsSync(pane.worktreePath)) return [];
+      const reason = await workMoveLeavesOut(pane.worktreePath, new CommandRunner({ path: pane.worktreePath }))
+        .catch(error => `Pane couldn't check its folder (${reasonOf(error)}).`);
+      return reason ? [{ id: `left-out:${paneId}`, level: 'block', title: `Pane “${pane.name}” has work a move can't carry`, detail: `${reason} Then check again.` }] : [];
+    }));
+    return checks.flat();
   }
 
   private async estimate(manifest: MoveManifest): Promise<number> {
@@ -454,8 +466,8 @@ export class MoveCoordinator {
     const preflight = await this.check({ sessionId, target, computerId });
     if (!preflight.ready) {
       const block = preflight.checks.find(check => check.level === 'block');
-      // Open approvals and waiting messages are this Session's, not the target's.
-      const here = block?.id === 'approvals' || block?.id.startsWith('queue:');
+      // Open approvals, waiting messages and work a move can't carry are this Session's, not the target's.
+      const here = block?.id === 'approvals' || block?.id.startsWith('queue:') || block?.id.startsWith('left-out:');
       throw new PaneError('ERR_MOVE_NOT_READY', here ? `The Session can't move yet: ${block?.title}.` : `${target} isn't ready: ${block?.title ?? 'a check failed'}.`, here ? block?.detail ?? 'Check again.' : 'Fix what the dialog lists, then move again.');
     }
     const record = await this.manager().get({ sessionId });
@@ -642,7 +654,7 @@ export class MoveCoordinator {
     await fs.promises.mkdir(job.outDir, { recursive: true });
     const record = await this.manager().get({ sessionId: job.record.id });
     // Asked again once every tab stopped: Stop now can leave a queue, and an approval can open while turns end.
-    const held = this.heldBackChecks(record, true).find(check => check.level === 'block');
+    const held = [...this.heldBackChecks(record, true), ...await this.leftOutChecks(record)].find(check => check.level === 'block');
     if (held) throw new PaneError('ERR_MOVE_HELD_BACK', `${held.title}, so the Session didn't move.`, held.detail ?? 'Check again.');
     // The held cards leave this machine now, those its tabs posted since the hold too; one answered
     // meanwhile stays here, with its answer. What leaves is saved first, so a restart here can put it back.
