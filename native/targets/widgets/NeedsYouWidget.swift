@@ -29,11 +29,14 @@ private struct NeedsContent {
   var working: Int { snapshot.counts.working ?? snapshot.working.count }
   var ready: Int { snapshot.counts.ready ?? snapshot.ready.count }
   var freshness: Freshness? { snapshot.freshness(now: now) }
-  var allClear: Bool { waiting.isEmpty }
+  /// Nothing waits, and the phone knows it: every computer said so within the hour.
+  var allClear: Bool { needs == 0 && snapshot.counts.needs != nil && !snapshot.isStale(now: now) }
+  /// Nothing is known to wait, but something may: why, in place of "All clear".
+  var unsure: UnsureNote? { needs > 0 || allClear ? nil : snapshot.unsure ?? UnsureNote.outOfDate }
 
   /// "Pane, Needs you. 2 waiting. Updated 3 minutes ago."
   var headerSpoken: String {
-    var parts = [allClear ? "Pane, Needs you. All clear." : "Pane, Needs you. \(needs) waiting."]
+    var parts = [allClear ? "Pane, Needs you. All clear." : "Pane, Needs you. \(unsure?.text ?? "\(needs) waiting")."]
     if let freshness { parts.append(freshness.spoken) }
     return parts.joined(separator: " ")
   }
@@ -72,7 +75,7 @@ struct NeedsYouWidgetView: View {
 }
 
 /// The header all the larger sizes share: "Needs you" with the amber count,
-/// or "All clear" when nothing waits.
+/// or "All clear" when every computer said that nothing waits.
 private struct NeedsHeader: View {
   let content: NeedsContent
 
@@ -82,7 +85,7 @@ private struct NeedsHeader: View {
       title: ready && content.allClear ? "All clear" : "Needs you",
       titleURL: ready ? PaneLinks.needs : PaneLinks.home,
       titleSpoken: ready ? content.headerSpoken : "Pane, Needs you. Loading.",
-      chip: ready && !content.allClear ? "\(content.needs)" : nil,
+      chip: ready && content.needs > 0 ? "\(content.needs)" : nil,
       chipSpoken: "\(needYouText(content.needs)). Opens Needs you.",
       freshness: content.freshness
     )
@@ -227,15 +230,16 @@ private struct NeedsSmall: View {
         } else {
           HStack(spacing: 7) {
             PaneLogo()
-            Text("All clear")
+            Text(content.allClear ? "All clear" : "Needs you")
               .font(look.font(.title))
               .foregroundStyle(look.text)
               .lineLimit(1)
           }
           .frame(height: Metrics.headerHeight)
-          Text(content.working > 0 ? "\(content.working) working" : "Nothing needs you")
+          Text(content.unsure?.text ?? (content.working > 0 ? "\(content.working) working" : "Nothing needs you"))
+            .privacySensitive(content.unsure != nil)
             .font(look.font(.body))
-            .foregroundStyle(look.muted)
+            .foregroundStyle(content.unsure == nil ? look.muted : look.needs)
             .lineLimit(2)
             .padding(.top, Metrics.headerGap)
         }
@@ -312,20 +316,27 @@ private struct NeedsMedium: View {
   }
 }
 
-/// Nothing waits: the working Panes take the space, or one line says so.
+/// Nothing is known to wait: the working Panes take the space, or one line says
+/// so. When a computer didn't answer, a line under them says that.
 private struct AllClearLines: View {
   let content: NeedsContent
   let limit: Int
 
   var body: some View {
-    let rows = Array(content.snapshot.working.prefix(limit))
+    let unsure = content.unsure
+    let rows = Array(content.snapshot.working.prefix(unsure == nil ? limit : limit - 1))
     if rows.isEmpty {
-      CenterMessage(title: "Nothing needs you")
+      CenterMessage(title: unsure?.text ?? "Nothing needs you")
+        .privacySensitive(unsure != nil)
     } else {
       ForEach(Array(rows.enumerated()), id: \.offset) { item in
         WorkingLine(row: item.element, now: content.now, divider: item.offset > 0)
       }
       Filler()
+      if let unsure {
+        FooterText(text: unsure.text, amber: true)
+          .privacySensitive()
+      }
     }
   }
 }
@@ -440,7 +451,7 @@ struct QuestionRow: View {
 
 // MARK: - Lock screen
 
-/// Beside the date: "2 need you", or "All clear".
+/// Beside the date: "2 need you", "All clear", or why the phone can't say.
 private struct NeedsInline: View {
   let content: NeedsContent
 
@@ -448,7 +459,7 @@ private struct NeedsInline: View {
     switch content.snapshot.state {
     case .unpaired: Text("Pair a computer")
     case .loading: Text("Pane")
-    case .ready: Text(content.allClear ? "All clear" : needYouText(content.needs))
+    case .ready: Text(content.allClear ? "All clear" : content.unsure?.locked ?? needYouText(content.needs))
     }
   }
 }
@@ -468,7 +479,10 @@ private struct NeedsRectangular: View {
         Text("Pane").font(.headline).widgetAccentable()
         Text("Loading").font(.caption)
       case .ready:
-        if !content.allClear {
+        if let unsure = content.unsure {
+          Text(unsure.locked).font(.headline).lineLimit(1).minimumScaleFactor(0.8).widgetAccentable()
+          Text("Something may need you").font(.caption).lineLimit(1)
+        } else if !content.allClear {
           Text(needYouText(content.needs)).font(.headline).lineLimit(1).widgetAccentable()
           if content.working > 0 {
             Text("\(content.working) working").font(.caption).lineLimit(1)
@@ -484,15 +498,15 @@ private struct NeedsRectangular: View {
   }
 }
 
-/// The count over "need you".
+/// The count over "need you", or a dash when the phone can't vouch for a zero.
 private struct NeedsCircular: View {
   let content: NeedsContent
 
   var body: some View {
     CircularCount(
-      value: content.snapshot.state == .ready ? "\(content.needs)" : nil,
+      value: content.snapshot.state == .ready ? (content.unsure == nil ? "\(content.needs)" : "–") : nil,
       caption: content.needs == 1 ? "needs you" : "need you",
-      spoken: content.snapshot.state == .ready ? "\(needYouText(content.needs))." : "Pane."
+      spoken: content.snapshot.state == .ready ? "\(content.unsure?.locked ?? needYouText(content.needs))." : "Pane."
     )
   }
 }

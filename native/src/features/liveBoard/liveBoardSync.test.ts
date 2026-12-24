@@ -16,7 +16,7 @@ const T0 = Date.parse('2026-12-02T09:04:00Z');
 const MIN = 60_000;
 
 const snapshot = (working: number, updatedAt: number): WidgetSnapshot => ({
-  version: 1, updatedAt, state: 'ready', unreachable: null,
+  version: 1, updatedAt, state: 'ready', unreachable: null, unsure: null,
   counts: { all: 3, needs: 0, working, ready: 0, pinned: 0 },
   machines: [{ key: 'box', name: 'studio-mac', color: { light: '#000', dark: '#fff' }, reachable: true, label: '', labelNeeds: false, strip: null, link: 'pane://machine/box' }],
   pinned: [], recent: [], working: [], ready: [], menu: [], lastOpened: null, topPin: null, waiting: [],

@@ -65,6 +65,15 @@ struct MachineLine: Equatable {
   var link: URL
 }
 
+/// Set while nothing is known to wait but a computer didn't say: what Needs you
+/// says in place of "All clear". `locked` names no computer, for the lock screen.
+struct UnsureNote: Equatable {
+  var text: String
+  var locked: String
+
+  static let outOfDate = UnsureNote(text: "Not up to date", locked: "Not up to date")
+}
+
 /// Set when the phone has no fresh data from the computer most rows are on.
 struct UnreachableNote: Equatable {
   var name: String
@@ -94,6 +103,7 @@ struct WidgetSnapshot: Equatable {
   var state: State
   var unreachable: UnreachableNote?
   var counts: PaneCounts
+  var unsure: UnsureNote?
   var machines: [MachineLine]
   var pinned: [PaneRow]
   var recent: [PaneRow]
@@ -109,6 +119,7 @@ struct WidgetSnapshot: Equatable {
     state: .loading,
     unreachable: nil,
     counts: PaneCounts(),
+    unsure: nil,
     machines: [],
     pinned: [],
     recent: [],
@@ -283,6 +294,14 @@ extension UnreachableNote: Decodable {
   }
 }
 
+extension UnsureNote: Decodable {
+  init(from decoder: Decoder) throws {
+    let fields = try decoder.container(keyedBy: Field.self)
+    text = fields.text("text") ?? UnsureNote.outOfDate.text
+    locked = fields.text("locked") ?? UnsureNote.outOfDate.locked
+  }
+}
+
 extension PaneCounts: Decodable {
   init(from decoder: Decoder) throws {
     let fields = try decoder.container(keyedBy: Field.self)
@@ -303,6 +322,7 @@ extension WidgetSnapshot: Decodable {
     state = fields.text("state").flatMap(State.init(rawValue:)) ?? .loading
     unreachable = fields.value("unreachable", as: UnreachableNote.self)
     counts = fields.value("counts", as: PaneCounts.self) ?? PaneCounts()
+    unsure = fields.value("unsure", as: UnsureNote.self)
     machines = fields.list("machines", of: MachineLine.self)
     pinned = fields.list("pinned", of: PaneRow.self)
     recent = fields.list("recent", of: PaneRow.self)

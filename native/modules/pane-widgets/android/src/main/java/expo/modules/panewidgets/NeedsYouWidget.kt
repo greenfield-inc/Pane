@@ -59,8 +59,16 @@ private fun NeedsYou(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayout) 
   }
 }
 
-/** How many wait: Home's count, or the list's length when the phone can't vouch for the count. */
-private fun waitingCount(snapshot: WidgetSnapshot): Int = snapshot.counts.needs ?: snapshot.waiting.size
+/** How many are known to wait: Home's count, or the list's length when the phone can't vouch for the count. */
+private fun waitingCount(snapshot: WidgetSnapshot): Int = maxOf(snapshot.counts.needs ?: 0, snapshot.waiting.size)
+
+/** Nothing waits, and the phone knows it: every computer said so within the hour. */
+private fun allClear(snapshot: WidgetSnapshot, freshness: Freshness): Boolean =
+  waitingCount(snapshot) == 0 && snapshot.counts.needs != null && !freshness.stale
+
+/** Nothing is known to wait, but something may: why, in place of "All clear". Null when there is an answer. */
+private fun unsureText(snapshot: WidgetSnapshot, freshness: Freshness): String? =
+  if (waitingCount(snapshot) > 0 || allClear(snapshot, freshness)) null else snapshot.unsure ?: "Not up to date"
 
 private fun workingCount(snapshot: WidgetSnapshot): Int = snapshot.counts.working ?: snapshot.working.size
 
@@ -75,6 +83,7 @@ private fun footerText(snapshot: WidgetSnapshot, freshness: Freshness, withReady
   val unreachable = snapshot.unreachable
   if (unreachable != null) return unreachable.note
   if (freshness.stale) return "Answers are off until it updates."
+  unsureText(snapshot, freshness)?.let { return it }
   val parts = ArrayList<String>()
   if (snapshot.waiting.size > 1) parts.add("+${snapshot.waiting.size - 1} more")
   if (workingCount(snapshot) > 0) parts.add("${workingCount(snapshot)} working")
@@ -94,11 +103,12 @@ internal fun questionSpoken(question: Question, now: Long): String =
 private fun NeedsHeader(snapshot: WidgetSnapshot, now: Long, short: Boolean) {
   val freshness = freshnessOf(snapshot, now, short)
   val count = waitingCount(snapshot)
-  val allClear = snapshot.waiting.isEmpty() && count == 0
+  val clear = allClear(snapshot, freshness)
+  val waiting = unsureText(snapshot, freshness) ?: "$count waiting"
   WidgetHeader(
-    title = if (allClear) "All clear" else "Needs you",
+    title = if (clear) "All clear" else "Needs you",
     link = Links.NEEDS,
-    spoken = if (allClear) "Pane, Needs you. All clear. ${freshness.spoken}" else "Pane, Needs you. $count waiting. ${freshness.spoken}",
+    spoken = if (clear) "Pane, Needs you. All clear. ${freshness.spoken}" else "Pane, Needs you. $waiting. ${freshness.spoken}",
     freshness = freshness,
     chip = if (count > 0) {
       { NeedsChip(count.toString(), "Needs you, $count. Opens Needs you.") }
@@ -110,7 +120,8 @@ private fun NeedsHeader(snapshot: WidgetSnapshot, now: Long, short: Boolean) {
 
 /**
  * 2x2: the count in big amber digits beside "need you", then who asks first and what. One tap
- * target, opens Needs you. With nothing waiting it says "All clear" and how many are working.
+ * target, opens Needs you. With nothing waiting it says "All clear" and how many are working, or
+ * why the phone can't say so.
  */
 @Composable
 private fun NeedsSmall(snapshot: WidgetSnapshot, now: Long) {
@@ -118,12 +129,13 @@ private fun NeedsSmall(snapshot: WidgetSnapshot, now: Long) {
   val count = waitingCount(snapshot)
   val first = snapshot.waiting.firstOrNull()
   val working = workingCount(snapshot)
+  val unsure = unsureText(snapshot, freshness)
   val foot = when {
     snapshot.unreachable != null -> freshness.text
-    working > 0 && count > 0 -> "$working working · ${freshness.text}"
+    working > 0 && (count > 0 || unsure != null) -> "$working working · ${freshness.text}"
     else -> freshness.text
   }
-  WidgetFrame(WidgetLayout.Small, Links.NEEDS, "Needs you, $count. ${freshness.spoken} Opens Needs you.") {
+  WidgetFrame(WidgetLayout.Small, Links.NEEDS, "Needs you, ${unsure ?: count}. ${freshness.spoken} Opens Needs you.") {
     Column(modifier = GlanceModifier.fillMaxSize()) {
       if (count > 0) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -140,11 +152,11 @@ private fun NeedsSmall(snapshot: WidgetSnapshot, now: Long) {
           Text(first.question, style = type(Ink.text, 13, FontWeight.Medium), maxLines = 2)
         }
       } else {
-        TitleMark("All clear", link = null, spoken = "")
+        TitleMark(if (unsure == null) "All clear" else "Needs you", link = null, spoken = "")
         Spacer(GlanceModifier.height(6.dp))
         Text(
-          if (working > 0) "$working working" else "Nothing needs you",
-          style = type(Ink.muted, 14),
+          unsure ?: if (working > 0) "$working working" else "Nothing needs you",
+          style = type(if (unsure == null) Ink.muted else Palette.amber.solid, 14),
           maxLines = 2,
         )
       }
@@ -163,6 +175,7 @@ private fun NeedsMedium(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayou
   val cover = layout == WidgetLayout.Cover
   val freshness = freshnessOf(snapshot, now, short = cover)
   val first = snapshot.waiting.firstOrNull()
+  val unsure = unsureText(snapshot, freshness)
   val foot = footerText(snapshot, freshness, withReady = !cover)
   WidgetFrame(layout) {
     Column(modifier = GlanceModifier.fillMaxSize()) {
@@ -173,14 +186,16 @@ private fun NeedsMedium(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayou
         Spacer(GlanceModifier.defaultWeight())
         if (foot != null) Footnote(foot)
       } else if (snapshot.working.isEmpty()) {
-        CenteredMessage(GlanceModifier.defaultWeight().fillMaxWidth(), "Nothing needs you", null)
+        CenteredMessage(GlanceModifier.defaultWeight().fillMaxWidth(), unsure ?: "Nothing needs you", null)
       } else {
-        val rows = snapshot.working.take(3)
+        val lines = if (unsure == null) 3 else 2
+        val rows = snapshot.working.take(lines)
         rows.forEachIndexed { index, row ->
           if (index > 0) Hairline()
           PaneLine(row, now, GlanceModifier.defaultWeight().fillMaxWidth())
         }
-        repeat(3 - rows.size) { Spacer(GlanceModifier.defaultWeight()) }
+        repeat(lines - rows.size) { Spacer(GlanceModifier.defaultWeight()) }
+        if (unsure != null) Footnote(unsure, amber = true)
       }
     }
   }
@@ -191,19 +206,21 @@ private fun NeedsMedium(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayou
 private fun NeedsLarge(snapshot: WidgetSnapshot, now: Long, layout: WidgetLayout) {
   val freshness = freshnessOf(snapshot, now, short = false)
   val nothing = snapshot.waiting.isEmpty() && snapshot.working.isEmpty() && snapshot.ready.isEmpty()
+  val unsure = unsureText(snapshot, freshness)
   WidgetFrame(layout) {
     Column(modifier = GlanceModifier.fillMaxSize()) {
       NeedsHeader(snapshot, now, short = false)
       Spacer(GlanceModifier.height(5.dp))
       if (nothing) {
-        CenteredMessage(GlanceModifier.defaultWeight().fillMaxWidth(), "Nothing needs you", null)
+        CenteredMessage(GlanceModifier.defaultWeight().fillMaxWidth(), unsure ?: "Nothing needs you", null)
       } else {
         LazyColumn(modifier = GlanceModifier.defaultWeight().fillMaxWidth()) {
           waitingItems(snapshot, now)
           agentItems(snapshot, now)
         }
       }
-      StateFootnote(snapshot, freshness)
+      // With nothing listed, the message above already says why.
+      if (!nothing || unsure == null) StateFootnote(snapshot, freshness)
     }
   }
 }
@@ -229,11 +246,12 @@ private fun NeedsWide(snapshot: WidgetSnapshot, now: Long) {
 /** In the scrolling sizes the list already shows the counts, so the footer only speaks up when the data can't be trusted. */
 @Composable
 private fun StateFootnote(snapshot: WidgetSnapshot, freshness: Freshness) {
-  if (snapshot.unreachable == null && !freshness.stale) return
+  val unsure = unsureText(snapshot, freshness)
+  if (snapshot.unreachable == null && !freshness.stale && unsure == null) return
   val text = footerText(snapshot, freshness, withReady = true) ?: return
   Column {
     Spacer(GlanceModifier.height(4.dp))
-    Footnote(text)
+    Footnote(text, amber = text == unsure)
   }
 }
 

@@ -14,7 +14,7 @@ type Mood = 'working' | 'needs' | 'clear' | 'offline';
 const question: WidgetQuestion = { id: 'box:question:q', kind: 'approval', from: 'p', question: 'Go?', title: 'Go?', at: T0, choices: [], quick: [], options: [], reply: false, headline: 'Go?', subhead: null, words: [], open: null, revision: 1, answerable: false, link: 'pane://approval/q?host=box' };
 
 const snapshot = (mood: Mood, updatedAt: number, over: Partial<WidgetSnapshot> = {}): WidgetSnapshot => ({
-  version: 1, updatedAt, state: 'ready', unreachable: null,
+  version: 1, updatedAt, state: 'ready', unreachable: null, unsure: null,
   counts: { all: 3, needs: 0, working: 0, ready: 0, pinned: 0 },
   machines: [{ key: 'box', name: 'studio-mac', color, reachable: mood !== 'offline', label: '', labelNeeds: false, strip: null, link: 'pane://machine/box' }],
   pinned: [], recent: [], working: [], ready: [], menu: [], lastOpened: null, topPin: null,
