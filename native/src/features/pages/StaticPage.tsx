@@ -1,4 +1,3 @@
-import * as Linking from 'expo-linking';
 import { useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import type { DataDetectorTypes } from 'react-native-webview/lib/WebViewTypes';
@@ -8,10 +7,11 @@ import { mediaFileWords } from '@shared/utils/mediaFile';
 import { withSummaryPolicy } from '@shared/utils/summaryPolicy';
 
 import { useDaemon } from '@/daemon';
-import { browserPage } from '@/features/browser/browserPage';
+import type { BrowserPage } from '@/features/browser/browserPage';
 import { GoogleSignInLine } from '@/features/browser/GoogleSignInLine';
-import { usePorts } from '@/features/browser/usePorts';
+import { useHostPage } from '@/features/browser/useHostPage';
 import { MarkdownView } from '@/features/files/FileViewer';
+import { useOpenLink } from '@/features/links/LinkPane';
 import { opensInGitHubApp } from '@/features/links/links';
 import { openOutside } from '@/features/links/openOutside';
 import { ZoomableImage } from '@/features/files/ZoomableImage';
@@ -34,12 +34,13 @@ const NO_DATA_DETECTORS: DataDetectorTypes[] = ['none'];
 
 /**
  * An html page drawn as it is, with scripts off: the WebView turns JavaScript off and injects
- * nothing. It loads only the page and its own anchors; a tapped web link opens in the phone's
- * browser, a tapped picture in the full-screen viewer over the page, and every other navigation is
+ * nothing. It loads only the page and its own anchors; a tapped web link opens as `useOpenLink`
+ * says, a tapped picture in the full-screen viewer over the page, and every other navigation is
  * refused. The Explainer and linked files use it.
  */
 export function StaticPage({ html, testID, source }: { html: string; testID: string; source?: PictureSource }) {
   const { colors } = useTheme();
+  const { openLink } = useOpenLink();
   const page = withPictureTaps(html);
   const [picture, setPicture] = useState<number | null>(null);
   return (
@@ -54,7 +55,7 @@ export function StaticPage({ html, testID, source }: { html: string; testID: str
           const tapped = tappedPicture(request.url);
           if (tapped !== undefined && page.pictures[tapped]) setPicture(tapped);
           const action = pageLoad(request.url, request.isTopFrame ?? true);
-          if (action === 'open') void Linking.openURL(request.url);
+          if (action === 'open') openLink(request.url);
           return action === 'load';
         }}
         javaScriptEnabled={false}
@@ -152,17 +153,19 @@ function OfflineDoc({ computer }: { computer: string }) {
 }
 
 /**
- * A page: through the phone addresses the computer makes for its dev servers, or the address itself.
+ * A page: through the address the computer gives the phone for its dev server (`useHostPage`), or the address itself.
  * A GitHub page (reached by a swipe in the viewer) offers the GitHub app in place of loading here.
  */
 export function UrlDoc({ url, offline = false }: { url: string; offline?: boolean }) {
   const { profile } = useDaemon();
-  const page = browserPage(url, usePorts(), 'autopilot');
+  const { page, read, addressError, askAgain } = useHostPage(url, 'autopilot');
   if (opensInGitHubApp(url)) {
     return <StateScreen testID="linked-doc-github" icon={{ ios: 'arrow.up.forward.app', android: 'open_in_new' }} title="Opens in GitHub" message="GitHub pages open in the GitHub app, or in the browser without it."
       actions={<Button title="Open in GitHub" variant="secondary" onPress={() => openOutside(url)} />} />;
   }
   if (page.kind === 'loading' && offline) return <OfflineDoc computer={profile.label} />;
+  const failure = page.kind === 'loading' ? read.error ?? addressError : null;
+  if (failure) return <ErrorState title={`Couldn’t open ${page.address}`} error={failure} onRetry={askAgain} testID="linked-doc-error" />;
   return (
     <SkeletonSwap loading={page.kind === 'loading'} skeleton={<PageSkeleton testID="doc-skeleton" label="Loading the page" />} style={styles.fill}>
       <UrlDocBody url={url} page={page} />
@@ -170,15 +173,14 @@ export function UrlDoc({ url, offline = false }: { url: string; offline?: boolea
   );
 }
 
-function UrlDocBody({ url, page }: { url: string; page: ReturnType<typeof browserPage> }) {
+function UrlDocBody({ url, page }: { url: string; page: BrowserPage }) {
   if (page.kind === 'web') return <UrlDocPage key={page.src} src={page.src} />;
   if (page.kind === 'loading') return null;
   let message = 'The phone can’t load this page here.';
   if (page.kind === 'refused') message = `Nothing is listening on port ${page.port} on the computer right now.`;
   else if (page.kind === 'pages-off') message = page.reason;
   else if (page.kind === 'update') message = 'The computer’s Pane is too old to share its pages with the phone.';
-  return <StateScreen testID="linked-doc-unavailable" icon={{ ios: 'globe', android: 'language' }} title={`Can’t open ${page.address || url}`} message={message}
-    actions={/^https?:/i.test(url) ? <Button title="Open in the browser" variant="secondary" onPress={() => void Linking.openURL(url)} /> : undefined} />;
+  return <StateScreen testID="linked-doc-unavailable" icon={{ ios: 'globe', android: 'language' }} title={`Can’t open ${page.address || url}`} message={message} />;
 }
 
 /** A web page, with the line that offers Google's sign-in in the phone's browser. */
