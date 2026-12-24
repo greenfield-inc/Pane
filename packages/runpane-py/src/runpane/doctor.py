@@ -206,8 +206,21 @@ def redact_doctor_report(value: str, home: Optional[str] = None):
         ),
         lambda match: re.fullmatch(r"([\"']?)\[REDACTED\]\1", match.group(4).strip(), re.IGNORECASE) is None,
     )
-    # Pane's download address says only which build it is for.
-    replace(r"([?&](?!(?:platform|arch|format|version|channel|source)=)[^=\s&]+)=(?:[^&#\s\"\\]|\\(?!\"))*", lambda match: f"{match.group(1)}=[REDACTED]")
+
+    def hide_value(match):
+        nonlocal count
+        count += 1
+        return f"{match.group(1)}=[REDACTED]"
+
+    # Pane's own download address keeps the names that say which build it is for; every other link loses all its values.
+    replace(
+        r"(https://runpane\.com/api/download\?(?:[^?\s\"\\]|\\(?!\"))*)|([?&][^=\s&]+)=(?:[^&#\s\"\\]|\\(?!\"))*",
+        lambda match: (
+            re.sub(r"([?&](?!(?:platform|arch|format|version|channel|source)=)[^=\s&]+)=(?:[^&#\s\"\\]|\\(?!\"))*", hide_value, match.group(1), flags=re.IGNORECASE)
+            if match.group(1) else f"{match.group(2)}=[REDACTED]"
+        ),
+        lambda match: not match.group(1),
+    )
     return text, count
 
 

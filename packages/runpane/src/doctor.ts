@@ -408,11 +408,16 @@ export function redactDoctorReport(value: string, home = os.homedir()): Redacted
       return `${quote}${key}${quote}${separator}${redactedValue}`;
     },
   );
-  // Pane's download address says only which build it is for.
-  text = text.replace(/([?&](?!(?:platform|arch|format|version|channel|source)=)[^=\s&]+)=(?:[^&#\s"\\]|\\(?!"))*/giu, (_match, prefix: string) => {
+  const hideValue = (_match: string, prefix: string) => {
     count += 1;
     return `${prefix}=[REDACTED]`;
-  });
+  };
+  // Pane's own download address keeps the names that say which build it is for; every other link loses all its values.
+  text = text.replace(/(https:\/\/runpane\.com\/api\/download\?(?:[^?\s"\\]|\\(?!"))*)|([?&][^=\s&]+)=(?:[^&#\s"\\]|\\(?!"))*/giu, (match, download: string | undefined, prefix: string) => (
+    download
+      ? download.replace(/([?&](?!(?:platform|arch|format|version|channel|source)=)[^=\s&]+)=(?:[^&#\s"\\]|\\(?!"))*/giu, hideValue)
+      : hideValue(match, prefix)
+  ));
   return { text, count };
 }
 
