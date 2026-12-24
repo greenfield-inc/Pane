@@ -155,6 +155,15 @@ for (const [place, comeBack] of [['the main checkout', openMain], ['a Pane', (pa
     await commit.click();
     await expect(dialog.getByRole('alert')).toHaveText(HOOK_FAILED);
     await expect(dialog.getByLabel('Title')).toHaveValue('Refine commit workflow');
+
+    // The next visit doesn't say it again, as the work may be committed by then. Commit still has it.
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await openPane(page, otherPane);
+    await expect(page.getByRole('button', { name: otherPane.name, exact: true })).toHaveAttribute('aria-current', 'page');
+    await comeBack(page);
+    await commit.click();
+    await expect(dialog.getByRole('alert')).toHaveText(HOOK_FAILED);
+    await expect(inspector(page).getByText(HOOK_FAILED)).toHaveCount(0);
   });
 }
 
