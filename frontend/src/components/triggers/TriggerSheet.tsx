@@ -35,11 +35,16 @@ export function TriggerSheet() {
   const expanded = useIsExpanded(TRIGGER_EXPAND_ID) && onForm;
   useEffect(() => { if (!onForm && isExpandedTab(TRIGGER_EXPAND_ID)) collapseExpandedTab(); }, [onForm]);
   const shut = () => leave(close);
+  // The question takes focus just before Radix hands it Esc, so one pressed at once still comes here.
+  const onEscapeKeyDown = (event: KeyboardEvent) => {
+    if (useTriggerSheet.getState().leaving) { event.preventDefault(); keepEditing(); }
+    else preventComposerMenuEscape(event);
+  };
   const content = request && session && <div className="contents" data-host-access={readOnly ? 'read' : undefined}><Triggers key={`${request.machineId ?? ''} ${request.sessionId}`} session={session} place={{ sessionId: request.sessionId, machineId: request.machineId }}
     shown={request.triggerId} expanded={expanded} onShow={triggerId => open({ ...request, triggerId })} onBack={() => leave(() => open({ ...request, triggerId: null }))} onClose={shut} /></div>;
   return (
     <>
-      <Modal isOpen={request !== null && !gone && !expanded} onClose={shut} size="lg" showCloseButton={false} onEscapeKeyDown={preventComposerMenuEscape}>
+      <Modal isOpen={request !== null && !gone && !expanded} onClose={shut} size="lg" showCloseButton={false} onEscapeKeyDown={onEscapeKeyDown}>
         {!expanded && content}
       </Modal>
       {expanded && <ExpandedTrigger onLeave={shut}>{content}</ExpandedTrigger>}

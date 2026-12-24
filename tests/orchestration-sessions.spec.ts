@@ -4355,6 +4355,24 @@ for (const [way, leave] of [
   });
 }
 
+test('Escape the moment Pane asks about a changed trigger keeps editing', async ({ page }) => {
+  const { openSaved, message, discardEdits } = await openTriggerForms(page);
+  await openSaved();
+  await message.fill('Import the price list');
+  const pressed = page.evaluate(() => new Promise<void>(resolve => {
+    document.addEventListener('focusin', function press({ target }) {
+      if (!(target instanceof HTMLElement) || target.textContent !== 'Keep editing') return;
+      document.removeEventListener('focusin', press);
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      resolve();
+    });
+  }));
+  await page.mouse.click(4, 400);
+  await pressed;
+  await expect(discardEdits).toHaveCount(0);
+  await expect(message).toHaveValue('Import the price list');
+});
+
 test('any field typed back to what it was is not a change, and What to keep is asked about too', async ({ page }) => {
   const { openSaved, message, discardEdits } = await openTriggerForms(page);
   await openSaved();

@@ -279,6 +279,8 @@ describe('a move to a linked computer', () => {
     const coordinator = new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());
     expect(await coordinator.status({ sessionId: 'session' })).toMatchObject({ phase: 'confirming', frozen: true });
     expect(resolved).toHaveBeenCalledWith('Studio', expect.anything(), 'studio');
+    // Ends the move: it would go on asking the offline computer into the next file, whose fake timers it would never let finish.
+    coordinator['jobs'].clear();
     vi.restoreAllMocks();
   });
 });
