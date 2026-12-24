@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** A real shell on a busy test machine can take this long, so no test here depends on how fast it is. */
 const PATIENT_MS = 60_000;
-vi.setConfig({ testTimeout: PATIENT_MS });
 
 /** A real bash (Git Bash on Windows), whose startup file is `startup` in a home folder of its own. */
 const BASH = process.platform === 'win32'
@@ -39,7 +38,7 @@ afterEach(() => {
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 20 });
 });
 
-describe('what the login shell says about analytics', () => {
+describe('what the login shell says about analytics', { timeout: PATIENT_MS }, () => {
   it.each([
     ['export DO_NOT_TRACK=1', 'opted-out', true],
     ['export DO_NOT_TRACK=true', 'opted-out', true],
