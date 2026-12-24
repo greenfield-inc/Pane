@@ -119,7 +119,7 @@ async function startWithPanes(page: Page) {
   await gotoApp(page);
 }
 /** Makes this Git call answer only when the returned function is called. */
-async function hold(page: Page, call: 'gitStageAndCommit' | 'hasChangesToRebase', answer: object) {
+async function hold(page: Page, call: 'gitStageAndCommit' | 'hasChangesToRebase', answer: { success: boolean; data?: boolean; error?: string }) {
   await page.evaluate(([name, response]) => {
     const held = new Promise(resolve => { Object.assign(window, { answerGit: () => resolve(response) }); });
     Object.assign(window.electronAPI.sessions, { [name]: () => held });
