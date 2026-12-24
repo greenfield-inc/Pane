@@ -143,6 +143,17 @@ describe('when the board ends', () => {
     expect(run(lost.memory, 'offline', T0 + 30 * MIN).step.kind).not.toBe('end');
   });
 
+  it('ends on time when the computers that answered are quiet and another is away', () => {
+    const away = (at: number, memory: BoardMemory) => {
+      const quiet = snapshot('clear', at);
+      const partly: WidgetSnapshot = { ...quiet, counts: { ...quiet.counts, needs: null }, machines: [...quiet.machines, { ...quiet.machines[0]!, key: 'old', reachable: false }], live: { ...quiet.live, offline: [{ name: 'old-laptop', since: '09:40' }] } };
+      return decideBoard({ snapshot: partly, memory, enabled: true, canStart: true, now: at, clock });
+    };
+    const quiet = away(T0 + 5 * MIN, run(NO_BOARD, 'working', T0).memory);
+    expect(quiet.step).toMatchObject({ kind: 'update', board: { state: 'offline', counts: null, offline: 'old-laptop offline since 09:40' } });
+    expect(away(T0 + 5 * MIN + BOARD_IDLE_END_MS, quiet.memory).step).toEqual({ kind: 'end', lingerMs: BOARD_LINGER_MS });
+  });
+
   it('with nothing fresh read for an hour (no computer answering, D-37), the board goes', () => {
     const up = run(NO_BOARD, 'working', T0).memory;
     // Reads keep failing: the snapshot's updatedAt stays at the last answer.

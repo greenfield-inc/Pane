@@ -33,7 +33,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   const unheld = useUnheldNotify(shared.data);
   const floatTop = use(FloatTop);
   const todos = useSessionTodoScope(sessionId);
-  const { profile } = useDaemon();
+  const { profile, listsSince } = useDaemon();
   const readOnly = useReadOnlyHost();
   const rows = sessionApprovalRows(unheld, sessionId, Date.now(), todos);
   const cards = rows.flatMap(row => (row.kind === 'card' ? [row.item] : []));
@@ -88,7 +88,15 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     <View testID="session-approvals" style={styles.fill}>
       <View style={styles.fill}>
       <SkeletonSwap loading={empty && shared.isPending} skeleton={<View style={[styles.content, { paddingTop: floatTop }]}><CardSkeleton testID="session-approvals-skeleton" label="Loading approvals" /></View>} style={styles.fill}>
-        {shared.isError && !shared.data ? <ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /> : empty ? (
+        {shared.isError && (empty || !shared.data) ? <ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /> : empty && shared.dataUpdatedAt < listsSince ? (
+          // The list is from before a drop or the last launch: a question may have come since.
+          <EmptyState
+            testID="session-approvals-checking"
+            icon={<Icon ios="tray" android="inbox" size={34} />}
+            title="Checking…"
+            message={`What’s waiting on you shows here once ${profile.label} answers.`}
+          />
+        ) : empty ? (
           <EmptyState
             testID="session-approvals-empty"
             icon={<Icon ios="tray" android="inbox" size={34} />}

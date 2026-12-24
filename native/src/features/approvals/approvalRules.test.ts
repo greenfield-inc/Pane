@@ -122,9 +122,14 @@ it('says all caught up only when that is so for every computer', () => {
   // One that can't be reached, or whose approvals could not be read.
   expect(title({ machines: 2, silent: 1 })).toBe('Nothing on your other computers');
   expect(nothingWaitingWords({ machines: 1, silent: 1 })).toEqual({ title: 'Can’t check right now', message: 'What’s waiting on you shows here once your computer answers.' });
+  // Still asking one of them: the lists on the phone are from before.
+  expect(title({ machines: 2, silent: 0, checking: true })).toBe('Checking…');
+  expect(nothingWaitingWords({ machines: 1, silent: 0, checking: true, only: 'devbox' }).message).toBe('Asking devbox what’s waiting on you.');
   // Its questions never reach a phone that only watches it.
   expect(title({ machines: 1, silent: 0, watched: ['devbox'] })).toBe('Nothing to show');
   expect(title({ machines: 2, silent: 0, watched: ['devbox'] })).toBe('Nothing to answer here');
+  expect(nothingWaitingWords({ machines: 2, silent: 1, watched: ['devbox'] })).toEqual({ title: 'Nothing to show', message: 'This phone only watches devbox, so its questions and permission requests stay there. Agents waiting in their terminal show here.' });
+  expect(title({ machines: 3, silent: 1, watched: ['devbox'] })).toBe('Nothing to answer here');
   // The other computers are not listed.
   expect(title({ machines: 1, silent: 0, only: 'devbox' })).toBe('Nothing waiting on devbox');
   expect(nothingWaitingWords({ machines: 1, silent: 1, only: 'devbox' }).message).toBe('What’s waiting on you shows here once devbox answers.');

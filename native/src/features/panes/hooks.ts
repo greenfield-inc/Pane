@@ -44,7 +44,7 @@ export function useArchivedProjects(enabled: boolean) {
 
 /** Every pane's agent status: a snapshot on (re)connect, then live `panel:agentStatus` events. */
 export function useAgentStatuses() {
-  const { client } = useDaemon();
+  const { client, listsSince } = useDaemon();
   const queryClient = useQueryClient();
   const queryKey = useDaemonQueryKey(WORKSPACE);
   // Events that arrive while a snapshot is in flight may be newer than it.
@@ -69,7 +69,12 @@ export function useAgentStatuses() {
     if (!status) return;
     eventsDuringFetch.current?.push(status);
     // Before the first snapshot lands there is nothing to update; the snapshot includes this state.
-    queryClient.setQueryData<AgentStatusSnapshot>(queryKey, snapshot => snapshot && applyAgentStatusEvent(snapshot, status));
+    const update = (snapshot: AgentStatusSnapshot | undefined) => snapshot && applyAgentStatusEvent(snapshot, status);
+    const read = queryClient.getQueryCache().find<AgentStatusSnapshot>({ queryKey });
+    // One agent's news doesn't make up for a list that failed or is from before a drop: only a read does.
+    const behind = read && (read.state.status === 'error' || read.state.isInvalidated || read.state.dataUpdatedAt < listsSince);
+    if (behind) read.setState({ data: update(read.state.data) });
+    else queryClient.setQueryData<AgentStatusSnapshot>(queryKey, update);
   });
   return statuses;
 }

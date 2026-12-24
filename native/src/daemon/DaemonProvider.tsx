@@ -17,6 +17,8 @@ interface DaemonContextValue {
   client: RemoteDaemonClient;
   profile: RemotePaneConnectionProfile;
   connection: RemoteDaemonConnectionState;
+  /** Epoch ms the connection last stopped being live, or was first opened: a list answered before then may have missed events. */
+  listsSince: number;
 }
 
 const DaemonContext = createContext<DaemonContextValue | null>(null);
@@ -45,6 +47,7 @@ export function DaemonProvider({ profile, children }: { profile: RemotePaneConne
   }
   const { client } = binding;
   const [connection, setConnection] = useState<RemoteDaemonConnectionState>(() => client.getState());
+  const [listsSince, setListsSince] = useState(() => Date.now());
 
   useEffect(() => {
     // When the connection last stopped being live: lists answered before then may have missed events.
@@ -70,7 +73,10 @@ export function DaemonProvider({ profile, children }: { profile: RemotePaneConne
       connectionMark(`status=${state.status}`, { changes: true });
       // A trip to the background suspends the connection, and a drop with the app open (the host
       // slept or restarted, the network changed) reconnects it: either way the stream missed events.
-      if (lastStatus === 'connected' && state.status !== 'connected') since = Date.now();
+      if (lastStatus === 'connected' && state.status !== 'connected') {
+        since = Date.now();
+        setListsSince(since);
+      }
       lastStatus = state.status;
       setConnection(state);
     });
@@ -103,7 +109,7 @@ export function DaemonProvider({ profile, children }: { profile: RemotePaneConne
     requestSharedCredentialSync();
   }), [client, profile.id, queryClient]);
 
-  return <DaemonContext value={{ client, profile, connection }}>{children}</DaemonContext>;
+  return <DaemonContext value={{ client, profile, connection, listsSince }}>{children}</DaemonContext>;
 }
 
 export function useDaemon(): DaemonContextValue {

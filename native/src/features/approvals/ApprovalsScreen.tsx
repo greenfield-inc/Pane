@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { canClose } from '@shared/approvalReceipts';
 
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
-import { feedsAnswered, missedWaiting, type WaitingRow } from '@/features/allMachines/allMachinesList';
+import { checkingWaiting, feedsAnswered, missedWaiting, type WaitingRow } from '@/features/allMachines/allMachinesList';
 import { offlineAlert, openRecentRow, openWaitingRow, waitingRowText } from '@/features/allMachines/AllMachinesRows';
 import { noteScroll, takeScroll } from '@/features/app/keptScroll';
 import { ActivityRow, CardSkeleton, HistoryLine } from '@/features/home/BoardRows';
@@ -48,7 +48,7 @@ export function ApprovalsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const sidebar = useSidebarInset();
-  const { here, all, feeds, chipMachines, current, notice, retry, refetch, showAll } = useHomeFeeds({ active: useIsFocused() });
+  const { here, all, feeds, chipMachines, notice, retry, refetch, showAll } = useHomeFeeds({ active: useIsFocused() });
   const { archiving, board, held } = useBoard(feeds);
   const actions = usePaneActions();
   const sort = useApprovalSort(state => state.sort);
@@ -78,8 +78,14 @@ export function ApprovalsScreen() {
     .map(({ key, name }) => ({ key, name, waiting: board.offline.find(machine => machine.key === key)?.waiting ?? 0 }))
     .filter(({ key, waiting }) => waiting > 0 || !notice || key !== currentKey);
   const unread = feeds.filter(feed => feed.offlineSince === undefined && missedWaiting(feed));
-  const watched = feeds.filter(feed => machineOf(feed.key)?.readOnly).map(feed => feed.name);
-  const silent = away.length + unread.length;
+  const answered = feeds.filter(feed => !away.includes(feed) && !unread.includes(feed));
+  const nothing = {
+    machines: feeds.length,
+    silent: away.length + unread.length,
+    checking: answered.some(feed => checkingWaiting(feed, now)),
+    watched: answered.filter(feed => machineOf(feed.key)?.readOnly).map(feed => feed.name),
+    only: showAll && !all ? feeds[0]?.name : undefined,
+  };
 
   // What can push every row down.
   const above = JSON.stringify([Boolean(notice), offline.map(({ key, waiting }) => [key, waiting]), unread.map(({ key }) => key), [...archiving.failed.keys()]]);
@@ -159,8 +165,8 @@ export function ApprovalsScreen() {
         {nothingWaiting ? (
           <Empty
             testID="approvals-empty"
-            icon={silent > 0 ? { ios: 'desktopcomputer', android: 'desktop_windows' } : { ios: 'checkmark', android: 'check' }}
-            {...nothingWaitingWords({ machines: feeds.length, silent, watched, only: showAll && !all ? feeds[0]?.name : undefined })}
+            icon={nothing.silent > 0 || nothing.checking ? { ios: 'desktopcomputer', android: 'desktop_windows' } : { ios: 'checkmark', android: 'check' }}
+            {...nothingWaitingWords(nothing)}
             action={<Button testID="approvals-home" pill variant="secondary" title="Back to Sessions" onPress={() => router.dismissTo('/')} />}
           />
         ) : null}
