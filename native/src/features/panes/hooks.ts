@@ -69,7 +69,11 @@ export function useAgentStatuses() {
     if (!status) return;
     eventsDuringFetch.current?.push(status);
     // Before the first snapshot lands there is nothing to update; the snapshot includes this state.
-    queryClient.setQueryData<AgentStatusSnapshot>(queryKey, snapshot => snapshot && applyAgentStatusEvent(snapshot, status));
+    const update = (snapshot: AgentStatusSnapshot | undefined) => snapshot && applyAgentStatusEvent(snapshot, status);
+    const read = queryClient.getQueryCache().find<AgentStatusSnapshot>({ queryKey });
+    // One agent's news doesn't make up for a failed read: that stays failed until a read answers.
+    if (read?.state.status === 'error') read.setState({ data: update(read.state.data) });
+    else queryClient.setQueryData<AgentStatusSnapshot>(queryKey, update);
   });
   return statuses;
 }

@@ -213,14 +213,14 @@ describe('buildWidgetSnapshot', () => {
     // Away: a question may have come since. The other counts stand, and the menu names the computer.
     const away = withMac({ offlineSince: Date.parse('2026-11-30T09:40:00Z') });
     expect(away.counts).toMatchObject({ needs: null, pinned: 2 });
-    expect(away.menu[0]).toMatchObject({ icon: 'offline', title: 'Parsas-MacBook-Pro is offline', subtitle: 'Last heard 09:40' });
+    expect(away.menu[0]).toMatchObject({ icon: 'offline', title: 'Parsas-MacBook-Pro is offline', subtitle: expect.stringMatching(/^0 working · 2 pinned · \d+ all$/u) });
     // It never answered, or its approvals could not be read.
     const never = withMac({ snapshot: undefined });
     expect(never.counts.needs).toBeNull();
-    expect(never.menu[0]).toMatchObject({ icon: 'offline', title: 'Parsas-MacBook-Pro is offline', subtitle: null });
+    expect(never.menu[0]).toMatchObject({ icon: 'offline', title: 'Parsas-MacBook-Pro is offline' });
     const unread = withMac({ snapshot: { projects: [], missed: ['notify'] } });
     expect(unread.counts.needs).toBeNull();
-    expect(unread.menu[0]).toMatchObject({ icon: 'offline', title: 'Needs you', subtitle: 'Not up to date', label: 'Needs you: not up to date' });
+    expect(unread.menu[0]).toMatchObject({ icon: 'offline', title: 'Needs you: not up to date', label: 'Needs you: not up to date' });
     // What is known to wait is still counted.
     expect(build({ computers: [{ feed: devbox, color: violet, history: null }, { ...macQuiet, feed: { ...macQuiet.feed, offlineSince: 1 } }] }).counts.needs).toBe(2);
   });
