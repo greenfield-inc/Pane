@@ -10,19 +10,21 @@ import { useCoveredMainArea, useLeaveMainAreaPage } from '../../hooks/useMainAre
 import { collapseExpandedTab, isExpandedTab, useIsExpanded } from '../../stores/expandedTabStore';
 import { cn } from '../../utils/cn';
 import { preventComposerMenuEscape } from '../chatTab/useComposerMenu';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { Modal, ModalBody } from '../ui/Modal';
 import { Toggle } from '../ui/Toggle';
 import { TriggerForm } from './TriggerForm';
 import { SetByAgent, TriggerHeader } from './TriggerParts';
 import {
-  CUSTOM_SCHEDULE, NEW_TRIGGER, TRIGGER_EXPAND_ID, didNotRunText, forgetTriggerDraft, isStopped, runTrigger, seeTrigger, setTriggerOn, stoppedText, triggerCount, triggerWhenText,
+  CUSTOM_SCHEDULE, NEW_TRIGGER, TRIGGER_EXPAND_ID, didNotRunText, isStopped, runTrigger, seeTrigger, setTriggerOn, stoppedText, triggerCount, triggerWhenText,
   useNow, usePlaceReadOnly, usePlacedSession, useTriggerHost, useTriggerSheet, waitingText, zoneNote, type TriggerPlace,
 } from './triggerView';
 
 /** A Session's triggers: the list, and one of them, new or changed, in its place. One trigger can expand over the main area. */
 export function TriggerSheet() {
   const request = useTriggerSheet(state => state.request);
-  const { open, close } = useTriggerSheet.getState();
+  const leaving = useTriggerSheet(state => state.leaving);
+  const { open, close, leave, keepEditing } = useTriggerSheet.getState();
   const session = usePlacedSession(request);
   const readOnly = usePlaceReadOnly(request);
   // Archived or deleted, here or on another device, while open.
@@ -32,29 +34,31 @@ export function TriggerSheet() {
   const onForm = !gone && request !== null && (request.triggerId === NEW_TRIGGER || session?.triggers?.some(trigger => trigger.id === request.triggerId) === true);
   const expanded = useIsExpanded(TRIGGER_EXPAND_ID) && onForm;
   useEffect(() => { if (!onForm && isExpandedTab(TRIGGER_EXPAND_ID)) collapseExpandedTab(); }, [onForm]);
-  // What was typed in a saved trigger goes with leaving it; a new one's stays until it is scheduled.
-  const leaveForm = () => { if (request?.triggerId && request.triggerId !== NEW_TRIGGER) forgetTriggerDraft(request, request.triggerId); };
-  const shut = () => { leaveForm(); close(); };
+  const shut = () => leave(close);
   const content = request && session && <div className="contents" data-host-access={readOnly ? 'read' : undefined}><Triggers key={`${request.machineId ?? ''} ${request.sessionId}`} session={session} place={{ sessionId: request.sessionId, machineId: request.machineId }}
-    shown={request.triggerId} expanded={expanded} onShow={triggerId => { leaveForm(); open({ ...request, triggerId }); }} onClose={shut} /></div>;
+    shown={request.triggerId} expanded={expanded} onShow={triggerId => open({ ...request, triggerId })} onBack={() => leave(() => open({ ...request, triggerId: null }))} onClose={shut} /></div>;
   return (
     <>
       <Modal isOpen={request !== null && !gone && !expanded} onClose={shut} size="lg" showCloseButton={false} onEscapeKeyDown={preventComposerMenuEscape}>
         {!expanded && content}
       </Modal>
-      {expanded && <ExpandedTrigger onLeave={close}>{content}</ExpandedTrigger>}
+      {expanded && <ExpandedTrigger onLeave={shut}>{content}</ExpandedTrigger>}
+      <ConfirmDialog isOpen={leaving !== null} onClose={keepEditing} onConfirm={() => leaving?.()} focusCancel
+        title={request?.triggerId === NEW_TRIGGER ? 'Discard this trigger?' : 'Discard your changes?'}
+        message="What you typed here isn’t saved."
+        cancelText="Keep editing" confirmText="Discard" />
     </>
   );
 }
 
-/** One trigger over the main area, beside the sidebar. Going somewhere else closes it and keeps what was typed. */
+/** One trigger over the main area, beside the sidebar. Going somewhere else closes it, once nothing typed would be lost. */
 function ExpandedTrigger({ onLeave, children }: { onLeave: () => void; children: ReactNode }) {
   const host = useCoveredMainArea();
   useLeaveMainAreaPage({ onClose: onLeave });
   return host && createPortal(<div role="region" aria-label="Trigger, expanded" data-testid="trigger-expanded" className="absolute inset-0 z-20 flex flex-col bg-bg-primary">{children}</div>, host);
 }
 
-function Triggers({ session, place, shown, expanded, onShow, onClose }: { session: OrchestrationSessionSummary; place: TriggerPlace; shown: string | null; expanded: boolean; onShow: (triggerId: string | null) => void; onClose: () => void }) {
+function Triggers({ session, place, shown, expanded, onShow, onBack, onClose }: { session: OrchestrationSessionSummary; place: TriggerPlace; shown: string | null; expanded: boolean; onShow: (triggerId: string | null) => void; onBack: () => void; onClose: () => void }) {
   const host = useTriggerHost(place);
   /** Where focus lands when the list is back: the row that was open. */
   const [last, setLast] = useState<string | null>(null);
@@ -62,7 +66,7 @@ function Triggers({ session, place, shown, expanded, onShow, onClose }: { sessio
   const show = (triggerId: string) => { setLast(triggerId); onShow(triggerId); };
   // One that was sent or deleted while it was open leaves the list in its place.
   if (trigger || shown === NEW_TRIGGER) {
-    return <TriggerForm key={shown} session={session} place={place} trigger={trigger} host={host} expanded={expanded} onBack={!expanded && triggerCount(session) > 0 ? () => onShow(null) : undefined} onDone={() => onShow(null)} onClose={onClose} />;
+    return <TriggerForm key={shown} session={session} place={place} trigger={trigger} host={host} expanded={expanded} onBack={!expanded && triggerCount(session) > 0 ? onBack : undefined} onDone={() => onShow(null)} onClose={onClose} />;
   }
   return <TriggerList session={session} place={place} zone={host?.zone} last={last} onShow={show} onClose={onClose} />;
 }

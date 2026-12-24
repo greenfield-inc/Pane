@@ -24,7 +24,7 @@ import { Textarea } from '../ui/Textarea';
 import { SetByAgent, TriggerHeader } from './TriggerParts';
 import {
   NEW_TRIGGER, RUN_CLASS, TRIGGER_EXPAND_ID, deleteTrigger, didNotRunText, forgetTriggerDraft, formatRunTime, isStopped, runTrigger, saveTrigger, stoppedText, triggerDraft, triggerWhenText,
-  useNow, usePlaceReadOnly, useSchedulePreview, zoneNote, type TriggerDraft, type TriggerHostFacts, type TriggerPlace,
+  useNow, usePlaceReadOnly, useSchedulePreview, useTriggerSheet, zoneNote, type TriggerDraft, type TriggerHostFacts, type TriggerPlace,
 } from './triggerView';
 
 /** In the dialog the message box grows with the text up to this, then scrolls. */
@@ -144,7 +144,8 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
   useEffect(() => {
     if (!typed.keeping) return;
     const back = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // While Pane asks about leaving, Esc answers that.
+      if (event.key !== 'Escape' || event.defaultPrevented || useTriggerSheet.getState().leaving) return;
       event.stopPropagation();
       if (isImeComposing({ nativeEvent: event, keyCode: event.keyCode })) return;
       event.preventDefault();
@@ -189,7 +190,7 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
       {confirmingDelete && trigger ? (
         <div className="flex items-center gap-2">
           <span className="text-sm text-text-secondary">Delete this trigger{runs.length ? ' and its runs' : ''}?</span>
-          <Button size="sm" variant="danger" autoFocus disabled={busy} onClick={() => void deleteTrigger(place, trigger.id).then(failure => { setError(failure); if (!failure) onDone(); })}>Delete</Button>
+          <Button size="sm" variant="danger" autoFocus disabled={busy} onClick={() => void deleteTrigger(place, trigger.id).then(failure => { setError(failure); if (!failure) { forgetTriggerDraft(place, trigger.id); onDone(); } })}>Delete</Button>
           <Button size="sm" variant="ghost" onClick={() => setConfirmingDelete(false)}>Keep</Button>
         </div>
       ) : (
@@ -221,13 +222,13 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
           )}
           {trigger?.setBy?.by === 'agent' && <p className="-mt-1 text-[13px]"><SetByAgent trigger={trigger} now={now} zone={zone ?? undefined} /></p>}
 
-          <Input label="Name" value={name} onChange={event => { change({ name: event.target.value }); setError(null); }} onKeyDown={onEnterSaves} placeholder={prompt.trim() ? triggerNameFrom(prompt) : 'Named from the message'} maxLength={TRIGGER_NAME_MAX_LENGTH} fullWidth className="h-9 text-sm" />
+          <Input label="Name" value={name} onChange={event => { change({ name: event.target.value }); setError(null); }} onKeyDown={onEnterSaves} placeholder={prompt.trim() ? triggerNameFrom(prompt) : 'Named from the message'} maxLength={TRIGGER_NAME_MAX_LENGTH} fullWidth autoFocus={!trigger} className="h-9 text-sm" />
 
           <div className={cn('flex flex-col gap-1.5', expanded && 'min-h-64 flex-1')}>
             <label htmlFor="trigger-message" className="text-label font-medium text-text-primary">Message</label>
             <div className={cn('session-goal relative', expanded && 'flex-1 [&>div:has(>textarea)]:h-full')}>
               <ComposerHighlight input={messageRef} text={prompt} marks={composer.marks} className="session-goal-text w-full rounded-input border px-input-x py-input-y text-sm" />
-              <Textarea ref={messageRef} id="trigger-message" data-testid="trigger-message" className={cn('session-goal-text resize-none overflow-y-auto text-sm', expanded && 'h-full')} {...composer.inputProps} value={prompt} rows={6} fullWidth autoFocus
+              <Textarea ref={messageRef} id="trigger-message" data-testid="trigger-message" className={cn('session-goal-text resize-none overflow-y-auto text-sm', expanded && 'h-full')} {...composer.inputProps} value={prompt} rows={6} fullWidth autoFocus={trigger !== undefined}
                 placeholder={`What to tell ${agent}. @ for files and Sessions, / for skills.`}
                 style={expanded ? undefined : { maxHeight: MESSAGE_MAX_HEIGHT }}
                 onChange={event => { composer.changed(event.currentTarget, 'inputType' in event.nativeEvent && event.nativeEvent.inputType === 'insertFromPaste'); setPrompt(event.currentTarget.value); setError(null); }}
@@ -326,8 +327,10 @@ function useWhen({ when: typed, alternate }: TriggerDraft, change: (fields: Part
   const morningMinutes = useConfigStore(state => state.config?.snoozeMorningMinutes) ?? DEFAULT_MORNING_MINUTES;
   const saved: TriggerWhen | null = !trigger ? null : trigger.cron !== undefined ? { cron: trigger.cron } : trigger.at !== undefined ? { at: Date.parse(trigger.at) } : null;
   const savedWords = (saved && triggerWhenWords(saved, zone ?? undefined)) ?? '';
-  const text = typed ?? withStops(savedWords, trigger ?? {});
-  const box = { text, type: (words: string) => change({ when: words, alternate: 0 }) };
+  const untouched = withStops(savedWords, trigger ?? {});
+  const text = typed ?? untouched;
+  // Typed back to what it was, nothing changed.
+  const box = { text, type: (words: string) => change({ when: words === untouched ? null : words, alternate: 0 }) };
   if (!text.trim()) return { ...box, reading: savedWords ? null : saved };
   const { when, problem: stopProblem, ...stops } = readTriggerStops(text);
   const refused = (problem: string, suggestions: Suggestion[]) => ({ ...box, reading: null, problem, suggestions });
