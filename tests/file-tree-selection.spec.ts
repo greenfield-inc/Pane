@@ -88,3 +88,34 @@ test('search still finds a gitignored file in a folder the tree has read', async
   await page.getByTitle('.env', { exact: true }).click();
   await expect(page.getByLabel('Opened')).toHaveText('.env');
 });
+
+test('a file moved to the trash leaves the search results', async ({ page }) => {
+  page.on('dialog', dialog => { void dialog.accept(); });
+  await page.getByTitle(/^Search files/).click();
+  await page.getByPlaceholder('Search files...').fill('claude');
+  await page.getByTitle('CLAUDE.md', { exact: true }).click({ button: 'right' });
+  await page.getByRole('button', { name: 'Move to Trash' }).click();
+  await expect(page.getByText('No matching files')).toBeVisible();
+});
+
+test('on Windows, a file moved to the trash leaves the results though the tree read its folder', async ({ page }) => {
+  await page.evaluate(() => { Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); });
+  page.on('dialog', dialog => { void dialog.accept(); });
+  await row(page, 'api').click();
+  await row(page, 'deep').click();
+  await expect(row(page, 'notes.txt')).toBeVisible();
+  await page.getByTitle(/^Search files/).click();
+  await page.getByPlaceholder('Search files...').fill('notes');
+  await page.getByTitle('api/deep/notes.txt').click({ button: 'right' });
+  await page.getByRole('button', { name: 'Move to Trash' }).click();
+  await expect(page.getByText('No matching files')).toBeVisible();
+});
+
+test('search results follow the tree when it is refreshed', async ({ page }) => {
+  await page.getByTitle(/^Search files/).click();
+  await page.getByPlaceholder('Search files...').fill('env');
+  await expect(page.getByTitle('.env', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'An agent writes .env.local' }).click();
+  await page.getByTitle('Refresh all').click();
+  await expect(page.getByTitle('.env.local', { exact: true })).toBeVisible();
+});

@@ -130,7 +130,8 @@ The Files inspector's search box (`FileEditor.tsx`) searches the whole
 worktree, not only open folders: it sends `file:search` with `match: 'path'`,
 and `main/src/services/fileSearch.ts` ranks what git lists there, gitignored
 files left out, with `shared/pathSearch.ts`. The search box adds gitignored
-files from the folders the tree has read, such as a root `.env`. Space-separated segments must all
+files from the folders the tree has read, such as a root `.env`, and searches
+again when the tree reads a folder or a file is deleted, moved or made there. Space-separated segments must all
 match somewhere in the relative path, as text or as letters in order
 (`api appset` finds `ProjectA.API/appsettings.json`). Matches in the file name
 rank before path-only ones, earlier and shorter first; at most 100 come back,

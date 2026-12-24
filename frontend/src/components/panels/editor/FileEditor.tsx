@@ -5,7 +5,7 @@ import { asyncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, expandAll
 import type { ItemInstance } from '@headless-tree/core';
 import { useCommittedRef } from '../../../hooks/useCommittedRef';
 import { ExplorerPanelState } from '../../../../../shared/types/panels';
-import { isMac, isWindows } from '../../../utils/platformUtils';
+import { comparablePath, isMac, isWindows } from '../../../utils/platformUtils';
 import { formatKeyDisplay } from '../../../utils/hotkeyUtils';
 import { TerminalPopover, PopoverButton } from '../../terminal/TerminalPopover';
 import { areKeyboardShortcutsEnabled, htmlFileOpenModeOf, useConfigStore } from '../../../stores/configStore';
@@ -91,6 +91,8 @@ export function HeadlessFileTree({
 }: HeadlessFileTreeProps) {
   // Cache stores loaded directory contents. Key = dirPath, Value = FileItem[].
   const filesCacheRef = useRef(new Map<string, FileItem[]>());
+  /** Counts changes to the cache, so an open search runs again and follows the tree. */
+  const [listingsVersion, setListingsVersion] = useState(0);
   const keyboardScopeRef = useRef<HTMLDivElement>(null);
 
   // Refs for values used in dataLoader (avoids stale closures)
@@ -174,6 +176,7 @@ export function HeadlessFileTree({
         });
         if (result.success) {
           filesCacheRef.current.set(dirPath, result.files);
+          setListingsVersion(version => version + 1);
           return result.files.map((f: FileItem) => ({ id: f.path, data: f }));
         }
         setErrorRef.current(result.error ?? 'Failed to load directory');
@@ -235,16 +238,17 @@ export function HeadlessFileTree({
 
   const refreshAfterPathsChanged = useCallback((paths: string[]) => {
     const dirs = new Set<string>(['']);
-    for (const filePath of paths) {
+    for (const filePath of paths.map(comparablePath)) {
       dirs.add(getParentPath(filePath));
       getAncestorDirs(filePath).forEach(dir => dirs.add(dir));
-      filesCacheRef.current.delete(filePath);
-      const prefix = `${filePath}/`;
       for (const key of filesCacheRef.current.keys()) {
-        if (key.startsWith(prefix)) filesCacheRef.current.delete(key);
+        if (`${comparablePath(key)}/`.startsWith(`${filePath}/`)) filesCacheRef.current.delete(key);
       }
     }
-    dirs.forEach(refreshDirectory);
+    // The tree's own spelling of each folder it has read: on Windows that has `\`.
+    const listed = new Map([...filesCacheRef.current.keys()].map(key => [comparablePath(key), key]));
+    dirs.forEach(dir => refreshDirectory(listed.get(dir) ?? dir));
+    setListingsVersion(version => version + 1);
   }, [getParentPath, getAncestorDirs, refreshDirectory]);
 
   useEffect(() => {
@@ -278,7 +282,8 @@ export function HeadlessFileTree({
   }, [sessionId, tree]);
 
   // Search: the whole worktree's paths, matched in main, which leaves out gitignored files. Those in
-  // folders the tree has read, such as a root .env, are added here.
+  // folders the tree has read, such as a root .env, are added here. It runs again when a listing
+  // changes, so a deleted file leaves the results.
   const [searchResults, setSearchResults] = useState<{ query: string; files: FileItem[]; capped: boolean } | null>(null);
   useEffect(() => {
     const query = searchQuery.trim();
@@ -308,7 +313,7 @@ export function HeadlessFileTree({
       current = false;
       window.clearTimeout(timer);
     };
-  }, [searchQuery, sessionId]);
+  }, [searchQuery, sessionId, listingsVersion]);
   const searchSegments = useMemo(() => pathSearchSegments(searchResults?.query ?? ''), [searchResults]);
 
   // Context menu handlers

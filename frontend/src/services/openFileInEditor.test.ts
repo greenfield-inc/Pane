@@ -8,15 +8,20 @@ function editor(id: string, filePath: string): ToolPanel {
 
 describe('openFileInEditor', () => {
   const savePaneLayout = vi.fn(() => Promise.resolve({ success: true }));
+  const createPanel = vi.fn((_sessionId: string, _type: string, title: string) => Promise.resolve({ success: true, data: editor('new', title) }));
+  const dispatchEvent = vi.fn((_event: CustomEvent) => true);
 
   beforeEach(() => {
     vi.resetModules();
+    vi.unstubAllGlobals();
     savePaneLayout.mockClear();
+    createPanel.mockClear();
+    dispatchEvent.mockClear();
     vi.stubGlobal('window', {
-      dispatchEvent: () => true,
+      dispatchEvent,
       electronAPI: {
         invoke: () => Promise.resolve({ success: true }),
-        panels: { setActivePanel: () => Promise.resolve({ success: true }) },
+        panels: { setActivePanel: () => Promise.resolve({ success: true }), createPanel },
         uiState: { savePaneLayout },
       },
     });
@@ -38,5 +43,27 @@ describe('openFileInEditor', () => {
     expect(savePaneLayout).toHaveBeenCalledWith(null, 'pane-p', expect.objectContaining({
       root: expect.objectContaining({ activePanelId: 'b' }),
     }));
+  });
+
+  it('on Windows, focuses the tab the tree opened when search opens the same file, at the line asked for', async () => {
+    vi.stubGlobal('navigator', { platform: 'Win32' });
+    const [{ openFileInEditor }, { usePanelStore }] = await Promise.all([import('./openFileInEditor'), import('../stores/panelStore')]);
+    const noPath = { ...editor('old', ''), state: { isActive: false } };
+    usePanelStore.setState({ panels: { 'pane-p': [noPath, editor('a', 'src\\app.ts')] } });
+
+    expect((await openFileInEditor({ sessionId: 'pane-p', filePath: 'src/app.ts', cursorPosition: { line: 12, column: 1 } })).id).toBe('a');
+
+    expect(createPanel).not.toHaveBeenCalled();
+    expect(dispatchEvent.mock.calls[0][0].detail).toMatchObject({ panelId: 'a', filePath: 'src\\app.ts' });
+  });
+
+  it('elsewhere, opens a file whose name holds a backslash in a tab of its own', async () => {
+    vi.stubGlobal('navigator', { platform: 'Linux x86_64' });
+    const [{ openFileInEditor }, { usePanelStore }] = await Promise.all([import('./openFileInEditor'), import('../stores/panelStore')]);
+    usePanelStore.setState({ panels: { 'pane-p': [editor('a', 'src\\app.ts')] } });
+
+    await openFileInEditor({ sessionId: 'pane-p', filePath: 'src/app.ts', pin: true });
+
+    expect(createPanel).toHaveBeenCalledOnce();
   });
 });
