@@ -359,12 +359,21 @@ export function prepareDoctorFailureReport(parsed: ParsedArgs, doctor: DoctorRep
  */
 const ACCOUNT_HOME = /(?<![a-z0-9_.~-])(?:(?:[a-z]:|\/mnt\/[a-z]|\/[a-z])?[\\/]+Users|(?:[\\/]{2,}wsl(?:\$|\.localhost)[\\/]+[^\\/\s"]+)?[\\/]+home)[\\/]+(?:[^\\/\r\n"`<>|:*?,;=+[\]]+(?=[\\/"])|[^\\/\s"'`<>|:*?,;)]+)/giu;
 
-/** The home folder with either slash, and with the doubled backslashes JSON writes; not another folder whose name starts the same. */
+/**
+ * The home folder with either slash, and with the doubled backslashes JSON writes; not another folder whose name starts
+ * the same. A Windows one also as WSL and Git Bash write it. Claude names a transcript's folder after its project's path
+ * with a dash for every other character, so the home folder can be there too.
+ */
 function homeFolder(home: string): RegExp | undefined {
   const parts = home.split(/[\\/]+/u).filter(Boolean);
-  if (parts.length === 0) return undefined;
-  const lead = /^[\\/]/u.test(home) ? '[\\\\/]+' : '';
-  return new RegExp(`${lead}${parts.map(escapeRegExp).join('[\\\\/]+')}(?![^\\\\/\\s"'\`<>|:*?,;)])`, 'giu');
+  const drive = /^([a-z]):$/iu.exec(parts[0] ?? '')?.[1];
+  const names = drive ? parts.slice(1) : parts;
+  if (names.length === 0) return undefined;
+  const lead = drive ? `(?:${drive}:|(?<![a-z0-9_.~-])[\\\\/]+(?:mnt[\\\\/]+)?${drive})[\\\\/]+` : /^[\\/]/u.test(home) ? '[\\\\/]+' : '';
+  const folder = `${lead}${names.map(escapeRegExp).join('[\\\\/]+')}(?![^\\\\/\\s"'\`<>|:*?,;)])`;
+  // `/root` alone would also be the flag `--root`.
+  const dashed = parts.length > 1 ? `|(?<![a-z0-9])${drive ? `(?:${drive}-|-(?:mnt-)?${drive})` : ''}-${names.join('-').replace(/[^a-z0-9]/giu, '-')}(?![a-z0-9])` : '';
+  return new RegExp(`${folder}${dashed}`, 'giu');
 }
 
 /**

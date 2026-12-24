@@ -6915,6 +6915,10 @@ function checkDoctorReportSafety() {
     wslShare: '\\\\wsl$\\Ubuntu\\home\\bob\\repo',
     page: 'https://example.com/home/page and https://example.com/c/Users/list',
     error: 'GET https://x.example/d failed: token=text-secret',
+    ownFromWsl: 'cwd: /mnt/c/Users/Ann Lee',
+    ownFromGitBash: 'in /c/Users/Ann Lee, then',
+    transcript: 'C:\\Users\\Ann Lee\\.claude\\projects\\C--Users-Ann-Lee-repos-app\\x.jsonl',
+    transcriptFromWsl: '/home/bob/.claude/projects/-mnt-c-Users-Ann-Lee-repos-app/x.jsonl',
   }, null, 2);
   const redactedByNpm = doctor.redactDoctorReport(windowsReport, 'C:\\Users\\Ann Lee');
   assert.deepStrictEqual(JSON.parse(redactedByNpm.text), {
@@ -6934,16 +6938,26 @@ function checkDoctorReportSafety() {
     wslShare: '~\\repo',
     page: 'https://example.com/home/page and https://example.com/c/Users/list',
     error: 'GET https://x.example/d failed: token=[REDACTED]',
+    ownFromWsl: 'cwd: ~',
+    ownFromGitBash: 'in ~, then',
+    transcript: '~\\.claude\\projects\\~-repos-app\\x.jsonl',
+    transcriptFromWsl: '~/.claude/projects/~-repos-app/x.jsonl',
   });
+  const macReport = '/Users/ann/.claude/projects/-Users-ann-repos-app/x.jsonl, not -Users-annabel-repos';
+  const redactedMac = doctor.redactDoctorReport(macReport, '/Users/ann');
+  assert.strictEqual(redactedMac.text, '~/.claude/projects/~-repos-app/x.jsonl, not -Users-annabel-repos');
+  // A home folder of one name is no dashed name: that would be a flag.
+  const rootReport = 'tool --root /root/app';
+  const redactedRoot = doctor.redactDoctorReport(rootReport, '/root');
+  assert.strictEqual(redactedRoot.text, 'tool --root ~/app');
   assert.deepStrictEqual(JSON.parse(runPythonSnippet(`
 import json
 import sys
 from runpane.doctor import redact_doctor_report
 
-request = json.loads(sys.stdin.read())
-text, count = redact_doctor_report(request["report"], request["home"])
-print(json.dumps({"text": text, "count": count}))
-`, JSON.stringify({ report: windowsReport, home: 'C:\\Users\\Ann Lee' }))), redactedByNpm, 'npm and pip must redact the same');
+redacted = [redact_doctor_report(report, home) for report, home in json.loads(sys.stdin.read())]
+print(json.dumps([{"text": text, "count": count} for text, count in redacted]))
+`, JSON.stringify([[windowsReport, 'C:\\Users\\Ann Lee'], [macReport, '/Users/ann'], [rootReport, '/root']]))), [redactedByNpm, redactedMac, redactedRoot], 'npm and pip must redact the same');
 
   const requestedTitle = 'watch failed GITHUB_TOKEN=title-secret';
   const parsed = { bodyFile: evidencePath, title: requestedTitle };

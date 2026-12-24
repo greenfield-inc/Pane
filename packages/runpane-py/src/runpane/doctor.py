@@ -145,11 +145,24 @@ ACCOUNT_HOME = (
 
 
 def home_folder(home: str) -> Optional[str]:
-    """The home folder with either slash, and with the doubled backslashes JSON writes; not another folder whose name starts the same."""
-    parts = [re.escape(part) for part in re.split(r"[\\/]+", home) if part]
-    if not parts:
+    """The home folder with either slash, and with the doubled backslashes JSON writes; not another folder whose name starts the same.
+
+    A Windows one also as WSL and Git Bash write it. Claude names a transcript's folder after its project's path
+    with a dash for every other character, so the home folder can be there too.
+    """
+    parts = [part for part in re.split(r"[\\/]+", home) if part]
+    drive_match = re.fullmatch(r"([a-zA-Z]):", parts[0]) if parts else None
+    drive = drive_match.group(1) if drive_match else ""
+    names = parts[1:] if drive else parts
+    if not names:
         return None
-    return (r"[\\/]+" if home[0] in "\\/" else "") + r"[\\/]+".join(parts) + r"(?![^\\/\s\"'`<>|:*?,;)])"
+    lead = rf"(?:{drive}:|(?<![a-z0-9_.~-])[\\/]+(?:mnt[\\/]+)?{drive})[\\/]+" if drive else r"[\\/]+" if home[0] in "\\/" else ""
+    folder = lead + r"[\\/]+".join(re.escape(name) for name in names) + r"(?![^\\/\s\"'`<>|:*?,;)])"
+    if len(parts) == 1:  # `/root` alone would also be the flag `--root`.
+        return folder
+    dashed_drive = rf"(?:{drive}-|-(?:mnt-)?{drive})" if drive else ""
+    dashed_names = re.sub(r"[^a-zA-Z0-9]", "-", "-".join(names))
+    return rf"{folder}|(?<![a-z0-9]){dashed_drive}-{dashed_names}(?![a-z0-9])"
 
 
 def json_text_end(value: str) -> str:
