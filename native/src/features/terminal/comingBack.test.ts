@@ -14,6 +14,10 @@ const phone = vi.hoisted(() => ({
   hostActive: undefined as object | undefined,
   /** Whether the computer has answered with its tabs. */
   listed: true,
+  /** The computer couldn't read its tabs. */
+  unreadable: false,
+  /** Each tab's agent that works or waits here, by tab id. */
+  agents: {} as Record<string, string>,
   layout: null as object | null,
   redraw: () => undefined as void,
   /** The tabs drawn now. */
@@ -48,7 +52,8 @@ vi.mock('expo-router', () => ({
 vi.mock('@/daemon', () => ({
   useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' }, client: { onEvent: () => () => undefined } }), useReadOnlyHost: () => false,
   useInvokeQuery: (channel: string, _args: unknown, options?: { enabled?: boolean }) => ({
-    isPending: channel === 'panels:list' && !phone.listed,
+    isPending: channel === 'panels:list' && !phone.listed && !phone.unreadable,
+    isError: channel === 'panels:list' && phone.unreadable,
     data: channel === 'panels:list' && !phone.listed ? undefined : options?.enabled === false ? undefined : channel === 'panels:list' ? phone.panels : channel === 'panels:getActive' ? phone.hostActive : channel === 'panels:get-layout' ? phone.layout : undefined,
   }),
   useInvokeMutation: (channel: string) => ({ mutate: (args: string[]) => { if (channel === 'panels:set-active') phone.activated.push(args[1]); } }),
@@ -82,7 +87,7 @@ vi.mock('@/features/sessionBoard/SessionOverviewTab', () => ({ SessionOverviewTa
 vi.mock('@/features/sessionFiles/SessionFilesTab', () => ({ SessionFilesTab: () => null }));
 vi.mock('@/features/links/LinkMenu', () => ({ LinkPane: Children }));
 vi.mock('@/features/sessionFiles/hooks', () => ({ useSessionFilesLive: () => undefined, useSessionFiles: () => ({ files: [], hidden: true }) }));
-vi.mock('@/features/panes/hooks', () => ({ useAgentStatuses: () => ({ data: undefined }), useMarkPaneSeen: () => () => undefined }));
+vi.mock('@/features/panes/hooks', () => ({ useAgentStatuses: () => ({ data: { agentStatus: phone.agents, agentStatusSession: Object.fromEntries(Object.keys(phone.agents).map(id => [id, 'p1'])), agentType: {}, unseen: {} } }), useMarkPaneSeen: () => () => undefined }));
 vi.mock('@/features/home/useOpenedOnPhone', () => ({ useOpenedOnPhone: () => () => undefined }));
 vi.mock('@/features/notifications/device', () => ({ clearPaneNotifications: () => Promise.resolve() }));
 vi.mock('@/features/composer/composerDrafts', () => ({ composerDraftStore: {}, draftKey: () => '' }));
@@ -170,7 +175,7 @@ const shown = () => [...phone.shown].sort();
 beforeEach(async () => {
   vi.useFakeTimers();
   useLastTabs.getState().forget('host-1');
-  Object.assign(phone, { wide: false, listed: true, params: {}, panels: [chat, page, diff], hostActive: undefined, layout: null, activated: [] });
+  Object.assign(phone, { wide: false, listed: true, unreadable: false, agents: {}, params: {}, panels: [chat, page, diff], hostActive: undefined, layout: null, activated: [] });
   screen = null;
   drawTouchable(createElement(Phone));
   await settle();
@@ -216,6 +221,44 @@ describe('coming back to a Session on a phone', () => {
     await leave();
     phone.panels = [chat, diff];
     expect(await open('session')).toEqual(['chat']);
+  });
+
+  it('opens on the chat while the computer cannot read its tabs, and on the tab once it can', async () => {
+    await open('session');
+    await pick(page);
+    await leave();
+    Object.assign(phone, { listed: false, unreadable: true });
+    expect(await open('session')).toEqual(['chat']);
+    await leave();
+    Object.assign(phone, { listed: true, unreadable: false });
+    expect(await open('session')).toEqual(['page']);
+  });
+});
+
+describe('coming back to a Pane whose agent waits for an answer', () => {
+  it('opens on the tab that waits, wherever the Pane was left', async () => {
+    await open('pane');
+    await pick(diff);
+    await leave();
+    phone.agents = { shell: 'working', chat: 'blocked' };
+    expect(await open('pane')).toEqual(['chat']);
+  });
+
+  it('opens on the tab it was left on while its agents only work', async () => {
+    await open('pane');
+    await pick(diff);
+    await leave();
+    phone.agents = { chat: 'working' };
+    expect(await open('pane')).toEqual(['diff']);
+  });
+
+  it('keeps the page beside it on a tablet', async () => {
+    phone.wide = true;
+    await open('session');
+    await pick(page);
+    await leave();
+    phone.agents = { chat: 'blocked' };
+    expect(await open('session')).toEqual(['chat', 'page']);
   });
 });
 

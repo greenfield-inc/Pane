@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 import { keepMachineFiles, machineFileName as fileName, type SavedStateFiles } from '@/daemon/savedState';
 
-import type { SplitState } from './sessionSplit';
+import { focusedTab, type SplitState } from './sessionSplit';
 
 /** The Panes and Sessions shown most recently keep their tabs. */
 const KEEP = 100;
@@ -46,6 +46,16 @@ export function createLastTabs(files: SavedStateFiles, options: { saves(machineI
       forget: machineId => change(machineId, NONE),
     };
   });
+}
+
+/**
+ * What a Pane or Session comes back on: the tabs it was left on, unless they hide one whose agent waits for the
+ * person (`waiting`). That one shows then, since a row or a widget that says so names only the Pane.
+ */
+export function comeBackOn(last: LastTabs | undefined, waiting: readonly string[]): LastTabs | undefined {
+  if (!last || waiting.length === 0 || waiting.includes(focusedTab(last) ?? '')) return last;
+  if (last.right && waiting.includes(last.right)) return { ...last, focus: 'right' };
+  return { ...last, left: waiting.includes(last.left) ? last.left : waiting[0], focus: 'left' };
 }
 
 function parseScreens(text: string | null): ByScreen {

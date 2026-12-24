@@ -49,6 +49,7 @@ import { clearPaneNotifications } from '../notifications/device';
 import { LogsTab } from '../runScript/LogsTab';
 import { useOpenedOnPhone } from '../home/useOpenedOnPhone';
 import { othersOwnBack, useOwnsBack } from '../app/backOwner';
+import { waitingTabs } from '../panes/agentStatus';
 import { useAgentStatuses, useMarkPaneSeen } from '../panes/hooks';
 import { SessionOverviewTab } from '../sessionBoard/SessionOverviewTab';
 import { SessionFilesTab } from '../sessionFiles/SessionFilesTab';
@@ -96,6 +97,7 @@ import { tabSwitchRefused } from './tabSwitchFailure';
 import { ERR_TERMINAL_SIZE_UNANSWERED } from './terminalSession';
 import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { useSidePanel } from './sidePanelPreference';
+import { comeBackOn } from './lastTabs';
 import { useLastTabs } from './useLastTabs';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
@@ -147,7 +149,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // Opened with no tab named (a row on Home, say), it comes back on the tabs this phone last showed here.
   // One that is gone since shows what a first visit would: a Session's chat, or a Pane's tab in front on the desktop.
   const screenId = session?.session.id ?? paneId;
-  const [lastTabs] = useState(() => useLastTabs.getState().last[profile.id]?.[screenId]);
+  const statuses = useAgentStatuses();
+  const [lastTabs] = useState(() => comeBackOn(useLastTabs.getState().last[profile.id]?.[screenId], statuses.data ? waitingTabs(statuses.data, paneId) : []));
   const kept = leading || route.panelId ? undefined : lastTabs;
   const { panelId, beside, focus } = kept ? { panelId: kept.left, beside: kept.right ?? '', focus: kept.focus } : route;
   const readOnly = useReadOnlyHost();
@@ -163,7 +166,6 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const affordances = useAffordances();
   const setActive = useInvokeMutation<[string, string]>('panels:set-active');
   const deletePanel = useInvokeMutation<[string]>('panels:delete', { invalidates: ['panels:list', 'panels:getActive'] });
-  const statuses = useAgentStatuses();
   // The desktop's split, which a wide phone mirrors; the phone never writes it.
   const hostLayout = useInvokeQuery<SessionPanelLayout | null>('panels:get-layout', [paneId], { enabled: !leading });
   const wide = useWideLayout(state => state.wide);
@@ -246,8 +248,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // The tab to show can be missing only because the list that holds it is still being read. Nothing shows
   // until it is, rather than the chat first and that tab over it a moment later. Offline, the chat shows.
   const wanted = focusedTab({ left: panelId ?? null, right: beside || null, focus: focus === 'right' ? 'right' : 'left' });
-  const unread = (id: string | null) => id !== null && !panels.some(candidate => candidate.id === id)
-    && (session !== undefined && id === sessionFilesTabId(session.session.id) ? files.unread : panelList.isPending);
+  const missing = (id: string | null) => id !== null && !panels.some(candidate => candidate.id === id);
+  const listOf = (id: string | null) => (session !== undefined && id === sessionFilesTabId(session.session.id) ? files : { ...panelList, unread: panelList.isPending });
+  const unread = (id: string | null) => missing(id) && listOf(id).unread;
   const unlisted = !leading && live && unread(wanted);
   const panel = leadingTab || unlisted ? null : pickPanel(panels, panelId ?? null, hostActive.data?.id);
   // A second tab beside the route's one. Two columns show when the content is wide enough;
@@ -289,7 +292,10 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // The side of a tab the person picked in the strip, or a link or alert named, since the panel was
   // expanded: while it is the left one, an expanded screen keeps showing it (`sidePanelFocus`).
   const pickedSide = useRef<Column | null>(kept && !duo ? kept.focus : null);
+  // What shows for a kept tab whose list couldn't be read. That tab may still be there, so the next visit tries it again.
+  const standIn = useRef<string | null>(null);
   const applySplit = (next: SplitState, extra?: { mirrored: string }) => {
+    standIn.current = null;
     if (next.left) ownLeft.current = next.left;
     // Until the desktop's split is known, this is the tab to place in it.
     namedAtOpen.current = focusedTab(next) ?? undefined;
@@ -322,6 +328,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     // A kept tab goes in the route once it is known to be there; what stands in for one that is gone stays put as a first visit's does.
     if (route.panelId || hasLeading || !shownId || keptUnread) return;
     ownLeft.current = shownId;
+    if (kept && missing(kept.left) && listOf(kept.left).isError) standIn.current = shownId;
     navigation.setParams({ panelId: shownId, ...(kept ? { beside: right?.id ?? '', focus: split.focus } : {}) });
   }, [route.panelId, shownId, hasLeading, keptUnread]);
   // Home folds to its rail when that makes room for both columns.
@@ -483,7 +490,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const settled = !leading && panel?.id === panelId && (right?.id ?? '') === (beside ?? '');
   const recordTabs = useLastTabs(state => state.record);
   useEffect(() => {
-    if (focused && settled && split.left) recordTabs(profile.id, screenId, { left: split.left, right: split.right, focus: split.focus });
+    if (focused && settled && split.left && split.left !== standIn.current) recordTabs(profile.id, screenId, { left: split.left, right: split.right, focus: split.focus });
   }, [focused, settled, profile.id, screenId, split.left, split.right, split.focus]);
   // The right side's head on the Duo: X shows the left tab alone, ⇄ swaps the sides, ⤢ fills the window with the right one.
   const closeRight = () => {

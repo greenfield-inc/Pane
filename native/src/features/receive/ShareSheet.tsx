@@ -25,10 +25,10 @@ export function ShareSheet() {
   const text = shared?.text.trim();
   return (
     <RecentPicker title="Send to" testID="share-sheet" empty="Open a Pane on this phone first, then share again." onPick={row => {
-      if (row.type === 'pane') return sendShareTo(row.pane.id);
-      // It goes in the chat's box, so the Session opens on its chat and not on the page or files it was left on.
-      useLastTabs.getState().record(row.machineKey, row.session.id, null);
-      sendShareTo(row.session.id);
+      const id = row.type === 'pane' ? row.pane.id : row.session.id;
+      // It needs a message box, so what opens is the chat or the desktop's tab, not the page, diff or files it was left on.
+      useLastTabs.getState().record(row.machineKey, id, null);
+      sendShareTo(id);
     }}>
       {shared ? (
         <Text testID="share-summary" variant="body" tone="secondary" numberOfLines={3}>
