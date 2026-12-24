@@ -22,6 +22,8 @@ describe('NotifyService relayed worker questions', () => {
   let journal: WorkspaceJournal;
   let inbox: SessionInbox;
   let typed: Array<[string, string]>;
+  /** The worker's tab is mid-turn, so nothing can be typed into it yet. */
+  let busy: boolean;
   const services: NotifyService[] = [];
 
   const start = (on: { inbox: SessionInbox; store: ApprovalStore; machine: string } = { inbox, store, machine: 'mini' }) => {
@@ -43,6 +45,7 @@ describe('NotifyService relayed worker questions', () => {
       inbox: on.inbox,
       store: on.store,
       typeIntoTab: async (panelId, text) => {
+        if (busy) return 'busy';
         typed.push([panelId, text]);
         return 'delivered';
       },
@@ -66,6 +69,7 @@ describe('NotifyService relayed worker questions', () => {
     inbox = new SessionInbox(store, { sessionIdsFor: () => ['session-a'], itemsPerSession: () => 10 });
     inbox.attach(journal);
     typed = [];
+    busy = false;
   });
 
   afterEach(() => {
@@ -162,6 +166,60 @@ describe('NotifyService relayed worker questions', () => {
     service.queue.run({ type: 'answer', id: first.id, answer: { text: 'Yes' } });
     await vi.advanceTimersByTimeAsync(3_000);
     expect(typed).toEqual([]);
+  });
+
+  describe('an answer still waiting for the busy tab when the worker asks again', () => {
+    const choices = [{ label: 'Yes' }, { label: 'No' }];
+    /** The person answers Yes to the worker's Q-7 and the Undo hold ends, but its tab is mid-turn. */
+    const answered = async () => {
+      const service = start();
+      busy = true;
+      const first = report({ state: 'blocked', question: 'Q-7: Delete it?', choices });
+      service.queue.run({ type: 'answer', id: first.id, answer: { text: 'Yes' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      const card = () => service.queue.snapshot().items.find(item => item.id === first.id);
+      expect(card()).toMatchObject({ state: 'answered' });
+      const idle = async () => {
+        busy = false;
+        service.queue.flushTabMessages();
+        await vi.advanceTimersByTimeAsync(60_000);
+      };
+      return { service, first, card, idle };
+    };
+
+    it('is never typed once the same Q-n asks something else, and the card says so', async () => {
+      const { service, card, idle } = await answered();
+      const second = report({ state: 'blocked', question: 'Q-7: Delete it?', choices: [{ label: 'Yes, production too' }, { label: 'No' }] });
+      expect(waiting(service).map(item => item.id)).toEqual([second.id]);
+      await idle();
+      expect(typed).toEqual([]);
+      expect(card()?.undelivered?.reason).toBe('the worker asked something else first, so name the old question if you pass it on');
+      expect(card()?.delivered).toBeUndefined();
+      // Nor after a restart, which types what is still owed.
+      service.dispose();
+      start();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(typed).toEqual([]);
+    });
+
+    it('is not typed either when its orchestrator had acked it, or the worker reported progress in between', async () => {
+      const { first, card, idle } = await answered();
+      inbox.ack([first.id], 'session-a', 'D-4');
+      report({ state: 'ready', summary: 'The backups are checked.' });
+      report({ state: 'blocked', question: 'Q-7: Delete the production database?', choices });
+      await idle();
+      expect(typed).toEqual([]);
+      expect(card()?.undelivered).toBeDefined();
+    });
+
+    it('is typed when the worker asks the same thing again, or asks under another Q-n', async () => {
+      const { card, idle } = await answered();
+      report({ state: 'blocked', question: 'Q-7: delete  it?', choices });
+      report({ state: 'blocked', question: 'Q-8: Which region?' });
+      await idle();
+      expect(typed).toEqual([['w1', 'answer: Q-7 → Yes (by you)']]);
+      expect(card()?.undelivered).toBeUndefined();
+    });
   });
 
   it('moves a carried card with its newer report when its Session moves, once on each machine', async () => {

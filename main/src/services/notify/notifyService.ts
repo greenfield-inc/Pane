@@ -338,6 +338,7 @@ export class NotifyService {
         compact: card.compact,
         asSent: card.asSent,
         todo: this.workerTodo(entry.panelId, entry.report?.todo, machine),
+        asked: entry.report && askedText(entry.report),
         ...summaryFiles(entry.report?.summaryPath, card.summaryPage),
       });
     }

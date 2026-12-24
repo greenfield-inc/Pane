@@ -58,6 +58,8 @@ const UNDELIVERED_REASONS = {
   gone: 'its tab closed',
   unsupported: "Pane can't see what runs in its tab",
   outdated: "the Pane on its machine is too old to type into its tab; update Pane there",
+  // The orchestrator passes on what Pane didn't type, so this says how to do it without the same mix-up.
+  superseded: 'the worker asked something else first, so name the old question if you pass it on',
 } as const;
 /** An item unanswered this long goes stale: grouped, and never rings or pushes again (tests shorten it). */
 function staleAfterMs(): number {
@@ -114,6 +116,8 @@ interface Entry {
   saving?: boolean;
   /** Saved from before this start: its call is gone, so an answer goes to its tab. */
   restored?: boolean;
+  /** All a worker's report asked (`askedText`), to tell the same question asked again from another. Unknown after a restart. */
+  asked?: string;
   /**
    * Its Session is moving to another machine (T-44): its tab stopping or its call ending no longer
    * ends it, so the move can carry it. Cleared when the move takes it or lets it go.
@@ -135,6 +139,8 @@ interface TabMessage {
   text: string;
   /** Marks the item's answer delivered. A close or correction just needs saying. */
   answer: boolean;
+  /** An answer its worker would now take for the answer to a newer question: never typed again. */
+  superseded?: true;
   /** A reply's line: marks that reply delivered, or passes it to the next reader when its tab can't take it. */
   reply?: string;
   /** The asking tab's Pane, which says which machine a Session member on another computer is on. */
@@ -181,6 +187,8 @@ export interface WorkerQuestion {
   statusFile?: string;
   /** To-dos (D-408): the to-do the worker's question is about. */
   todo?: NotifyItem['todo'];
+  /** All its report asks, to compare with an earlier one. Absent when that can't be known. */
+  asked?: string;
 }
 
 export interface NotifyQueueEnvironment {
@@ -624,12 +632,29 @@ export class NotifyQueue extends EventEmitter {
     else if (question.choices?.length) item.choices = question.choices;
     if (question.compact) item.compact = question.compact;
     item.connected = question.connected ?? connectedOf(item, this.machine());
+    this.supersedeAnswers(question);
     const entry: Entry = { item, resumeLoop: false };
+    if (question.asked !== undefined) entry.asked = question.asked;
     this.entries.set(item.id, entry);
     this.save(entry);
     this.enqueue(item);
     if (item.quiet) this.armRing(entry);
     this.changed();
+  }
+
+  /**
+   * The worker asks something else while an answer still waits for its busy tab. Typed now, a line
+   * that names the same Q-n would answer a question nobody read, so it stays untyped and the card
+   * says why. Asking the same thing again keeps the answer. One already being typed still lands.
+   */
+  private supersedeAnswers(question: WorkerQuestion): void {
+    for (const message of this.tabMessages) {
+      const entry = this.entries.get(message.itemId);
+      if (!message.answer || message.panelId !== question.source.panelId || entry?.item.originKind !== 'worker') continue;
+      const sameAsk = entry.asked !== undefined && entry.asked === question.asked;
+      if (!sameAsk && readsAsAnswerTo(entry.item, question.question)) message.superseded = true;
+    }
+    this.flushTabMessages();
   }
 
   /**
@@ -1405,6 +1430,15 @@ export class NotifyQueue extends EventEmitter {
     const type = this.env.typeIntoTab;
     if (!type) return;
     for (const message of [...this.tabMessages]) {
+      if (message.superseded && !this.messagesTyping.has(message)) {
+        this.tabMessages = this.tabMessages.filter(other => other !== message);
+        const entry = this.entries.get(message.itemId);
+        if (!entry) continue;
+        entry.item.undelivered = { reason: UNDELIVERED_REASONS.superseded, at: Date.now() };
+        this.save(entry);
+        this.changed();
+        continue;
+      }
       if (this.tabsTyping.has(message.panelId)) continue;
       // Checked again before every try: the card may have been withdrawn or closed, or the reply replaced, since it was queued.
       if (message.reply && !this.replyStillOwed(message)) {
@@ -2265,7 +2299,7 @@ export class NotifyQueue extends EventEmitter {
     entry.waiter?.resolve(waitingResult(item));
     // Answered between resume rounds and never collected, with no line already on its way: the tab gets it (a later --resume still does).
     const lineOwed = this.tabMessages.some(message => message.itemId === item.id && message.answer);
-    if (entry.pending && item.state === 'answered' && !item.delivered && !lineOwed && !this.env.askerGone?.(item)) {
+    if (entry.pending && item.state === 'answered' && !item.delivered && !item.undelivered && !lineOwed && !this.env.askerGone?.(item)) {
       this.enqueueTabMessage(item, answerLine(item), true);
     }
   }
@@ -2528,6 +2562,17 @@ function withMachine(items: Map<string, NotifyItem>, machine: string): Map<strin
 /** Whether this card answers that inbox item: the one it was made from, the one it carried over to, or its rewrite's. */
 function answersReport(item: NotifyItem, id: string): boolean {
   return item.id === id || item.reportId === id || item.rewrittenFrom?.id === id;
+}
+
+/**
+ * Whether a tab asking `question` could take this card's answer line for its own answer: the line
+ * names the same Q-n or the same words, or a number the question doesn't have (its orchestrator's).
+ */
+function readsAsAnswerTo(item: NotifyItem, question: string): boolean {
+  const named = leadingQn(item.title);
+  const asked = leadingQn(question);
+  if (named === undefined) return asked === undefined && item.title.toLowerCase() === question.toLowerCase();
+  return asked === undefined || asked === named;
 }
 
 /**
