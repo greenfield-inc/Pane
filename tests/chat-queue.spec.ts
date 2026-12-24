@@ -49,6 +49,30 @@ test('queued messages show in order and can be sent now, edited and removed', as
   await expect.poll(() => calls(page)).toEqual(['sendNow:q2', 'unqueue:q1', 'unqueue:q2']);
 });
 
+test('Edit pressed twice brings a queued message back once', async ({ page }) => {
+  await open(page, 'working=1&queue=1&width=640&send=slow');
+  const edit = page.getByRole('button', { name: 'Edit queued message' });
+  await edit.click();
+  await edit.click();
+  await page.evaluate(() => window.qaReleaseSend?.());
+  await expect(page.locator('textarea[data-chat-composer]')).toHaveValue('Also run the linter before you push');
+  expect(await calls(page)).toEqual(['unqueue:q1']);
+});
+
+test('Edit shows the words when the connection drops before anyone can say whether the message left the queue', async ({ page }) => {
+  await open(page, 'working=1&queue=1&width=640&send=lost');
+  await page.getByRole('button', { name: 'Edit queued message' }).click();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('Also run the linter before you push');
+  await expect(page.locator('textarea[data-chat-composer]')).toHaveValue('');
+  // They stay until the person closes them, also when the next thing works.
+  await page.getByRole('list', { name: 'Queued messages' }).getByRole('button', { name: 'Send now' }).click();
+  await expect.poll(() => calls(page)).toEqual(['unqueue:q1', 'sendNow:q1']);
+  await expect(alert).toContainText('Also run the linter before you push');
+  await alert.getByRole('button', { name: 'Close' }).click();
+  await expect(alert).toHaveCount(0);
+});
+
 test('/clear asks first while a turn runs, and never reaches the agent', async ({ page }) => {
   await open(page, 'working=1&width=640');
   const input = page.getByRole('textbox', { name: 'Message Claude' });

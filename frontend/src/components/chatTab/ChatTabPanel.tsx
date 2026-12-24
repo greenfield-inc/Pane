@@ -31,7 +31,7 @@ import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './
 import { bulletKey, typeBulletEdit } from './composerBullets';
 import { useComposerMenu } from './useComposerMenu';
 import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../../shared/composerMentions';
-import { takeOffQueue } from '../../../../shared/chatTabQueue';
+import { QueuedWordsError, takeOffQueue } from '../../../../shared/chatTabQueue';
 import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
@@ -773,8 +773,21 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     if (working) setConfirmClear(true);
     else clearConversation();
   };
+  /** Messages on their way from the queue to the box: a second press on Edit would put the words in twice. */
+  const takenBack = useRef(new Set<string>());
+  /** The words of a message that may be nowhere else, until the person closes them. */
+  const [unsureWords, setUnsureWords] = useState<string>();
   const editQueued = (operationId: string, text: string) => void act(async () => {
-    await takeOffQueue(client, panelId, operationId);
+    if (takenBack.current.has(operationId)) return;
+    takenBack.current.add(operationId);
+    try {
+      await takeOffQueue(client, panelId, { operationId, text });
+    } catch (error) {
+      takenBack.current.delete(operationId);
+      if (!(error instanceof QueuedWordsError)) throw error;
+      setUnsureWords(error.message);
+      return;
+    }
     const { draft } = viewer.snapshot();
     const next = draft.trim() ? `${draft}\n${text}` : text;
     viewer.setDraft(next);
@@ -871,6 +884,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       {view?.banner && <ChatSwitchBanner banner={view.banner} busy={busy || !connected || readOnly}
         onPickAnother={() => setPicking(true)} onDismiss={() => void act(() => client.dismissBanner(panelId))} />}
       {snapshot.error && <div role="alert" className="chat-alert">{snapshot.error}</div>}
+      {unsureWords && <div role="alert" className="chat-alert">{unsureWords} <button type="button" className="underline" onClick={() => setUnsureWords(undefined)}>Close</button></div>}
       {draftNote && <div role="alert" className="chat-alert" data-testid="chat-draft-note">{draftNote.note}</div>}
       {keptDraft.olderWaits && <div role="status" className="chat-alert chat-alert-calm" data-testid="chat-older-draft">Another unsent message is kept for this chat. It comes back here once you send this one.</div>}
       {picking && <ConversationPicker load={loadConversations} onResume={resumeConversation} onClose={() => setPicking(false)} />}

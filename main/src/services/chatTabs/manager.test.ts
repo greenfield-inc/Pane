@@ -1007,6 +1007,21 @@ describe('chat tab manager', () => {
     expect(replyText(manager.view('p1')).match(/Heard: urgent/g)).toHaveLength(1);
   });
 
+  it('a message Send now is delivering can be neither taken back nor changed', { timeout: 30_000 }, async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'op-1', text: 'turn 3' });
+    await expect.poll(() => manager.view('p1').status).toBe('working');
+    // It stays in the queue until the agent answers, which already has it by then.
+    manager.send('p1', { operationId: 'op-2', text: 'urgent', now: true });
+    expect(manager.view('p1').queue.map(item => item.operationId)).toEqual(['op-2']);
+    expect(() => manager.unqueue('p1', 'op-2')).toThrow('it is being sent to the agent now');
+    expect(() => manager.editQueued('p1', 'op-2', 'changed')).toThrow('it is being sent to the agent now');
+    await expect.poll(() => manager.receipt('p1', 'op-2')?.state, { timeout: 8000 }).toBe('completed');
+    expect(userTexts(manager.view('p1'))).toEqual(['turn 3', 'urgent']);
+  });
+
   it('Send now sends the message as its own turn when the running one had just ended in the agent', { timeout: 30_000 }, async () => {
     const { manager, store, directory } = harness();
     store.add('p1', newTab(directory));
