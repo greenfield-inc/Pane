@@ -3,6 +3,7 @@
 // a paired keyboard's keys into the computer's pointer and keys (shared/types/remoteScreen.ts). A hidden
 // typing box brings up the phone's keyboard when the app asks for it.
 // The app drives it with `window.paneScreen(command)` and hears back through postMessage.
+import { createScreenPictures } from '../../shared/remoteScreen/screenPictures';
 import { createScreenGestures, type View } from '../src/features/remoteScreen/screenGestures';
 import { codeOf, press, typed, typesText, type Modifier } from '../src/features/remoteScreen/screenKeys';
 import type { PageCommand, PageEvent } from '../src/features/remoteScreen/screenPage';
@@ -14,20 +15,13 @@ declare global {
   }
 }
 
-const HEADER = 23;
 const post = (event: PageEvent) => window.ReactNativeWebView?.postMessage(JSON.stringify(event));
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
-const context = canvas.getContext('2d', { alpha: false, desynchronized: true });
 const readout = document.getElementById('readout') as HTMLDivElement;
 const typing = document.getElementById('typing') as HTMLTextAreaElement;
 
 let socket: WebSocket | null = null;
-let decoder: VideoDecoder | null = null;
-let configured = '';
-let newest: VideoFrame | null = null;
-let newestCaptured = 0;
-let drawScheduled = false;
 let picture = { w: 0, h: 0 };
 let view: View = { scale: 1, x: 0, y: 0 };
 let mini = false;
@@ -111,82 +105,28 @@ function showKeyboard(on: boolean): void {
   } else typing.blur();
 }
 
-function draw(): void {
-  drawScheduled = false;
-  const frame = newest;
-  if (!frame || !context) return;
-  newest = null;
-  if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-    canvas.width = frame.displayWidth;
-    canvas.height = frame.displayHeight;
-  }
-  context.drawImage(frame, 0, 0);
-  frame.close();
-  const now = performance.now();
-  shown.push(now);
-  if (offset !== null) delays.push(now + offset - newestCaptured);
-}
-
-function configure(avcC: Uint8Array): void {
-  const key = Array.from(avcC).join(',');
-  if (key === configured && decoder?.state === 'configured') return;
-  decoder?.close();
-  decoder = new VideoDecoder({
-    output: (frame) => {
-      newest?.close();
-      newest = frame;
-      newestCaptured = captured.get(frame.timestamp) ?? 0;
-      captured.delete(frame.timestamp);
-      send({ t: 'ack', seq: frame.timestamp });
-      if (!drawScheduled) {
-        drawScheduled = true;
-        requestAnimationFrame(draw);
-      }
-    },
-    // A broken stream asks for a fresh start, which begins with a key picture.
-    error: () => {
-      configured = '';
-      send({ t: 'set', sharpness: currentSharpness });
-    },
-  });
-  const hex = (value: number) => value.toString(16).padStart(2, '0');
-  decoder.configure({
-    codec: `avc1.${hex(avcC[1])}${hex(avcC[2])}${hex(avcC[3])}`,
-    description: avcC,
-    optimizeForLatency: true,
-    hardwareAcceleration: 'prefer-hardware',
-  });
-  configured = key;
-}
-
-const captured = new Map<number, number>();
 let currentSharpness: 'full' | 'half' = 'full';
 
-function onPicture(data: ArrayBuffer): void {
-  const bytes = new DataView(data);
-  const seq = bytes.getUint32(0, true);
-  const width = bytes.getUint16(4, true);
-  const height = bytes.getUint16(6, true);
-  const capturedAt = bytes.getFloat64(8, true);
-  const key = (bytes.getUint8(20) & 1) === 1;
-  const avcLength = bytes.getUint16(21, true);
-  if (key) configure(new Uint8Array(data, HEADER, avcLength));
-  if (!decoder || decoder.state !== 'configured') return;
-  if (width !== picture.w || height !== picture.h) {
+const pictures = createScreenPictures({
+  canvas,
+  send,
+  sharpness: () => currentSharpness,
+  resized: ({ w: width, h: height }) => {
     const share = picture.w ? { x: (window.innerWidth / 2 - view.x) / (picture.w * view.scale), y: (roomHeight() / 2 - view.y) / (picture.h * view.scale) } : null;
     const level = picture.w ? view.scale / fit().scale : 1;
     picture = { w: width, h: height };
-    canvas.width = width;
-    canvas.height = height;
     // A change of sharpness keeps the same part of the screen in view.
     const whole = fit();
     const scale = whole.scale * level;
     setView(share ? { scale, x: window.innerWidth / 2 - share.x * width * scale, y: roomHeight() / 2 - share.y * height * scale } : whole);
     post({ t: 'picture' });
-  }
-  captured.set(seq, capturedAt);
-  decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: seq, data: new Uint8Array(data, HEADER + avcLength) }));
-}
+  },
+  drawn: (captured) => {
+    const now = performance.now();
+    shown.push(now);
+    if (offset !== null) delays.push(now + offset - captured);
+  },
+});
 
 function onLine(text: string): void {
   let line: { t?: string; c?: number; s?: number };
@@ -219,12 +159,7 @@ function close(): void {
   const closing = socket;
   socket = null;
   closing?.close();
-  decoder?.close();
-  decoder = null;
-  configured = '';
-  newest?.close();
-  newest = null;
-  captured.clear();
+  pictures.close();
   pings = [];
   offset = null;
   typing.blur();
@@ -244,7 +179,7 @@ function open(url: string, sharpness: 'full' | 'half'): void {
   };
   opened.onmessage = (event) => {
     if (typeof event.data === 'string') onLine(event.data);
-    else onPicture(event.data as ArrayBuffer);
+    else pictures.show(event.data as ArrayBuffer);
   };
   opened.onclose = (event) => {
     if (socket !== opened) return;

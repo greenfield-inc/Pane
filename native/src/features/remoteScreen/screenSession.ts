@@ -2,12 +2,15 @@ import { isRelayProfile } from '@shared/remoteClient';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import {
   REMOTE_SCREEN_PATH,
+  remoteScreenLineSchema,
+  remoteScreenOpenSchema,
   type RemoteScreenEndReason,
+  type RemoteScreenLine,
   type RemoteScreenOpenResult,
   type RemoteScreenPermissions,
   type RemoteScreenSharpness,
 } from '@shared/types/remoteScreen';
-import { boundary, decodeOptionalBoundary } from '@shared/validation/boundaryDecoder';
+import { decodeOptionalBoundary } from '@shared/validation/boundaryDecoder';
 
 /**
  * The phone's side of showing a computer's screen (docs/REMOTE_SCREEN.md), with no React Native
@@ -43,34 +46,13 @@ export function autoSharpness(route: ScreenRouteName): RemoteScreenSharpness {
   return route === 'same Wi-Fi' ? 'full' : 'half';
 }
 
-const permissionsSchema = boundary.object({ screenRecording: boundary.boolean, accessibility: boundary.boolean });
-const openSchema = boundary.union(
-  boundary.object({ ok: boundary.literal(true), ticket: boundary.nonEmptyString, permissions: permissionsSchema }),
-  boundary.object({ ok: boundary.literal(false), reason: boundary.literal('unsupported'), message: boundary.string }),
-);
-
 export function decodeOpen(value: unknown): RemoteScreenOpenResult | null {
-  return decodeOptionalBoundary(value, openSchema) ?? null;
+  return decodeOptionalBoundary(value, remoteScreenOpenSchema) ?? null;
 }
 
 /** What the computer said on the stream, as the page passes it on. */
-export type ScreenLine =
-  | { t: 'hello'; width: number; height: number }
-  | { t: 'status'; permissions: RemoteScreenPermissions; away: boolean }
-  | { t: 'ended'; reason: RemoteScreenEndReason; message?: string };
-
-const lineSchema = boundary.union(
-  boundary.object({ t: boundary.literal('hello'), width: boundary.number, height: boundary.number }),
-  boundary.object({ t: boundary.literal('status'), permissions: permissionsSchema, away: boundary.boolean }),
-  boundary.object({
-    t: boundary.literal('ended'),
-    reason: boundary.enumeration('stopped', 'replaced', 'sleep', 'lid', 'failed'),
-    message: boundary.optional(boundary.string),
-  }),
-);
-
-export function decodeLine(value: unknown): ScreenLine | null {
-  return decodeOptionalBoundary(value, lineSchema) ?? null;
+export function decodeLine(value: unknown): RemoteScreenLine | null {
+  return decodeOptionalBoundary(value, remoteScreenLineSchema) ?? null;
 }
 
 /** The card under the screen button when the screen can't open, or waits on the Mac. */
@@ -104,7 +86,7 @@ export function refusedCard(error: unknown, name: string): ScreenCard {
 }
 
 /** Where a screen goes when the computer ends it: a card, or back to the chat with a line. */
-export function endedOutcome(line: Extract<ScreenLine, { t: 'ended' }>, name: string, now: Date): { card: ScreenCard } | { toast: string } {
+export function endedOutcome(line: Extract<RemoteScreenLine, { t: 'ended' }>, name: string, now: Date): { card: ScreenCard } | { toast: string } {
   switch (line.reason) {
     case 'lid': return { card: { kind: 'lid' } };
     case 'sleep': return { card: { kind: 'asleep', since: now.toISOString() } };

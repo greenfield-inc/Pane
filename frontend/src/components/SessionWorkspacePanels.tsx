@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ChevronDown, ChevronUp, Columns2, ListTodo, PanelRight, Terminal } from 'lucide-react';
 import { commandOf, type PanelLayoutNode, type SessionPanelLayout, type TerminalPanelState, type ToolPanel } from '../../../shared/types/panels';
 import { panelApi } from '../services/panelApi';
+import { computerOf, computerScreens, isMinimized, rememberComputer, useComputerScreens } from '../stores/computerScreens';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { readPaneLayout, rememberPaneLayout } from '../utils/paneLayoutMemory';
@@ -28,6 +29,7 @@ import { RestoreRegionButton } from './RestoreRegionButton';
 import { useRegionActions } from '../hooks/useRegionNavigation';
 import {
   approvalColumnTabCount,
+  focusChatSoon,
   focusedApprovalColumn,
   leaveApprovalColumn,
   showApprovalColumnTab,
@@ -57,6 +59,7 @@ import {
   sessionTodosTabId,
   reconcile,
   removePanelFromLayout,
+  restorePanelToLayout,
   showPanelInSplit,
   splitGroup,
   subsetInsertIndex,
@@ -92,7 +95,7 @@ function withTodosTab(layout: SessionPanelLayout, todosId: string | null, chatId
 
 const TODOS_TAB_ICON = <ListTodo className="h-4 w-4 flex-shrink-0" aria-hidden="true" />;
 /** Panels that always live on the Session stage as tabs; Files docks in the inspector. */
-const STAGE_PANEL_TYPES = new Set<ToolPanel['type']>(['editor', 'browser', 'notes', 'device']);
+const STAGE_PANEL_TYPES = new Set<ToolPanel['type']>(['editor', 'browser', 'notes', 'device', 'computer']);
 
 /** A terminal started with a command (an agent or a custom command) is always a tab. */
 function launchesCommand(panel: ToolPanel): boolean {
@@ -158,7 +161,8 @@ function layoutPanelIds(layout: SessionPanelLayout | null | undefined): Set<stri
  * shell outside the layout is the bottom terminal dock.
  */
 function isStagePanel(panel: ToolPanel, agentPanelIds: ReadonlySet<string>, inLayout: ReadonlySet<string>): boolean {
-  if (STAGE_PANEL_TYPES.has(panel.type)) return true;
+  // A computer's tab made a small picture leaves the stage until it is clicked.
+  if (STAGE_PANEL_TYPES.has(panel.type)) return !isMinimized(panel);
   // A chat taking over a terminal tab (Switch to chat) holds its slot until it becomes the agent tab.
   const replaced = panel.metadata?.replacesPanelId;
   if (replaced && !agentPanelIds.has(panel.id) && (inLayout.has(panel.id) || inLayout.has(replaced))) return true;
@@ -292,9 +296,11 @@ export function SessionWorkspacePanels({
   const inspectorTabs: readonly SessionInspectorTab[] = sidebarTodosOn ? SESSION_INSPECTOR_TABS : SESSION_INSPECTOR_TABS.filter(tab => tab !== 'todos');
   const shownSidebarTab: SessionInspectorTab = sidebarTab === 'todos' && !sidebarTodosOn ? 'overview' : sidebarTab;
   const todosId = todosOn ? todosTab.id : null;
+  const minimized = useComputerScreens(state => state.minimized);
   const tabs = useMemo(
     () => [currentAgentPanel, ...(todosOn ? [todosTab] : []), ...panels.filter(panel => isStagePanel(panel, agentPanelIdSet, inLayout))],
-    [currentAgentPanel, todosOn, todosTab, panels, agentPanelIdSet, inLayout],
+    // oxlint-disable-next-line react/exhaustive-deps -- isStagePanel reads which tabs are small pictures
+    [currentAgentPanel, todosOn, todosTab, panels, agentPanelIdSet, inLayout, minimized],
   );
   const tabPresentation = useCallback<PanelTabPresentationResolver>((panel) => {
     if (panel.id !== todosId) return undefined;
@@ -422,7 +428,7 @@ export function SessionWorkspacePanels({
       // something else) go beside the conversation, inactive. Tabs already in
       // its remembered layout keep their place.
       const splitIds = new Set<string>();
-      for (const panel of stage) if (panel.metadata?.openPlacement === 'split') splitIds.add(panel.id);
+      for (const panel of stage) if (panel.metadata?.openPlacement === 'split' || panel.type === 'computer') splitIds.add(panel.id);
       // A layout saved when the Overview was a tab here drops it, and its split with it when it was alone.
       const reconciled = reconcile(withTodos, [agentPanelId, ...(todosId ? [todosId] : []), ...stage.map(panel => panel.id)], splitIds).layout;
       // With Profiles on, a Session whose agent changed (Switch profile to the other agent, T-63) opens on its
@@ -527,6 +533,23 @@ export function SessionWorkspacePanels({
     applyLayout(activatePanelInLayout({ ...current, root }, panel.id));
   }, [activationRequest, loaded, sessionId, agentPanelId, dockId, todosId, applyLayout, openSidebar, showStage]);
 
+  // A computer's tab made a small picture leaves its split; clicked, it goes back where it was.
+  const returning = useComputerScreens(state => state.returning);
+  useEffect(() => {
+    const current = usePanelStore.getState().layouts[sessionId];
+    if (!loaded || !current) return;
+    const leaving = Object.values(minimized).map(({ panel }) => panel.id).filter(id => layoutPanelIds(current).has(id));
+    if (leaving.length > 0) {
+      const root = leaving.reduce<PanelLayoutNode | null>((rest, id) => rest && removePanelFromLayout(rest, id), current.root);
+      applyLayout(root ? { ...current, root } : freshLayout());
+      return;
+    }
+    const back = Object.values(returning).find(({ panel }) => panel.sessionId === sessionId);
+    if (!back) return;
+    computerScreens.returned(back.panel.id);
+    applyLayout(restorePanelToLayout(current, back.panel.id, back.layout));
+  }, [minimized, returning, loaded, sessionId, applyLayout, freshLayout]);
+
   async function toggleTool(type: 'terminal' | 'explorer') {
     if (!loaded || creating.current) return;
     // A read-only computer shows the tools it has and opens none.
@@ -560,6 +583,31 @@ export function SessionWorkspacePanels({
           return;
         }
       }
+      if (tool.type === 'computer' && tool.computer) {
+        const { installId } = tool.computer;
+        rememberComputer(installId);
+        computerScreens.picked(installId);
+        const state = usePanelStore.getState();
+        const existing = state.panels[sessionId]?.find(panel => computerOf(panel)?.installId === installId);
+        if (existing && isMinimized(existing)) {
+          computerScreens.restore(installId);
+          return;
+        }
+        const panel = existing ?? await panelApi.createPanel({ sessionId, type: 'computer', title: tool.title, initialState: { customState: tool.computer } });
+        if (!existing) usePanelStore.getState().addPanel(panel);
+        const current = usePanelStore.getState().layouts[sessionId];
+        if (!current) return;
+        // Beside the chat, or in the split whose "+" was pressed. The keys stay where the person was typing.
+        const side = !existing && groupId && groupId !== primaryGroup(current.root).id && findGroup(current.root, groupId);
+        const root = existing ? current.root
+          : side ? movePanel(addPanelToGroup(current.root, side.id, panel.id), panel.id, { groupId: side.id, index: side.panelIds.length })
+          : showPanelInSplit(current.root, panel.id);
+        const shown = activatePanelInLayout({ ...current, root }, panel.id);
+        applyLayout(shown);
+        commitLayout({ ...shown, focusedGroupId: current.focusedGroupId });
+        focusChatSoon();
+        return;
+      }
       let initialState: { customState: Pick<TerminalPanelState, 'initialCommand' | 'customResume'> } | undefined;
       if (tool.initialCommand) {
         const customState: Pick<TerminalPanelState, 'initialCommand' | 'customResume'> = { initialCommand: tool.initialCommand };
@@ -581,7 +629,7 @@ export function SessionWorkspacePanels({
     } catch {
       setError('Could not open the tool. Please try again.');
     }
-  }, [sessionId, placeholderId, applyLayout, withPlaceholderFor]);
+  }, [sessionId, placeholderId, applyLayout, commitLayout, withPlaceholderFor]);
 
   // What the open split shows in a Session with nothing on its right.
   const emptySide = useMemo(

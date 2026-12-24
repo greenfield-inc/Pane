@@ -74,7 +74,7 @@ describe('a shown remote chat stays current (T-116 PR 6)', () => {
     chatListeners.forEach(listener => listener(event(3, 7)));
     await tick();
     expect(machineRead).toHaveBeenCalledTimes(1);
-    expect(machineRead).toHaveBeenCalledWith('build', 'orchestration-sessions:peek', [{ sessionId: 'b' }, { chatTabs: true, chatAgents: true }]);
+    expect(machineRead).toHaveBeenCalledWith('build', 'orchestration-sessions:peek', [{ sessionId: 'b' }, { chatTabs: true, chatAgents: true, computerTabs: true }]);
 
     // The mirror catches up to revision 8 (4 messages); no further event comes (the turn ended).
     await mirrorTo(8, 4);

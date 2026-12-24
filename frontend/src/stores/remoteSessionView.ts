@@ -56,7 +56,7 @@ const FRESH_READ_MS = 30_000;
 /** Entries kept, the least recently shown first out (as the Session view cache's 30). */
 const KEPT_ENTRIES = 30;
 /** What `peek` takes after the selector: a desktop shows chat tabs and every chat agent. */
-const PEEK_OPTIONS = { chatTabs: true, chatAgents: true };
+const PEEK_OPTIONS = { chatTabs: true, chatAgents: true, computerTabs: true };
 
 export function remoteSessionKey(machineId: string, sessionId: string): string {
   return `${machineId}\u0000${sessionId}`;

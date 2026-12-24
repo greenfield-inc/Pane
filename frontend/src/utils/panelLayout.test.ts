@@ -28,6 +28,7 @@ import {
   splitGroup,
   movePanel,
   removePanelFromLayout,
+  restorePanelToLayout,
   reconcile,
   updateSizes,
   groupRects,
@@ -360,6 +361,29 @@ describe('movePanel edge drops', () => {
     const root = group('g1', ['a'], 'a');
     const result = movePanel(root, 'a', { groupId: 'g1', edge: 'right' });
     expect(allPanelIds(result)).toEqual(['a']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// restorePanelToLayout
+// ---------------------------------------------------------------------------
+
+describe('restorePanelToLayout', () => {
+  const before = { ...createSingleGroupLayout(['chat', 'studio'], 'chat') };
+  const split = { ...before, root: splitGroup(before.root, primaryGroup(before.root).id, 'studio', 'row', true) };
+  const without = { ...split, root: removePanelFromLayout(split.root, 'studio')! };
+
+  it('puts the tab back in its own split when nothing else moved', () => {
+    const back = restorePanelToLayout(without, 'studio', split);
+    expect(back.root).toEqual(split.root);
+    expect(back.focusedGroupId).toBe(findGroupContainingPanel(split.root, 'studio')?.id);
+  });
+
+  it('keeps tabs opened since, and puts it at the right', () => {
+    const now = { ...without, root: addPanelToGroup(without.root, primaryGroup(without.root).id, 'notes') };
+    const back = restorePanelToLayout(now, 'studio', split);
+    expect(primaryGroup(back.root).panelIds).toEqual(['chat', 'notes']);
+    expect(findGroupContainingPanel(back.root, 'studio')?.panelIds).toEqual(['studio']);
   });
 });
 
