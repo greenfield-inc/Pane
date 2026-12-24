@@ -275,8 +275,8 @@ const READ_ONLY_RESULTS = {
  * never answers (Tailscale signed out on the computer), and this machine's Pane listing what
  * `computers(addresses)` returns. `tailnet` is a `tailscale status` to report, or none; `relay` is
  * this machine's phone access (`relay:status`), or none. `peers` are the tailnet machines whose Pane
- * answers, by MagicDNS name (with a port for a second Pane there), each with its install id; the others do
- * not resolve. `closed` leaves this machine's Pane closed, with the computers in its config file, where a
+ * answers, by MagicDNS name (with a port for a second Pane there), each with its install id, or null for
+ * a Pane too old to give one; the others do not resolve. `closed` leaves this machine's Pane closed, with the computers in its config file, where a
  * Pane older than computers has its `profiles` too. `tailscale` replaces the fake command's script.
  */
 async function withComputer({ computers, tailnet = null, relay = null, peers = {}, closed = false, tailscale }, check) {
@@ -296,7 +296,7 @@ https.request = (url, options, callback) => {
     write(chunk, encoding, done) { body += chunk; done(); },
     final(done) {
       const { channel } = JSON.parse(body);
-      const result = channel === 'runpane:workspaces:describe' ? { machineName: hostname, visibility: 'owner', passwordProtected: false, machineId: peers[peer] }
+      const result = channel === 'runpane:workspaces:describe' ? { machineName: hostname, visibility: 'owner', passwordProtected: false, machineId: peers[peer] ?? undefined }
         : { os: 'Linux', shell: 'bash', cwd: '/', exitCode: 0, signal: null, timedOut: false, stdout: 'ran on the tailnet machine\\n', stderr: '' };
       const response = new PassThrough();
       response.statusCode = 200;
@@ -602,13 +602,14 @@ test('a saved computer that is turned off, or that this runpane reads only in pa
 });
 
 test('a saved computer never reaches another one that took its Tailscale name', posixOnly, async () => {
-  const setup = { tailnet: namesakeTailnet('linux'), peers: { 'travel-laptop.tail.invalid': 'install-new' } };
+  const setup = { tailnet: namesakeTailnet('linux') };
   const computers = ({ laptop, keys }) => ({ computers: [travelLaptop([
     { id: 'tailscale', kind: 'tailscale', source: 'found', baseUrl: 'https://travel-laptop.tail.invalid:8443', token: '', tailnetMachine: 'travel-laptop', tailnetDomain: 'tail.invalid' },
     relayRoute(laptop, keys.laptop),
   ])] });
-  await withComputer({ ...setup, computers }, async (run) => {
-    for (const id of ['relay-k3x9linked0000aa', 'install-7f3a2c']) assert.match((await run('workspace', id, 'exec', '--', 'make')).output, ranOnLaptop, id);
+  // The other one gives its own install id, or none because its Pane is older than those.
+  for (const id of ['install-new', null]) await withComputer({ ...setup, peers: { 'travel-laptop.tail.invalid': id }, computers }, async (run) => {
+    for (const saved of ['relay-k3x9linked0000aa', 'install-7f3a2c']) assert.match((await run('workspace', saved, 'exec', '--', 'make')).output, ranOnLaptop, `${saved}, ${id}`);
     assert.match((await run('workspace', 'travel-laptop.tail.invalid', 'exec', '--', 'make')).output, ranOnTailnet);
     assert.match((await run('workspace', 'travel-laptop', 'exec', '--', 'make')).output, /matches several machines: .*Nothing was sent/);
   });
@@ -618,7 +619,7 @@ test('a saved computer never reaches another one that took its Tailscale name', 
   });
   // A second Pane on that machine, on its own port, beside one with another id.
   const second = (addresses) => { const [saved] = computers(addresses).computers; saved.routes[0].baseUrl = 'https://travel-laptop.tail.invalid:8543'; return { computers: [saved] }; };
-  await withComputer({ ...setup, peers: { ...setup.peers, 'travel-laptop.tail.invalid:8543': 'install-7f3a2c' }, computers: second }, async (run) => {
+  await withComputer({ ...setup, peers: { 'travel-laptop.tail.invalid': 'install-new', 'travel-laptop.tail.invalid:8543': 'install-7f3a2c' }, computers: second }, async (run) => {
     assert.match((await run('workspace', 'install-7f3a2c', 'exec', '--', 'make')).output, ranOnTailnet);
   });
 });

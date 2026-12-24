@@ -552,17 +552,17 @@ function namesakeOf(computer: SavedComputer, computers: readonly SavedComputer[]
 
 const descriptionSchema = boundary.object({ machineId: boundary.optional(boundary.string) });
 
-/** The install id a machine's Pane answers with; undefined when it doesn't answer or gives none. */
-function installId(machine: TailnetMachine): Promise<string | undefined> {
+/** The install id a machine's Pane answers with: null when it answers without one, undefined when it doesn't answer. */
+function installId(machine: TailnetMachine): Promise<string | null | undefined> {
   return invokeRemoteDaemon(workspaceTarget(machine), 'runpane:workspaces:describe', [], descriptionSchema, PROBE_TIMEOUT_MS)
-    .then((description) => description.machineId, () => undefined);
+    .then((description) => description.machineId ?? null, () => undefined);
 }
 
 /** Whether a saved computer and its namesake on the tailnet are one: only when both answer with one install id. */
 async function isSameComputer(computer: SavedComputer, namesake: TailnetMachine): Promise<boolean> {
   if (!namesake.online || (computer.os && computer.os !== namesake.os)) return false;
   const [there, saved] = await Promise.all([installId(namesake), computer.machineId ?? installId(computerMachine(computer, undefined))]);
-  return there !== undefined && there === saved;
+  return Boolean(there) && there === saved;
 }
 
 const ROUTE_ORDER = ['lan', 'tailscale', 'ssh', 'public', 'relay'];
@@ -680,7 +680,8 @@ export async function readMachines(paneDir?: string, named?: string): Promise<Ta
       const address = route ? { ...holder, routes: [{ kind: route.kind, baseUrl: route.baseUrl }] } : holder;
       const there = computer.machineId && holder.online && canMean(holder, computerMachine(computer, peer)) ? await installId(address) : undefined;
       if (there !== undefined && there !== computer.machineId) {
-        // Another computer has that Tailscale name now: the saved one keeps only its other routes.
+        // Another computer has that Tailscale name now, also when its Pane is too old to give an id (the saved
+        // one gave its own once): the saved one keeps only its other routes.
         const { dnsName } = holder;
         computer = { ...computer, routes: computer.routes.filter((route) => !route.tailnetMachine && hostOf(route.baseUrl) !== dnsName.toLowerCase()) };
         peer = undefined;
