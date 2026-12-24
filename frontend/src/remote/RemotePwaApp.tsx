@@ -58,6 +58,7 @@ import { RemoteTodos } from './components/RemoteTodos';
 import { useReadHere } from './hooks/useReadHere';
 import { forgetTyped } from './utils/forgetTyped';
 import { terminalClosed, terminalOpened } from './utils/terminalDrafts';
+import { forgetReadyMarks } from './utils/readyMarks';
 import { remoteDictation, startRemoteApprovals } from './runtime/remoteTodosHost';
 import { DictationLayer } from '../controller/ControllerDictation';
 import { isOverlayRoute, parseRouteView, routeParent, routeView, type PhoneTodosRoute } from '../components/todos/phone/phoneRoute';
@@ -835,6 +836,7 @@ export function RemotePwaApp() {
       } finally {
         if (ownsRuntime) runtime.disconnect();
         setSavedProfiles(previous => previous.filter(candidate => candidate.id !== profileId));
+        forgetReadyMarks(profileId);
         await forgetTyped(profileId);
       }
     })();
