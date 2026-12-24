@@ -3,7 +3,7 @@ import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from 
 import { MOVED_LOOPS_SEEN_EVENT, type MovedLoopsNotice } from '../../shared/types/loop';
 import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
 import type { SessionGroupInput } from '../../shared/types/sessionGroups';
-import type { AccountId, AccountVendor } from '../../shared/types/agentAccounts';
+import type { AccountId, AccountVendor, ContinueOn } from '../../shared/types/agentAccounts';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
 import type { TestNotificationResult } from '../../shared/types/notifications';
 import type { SetupFile, SetupSectionId } from '../../shared/types/setupTransfer';
@@ -634,6 +634,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     stopSignIn: (run: string, keep = false): Promise<IPCResponse> => invokeIpc('accounts:sign-in-stop', { run, keep }),
     forTab: (panelId: string): Promise<IPCResponse> => invokeIpc('accounts:for-tab', { panelId }),
     leftBehind: (id: AccountId, sessionId?: string): Promise<IPCResponse> => invokeIpc('accounts:left-behind', sessionId ? { id, sessionId } : { id }),
+    stopped: (): Promise<IPCResponse> => invokeIpc('accounts:stopped'),
+    continueOn: (sessions: Array<{ sessionId: string; at: string }>, on: ContinueOn): Promise<IPCResponse> => invokeIpc('accounts:continue', { sessions, on }),
   },
 
   // Token usage, cost and rate-limit reporting
@@ -1023,6 +1025,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onRemoteSettingsChanged: onSignal('remote:settings-changed'),
     onSessionGroupsChanged: onSignal('session-groups:changed'),
     onAccountsChanged: onSignal('accounts:changed'),
+    onAccountsStopped: onSignal('accounts:stopped-changed'),
     onTodosChanged: onSignal('todos:changed'),
     onAgentMessagesChanged: onSignal('agent-messages:changed'),
     onPaneFocusRequested: on<[data: RunpanePaneFocusRequestedEvent]>('pane:focus-requested'),

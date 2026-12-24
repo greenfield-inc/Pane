@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountUsage, betterAccount } from '../../../../shared/accountLimits';
-import type { AgentAccount, AgentAccountStatus } from '../../../../shared/types/agentAccounts';
+import { accountsToGoOn, accountUsage, betterAccount, newestStop } from '../../../../shared/accountLimits';
+import type { AgentAccount, AgentAccountStatus, StoppedSession } from '../../../../shared/types/agentAccounts';
 import { usageText } from './AccountUsage';
 
 // Tuesday, 11 AM in Los Angeles.
@@ -105,5 +105,37 @@ describe('the account that has the most', () => {
     const statuses = { 'claude/main': left(4, 50), 'claude/a': left(90, 90), 'codex/main': left(50, 0), 'codex/team': left(40, 100) };
     expect(best(statuses, codex, [main, a, codex, team])).toBe('codex/team');
     expect(best(statuses, main, [main, { ...a, removed: true }, codex, team])).toBeUndefined();
+  });
+});
+
+describe('the Sessions one notice speaks for', () => {
+  const stop = (sessionId: string, accountId: AgentAccount['id'], at: string, resetsAt?: string): StoppedSession => ({ sessionId, name: sessionId, vendor: accountId.startsWith('claude') ? 'claude' : 'codex', account: accountId, at, ...(resetsAt && { resetsAt }) });
+  const ids = (stopped: StoppedSession[]) => newestStop(stopped, NOW).map(session => session.sessionId);
+
+  it('are all those of the account that stopped last', () => {
+    expect(ids([stop('one', 'claude/main', '2026-12-22T18:00:00Z', LATER), stop('two', 'codex/main', '2026-12-22T18:10:00Z', LATER), stop('three', 'claude/main', '2026-12-22T18:20:00Z', LATER)])).toEqual(['one', 'three']);
+    expect(ids([])).toEqual([]);
+  });
+
+  it('are none once the limit has reset, and stay while the agent doesn\'t say when it does', () => {
+    expect(ids([stop('one', 'claude/main', '2026-12-22T18:00:00Z', PASSED)])).toEqual([]);
+    expect(ids([stop('one', 'claude/main', '2026-12-22T18:00:00Z', PASSED), stop('two', 'claude/main', '2026-12-22T17:00:00Z')])).toEqual(['two']);
+  });
+});
+
+describe('the accounts a stopped Session can go on with', () => {
+  const [codex, team] = [account('codex/main', { isDefault: true }), account('codex/team')];
+  const goOn = (statuses: Record<string, AgentAccountStatus>, used = main, accounts = [main, a, b, codex, team]) => accountsToGoOn(accounts, statuses, used, NOW).map(item => item.id);
+
+  it('are the vendor\'s others, most left first, then the other vendor\'s default', () => {
+    expect(goOn({ 'claude/a': left(30, 90), 'claude/b': left(62, 20), 'codex/main': left(90, 90), 'codex/team': left(99, 99) })).toEqual(['claude/b', 'claude/a', 'codex/main']);
+    // One that doesn't say what is left can still be tried, after those that do.
+    expect(goOn({ 'claude/a': left(undefined, undefined), 'claude/b': left(5, 20) })).toEqual(['claude/b', 'claude/a']);
+  });
+
+  it('never the one that stopped, one used up, signed out, removed or not answered for', () => {
+    expect(goOn({ 'claude/main': left(80, 80), 'claude/a': left(90, 0), 'claude/b': { ...left(90, 90), state: 'signed-out' } })).toEqual([]);
+    expect(goOn({ 'claude/a': left(90, 90), 'codex/main': { state: 'unknown' } }, main, [main, { ...a, removed: true }, codex])).toEqual([]);
+    expect(goOn({ 'claude/a': { ...left(90, 90), state: 'other-login' }, 'claude/main': left(20, 20) }, codex)).toEqual(['claude/main']);
   });
 });

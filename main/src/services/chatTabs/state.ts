@@ -1,5 +1,6 @@
 import { pausedMarkSchema } from '../../../../shared/types/autoPause';
 import { boundary, decodeOptionalBoundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
+import { accountIdSchema } from '../../../../shared/types/agentAccounts';
 import { agentReportOptionFields } from '../workspaceJournalSchema';
 import type { ChatPanelState } from '../../../../shared/types/chatTab';
 import type { ToolPanelState } from '../../../../shared/types/panels';
@@ -59,12 +60,15 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
     launch: launchSchema,
     divider: boundary.string,
     newConversation: boundary.optional(boundary.object({ transcript: boundary.optional(boundary.string), reason: boundary.string })),
+    account: boundary.optional(boundary.literal(true)),
+    message: boundary.optional(boundary.string),
   })),
+  limit: boundary.optional(boundary.object({ at: boundary.string, words: boundary.string, resetsAt: boundary.optional(boundary.string), account: boundary.optional(accountIdSchema) })),
   dividers: boundary.optional(boundary.array(boundary.object({
     sessionId: boundary.optional(boundary.string), after: boundary.optional(boundary.string), leading: boundary.optional(boundary.literal(true)),
     text: boundary.string, at: boundary.string, profile: boundary.optional(boundary.string), previous: boundary.optional(boundary.string),
   }))),
-  loadFallback: boundary.optional(boundary.object({ file: boundary.string })),
+  loadFallback: boundary.optional(boundary.object({ file: boundary.string, account: boundary.optional(boundary.literal(true)) })),
 });
 
 /** A chat panel's saved state, or undefined when the row does not hold one. */

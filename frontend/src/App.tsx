@@ -78,6 +78,7 @@ import { MovedLoopsDialog } from './components/MovedLoopsDialog';
 import { RestartToUpdateToast } from './components/RestartToUpdateToast';
 import { ApprovalSentToast } from './components/approvals/ApprovalSentToast';
 import { AccountSwitchToast } from './components/accounts/AccountSwitchToast';
+import { UsedUpNotice } from './components/accounts/UsedUpNotice';
 import { useRestartToUpdateStore, useRestartToUpdateSync } from './stores/restartToUpdateStore';
 import { createVisibilityAwareInterval } from './utils/performanceUtils';
 import { useWindowActive } from './hooks/useWindowActive';
@@ -1171,6 +1172,7 @@ function App() {
         <RestartToUpdateToast />
         <ApprovalSentToast />
         <AccountSwitchToast />
+        <UsedUpNotice suppressed={anotherDialogFirst} />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
         <KeySequenceHint />
         <KeymapNotice

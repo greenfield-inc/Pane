@@ -9,6 +9,8 @@
 //   slow                streams until cancelled, then stops with stopReason "cancelled"
 //   crash               exits the process mid-turn
 //   signout             fails the turn with ACP authRequired (sign-in expired mid-conversation)
+//   limit [MINUTES]     fails the turn as claude-agent-acp and codex-acp do at a usage limit that resets in MINUTES (default 90)
+//   limit words         fails it with the vendor's notice alone, as for a limit the vendor sends without its window
 //   plan                sends a todo list (plan update)
 //   edit                a completed edit step with a diff
 //   env NAME [NAME...]  replies with those environment variables as JSON
@@ -194,6 +196,10 @@ async function prompt({ params, client }) {
     await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
     const [word, ...rest] = text.trim().split(/\s+/);
     if (word === 'signout') throw RequestError.authRequired();
+    if (word === 'limit') {
+      if (rest[0] === 'words') throw RequestError.internalError(undefined, "You've hit your weekly limit \u00b7 resets 3pm");
+      throw new RequestError(-32003, "You've hit your session limit \u00b7 resets 3pm", { poolId: 'five_hour', meterId: 'five_hour', resetsAt: new Date(Date.now() + Number(rest[0] ?? 90) * 60_000).toISOString(), errorKind: 'rate_limit' });
+    }
     if (word === 'crash') { await say('About to stop.'); process.exit(3); }
     if (word === 'slow') {
       while (!session.cancelled) { await say('.'); await new Promise(resolve => setTimeout(resolve, 30)); }

@@ -149,6 +149,27 @@ export const SIGN_IN_TERMINAL = { cols: 60, rows: 11 } as const;
 /** `accounts:changed`: read the accounts again. Carries nothing. */
 export const ACCOUNTS_CHANGED_EVENT = 'accounts:changed';
 
+/** `accounts:stopped-changed`: read `accounts:stopped` again. Carries nothing. */
+export const ACCOUNTS_STOPPED_EVENT = 'accounts:stopped-changed';
+
+/** A Session whose lead chat stopped at its account's usage limit, and has been asked nothing since. */
+export interface StoppedSession {
+  sessionId: string;
+  name: string;
+  vendor: AccountVendor;
+  account: AccountId;
+  /** When it stopped (ISO). A click goes only for the stop the person saw. */
+  at: string;
+  /** When the account works again (ISO), where the agent says. */
+  resetsAt?: string;
+}
+
+/** Where a stopped Session goes on: another account of its vendor, or the other vendor's agent, which starts on the account its Session uses there. */
+export type ContinueOn = { account: AccountId } | { agent: AccountVendor };
+
+/** What became of each Session of one click. */
+export interface ContinuedSession { sessionId: string; error?: string }
+
 /** An account's name as the person typed it, or why it can't be used. */
 export function accountNameProblem(name: string, taken: readonly string[]): string | null {
   const typed = name.trim();

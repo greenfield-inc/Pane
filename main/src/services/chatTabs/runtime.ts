@@ -9,6 +9,7 @@ import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { CHAT_CONVERSATION_LIMIT, type ChatTabCommand, type ChatTabContextUsage, type ChatTabTask } from '../../../../shared/types/chatTab';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
+import { USAGE_LIMIT_WORDS } from '../agents/agentScreenSignature';
 import { AgentProcess, type AgentCommand } from './agentProcess';
 
 /** The agent's terminal sign-in: arguments for its own command, and variables to set. */
@@ -43,6 +44,9 @@ export interface ChatTabRuntimeOptions {
 
 /** ACP's JSON-RPC code for "authentication required". */
 const AUTH_REQUIRED = RequestError.authRequired().code;
+/** ACP's JSON-RPC code for "quota exceeded": claude-agent-acp and codex-acp fail a turn with it at the account's usage limit. */
+const QUOTA_EXCEEDED = -32003;
+const quotaData = boundary.object({ resetsAt: boundary.optional(boundary.string) });
 /** ACP's JSON-RPC code for "resource not found": a load of a conversation the agent doesn't have. */
 const RESOURCE_NOT_FOUND = RequestError.resourceNotFound().code;
 const terminalSignIn = boundary.object({ args: boundary.optional(boundary.array(boundary.string)), env: boundary.optional(boundary.record(boundary.string)) });
@@ -62,6 +66,20 @@ export function chatFailure(cause: unknown, fallback: { code: string; next: stri
 }
 
 export function isAuthRequired(error: PaneError): boolean { return error.code === 'CHAT_NOT_SIGNED_IN'; }
+
+/** A turn's failure when its account's usage is used up: the vendor's words, and when it resets where the agent says. */
+export function usageLimitOf(cause: unknown): { words: string; resetsAt?: string } | undefined {
+  const rpc = decodeOptionalBoundary(cause, rpcError);
+  if (rpc?.code !== QUOTA_EXCEEDED) return usageLimitWords(reasonOf(cause));
+  const resetsAt = decodeOptionalBoundary(rpc.data, quotaData)?.resetsAt;
+  return { words: rpc.message ?? 'Usage limit reached', ...(resetsAt && !Number.isNaN(Date.parse(resetsAt)) && { resetsAt }) };
+}
+
+/** An older adapter, or a limit the vendor sent without its window, brings only the notice itself. */
+function usageLimitWords(text: string): { words: string } | undefined {
+  const line = text.trim().replace(/^Internal error: /u, '');
+  return line.length < 300 && !line.includes('\n') && USAGE_LIMIT_WORDS.test(line) ? { words: line } : undefined;
+}
 
 /** claude-agent-acp's extension: stops a task; for the task of an agent's own turn, it interrupts the turn. */
 const ASYNC_TASK_STOP = '_session/async_task/stop';

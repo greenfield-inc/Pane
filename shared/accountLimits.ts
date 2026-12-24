@@ -1,4 +1,4 @@
-import type { AccountId, AccountLimit, AgentAccount, AgentAccountStatus } from './types/agentAccounts';
+import type { AccountId, AccountLimit, AgentAccount, AgentAccountStatus, StoppedSession } from './types/agentAccounts';
 
 /**
  * What Pane shows of an account's limits, and which other account has the most left
@@ -44,12 +44,42 @@ export function betterAccount(accounts: readonly AgentAccount[], statuses: Accou
   const own = accountUsage(statuses[used.id], now);
   if (!own || !isShort(own)) return undefined;
   const floor = own.state === 'left' ? own.percent : 0;
-  const candidates = accounts.flatMap(account => {
-    const usage = accountUsage(statuses[account.id], now);
-    if (account.vendor !== used.vendor || account.id === used.id || account.removed || usage?.state !== 'left' || usage.percent <= floor) return [];
-    return [{ account, percent: usage.percent, fiveHourLeft: statuses[account.id]?.fiveHour?.leftPercent ?? 0 }];
-  });
-  // Equal weeks: the most of its 5 hours left, then this computer's default, then the list's order.
-  candidates.sort((left, right) => right.percent - left.percent || right.fiveHourLeft - left.fiveHourLeft || Number(right.account.isDefault) - Number(left.account.isDefault));
-  return candidates[0]?.account.id;
+  const candidates = accounts.filter(account => account.vendor === used.vendor && account.id !== used.id && !account.removed && weekLeft(statuses[account.id], now) > floor);
+  return candidates.sort(mostLeftFirst(statuses, now))[0]?.id;
+}
+
+/** What is left of the week, in percent; below zero when Pane doesn't know or the account is used up. */
+function weekLeft(status: Status, now: number): number {
+  const usage = accountUsage(status, now);
+  return usage?.state === 'left' ? usage.percent : -1;
+}
+
+/** Equal weeks: the most of its 5 hours left, then this computer's default, then the list's order. */
+const mostLeftFirst = (statuses: AccountStatuses, now: number) => (left: AgentAccount, right: AgentAccount): number =>
+  weekLeft(statuses[right.id], now) - weekLeft(statuses[left.id], now)
+  || (statuses[right.id]?.fiveHour?.leftPercent ?? 0) - (statuses[left.id]?.fiveHour?.leftPercent ?? 0)
+  || Number(right.isDefault) - Number(left.isDefault);
+
+/**
+ * The stopped Sessions one notice speaks for: those of the account that stopped last. A limit that has reset
+ * since stops nothing.
+ */
+export function newestStop(stopped: readonly StoppedSession[], now: number): StoppedSession[] {
+  const holding = stopped.filter(session => session.resetsAt === undefined || Date.parse(session.resetsAt) > now);
+  const newest = holding.reduce<StoppedSession | undefined>((latest, session) => !latest || session.at > latest.at ? session : latest, undefined);
+  return holding.filter(session => session.account === newest?.account);
+}
+
+/**
+ * The person's accounts that Sessions stopped on `used` can go on with, best first: the vendor's own others,
+ * by what is left of their week, then the other vendor's default. Only those known to be signed in and not
+ * used up. Pane offers them; the person picks.
+ */
+export function accountsToGoOn(accounts: readonly AgentAccount[], statuses: AccountStatuses, used: Pick<AgentAccount, 'id' | 'vendor'>, now: number): AgentAccount[] {
+  const open = accounts.filter(account => !account.removed && account.id !== used.id && statuses[account.id]?.state === 'signed-in' && accountUsage(statuses[account.id], now)?.state !== 'blocked');
+  return [
+    // An account that doesn't say what is left comes after those that do.
+    ...open.filter(account => account.vendor === used.vendor).sort(mostLeftFirst(statuses, now)),
+    ...open.filter(account => account.vendor !== used.vendor && account.isDefault),
+  ];
 }

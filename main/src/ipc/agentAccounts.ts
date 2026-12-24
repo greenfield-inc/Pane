@@ -3,7 +3,7 @@ import type { IpcMain } from 'electron';
 import { teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
-import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import {
   agentAccountVendor,
   ACCOUNT_VENDOR_INFO,
@@ -17,7 +17,10 @@ import {
   originalAccount,
   type AccountId,
   type AccountVendor,
+  type ContinuedSession,
+  type ContinueOn,
 } from '../../../shared/types/agentAccounts';
+import { accountUsage } from '../../../shared/accountLimits';
 import { accountSignInOf, type TerminalPanelState } from '../../../shared/types/panels';
 import { getPaneEventSink } from '../core/runtime';
 import { AccountSignIns } from '../services/accountSignIn';
@@ -29,7 +32,12 @@ import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { AppConfig } from '../types/config';
 
 const CHANNELS = ['accounts:list', 'accounts:status', 'accounts:add', 'accounts:rename', 'accounts:remove', 'accounts:set-default', 'accounts:sign-in',
-  'accounts:sign-in-start', 'accounts:sign-in-read', 'accounts:sign-in-type', 'accounts:sign-in-stop', 'accounts:for-tab', 'accounts:left-behind'] as const;
+  'accounts:sign-in-start', 'accounts:sign-in-read', 'accounts:sign-in-type', 'accounts:sign-in-stop', 'accounts:for-tab', 'accounts:left-behind', 'accounts:stopped', 'accounts:continue'] as const;
+
+const continueSchema: BoundarySchema<{ sessions: Array<{ sessionId: string; at: string }>; on: ContinueOn }> = boundary.object({
+  sessions: boundary.array(boundary.object({ sessionId: boundary.nonEmptyString, at: boundary.nonEmptyString })),
+  on: boundary.union(boundary.object({ account: accountIdSchema }), boundary.object({ agent: boundary.enumeration(...ACCOUNT_VENDORS) })),
+});
 
 /** "Work laptop" → `work-laptop`, with a number where another account already has the folder. */
 function newAccountId(vendor: AccountVendor, name: string, config: AppConfig): AccountId {
@@ -149,6 +157,36 @@ export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServ
   register('accounts:left-behind', input => {
     const { sessionId } = decodeBoundary(input, boundary.object({ sessionId: boundary.optional(boundary.nonEmptyString) }));
     return accountsLeftBehind(idOf(input), sessionId, [...terminalPanelManager.runningAccounts(), ...getChatTabManager().runningAccounts()]);
+  });
+
+  /** The Sessions that stopped at a usage limit, and a click on their notice. No command line or MCP tool reaches these: only the person moves a chat. */
+  register('accounts:stopped', async () => await services.orchestrationSessionManager?.stoppedAtLimit() ?? []);
+  register('accounts:continue', async input => {
+    const { sessions, on } = decodeBoundary(input, continueSchema);
+    const manager = services.orchestrationSessionManager;
+    if (!manager) throw new PaneError('SESSIONS_UNAVAILABLE', 'Sessions aren\'t ready yet, so nothing was moved.', 'Try again in a moment.');
+    if ('account' in on) idOf({ id: on.account });
+    /** The other agent starts on the account the Session uses there, which can differ from the default. */
+    const targetOf = async (sessionId: string): Promise<AccountId> => 'account' in on ? on.account
+      : (await manager.get({ sessionId })).accounts?.[on.agent] ?? configManager.getConfig().agentAccountDefaults?.[on.agent] ?? originalAccount(on.agent);
+    /** Asked before a chat stops: a move to an account that can't start would only trade one stop for another. */
+    const checkStarts = async (target: AccountId) => {
+      const status = await readAccountStatus(target);
+      const name = accountTitle(accountVendor(target), accountName(configManager.getConfig(), target));
+      if (status.state !== 'signed-in') throw new PaneError('ACCOUNT_SIGNED_OUT', `${name} ${status.state === 'signed-out' ? 'isn\'t signed in on this computer' : 'can\'t be used now'}, so this Session wasn't moved.`, 'Sign in to it in Settings > Accounts, or choose another.');
+      if (accountUsage(status, Date.now())?.state === 'blocked') throw new PaneError('ACCOUNT_USED_UP', `${name} is used up too, so this Session wasn't moved.`, 'Choose another, or wait for the reset.');
+    };
+    const continued: ContinuedSession[] = [];
+    for (const { sessionId, at } of sessions) {
+      try {
+        await checkStarts(await targetOf(sessionId));
+        await manager.continueAfterLimit(sessionId, at, on);
+        continued.push({ sessionId });
+      } catch (error) {
+        continued.push({ sessionId, error: error instanceof PaneError ? paneErrorText(error) : reasonOf(error) });
+      }
+    }
+    return continued;
   });
 
   /** A tab running the vendor's own sign-in, in the Pane or Session the person is in, else the one they last used. */

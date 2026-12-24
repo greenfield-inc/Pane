@@ -3,7 +3,7 @@ import type { AgentAccount, AgentAccountStatus } from '../../../../shared/types/
 import { cn } from '../../utils/cn';
 
 /** "3 PM" today, "Fri" later this week, "Jan 2" from a week on. Tonight's reset after midnight has both: "Wed 2 AM". */
-function untilText(until: number, now: number): string {
+export function untilText(until: number, now: number): string {
   const [date, today] = [new Date(until), new Date(now)];
   const clock = date.toLocaleTimeString('en-US', date.getMinutes() === 0 ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
   if (date.toDateString() === today.toDateString()) return clock;

@@ -90,6 +90,31 @@ New Session on a linked computer uses that computer's accounts and limits. An ol
 no choice, and starts on its default until it is updated (`accountChoice` in
 `orchestration-sessions:runtimes` says it takes a choice).
 
+## When an account runs out
+
+A chat stops when its account's usage is used up. Pane then shows one notice (`UsedUpNotice.tsx`), however many
+Sessions stopped: which account, until when (where the agent says), and which Sessions. One button goes on with
+the next account; the arrow beside it lists every choice:
+
+- **Another account of the same vendor**, the one with the most of its week left first. The Session's account
+  changes, its chat restarts there in the same conversation, and the agent is asked to go on from where it
+  stopped. If the agent can't open the conversation on that account, it starts a new one and is given the
+  earlier one to read.
+- **The other vendor's agent**, on the account the Session uses there. That is a switch of profile
+  ([Sessions](SESSIONS.md)), so it needs Settings \u2192 Advanced \u2192 Profiles, starts a new chat given the earlier
+  one to read, and leaves a profile of your own behind.
+
+Only accounts that are signed in and not used up are offered, and Pane asks the tool again before it moves
+anything. Nothing moves without the click: no agent, command line or MCP tool can ask for it. What was said in the
+Session goes to the account you choose, so choose one that may have it. The accounts have to be your own, and
+each vendor's terms apply to them.
+
+**Not now** keeps the notice away from that account until you write in a Session yourself and it stops again.
+The notice also goes once the limit has reset.
+
+Only a Session's lead chat is covered. A lead in a terminal, a worker's tab and a chat outside a Session stop as
+before, with the vendor's own words.
+
 ## Your other computers
 
 The names follow you, on the same syncs as [the Approvals switch](SHARED_CREDENTIALS.md#the-approvals-switch)

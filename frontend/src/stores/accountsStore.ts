@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { accountTitle, isAccountId, originalAccount, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../shared/types/agentAccounts';
+import { accountTitle, isAccountId, originalAccount, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus, type StoppedSession } from '../../../shared/types/agentAccounts';
 import { accountUsage } from '../../../shared/accountLimits';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
@@ -33,7 +33,12 @@ interface AccountsState {
   signingIn: AccountId | null;
   cancelled: AccountId | null;
   switched: AccountSwitch | null;
+  /** The Sessions whose lead chat stopped at a usage limit. */
+  stopped: StoppedSession[];
+  /** When the person pressed Not now on the notice about each account (ISO). */
+  notNow: Partial<Record<AccountId, string>>;
   load: () => Promise<void>;
+  loadStopped: () => Promise<void>;
   /** Asks the tools again, about every account or those `asks` names. Only what shows the answers calls it. */
   loadStatuses: (asks?: (account: AgentAccount) => boolean) => Promise<void>;
 }
@@ -71,6 +76,14 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
   signingIn: null,
   cancelled: null,
   switched: null,
+  stopped: [],
+  notNow: {},
+  loadStopped: async () => {
+    const asked = computer;
+    // An older Pane on the computer doesn't say.
+    const stopped = await accountsAnswer(window.electronAPI?.accounts?.stopped?.()).catch((): StoppedSession[] => []);
+    if (asked === computer) set({ stopped });
+  },
   load: async () => {
     const asked = computer;
     try {
@@ -105,9 +118,14 @@ export function useAccountsRefresh(): void {
   useEffect(() => {
     computer += 1;
     askedAt.clear();
-    useAccountsStore.setState({ accounts: [], loaded: false, statuses: {}, signingIn: null, cancelled: null, switched: null });
+    useAccountsStore.setState({ accounts: [], loaded: false, statuses: {}, signingIn: null, cancelled: null, switched: null, stopped: [], notNow: {} });
     void useAccountsStore.getState().load();
-    return window.electronAPI?.events?.onAccountsChanged?.(() => void useAccountsStore.getState().load());
+    void useAccountsStore.getState().loadStopped();
+    const stops = [
+      window.electronAPI?.events?.onAccountsChanged?.(() => void useAccountsStore.getState().load()),
+      window.electronAPI?.events?.onAccountsStopped?.(() => void useAccountsStore.getState().loadStopped()),
+    ];
+    return () => stops.forEach(stop => stop?.());
   }, [hostId]);
 }
 
