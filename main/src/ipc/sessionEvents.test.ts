@@ -1,31 +1,38 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
+import type { ConfigManager } from '../services/configManager';
+import type { NotifyService } from '../services/notify/notifyService';
+import type { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
+import type { SessionEvents } from '../services/sessionEvents/sessionEvents';
 import { registerSessionEventHandlers } from './sessionEvents';
+import type { AppServices } from './types';
 
-type Wired = Parameters<typeof registerSessionEventHandlers>;
+function partial<Contract>(value: Partial<Contract>): Contract {
+  // SAFETY: Each fixture supplies every member runpane:next reads.
+  return value as Contract;
+}
 
 /** A Session whose orchestrator works in tab `boss`, called as that tab. */
 function wired(state: { gets: boolean; unread?: boolean; untold?: boolean }) {
   const registry = new PaneCommandRegistry();
   const turnOnEvents = vi.fn(async () => { state.gets = true; });
   const tellCommandsChanged = vi.fn(async () => undefined);
-  const services = {
-    configManager: { getConfig: () => ({ sessionWorkersEnabled: true }) },
-    orchestrationSessionManager: {
-      todoSessionOfPanel: () => ({ sessionId: 'shop', sessionName: 'Shop' }),
-      todoSessionInfo: () => ({ id: 'shop', orchestratorPanelId: 'boss' }),
+  const services = partial<AppServices>({
+    configManager: partial<ConfigManager>({ getConfig: () => ({ sessionWorkersEnabled: true }) }),
+    orchestrationSessionManager: partial<OrchestrationSessionManager>({
+      todoSessionOfPanel: () => ({ sessionId: 'shop', sessionName: 'Shop', orchestrator: true, ownPane: true, agent: 'claude' }),
+      todoSessionInfo: () => ({ id: 'shop', name: 'Shop', agent: 'claude', orchestratorPanelId: 'boss', ownPaneId: 'chat', archived: false, paneIds: [] }),
       eventSessions: () => state.gets ? [{ id: 'shop', orchestratorPanelId: 'boss' }] : [],
       turnOnEvents,
-    },
-    sessionEvents: {
+    }),
+    sessionEvents: partial<SessionEvents>({
       hasUnread: () => state.unread === true,
       takeUntold: () => { const untold = state.untold === true; state.untold = false; return untold; },
       tellCommandsChanged,
       next: async () => ({ events: [], waiting: 0 }),
-    },
-  };
-  // SAFETY: `next` reads only these members of the services, and never notify.
-  registerSessionEventHandlers(services as unknown as Wired[0], registry, {} as Wired[2]);
+    }),
+  });
+  registerSessionEventHandlers(services, registry, partial<NotifyService>({}));
   const next = () => registry.invokeConnected('runpane:next', [{ wait: false }], new AbortController().signal, { panelId: 'boss', paneId: 'chat' });
   return { next, turnOnEvents, tellCommandsChanged };
 }
