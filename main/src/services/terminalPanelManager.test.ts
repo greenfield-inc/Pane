@@ -3029,11 +3029,17 @@ describe('TerminalPanelManager starting message after the agent exited', () => {
     expect(writes).toEqual([]);
   });
 
-  it.each(['~/repo\r\n❯ ', 'dev@pc:~/repo$ ', 'PS C:\\repo> ', 'dev@pc ~/repo % ', '➜  repo git:(main) ✗ '])('never types it at the prompt %j where Pane can\'t tell that Codex exited', async (shell) => {
+  it.each(['~/repo\r\n❯ ', 'dev@pc:~/repo$ ', 'PS C:\\repo> ', 'dev@pc ~/repo % ', '➜  repo git:(main) ✗ ', 'repo · main ❯ '])('never types it at the prompt %j where Pane can\'t tell that Codex exited', async (shell) => {
     const { writes, customState } = await codexAtShell(`${prompt}\r\n  gpt-5.1-codex · 45%\r\n${shell}`, [4343]);
 
     expect(writes).toEqual([]);
     expect(customState.initialInputError).toBeUndefined();
+  });
+
+  it.each(['~/src/C#', '~/a$', '~/50 %'])('types it above a Codex footer that ends in the folder %s', async (folder) => {
+    const { writes } = await codexAtShell(`${prompt}\r\n  gpt-5.1-codex · ${folder}`, [4343]);
+
+    expect(writes[0]).toEqual(['fix the build\nrm -rf dist']);
   });
 
   it('never types it at a shell prompt below the last status Codex reported', async () => {

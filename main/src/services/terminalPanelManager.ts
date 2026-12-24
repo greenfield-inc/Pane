@@ -155,9 +155,12 @@ const CODEX_SUBMIT_SEQUENCE = '\x1b[13;5u\r';
 const LAUNCH_EXIT_GRACE_MS = 1500;
 /**
  * The screen ends in a shell's empty prompt: its last line ends in `$`, `%`, `#` or `>`, or starts or ends in a theme's
- * `❯` or `➜`. Codex's own is `›`, with its footer below; `45%` is such a footer.
+ * `❯` or `➜`. Codex's own is `›`, with its footer below: `45%`, or its model and folder (`gpt-5.1-codex · ~/src/C#`).
  */
-const endsAtShellPrompt = (screenText: string): boolean => /^\s*[❯➜]\s|(?:[$#>❯➜]|(?:^|\W)%)$/u.test(screenText.trimEnd().split('\n').at(-1) ?? '');
+const endsAtShellPrompt = (screenText: string): boolean => {
+  const last = screenText.trimEnd().split('\n').at(-1) ?? '';
+  return /^\s*[❯➜]\s|[❯➜]$/u.test(last) || (!last.includes(' · ') && /(?:[$#>]|(?:^|\W)%)$/u.test(last));
+};
 // Held starting message for a launch whose agent Pane has not identified:
 // given up (never typed) after this long without an agent or a blocking prompt.
 const HELD_INPUT_AGENT_WINDOW_MS = 30_000;
