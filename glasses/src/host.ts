@@ -843,10 +843,10 @@ export class HostConnection {
    * Sends a key, spoken words or an answer once, now or not at all: kept until the connection comes
    * back, they would land on whatever is asked by then. `look` says what to do when it may have arrived.
    */
-  private async sendNow(channel: string, request: { panelId: string; input: string; source: 'user' } | NotifyAnswerCommand, timeoutMs: number, look = 'Look at the terminal before you try again.'): Promise<unknown> {
+  private async sendNow(channel: string, request: { panelId: string; input: string; source: 'user' } | NotifyAnswerCommand, timeoutMs: number, look = 'Look at the terminal before you try again.'): Promise<JsonValue> {
     const { name } = this.paired;
     try {
-      return await this.client.invokeOnce(channel, [request], { timeoutMs });
+      return await this.client.invokeOnce<JsonValue>(channel, [request], { timeoutMs });
     } catch (error) {
       if (error instanceof PaneError && error.code === 'ERR_REMOTE_OFFLINE') throw this.notConnected();
       if (error instanceof RemoteUnconfirmedResultError) {

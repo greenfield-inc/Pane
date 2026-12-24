@@ -599,17 +599,18 @@ describe('keys mode', () => {
   });
 });
 
-describe('the picker', () => {
-  async function openMenu(screen = permission(0)) {
-    const scripted = startScripted();
-    scripted.source.screenLines = screen;
-    scripted.source.rows = [paneRow('fix-login')];
-    scripted.source.changed();
-    await scripted.press({ type: 'down' });
-    await scripted.press({ type: 'press' });
-    return scripted;
-  }
+/** The picker, on a menu waiting in a terminal. */
+async function openMenu(screen = permission(0)) {
+  const scripted = startScripted();
+  scripted.source.screenLines = screen;
+  scripted.source.rows = [paneRow('fix-login')];
+  scripted.source.changed();
+  await scripted.press({ type: 'down' });
+  await scripted.press({ type: 'press' });
+  return scripted;
+}
 
+describe('the picker', () => {
   it('lists the choices of a menu it is certain of, under the question', async () => {
     const { text } = await openMenu();
     expect(text()[0]).toBe('fix-login · pick one · double = dismiss');
@@ -801,7 +802,7 @@ describe('a key or spoken answer never lands on another question', () => {
     await settle();
     expect(source.submitted).toEqual([]);
     expect(text()[0]).toBe('fix-login · not sent');
-    expect(text()[1]).toContain('The terminal asks something else now, so your words were not sent.');
+    expect(text()[1]?.replace(/ \/ /g, ' ')).toContain('The terminal asks something else now, so your words were not sent.');
   });
 
   it('a key refused after you left its terminal still says so', async () => {
@@ -823,7 +824,7 @@ describe('a key or spoken answer never lands on another question', () => {
     const { source, press, text } = startScripted({ cards: [asked] });
     source.dictation = 'use the other branch';
     await press({ type: 'down' });
-    const shown = () => text().join('\n').includes('title a');
+    const shown = () => text().some((line) => line.includes('pane-a · needs you'));
     for (const again of [{ ...asked, replyId: 'r1' }, { ...asked, replyId: 'r1', version: 2 }]) {
       expect(shown()).toBe(true);
       await press({ type: 'hold' });
@@ -853,7 +854,7 @@ describe('a key or spoken answer never lands on another question', () => {
     await settle();
     expect(source.keys).toEqual(['down']);
     expect(text()[0]).toBe('fix-login · keys not sent');
-    expect(text()[1]).toContain('studio-mac was too slow to answer, so this key was not sent.');
+    expect(text()[1]?.replace(/ \/ /g, ' ')).toContain('studio-mac was too slow to answer, so this key was not sent.');
   });
 
   it('words that may have arrived are not called unsent', async () => {
@@ -921,7 +922,7 @@ describe('a key or spoken answer never lands on another question', () => {
     source.dictation = 'the first one';
     await press({ type: 'down' });
     await press({ type: 'hold' });
-    expect(text()[1]).toContain("This question takes only its own choices, so it can't be answered by voice.");
+    expect(text()[1]?.replace(/ \/ /g, ' ')).toContain("This question takes only its own choices, so it can't be answered by voice.");
     await press({ type: 'release' });
     expect(source.answers).toEqual([]);
   });
