@@ -106,6 +106,12 @@ let loadPromise: Promise<void> | null = null;
 let loadSequence = 0;
 let operationGeneration = 0;
 let refreshSequence = 0;
+/** The newest refresh shown. One that started before it is out of date; a later one replaces it. */
+let shownRefresh = 0;
+/** The list changed some other way: refreshes already reading are out of date. */
+function retireRefreshes(): void {
+  shownRefresh = refreshSequence;
+}
 let pendingSelectionGeneration: number | null = null;
 /** Bumps each time a Session list lands in the store, so a settle can tell a newer one arrived meanwhile. */
 let listsApplied = 0;
@@ -248,7 +254,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     heldLanding = undefined;
     restoring = true;
     operationGeneration += 1;
-    refreshSequence += 1;
+    retireRefreshes();
     pendingSelectionGeneration = null;
     preferredSessionId = undefined;
     loadPromise = null;
@@ -284,7 +290,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
       if (!resume && result.chatStarted === true && generation === operationGeneration && get().quietSessionId === intended.id) set({ quietSessionId: undefined });
       // A list that landed meanwhile (a rename, an archive) is newer than this one: keep it.
       if (generation === operationGeneration && result.list && listsApplied === listsBefore) {
-        refreshSequence += 1;
+        retireRefreshes();
         applyList(result.list, intended.id);
       }
     } catch (error) {
@@ -342,23 +348,25 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
 
     try {
       const data = ensureSuccess(await API.orchestrationSessions.list(), 'Failed to refresh Sessions');
-      if (generation !== operationGeneration || sequence !== refreshSequence) {
-        if (options?.throwOnError && generation === operationGeneration) throw new Error('Session list changed during restoration; retrying the current view.');
-        return;
-      }
+      if (generation !== operationGeneration) return;
+      // A newer list that already answered stays; this read may still have a selection to adopt from it.
+      const outOfDate = sequence <= shownRefresh;
+      if (outOfDate && !options?.adoptServerSelection) return;
+      if (!outOfDate) shownRefresh = sequence;
       listsApplied += 1;
       set((state) => {
-        const landed = takeLanding(data.sessions);
-        if (landed) return { sessions: data.sessions, availability: state.availability === 'idle' ? 'ready' : state.availability, error: null, ...landedState(state, landed) };
+        const sessions = outOfDate ? state.sessions : data.sessions;
+        const landed = takeLanding(sessions);
+        if (landed) return { sessions, availability: state.availability === 'idle' ? 'ready' : state.availability, error: null, ...landedState(state, landed) };
         // Adopting starts from this desktop's own choice and falls back to the
         // host's last-used Session only when it has none.
         const selectedSessionId = options?.adoptServerSelection && mayAdoptSelection
-          ? activeSessionIdFromList(data.sessions, state.selectedSessionId)
-            ?? activeSessionIdFromList(data.sessions, preferredSessionId)
-            ?? activeSessionIdFromList(data.sessions, data.selectedSessionId)
-          : activeSessionIdFromList(data.sessions, state.selectedSessionId);
+          ? activeSessionIdFromList(sessions, state.selectedSessionId)
+            ?? activeSessionIdFromList(sessions, preferredSessionId)
+            ?? activeSessionIdFromList(sessions, data.selectedSessionId)
+          : activeSessionIdFromList(sessions, state.selectedSessionId);
         return {
-          sessions: data.sessions,
+          sessions,
           selectedSessionId,
           selectionRevision: revisionAfter(state, selectedSessionId),
           selectionVisits: selectedSessionId && selectedSessionId !== state.selectedSessionId
@@ -416,7 +424,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
       // A read-only host keeps its own last-used Session; this window only shows another one.
       const data = ensureSuccess(await (isReadOnlyHost() ? API.orchestrationSessions.list() : API.orchestrationSessions.select(selector)), 'Failed to select Session');
       if (generation === operationGeneration) {
-        refreshSequence += 1;
+        retireRefreshes();
         applyList(data, intended?.id);
       }
     } catch (error) {
@@ -481,12 +489,12 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     const listed = new Set(sessionIds);
     const previous = get().sessions.flatMap(session => listed.has(session.id) ? [session.id] : []);
     // A list read before this move must not briefly put the old order back.
-    refreshSequence += 1;
+    retireRefreshes();
     set(state => ({ sessions: moveWithinOwnPlaces(state.sessions, sessionIds, session => session.id) }));
     try {
       const data = ensureSuccess(await API.orchestrationSessions.reorder(sessionIds), 'Failed to save the Session order');
       if (generation !== operationGeneration) return;
-      refreshSequence += 1;
+      retireRefreshes();
       set(state => ({ sessions: data.sessions, selectedSessionId: activeSessionIdFromList(data.sessions, state.selectedSessionId) }));
     } catch (error) {
       if (generation === operationGeneration) {
