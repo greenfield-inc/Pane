@@ -1,6 +1,7 @@
 import { createElement, useEffect, useImperativeHandle, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { REMOVED_FROM_QUEUE } from '@shared/chatTabQueue';
 import { ChatTabViewer } from '@shared/chatTabViewer';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { ChatTabClient, ChatTabView } from '@shared/types/chatTab';
@@ -33,6 +34,8 @@ const phone = vi.hoisted(() => ({
   latest: false,
   /** What the agent was answered. */
   answers: [] as object[],
+  /** What the phone's own alerts said. */
+  alerts: [] as string[],
 }));
 const Children = vi.hoisted(() => ({ children }: { children?: ReactNode }) => children);
 const Nothing = vi.hoisted(() => () => null);
@@ -44,6 +47,7 @@ const Latest = vi.hoisted(() => () => {
 vi.mock('react-native', async () => {
   const { Pressable } = await import('@/testing/touch');
   return {
+    Alert: { alert: (_title: string, message: string) => { phone.alerts.push(message); } },
     Platform: { OS: 'ios' }, View: Children, TextInput: Nothing, Image: Nothing, ActivityIndicator: Nothing, Linking: {},
     Pressable: ({ testID, accessibilityLabel, ...props }: { testID?: string; accessibilityLabel?: string }) => createElement(Pressable, { testID: testID ?? accessibilityLabel, ...props }),
     Keyboard: { addListener: (event: string, tell: () => void) => { phone.keyboard.set(event, tell); return { remove: () => undefined }; } }, StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
@@ -115,11 +119,12 @@ const question: ChatTabView['questions'][number] = { id: 'q1', generation: 1, me
 /** The chat on the computer, and what a read of it waits for. */
 const computer = {
   messages: [] as AgentChatMessage[], questions: [] as ChatTabView['questions'], queue: [] as ChatTabView['queue'], revision: 0, answers: Promise.resolve(),
-  /** It has already given the queued message to the agent. */
-  taken: false,
-  /** It took the message off the queue, and its answer got lost. */
-  lost: false,
+  /** What a request to take the queued message off waits for, and why it fails. */
+  unqueue: async (): Promise<void> => undefined,
+  /** What its record of that message says. */
+  receipt: async (): Promise<{ state: string; error?: string }> => ({ state: 'accepted' }),
 };
+const refused = async () => { throw new Error('That message is no longer waiting.'); };
 const holds = (messages: AgentChatMessage[], questions: ChatTabView['questions'] = [], queue: ChatTabView['queue'] = []) => { Object.assign(computer, { messages, questions, queue, revision: computer.revision + 1 }); };
 // SAFETY: the parts of the chat's client that the viewer and this screen call here.
 const chat = {
@@ -134,8 +139,8 @@ const chat = {
   },
   history: async (_panel: string, before: number, limit: number) => computer.messages.slice(Math.max(0, before - limit), before),
   answer: async (_panel: string, _question: string, answer: object) => { phone.answers.push(answer); },
-  receipt: async () => ({ state: computer.lost ? 'failed' : 'completed' }),
-  unqueue: async () => { if (computer.taken || computer.lost) throw new Error('That message is no longer waiting.'); },
+  receipt: () => computer.receipt(),
+  unqueue: () => computer.unqueue(),
   onEvent: () => () => undefined, onState: () => () => undefined,
 } as unknown as ChatTabClient;
 
@@ -172,7 +177,8 @@ beforeEach(async () => {
   phone.answers.length = 0;
   phone.toEnd.mockClear();
   Object.assign(phone.voice, { phase: 'idle', preview: '' });
-  Object.assign(computer, { answers: Promise.resolve(), taken: false, lost: false });
+  Object.assign(computer, { answers: Promise.resolve(), unqueue: async () => undefined, receipt: async () => ({ state: 'accepted' }) });
+  phone.alerts.length = 0;
   holds(conversation);
   drawTouchable(createElement(Phone));
   await settle();
@@ -300,11 +306,48 @@ it('takes a queued message back into the box to edit, after what is there, unles
   await press('chat-edit-queued');
   expect(draft()).toBe('And bump the version \nRun the tests ');
   expect(phone.box).toBe('And bump the version \nRun the tests ');
-  computer.taken = true;
+});
+
+const queued = async () => {
   phone.viewer!.setDraft('');
-  await press('chat-edit-queued');
-  expect(draft()).toBe('');
-  Object.assign(computer, { taken: false, lost: true });
+  holds(conversation, [], [{ operationId: 'q1', text: 'Run the tests', queuedAt: '' }]);
+  await openChat();
+};
+
+it('leaves a queued message that was sent, also when its turn then failed, and takes back one whose answer got lost', async () => {
+  const draft = () => phone.viewer!.snapshot().draft;
+  await queued();
+  computer.unqueue = refused;
+  for (const record of [{ state: 'completed' }, { state: 'failed', error: 'Pane closed before the turn finished.' }]) {
+    computer.receipt = async () => record;
+    await press('chat-edit-queued');
+    expect(draft()).toBe('');
+  }
+  computer.receipt = async () => ({ state: 'failed', error: REMOVED_FROM_QUEUE });
   await press('chat-edit-queued');
   expect(draft()).toBe('Run the tests ');
+  expect(phone.alerts).toEqual([]);
+});
+
+it('takes a queued message back once when the pencil is pressed twice', async () => {
+  await queued();
+  let answer = () => undefined as void;
+  computer.unqueue = () => new Promise(resolve => { answer = resolve; });
+  // The second request is refused, and the record says the first took it off.
+  const second = async () => { computer.unqueue = refused; computer.receipt = async () => ({ state: 'failed', error: REMOVED_FROM_QUEUE }); };
+  await press('chat-edit-queued');
+  await second();
+  await press('chat-edit-queued');
+  answer();
+  await settle();
+  expect(phone.viewer!.snapshot().draft).toBe('Run the tests ');
+});
+
+it('shows the words of a queued message when nobody can say whether it left the queue', async () => {
+  await queued();
+  computer.unqueue = refused;
+  computer.receipt = refused;
+  await press('chat-edit-queued');
+  expect(phone.viewer!.snapshot().draft).toBe('');
+  expect(phone.alerts).toEqual([expect.stringContaining('Run the tests')]);
 });

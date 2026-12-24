@@ -162,10 +162,12 @@ export function QuestionCard({ question, begun, onBegun, disabled, onAnswer }: {
 const QUEUE_PREVIEW = 500;
 
 /** Messages waiting for the agent: not in the conversation yet, so each says when it goes above its words. */
-export function QueueList({ queue, sending, onRemove, onEdit, label }: {
+export function QueueList({ queue, sending, takingBack, onRemove, onEdit, label }: {
   queue: ChatTabQueuedPrompt[];
   /** The operation ID of one the computer doesn't have yet. */
   sending?: string;
+  /** The operation IDs of those on their way to the message box: a second press would put the words in twice. */
+  takingBack: readonly string[];
   onRemove: (operationId: string) => void;
   /** Takes the message off the queue and puts its words in the message box. */
   onEdit: (operationId: string, text: string) => void;
@@ -182,7 +184,7 @@ export function QueueList({ queue, sending, onRemove, onEdit, label }: {
       </View>
       <Text variant="subhead" numberOfLines={2} style={{ color: theme.chat.foreground }}>{label?.(item.text) ?? queuedLabel(item)}</Text>
     </View>
-    {editable(item) && <Pressable testID="chat-edit-queued" accessibilityRole="button" accessibilityLabel="Edit queued message" onPress={() => onEdit(item.operationId, item.text)} style={styles.icon}><Icon ios="pencil" android="edit" size={14} color={theme.chat.mutedForeground} /></Pressable>}
+    {editable(item) && <Pressable testID="chat-edit-queued" accessibilityRole="button" accessibilityLabel="Edit queued message" disabled={takingBack.includes(item.operationId)} onPress={() => onEdit(item.operationId, item.text)} style={[styles.icon, takingBack.includes(item.operationId) ? { opacity: 0.5 } : null]}><Icon ios="pencil" android="edit" size={14} color={theme.chat.mutedForeground} /></Pressable>}
     <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" disabled={item.operationId === sending} onPress={() => onRemove(item.operationId)} style={[styles.icon, item.operationId === sending ? { opacity: 0.5 } : null]}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
   </View>)}</View>;
 }
