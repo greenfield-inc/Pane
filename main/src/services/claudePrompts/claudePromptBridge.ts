@@ -8,19 +8,18 @@ import type { JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { parseClaudeHookEvent, transcriptBlocks, type ClaudeHookEvent } from './claudeHookEvent';
 import type { ClaudeSettings } from './claudeLaunchSettings';
 import { claudePromptQuestion, type ClaudePermissionDecision } from './claudePromptQuestion';
-import { readBody, tabListener, type TabListener, type TabRequestError, type TabTokenAuthorization } from '../tabListener';
+import { readBody, tabListener, type TabListener } from '../tabListener';
+import { TabHookRefusals, type TabHookRefusal } from './hookRefusal';
 
 /** The bridge's routes on the tab listener. */
 const ROUTE_PREFIX = '/claude';
 /** PermissionRequest posts here and waits for an answer. */
-const PROMPT_PATH = '/claude/prompt';
+export const PROMPT_PATH = '/claude/prompt';
 /** Events that only tell Pane a prompt is over post here; Claude waits at most RELEASE_HOOK_TIMEOUT_SECONDS for each. */
-const RELEASE_PATH = '/claude/release';
+export const RELEASE_PATH = '/claude/release';
 const RELEASE_HOOK_TIMEOUT_SECONDS = 5;
 const TOKEN_HEADER = 'X-Pane-Hook-Token';
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
-/** One refusal of each route/reason pair is logged per minute, however noisy the tab is. */
-const REFUSAL_LOG_INTERVAL_MS = 60_000;
 /** How often Pane reads the transcript's new lines for an answer the hooks don't report (Esc in the dialog). */
 const TRANSCRIPT_POLL_MS = 1_000;
 /** A prompt's first transcript read starts at the line this far from the end; later reads take the new lines. */
@@ -80,9 +79,7 @@ interface TranscriptWatch {
 
 /** What the endpoint answers a hook: a decision for a prompt, nothing otherwise. */
 type HookOutput = { hookSpecificOutput: { hookEventName: 'PermissionRequest'; decision: ClaudePermissionDecision } } | Record<string, never>;
-type HookRefusal = TabRequestError & { reason: string; actualKind?: string };
-type HookResponse = HookOutput | HookRefusal;
-type FailedTokenAuthorization = Exclude<TabTokenAuthorization, { panelId: string }>;
+type HookResponse = HookOutput | TabHookRefusal;
 
 /**
  * Asks Claude's terminal prompts in Notify too. Each Claude tab Pane starts gets an http
@@ -94,7 +91,7 @@ type FailedTokenAuthorization = Exclude<TabTokenAuthorization, { panelId: string
 export class ClaudePromptBridge {
   private readonly waiting = new Map<string, WaitingPrompt>();
   private readonly listener: TabListener;
-  private readonly refusalLogs = new Map<string, { at: number; suppressed: number }>();
+  private readonly refusals = new TabHookRefusals('[Claude prompts]');
   private detach: Array<() => void> = [];
 
   constructor(private readonly options: ClaudePromptBridgeOptions) {
@@ -179,7 +176,7 @@ export class ClaudePromptBridge {
     if (request.method !== 'POST' || (path !== PROMPT_PATH && path !== RELEASE_PATH)) return reply(404, {});
     const tokenHeader = request.headers[TOKEN_HEADER.toLowerCase()];
     const authorization = this.listener.authenticate(tokenHeader === undefined ? undefined : String(tokenHeader), 'claude-hook');
-    if (!('panelId' in authorization)) return reply(403, this.refusal(request, path, tokenHeader, authorization));
+    if (!('panelId' in authorization)) return reply(403, this.refusals.refuse(request, path, tokenHeader, authorization, 'claude-hook'));
     const panelId = authorization.panelId;
     // Release events fire on every tool call; with nothing waiting in this tab, their bodies go unread.
     if (path === RELEASE_PATH && ![...this.waiting.values()].some(prompt => prompt.panelId === panelId)) {
@@ -197,39 +194,6 @@ export class ClaudePromptBridge {
       console.warn('[Claude prompts] A hook request failed; Claude falls back to its own dialog:', error);
       reply(200, {});
     }
-  }
-
-  /** A safe reason for both Claude and Pane's logs; the token itself never appears in either. */
-  private refusal(request: http.IncomingMessage, path: string, tokenHeader: string | string[] | undefined, authorization: FailedTokenAuthorization): HookRefusal {
-    const message = authorization.reason === 'missing-token'
-      ? 'The request has no X-Pane-Hook-Token header.'
-      : authorization.reason === 'wrong-token-kind'
-        ? `The request used a ${authorization.actualKind ?? 'different-purpose'} token instead of a claude-hook token.`
-        : "The request's token is unknown or no longer active on this Pane listener.";
-    const next = authorization.reason === 'missing-token'
-      ? "Check Claude Code's HTTP hook settings and proxy; the configured X-Pane-Hook-Token header must reach Pane."
-      : authorization.reason === 'wrong-token-kind'
-        ? "Check whether Claude Code or its proxy sent another hook's headers to this route; Pane keeps token purposes separate."
-        : 'Restart this Claude tab in Pane so its hook settings and in-memory token are renewed.';
-    const key = `${path}:${authorization.reason}`;
-    const previous = this.refusalLogs.get(key);
-    const now = Date.now();
-    if (previous && now - previous.at < REFUSAL_LOG_INTERVAL_MS) previous.suppressed += 1;
-    else {
-      const diagnostic = JSON.stringify({
-        route: path,
-        reason: authorization.reason,
-        ...(authorization.actualKind ? { actualKind: authorization.actualKind } : {}),
-        headerPresent: tokenHeader !== undefined,
-        headerLength: tokenHeader === undefined ? 0 : String(tokenHeader).length,
-        hasActiveHookTokens: authorization.hasActiveTokens,
-        remoteAddress: request.socket.remoteAddress,
-        suppressed: previous?.suppressed ?? 0,
-      });
-      console.warn(`[Claude prompts] Refused a hook request: ${diagnostic}. ${message} Next: ${next}`);
-      this.refusalLogs.set(key, { at: now, suppressed: 0 });
-    }
-    return { code: 'CLAUDE_HOOK_TOKEN_REFUSED', reason: authorization.reason, ...(authorization.actualKind ? { actualKind: authorization.actualKind } : {}), message, next };
   }
 
   private async handle(panelId: string, event: ClaudeHookEvent, closed: AbortSignal): Promise<HookOutput> {

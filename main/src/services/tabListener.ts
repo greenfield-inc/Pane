@@ -5,7 +5,7 @@ import type { AddressInfo } from 'net';
 /** What a tab's token lets it reach: its Claude prompt hooks, or Pane's MCP tools. */
 export type TabTokenKind = 'claude-hook' | 'claude-check-back' | 'mcp';
 
-export type TabTokenRefusalReason = 'missing-token' | 'unknown-or-revoked-token' | 'wrong-token-kind';
+type TabTokenRefusalReason = 'missing-token' | 'unknown-or-revoked-token' | 'wrong-token-kind';
 export type TabTokenAuthorization = { panelId: string } | {
   reason: TabTokenRefusalReason;
   actualKind?: TabTokenKind;
@@ -76,11 +76,10 @@ export class TabListener {
   authenticate(token: string | undefined, kind: TabTokenKind): TabTokenAuthorization {
     const entry = token ? this.tokens.get(token) : undefined;
     if (entry?.kind === kind) return { panelId: entry.panelId };
-    return {
-      reason: !token ? 'missing-token' : entry ? 'wrong-token-kind' : 'unknown-or-revoked-token',
-      ...(entry ? { actualKind: entry.kind } : {}),
-      hasActiveTokens: [...this.tokens.values()].some(candidate => candidate.kind === kind),
-    };
+    const hasActiveTokens = [...this.tokens.values()].some(candidate => candidate.kind === kind);
+    if (!token) return { reason: 'missing-token', hasActiveTokens };
+    if (!entry) return { reason: 'unknown-or-revoked-token', hasActiveTokens };
+    return { reason: 'wrong-token-kind', actualKind: entry.kind, hasActiveTokens };
   }
 
   /** The tab a token belongs to, when it is a live token of this kind. */

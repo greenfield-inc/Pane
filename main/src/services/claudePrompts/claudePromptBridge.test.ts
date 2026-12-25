@@ -22,6 +22,7 @@ const launchHooksSchema = boundary.object({
     })),
   }),
 });
+type HookRequestHeaders = { 'content-type': string; 'X-Pane-Hook-Token'?: string };
 
 /** The bridge, a real Notify queue, and the hook Claude would call. */
 async function setup(listener: TabListener = tabListener) {
@@ -33,12 +34,17 @@ async function setup(listener: TabListener = tabListener) {
   const hook = decodeBoundary(bridge.hookSettings('panel-1'), launchHooksSchema).hooks.PermissionRequest[0].hooks[0];
   /** POSTs one hook event as Claude does, to the URL Pane registered for it; resolves with the response. */
   const releaseUrl = decodeBoundary(bridge.hookSettings('panel-1'), releaseHooksSchema).hooks.Stop[0].hooks[0].url;
-  const call = (event: JsonObject, init: { token?: string | null; signal?: AbortSignal } = {}) => fetch(event.hook_event_name === 'PermissionRequest' ? hook.url : releaseUrl, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...(init.token === null ? {} : init.token === undefined ? hook.headers : { 'X-Pane-Hook-Token': init.token }) },
-    body: JSON.stringify({ session_id: 's-1', cwd: '/work/acme-web', ...event }),
-    signal: init.signal,
-  });
+  const call = (event: JsonObject, init: { token?: string | null; signal?: AbortSignal } = {}) => {
+    const headers: HookRequestHeaders = { 'content-type': 'application/json' };
+    if (init.token === undefined) Object.assign(headers, hook.headers);
+    else if (init.token !== null) headers['X-Pane-Hook-Token'] = init.token;
+    return fetch(event.hook_event_name === 'PermissionRequest' ? hook.url : releaseUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ session_id: 's-1', cwd: '/work/acme-web', ...event }),
+      signal: init.signal,
+    });
+  };
   const waiting = () => new Promise<NotifyItem>((resolve) => {
     const check = () => {
       const item = queue.snapshot().items.find(candidate => candidate.state === 'waiting');
@@ -314,6 +320,22 @@ describe('ClaudePromptBridge', () => {
     expect(logged).toContain(reason);
     expect(logged).toContain('/claude/release');
     if (token) expect(logged).not.toContain(token);
+  });
+
+  it('treats an empty hook token header as absent in its refusal diagnostic', async () => {
+    const ctx = await setup(new TabListener());
+    bridge = ctx.bridge;
+    const warn = vi.mocked(console.warn);
+    warn.mockClear();
+
+    const response = await ctx.call({ hook_event_name: 'Stop' }, { token: '' });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ reason: 'missing-token' });
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).toContain('\\"headerPresent\\":false');
+    expect(logged).toContain('\\"headerLength\\":0');
+    expect(logged).not.toContain('\\"headerPresent\\":true');
   });
 
   it('explains a live token issued for another purpose without logging it', async () => {
