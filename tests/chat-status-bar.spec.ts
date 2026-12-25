@@ -4,7 +4,6 @@ import path from 'node:path';
 // D-222, D-253, D-267, D-32: the row under the composer holds the Pane's PR and background tasks, each only when there are
 // any and opening what it names. The mode, the context ring and the model menu sit in the box's own row.
 const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
-const shots = process.env.PANE_VERIFY_DIR;
 
 async function open(page: Page, query: string, ready = '.chat-composer') {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
@@ -13,7 +12,6 @@ async function open(page: Page, query: string, ready = '.chat-composer') {
 }
 const calls = (page: Page) => page.evaluate(() => window.qaCalls);
 const width = () => test.info().project.name === 'phone' ? 360 : 640;
-const shotWidth = () => test.info().project.name === 'phone' ? 360 : 960;
 const bar = (page: Page) => page.getByRole('toolbar', { name: 'Chat status' });
 const row = (page: Page) => page.locator('.chat-composer-actions');
 const ring = (page: Page) => row(page).getByTestId('chat-context-ring');
@@ -182,7 +180,7 @@ for (const width of [200, 240, 300, 340, 390, 440, 640]) for (const mode of ['by
         const rect = item.getBoundingClientRect();
         return rect.width ? [{ name: item.getAttribute('aria-label') ?? item.textContent ?? '', x: rect.x, right: rect.right, width: rect.width }] : [];
       }), items);
-      for (const [index, box] of boxes.entries()) {
+        for (const [index, box] of boxes.entries()) {
         expect(box.right, `${box.name} ends inside`).toBeLessThanOrEqual(outer.x + outer.width + 0.5);
         expect(box.width, `${box.name} is not squeezed`).toBeGreaterThanOrEqual(20);
         if (index > 0) expect(box.x, `${box.name} follows`).toBeGreaterThanOrEqual(boxes[index - 1].right - 0.5);
@@ -191,17 +189,3 @@ for (const width of [200, 240, 300, 340, 390, 440, 640]) for (const mode of ['by
   });
 }
 
-if (shots) for (const theme of ['light', 'dark']) {
-  test(`screenshots: the status bar and its menus (${theme})`, async ({ page }) => {
-    const project = test.info().project.name;
-    await open(page, `status=1&working=1&queue=2&mode=acceptEdits&conversation=1&width=${shotWidth()}&theme=${theme}`);
-    await page.screenshot({ path: `${shots}/bar-${theme}-${project}.png` });
-    await ring(page).click();
-    await page.screenshot({ path: `${shots}/context-${theme}-${project}.png` });
-    await page.keyboard.press('Escape');
-    await bar(page).getByRole('button', { name: '2 tasks' }).click();
-    await page.screenshot({ path: `${shots}/tasks-${theme}-${project}.png` });
-    await open(page, `status=1&ctx=low&width=${shotWidth()}&theme=${theme}`);
-    await page.screenshot({ path: `${shots}/context-low-${theme}-${project}.png` });
-  });
-}
