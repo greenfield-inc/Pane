@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, ChevronDown, ChevronRight, CircleStop } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { AlertTriangle, CalendarClock, ChevronRight, CircleStop } from 'lucide-react';
 import { agentLabel } from '../../../../shared/agents';
 import { TRIGGER_NAME_MAX_LENGTH, agentCompacts, agentCompactsWithMessage, triggerFailed, triggerNameFrom, triggerScheduleError, type SessionTrigger } from '../../../../shared/types/sessionTrigger';
+import { CI_RECIPE, webhookProblem, type SessionWebhookLink, type SessionWebhookSaved } from '../../../../shared/types/sessionWebhook';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
 import type { ChatTabView } from '../../../../shared/types/chatTab';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
@@ -21,16 +22,18 @@ import { Button } from '../ui/Button';
 import { Checkbox, Input } from '../ui/Input';
 import { ModalBody } from '../ui/Modal';
 import { Textarea } from '../ui/Textarea';
-import { SetByAgent, TriggerHeader } from './TriggerParts';
+import { Fold, FoldLine, SetByAgent, TriggerHeader } from './TriggerParts';
+import { CallsFold, SavedAddress, WebhookBox } from './WebhookParts';
 import {
-  NEW_TRIGGER, RUN_CLASS, TRIGGER_EXPAND_ID, deleteTrigger, didNotRunText, forgetTriggerDraft, formatRunTime, isStopped, runTrigger, saveTrigger, stoppedText, triggerDraft, triggerWhenText,
-  useNow, usePlaceReadOnly, useSchedulePreview, useTriggerSheet, zoneNote, type TriggerDraft, type TriggerHostFacts, type TriggerPlace,
+  NEW_TRIGGER, NEW_WEBHOOK, RUN_CLASS, TRIGGER_EXPAND_ID, WEBHOOKS_ELSEWHERE, deleteTrigger, didNotRunText, forgetTriggerDraft, isProposal, isStopped, runTrigger, saveTrigger, saveWebhook, secretTooShort, stoppedText, triggerDraft, triggerWhenText, typedWebhook,
+  useNow, usePlaceReadOnly, useSchedulePreview, useSetsUpWebhooks, useTriggerSheet, useWebhookStatus, zoneNote, type TriggerDraft, type TriggerHostFacts, type TriggerOnce, type TriggerPlace,
 } from './triggerView';
 
 /** In the dialog the message box grows with the text up to this, then scrolls. */
 const MESSAGE_MAX_HEIGHT = 320;
 
 const EXAMPLES = ['weekdays at 9', 'mondays at 8', 'tomorrow 2pm'];
+const WEBHOOK_EXAMPLES = [['when CI breaks', 'github'], ['when another app calls', 'signed']] as const;
 /** Why the words can't be scheduled, and what to type instead. */
 const TIME_PROBLEMS = {
   unread: ['Pane can’t read that as a time.', 'weekdays at 9', 'tomorrow 2pm'],
@@ -65,8 +68,8 @@ function useSessionChat(session: OrchestrationSessionSummary, place: TriggerPlac
 }
 
 /** A new trigger, or one changed. `host` is null until the Session's computer answers. `expanded`: over the main area, in two columns. */
-export function TriggerForm({ session, place, trigger, host, expanded, onBack, onDone, onClose }: {
-  session: OrchestrationSessionSummary; place: TriggerPlace; trigger: SessionTrigger | undefined; host: TriggerHostFacts | null; expanded: boolean; onBack?: () => void; onDone: () => void; onClose: () => void;
+export function TriggerForm({ session, place, trigger, host, expanded, secret, onOnce, onBack, onDone, onClose }: {
+  session: OrchestrationSessionSummary; place: TriggerPlace; trigger: SessionTrigger | undefined; host: TriggerHostFacts | null; expanded: boolean; secret: string; onOnce: (fields: Partial<TriggerOnce>) => void; onBack?: () => void; onDone: () => void; onClose: () => void;
 }) {
   // The draft outlives this form, which expanding draws again elsewhere.
   const [draft] = useState(() => triggerDraft(place, trigger));
@@ -86,7 +89,17 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
   const readOnly = usePlaceReadOnly(place);
   // An older Pane would drop the limit and run it forever.
   const hostTooOld = host?.stops === false && (when.limit !== undefined || when.until !== undefined);
-  const blocked = readOnly || busy || !prompt.trim() || !when.reading || host === null || hostTooOld || preview?.ok === false;
+  const setsUpWebhooks = useSetsUpWebhooks(place);
+  const webhook = typed.webhook && typedWebhook(typed.webhook);
+  // A webhook opened where webhooks can't be set up: only to read and delete.
+  const locked = trigger?.webhook !== undefined && !setsUpWebhooks;
+  const proposal = trigger !== undefined && isProposal(trigger);
+  const status = useWebhookStatus(place, trigger?.webhook && setsUpWebhooks ? trigger.id : undefined);
+  // One never on has no address yet: turning it on makes it.
+  const hasAddress = trigger?.webhook !== undefined && setsUpWebhooks && (!proposal || status?.ready === true);
+  const typesSecret = webhook?.from === 'signed' && (!trigger || (proposal && !hasAddress));
+  const wrongWhen = webhook ? !setsUpWebhooks || webhookProblem(webhook) !== null || secretTooShort(secret) : !when.reading;
+  const blocked = readOnly || busy || !prompt.trim() || wrongWhen || (!webhook && (host === null || hostTooOld || preview?.ok === false));
 
   const whenRef = useRef<HTMLInputElement>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
@@ -102,37 +115,57 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
     box.style.height = `${Math.min(box.scrollHeight + 2, MESSAGE_MAX_HEIGHT)}px`;
   }, [prompt, expanded, typed.keeping]);
 
-  const save = async (enabled = trigger?.enabled ?? true) => {
-    if (blocked || !when.reading) {
-      if (!prompt.trim()) messageRef.current?.focus();
-      else if (!when.reading) whenRef.current?.focus();
-      return;
-    }
-    setBusy(true);
-    const { cron, at } = when.reading;
-    const failure = await saveTrigger(place, {
+  const send = async (enabled: boolean): Promise<{ error: string | null; saved?: SessionWebhookSaved }> => {
+    const input = {
       ...(trigger && { id: trigger.id }),
-      name: name.trim() || (cron !== undefined ? triggerNameFrom(prompt) : undefined),
       prompt: composer.prompt(prompt),
+      enabled,
+      compact: compact && canCompact,
+      ...(compactMessage.trim() && { compactMessage }),
+    };
+    const nameOrFirst = name.trim() || triggerNameFrom(prompt);
+    if (webhook) return saveWebhook(place, { ...input, name: nameOrFirst, webhook }, typesSecret || status?.ready === false ? secret.trim() || undefined : undefined);
+    const { cron, at } = when.reading!;
+    return { error: await saveTrigger(place, {
+      ...input,
+      name: cron !== undefined ? nameOrFirst : name.trim() || undefined,
       ...(cron !== undefined ? { cron } : { at: new Date(at).toISOString() }),
       // Only what changed: a host keeps the rest, and an older one never sees either.
       ...(cron !== undefined && when.limit !== trigger?.limit && { limit: when.limit ?? null }),
       ...(cron !== undefined && when.until !== trigger?.until && { until: when.until ?? null }),
-      enabled,
-      compact: compact && canCompact,
-      ...(compactMessage.trim() && { compactMessage }),
-    });
+    }) };
+  };
+  const save = async (enabled = proposal || (trigger?.enabled ?? true)) => {
+    if (blocked) {
+      if (!prompt.trim()) messageRef.current?.focus();
+      else if (wrongWhen) whenRef.current?.focus();
+      return;
+    }
+    setBusy(true);
+    const { error: failure, saved } = await send(enabled);
     setBusy(false);
     setError(failure);
-    if (!failure) {
-      forgetTriggerDraft(place, trigger?.id ?? NEW_TRIGGER);
-      onDone();
-    }
+    if (failure) return;
+    forgetTriggerDraft(place, trigger?.id ?? NEW_TRIGGER);
+    if (saved?.link) showLink(saved.link);
+    else onDone();
+  };
+  const showLink = (link: SessionWebhookLink) => { if (webhook) onOnce({ secret: '', connect: { from: webhook.from, name: name.trim() || triggerNameFrom(prompt), link } }); };
+
+  /** The When box and the webhook box take each other's place, and the new one the focus. */
+  const [swapped, setSwapped] = useState(false);
+  const pickWebhook = (from: 'github' | 'signed') => {
+    setSwapped(true);
+    change({ webhook: NEW_WEBHOOK[from], ...(from === 'github' && !name.trim() && { name: CI_RECIPE.name }), ...(from === 'github' && !prompt.trim() && { prompt: CI_RECIPE.prompt }) });
+  };
+  const pickTime = () => {
+    onOnce({ secret: '' });
+    change({ webhook: null, ...(name === CI_RECIPE.name && { name: '' }), ...(prompt === CI_RECIPE.prompt && { prompt: '' }) });
   };
 
   const onEnterSaves = (event: KeyboardEvent) => {
-    // With another key held it is a new line, or a shortcut such as Expand's.
-    if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || isImeComposing(event)) return;
+    // With another key held it is a new line, or a shortcut such as Expand's. What an agent set is turned on only by its button.
+    if (proposal || event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || isImeComposing(event)) return;
     event.preventDefault();
     void save();
   };
@@ -176,7 +209,7 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
         <TriggerHeader title="What to keep" of={name.trim() || triggerNameFrom(prompt)} backLabel="Back to the trigger" expanded={expanded} onBack={() => change({ keeping: false })} onClose={onClose} />
         <ModalBody className="flex flex-col gap-4 pb-1 pt-1" data-testid="trigger-keep">
           <p id="trigger-keep-help" className="text-sm text-text-secondary">Before each run, {agent} shortens the conversation so far. Say what it must not lose. Leave it empty and {agent} decides.</p>
-          <Textarea aria-label="What to keep" aria-describedby="trigger-keep-help" className="h-[min(26rem,50vh)] resize-none text-sm" value={compactMessage} fullWidth autoFocus onChange={event => change({ compactMessage: event.target.value })} />
+          <Textarea aria-label="What to keep" aria-describedby="trigger-keep-help" className="h-[min(26rem,50vh)] resize-none text-sm" value={compactMessage} readOnly={locked} fullWidth autoFocus onChange={event => change({ compactMessage: event.target.value })} />
         </ModalBody>
         <div className="flex flex-shrink-0 justify-end px-6 pb-5 pt-3"><Button size="sm" onClick={() => change({ keeping: false })}>Done</Button></div>
       </>
@@ -184,7 +217,9 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
   }
 
   const repeats = when.reading?.cron !== undefined;
-  const progress = trigger?.sentRuns && when.limit !== undefined ? triggerProgressText({ limit: when.limit, sentRuns: trigger.sentRuns }, agent) : '';
+  // The webhook box doesn't change when it stops, only an agent or `runpane` does.
+  const { limit, until }: TriggerStops = webhook ? trigger ?? {} : when;
+  const progress = trigger?.sentRuns && limit !== undefined ? triggerProgressText({ limit, sentRuns: trigger.sentRuns }, agent) : '';
   const actions = (
     <div className={cn('needs-full-access flex flex-shrink-0 items-center justify-between gap-3', expanded ? 'mt-auto' : 'px-6 pb-5 pt-3')}>
       {confirmingDelete && trigger ? (
@@ -196,7 +231,7 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
       ) : (
         <>
           {trigger ? <Button size="sm" variant="ghost" className="-ml-button-x-sm text-status-error" onClick={() => setConfirmingDelete(true)}>Delete</Button> : <span />}
-          <Button size="sm" disabled={blocked} onClick={() => void save()}>{trigger ? 'Save' : 'Schedule'}</Button>
+          {!locked && <Button size="sm" disabled={blocked} onClick={() => void save()}>{proposal ? 'Turn on' : trigger ? 'Save' : webhook ? 'Create address' : 'Schedule'}</Button>}
         </>
       )}
     </div>
@@ -222,13 +257,15 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
           )}
           {trigger?.setBy?.by === 'agent' && <p className="-mt-1 text-[13px]"><SetByAgent trigger={trigger} now={now} zone={zone ?? undefined} /></p>}
 
-          <Input label="Name" value={name} onChange={event => { change({ name: event.target.value }); setError(null); }} onKeyDown={onEnterSaves} placeholder={prompt.trim() ? triggerNameFrom(prompt) : 'Named from the message'} maxLength={TRIGGER_NAME_MAX_LENGTH} fullWidth autoFocus={!trigger} className="h-9 text-sm" />
+          {locked && <p role="note" className="-mt-1 text-[13px] text-text-secondary">{WEBHOOKS_ELSEWHERE}</p>}
+
+          <Input label="Name" value={name} readOnly={locked} onChange={event => { change({ name: event.target.value }); setError(null); }} onKeyDown={onEnterSaves} placeholder={prompt.trim() ? triggerNameFrom(prompt) : 'Named from the message'} maxLength={TRIGGER_NAME_MAX_LENGTH} fullWidth autoFocus={!trigger} className="h-9 text-sm" />
 
           <div className={cn('flex flex-col gap-1.5', expanded && 'min-h-64 flex-1')}>
             <label htmlFor="trigger-message" className="text-label font-medium text-text-primary">Message</label>
             <div className={cn('session-goal relative', expanded && 'flex-1 [&>div:has(>textarea)]:h-full')}>
               <ComposerHighlight input={messageRef} text={prompt} marks={composer.marks} className="session-goal-text w-full rounded-input border px-input-x py-input-y text-sm" />
-              <Textarea ref={messageRef} id="trigger-message" data-testid="trigger-message" className={cn('session-goal-text resize-none overflow-y-auto text-sm', expanded && 'h-full')} {...composer.inputProps} value={prompt} rows={6} fullWidth autoFocus={trigger !== undefined}
+              <Textarea ref={messageRef} id="trigger-message" data-testid="trigger-message" className={cn('session-goal-text resize-none overflow-y-auto text-sm', expanded && 'h-full')} {...composer.inputProps} value={prompt} readOnly={locked} rows={6} fullWidth autoFocus={trigger !== undefined}
                 placeholder={`What to tell ${agent}. @ for files and Sessions, / for skills.`}
                 style={expanded ? undefined : { maxHeight: MESSAGE_MAX_HEIGHT }}
                 onChange={event => { composer.changed(event.currentTarget, 'inputType' in event.nativeEvent && event.nativeEvent.inputType === 'insertFromPaste'); setPrompt(event.currentTarget.value); setError(null); }}
@@ -241,9 +278,12 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
         </div>
 
         <div className={expanded ? 'flex flex-col gap-4' : 'contents'}>
-          <div className="flex flex-col gap-2">
+          {typed.webhook ? (
+            <WebhookBox draft={typed.webhook} agent={agent} secret={typesSecret ? secret : undefined} readOnly={locked} autoFocus={swapped} inputRef={whenRef} onKeyDown={onEnterSaves}
+              onChange={next => { change({ webhook: next }); setError(null); }} onSecret={next => { onOnce({ secret: next }); setError(null); }} onUseTime={trigger ? undefined : pickTime} />
+          ) : <div className="flex flex-col gap-2">
             <label htmlFor="trigger-when" className="text-label font-medium text-text-primary">When</label>
-            <Input ref={whenRef} id="trigger-when" value={when.text} fullWidth className="h-9 text-sm" autoComplete="off" spellCheck={false} aria-describedby="trigger-when-reading"
+            <Input ref={whenRef} id="trigger-when" value={when.text} autoFocus={swapped} fullWidth className="h-9 text-sm" autoComplete="off" spellCheck={false} aria-describedby="trigger-when-reading"
               placeholder={when.reading ? 'Type here to change it' : 'Say it in plain words'}
               onChange={event => { when.type(event.target.value); setError(null); }} onKeyDown={onEnterSaves} />
             {/* At least one line, so the dialog doesn't jump as words turn into a time. */}
@@ -264,6 +304,7 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
               ) : (
                 <p className="flex flex-wrap gap-1.5">
                   {EXAMPLES.map(words => <button key={words} type="button" onClick={() => type(words)} className={CHIP}>{words}</button>)}
+                  {!trigger && setsUpWebhooks && WEBHOOK_EXAMPLES.map(([words, from]) => <button key={words} type="button" onClick={() => pickWebhook(from)} className={CHIP}>{words}</button>)}
                 </p>
               )}
               {repeats && (
@@ -281,11 +322,20 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
               {preview?.ok === false && <p className="text-status-error">{triggerScheduleError(preview.error)}</p>}
               {note && <p>{note}</p>}
             </div>
-          </div>
+          </div>}
+          {webhook && (limit !== undefined || until !== undefined) && (
+            <p className="flex items-start gap-2 text-sm" data-testid="trigger-stops">
+              <CircleStop className="mt-0.5 h-4 w-4 flex-shrink-0 text-text-tertiary" aria-hidden="true" />
+              <span className="text-text-secondary"><span className="text-text-primary">{triggerStopsText({ limit, until }, agent)}</span>{progress && ` · ${progress}`}</span>
+            </p>
+          )}
+          {hasAddress && trigger?.webhook && (
+            <SavedAddress place={place} id={trigger.id} from={trigger.webhook.from} status={status} secret={secret} onSecret={next => onOnce({ secret: next })} onError={setError} onLink={showLink} />
+          )}
 
           {canCompact && (
             <div className="flex items-center justify-between gap-3 text-sm">
-              <Checkbox label="Compact the conversation first" checked={compact} onChange={event => change({ compact: event.target.checked })} />
+              <Checkbox label="Compact the conversation first" checked={compact} disabled={locked} onChange={event => change({ compact: event.target.checked })} />
               {compact && agentCompactsWithMessage(session.agent) && (
                 <button type="button" onClick={() => change({ keeping: true })} className="flex flex-shrink-0 items-center gap-1 rounded text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
                   What to keep<ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -294,6 +344,7 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
             </div>
           )}
           {runs.length > 0 && <RunsFold runs={runs} zone={zone ?? undefined} />}
+          {hasAddress && <CallsFold calls={status?.calls} zone={zone ?? undefined} />}
           {error && <p role="alert" className="text-sm text-status-error">{error}</p>}
           {expanded && actions}
         </div>
@@ -375,30 +426,12 @@ function otherText(other: TriggerWhen, now: number, zone: string | undefined): s
   return other.at !== undefined ? sessionWhenExact(other.at, now, zone) : triggerWhenText(other, zone).replace(/^.* (?=at )/, '');
 }
 
-function Fold({ label, open, onToggle, children }: { label: string; open: boolean; onToggle: () => void; children: ReactNode }) {
-  const Chevron = open ? ChevronDown : ChevronRight;
-  return (
-    <div className="flex flex-col gap-3">
-      <button type="button" aria-expanded={open} onClick={onToggle} className="flex items-center gap-1.5 self-start rounded text-sm text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
-        <Chevron className="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />{label}
-      </button>
-      {open && children}
-    </div>
-  );
-}
-
 function RunsFold({ runs, zone }: { runs: SessionTrigger['runs']; zone: string | undefined }) {
   const [open, setOpen] = useState(false);
   return (
     <Fold label={runs.length === 1 ? 'Last run' : `Last ${runs.length} runs`} open={open} onToggle={() => setOpen(!open)}>
       <ul className="flex flex-col gap-1 text-sm">
-        {runs.map(run => (
-          <li key={`${run.at}-${run.status}`} className="grid grid-cols-[0.5rem_8.5rem_1fr] items-baseline gap-x-2.5">
-            <span className={cn('h-2 w-2 self-center rounded-full', RUN_CLASS[run.status])} aria-hidden="true" />
-            <span className="tabular-nums text-text-primary">{formatRunTime(Date.parse(run.at), zone)}</span>
-            <span className="text-text-secondary">{run.detail}</span>
-          </li>
-        ))}
+        {runs.map(run => <FoldLine key={`${run.at}-${run.status}`} dot={RUN_CLASS[run.status]} at={run.at} zone={zone}>{run.detail}</FoldLine>)}
       </ul>
     </Fold>
   );

@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
-import { dismissStartupDialogs, dragSessionOntoTile, expectEvenRows, installSessionsFixture, layoutBox, paneFixture, ROW_MARK_VIEWS, rowMarkColumns, sessionFixture, sessionRowParts, triggerFixture, waitingApprovals, type UiPaneOverviewFixture, type UiSessionFixture } from './orchestrationSessionsFixture';
+import { dismissStartupDialogs, dragSessionOntoTile, expectEvenRows, installSessionsFixture, layoutBox, paneFixture, ROW_MARK_VIEWS, rowMarkColumns, sessionFixture, sessionRowParts, triggerFixture, waitingApprovals, type TriggerSave, type UiPaneOverviewFixture, type UiSessionFixture } from './orchestrationSessionsFixture';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { PanelActivationRequest, PanelLayoutNode, SessionPanelLayout, ToolPanel } from '../shared/types/panels';
 import type { TailnetMachine } from '../shared/types/workspaceAccess';
@@ -4485,6 +4485,196 @@ test('on a computer shown read-only, Enter in When sends nothing', async ({ page
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Save' })).toBeHidden();
   await when.press('Enter');
   expect((await calls()).filter(([name]) => name === 'save')).toEqual([]);
+});
+
+/** What the app asked of its triggers, as the fixture's host got it. */
+const triggerSaves = (page: Page) => page.evaluate(() => {
+  // SAFETY: installSessionsFixture adds this control before the app loads.
+  const mockWindow = window as typeof window & { __paneTestElectronMock: { getTriggerSaves: () => TriggerSave[] } };
+  return mockWindow.__paneTestElectronMock.getTriggerSaves();
+});
+
+const CI_WEBHOOK = { from: 'github', repository: 'acme/shop', result: 'failure' } as const;
+const WEBHOOK_FIELDS = { cron: undefined, scheduleText: undefined, nextRunAt: undefined } as const;
+
+test('a trigger that runs when CI breaks is made from its chip, shows its address and secret once, and pauses and turns on', async ({ page }) => {
+  await installSessionsFixture(page, [sessionFixture('bravo', 'Bravo', '', '', '2026-09-16T12:00:00.000Z')]);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-bravo').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+  const form = page.getByRole('dialog', { name: 'New trigger' });
+  const message = form.getByTestId('trigger-message');
+
+  // Going back to a time takes the recipe's own words with it.
+  await form.getByRole('button', { name: 'when CI breaks' }).click();
+  await expect(form.getByLabel('Name')).toHaveValue('CI broke on main');
+  await expect(message).toHaveValue(/^CI failed on the default branch\./);
+  await expect(form.getByLabel('When', { exact: true })).toHaveCount(0);
+  await form.getByRole('button', { name: 'Use a time instead' }).click();
+  await expect(form.getByLabel('When', { exact: true })).toBeFocused();
+  await expect(message).toHaveValue('');
+  await form.getByRole('button', { name: 'when CI breaks' }).click();
+
+  const repository = form.getByLabel('Repository');
+  await expect(repository).toBeFocused();
+  const note = form.getByTestId('trigger-webhook-note');
+  const create = form.getByRole('button', { name: 'Create address' });
+  await expect(note).toHaveText('Runs at most once every 10 minutes. Calls in between join the next run.');
+  await expect(create).toBeDisabled();
+  await repository.fill('shop');
+  await expect(note).toContainText('Say which GitHub repository, as owner/name.');
+  await expect(create).toBeDisabled();
+  await repository.fill('https://github.com/acme/shop/actions');
+  await repository.blur();
+  await expect(repository).toHaveValue('acme/shop');
+  await expect(form.getByRole('radio', { name: 'Failed' })).toBeChecked();
+
+  // Expanding keeps it, and the address and secret stay through it too.
+  await form.getByRole('button', { name: /^Expand/ }).click();
+  const page2 = page.getByRole('region', { name: 'Trigger, expanded' });
+  await expect(page2.getByLabel('Repository')).toHaveValue('acme/shop');
+  await page2.getByRole('button', { name: 'Create address' }).click();
+  await expect(page2.getByRole('heading', { name: 'Connect GitHub' })).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+Shift+Enter');
+  const connect = page.getByRole('dialog', { name: 'Connect GitHub' });
+  await expect(connect.getByRole('textbox', { name: 'Address' })).toContainText('https://example-computer.pane.example/hooks/');
+  const secret = await connect.getByRole('textbox', { name: 'Secret' }).textContent();
+  expect(secret).toMatch(/^made-up-secret-/);
+  await expect(connect).toContainText('Shown only now.');
+  await expect(connect).toContainText('application/json');
+  const [[call, input]] = await triggerSaves(page);
+  expect([call, input]).toEqual(['save-webhook', expect.objectContaining({ name: 'CI broke on main', webhook: CI_WEBHOOK, enabled: true, compact: false })]);
+  expect(Object.keys(input)).not.toContain('cron');
+
+  // Done goes to the list. Opened again, it has its address and no secret.
+  await connect.getByRole('button', { name: 'Done' }).click();
+  const list = page.getByRole('dialog', { name: 'Triggers' });
+  const row = list.getByTestId('trigger-row');
+  await expect(row).toContainText('When a workflow fails on the default branch of acme/shop');
+  await row.getByRole('button', { name: /^CI broke on main/ }).click();
+  const saved = page.getByRole('dialog', { name: 'Edit trigger' });
+  await expect(saved.getByRole('textbox', { name: 'Address' })).toContainText('https://example-computer.pane.example/hooks/');
+  await expect(saved.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+  await expect(page.locator('body')).not.toContainText(secret!);
+  await saved.getByRole('button', { name: 'Recent calls' }).click();
+  await expect(saved).toContainText('No calls yet.');
+
+  // A new address is asked about once, and its secret is shown once too.
+  await saved.getByRole('button', { name: 'New address and secret' }).click();
+  await expect(saved).toContainText('The old address stops working at once.');
+  await saved.getByRole('button', { name: 'Keep', exact: true }).click();
+  await saved.getByRole('button', { name: 'New address and secret' }).click();
+  await saved.getByRole('button', { name: 'Make new' }).click();
+  await expect(connect.getByRole('textbox', { name: 'Secret' })).not.toHaveText(secret!);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // On, the bolt waits for a call. Pausing goes the way every trigger's does; turning on goes only through the webhook call.
+  const bolt = page.getByTestId('session-trigger');
+  await expect(bolt).toHaveAttribute('aria-label', 'Trigger CI broke on main: waits for a call');
+  await bolt.press('Enter');
+  const toggle = row.getByRole('switch', { name: 'CI broke on main is on' });
+  await toggle.click();
+  await expect(row).toContainText('· paused');
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  const all = await triggerSaves(page);
+  expect(all.map(([name, input]) => [name, 'enabled' in input ? input.enabled : null])).toEqual([['save-webhook', true], ['renew-webhook', null], ['save', false], ['save-webhook', true]]);
+  expect(all[2][1]).toMatchObject({ name: 'CI broke on main', webhook: CI_WEBHOOK });
+});
+
+test('a webhook an agent proposed is turned on only from its form, and one from another app keeps its own secret out of sight', async ({ page }) => {
+  const at = '2026-09-16T12:00:00.000Z';
+  await installSessionsFixture(page, [{ ...sessionFixture('alpha', 'Alpha', '', '', at), triggers: [
+    triggerFixture('p1', 'CI broke on main', { ...WEBHOOK_FIELDS, webhook: CI_WEBHOOK, enabled: false, setBy: { by: 'agent', at, agent: 'Claude', why: 'So a broken build is fixed at once.' } }),
+    triggerFixture('w1', 'New order', { ...WEBHOOK_FIELDS, webhook: { from: 'signed', fields: ['type'] }, waiting: { at, after: '2099-01-05T09:14:00.000Z', calls: [] } }),
+  ] }], [], { webhooks: { w1: [
+    { at: '2026-09-16T12:00:00.000Z', outcome: 'accepted', detail: 'type: order.created' },
+    { at: '2026-09-16T11:00:00.000Z', outcome: 'refused', detail: 'Not signed with this trigger’s secret', count: 12 },
+  ] }, webhooksUnreachable: 'Calls can’t come through right now: port 42137 is in use' });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('session-trigger').press('Enter');
+  const list = page.getByRole('dialog', { name: 'Triggers' });
+  const rows = list.getByTestId('trigger-row');
+  await expect(rows.nth(0)).toContainText('acme/shop · not on yet');
+  await expect(rows.nth(0)).toContainText('Claude proposed this');
+  await expect(rows.nth(0).getByRole('switch')).toHaveCount(0);
+  await expect(rows.nth(1)).toContainText(/When another app calls · Called, runs at \d+:14 [AP]M/);
+
+  await rows.nth(0).getByRole('button', { name: 'Review: CI broke on main' }).click();
+  const form = page.getByRole('dialog', { name: 'Edit trigger' });
+  await expect(form.getByTestId('trigger-message')).toHaveValue('Draft the notes.');
+  await expect(form.getByLabel('Repository')).toHaveValue('acme/shop');
+  await expect(form.getByRole('button', { name: 'New address and secret' })).toHaveCount(0);
+  // Enter in a field turns nothing on.
+  await form.getByLabel('Repository').press('Enter');
+  expect(await triggerSaves(page)).toEqual([]);
+  await form.getByRole('button', { name: 'Turn on' }).click();
+  const github = page.getByRole('dialog', { name: 'Connect GitHub' });
+  await expect(github.getByRole('textbox', { name: 'Secret' })).toBeVisible();
+  // An address that no call can reach right now shows with the reason, here and once saved.
+  await expect(github.getByTestId('trigger-connect')).toContainText(/hooks\/.*Calls can’t come through right now: port 42137 is in use/);
+  expect(await triggerSaves(page)).toEqual([['save-webhook', expect.objectContaining({ id: 'p1', enabled: true, webhook: CI_WEBHOOK })]]);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(rows.nth(0).getByRole('switch')).toBeChecked();
+
+  await rows.nth(1).getByRole('button', { name: /^New order/ }).click();
+  await form.getByRole('button', { name: 'Recent calls' }).click();
+  await expect(form.getByTestId('trigger-address')).toContainText(/hooks\/.*Calls can’t come through right now: port 42137 is in use/);
+  await expect(form.getByTestId('trigger-calls').getByRole('listitem')).toContainText(['type: order.created', 'Not signed with this trigger’s secret × 12']);
+  await form.getByRole('button', { name: 'Back to Triggers' }).click();
+
+  await list.getByRole('button', { name: 'New trigger' }).click();
+  const fresh = page.getByRole('dialog', { name: 'New trigger' });
+  await fresh.getByTestId('trigger-message').fill('Look at the order.');
+  await fresh.getByRole('button', { name: 'when another app calls' }).click();
+  const note = fresh.getByTestId('trigger-webhook-note');
+  await expect(note).toContainText('Claude sees only these fields');
+  await fresh.getByLabel('Fields to pass on').fill('type, api_key');
+  await expect(note).toContainText('“api_key” looks like a secret');
+  await fresh.getByLabel('Fields to pass on').fill('type, data.status');
+  const own = fresh.getByLabel('The sender’s secret');
+  const create = fresh.getByRole('button', { name: 'Create address' });
+  await own.fill('too short');
+  await expect(fresh).toContainText('A secret has at least 16 characters.');
+  await expect(create).toBeDisabled();
+  await own.fill('a made-up secret of the sender');
+  await create.click();
+  const connect = page.getByRole('dialog', { name: 'Connect the sender' });
+  await expect(connect.getByRole('textbox', { name: 'Address' })).toBeVisible();
+  await expect(connect.getByRole('textbox', { name: 'Secret' })).toHaveCount(0);
+  expect((await triggerSaves(page)).at(-1)).toEqual(['save-webhook', expect.objectContaining({ name: 'Look at the order', webhook: { from: 'signed', fields: ['type', 'data.status'] } }), 'a made-up secret of the sender']);
+});
+
+test('where webhooks can\'t be set up, one can be read, paused and deleted, and a new trigger offers none', async ({ page }) => {
+  await installSessionsFixture(page, [{ ...sessionFixture('alpha', 'Alpha', '', '', '2026-09-16T12:00:00.000Z'), triggers: [
+    triggerFixture('w1', 'CI broke on main', { ...WEBHOOK_FIELDS, webhook: CI_WEBHOOK }),
+  ] }], [], { webhooks: { w1: [] } });
+  // As in a browser or on a phone.
+  await page.addInitScript(() => {
+    const api = window.electronAPI.orchestrationSessions;
+    delete api.saveWebhook; delete api.webhookStatus; delete api.renewWebhook;
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('session-trigger').press('Enter');
+  const list = page.getByRole('dialog', { name: 'Triggers' });
+  await list.getByRole('button', { name: /^CI broke on main/ }).click();
+  const form = page.getByRole('dialog', { name: 'Edit trigger' });
+  await expect(form).toContainText('Webhooks are set up in Pane on the computer that runs this Session.');
+  await expect(form.getByLabel('Repository')).toHaveAttribute('readonly', '');
+  await expect(form.getByRole('button', { name: 'Save' })).toHaveCount(0);
+  await expect(form.getByRole('button', { name: 'Delete' })).toBeVisible();
+  await form.getByRole('button', { name: 'Back to Triggers' }).click();
+  const toggle = list.getByRole('switch', { name: 'CI broke on main is on' });
+  await toggle.click();
+  await expect(list.getByTestId('trigger-row')).toContainText('· paused');
+  await expect(toggle).toBeDisabled();
+  await list.getByRole('button', { name: 'New trigger' }).click();
+  await expect(page.getByRole('button', { name: 'tomorrow 2pm' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'when CI breaks' })).toHaveCount(0);
 });
 
 test('archiving a Session says which triggers it pauses, and Undo resumes only those', async ({ page }) => {

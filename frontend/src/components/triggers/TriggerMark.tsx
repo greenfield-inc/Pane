@@ -1,27 +1,29 @@
 import { Zap, ZapOff } from 'lucide-react';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
-import { activeTriggers, triggerFailed, triggerUnseen, triggersPaused } from '../../../../shared/types/sessionTrigger';
+import { activeTriggers, triggerFailed, triggerUnseen, triggersPaused, type SessionTrigger } from '../../../../shared/types/sessionTrigger';
 import { sessionWhenExact } from '../../../../shared/utils/sessionWhen';
 import { cn } from '../../utils/cn';
 import { PopoverButton } from '../terminal/TerminalPopover';
 import { Tooltip } from '../ui/Tooltip';
-import { openTriggers, triggerCount } from './triggerView';
+import { offText, openTriggers, triggerCount } from './triggerView';
 
 /** What the bolt says: the trigger that didn't run first, then the soonest, or its Claude checking back. */
 function boltLabel(session: OrchestrationSessionSummary): string {
   const dueAt = (at: string | undefined) => Date.parse(at ?? '') || Infinity;
+  // One that waits for a call has no time: after those that do, before the paused.
+  const waitsAt = (trigger: SessionTrigger) => trigger.webhook && trigger.enabled ? Number.MAX_VALUE : Infinity;
   const [lead] = activeTriggers(session.triggers)
-    .map(trigger => ({ trigger, at: triggerFailed(trigger) ? -Infinity : dueAt(trigger.waiting?.at ?? trigger.nextRunAt) }))
+    .map(trigger => ({ trigger, at: triggerFailed(trigger) ? -Infinity : Math.min(dueAt(trigger.waiting?.at ?? trigger.nextRunAt), waitsAt(trigger)) }))
     .sort((first, second) => first.at - second.at);
   if (!lead || (session.checkBack && dueAt(session.checkBack.at) < lead.at)) return 'Claude checks back';
   const { trigger } = lead;
   if (triggerFailed(trigger)) return `Trigger ${trigger.name} did not run`;
-  return `Trigger ${trigger.name}: ${trigger.nextRunAt ? sessionWhenExact(Date.parse(trigger.nextRunAt), Date.now()) : 'paused'}`;
+  return `Trigger ${trigger.name}: ${trigger.nextRunAt ? sessionWhenExact(Date.parse(trigger.nextRunAt), Date.now()) : trigger.webhook && trigger.enabled ? 'waits for a call' : offText(trigger)}`;
 }
 
 /**
  * The one bolt on a Session's row while something will reach it at a time: its triggers, its Claude
- * checking back. Gray while waiting, slashed while every trigger is paused, amber when a trigger didn't run, solid blue for one an
+ * checking back, or a webhook's call. Gray while waiting, slashed while every trigger is paused, amber when a trigger didn't run, solid blue for one an
  * agent set until the person opens the list. A click opens the list, as Triggers… does in the row's
  * menu. A trigger that stopped by itself doesn't light it. `machineId` names the Session's computer in All machines.
  */

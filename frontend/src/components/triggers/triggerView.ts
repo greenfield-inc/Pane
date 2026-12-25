@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import type { LoopSchedulePreview } from '../../../../shared/types/loop';
 import { triggerNameFrom, type SessionTrigger, type SessionTriggerInput, type SessionTriggerRunStatus, type SessionTriggerSent, type SessionTriggerStopped } from '../../../../shared/types/sessionTrigger';
+import { WEBHOOK_SECRET_MIN_LENGTH, tidyWebhook, webhookWhenText, type SessionWebhook, type SessionWebhookLink, type SessionWebhookSaved, type SessionWebhookStatus, type WebhookOutcome, type WebhookRunResult } from '../../../../shared/types/sessionWebhook';
 import { describeCron } from '../../../../shared/utils/loopSchedule';
 import { sessionWhenExact, sessionWhenPast } from '../../../../shared/utils/sessionWhen';
 import { triggerStoppedText } from '../../../../shared/utils/triggerStops';
@@ -11,8 +12,8 @@ import { LOCAL_MACHINE_ID, type SessionTimerCall } from '../../../../shared/type
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
-import { API } from '../../utils/api';
-import { windowMachineId } from '../../services/sessionCursor';
+import { API, type IPCResponse } from '../../utils/api';
+import { useWindowMachineId, windowMachineId } from '../../services/sessionCursor';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { commandOnMachine } from '../../utils/machineRowActions';
 
@@ -73,13 +74,35 @@ export function openTriggers(session: OrchestrationSessionSummary, machineId?: s
   leave(() => open({ sessionId: session.id, machineId, triggerId: triggerCount(session) > 0 ? null : NEW_TRIGGER }));
 }
 
-/** What is typed for a trigger and not saved. */
+/** The webhook box, as typed. */
+export type WebhookDraft = { from: 'github'; repository: string; branch: string; result: WebhookRunResult } | { from: 'signed'; fields: string };
+
+export const NEW_WEBHOOK = {
+  github: { from: 'github', repository: '', branch: '', result: 'failure' },
+  signed: { from: 'signed', fields: '' },
+} as const satisfies Record<WebhookDraft['from'], WebhookDraft>;
+
+function webhookDraft(webhook: SessionWebhook): WebhookDraft {
+  return webhook.from === 'signed' ? { from: 'signed', fields: webhook.fields.join(', ') }
+    : { from: 'github', repository: webhook.repository, branch: webhook.branch ?? '', result: webhook.result };
+}
+
+/** The webhook box as it is saved. */
+export function typedWebhook(draft: WebhookDraft): SessionWebhook {
+  return tidyWebhook(draft.from === 'signed' ? { ...draft, fields: [draft.fields] } : draft);
+}
+
+export const secretTooShort = (secret: string) => secret.trim() !== '' && secret.trim().length < WEBHOOK_SECRET_MIN_LENGTH;
+
+/** What is typed for a trigger and not saved. A sender's secret is never in it: see `TriggerOnce`. */
 export interface TriggerDraft {
   name: string;
   prompt: string;
   /** The When box, once typed in, and which reading of it was picked. */
   when: string | null;
   alternate: number;
+  /** The webhook box, in the When box's place. */
+  webhook: WebhookDraft | null;
   compact: boolean;
   compactMessage: string;
   /** What to keep is shown in the form's place. */
@@ -96,11 +119,11 @@ const draftKey = (place: TriggerPlace, triggerId: string) => `${place.machineId 
 export function triggerDraft(place: TriggerPlace, trigger: SessionTrigger | undefined): TriggerDraft {
   const key = draftKey(place, trigger?.id ?? NEW_TRIGGER);
   // A once trigger named from its message shows no name of its own.
-  const named = trigger && (trigger.cron !== undefined || trigger.name !== triggerNameFrom(trigger.prompt));
+  const named = trigger && (trigger.at === undefined || trigger.name !== triggerNameFrom(trigger.prompt));
   const kept = drafts.get(key);
   if (kept) return kept.draft;
   const start: TriggerDraft = {
-    name: named ? trigger.name : '', prompt: trigger?.prompt ?? '', when: null, alternate: 0,
+    name: named ? trigger.name : '', prompt: trigger?.prompt ?? '', when: null, alternate: 0, webhook: trigger?.webhook ? webhookDraft(trigger.webhook) : null,
     compact: trigger?.compact === true, compactMessage: trigger?.compactMessage ?? '', keeping: false,
   };
   const draft = { ...start };
@@ -108,11 +131,12 @@ export function triggerDraft(place: TriggerPlace, trigger: SessionTrigger | unde
   return draft;
 }
 
-function triggerDraftChanged(place: TriggerPlace, triggerId: string): boolean {
+export function triggerDraftChanged(place: TriggerPlace, triggerId: string): boolean {
   const kept = drafts.get(draftKey(place, triggerId));
   if (!kept) return false;
   const { draft, start } = kept;
-  return (['name', 'prompt', 'when', 'alternate', 'compact', 'compactMessage'] as const).some(field => draft[field] !== start[field]);
+  return (['name', 'prompt', 'when', 'alternate', 'compact', 'compactMessage'] as const).some(field => draft[field] !== start[field])
+    || JSON.stringify(draft.webhook) !== JSON.stringify(start.webhook);
 }
 
 export function forgetTriggerDraft(place: TriggerPlace, triggerId: string): void {
@@ -173,10 +197,87 @@ export const saveTrigger = (place: TriggerPlace, input: SessionTriggerInput & { 
 export const deleteTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, { action: 'delete-trigger', request: { id } });
 export const runTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, { action: 'run-trigger', request: { id } });
 export const seeTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, { action: 'see-trigger', request: { id } });
-/** Pauses or resumes a trigger. Turning on one that stopped by itself starts it again, from no runs. */
-export const setTriggerOn = (place: TriggerPlace, trigger: SessionTrigger, enabled: boolean) => saveTrigger(place, {
-  id: trigger.id, name: trigger.name, prompt: trigger.prompt, cron: trigger.cron, at: trigger.at, compact: trigger.compact === true, compactMessage: trigger.compactMessage, enabled,
-});
+/**
+ * Pauses or resumes a trigger. Turning on one that stopped by itself starts it again, from no runs. A webhook is
+ * turned on only on its Session's own computer; `onLink` gets the address and secret when that made new ones.
+ */
+export async function setTriggerOn(place: TriggerPlace, trigger: SessionTrigger, enabled: boolean, onLink?: (link: SessionWebhookLink) => void): Promise<string | null> {
+  const input = {
+    id: trigger.id, name: trigger.name, prompt: trigger.prompt, cron: trigger.cron, at: trigger.at, ...(trigger.webhook && { webhook: trigger.webhook }),
+    compact: trigger.compact === true, compactMessage: trigger.compactMessage, enabled,
+  };
+  if (!trigger.webhook || !enabled) return saveTrigger(place, input);
+  const { saved, error } = await saveWebhook(place, input);
+  if (saved?.link) onLink?.(saved.link);
+  return error;
+}
+
+export const WEBHOOKS_ELSEWHERE = 'Webhooks are set up in Pane on the computer that runs this Session.';
+
+const setsUpWebhooks = (machineId: string) => machineId === LOCAL_MACHINE_ID && window.electronAPI?.orchestrationSessions?.saveWebhook !== undefined;
+
+/** Whether webhook triggers can be made and changed here: in Pane's own window, for a Session on this computer. */
+export function useSetsUpWebhooks(place: TriggerPlace): boolean {
+  const shown = useWindowMachineId();
+  return setsUpWebhooks(place.machineId ?? shown);
+}
+
+/** One webhook call to this computer's main process. Its answer can hold a secret, so it is only returned, never kept. */
+async function webhookCall<Answer>(place: TriggerPlace, call: (api: Window['electronAPI']['orchestrationSessions'], selector: { sessionId: string }) => Promise<IPCResponse<Answer>> | undefined): Promise<{ saved?: Answer; error: string | null }> {
+  if (!setsUpWebhooks(place.machineId ?? windowMachineId())) return { error: WEBHOOKS_ELSEWHERE };
+  try {
+    const response = await call(window.electronAPI.orchestrationSessions, { sessionId: place.sessionId });
+    return response?.success && response.data ? { saved: response.data, error: null } : { error: response?.error ?? 'Pane did not answer.' };
+  } catch (cause) {
+    return { error: ipcErrorMessage(cause, 'Pane did not answer.') };
+  }
+}
+
+/** Turns on or changes a webhook trigger. `secret`: the sender's own, when it makes one. */
+export const saveWebhook = (place: TriggerPlace, input: SessionTriggerInput & { id?: string }, secret?: string) =>
+  webhookCall<SessionWebhookSaved>(place, (api, selector) => api.saveWebhook?.(selector, input, secret));
+/** Makes a new address and secret; the old ones stop working. */
+export const renewWebhook = (place: TriggerPlace, id: string, secret?: string) =>
+  webhookCall<SessionWebhookLink>(place, (api, selector) => api.renewWebhook?.(selector, id, secret));
+
+const STATUS_EVERY_MS = 5_000;
+
+/** A saved webhook trigger's address and calls, read again every 5 seconds; null until the first answer and where webhooks can't be set up. */
+export function useWebhookStatus({ sessionId, machineId }: TriggerPlace, id: string | undefined): SessionWebhookStatus | null {
+  const [status, setStatus] = useState<SessionWebhookStatus | null>(null);
+  useEffect(() => {
+    if (id === undefined) return;
+    let cancelled = false;
+    const read = async () => {
+      const { saved } = await webhookCall<SessionWebhookStatus>({ sessionId, machineId }, (api, selector) => api.webhookStatus?.(selector, id));
+      if (!cancelled && saved) setStatus(saved);
+    };
+    void read();
+    const timer = window.setInterval(() => void read(), STATUS_EVERY_MS);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [sessionId, machineId, id]);
+  return status;
+}
+
+/**
+ * What is typed or shown only while one trigger is open, so it is in no draft and no store: the secret a sender
+ * makes itself, and the address and secret Pane just made. TriggerSheet forgets both on leaving.
+ */
+export interface TriggerOnce {
+  secret: string;
+  connect: { from: SessionWebhook['from']; name: string; link: SessionWebhookLink } | null;
+}
+
+/**
+ * A webhook an agent set that is off: it is turned on only from its form, where the person reads what it does. One
+ * paused after it was on counts too: nothing says it was on, and Run now leaves a run on one that never was.
+ */
+export function isProposal(trigger: SessionTrigger): boolean {
+  return trigger.webhook !== undefined && !trigger.enabled && trigger.setBy?.by === 'agent';
+}
+
+/** What a trigger that is off says. */
+export const offText = (trigger: SessionTrigger) => isProposal(trigger) && trigger.runs.length === 0 ? 'not on yet' : 'paused';
 
 /** "Stopped yesterday at 5:01 PM, after 3 runs. Claude said it’s done: the chart is live." */
 export function stoppedText(trigger: SessionTrigger & { stopped: SessionTriggerStopped }, agent: string, now: number, zone?: string): string {
@@ -190,9 +291,9 @@ export function isStopped(trigger: SessionTrigger): trigger is SessionTrigger & 
   return trigger.stopped !== undefined;
 }
 
-/** The Session's triggers with a run to come: the ones archiving it stops. */
+/** The Session's triggers with a run to come, or waiting for a call: the ones archiving it stops. */
 export function scheduledTriggers(session: Pick<OrchestrationSessionSummary, 'triggers'> | undefined): SessionTrigger[] {
-  return (session?.triggers ?? []).filter(trigger => trigger.enabled && (trigger.nextRunAt || trigger.waiting));
+  return (session?.triggers ?? []).filter(trigger => trigger.enabled && (trigger.nextRunAt || trigger.waiting || trigger.webhook));
 }
 
 /** What archiving does to those triggers, for its dialog; '' for none. */
@@ -219,9 +320,19 @@ export const RUN_CLASS = {
   failed: 'bg-status-error',
 } satisfies Record<SessionTriggerRunStatus, string>;
 
+export const CALL_CLASS = {
+  accepted: 'bg-status-success',
+  filtered: 'bg-text-muted',
+  repeated: 'bg-text-muted',
+  test: 'bg-text-muted',
+  refused: 'bg-status-error',
+} satisfies Record<WebhookOutcome, string>;
+
 /** What a run that came due is waiting for, or null. */
-export function waitingText(trigger: SessionTrigger): string | null {
+export function waitingText(trigger: SessionTrigger, now: number, zone?: string): string | null {
   if (!trigger.waiting) return null;
+  const after = Date.parse(trigger.waiting.after ?? '');
+  if (after > now) return `Called, runs at ${new Date(after).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })}`;
   if (trigger.waiting.compactedAt) return 'Compacting the conversation, then sending';
   return trigger.waiting.late === 'busy' ? 'Due now, waiting for its agent to finish' : 'Sending now';
 }
@@ -231,8 +342,9 @@ const zoneHere = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** A cron the words can't say; the app shows no cron. */
 export const CUSTOM_SCHEDULE = 'Custom schedule';
 
-/** "Every weekday at 9:00 AM", "Once, Wednesday, December 23 at 2:00 PM", in the time zone of the Session's computer. */
-export function triggerWhenText(when: TriggerWhen | Pick<SessionTrigger, 'cron' | 'at'>, zone?: string): string {
+/** "Every weekday at 9:00 AM", "Once, Wednesday, December 23 at 2:00 PM", in the time zone of the Session's computer, or what a webhook waits for. */
+export function triggerWhenText(when: TriggerWhen | Pick<SessionTrigger, 'cron' | 'at' | 'webhook'>, zone?: string): string {
+  if ('webhook' in when && when.webhook) return webhookWhenText(when.webhook);
   if (when.cron !== undefined) {
     const words = describeCron(when.cron).replace(' (Monday to Friday)', '');
     return words.startsWith('Cron ') ? CUSTOM_SCHEDULE : words;
