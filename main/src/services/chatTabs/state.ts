@@ -34,7 +34,7 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
     operationId: boundary.string, generation: boundary.number, fingerprint: boundary.string,
     state: boundary.enumeration('accepted', 'completed', 'failed'), error: boundary.optional(boundary.string),
   }))),
-  queue: boundary.optional(boundary.array(boundary.object({ operationId: boundary.string, text: boundary.string, images: boundary.optional(boundary.array(image)), queuedAt: boundary.string, stored: boundary.optional(boundary.literal(true)), imageCount: boundary.optional(boundary.number) }))),
+  queue: boundary.optional(boundary.array(boundary.object({ operationId: boundary.string, text: boundary.string, images: boundary.optional(boundary.array(image)), queuedAt: boundary.string, stored: boundary.optional(boundary.literal(true)), imageCount: boundary.optional(boundary.number), person: boundary.optional(boundary.literal(true)) }))),
   initialInput: boundary.optional(boundary.string),
   initialInputSentAt: boundary.optional(boundary.string),
   initialChoices: boundary.optional(boundary.object({ mode: boundary.optional(boundary.string), model: boundary.optional(boundary.string), effort: boundary.optional(boundary.string) })),
@@ -63,7 +63,7 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
     account: boundary.optional(boundary.literal(true)),
     message: boundary.optional(boundary.string),
   })),
-  limit: boundary.optional(boundary.object({ at: boundary.string, words: boundary.string, resetsAt: boundary.optional(boundary.string), account: boundary.optional(accountIdSchema) })),
+  limit: boundary.optional(boundary.object({ at: boundary.string, words: boundary.string, resetsAt: boundary.optional(boundary.string), account: boundary.optional(accountIdSchema), person: boundary.optional(boundary.literal(true)) })),
   dividers: boundary.optional(boundary.array(boundary.object({
     sessionId: boundary.optional(boundary.string), after: boundary.optional(boundary.string), leading: boundary.optional(boundary.literal(true)),
     text: boundary.string, at: boundary.string, profile: boundary.optional(boundary.string), previous: boundary.optional(boundary.string),
