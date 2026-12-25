@@ -148,9 +148,16 @@
     "tests/window-title-bar.spec.ts": 1.8
   },
   "tests": {
-    "tests/remote-session-switch.spec.ts › another machine's Sessions over a slow link: today's baseline (timing reported only)": 240,
-    "tests/session-switch-latency.spec.ts › arrow keys show chat Sessions at once, and only a settle starts an agent (T-87)": 84,
-    "tests/session-switch-latency.spec.ts › click and Enter → chat visible, every scenario (timing reported only)": 114,
-    "tests/session-switch-latency.spec.ts › switching leaves at most 200 DOM nodes per switch after GC": 78
+    "tests/remote-session-switch.spec.ts › another machine's Sessions over a slow link: arrow keys, an idle link and a cut link (timing reported only)": 100,
+    "tests/remote-session-switch.spec.ts › another machine's Sessions over a slow link: opening its long chats (timing reported only)": 100,
+    "tests/remote-session-switch.spec.ts › another machine's Sessions over a slow link: opening its short chats (timing reported only)": 100,
+    "tests/session-switch-latency.spec.ts › DOM nodes and heap per mounted chat (reported only)": 17,
+    "tests/session-switch-latency.spec.ts › arrow keys show chat Sessions at once, and only a settle starts an agent (T-87)": 40,
+    "tests/session-switch-latency.spec.ts › arrow keys show this machine's chat Sessions at once in All machines too, and holding ↓ never waits on a load (T-116)": 37,
+    "tests/session-switch-latency.spec.ts › arrow-key switching leaves at most 200 DOM nodes per switch after GC (T-87)": 20,
+    "tests/session-switch-latency.spec.ts › click and Enter → chat visible, every scenario (timing reported only)": 64,
+    "tests/session-switch-latency.spec.ts › holding ↓ as 30 Hz key repeats over Sessions not read yet moves the cursor every press, in All machines and the Sessions sidebar (D-6, T-116)": 26,
+    "tests/session-switch-latency.spec.ts › switching leaves at most 200 DOM nodes per switch after GC": 22,
+    "tests/session-switch-latency.spec.ts › the chat column holds still from the first preview frame to settle, with and without a split (T-140)": 33
   }
 }
