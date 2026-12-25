@@ -81,8 +81,8 @@ another account by itself.
 
 The numbers come from the tools (`claude auth status`, `claude -p /usage`, `codex login status` and Codex's
 own usage answer), asked when New Session, the Account menu or the Settings page opens, and at most every five
-minutes for usage; an answer without a number isn't kept, so the next look asks again. An account needn't have
-been used first. With one account, the title bar shows it only while it is low or blocked. It asks
+minutes for usage; an answer without a number isn't kept, so the next look asks again, and neither is one from
+before a chat stopped at that account's limit. An account needn't have been used first. With one account, the title bar shows it only while it is low or blocked. It asks
 again only about the accounts it already shows, while the window is visible.
 
 With one account, New Session shows only what is left, with nothing to choose.
@@ -114,8 +114,8 @@ most), and a Session whose own ChatGPT account is used up isn't given another on
 limits and its docs describe using several accounts, but neither says anything about switching at a limit.
 `anotherAtLimit` in `shared/types/agentAccounts.ts` holds this for each vendor, and the host refuses what it rules out.
 
-Only accounts that are signed in and not used up are offered, and Pane asks the tool again before it moves
-anything. Nothing moves without the click, which only Pane on this computer or on another of the owner's takes,
+Only accounts that are signed in and not used up are offered, and Pane checks both again before it moves
+anything: the sign-in then, the usage from at most five minutes before. Nothing moves without the click, which only Pane on this computer or on another of the owner's takes,
 as for Switch profile. What was said in the Session goes to the account you choose, so choose one that may have
 it. The accounts have to be your own.
 

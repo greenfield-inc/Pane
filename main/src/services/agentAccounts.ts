@@ -445,11 +445,20 @@ export function readClaudeUsage(text: string, now = Date.now()): Pick<AccountUsa
   return found;
 }
 
+/**
+ * Claude Code's own command: it asks for no reply, saves no conversation, and starts no hook or MCP server. Its
+ * settings go in a file: cmd can't pass JSON's quotes to the `claude.cmd` that npm installs on Windows.
+ */
+export function claudeUsageArgs(): string[] {
+  const settings = path.join(getAppDirectory(), 'claude-usage-settings.json');
+  fs.writeFileSync(settings, '{"disableAllHooks":true}');
+  return ['-p', '/usage', '--output-format', 'json', '--no-session-persistence', '--strict-mcp-config', '--settings', settings];
+}
+
 async function askClaudeUsage(id: AccountId): Promise<AccountUsage> {
   const claude = findExecutableInPath('claude');
   if (!claude) return {};
-  // Claude Code's own command: it asks for no reply, saves no conversation, and starts no hook or MCP server.
-  const command = hostCommand(claude, ['-p', '/usage', '--output-format', 'json', '--no-session-persistence', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}']);
+  const command = hostCommand(claude, claudeUsageArgs());
   const output = await new Promise<string>(resolve => {
     const child = execFile(command.executable, command.args, {
       cwd: accountFolder(id), env: { ...interactiveTerminalEnv(), PATH: getShellPath(), ...accountEnv(id) }, timeout: USAGE_TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true, windowsVerbatimArguments: command.windowsVerbatimArguments,
@@ -483,7 +492,7 @@ async function askCodexUsage(id: AccountId): Promise<AccountUsage> {
 const usage = new Map<AccountId, { at: number; asked: Promise<AccountUsage> }>();
 const signedIn = new Map<string, number>();
 
-/** Forgets what the tools said about `id`: it is being signed in again. */
+/** Forgets what the tools said about `id`: it is being signed in again, or a chat just stopped at its limit. */
 export function forgetAccountStatus(id: AccountId): void {
   usage.delete(id);
   for (const key of signedIn.keys()) if (key.startsWith(`${id}\n`)) signedIn.delete(key);

@@ -15,7 +15,7 @@ import type { TerminalPanelState, ToolPanel } from '../../../../shared/types/pan
 import type { ChatTabNotifyBridge } from './notifyBridge';
 import { agentConfig } from '../../../../shared/agents';
 import { ACCOUNTS_STOPPED_EVENT, agentAccountVendor, originalAccount } from '../../../../shared/types/agentAccounts';
-import { tabAccounts } from '../agentAccounts';
+import { forgetAccountStatus, tabAccounts } from '../agentAccounts';
 import { ChatAgentCatalog } from './agentCatalog';
 import { isOnPath } from '../../utils/onPath';
 import { chatAgentName, getAgentRegistry, registryCatalogEntries } from '../agentRegistry';
@@ -128,7 +128,12 @@ export function getChatTabManager(): ChatTabManager {
       const paneId = panelManager.getPanel(panelId)?.sessionId;
       if (paneId) terminalPanelManager.emit('pause-changed', { panelIds: [], paneIds: [paneId], paused });
     },
-    onLimitChange: () => getPaneEventSink().send(ACCOUNTS_STOPPED_EVENT),
+    onLimitChange: panelId => {
+      // The account's last number is from before it ran out, so the next look at it asks the tool again.
+      const account = store.state(panelId)?.limit?.account;
+      if (account) forgetAccountStatus(account);
+      getPaneEventSink().send(ACCOUNTS_STOPPED_EVENT);
+    },
     openConversations,
     agentName: chatAgentName,
     onInitialized: (agent, response) => {
