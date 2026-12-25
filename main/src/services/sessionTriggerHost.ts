@@ -57,7 +57,7 @@ export function createTriggerHost(
         if (chats.agentState(panel.id) !== 'idle') return { state: 'busy' };
         // A trigger is new work, but it must not wait for a report an earlier message is owed.
         const submitted = decodeBoundary(await commandRegistry.invoke('runpane:panels:submit', [{
-          panelId: panel.id, input: text, source: 'agent', expectReport: false, operationId: sendId,
+          panelId: panel.id, input: text, source: 'agent', expectReport: false, fromPane: true, operationId: sendId,
         }]), boundary.object({ ok: boundary.boolean }));
         if (!submitted.ok) {
           return { state: 'failed', reason: chats.receipt(panel.id, sendId)?.error ?? 'The agent did not accept the message.' };

@@ -32,6 +32,7 @@ interface ChatSubmit {
   panelId: string;
   input: string;
   expectReport?: boolean;
+  fromPane?: boolean;
   operationId?: string;
 }
 
@@ -62,7 +63,7 @@ it('delivers an idle chat run with --no-expect-report semantics, even when the t
   const host = createTriggerHost(chatSessions(), { isPanelDown: async () => false, resumePanel: async () => true }, chatSubmitRegistry(submitted), () => 0, 'Studio Mac', () => undefined);
 
   expect(await host.send('s1', 'Go.', 'run-1')).toEqual({ state: 'sent' });
-  expect(submitted).toEqual([expect.objectContaining({ panelId: 'chat-1', input: 'Go.', expectReport: false, operationId: 'run-1' })]);
+  expect(submitted).toEqual([expect.objectContaining({ panelId: 'chat-1', input: 'Go.', expectReport: false, fromPane: true, operationId: 'run-1' })]);
 });
 
 it('starts a stopped chat tab, then delivers its run once the agent is ready', async () => {
@@ -77,7 +78,7 @@ it('starts a stopped chat tab, then delivers its run once the agent is ready', a
 
   expect(await host.send('s1', 'Go.', 'run-1')).toEqual({ state: 'starting' });
   expect(await host.send('s1', 'Go.', 'run-1')).toEqual({ state: 'sent' });
-  expect(submitted).toEqual([expect.objectContaining({ panelId: 'chat-1', input: 'Go.', expectReport: false, operationId: 'run-1' })]);
+  expect(submitted).toEqual([expect.objectContaining({ panelId: 'chat-1', input: 'Go.', expectReport: false, fromPane: true, operationId: 'run-1' })]);
 });
 
 it('keeps delivering a terminal run through the no-expect-report submit', async () => {
