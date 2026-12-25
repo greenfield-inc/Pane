@@ -1,7 +1,5 @@
 import type { BrowserPanelState, ToolPanel } from '@shared/types/panels';
-import { isRelayProfile, RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import { RELAY_CLIENT_COMMANDS } from '@shared/types/relay';
-import { relayPreview, type RelayPreview } from '@shared/utils/phonePage';
 import { normalizeUrl } from '@shared/utils/browserUrl';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
@@ -13,16 +11,14 @@ import { useTheme } from '@/theme';
 import { Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { WebView } from '@/ui/WebView';
 
-import { isDemoProfile } from '../demo/demoHost';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { BrowserBar, type AgentAction } from './BrowserBar';
 import { copyStatus, driverAction } from './browserStream';
 import { browserChannels } from './useBrowserStream';
-import { AddressAsker, type AddressFailure } from './addressAsker';
 import { GoogleSignInLine } from './GoogleSignInLine';
-import { browserPage, handOffSrc, htmlFromBase64, relayBrowserPage, reloadFile, splitAddress, type BrowserPage } from './browserPage';
+import { handOffSrc, htmlFromBase64, reloadFile, splitAddress, type BrowserPage } from './browserPage';
 import { StateScreen } from '../tabs/StateScreen';
-import { usePorts } from './usePorts';
+import { useHostPage } from './useHostPage';
 
 const TAILSCALE_APP_URL = 'tailscale://';
 const TAILSCALE_DOWNLOAD_URL = Platform.OS === 'android' ? 'https://tailscale.com/download/android' : 'https://tailscale.com/download/ios';
@@ -38,7 +34,6 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
   const { colors } = theme;
   const { client, profile } = useDaemon();
   const { presence, retry } = useConnectionPresence();
-  const read = usePorts();
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const state = panel.state.customState as BrowserPanelState | undefined;
   const url = state?.currentUrl ?? '';
@@ -62,35 +57,10 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
     setReloadKey(key => key + 1);
   }, [reopenedAt]);
 
-  // A computer reached through a relay hands out a one-time address for each page on it.
-  const preview = isRelayProfile(profile) ? relayPreviewFor(url, panel.id) : null;
-  const relayAsk = preview?.ask ?? null;
-  const ticket = useInvokeQuery<{ url: string }>(RELAY_CLIENT_COMMANDS.previewAddress, [relayAsk], {
-    enabled: relayAsk !== null,
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-  });
-  let page: BrowserPage = relayAsk !== null
-    ? relayBrowserPage(url, read, panel.id, profile.label, ticket.data?.url ?? null)
-    : browserPage(url, read, panel.id);
-  // The demo's pages are sample files on the phone.
-  if (isDemoProfile(profile) && page.kind !== 'web' && page.kind !== 'empty' && page.kind !== 'invalid') page = { kind: 'file', url, address: page.address };
+  const { page: hostPage, preview, read, addressError, askAgain } = useHostPage(url, panel.id);
+  let page: BrowserPage = hostPage;
   // A files address the phone can't reach (not on Tailscale): read the file through the computer instead.
   if (page.kind === 'web' && url.startsWith('file:') && loadError?.src === page.src) page = { kind: 'file', url, address: page.address };
-
-  const requestAddress = useInvokeMutation<[number]>('ports:phone-address');
-  const requested = page.kind === 'loading' ? page.request : undefined;
-  const [askFailure, setAskFailure] = useState<AddressFailure | null>(null);
-  const [asker] = useState(() => new AddressAsker(port => requestAddress.mutateAsync([port]), failure => {
-    setAskFailure(failure);
-    // The computer may have made the address anyway: read its ports to see.
-    if (failure?.error instanceof RemoteUnconfirmedResultError) read.refetch();
-  }));
-  useEffect(() => {
-    if (requested !== undefined) asker.ask(requested);
-  }, [requested, asker]);
-  const addressError = relayAsk !== null ? ticket.error : requested !== undefined && askFailure?.port === requested ? askFailure.error : null;
 
   const save = useInvokeMutation<[string, Partial<ToolPanel>]>('panels:update', { invalidates: ['panels:list'] });
   const submit = (text: string) => {
@@ -117,9 +87,7 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
     setLoadError(null);
     if (page.kind === 'web') webView.current?.reload();
     else if (page.kind === 'file') void reloadFile(queryClient, fileKey);
-    else read.refetch();
-    if (requested !== undefined && addressError) asker.retry(requested);
-    if (relayAsk !== null && page.kind !== 'web') void ticket.refetch();
+    askAgain();
     setReloadKey(key => key + 1);
   };
   const src = page.kind === 'web' ? page.src : null;
@@ -341,15 +309,6 @@ function PageSkeleton({ overlay = false }: { overlay?: boolean }) {
       {(['100%', '92%', '96%', '64%'] as const).map(width => <Skeleton key={width} width={width} height={14} />)}
     </View>
   );
-}
-
-/** The tab's page on the computer, or null for a page that isn't on it. */
-function relayPreviewFor(url: string, panelId: string): RelayPreview | null {
-  try {
-    return url ? relayPreview(url, panelId) : null;
-  } catch {
-    return null;
-  }
 }
 
 const styles = StyleSheet.create({

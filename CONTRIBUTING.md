@@ -162,6 +162,13 @@ run `pnpm electron:rebuild` yourself before starting the app again. A batch of
 main tests failing with `NODE_MODULE_VERSION` means the module is built for the
 wrong runtime, not that your change broke something.
 
+The build for Electron is compiled from source, because none can be downloaded
+for this Electron version. That takes minutes, so it happens once per computer:
+`scripts/electron-sqlite.mjs` keeps a copy in your user cache folder, and
+`pnpm install`, `pnpm dev` and `pnpm electron:rebuild` in any worktree reuse it.
+A new Electron or SQLite version, or other compiler flags, get their own copy.
+`pnpm electron:rebuild --force` compiles again and replaces the copy.
+
 ## Tests
 
 ```bash
@@ -176,8 +183,9 @@ pnpm test:ci:minimal
 dev dependency) on every project the root `tsconfig.check.json` lists, the renderer
 tests included, in about 3 seconds. `main` and `packages/runpane` are checked
 through their `tsconfig.check.json`, because TypeScript 7 has no
-`moduleResolution: node`; their own `typescript` 5.x still builds them, and
-editors use it. `pnpm typecheck:tsc` runs the previous checkers (TypeScript 7
+`moduleResolution: node`. `pnpm build:main` compiles with TypeScript 7 too
+(`main/tsconfig.build.json`); `typescript` 5.x still builds `packages/runpane`,
+and editors use it. `pnpm typecheck:tsc` runs the previous checkers (TypeScript 7
 through the `@typescript/native` alias, and 5.x for `main` and
 `packages/runpane`) when you want to compare. A new tsconfig joins the
 references in the root `tsconfig.check.json`. The repo root has no

@@ -59,6 +59,10 @@ coverage/
 /worktree-*/
 /worktrees/
 
+# Pane's folders in a worktree. Git hides them through info/exclude, which knip does not find in a worktree.
+/.pane/scratch/
+/.pane/prompts/
+
 # Claude Code session data
 sessions/
 !native/src/features/sessions/
