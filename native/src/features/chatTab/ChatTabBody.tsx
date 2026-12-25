@@ -4,7 +4,6 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 
 import { COMPOSER_MENU_TEXT } from '@shared/composerMentions';
 import { workerLines } from '@shared/chatTabPresentation';
-import { paneApprovalLine } from '@shared/notifyTabLines';
 import type { ChatPanelState } from '@shared/types/chatTab';
 import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
 import type { NotifyItem } from '@shared/types/notify';
@@ -13,12 +12,14 @@ import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { invokeChannel, useDaemon, useDaemonEvent, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
-import { EmptyState, Icon, Text } from '@/ui';
+import { EmptyState, Icon, Text, toastFailure } from '@/ui';
 
 import { useOwnsBack } from '../app/backOwner';
 import { AnswerCard } from '../approvals/AnswerCard';
+import { approvalLinkTarget } from '../approvals/approvals';
 import { approvalMark } from '../approvals/heldRows';
 import { chatApprovals } from '../approvals/sessionApprovalRows';
+import { openSessionApproval } from '../approvals/SessionApprovalsPill';
 import { TapGuard, useTapGuard } from '../approvals/tapGuard';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
@@ -28,6 +29,7 @@ import { useNotifyShared } from '../notify/hooks';
 import { ChatFiles } from '../sessionFiles/ChatFiles';
 import { useSessionFiles } from '../sessionFiles/hooks';
 import type { useUploads } from '../upload/useUploads';
+import { paneApprovalLine } from './approvalLines';
 import { ChatTabScreen } from './ChatTabScreen';
 
 /** Brings a device tab forward in the phone's tab strip. */
@@ -62,19 +64,25 @@ export function ChatTabBody({ panel, panels, title, uploads }: {
   const state = panel.state.customState as ChatPanelState | undefined;
   const sessionId = state?.orchestrationSessionId;
   const readOnly = useReadOnlyHost();
+  const { client, profile } = useDaemon();
   const workers = useSessionWorkers(sessionId);
   const shared = useNotifyShared();
   const todos = useSessionTodoScope(sessionId ?? '');
   const approvals = sessionId ? chatApprovals(shared.data, sessionId, panel.id, todos) : [];
   const settled = useTapGuard(approvals.map(approvalMark).join());
   const records = shared.data?.items;
-  const paneLine = useCallback((text: string) => paneApprovalLine(text, panel.id, records ?? []) !== undefined, [panel.id, records]);
+  const paneLine = useCallback((text: string) => paneApprovalLine(text, panel.id, records ?? []), [panel.id, records]);
   const renderApproval = useCallback((item: NotifyItem) => (sessionId ? <AnswerCard item={item} sessionId={sessionId} inChat /> : null), [sessionId]);
+  const openApproval = useCallback((itemId: string) => {
+    if (!sessionId || !shared.data) return;
+    const target = approvalLinkTarget(shared.data, itemId, Date.now());
+    if (target) openSessionApproval(sessionId, target);
+    else toastFailure('Couldn’t open the approval', `${profile.label} doesn’t list it on Approvals any more.`);
+  }, [sessionId, shared.data, profile.label]);
   const { files } = useSessionFiles(sessionId);
   const renderFiles = useCallback((added: readonly SessionFile[], more: number) => (sessionId ? <ChatFiles sessionId={sessionId} files={added} more={more} /> : null), [sessionId]);
   const diffId = panels.find(candidate => candidate.type === 'diff')?.id;
   const viewDiff = useCallback(() => router.setParams({ panelId: diffId }), [diffId]);
-  const { client, profile } = useDaemon();
   const theme = useTheme();
   const floatTop = use(FloatTop);
   const [file, setFile] = useState<{ path: string; size?: number }>();
@@ -119,6 +127,7 @@ export function ChatTabBody({ panel, panels, title, uploads }: {
         empty={sessionId ? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done. Approvals show up here too." /> : undefined}
         onOpenFile={readOnly ? undefined : openFile}
         onOpenWorker={openWorker}
+        onOpenApproval={sessionId ? openApproval : undefined}
         onOpenDevice={readOnly ? undefined : openDevice}
         onViewDiff={diffId ? viewDiff : undefined} />
     </View>
