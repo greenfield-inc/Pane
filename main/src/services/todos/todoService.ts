@@ -54,7 +54,7 @@ export interface CreatedTodoSession {
   prompted: boolean;
 }
 
-export type TypeResult = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
+export type TypeResult = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated' | 'staged';
 
 /** A review card's References chips (T-157): the five most useful, then "+N more". */
 const REVIEW_REFERENCES_MAX = 5;
@@ -1284,7 +1284,7 @@ export class TodoService extends EventEmitter {
     if (this.host.isMidTurn(entry.panelId) || await this.host.hasUnsentText(entry.panelId)) return;
     if (!this.active()) return;
     const result = await this.host.typeIntoTab(entry.panelId, entry.text);
-    if (result === 'busy') return;
+    if (result === 'busy' || result === 'staged') return;
     if (result !== 'delivered') {
       this.settleUndelivered(entry, result === 'gone' ? 'its tab closed' : 'it takes no typed messages');
       return;

@@ -229,7 +229,7 @@ export interface NotifyQueueEnvironment {
    * more. `unsupported`: Pane can't see what runs in that terminal (Windows, WSL, the PTY host).
    * `outdated`: the tab is on another machine whose Pane is too old to type into it.
    */
-  typeIntoTab?: (panelId: string, text: string, paneId?: string) => Promise<'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated'>;
+  typeIntoTab?: (panelId: string, text: string, paneId?: string) => Promise<'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated' | 'staged'>;
   /** Whether the asking tab is being closed, or its Pane is archived: its agent is ending, so an open call's answer would be lost. */
   askerClosing?: (item: NotifyItem) => boolean;
   /** Whether a tab still exists (an orchestrator that relayed a question). Absent: yes. */
@@ -1403,7 +1403,7 @@ export class NotifyQueue extends EventEmitter {
       const text = batch.length > 1 && message.closed ? closedLine(batch.map(other => other.closed?.ref ?? ''), message.closed.tail) : message.text;
       let again = false;
       void type(message.panelId, text, message.paneId).then((outcome) => {
-        if (outcome === 'busy') return;
+        if (outcome === 'busy' || outcome === 'staged') return;
         again = true;
         this.tabMessages = this.tabMessages.filter(other => !batch.includes(other));
         const entry = this.entries.get(message.itemId);
