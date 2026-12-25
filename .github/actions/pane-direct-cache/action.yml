@@ -23,13 +23,22 @@ runs:
     # As build.yml does for releases: Ubuntu 26.04's GCC defaults to
     # -march=x86-64-v3, so the helper's C code would crash with SIGILL on older
     # x86-64 CPUs (#1226). Set here, so every job that fills this cache builds
-    # the same helper.
-    - name: Target the generic x86-64 baseline
-      if: inputs.target == 'linux-x64'
+    # the same helper. Include the glibc compatibility header on Linux when it
+    # exists; this action also works on branches from before the header landed.
+    - name: Set Linux compiler flags
+      if: startsWith(inputs.target, 'linux-')
       shell: bash
       run: |
-        echo 'CFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
-        echo 'CXXFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
+        flags=''
+        if [ '${{ inputs.target }}' = 'linux-x64' ]; then
+          flags='-march=x86-64 -mtune=generic'
+        fi
+        header="$GITHUB_WORKSPACE/scripts/linux-glibc-compat.h"
+        if [ -f "$header" ]; then
+          flags="${flags:+$flags }-include $header"
+        fi
+        echo "CFLAGS=$flags" >> "$GITHUB_ENV"
+        echo "CXXFLAGS=$flags" >> "$GITHUB_ENV"
 
     - name: Set up Rust
       id: rust
@@ -45,4 +54,4 @@ runs:
       uses: actions/cache@v5
       with:
         path: ${{ runner.temp }}/pane-direct-cache
-        key: pane-direct-${{ steps.rust.outputs.image }}-${{ inputs.target }}-rust${{ steps.rust.outputs.version }}-${{ hashFiles('direct/**', 'scripts/build-pane-direct.js', '.github/actions/pane-direct-cache/action.yml') }}
+        key: pane-direct-${{ steps.rust.outputs.image }}-${{ inputs.target }}-rust${{ steps.rust.outputs.version }}-${{ hashFiles('direct/**', 'scripts/build-pane-direct.js', 'scripts/linux-glibc-compat.h', '.github/actions/pane-direct-cache/action.yml') }}
