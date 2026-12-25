@@ -91,7 +91,7 @@ for (const view of ['merged', 'switched'] as const) test(`an image pasted into a
         await B.page.evaluate(() => document.querySelectorAll('[data-testid^="ssh-host"], [aria-label="SSH hosts"]').forEach(node => node.remove()));
         await B.page.screenshot({ path: path.join(SHOTS, `b-reply-attached-${view}.png`) });
       }
-      await B.page.getByTestId('approval-submit').click();
+      await B.page.getByTestId('approval-send').click();
 
       // A's agent gets the words, then the file's path on A, and the file there holds the pasted bytes.
       await expect.poll(() => answer, { timeout: 30_000 }).toContain('A more normal example');
