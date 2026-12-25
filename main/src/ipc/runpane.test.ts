@@ -11792,9 +11792,14 @@ describe('runpane sessions add-trigger and stop-trigger', () => {
     const registry = createRegistry(createServices({ orchestrationSessionManager: manager }));
     const add = (fields: { callerPanelId?: string; cron?: string }) => registry.invoke('runpane:sessions:add-trigger', [{ sessionId: 's1', name: 'ci-on-main', github: 'octo-org/example-app', message: 'Find why CI failed.', ...fields }]);
 
-    for (const caller of [{ callerPanelId: 'p1' }, {}]) {
+    // Outside a Pane tab it isn't said to be the Session's agent, and it is still a proposal to review.
+    for (const [caller, named] of [
+      [{ callerPanelId: 'p1' }, expect.not.objectContaining({ agent: expect.anything() })],
+      [{}, expect.objectContaining({ agent: 'Someone on the command line' })],
+    ]) {
       await expect(add(caller)).resolves.toMatchObject({ message: expect.stringContaining('off until the person turns it on') });
       expect(saveTrigger).toHaveBeenLastCalledWith({ sessionId: 's1' }, expect.objectContaining({ enabled: false, webhook: { from: 'github', repository: 'octo-org/example-app', result: 'failure' } }), 'agent');
+      expect(saveTrigger).toHaveBeenLastCalledWith({ sessionId: 's1' }, named, 'agent');
     }
     await expect(add({ cron: '0 9 * * 1' })).rejects.toMatchObject({ code: 'ERR_RUNPANE_TRIGGER_FIELDS' });
     expect(saveTrigger).toHaveBeenCalledTimes(2);

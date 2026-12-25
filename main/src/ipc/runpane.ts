@@ -1898,7 +1898,9 @@ export function registerRunpaneHandlers(
     const reading = input.when === undefined ? undefined : readRunpaneWhen(services, input.when, input.zone, '--at');
     const webhook = input.github === undefined ? undefined : { from: 'github' as const, repository: input.github, result: 'failure' as const };
     // A webhook trigger from the command line is a proposal, whoever runs it: only the person turns one on, in Pane.
+    // Outside a Pane tab nobody knows whose it is, so it names no agent and is still reviewed first.
     const { session: record, trigger } = await manager.saveTrigger(runpaneTimerSession(manager, input), {
+      ...(!input.callerPanelId && { agent: 'Someone on the command line' }),
       name: input.name, prompt: input.message, cron: input.cron, at: reading && new Date(reading.at).toISOString(), webhook,
       compact: input.compact === true, compactMessage: input.compactMessage, limit: input.limit, until: input.until, enabled: !webhook, why: input.why,
     }, input.callerPanelId || webhook ? 'agent' : 'user');

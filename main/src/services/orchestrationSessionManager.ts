@@ -421,10 +421,11 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /**
    * Adds a trigger, or with `id` saves one: its settings, and whether it is on (docs/SESSIONS.md, "Triggers").
-   * One an agent adds (`source: 'agent'`) records the agent and why, and shows in blue until the person sees it.
+   * One an agent adds (`source: 'agent'`) records the agent and why, and shows in blue until the person sees it;
+   * `agent` names who it was when that isn't the Session's own.
    * Webhook triggers are turned on and changed only by Pane's own `window` (ipc/sessionWebhooks.ts).
    */
-  async saveTrigger(selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string; why?: string }, source: OrchestrationActivity['source'], { window = false } = {}): Promise<{ session: OrchestrationSessionRecord; trigger: SessionTrigger }> {
+  async saveTrigger(selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string; why?: string; agent?: string }, source: OrchestrationActivity['source'], { window = false } = {}): Promise<{ session: OrchestrationSessionRecord; trigger: SessionTrigger }> {
     const id = input.id ?? randomUUID();
     const session = await this.changeTimers(selector, current => {
       if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so its triggers can't be changed.`, 'Restore it first.');
@@ -433,7 +434,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (input.id && !previous) throw triggerGone(current.name);
       const why = input.why?.replace(/\s+/g, ' ').trim();
       const setBy: SessionTriggerSetBy = source === 'agent'
-        ? { by: 'agent', at: new Date().toISOString(), agent: agentConfig(current.agent)?.label ?? 'The agent', ...(why && { why }), ...((input.limit || input.until) && { stops: true }) }
+        ? { by: 'agent', at: new Date().toISOString(), agent: input.agent ?? agentConfig(current.agent)?.label ?? 'The agent', ...(why && { why }), ...((input.limit || input.until) && { stops: true }) }
         : { by: 'person', at: new Date().toISOString() };
       // An older client doesn't know of `webhook`, so it leaves it out.
       const asked = previous?.webhook && !input.webhook && input.cron === undefined && input.at === undefined ? { ...input, webhook: previous.webhook } : input;

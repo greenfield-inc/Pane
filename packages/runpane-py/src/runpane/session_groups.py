@@ -48,7 +48,7 @@ def run_session_timer(parsed: Any) -> int:
         at = (parsed.group_flags.get("at") or "").strip()
         cron = (parsed.cron or "").strip() if verb == "add-trigger" else ""
         github = (parsed.group_flags.get("github") or "").strip()
-        usage = 'Pass --at "fri 2pm" and --message "<text>".' if verb == "send-later" else 'Pass --at "fri 2pm" (once) or --name <name> --cron "0 9 * * 1-5" (repeats), and --message "<text>".'
+        usage = 'Pass --at "fri 2pm" and --message "<text>".' if verb == "send-later" else 'Pass --at "fri 2pm" (once), --name <name> --cron "0 9 * * 1-5" (repeats) or --name <name> --github <owner/name> (when CI fails), and --message "<text>".'
         if not at and not cron and not github:
             needs = "--at" if verb == "send-later" else "--at, --cron or --github"
             raise RunpaneError("ERR_RUNPANE_TIME_REQUIRED", f"runpane sessions {verb} needs {needs}. Nothing was scheduled.", usage)
@@ -72,7 +72,7 @@ def run_session_timer(parsed: Any) -> int:
         request.update({"limit": None if times is None else int(times), "until": parsed.snooze_until})
         stops = request["limit"] is not None or request["until"] is not None
         if at and stops:
-            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions add-trigger takes --times and --until only with --cron: --at runs once. Nothing was scheduled.", usage)
+            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions add-trigger takes --times and --until only with --cron or --github: --at runs once. Nothing was scheduled.", usage)
         if stops:
             _assert_host_stops_triggers(parsed)
     elif verb in ("remove-trigger", "stop-trigger"):

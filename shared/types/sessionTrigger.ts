@@ -52,7 +52,7 @@ export interface SessionTriggerInput {
 export interface SessionTriggerSetBy {
   by: 'person' | 'agent';
   at: string;
-  /** The agent's name, as the chat shows it: "Claude". */
+  /** The agent's name, as the chat shows it: "Claude". "Someone on the command line" for a webhook proposed outside Pane. */
   agent?: string;
   why?: string;
   /** The agent also set when it stops, and nobody changed that since. */

@@ -3742,6 +3742,9 @@ describe('OrchestrationSessionManager', () => {
     expect(fixture.manager.webhookTriggerIds()).toEqual(new Set([id]));
     await fixture.manager.deleteTrigger(selector, id, 'agent');
     expect(fixture.manager.webhookTriggerIds()).toEqual(new Set());
+
+    const { trigger: typed } = await fixture.manager.saveTrigger(selector, { ...input, enabled: false, agent: 'Someone on the command line' }, 'agent');
+    expect(typed).toMatchObject({ enabled: false, setBy: { by: 'agent', agent: 'Someone on the command line' } });
   });
 
   it('keeps a webhook\'s calls with its trigger across a restart, and takes none for an archived or moving Session', async () => {

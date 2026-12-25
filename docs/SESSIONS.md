@@ -1358,7 +1358,9 @@ came while the agent was busy is kept, also across a restart.
 
 A Session that moves to another computer keeps the trigger, but not its address:
 the trigger arrives paused, and turning it on there makes a new address and
-secret. The phone app does not show webhook triggers yet.
+secret. The phone app does not show webhook triggers yet. A Pane from before
+webhook triggers drops them when it opens the same data, so after going back to
+one, make them again once you have updated.
 
 ## Session Groups
 

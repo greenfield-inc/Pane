@@ -7617,13 +7617,13 @@ async function checkSessionTriggerCommands() {
   ];
   const doctor = (features) => ({ app: { version: '2.4.1' }, daemon: { features } });
   const refusals = [
-    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--message', 'No time.'], /needs --at, --cron or --github/],
+    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--message', 'No time.'], /needs --at, --cron or --github[^]*Pass [^]*--github <owner\/name>/],
     [['sessions', 'add-trigger', '--session', 'Docs sweep', '--at', 'fri 2pm', '--name', 'n', '--cron', '0 9 * * 1', '--message', 'Both.'], /--at or --cron, not both/],
     [['sessions', 'add-trigger', '--session', 'Docs sweep', '--cron', '0 9 * * 1', '--message', 'No name.'], /--cron needs --name/],
     [['sessions', 'add-trigger', '--session', 'Docs sweep', '--github', 'octo-org/example-app', '--message', 'No name.'], /--github needs --name/],
     [['sessions', 'add-trigger', '--session', 'Docs sweep', '--name', 'n', '--github', 'octo-org/example-app', '--cron', '0 9 * * 1', '--message', 'Both.'], /--github without --at or --cron/],
     [['sessions', 'send-later', '--session', 'Docs sweep', '--at', 'fri 2pm'], /needs --message/],
-    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--at', 'fri 2pm', '--message', 'Once.', '--times', '4'], /only with --cron/],
+    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--at', 'fri 2pm', '--message', 'Once.', '--times', '4'], /only with --cron or --github/],
     [['sessions', 'add-trigger', '--session', 'Docs sweep', '--name', 'n', '--cron', '0 9 * * 1', '--message', 'Few.', '--times', 'few'], /whole number/],
     [['sessions', 'stop-trigger', '--session', 'Docs sweep'], /needs --trigger/],
   ];
