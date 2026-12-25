@@ -21,6 +21,8 @@ import { isCliAgentType, resolveAgentTypeFromCommand } from './agents/agentIdent
 import { resolveResumeId } from './agents/agentResume';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
+import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
+import { savedSessions } from './orchestrationSessionStore';
 
 interface CreateSessionOptions {
   detached?: boolean;
@@ -1593,11 +1595,16 @@ export class SessionManager extends EventEmitter {
     }
   }
 
-  /** A project's Panes, or the project-less Session orchestrator owners when `projectId` is null. */
+  /**
+   * A project's Panes, or the project-less Session orchestrator owners when `projectId` is null.
+   *
+   * Only a live, non-archived Session's owner is resumable. An archived Session keeps its hidden
+   * owner row in the database, as does a deleted one, and the built-in Pane Chat/Onboarding owner
+   * is set up by startup rather than being a user Session to resume. Offering any of those opens
+   * a spurious Resume dialog on a warm restart.
+   */
   getResumableSessions(projectId: number | null): ResumableSession[] {
-    const dbSessions = projectId === null
-      ? this.db.getAllSessions(undefined, { includeHidden: true }).filter(session => session.project_id === null && isOrchestrationInternalSessionId(session.id))
-      : this.db.getAllSessions(projectId);
+    const dbSessions = projectId === null ? this.resumableOrchestrationOwners() : this.db.getAllSessions(projectId);
     const interruptedSessions = dbSessions.filter(s => s.status === 'interrupted');
 
     const result: ResumableSession[] = [];
@@ -1638,6 +1645,20 @@ export class SessionManager extends EventEmitter {
     const scope = projectId === null ? 'Session orchestrators' : `project ${projectId}`;
     console.log(`[SessionManager] Resumable sessions for ${scope}: ${result.length} sessions with ${result.reduce((sum, s) => sum + s.panels.length, 0)} total panels`);
     return result;
+  }
+
+  /** The hidden owners of Sessions that still exist and are not archived. */
+  private resumableOrchestrationOwners(): DbSession[] {
+    const liveOwnerIds = new Set(
+      savedSessions()
+        .filter(session => session.archived !== true)
+        .map(session => session.internalSessionId),
+    );
+    return this.db.getAllSessions(undefined, { includeHidden: true }).filter(session =>
+      session.project_id === null
+      && session.id !== PANE_CHAT_SESSION_ID
+      && isOrchestrationInternalSessionId(session.id)
+      && liveOwnerIds.has(session.id));
   }
 
   /**

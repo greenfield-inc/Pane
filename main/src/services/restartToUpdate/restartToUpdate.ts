@@ -42,7 +42,7 @@ interface RestoreDeps {
 
 let gate: UpdateIdleGate | null = null;
 let readNavigation: () => RestoredNavigation | null = () => null;
-let restoreTaken = false;
+const restoreTaken = { taken: false };
 let inBackground = false;
 
 /** Shortened timers and the Tonight window, for local update testing only. */
@@ -182,9 +182,12 @@ export function cancelRestartToUpdate(): void {
  * every project and reports what came back. Returns the result to the first
  * caller only; null on any other launch.
  */
-export async function takeUpdateRestoreResult({ sessionManager, databaseService, analyticsManager }: RestoreDeps): Promise<UpdateRestoreResult | null> {
-  if (restoreTaken) return null;
-  restoreTaken = true;
+export async function takeUpdateRestoreResult(
+  { sessionManager, databaseService, analyticsManager }: RestoreDeps,
+  launch: { taken: boolean } = restoreTaken,
+): Promise<UpdateRestoreResult | null> {
+  if (launch.taken) return null;
+  launch.taken = true;
   const note = takeRestoreNote(getAppDirectory());
   if (!note) return null;
 
@@ -206,7 +209,7 @@ export async function takeUpdateRestoreResult({ sessionManager, databaseService,
     fromVersion: note.fromVersion,
     toVersion,
     installed: toVersion !== note.fromVersion,
-    panesRestored: databaseService.getAllSessions().length - panesFailed,
+    panesRestored: Math.max(0, sessionIds.length - panesFailed),
     panesFailed,
     navigation: note.navigation,
   };
