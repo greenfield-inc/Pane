@@ -62,7 +62,11 @@ export class ArchiveProgressManager extends EventEmitter {
       startTime: new Date(),
       executeCallback
     };
-    
+
+    const previousRemoval = this.removalTimers.get(sessionId);
+    if (previousRemoval) clearTimeout(previousRemoval);
+    this.removalTimers.delete(sessionId);
+
     this.activeTasks.set(sessionId, task);
     this.taskQueue.push(task);
     console.log(`[ArchiveProgressManager] queued sessionId=${sessionId} sessionName=${JSON.stringify(sessionName)} worktreeName=${JSON.stringify(worktreeName)} projectName=${JSON.stringify(projectName)} queueLength=${this.taskQueue.length}`);

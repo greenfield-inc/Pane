@@ -41,4 +41,23 @@ describe('ArchiveProgressManager.getProgress', () => {
       vi.useRealTimers();
     }
   });
+
+  it('cancels the delayed removal when a completed session is re-added', () => {
+    vi.useFakeTimers();
+    try {
+      const manager = new ArchiveProgressManager();
+      manager.addTask('session', 'session', 'session', 'Repository');
+      manager.updateTaskStatus('session', 'completed');
+      expect(vi.getTimerCount()).toBe(1);
+
+      manager.addTask('session', 'session', 'session', 'Repository');
+      expect(vi.getTimerCount()).toBe(0);
+
+      vi.advanceTimersByTime(3000);
+
+      expect(manager.getProgress().tasks.map(task => task.sessionId)).toContain('session');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
