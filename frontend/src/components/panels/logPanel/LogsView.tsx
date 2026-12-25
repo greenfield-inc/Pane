@@ -27,6 +27,13 @@ function lineKey(log: LogEntry): number {
   return key;
 }
 
+/**
+ * Lines are drawn in blocks of this many. When the oldest line is dropped, the browser styles every
+ * element after it with the same parent again (Tailwind's `space-y-*` and `divide-*` can match any
+ * of them): about 45 ms for 1,000 lines, for each new one.
+ */
+const LINES_PER_BLOCK = 100;
+
 const LogLine = React.memo(function LogLine({ message, ansiConverter }: { message: string; ansiConverter: AnsiToHtml }) {
   return <div className="log-line" dangerouslySetInnerHTML={{ __html: ansiConverter.toHtml(message) }} />;
 });
@@ -155,6 +162,8 @@ export const LogsView: React.FC<LogsViewProps> = ({ panelId, sessionId, isVisibl
 
   // Filter logs based on filter term
   const filteredLogs = useMemo(() => {
+    // Every line gets its key here, in order and before the filter, so keys rise down the list and each block is one run of them.
+    logs.forEach(lineKey);
     return logs.filter(log => {
       const matchesFilter = !filterTerm || 
         log.message.toLowerCase().includes(filterTerm.toLowerCase()) ||
@@ -369,7 +378,7 @@ export const LogsView: React.FC<LogsViewProps> = ({ panelId, sessionId, isVisibl
                 if (!firstOccurrenceOfLine.has(occurrence.line)) firstOccurrenceOfLine.set(occurrence.line, index);
               });
               const currentLine = currentOccurrence > 0 ? occurrences[currentOccurrence - 1]?.line : undefined;
-              return filteredLogs.map((log, index) => {
+              const drawLine = (log: LogEntry, index: number) => {
               const firstOccurrence = firstOccurrenceOfLine.get(index);
               if (firstOccurrence === undefined) {
                 return <LogLine key={lineKey(log)} message={log.message} ansiConverter={ansiConverter} />;
@@ -400,7 +409,14 @@ export const LogsView: React.FC<LogsViewProps> = ({ panelId, sessionId, isVisibl
                   })}
                 </div>
               );
+              };
+              const blocks: { key: number; lines: React.ReactElement[] }[] = [];
+              filteredLogs.forEach((log, index) => {
+                const key = Math.floor(lineKey(log) / LINES_PER_BLOCK);
+                if (blocks.at(-1)?.key !== key) blocks.push({ key, lines: [] });
+                blocks[blocks.length - 1].lines.push(drawLine(log, index));
               });
+              return blocks.map(block => <div key={block.key}>{block.lines}</div>);
             })()}
           </div>
         )}
