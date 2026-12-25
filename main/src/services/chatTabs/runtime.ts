@@ -163,8 +163,10 @@ export class ChatTabRuntime {
   private early: SessionNotification[] = [];
   private stopping = false;
   private sequence = 0;
-  /** Undefined until a process table read tells whether the adapter runs its agent as a child. */
+  /** True once a process table read has shown the adapter running its agent; undefined until then. */
   private agentChildSeen: boolean | undefined;
+  /** The baseline read in flight; `agentGone` waits for it without holding up opening the session. */
+  private agentChildNote?: Promise<void>;
 
   constructor(private readonly options: ChatTabRuntimeOptions) {
     this.process = new AgentProcess(options.command);
@@ -475,12 +477,15 @@ export class ChatTabRuntime {
    */
   async agentGone(): Promise<boolean> {
     if (!this.options.agentAsChild || !this.isAlive()) return false;
+    // Opening the session does not wait on the process table; the first liveness check does, so
+    // an early read that is still landing cannot race this one.
+    await this.agentChildNote;
     if (this.agentChildSeen === undefined) {
-      // The baseline was unreadable (or has not landed): try again rather than deciding for the run.
+      // The baseline was unreadable, empty (a lazily spawned child) or has not landed: try again
+      // rather than deciding for the run. Only seeing a child establishes that there is one to lose.
       const baseline = await this.process.children();
-      if (!baseline) return false;
-      this.agentChildSeen = baseline.length > 0;
-      // Whatever it holds now is the baseline: with an agent it is healthy, without one it has none to lose.
+      if (!baseline?.length) return false;
+      this.agentChildSeen = true;
       return false;
     }
     if (!this.agentChildSeen) return false;
@@ -490,11 +495,11 @@ export class ChatTabRuntime {
 
   private noteAgentChild(): void {
     if (!this.options.agentAsChild) return;
-    // `query()` in claude-agent-acp spawns `claude` as the session opens; one snapshot then is the baseline.
-    void this.process.children().then(children => {
-      if (!children) return;
-      if (children.length > 0) this.agentChildSeen = true;
-      else this.agentChildSeen ??= false;
+    // `query()` in claude-agent-acp spawns `claude` as the session opens. This read may land before a
+    // lazily spawned child exists: only a sighting sets the baseline, so an empty read never latches
+    // false, and a late read can never clear a child another read saw.
+    this.agentChildNote = this.process.children().then(children => {
+      if (children?.length) this.agentChildSeen = true;
     }, () => undefined);
   }
 
