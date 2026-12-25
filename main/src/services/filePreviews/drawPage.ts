@@ -1,3 +1,4 @@
+import { appendFileSync } from 'fs';
 import { nativeImage, session, WebContentsView, type Event, type NativeImage, type Rectangle, type Session, type WebContents } from 'electron';
 import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { NOTIFY_SUMMARY_CSP } from '../../../../shared/types/notify';
@@ -102,7 +103,7 @@ async function capture(contents: WebContents, url: string, dark: boolean): Promi
       let share = 0;
       for (let index = 0; index < pixels.length; index += 4) if (pixels[index] > 250 && pixels[index + 1] < 5 && pixels[index + 2] > 250) share += 1;
       const last = pixels.length - 4;
-      if (left || timer) console.log('PROBE frame', JSON.stringify({ left, coverPercent: Math.round(share / pixels.length * 400), corner: [pixels[last + 2], pixels[last + 1], pixels[last]], dirty, ms: Date.now() - began }));
+      if (process.env.PROBE_FILE) appendFileSync(process.env.PROBE_FILE, `${left || timer ? 'LEFT' : 'clean'} ${JSON.stringify({ left, coverPercent: Math.round(share / pixels.length * 400), corner: [pixels[last + 2], pixels[last + 1], pixels[last]], dirty, ms: Date.now() - began })}\n`);
       if (left) timer = setTimeout(finish, COVER_LEFT_MS);
       else finish();
     };

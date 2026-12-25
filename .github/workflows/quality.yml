@@ -5,53 +5,34 @@ on:
   workflow_dispatch:
 
 jobs:
-  budget:
-    name: Budget (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, ubuntu-latest]
-    steps:
-    - uses: actions/checkout@v7
-    - uses: ./.github/actions/setup-pnpm
-    - run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/native' --filter '!@pane/glasses'
-    - uses: ./.github/actions/fetch-electron
-    - run: pnpm rebuild better-sqlite3-multiple-ciphers
-    - name: Time each supervisor pass on a busy machine
-      shell: bash
-      run: |
-        bash probe/burn.sh
-        for i in $(seq 1 25); do
-          PROBE_FILE="$GITHUB_WORKSPACE/budget.txt" pnpm --filter main exec vitest run src/services/todos/todoBudget.test.ts > /dev/null 2>&1 || true
-        done
-        cat budget.txt
-
   previews:
     name: Previews (${{ matrix.copy }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3, 4]
+        copy: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
     - uses: actions/checkout@v7
     - uses: ./.github/actions/setup-pnpm
     - run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/native' --filter '!@pane/glasses'
-    - run: scripts/playwright-chromium.sh
+    - uses: ./.github/actions/playwright-browsers
     - uses: ./.github/actions/fetch-electron
     - name: Configure Electron sandbox
       run: |
         electron_dir="$(dirname "$(node -p "require('electron')")")"
         sudo chown root "${electron_dir}/chrome-sandbox"
         sudo chmod 4755 "${electron_dir}/chrome-sandbox"
+    - run: pnpm run electron:rebuild
     - run: pnpm build:main
-    - name: Draw a page after one that never finishes
+    - name: The real preview test again and again, beside two busy cores
+      env:
+        PANE_DIR: ${{ runner.temp }}/pane-chat-tabs
+        PANE_ELECTRON_E2E: '1'
+        PROBE_FILE: ${{ runner.temp }}/frames.txt
       run: |
-        for n in 1 2 3; do
-          sleep 3
-          (timeout 660 xvfb-run -a pnpm exec electron probe/previews.cjs --user-data-dir="$RUNNER_TEMP/p$n" 120 2>&1 | grep -E "PROBE" | sed "s/^/$n /") &
-        done
-        wait
+        for _ in 1 2; do node -e "for(;;){}" & done
+        timeout 1080 xvfb-run -a pnpm exec playwright test --config=playwright.chat-tabs.config.ts tests/file-previews.spec.ts -g "draws previews of listed files" --repeat-each=14 --retries=0 2>&1 | grep -E "passed|failed|^ +[0-9]+\)|Received|Expected|\+  |\-  |Error:" | head -60 || true
+        echo "PROBE frames clean $(grep -c clean "$PROBE_FILE") left $(grep -c LEFT "$PROBE_FILE")"
+        grep LEFT "$PROBE_FILE" | head -40
