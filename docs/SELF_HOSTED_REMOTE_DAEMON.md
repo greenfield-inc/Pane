@@ -120,11 +120,13 @@ The setup command:
 
 - detects Linux, macOS, or Windows host behavior
 - writes remote daemon config into one `PANE_DIR` (default `~/.pane_remote`)
-- enables the loopback listener on `127.0.0.1:42137`
+- enables the loopback listener on `127.0.0.1:42137`. A host that already serves
+  devices keeps the port it has, so they stay connected; `--listen-port` moves it
 - creates a paired client record with a hashed token on the host
 - emits the raw token only inside the one-time `pane-remote://...` import code
 - attempts to install and start a user-level daemon service (on Linux, it also
-  enables lingering so the service keeps running after you log out)
+  enables lingering so the service keeps running after you log out). On macOS a
+  service that already runs for the same data folder, and its agents, are left alone
 - prints the manual daemon command if service setup is unavailable
 - detects Tailscale Serve where possible and otherwise prints an SSH local-forward command
 
@@ -206,9 +208,9 @@ Pane then:
 - connects with the system `ssh`, your config and your agent, and fails instead of asking for a password or host key. Your keys and passwords never leave this computer;
 - checks for Node.js 22 or later there;
 - runs `npx --yes runpane@latest install daemon --label "<this computer>" --prefer-tunnel ssh`, which installs Pane when it is missing and starts its headless host as a service;
-- forwards a local port to the host with `ssh -N -L` and saves the computer with an SSH route.
+- forwards a local port to the host with `ssh -N -L`, checks that the host accepts this computer's new key, and saves the computer with an SSH route.
 
-The computer appears in `Settings > Remote Access > Computers` with an SSH pill. When the SSH connection drops, Pane reconnects it with backoff for up to 5 minutes, and again the next time it uses the route. Each step that fails says why and what to run: `ssh <host>` must connect in a terminal without prompts, and a host without Node.js needs it installed first.
+The computer appears in `Settings > Remote Access > Computers` with an SSH pill. When the SSH connection drops, Pane reconnects it with backoff for up to 5 minutes, and again the next time it uses the route. Each step that fails says why and what to run: `ssh <host>` must connect in a terminal without prompts, and a host without Node.js needs it installed first. When another program there, such as the Pane app with phone access on, already has the host's port, nothing is saved and Pane shows the command that gives the host a free one.
 
 ## Public URL
 

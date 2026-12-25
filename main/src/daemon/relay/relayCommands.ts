@@ -4,6 +4,8 @@ import { tokenAccess } from '../../../../shared/types/accessLevel';
 import { PaneError } from '../../../../shared/paneError';
 import { normalizeRemoteDaemonConfig, type RemoteRelaySettings } from '../../../../shared/types/remoteDaemon';
 import type { ConfigManager } from '../../services/configManager';
+import { LIVE_HOST_PORT_COMMAND } from '../liveHostPort';
+import { remoteHostRuntimeStateStore } from '../remoteHostRuntimeState';
 import type { RelayService } from './relayService';
 import type { ComputerLinking } from './computerLinking';
 import type { RelayPreviews } from './relayPreviews';
@@ -64,6 +66,11 @@ export function registerRelayCommands(
   configManager: Pick<ConfigManager, 'updateConfigWith'>,
 ): void {
   registry.register(RELAY_COMMANDS.status, () => relay.getStatus());
+  registry.register(LIVE_HOST_PORT_COMMAND, () => {
+    onThisComputerOnly();
+    const { status, listenPort } = remoteHostRuntimeStateStore.getState();
+    return { port: status === 'live' ? listenPort : null };
+  });
 
   // Turning phone access on also turns on the pairing listener the relay forwards to.
   const setEnabled = (on: boolean) => configManager.updateConfigWith((current) => {

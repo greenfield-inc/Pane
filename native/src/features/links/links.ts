@@ -246,7 +246,7 @@ function decoded(part: string): string | undefined {
 }
 
 /** Finds the saved host a target names. It never resolves to a host this phone has not paired with. */
-export function resolveOpenTarget(target: OpenTarget, hosts: SavedHosts): ResolvedTarget {
+export function resolveOpenTarget(target: OpenTarget, hosts: Pick<SavedHosts, 'profiles' | 'activeId'>): ResolvedTarget {
   const wanted = stripSlash(target.host);
   const profile = hosts.profiles.find(p => p.id === target.host || stripSlash(p.baseUrl) === wanted);
   if (!profile) return { type: 'unknown-host' };

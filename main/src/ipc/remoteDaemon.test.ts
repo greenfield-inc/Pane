@@ -401,6 +401,7 @@ describe('remote daemon IPC', () => {
     const track = vi.fn();
     vi.mocked(setupRemoteHost).mockImplementation((options) => setupRemoteHostImpl({
       ...options,
+      liveHostPort: async () => undefined,
       asyncCommandRunner: async () => ({ ok: false, stdout: '', stderr: 'not found' }),
     }));
 

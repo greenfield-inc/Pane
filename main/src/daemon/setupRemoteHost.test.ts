@@ -21,6 +21,9 @@ const spawnSyncMock = vi.fn<typeof childProcess.spawnSync>();
 
 function setupRemoteHost(options: SetupRemoteHostOptions = {}) {
   return setupRemoteHostImpl({
+    // Never the settings or the running Pane of the person who runs the tests.
+    paneDir: path.join(os.tmpdir(), 'pane-remote-no-such-host'),
+    liveHostPort: async () => undefined,
     ...options,
     tailscaleDependencies: { spawnSync: spawnSyncMock },
   });
@@ -370,6 +373,47 @@ describe('setupRemoteHost', () => {
     }
   });
 
+  describe('run again on a host that already serves devices', () => {
+    const saved = (listenPort: number, enabled = true) => ({ remoteDaemon: { host: { config: { enabled, listenPort } } } });
+    /** The port a new device gets, while the port `busy` returns is taken. */
+    async function portFor(options: (busy: number) => SetupRemoteHostOptions) {
+      const server = net.createServer();
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+      const address = server.address();
+      if (!(address instanceof Object)) throw new Error('Expected a TCP port');
+      try {
+        const result = await setupRemoteHost({ printOnly: true, preferTunnel: 'ssh', installService: false, ...options(address.port) });
+        return { busy: address.port, port: result.listenPort };
+      } finally {
+        await new Promise(resolve => server.close(resolve));
+      }
+    }
+
+    it('keeps the port that this host itself has in use', async () => {
+      const { busy, port } = await portFor(own => ({ autoSelectListenPort: true, liveHostPort: async () => own, existingConfig: saved(own) }));
+      expect(port).toBe(busy);
+    });
+
+    it('keeps the saved port of a host that runs but does not say which port it has', async () => {
+      const { busy, port } = await portFor(own => ({ autoSelectListenPort: true, liveHostPort: async () => 'unsaid', existingConfig: saved(own) }));
+      expect(port).toBe(busy);
+    });
+
+    it('keeps the saved port of a host that is stopped, also without --auto-listen-port', async () => {
+      expect((await portFor(() => ({ existingConfig: saved(45_678) }))).port).toBe(45_678);
+      expect((await portFor(() => ({ existingConfig: saved(45_678, false) }))).port).toBe(42_137);
+    });
+
+    it('takes the next port when another program has the saved one', async () => {
+      const { busy, port } = await portFor(taken => ({ autoSelectListenPort: true, existingConfig: saved(taken) }));
+      expect(port).toBeGreaterThan(busy);
+    });
+
+    it('moves to the port that is asked for', async () => {
+      expect((await portFor(own => ({ listenPort: 45_679, liveHostPort: async () => own, existingConfig: saved(own) }))).port).toBe(45_679);
+    });
+  });
+
   it('requires a manual HTTPS base URL when manual mode is selected', async () => {
     await expect(setupRemoteHost({
       printOnly: true,
@@ -396,6 +440,7 @@ describe('setupRemoteHost steps', () => {
   async function runSetup(options: SetupRemoteHostOptions) {
     const progress: RemoteHostSetupProgress[] = [];
     const error = await setupRemoteHostImpl({
+      liveHostPort: async () => undefined,
       tailscaleDependencies: forbidSync,
       existingConfig: {},
       writeConfig: async () => {},

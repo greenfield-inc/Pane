@@ -152,7 +152,8 @@ function HostSetup({ controller }: { controller: RemoteAccessController }) {
               <Input
                 label="Listen Port"
                 type="number"
-                value={String(controller.setupListenPort)}
+                value={controller.setupPort === undefined || Number.isNaN(controller.setupPort) ? '' : String(controller.setupPort)}
+                placeholder="Keeps the port it has"
                 onChange={(event) => controller.setSetupListenPort(Number.parseInt(event.target.value, 10))}
                 error={controller.validation.setupPort ? undefined : 'Port must be between 1 and 65535'}
                 fullWidth

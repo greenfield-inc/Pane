@@ -1,4 +1,5 @@
-import { createContext, use, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { createContext, use, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 
 import type { NotifySharedState } from '@shared/types/notify';
@@ -8,6 +9,7 @@ import { useNotifyCommand } from '@/features/notify/hooks';
 import { ToastCard } from '@/ui';
 
 import { archivedLine, createArchiveHold, withoutHeld, type HeldArchive } from './archiveHold';
+import { closeCommand, closeOnLeftMachine } from './closeOnLeftMachine';
 
 type ArchiveHold = ReturnType<typeof useHeldArchives>;
 const ArchiveHoldContext = createContext<ArchiveHold | null>(null);
@@ -23,7 +25,7 @@ export function ArchiveHoldProvider({ children }: { children: ReactNode }) {
 /**
  * Swipe-to-archive on this machine's approvals: each close is held for Undo, then sent the way the
  * card's Close sends it with no reason. What is held goes out at once when the app leaves the
- * foreground or the machine's frame closes, so an archive is never lost.
+ * foreground or the machine's frame closes (`closeOnLeftMachine`), so an archive is never lost.
  */
 export function useArchiveHold(): ArchiveHold {
   const hold = use(ArchiveHoldContext);
@@ -33,7 +35,11 @@ export function useArchiveHold(): ArchiveHold {
 
 function useHeldArchives() {
   const command = useNotifyCommand();
-  const [hold] = useState(() => createArchiveHold((id, reason) => command.mutateAsync([reason ? { type: 'close', id, reason } : { type: 'close', id }])));
+  const queryClient = useQueryClient();
+  const { profile } = useDaemon();
+  const machine = useRef(profile);
+  useEffect(() => { machine.current = profile; });
+  const [hold] = useState(() => createArchiveHold((id, reason) => command.mutateAsync([closeCommand({ id, reason })])));
   const state = useSyncExternalStore(hold.subscribe, hold.snapshot);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', next => {
@@ -41,9 +47,9 @@ function useHeldArchives() {
     });
     return () => {
       subscription.remove();
-      hold.flush();
+      hold.flush(entry => closeOnLeftMachine(queryClient, machine.current, entry));
     };
-  }, [hold]);
+  }, [hold, queryClient]);
   return {
     ...state,
     archive: hold.archive,

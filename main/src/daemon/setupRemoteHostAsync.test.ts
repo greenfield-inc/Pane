@@ -12,7 +12,7 @@ it('reports a missing Tailscale dependency without installing or writing configu
   const run = vi.fn<RemoteSetupCommandRunner>().mockResolvedValue({ ok: false, stdout: '', stderr: 'not found' });
   const writeConfig = vi.fn(async () => {});
   await expect(setupRemoteHost({
-    installService: false, asyncCommandRunner: run, tailscaleDependencies: forbidSync, writeConfig,
+    installService: false, liveHostPort: async () => undefined, asyncCommandRunner: run, tailscaleDependencies: forbidSync, writeConfig,
   })).rejects.toThrow('Tailscale is not installed');
   expect(writeConfig).not.toHaveBeenCalled();
   expect(run.mock.calls.every(([, args]) => args.join(' ') === 'version')).toBe(true);
@@ -32,7 +32,7 @@ it('lets the event loop run while Serve is pending and returns the configured co
   };
   const writeConfig = vi.fn(async () => {});
   const setup = setupRemoteHost({
-    installService: false, asyncCommandRunner: run, tailscaleDependencies: forbidSync, existingConfig: {}, writeConfig,
+    installService: false, liveHostPort: async () => undefined, asyncCommandRunner: run, tailscaleDependencies: forbidSync, existingConfig: {}, writeConfig,
   });
   await started;
   await new Promise<void>(resolve => setImmediate(resolve));
@@ -57,7 +57,7 @@ it('uses the 443 forward, not the Workspaces 8443 proxy, for the connection code
     stderr: '',
   });
   const result = await setupRemoteHost({
-    installService: false, asyncCommandRunner: run, tailscaleDependencies: forbidSync, existingConfig: {}, writeConfig: async () => {},
+    installService: false, liveHostPort: async () => undefined, asyncCommandRunner: run, tailscaleDependencies: forbidSync, existingConfig: {}, writeConfig: async () => {},
   });
   expect(decodePaneRemoteConnection(result.connectionCode).baseUrl).toBe('https://office-mac.tailnet.ts.net');
 });

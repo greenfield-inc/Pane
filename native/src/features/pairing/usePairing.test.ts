@@ -23,7 +23,7 @@ vi.mock('react-native', () => ({
   Alert: { alert: (title: string, _message: string, buttons: { onPress(): void }[]) => { state.alerts.push(title); buttons[state.answerAlert].onPress(); } },
 }));
 vi.mock('@/auth/hostsStore', () => {
-  const store = { add: async () => undefined, addMany: async (_linked: object[], paired: { token: string }) => { state.added.push(paired); }, get profiles() { return state.profiles; } };
+  const store = { add: async () => undefined, addMany: async (_linked: object[], paired: { token: string }) => { state.added.push(paired); }, signedOut: [], get profiles() { return state.profiles; } };
   return { useHostsStore: Object.assign((select: (value: typeof store) => unknown) => select(store), { getState: () => store }) };
 });
 vi.mock('@/auth/pairing', () => ({ verifyConnectionCode: async () => { if (state.unreachable) throw new Error('Could not reach the computer.'); return { id: 'mac' }; } }));

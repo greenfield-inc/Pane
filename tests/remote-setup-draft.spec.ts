@@ -47,6 +47,26 @@ test('an explicitly edited URL survives later host saves, including a value equa
   await expect(page.getByLabel('Remote Base URL', { exact: true })).toHaveValue('http://127.0.0.1:43003');
 });
 
+test('a separate daemon keeps the port it has unless another one is typed', async ({ page }) => {
+  await installElectronApiMock(page);
+  await page.goto('/');
+  await page.evaluate(() => window.electronAPI.remoteDaemon.updateHostConfig({ listenPort: 43005, enabled: true }));
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Remote Access', exact: true }).click();
+  await page.getByRole('tab', { name: 'Tailscale', exact: true }).click();
+  await page.getByTestId('settings-content').getByRole('button', { name: 'Set Up Host', exact: true }).click();
+  const port = page.getByLabel('Listen Port', { exact: true });
+  await expect(port).toHaveValue('43005');
+  await page.getByText('Isolated Daemon Data', { exact: true }).click();
+  await expect(port).toHaveValue('');
+  await expect(port).toHaveAttribute('placeholder', 'Keeps the port it has');
+  await port.fill('43006');
+  await expect(port).toHaveValue('43006');
+  await port.fill('');
+  await expect(port).toHaveValue('');
+  await expect(page.getByText('Port must be between 1 and 65535')).toHaveCount(0);
+});
+
 test('a setup port deliberately restored to the default survives an unrelated host action', async ({ page }) => {
   await installElectronApiMock(page);
   await page.goto('/');

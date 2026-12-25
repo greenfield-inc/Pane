@@ -127,6 +127,9 @@ After that:
   and the sidebar's machine menu, for ports and `runpane workspace`;
 - alerts from any of them reach every phone.
 
+A computer you sign out of on a phone stays out of that phone's list, also when
+another computer in the group connects, until you scan its own code again.
+
 A phone that already reaches computers links them with the new computer's
 group when it pairs, after asking (below).
 

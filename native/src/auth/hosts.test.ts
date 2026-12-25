@@ -26,12 +26,12 @@ describe('saved hosts', () => {
   it('never replaces full access with a read-only pairing, scanned or linked, and does upgrade the other way', () => {
     const full = { id: 'relay:a', label: 'A', baseUrl: 'https://a.runpane.net', token: 'full', transport: 'http+sse' as const };
     const read = { ...full, token: readOnlyToken('a') };
-    const hosts = { profiles: [full], activeId: full.id };
+    const hosts = { profiles: [full], activeId: full.id, signedOut: [] };
     expect(addHosts(hosts, [], read).profiles).toEqual([full]);
     expect(addHosts(hosts, [read]).profiles).toEqual([full]);
     const fresh = { ...read, token: 'fresh' };
-    expect(addHosts({ profiles: [read], activeId: read.id }, [fresh]).profiles).toEqual([fresh]);
-    expect(addHosts({ profiles: [read], activeId: read.id }, [], full).profiles).toEqual([full]);
+    expect(addHosts({ profiles: [read], activeId: read.id, signedOut: [] }, [fresh]).profiles).toEqual([fresh]);
+    expect(addHosts({ profiles: [read], activeId: read.id, signedOut: [] }, [], full).profiles).toEqual([full]);
   });
 
   it('never saves the demo computer as a host, whatever code names it', () => {
@@ -72,10 +72,28 @@ describe('saved hosts', () => {
     expect(addHosts(addHost(EMPTY_HOSTS, before), [], after).profiles).toEqual([after]);
   });
 
+  it('leaves a computer it signed out of out, across restarts, until its own code is scanned', async () => {
+    const relay = (id: string, token: string): RemotePaneConnectionProfile => ({
+      id: `relay:${id}`, label: id, baseUrl: `https://${id}.runpane.net`, token, transport: 'http+sse', relay: { computerId: id, fingerprint: 'fp' },
+    });
+    const store = memoryStore();
+    await saveHosts(store, removeHost(addHosts(EMPTY_HOSTS, [relay('laptop', 'first')], relay('studio', 't')), 'relay:laptop'), EMPTY_HOSTS);
+    const after = await loadHosts(store);
+    expect(after.signedOut).toEqual(['laptop']);
+
+    // The studio's list, and a code of another computer that brings the laptop along.
+    expect(addHosts(after, [relay('laptop', 'again')]).profiles.map(p => p.id)).toEqual(['relay:studio']);
+    expect(addHosts(after, [relay('laptop', 'again')], relay('mini', 't')).profiles.map(p => p.id)).toEqual(['relay:studio', 'relay:mini']);
+
+    const scanned = addHosts(after, [], relay('laptop', 'scanned'));
+    expect(scanned.profiles.map(p => p.token)).toEqual(['t', 'scanned']);
+    expect(scanned.signedOut).toEqual([]);
+  });
+
   it('falls back to the next host when the active one is removed', () => {
     const both = addHost(addHost(EMPTY_HOSTS, office), laptop);
     const afterRemove = removeHost(both, laptop.id);
-    expect(afterRemove).toEqual({ profiles: [office], activeId: office.id });
+    expect(afterRemove).toEqual({ profiles: [office], activeId: office.id, signedOut: [] });
     expect(removeHost(afterRemove, office.id)).toEqual(EMPTY_HOSTS);
   });
 

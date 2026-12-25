@@ -293,7 +293,7 @@ async function installForContext(
     return installSystemdUserService(paneDir, context, restart);
   }
   if (context.platform === 'darwin' && await context.commandExists('launchctl')) {
-    return installLaunchAgent(paneDir, context);
+    return installLaunchAgent(paneDir, context, restart);
   }
   if (context.platform === 'win32' && await context.commandExists('schtasks')) {
     return installWindowsScheduledTask(paneDir, context);
@@ -362,7 +362,16 @@ async function enableLinger(context: ServiceContext): Promise<string> {
   return enabled ? '' : ' It will stop when you log out until you run: sudo loginctl enable-linger "$USER"';
 }
 
-async function installLaunchAgent(paneDir: string, context: ServiceContext): Promise<RemoteHostSetupServiceResult> {
+/** Whether launchd runs the agent now. Over SSH the login session's agents are in the `gui` domain, not the caller's own. */
+async function isLaunchAgentRunning(context: ServiceContext): Promise<boolean> {
+  for (const domain of ['gui', 'user']) {
+    const service = await context.runCommand('launchctl', ['print', `${domain}/${os.userInfo().uid}/${SERVICE_NAME}`]);
+    if (service.ok && /^\s*pid = \d+/mu.test(service.stdout)) return true;
+  }
+  return false;
+}
+
+async function installLaunchAgent(paneDir: string, context: ServiceContext, restart: boolean): Promise<RemoteHostSetupServiceResult> {
   const launcherPath = await writeLauncher(paneDir, context);
   const agentDir = path.join(context.homeDir, 'Library', 'LaunchAgents');
   const plistPath = path.join(agentDir, `${SERVICE_NAME}.plist`);
@@ -390,7 +399,13 @@ async function installLaunchAgent(paneDir: string, context: ServiceContext): Pro
     '</plist>',
     '',
   ].join('\n');
+  const saved = await fs.readFile(plistPath, 'utf8').catch(() => '');
   await writeFileAtomically(plistPath, plist, 0o644);
+  // Loading it again stops every agent, terminal and dev server it runs. The launcher's path names the data
+  // directory, and the running host reads a device added to its settings by itself.
+  if (!restart && saved.includes(`<string>${escapeXml(launcherPath)}</string>`) && await isLaunchAgentRunning(context)) {
+    return { strategy: 'launch-agent', installed: true, started: true, message: `The LaunchAgent is already running, so it was left as it is. If a device added now can't connect, that host may be from before an update and read new devices only when it starts: restart it with "runpane daemon repair --pane-dir ${paneDir} --yes", which stops the agents and terminals it runs.` };
+  }
   await context.runCommand('launchctl', ['unload', '-w', plistPath]);
   const load = await context.runCommand('launchctl', ['load', '-w', plistPath]);
   return {
