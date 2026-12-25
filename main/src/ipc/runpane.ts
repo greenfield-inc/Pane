@@ -66,7 +66,7 @@ import { importJsonStoreOnce } from '../database/jsonStoreImport';
 import { ExpectedReportTracker, MAX_MISSING_REPORT_OUTPUT_LENGTH, type PanelLastOutput } from '../services/expectedReports';
 import { detectAgentState } from '../services/agentStatus/manifestEngine';
 import { getManifestForAgent, CURSOR_MANIFEST } from '../services/agentStatus/manifests';
-import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readComposerFor, screenShowsQueuedMessage } from '../services/agents/agentScreenSignature';
+import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, hasReadableComposer, readComposerFor, screenShowsQueuedMessage } from '../services/agents/agentScreenSignature';
 import { agentTranscripts, type TranscriptLocator } from '../services/agentTranscript';
 import { panelTranscriptLocator } from '../services/agentTranscript/panelLocator';
 import {
@@ -3661,9 +3661,12 @@ async function submitCreateComposerInput(
     nextCommand,
   });
 
+  let openPrompt: RunpanePanelBlockedState | undefined;
   for (let attempt = 1; attempt <= MAX_CREATE_SUBMIT_ATTEMPTS; attempt += 1) {
-    attempts = attempt;
     const beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
+    openPrompt = openPromptBlock(panel.id, tool.agent);
+    if (openPrompt) break;
+    attempts = attempt;
     const outputGenerationBeforeSubmit = terminalPanelManager.getOutputGeneration(panel.id);
     terminalPanelManager.emit('initial-input-delivery', panel.id);
     terminalPanelManager.writeToTerminal(panel.id, submit.input);
@@ -3731,7 +3734,7 @@ async function submitCreateComposerInput(
   }
 
   // Nothing on screen settled it; the transcript gets the rest of the delivery window.
-  if (probe && transcriptLocated && lastVerdict !== 'staged') {
+  if (probe && transcriptLocated && !openPrompt && lastVerdict !== 'staged') {
     const late = await waitForTranscriptDelivery(probe, TRANSCRIPT_DELIVERY_TIMEOUT_MS - (Date.now() - probe.sentAtMs));
     if (late) return submitted(late);
   }
@@ -3747,7 +3750,7 @@ async function submitCreateComposerInput(
     staged: lastVerdict === 'staged',
     attempts,
     sentAt: new Date().toISOString(),
-    blocked: {
+    blocked: openPrompt ?? {
       kind: 'submission_unverified',
       message: `Pane could not verify composer submission after ${attempts} attempt${attempts === 1 ? '' : 's'}; no further submit was sent without stable staged-text evidence.`,
       suggestedCommand: nextCommand,
@@ -4784,6 +4787,24 @@ function resolveComposerSubmit(
 }
 
 /**
+ * What to report instead of pressing Enter when a prompt or menu is open in the tab of an agent whose composer Pane reads,
+ * where Enter picks the highlighted option. Reads the live screen, so ask right before each Enter.
+ * A loose match can be old words on the screen: it counts only when no input box shows.
+ */
+function openPromptBlock(panelId: string, agentType: RunpaneAgentId | undefined): RunpanePanelBlockedState | undefined {
+  if (!agentType || !hasReadableComposer(agentType)) return undefined;
+  const screen = terminalPanelManager.getTerminalSnapshot(panelId)?.screenText;
+  if (!screen) return undefined;
+  const found = detectAgentState(getManifestForAgent(agentType), { screen, oscTitle: '', oscProgress: '' });
+  if (found.state !== 'blocked' || (!found.visibleBlocker && detectAgentComposer(screen, agentType).isPresent)) return undefined;
+  return {
+    kind: 'composer-unknown',
+    message: `${agentLabel(agentType)} is showing a prompt or menu, so Pane did not press Enter, which would pick an option there. Answer it first. The message may still be in the input box: check the screen before sending it again.`,
+    suggestedCommand: panelScreenCommand(panelId),
+  };
+}
+
+/**
  * Press the composer's submit sequence and report where the prompt went.
  * `delivery` names the submitted text for the transcript check; without it,
  * any turn the agent takes after Enter counts (submit-composer does not know
@@ -4813,12 +4834,13 @@ async function submitComposerForPanel(
     };
   }
   let submit = resolveComposerSubmit(strategy, agentType, beforeScreen.state.activityStatus);
-  if (mayPressEnter?.() === false) {
+  const openPrompt = openPromptBlock(panel.id, agentType);
+  if (openPrompt || mayPressEnter?.() === false) {
     const suggestedCommand = panelScreenCommand(panel.id);
     return {
       ok: false, panelId: panel.id, paneId: panel.sessionId, inputBytes: 0, strategy: submit.strategy, sequenceName: submit.sequenceName,
       verifiedSubmitted: false, sentAt: new Date().toISOString(), nextCommand: suggestedCommand,
-      blocked: { kind: 'composer-unknown', message: 'The composer no longer shows just the text Pane typed, so Pane did not press Enter. A prompt or menu may have opened.', suggestedCommand },
+      blocked: openPrompt ?? { kind: 'composer-unknown', message: 'The composer no longer shows just the text Pane typed, so Pane did not press Enter. A prompt or menu may have opened.', suggestedCommand },
     };
   }
   const probeBase = composerDeliveryProbe(panel, delivery.cwd, agentType, delivery.text);
@@ -4843,7 +4865,11 @@ async function submitComposerForPanel(
   // The staged text still sitting in the composer proves the first submit was
   // not taken (an agent mid-paste or busy can drop it). Retry once using the
   // current activity state; a busy Codex must still queue with Tab.
-  if ((strategy ?? 'auto') === 'auto' && verification.stagedTextVisible && mayPressEnter?.() !== false) {
+  const retries = (strategy ?? 'auto') === 'auto' && verification.stagedTextVisible;
+  const promptBeforeRetry = retries ? openPromptBlock(panel.id, agentType) : undefined;
+  if (promptBeforeRetry) {
+    verification = { ...verification, blocked: promptBeforeRetry };
+  } else if (retries && mayPressEnter?.() !== false) {
     const outputGenerationBeforeRetry = terminalPanelManager.getOutputGeneration(panel.id);
     submit = resolveComposerSubmit('auto', agentType, verification.latestScreen.state.activityStatus);
     terminalPanelManager.writeToTerminal(panel.id, submit.input);
