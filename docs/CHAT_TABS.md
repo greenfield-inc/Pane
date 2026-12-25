@@ -29,8 +29,8 @@ entries and new Sessions open their orchestrator in a terminal. Open chat tabs k
   `--agent-farm <profile> --arg key=value` does. The name is typed, not picked:
   `agent-farm profiles list` prints no machine-readable list. An unknown profile
   shows Agent Farm's error in the dialog and opens nothing.
-- **runpane**: `runpane panels create --pane <id> --chat --agent <id>`, or
-  `--agent-farm <profile> [--arg key=value …]` for an Agent Farm profile.
+- **runpane**: `runpane panels create --pane <id> --chat --agent <id> --yes`, or
+  `--agent-farm <profile> [--arg key=value …] --yes` for an Agent Farm profile.
   With `--chat`, `--agent` takes any agent id; the host refuses one it cannot
   run. `--initial-input` is the first prompt, sent once.
   `--full-access` turns on the composer's Full access for the new tab, and
@@ -639,9 +639,10 @@ mode, or an Agent Farm profile and its args), its working folder and the ACP
 session ID. It saves no env and no secret: env is rebuilt at every start, and an
 Agent Farm profile is printed again.
 
-After Pane restarts, a chat tab starts again when you open it (or on
-`runpane panels resume` / `resume-many`), loads its conversation (the adapter
-replays the history) and shows it. A turn that was running when Pane closed is
+After Pane restarts, a chat tab starts again when you open it (or with
+`runpane panels resume --panel <id>`; `--session <id|name>` or `--all-stopped`
+resumes many), loads its conversation (the adapter replays the history) and
+shows it. A turn that was running when Pane closed is
 marked *Stopped when Pane closed*; a message sent then continues the same
 conversation. If the agent exits, the tab shows why with **Restart**, which
 loads the same conversation. An agent saves a conversation with its first
@@ -743,7 +744,7 @@ A profile's harness must be an agent Pane runs through a bundled adapter
 (Claude or Codex).
 
 A linked agent (an entry in a profile's *Launch links*) starts the same way, by
-its name, with `panels create --agent-farm <name> --parent <token>`, the parent
+its name, with `panels create --pane <id> --agent-farm <name> --parent <token> --yes`, the parent
 token its parent's links print; Agent Farm checks the link and records the
 parent, and refuses a name the parent doesn't list. With Profiles on, a terminal
 launch command copied from those links (`<PANE_DIR>/bin/agent-farm run <name>
@@ -869,7 +870,7 @@ and to check that Pane before trying again. If you leave Profiles, or open it
 again from elsewhere, before the host makes the tab, the tab is added but Pane
 doesn't move you to it. The tab resumes like any
 Agent Farm tab (`--resume <id>`). An orchestrator opens its own linked agents
-with `runpane panels create --tool-command "<its link's command>"`, which
+with `runpane panels create --pane <id> --tool-command "<its link's command>" --yes`, which
 carries `--parent` and, from Agent Farm 0.3.1, `--snapshot` (the Session's frozen plugins;
 see [SESSIONS.md](SESSIONS.md#switch-and-reload-profile-profiles-on)). Files preview first (Markdown with its
 front-matter as a metadata header, YAML as key/value) and **Edit** opens the

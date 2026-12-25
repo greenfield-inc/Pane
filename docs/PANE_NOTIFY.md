@@ -697,9 +697,8 @@ reader of a reply still has to pass `--asked`, and the refusal quotes the reply
 so nothing is hidden. It replaces whichever of
 `--title`, `--context`, `--choices`, `--questions`
 and `--links` it passes. A reworded choice carries `"was"`, its old label.
-`--update` then waits for the answer like any notify call (`waiting`,
-`unavailable` and `--return-after` work the same). It never adds a second
-approval.
+`--update` then waits for the answer like any notify call (`waiting` and
+`unavailable` work the same). It never adds a second approval.
 
 **Versions.** Each `--update` saves a new version on the same item: the
 question asked, What changed, who changed it and when. An item keeps at most 10

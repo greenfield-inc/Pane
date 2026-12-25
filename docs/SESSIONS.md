@@ -1509,7 +1509,7 @@ associated Pane when all of these hold:
 - **No agent in it is mid-turn.** A Pane with a working agent is kept as
   `agent-busy`; archiving would stop it. A Pane with a tab holding text typed
   but not sent, or an editor with unsaved edits, is kept as `unsent-input`;
-  archiving would lose it. `runpane panes archive --pane <id>` checks the same.
+  archiving would lose it. `runpane panes archive --pane <id> --yes` checks the same.
 - **Its worktree holds no unsaved work.** It has no uncommitted or untracked
   changes, and every commit is on its upstream after a fresh `git fetch`, or,
   without an upstream, on a remote-tracking branch or the base branch. A
@@ -1722,7 +1722,7 @@ phone, and `panels:list` leaves chat tabs out.
 
 `orchestration-sessions:create` takes `model` and `effort` for an agent on its
 own: the Session's chat sets them before its first message, as
-`runpane panels create --chat --model --effort` does. Create refuses them with
+`runpane panels create --pane <id> --chat --agent <agent> --model <model> --effort <level> --yes` does. Create refuses them with
 a profile (`ERR_SESSION_CHOICES`; pick a variant, `plugin/profile:variant`,
 instead), including one the launch command or the computer's default launch
 command names, and for a Session that would start in a terminal. The Session
