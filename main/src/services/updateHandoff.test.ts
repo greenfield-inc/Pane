@@ -46,7 +46,8 @@ const printed = () => {
   // JSON documents instead of joining unrelated diagnostics into the CLI result.
   const documents = output.flatMap(line => {
     try {
-      return [JSON.parse(line)];
+      const parsed = JSON.parse(line);
+      return parsed !== null && Object.getPrototypeOf(parsed) === Object.prototype ? [parsed] : [];
     } catch {
       return [];
     }
