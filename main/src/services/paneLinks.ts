@@ -347,13 +347,16 @@ async function startFromLink(commandRegistry: PaneCommandRegistry, opener: PaneL
   }
 }
 
+const readinessSchema = boundary.object({
+  ok: boundary.boolean,
+  blocked: boundary.optional(boundary.object({ message: boundary.string })),
+  reason: boundary.optional(boundary.object({ code: boundary.string, message: boundary.string })),
+  state: boundary.object({ running: boundary.boolean, agentType: boundary.optional(boundary.string), activityStatus: boundary.optional(boundary.string) }),
+});
+
 const resumeResultSchema = boundary.object({
-  readiness: boundary.optional(boundary.object({
-    ok: boundary.boolean,
-    blocked: boundary.optional(boundary.object({ message: boundary.string })),
-    reason: boundary.optional(boundary.object({ code: boundary.string, message: boundary.string })),
-    state: boundary.object({ running: boundary.boolean, agentType: boundary.optional(boundary.string), activityStatus: boundary.optional(boundary.string) }),
-  })),
+  readiness: boundary.optional(readinessSchema),
+  panel: boundary.optional(boundary.object({ type: boundary.string })),
 });
 
 /**
@@ -363,15 +366,21 @@ const resumeResultSchema = boundary.object({
  */
 async function sendToSession(commandRegistry: PaneCommandRegistry, opener: PaneLinkOpener, session: { sessionId: string; panelId: string; agent: ConfiguredAgentId }, prompt: string, where: string): Promise<void> {
   opener.navigate({ kind: 'session', sessionId: session.sessionId, panelId: session.panelId });
-  const { readiness } = decodeBoundary(await commandRegistry.invoke('runpane:panels:resume', [{ panelId: session.panelId, waitReady: true }]), resumeResultSchema);
+  const resumed = decodeBoundary(await commandRegistry.invoke('runpane:panels:resume', [{ panelId: session.panelId, waitReady: true }]), resumeResultSchema);
+  let readiness = resumed.readiness;
+  // A chat tab's resume has no terminal readiness until it reports through `panels wait`; its agent takes a queued prompt.
+  const chatReadiness = readiness === undefined && resumed.panel?.type === 'chat';
+  if (chatReadiness) {
+    readiness = decodeBoundary(await commandRegistry.invoke('runpane:panels:wait', [{ panelId: session.panelId, condition: 'initialized' }]), readinessSchema);
+  }
   const agent = agentLabel(session.agent);
   if (readiness?.blocked) {
     opener.showError(`${agent} is stopped at a prompt in the tab of ${where}, so the link's prompt was not sent. Answer it there, then open the link again.`);
     return;
   }
   const running = readiness !== undefined && readiness.state.running && readiness.state.agentType === session.agent;
-  const working = readiness?.reason?.code === 'agent-not-ready' && readiness.state.activityStatus === 'active';
-  if (!running || !(readiness.ok || working)) {
+  const working = (readiness?.reason?.code === 'agent-not-ready' || chatReadiness) && readiness?.state.activityStatus === 'active';
+  if (!running || !(readiness?.ok || working)) {
     opener.showError(`${agent} is not running in the tab of ${where}, so the link's prompt was not sent. Start ${agent} in that tab (or install it), then open the link again.`);
     return;
   }
