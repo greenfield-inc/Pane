@@ -188,4 +188,3 @@ for (const width of [200, 240, 300, 340, 390, 440, 640]) for (const mode of ['by
     }
   });
 }
-
