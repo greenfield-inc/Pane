@@ -54,9 +54,9 @@ export const LANES = [
   { workflow: 'quality.yml', job: 'functional-smoke-webgl', run: 'playwright test --config=playwright.ci.webgl.config.ts', list: { playwright: 'playwright.ci.webgl.config.ts' } },
   { workflow: 'quality.yml', job: 'renderer-selection', run: 'playwright test --config=tests/renderer/playwright.config.ts', list: { playwright: 'tests/renderer/playwright.config.ts' } },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'scripts/playwright-shard.mjs --config=playwright.chat-tabs.config.ts', list: { playwright: 'playwright.chat-tabs.config.ts' } },
-  { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'playwright test --config=playwright.ci.stabilizing-electron.config.ts', list: { playwright: 'playwright.ci.stabilizing-electron.config.ts' }, stabilizing: 'stabilizing: approval-pages-cross-machine.spec.ts (T-181) is new: two isolated Panes over the loopback remote listener, reported here until it has run green on Linux CI' },
+  { workflow: 'quality.yml', job: 'functional-smoke-stabilizing', run: 'playwright test --config=playwright.ci.stabilizing-electron.config.ts', list: { playwright: 'playwright.ci.stabilizing-electron.config.ts' }, stabilizing: 'stabilizing: approval-pages-cross-machine.spec.ts (T-181) is new: two isolated Panes over the loopback remote listener, reported here until it has run green on Linux CI' },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'scripts/playwright-shard.mjs --config=playwright.session-switch.config.ts', list: { playwright: 'playwright.session-switch.config.ts' } },
-  { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'playwright test --config=playwright.remote-switch.config.ts', list: { playwright: 'playwright.remote-switch.config.ts' } },
+  { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'scripts/playwright-shard.mjs --config=playwright.remote-switch.config.ts', list: { playwright: 'playwright.remote-switch.config.ts' } },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', list: { named: ['scripts/test-worktree-trash-electron.cjs'] } },
   { workflow: 'quality.yml', job: 'cross-os-main-tests', list: { named: ['scripts/test-worktree-trash-electron.cjs'] } },
   { workflow: 'quality.yml', job: 'runpane-wrapper-tests', list: { named: [

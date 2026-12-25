@@ -87,7 +87,11 @@
         "Checkout code",
         "Setup Node.js and pnpm",
         "Install dependencies",
-        "Install Playwright browsers"
+        "Install Playwright browsers",
+        "Fetch Electron",
+        "Restore the Electron SQLite build",
+        "Rebuild native modules for Electron",
+        "Configure Electron sandbox"
       ]
     },
     "functional-smoke-webgl": {
