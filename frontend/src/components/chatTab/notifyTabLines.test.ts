@@ -128,6 +128,13 @@ describe('the parts of an approval line, for the chat to draw', () => {
     expect(paneApprovalLine(closedLine(['"Chairs, or desks?"', 'Q-3'], '(by you): Moved: later'), 'orch', both)?.said).toEqual({ lead: 'You closed', title: 'Chairs, or desks?, Q-3: Lamps', words: 'Moved: later' });
   });
 
+  it('gives a close of many approvals, numbered and quoted in any order, and leaves the same line without its end alone', () => {
+    const closed = Array.from({ length: 40 }, (_, n) => item({ id: `n${n}`, title: n % 3 ? `Chairs", "desks ${n}?` : `Q-${n}: Lamps`, state: 'expired', closed: { by: 'you', reason: 'Moved', at: 4 } }));
+    const refs = closed.map((card, n) => n % 3 ? `"${card.title}"` : `Q-${n}`);
+    expect(paneApprovalLine(closedLine(refs, '(by you): Moved'), 'orch', closed)?.said).toEqual({ lead: 'You closed', title: closed.map(card => card.title).join(', '), words: 'Moved' });
+    expect(paneApprovalLine(closedLine(refs, ''), 'orch', closed)).toBeUndefined();
+  });
+
   it('does not say which card when two share a Q-n and the words', () => {
     const { card, line } = commented('Which?', { title: 'Q-4: Chairs?' });
     expect(paneApprovalLine(line, 'orch', [card, { ...card, id: 'n2', title: 'Q-4: Desks?' }])).toEqual({ kind: 'comment' });
