@@ -15,6 +15,22 @@ import { findLogOccurrences, splitLineByQuery, stripAnsi, type LogOccurrence } f
 
 import { SessionLogBuffer, type LogEntry } from '../../../../../shared/utils/session-log-buffer';
 
+/** New lines show together, at most this often: a script can print hundreds a second. */
+const SHOW_LINES_MS = 100;
+
+/** A key that stays with a line while older ones are dropped, so the lines that stay are not drawn again. */
+const lineKeys = new WeakMap<LogEntry, number>();
+let lastLineKey = 0;
+function lineKey(log: LogEntry): number {
+  let key = lineKeys.get(log);
+  if (key === undefined) lineKeys.set(log, key = ++lastLineKey);
+  return key;
+}
+
+const LogLine = React.memo(function LogLine({ message, ansiConverter }: { message: string; ansiConverter: AnsiToHtml }) {
+  return <div className="log-line" dangerouslySetInnerHTML={{ __html: ansiConverter.toHtml(message) }} />;
+});
+
 interface LogsViewProps {
   panelId: string;
   sessionId: string;
@@ -90,9 +106,10 @@ export const LogsView: React.FC<LogsViewProps> = ({ panelId, sessionId, isVisibl
     loadLogs();
   }, [sessionId, isVisible]);
 
-  // Subscribe to new log entries and clear events
+  // Follow new log entries while in view. A hidden tab loads them all when it shows again (above).
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || !isVisible) return;
+    let pending: ReturnType<typeof setTimeout> | undefined;
 
     const unsubscribeLog = window.electronAPI?.events?.onSessionLog?.((data: {
       sessionId: string;
@@ -100,9 +117,22 @@ export const LogsView: React.FC<LogsViewProps> = ({ panelId, sessionId, isVisibl
     }) => {
       if (data.sessionId === sessionId) {
         logBuffer.current.append(data.entry);
-        setLogs(logBuffer.current.snapshot());
+        pending ??= setTimeout(() => {
+          pending = undefined;
+          setLogs(logBuffer.current.snapshot());
+        }, SHOW_LINES_MS);
       }
     });
+
+    return () => {
+      clearTimeout(pending);
+      unsubscribeLog?.();
+    };
+  }, [sessionId, isVisible]);
+
+  // Hidden or not, so an earlier run's lines are gone when the tab shows again.
+  useEffect(() => {
+    if (!sessionId) return;
 
     const unsubscribeClear = window.electronAPI?.events?.onSessionLogsCleared?.((data: {
       sessionId: string;
@@ -113,10 +143,7 @@ export const LogsView: React.FC<LogsViewProps> = ({ panelId, sessionId, isVisibl
       }
     });
 
-    return () => {
-      unsubscribeLog?.();
-      unsubscribeClear?.();
-    };
+    return () => unsubscribeClear?.();
   }, [sessionId]);
 
   // Auto-scroll to bottom when new logs arrive
@@ -345,13 +372,7 @@ export const LogsView: React.FC<LogsViewProps> = ({ panelId, sessionId, isVisibl
               return filteredLogs.map((log, index) => {
               const firstOccurrence = firstOccurrenceOfLine.get(index);
               if (firstOccurrence === undefined) {
-                return (
-                  <div
-                    key={index}
-                    className="log-line"
-                    dangerouslySetInnerHTML={{ __html: ansiConverter.toHtml(log.message) }}
-                  />
-                );
+                return <LogLine key={lineKey(log)} message={log.message} ansiConverter={ansiConverter} />;
               }
 
               // A line with hits shows its ANSI-stripped text so each hit can be
@@ -360,7 +381,7 @@ export const LogsView: React.FC<LogsViewProps> = ({ panelId, sessionId, isVisibl
               let ordinal = firstOccurrence;
               return (
                 <div
-                  key={index}
+                  key={lineKey(log)}
                   className={cn('log-line', isCurrentLine ? 'bg-status-warning/30' : 'bg-status-warning/10')}
                 >
                   {splitLineByQuery(stripAnsi(log.message), findQuery).map((part, i) => {
