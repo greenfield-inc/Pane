@@ -50,11 +50,14 @@ export function UsedUpNotice({ suppressed }: { suppressed: boolean }) {
   const until = resets.every(at => at !== undefined) ? untilText(Math.max(...resets), now) : undefined;
   const names = group.map(session => sessionOf(session.sessionId)?.name ?? session.name);
   const profileStays = group.some(({ sessionId }) => { const ref = sessionOf(sessionId)?.agentProfile?.ref; return ref !== undefined && !plainProfileAgent(ref); });
+  // Their other chats that stopped too, such as their workers'.
+  const tabs = group.reduce((sum, session) => sum + (session.others ?? 0), 0);
+  const moreTabs = (one: string, several: string) => tabs === 0 ? '' : tabs === 1 ? ` 1 more stopped tab ${one}.` : ` ${tabs} more stopped tabs ${several}.`;
 
   const what = (choice: AgentAccount): string => {
-    if (choice.vendor !== vendor) return `Starts a new chat in ${ACCOUNT_VENDOR_INFO[choice.vendor].tool}, which reads this one first.${profileStays ? ' The profile stays behind.' : ''}`;
+    if (choice.vendor !== vendor) return `Starts a new chat in ${ACCOUNT_VENDOR_INFO[choice.vendor].tool} that reads the old one first.${profileStays ? ' The profile stays behind.' : ''}${moreTabs('stays as it is', 'stay as they are')}`;
     const usage = accountUsage(statuses[choice.id], now);
-    return `${usage ? `${usageText(usage, now, true)}. ` : ''}This chat goes on there, or in a new one that reads it first.`;
+    return `${usage ? `${usageText(usage, now, true)}. ` : ''}The chat goes on there, or in a new one that reads it first.${moreTabs('goes along', 'go along')}`;
   };
   const other = ACCOUNT_VENDOR_INFO[vendor === 'claude' ? 'codex' : 'claude'];
   const nothing = `Nothing else can go on now. ${profiles ? 'Send a message once this account works again.' : `To go on with ${other.tool}, turn on Profiles in Settings › Advanced.`}`;

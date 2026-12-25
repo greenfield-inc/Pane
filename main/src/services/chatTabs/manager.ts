@@ -575,12 +575,13 @@ export class ChatTabManager {
 
   /**
    * The conversation opened on the other account, but the agent refused its first turn there, as Claude does
-   * with one that another account started. A new conversation starts, given the transcript.
+   * with one that another account started. A new conversation starts, given the transcript. A chat with no
+   * Session folder is given Pane's private copy, as after a failed load.
    */
   private startOverOnAccount(panelId: string, failure: PaneError): void {
     try {
-      const { transcript } = this.exportConversation(panelId);
-      const { launch, agent } = this.required(panelId);
+      const { launch, agent, sessionFolder } = this.required(panelId);
+      const transcript = sessionFolder ? this.exportConversation(panelId).transcript : this.saveFallback(panelId);
       console.warn(`[ChatTabs] ${panelId} could not go on in its conversation on the other account (${reasonOf(failure)}); it starts a new one given the transcript.`);
       this.relaunch(panelId, { launch, divider: NOT_CONTINUED, account: true, newConversation: { transcript, reason: this.notContinued(agent, true) } });
     } catch (error) {

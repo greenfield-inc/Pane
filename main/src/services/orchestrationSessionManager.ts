@@ -1140,13 +1140,26 @@ export class OrchestrationSessionManager extends EventEmitter {
       const limit = this.leadLimit(session);
       const vendor = agentAccountVendor(session.agent);
       if (!limit || !vendor || session.archived === true || session.move) return [];
-      return [{ sessionId: session.id, name: session.name, vendor, account: limit.account ?? originalAccount(vendor), at: limit.at, ...(limit.resetsAt && { resetsAt: limit.resetsAt }), ...(limit.person && { person: true as const }) }];
+      const others = this.othersStoppedWith(session, limit).length;
+      return [{
+        sessionId: session.id, name: session.name, vendor, account: limit.account ?? originalAccount(vendor), at: limit.at,
+        ...(limit.resetsAt && { resetsAt: limit.resetsAt }), ...(limit.person && { person: true as const }), ...(others > 0 && { others }),
+      }];
     });
   }
 
   private leadLimit(record: Pick<OrchestrationSessionRecord, 'agent' | 'panelIds'>): ChatTabLimit | undefined {
     const lead = panelManager.getPanel(record.panelIds[record.agent]);
     return lead?.type === 'chat' ? this.chatTabs().usageLimit(lead.id) : undefined;
+  }
+
+  /** The Session's other chats on this computer that stopped on its lead's account: its workers', and any more in its own Pane. */
+  private othersStoppedWith(record: Pick<OrchestrationSessionRecord, 'agent' | 'panelIds' | 'internalSessionId' | 'associations'>, limit: ChatTabLimit): string[] {
+    const own = panelManager.getPanelsForSession(record.internalSessionId);
+    const workers = record.associations.filter(association => !association.machine)
+      .flatMap(({ paneId, panelIds }) => panelManager.getPanelsForSession(paneId).filter(panel => panelIds.length === 0 || panelIds.includes(panel.id)));
+    const chats = new Set([...own, ...workers].filter(panel => panel.type === 'chat').map(panel => panel.id));
+    return [...chats].filter(id => id !== record.panelIds[record.agent] && limit.account !== undefined && this.chatTabs().usageLimit(id)?.account === limit.account);
   }
 
   /** The Session's accounts with `account` for its vendor. The default isn't saved as a choice, so the Session follows it when it changes. */
@@ -1159,7 +1172,8 @@ export class OrchestrationSessionManager extends EventEmitter {
   /**
    * Sets a Session that stopped at its account's usage limit going again on the account the person chose. Only
    * their click calls this, and it goes only for the stop they saw (`at`). On an account of the same vendor the
-   * conversation goes on; the other vendor's agent starts a new one, given the transcript.
+   * conversation goes on, and so do the Session's other chats that stopped with it; the other vendor's agent
+   * starts a new one in the lead's place, given the transcript.
    */
   async continueAfterLimit(sessionId: string, at: string, account: AccountId): Promise<void> {
     const current = await this.get({ sessionId });
@@ -1187,6 +1201,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       const record = this.findSession(data, { sessionId });
       stopped(record);
       const lead = this.profileChatPanel(record, 'switched');
+      const limit = this.leadLimit(record);
+      const others = limit ? this.othersStoppedWith(record, limit) : [];
       if (record.agent !== vendor) throw new PaneError('SESSION_PROFILE_CHANGED', `${record.name} runs ${configuredAgent(record.agent).title} now, so it stays as it is.`, 'Open the Session to see what it is doing.');
       const next: OrchestrationSessionRecord = {
         ...record, accounts: this.accountsWith(record, account),
@@ -1196,7 +1212,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.store.write(replaceSession(data, next));
       // A lead that came from a terminal has no folder yet, and a new conversation is given its transcript there.
       this.chatTabs().setSessionFolder(lead.id, sessionWorkspacePath(record.id));
-      this.chatTabs().continueOnAccount(lead.id, divider);
+      for (const id of [lead.id, ...others]) this.chatTabs().continueOnAccount(id, divider);
       this.emitChanged(next, 'updated');
     });
   }

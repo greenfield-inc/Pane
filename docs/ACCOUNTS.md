@@ -105,6 +105,7 @@ no notice: the chat already says it.
   changes, its chat restarts there, and Claude is asked to go on from where it stopped. Recent versions of
   Claude don't continue a conversation that another account started; then a new one starts, given the earlier
   one to read. A server that is only busy changes nothing: the conversation stays, for you to send again.
+  The Session's other chats that stopped on that account, such as its workers', go along the same way.
 
 After a ChatGPT limit the notice never offers another ChatGPT account (the lists still mark the one that has the most): [OpenAI's terms](https://openai.com/policies/terms-of-use/)
 forbid getting around a rate limit. [Anthropic's policy](https://www.anthropic.com/legal/aup) doesn't mention usage
@@ -119,8 +120,8 @@ it. The accounts have to be your own.
 **Not now** keeps the notice away from that account until a message you type yourself stops at the limit again.
 The notice also goes once the limit has reset, where the agent said when, and once the Session goes on.
 
-Only a Session's lead chat is covered. A lead in a terminal, a worker's tab and a chat outside a Session stop as
-before, with the vendor's own words.
+The notice is about a Session's lead chat. A lead or a worker in a terminal, a chat outside a Session, and a
+worker's chat while its lead goes on or moves to the other agent stop as before, with the vendor's own words.
 
 ## Your other computers
 

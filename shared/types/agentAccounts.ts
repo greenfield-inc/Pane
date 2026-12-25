@@ -168,6 +168,8 @@ export interface StoppedSession {
   resetsAt?: string;
   /** The person's own message ran into the limit, not one from Pane, an agent or a loop. */
   person?: true;
+  /** How many more of its chats stopped on that account, such as its workers'. On another account of the vendor they go on with it. */
+  others?: number;
 }
 
 /** What became of each Session of one click. */

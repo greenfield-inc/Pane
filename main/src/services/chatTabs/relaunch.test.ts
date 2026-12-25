@@ -438,6 +438,17 @@ describe('a chat that stops at its account\'s usage limit', () => {
     expect(launched).toEqual(['claude/main', 'claude/work', 'claude/work']);
   });
 
+  it('starts over also in a worker\'s chat, which has no Session folder for the transcript', { timeout: 30_000 }, async () => {
+    const { state, account } = onAccount('claude/main');
+    const { manager, store } = await stopped({ account });
+    store.commit('p1', { ...store.state('p1')!, sessionFolder: undefined });
+    Object.assign(state, { id: 'claude/work', refusesResumed: '1' });
+    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 work');
+    await expect.poll(() => transcriptSent(store), { timeout: 20_000 }).toBe(true);
+    const handed = /saved in (\S+\.md)/.exec(rows(manager.view('p1')).join('\n'))?.[1];
+    expect(readFileSync(handed ?? '', 'utf8')).toContain('remember QUINCE');
+  });
+
   it('keeps the conversation when the other account\'s first turn fails for a reason that passes', { timeout: 30_000 }, async () => {
     const { state, account } = onAccount('claude/main');
     const { manager, store, launched } = await stopped({ account });

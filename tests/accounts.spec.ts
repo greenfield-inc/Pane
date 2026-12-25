@@ -444,7 +444,7 @@ test.describe('an account that runs out', () => {
     await expect(notice).toHaveCount(1);
     await expect(notice).toContainText('Claude \u00b7 personal is used up until');
     await expect(notice).toContainText('3 Sessions stopped before they were finished: Shop launch, Farm, Docs.');
-    await expect(page.getByTestId('used-up-what')).toHaveText('Starts a new chat in Codex, which reads this one first.');
+    await expect(page.getByTestId('used-up-what')).toHaveText('Starts a new chat in Codex that reads the old one first.');
     // Nothing moves until the person asks.
     expect(await page.evaluate(() => window.limitMock.asked)).toEqual([]);
     await notice.getByRole('button', { name: 'Go on with ChatGPT \u00b7 personal' }).click();
@@ -454,11 +454,14 @@ test.describe('an account that runs out', () => {
 
   test('offers another Claude account of the person\'s in the list, and as the button without Profiles', async ({ page }) => {
     await open(page, [...ORIGINAL, WORK], 'light-rounded', true);
-    await stopSessions(page, [stop('shop', 'Shop launch', 1)]);
+    await stopSessions(page, [{ ...stop('shop', 'Shop launch', 1), others: 1 }]);
     const notice = page.getByTestId('used-up-notice');
+    // Another agent takes only the Session's lead chat; its workers' chats can only go to an account of theirs.
+    await expect(page.getByTestId('used-up-what')).toHaveText('Starts a new chat in Codex that reads the old one first. 1 more stopped tab stays as it is.');
+    await stopSessions(page, [{ ...stop('shop', 'Shop launch', 1), others: 3 }]);
     await notice.getByRole('button', { name: 'Other choices' }).click();
     const other = page.getByRole('menuitem', { name: /Claude \u00b7 work/ });
-    await expect(other).toContainText('62% of the week left. This chat goes on there, or in a new one that reads it first.');
+    await expect(other).toContainText('62% of the week left. The chat goes on there, or in a new one that reads it first. 3 more stopped tabs go along.');
     await other.click();
     await expect.poll(() => page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop'], account: 'claude/work' }]);
   });

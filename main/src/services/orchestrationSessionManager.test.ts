@@ -13,7 +13,7 @@ import { PaneChatManager } from './paneChatManager';
 import type { SessionManager } from './sessionManager';
 import { SkillCacheManager } from './skillCacheManager';
 import type { Session } from '../types/session';
-import type { ChatConversationExport } from '../../../shared/types/chatTab';
+import type { ChatConversationExport, ChatTabLimit } from '../../../shared/types/chatTab';
 import type { ToolPanel, TerminalPanelState, TerminalRelaunch, TerminalRelaunchRollback } from '../../../shared/types/panels';
 import { AGENT_FARM_RESUME } from '../../../shared/types/customCommandResume';
 import type { AgentState } from '../../../shared/types/agentStatus';
@@ -736,6 +736,24 @@ describe('OrchestrationSessionManager', () => {
           Object.assign(fixture.configManager.getConfig(), { agentAccountDefaults: { claude: 'claude/work' } });
           await fixture.manager.continueAfterLimit(id, AT, 'claude/work');
           expect(saved(fixture, id)?.accounts).toEqual({});
+        }));
+
+        it('takes the Session\'s other chats that stopped on that account along, and leaves the rest', async () => withStopped(async ({ fixture, port, id, panelId }) => {
+          const record = saved(fixture, id)!;
+          const panels = vi.spyOn(panelManager, 'getPanelsForSession');
+          const real = panels.getMockImplementation();
+          const tab = (panel: string, type = 'chat') => ({ ...panelManager.getPanel(panelId)!, id: panel, type } as ToolPanel);
+          const lead = port.usageLimit.getMockImplementation()!;
+          const work = { at: AT, words: '', account: 'claude/work' };
+          port.usageLimit.mockImplementation((panel: string) => ({ worker: { ...work, account: 'claude/main' }, elsewhere: work } as Record<string, ChatTabLimit>)[panel] ?? lead(panel));
+          fixture.store.write({ ...fixture.store.read(), sessions: fixture.store.read().sessions.map(session => session.id === id
+            ? { ...session, associations: [{ paneId: 'feature', panelIds: [], attachedAt: AT }, { paneId: 'part', panelIds: ['theirs'], attachedAt: AT }] } : session) });
+          panels.mockImplementation(pane => pane === record.internalSessionId ? [tab(panelId)] : pane === 'feature' ? [tab('worker'), tab('works on'), tab('elsewhere'), tab('worker-terminal', 'terminal')] : pane === 'part' ? [tab('worker')] : []);
+          try {
+            expect(await fixture.manager.stoppedAtLimit()).toMatchObject([{ sessionId: id, others: 1 }]);
+            await fixture.manager.continueAfterLimit(id, AT, 'claude/work');
+            expect(port.continueOnAccount.mock.calls).toEqual([[panelId, 'Moved to Claude \u00b7 work'], ['worker', 'Moved to Claude \u00b7 work']]);
+          } finally { if (real) panels.mockImplementation(real); else panels.mockRestore(); }
         }));
 
         it('goes on with the other agent, on the account the person saw, in a new conversation given the transcript', async () => withStopped(async ({ fixture, port, id, panelId }) => {
