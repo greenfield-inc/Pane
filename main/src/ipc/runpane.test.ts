@@ -5037,6 +5037,32 @@ describe('runpane IPC handlers', () => {
       expect(result.items).toHaveLength(2);
     });
 
+    it('checks live chat tabs for a missing agent and only reports the orphan as resumed', async () => {
+      const chat = (id: string): ToolPanel => ({
+        ...terminalPanel, id, type: 'chat', title: 'Claude',
+        state: { isActive: false, customState: { agent: 'claude', launch: { kind: 'agent' }, cwd: session.worktreePath, status: 'idle' } },
+      });
+      const healthy = chat('chat-healthy');
+      const orphan = chat('chat-orphan');
+      const chatPanels = [healthy, orphan];
+      vi.mocked(panelManager.getPanelsForSession).mockImplementation(id => id === session.id ? chatPanels : []);
+      vi.mocked(panelManager.getPanel).mockImplementation(id => chatPanels.find(panel => panel.id === id));
+      const manager = getChatTabManager();
+      const running = vi.spyOn(manager, 'isRunning').mockReturnValue(true);
+      const view = vi.spyOn(manager, 'view').mockImplementation(panelId => ({ panelId, agent: 'claude', status: 'idle', permissions: [], questions: [], queue: [], messageCount: 0 }));
+      const gone = vi.spyOn(manager, 'restartIfAgentGone').mockImplementation(async panelId => panelId === orphan.id);
+      const ensure = vi.spyOn(manager, 'ensure').mockResolvedValue(undefined);
+      try {
+        const result = await createRegistry(bulkServices()).invoke('runpane:panels:resume-many', [{ allStopped: true }]);
+
+        expect(gone.mock.calls.map(([panelId]) => panelId).sort()).toEqual([healthy.id, orphan.id].sort());
+        expect(result).toMatchObject({ ok: true, resumed: 1, alreadyRunning: 1, failed: 0 });
+        expect(result.items).toEqual([expect.objectContaining({ panelId: orphan.id, action: 'resumed' })]);
+      } finally {
+        for (const spy of [running, view, gone, ensure]) spy.mockRestore();
+      }
+    });
+
     it('limits --session to the Session\'s associated Panes', async () => {
       const registry = createRegistry(bulkServices());
 

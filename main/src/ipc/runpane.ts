@@ -1869,11 +1869,17 @@ export function registerRunpaneHandlers(
       // An auto-paused chat tab is left too: it resumes when opened or sent a message.
       candidates = candidates.filter(candidate => !isPanelPaused(candidate.panelId));
       const exited = await Promise.all(candidates.map(candidate => terminalPanelManager.hasLaunchCommandExited(candidate.panelId)));
-      const stopped = candidates.filter((candidate, index) => !candidate.running || exited[index]);
+      // A live chat tab's adapter can outlive its agent, so a scope has to ask each one rather than
+      // counting it as running from the candidate list alone. Healthy ones are not extra items.
+      const targets = candidates.flatMap((candidate, index) => {
+        const stopped = !candidate.running || exited[index];
+        const liveChat = candidate.running && !exited[index] && panelManager.getPanel(candidate.panelId)?.type === 'chat';
+        return stopped || liveChat ? [{ candidate, liveChat }] : [];
+      });
       const concurrency = normalized.concurrency ?? DEFAULT_RESUME_CONCURRENCY;
       // Restart --concurrency panels at a time, then wait on all of them together, so the whole
       // call takes the restarts plus one ready timeout however many panels are in scope.
-      const restarted = await mapWithConcurrency(stopped, concurrency, async (candidate): Promise<RunpanePanelResumeManyItem> => {
+      const restarted = await mapWithConcurrency(targets, concurrency, async ({ candidate }): Promise<RunpanePanelResumeManyItem> => {
         const base = {
           panelId: candidate.panelId,
           paneId: candidate.paneId,
@@ -1889,8 +1895,10 @@ export function registerRunpaneHandlers(
           return { ...base, ok: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : String(error) };
         }
       });
+      const healthyLiveChats = new Set(targets.flatMap((target, index) => target.liveChat && restarted[index].action === 'already-running' ? [target.candidate.panelId] : []));
+      const resumed = restarted.filter(item => !healthyLiveChats.has(item.panelId));
       const items = normalized.waitReady
-        ? await Promise.all(restarted.map(async (item): Promise<RunpanePanelResumeManyItem> => {
+        ? await Promise.all(resumed.map(async (item): Promise<RunpanePanelResumeManyItem> => {
           if (item.error !== undefined) return item;
           const panel = panelManager.getPanel(item.panelId);
           if (!panel) return { ...item, ok: false, error: `Panel ${item.panelId} disappeared while resuming` };
@@ -1902,13 +1910,13 @@ export function registerRunpaneHandlers(
           }));
           return { ...item, ok: readiness.ok, readiness };
         }))
-        : restarted;
+        : resumed;
 
       return {
         ok: items.every(item => item.ok),
         scope,
         resumed: items.filter(item => item.action === 'resumed').length,
-        alreadyRunning: candidates.length - stopped.length + items.filter(item => item.action === 'already-running').length,
+        alreadyRunning: candidates.length - targets.length + healthyLiveChats.size + items.filter(item => item.action === 'already-running').length,
         failed: items.filter(item => item.error !== undefined).length,
         notReady: items.filter(item => item.readiness !== undefined && !item.readiness.ok).length,
         concurrency,
