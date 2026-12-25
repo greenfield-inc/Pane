@@ -35,7 +35,7 @@
 // excuses. Only a full run on main or the merge queue catches those.
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -708,8 +708,20 @@ export function selection({ event, changed, lanes = LANES, laneFree = LANE_FREE,
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 
+function gitProgram() {
+  if (process.platform !== 'win32') return 'git';
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (!dir || dir === '.') continue;
+    for (const name of ['git.exe', 'git.cmd']) {
+      const candidate = path.join(dir, name);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return 'git';
+}
+
 function git(args) {
-  const result = spawnSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 1 << 30 });
+  const result = spawnSync(gitProgram(), args, { cwd: REPO, encoding: 'utf8', maxBuffer: 1 << 30 });
   return result.status === 0 ? result.stdout : null;
 }
 
