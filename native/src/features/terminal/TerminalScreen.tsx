@@ -262,12 +262,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const sidePanel = leadingTab ? ownView : tabsView;
   // The panel is expanded wherever a split fits, also before this Pane has a right tab to show.
   const sidePanelExpanded = expanded && fitsTwo;
-  // On the Duo an approval or a file open beside the chat covers the right side: the left one is what shows.
-  const rightCovered = duo && right !== undefined && !twoColumns && !sidePanel.expanded;
-  const focusedPanel = right && !rightCovered && focusedTab(split) === right.id ? right : panel;
   // The side whose page fills the window. The split holds still meanwhile: a page that changed sides would load again.
   const pageFull = usePageFull(state => state.panelId);
   const fullSide: Column | null = leadingTab || !pageFull ? null : pageFull === panel?.id ? 'left' : pageFull === right?.id ? 'right' : null;
+  // On the Duo an approval or a file open beside the chat covers the right side: the left one is what shows.
+  // An unfold passes through this too, before the new width is known: a page in full screen stays drawn.
+  const rightCovered = duo && !fullSide && right !== undefined && !twoColumns && !sidePanel.expanded;
+  const focusedPanel = right && !rightCovered && focusedTab(split) === right.id ? right : panel;
   // Beside the docked Home a tab opens in its own column: agents and terminals left, the rest right.
   // The Duo opens one of a Session's views beside its chat, and any other tab only when the person asks.
   const columnOf = (tab: ToolPanel | undefined): Column | undefined => (besideView(tab) ? 'right' : wide && !duo && tab ? homeColumn(tabView(tab)) : undefined);
@@ -368,6 +369,10 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   useEffect(() => {
     if (!panelId && shownId && !hasLeading) navigation.setParams({ panelId: shownId });
   }, [panelId, shownId, hasLeading]);
+  // The page's side keeps the focus, so folding draws that side and the page stays.
+  useEffect(() => {
+    if (fullSide && split.focus !== fullSide) navigation.setParams({ focus: fullSide });
+  }, [fullSide, split.focus]);
   const toggleSidePanel = () => {
     // Expanding from the left tab shows the right one: the side panel is what fills the screen.
     pickedSide.current = null;
@@ -789,7 +794,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   beside?: boolean;
   /** Out of sight for now: the tab isn't drawn, and a recording into its box carries on until it shows again. */
   hidden?: boolean;
-  /** Under a page in full screen. It stays laid out, so a chat keeps its place. */
+  /** Under a page in full screen. It stays laid out, so a chat keeps its place, and unseen, or iOS scrolls it to its top on a tap at the window's top. */
   covered?: boolean;
   style?: StyleProp<ViewStyle>;
   /** Drawn above the tab: the right side's own head on the Duo. */
@@ -834,7 +839,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
     <View
       testID={beside ? 'split-right-column' : 'split-left-column'}
       // The right side of a split stands apart by a strip of the page, not a line.
-      style={hidden ? styles.hidden : [styles.fill, beside && styles.beside, { paddingTop: under ? 0 : top }, style]}
+      style={hidden ? styles.hidden : [styles.fill, beside && styles.beside, { paddingTop: under ? 0 : top }, style, covered && styles.unseen]}
       // A touch anywhere in a column (finger or mouse) makes it the focused side; it doesn't take the touch.
       onTouchStart={onFocus}
       accessibilityElementsHidden={covered}
@@ -1238,6 +1243,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   row: { flex: 1, flexDirection: 'row' },
   duoLeft: { flex: 0, width: DUO_LEFT },
+  unseen: { opacity: 0 },
   focusMark: { height: 2 },
   hidden: { display: 'none' },
   // Over the whole row, and the split's other side.

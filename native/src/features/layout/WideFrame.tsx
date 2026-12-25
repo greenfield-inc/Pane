@@ -176,7 +176,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
       <View style={[styles.row, sides, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => measured({ width: layout.width, height: layout.height })}>
         <StripHost enabled={stripInPadding}>
         {wide ? (
-          <View key="home" testID="home-column" accessibilityElementsHidden={over} importantForAccessibility={over ? 'no-hide-descendants' : 'auto'} style={[styles.column, { width: columnBox }]}>
+          <View key="home" testID="home-column" accessibilityElementsHidden={over} importantForAccessibility={over ? 'no-hide-descendants' : 'auto'} style={[styles.column, { width: columnBox, opacity: over ? 0 : 1 }]}>
             <AnimatedRestingBox resting={{ transform: [{ translateX: duo ? rest - DUO_SIDE : Math.min(0, rest - target) }] }} style={[{ width: duo ? DUO_SIDE : target, flex: 1 }, contentStyle]}>
               <InColumn value>
                 <ScreenFocus value>

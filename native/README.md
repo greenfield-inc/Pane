@@ -90,7 +90,7 @@ The strip's measurements are constants measured on the Duo simulator, because th
 
 ### A page in full screen
 
-**Full screen** in a page's bar (`BrowserBar.tsx`) gives the page the whole window: no chat, tabs, address bar, sidebar or thumb buttons, and no status bar. A small button at the top left (`FullPage.tsx`) or Android's Back leaves, and so does opening another screen. It is not remembered. The page's web view never moves in the tree, since that would load the page again: what is around it steps aside in place while `usePageFull` (`src/features/browser/pageFull.ts`) names the page, in `WideFrame` (side padding, sidebar, thumb buttons) and `TerminalScreen` (bars, the split's other side, which stays laid out under the page). Every edge swipe of the app is off meanwhile, and a tab the computer brings forward doesn't take the page's place.
+**Full screen** in a page's bar (`BrowserBar.tsx`) gives the page the whole window: no chat, tabs, address bar, sidebar or thumb buttons. It asks for no status bar either, which iOS 27 ignores while the phone is upright and on the Duo. A small button at the top left (`FullPage.tsx`) or Android's Back leaves, and so does opening another screen. It is not remembered. The page's web view never moves in the tree, since that would load the page again: what is around it steps aside in place while `usePageFull` (`src/features/browser/pageFull.ts`) names the page, in `WideFrame` (side padding, sidebar, thumb buttons) and `TerminalScreen` (bars, the split's other side, which stays laid out under the page). Every edge swipe of the app is off meanwhile, and a tab the computer brings forward doesn't take the page's place.
 
 ### The unfolded Duo on its side
 
