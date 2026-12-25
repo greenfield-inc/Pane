@@ -11,7 +11,7 @@ import type { AnalyticsManager } from './analyticsManager';
 import type { PaneEventArgument } from '../core/eventSink';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { assertHostBrowserFileNavigation } from './browserPanelFiles';
-import { OrchestrationSessionStore } from './orchestrationSessionStore';
+import { savedSessions } from './orchestrationSessionStore';
 import { sessionWorkspacePath } from './sessionWorkspace';
 import { getAppDirectory } from '../utils/appDirectory';
 import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
@@ -156,7 +156,7 @@ class PanelManager {
         const terminalState = customState as TerminalPanelState;
         if (!terminalState.orchestrationSessionId && !terminalState.sessionFolder) {
           try {
-            const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
+            const sessions = savedSessions();
             const session = sessions.find(item => item.associations.some(association => association.paneId === request.sessionId));
             const folder = session && sessionWorkspacePath(session.id);
             if (folder && fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
@@ -177,7 +177,7 @@ class PanelManager {
       const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot'>;
       if ((request.type === 'terminal' || request.type === 'chat') && profilesOn() && tabState.agentFarmSnapshot === undefined) {
         try {
-          const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
+          const sessions = savedSessions();
           const snapshot = sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath);
           if (snapshot) tabState.agentFarmSnapshot = snapshot;
         } catch (error) {
