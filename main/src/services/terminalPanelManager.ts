@@ -101,6 +101,10 @@ const AGENT_STATUS_POLL_MS = 500; // cadence for re-deriving blocked/working/don
 const PROGRAM_EXIT_RECHECK_MS = 5_000;
 /** On Windows each look for a reported program's exit reads the process table, so quiet tabs are asked less and less often. */
 const PROGRAM_EXIT_RECHECK_MAX_MS = 60_000;
+/** Nobody waits for that read, so on a busy computer it may take longer than others: one cut short costs as much and answers nothing. */
+const PROGRAM_EXIT_READ_TIMEOUT_MS = 15_000;
+/** How long a program found under a shell counts as running by its pid alone. Windows gives the pid of an ended process to a new one. */
+const SHELL_PROGRAMS_TRUST_MS = 10 * 60_000;
 /** How often Pane checks that the owners of OSC 7577 resume records are still running. */
 const RESUME_OWNER_CHECK_MS = 5_000;
 
@@ -514,6 +518,8 @@ interface TerminalProcess {
   programExitCheckAfter?: number;
   /** The wait before the next Windows exit check; it doubles while the program is still there. */
   programExitCheckWait?: number;
+  /** What the last Windows exit check found running under the shell. */
+  shellPrograms?: { pids: number[]; readAt: number };
   /** OSC 7577 resume records, present when this terminal was given a token. */
   programResume?: ProgramResumeRecords;
   /** Record owners whose pid this machine can see; their record ends when they exit. */
@@ -3771,9 +3777,10 @@ export class TerminalPanelManager extends EventEmitter {
   /**
    * Windows: a working, blocked or idle record ends once the shell Pane
    * started is running nothing. Looked for only while such a record exists
-   * and the tab is quiet, since each look reads the process table.
+   * and the tab is quiet, since each look reads the process table. A program
+   * seen there before answers for free while it lives.
    */
-  private listShellPrograms: (shellPid: number) => Promise<number[]> = listProgramsUnderShell;
+  private listShellPrograms: (shellPid: number, timeoutMs?: number) => Promise<number[]> = listProgramsUnderShell;
 
   private endStaleProgramRecordsOnWindows(terminal: TerminalProcess): void {
     const emulator = terminal.screenEmulator;
@@ -3785,15 +3792,23 @@ export class TerminalPanelManager extends EventEmitter {
     }
     const now = Date.now();
     terminal.programExitCheckAfter ??= now + PROGRAM_EXIT_RECHECK_MS;
-    const quietFor = now - (terminal.lastOutputAt?.getTime() ?? 0);
-    if (now < terminal.programExitCheckAfter || quietFor < PROGRAM_EXIT_RECHECK_MS) return;
+    const lastOutputAt = terminal.lastOutputAt?.getTime() ?? 0;
+    if (now < terminal.programExitCheckAfter || now - lastOutputAt < PROGRAM_EXIT_RECHECK_MS) return;
+    const known = terminal.shellPrograms;
+    if (known && now - known.readAt < SHELL_PROGRAMS_TRUST_MS && known.pids.some(pid => isProcessAlive(pid))) {
+      terminal.programExitCheckAfter = now + PROGRAM_EXIT_RECHECK_MS;
+      return;
+    }
     terminal.programExitCheckAfter = Number.POSITIVE_INFINITY;
-    void this.listShellPrograms(terminal.pty.pid).then((programs) => {
+    void this.listShellPrograms(terminal.pty.pid, PROGRAM_EXIT_READ_TIMEOUT_MS).then((programs) => {
+      terminal.shellPrograms = { pids: programs, readAt: now };
       const exited = programs.length === 0 && isProcessAlive(terminal.pty.pid);
       const wait = exited ? PROGRAM_EXIT_RECHECK_MS : Math.min(PROGRAM_EXIT_RECHECK_MAX_MS, (terminal.programExitCheckWait ?? PROGRAM_EXIT_RECHECK_MS) * 2);
       terminal.programExitCheckWait = exited ? undefined : wait;
       terminal.programExitCheckAfter = Date.now() + wait;
-      if (exited && this.terminals.get(terminal.panelId) === terminal && !terminal.destroying) emulator.dropProgramStatus('running');
+      // Output since the look began can be a program started after it: look again.
+      const quiet = (terminal.lastOutputAt?.getTime() ?? 0) === lastOutputAt;
+      if (exited && quiet && this.terminals.get(terminal.panelId) === terminal && !terminal.destroying) emulator.dropProgramStatus('running');
     }).catch(() => {
       terminal.programExitCheckAfter = Date.now() + PROGRAM_EXIT_RECHECK_MAX_MS;
     });

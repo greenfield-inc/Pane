@@ -64,7 +64,7 @@ interface StatusAccess {
   sendInitialInputOnce(panelId: string): void;
   holdInitialInput(panelId: string): void;
   getProcessCwd(pid: number): Promise<string>;
-  listShellPrograms(shellPid: number): Promise<number[]>;
+  listShellPrograms(shellPid: number, timeoutMs?: number): Promise<number[]>;
   endStaleProgramRecordsOnWindows(terminal: TerminalFixture['terminal']): void;
   scheduleAfterShellPrompt(pty: ResumeTerminal['pty'], callback: () => void): void;
   takeProgramResume(panel: ToolPanel, terminal: ResumeTerminal, shellType: string, use: boolean): Promise<string | undefined>;
@@ -1046,8 +1046,8 @@ describe('program status reports (OSC 7501)', () => {
   });
 
   it('on Windows, ends a running record once the shell is running nothing', async () => {
-    let descendants = [4242];
-    const listed = vi.fn(async () => descendants);
+    let programs = [999_999_999]; // no process has this pid, so each look lists the processes
+    const listed = vi.fn(async () => programs);
     access.listShellPrograms = listed;
     const fixture = attach();
     fixture.terminal.agentType = undefined;
@@ -1063,10 +1063,62 @@ describe('program status reports (OSC 7501)', () => {
     expect((await fixture.terminal.screenEmulator.refresh()).programStatus?.state).toBe('working');
 
     // The program is gone: nothing runs under the shell any more.
-    descendants = [];
+    programs = [];
     vi.setSystemTime(80_000);
     access.endStaleProgramRecordsOnWindows(fixture.terminal);
     await vi.waitFor(() => expect(listed).toHaveBeenCalledTimes(2));
+    await vi.waitFor(async () => expect((await fixture.terminal.screenEmulator.refresh()).programStatus).toBeNull());
+  });
+
+  it('on Windows, does not list processes again while a program it saw under the shell lives', async () => {
+    // This test's own process stands for a program that keeps running.
+    const listed = vi.fn(async () => [process.pid]);
+    access.listShellPrograms = listed;
+    const fixture = attach();
+    fixture.terminal.agentType = undefined;
+    fixture.data('\x1b]7501;state=idle:app=claude-code\x1b\\');
+    await fixture.terminal.screenEmulator.refresh();
+    access.endStaleProgramRecordsOnWindows(fixture.terminal);
+    const start = 40_000;
+    for (let at = start; at < start + 9 * 60_000; at += 5_000) {
+      vi.setSystemTime(at);
+      access.endStaleProgramRecordsOnWindows(fixture.terminal);
+      await Promise.resolve();
+    }
+    expect(listed).toHaveBeenCalledTimes(1);
+
+    // Another process can hold the pid by now, so one list settles it.
+    vi.setSystemTime(start + 11 * 60_000);
+    access.endStaleProgramRecordsOnWindows(fixture.terminal);
+    await vi.waitFor(() => expect(listed).toHaveBeenCalledTimes(2));
+    expect((await fixture.terminal.screenEmulator.refresh()).programStatus?.state).toBe('idle');
+  });
+
+  it('on Windows, keeps the record when the tab printed while the processes were listed', async () => {
+    let answer: (programs: number[]) => void = () => undefined;
+    const listed = vi.fn(() => new Promise<number[]>(resolve => { answer = resolve; }));
+    access.listShellPrograms = listed;
+    const fixture = attach();
+    fixture.terminal.agentType = undefined;
+    fixture.data('\x1b]7501;state=working:app=deploy\x1b\\');
+    await fixture.terminal.screenEmulator.refresh();
+    access.endStaleProgramRecordsOnWindows(fixture.terminal);
+    vi.setSystemTime(40_000);
+    access.endStaleProgramRecordsOnWindows(fixture.terminal);
+    expect(listed).toHaveBeenCalledTimes(1);
+
+    // A program started after the list was read reports before the list arrives.
+    vi.setSystemTime(41_000);
+    fixture.data('\x1b]7501;state=working:app=deploy\x1b\\');
+    answer([]);
+    await Promise.resolve();
+    expect((await fixture.terminal.screenEmulator.refresh()).programStatus?.state).toBe('working');
+
+    // Quiet again and still nothing under the shell: now it ends.
+    vi.setSystemTime(60_000);
+    access.endStaleProgramRecordsOnWindows(fixture.terminal);
+    await vi.waitFor(() => expect(listed).toHaveBeenCalledTimes(2));
+    answer([]);
     await vi.waitFor(async () => expect((await fixture.terminal.screenEmulator.refresh()).programStatus).toBeNull());
   });
 
