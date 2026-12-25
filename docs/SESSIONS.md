@@ -1281,6 +1281,13 @@ runpane sessions send-later --session "Docs sweep" --at "fri 2pm" --message "Pos
 runpane sessions remove-trigger --session "Docs sweep" --trigger "weekly-notes"
 ```
 
+**Agents may set triggers by themselves**, once or repeating, to come back to
+something later (a build, a reply, a file that isn't there yet). Run from a
+Session's tab, `add-trigger` is the agent's: it passes `--why`, Pane shows the
+bolt in blue, its row in the list says who set it, when and why, and the agent
+says so in the chat. `runpane sessions get` shows `snooze`,
+`triggers` (with who set each), `checkBack` and `groupId`.
+
 ### Triggers from a webhook
 
 A trigger can also run when something outside calls this computer: GitHub says a
@@ -1320,7 +1327,8 @@ calls** and list up to 8 fields of its JSON that the agent may see, such as
   Pane builds itself. Commit messages, pull request titles and the rest of the call
   are left out.
 - **Only what you asked for counts:** that repository, that branch and that result.
-  Runs from forks and pull requests never count, because anyone can cause those.
+  Only a run started by a push, a schedule, by hand or through GitHub's API counts.
+  Runs from forks and pull requests never do, because anyone can cause those.
 - **A call counts once,** also when it is sent again later. A GitHub run that ended
   over a day ago is refused, as is another app's call signed over 5 minutes ago.
 - **A flood is one run.** Calls within a minute share a run, runs are at least 10
@@ -1331,7 +1339,10 @@ calls** and list up to 8 fields of its JSON that the agent may see, such as
   linked computer. All of them can pause or delete one, which stops it at once. An
   agent can propose one (`runpane sessions add-trigger --github <owner/name>`): it
   is off, and **Review** in the list shows its message and what it waits for.
-- **The run has the rights the Session already has,** no more.
+- **The run has the rights the Session already has,** no more. That can be a lot:
+  an agent in **Bypass** acts without asking you. The agent may also read more
+  outside text by itself, such as a build log, and no wording makes that safe for
+  certain. Give this work its own Session, with only the access it needs.
 - **The secret** is kept with your other secrets, encrypted, and is never in the
   Session, a log, a message or a sync to another computer. **New address and
   secret** replaces both; the old ones stop at once.
@@ -1345,16 +1356,9 @@ one again within a day of the run. For a repository that matters, add a second
 trigger such as `weekdays at 9` that checks whether main is green. A call that
 came while the agent was busy is kept, also across a restart.
 
-A Session that moves to another computer keeps the trigger, but the address stays
-behind: open the trigger there and make a new one. Phones show the trigger's name
-but can't set one up.
-
-**Agents may set triggers by themselves**, once or repeating, to come back to
-something later (a build, a reply, a file that isn't there yet). Run from a
-Session's tab, `add-trigger` is the agent's: it passes `--why`, Pane shows the
-bolt in blue, its row in the list says who set it, when and why, and the agent
-says so in the chat. `runpane sessions get` shows `snooze`,
-`triggers` (with who set each), `checkBack` and `groupId`.
+A Session that moves to another computer keeps the trigger, but not its address:
+the trigger arrives paused, and turning it on there makes a new address and
+secret. Phones show the trigger's name but can't set one up.
 
 ## Session Groups
 

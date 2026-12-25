@@ -5,13 +5,12 @@ import path from 'path';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import type { SessionTrigger } from '../../../../shared/types/sessionTrigger';
 import {
-  WEBHOOK_PATH, WEBHOOK_SECRET_MIN_LENGTH,
+  WEBHOOK_PATH,
   type SessionWebhook, type SessionWebhookEvent, type SessionWebhookLink, type SessionWebhookStatus, type WebhookAddress, type WebhookCall, type WebhookOutcome,
 } from '../../../../shared/types/sessionWebhook';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import type { SecretValueBackend } from '../paneSecrets';
-import type { SessionWithTriggers } from '../sessionTriggers';
-import { WEBHOOK_REMEMBER_MS, isSignedCall, readWebhookCall } from './webhookCall';
+import { WEBHOOK_REMEMBER_MS, isSignedCall, readWebhookCall, secretProblem } from './webhookCall';
 
 /** Accepted calls one trigger takes in an hour. They share runs, so this only bounds what a sender gone wrong can write. */
 const CALLS_PER_HOUR = 60;
@@ -25,10 +24,12 @@ const READ_AGAIN_MS = 60_000;
 
 /** The Sessions a call can reach, as the Session manager keeps them. */
 export interface WebhookSessions {
-  /** Every live Session's triggers: none for an archived or moving one. */
-  triggers(): SessionWithTriggers[];
+  /** One trigger, with its Session; null for an archived or moving one. Called before a caller has signed anything, so it must cost little. */
+  webhookTrigger(id: string): { sessionId: string; trigger: SessionTrigger } | null;
   /** The ids of every webhook trigger here, live or not: what may keep a secret. */
   webhookTriggerIds(): Set<string>;
+  /** False when Sessions could not all be read, so a trigger that seems gone may not be. */
+  knowsEverySession(): boolean;
   /** Adds a call to the trigger's next run. False when it was turned off, deleted or changed since `checked`. */
   addWebhookCall(sessionId: string, triggerId: string, checked: SessionWebhook, call: SessionWebhookEvent): Promise<boolean>;
 }
@@ -145,15 +146,12 @@ export class SessionWebhooks {
   }
 
   /** The trigger an address stands for, while it is on, with its Session live on this computer. */
-  private find(address: string): { session: SessionWithTriggers; trigger: SessionTrigger & { webhook: SessionWebhook }; link: Link } | null {
+  private find(address: string): { sessionId: string; trigger: SessionTrigger & { webhook: SessionWebhook }; link: Link } | null {
     const triggerId = this.byAddress.get(fingerprint(address));
     const link = triggerId === undefined ? undefined : this.links.get(triggerId);
-    if (!link) return null;
-    for (const session of this.deps.sessions.triggers()) {
-      const trigger = session.triggers.find(item => item.id === triggerId);
-      if (trigger) return trigger.enabled && trigger.webhook?.from === link.from ? { session, trigger: { ...trigger, webhook: trigger.webhook }, link } : null;
-    }
-    return null;
+    const found = triggerId === undefined || !link ? null : this.deps.sessions.webhookTrigger(triggerId);
+    if (!found || !link || !found.trigger.enabled || found.trigger.webhook?.from !== link.from) return null;
+    return { sessionId: found.sessionId, trigger: { ...found.trigger, webhook: found.trigger.webhook }, link };
   }
 
   /** Whether a call to `address` is worth reading at all. */
@@ -189,7 +187,7 @@ export class SessionWebhooks {
     // Read again: it may have been turned off, changed or given a new secret while this call waited its turn.
     const found = this.find(address);
     if (!found || found.link !== signedWith) return WEBHOOK_NOT_FOUND;
-    const { session, trigger } = found;
+    const { sessionId, trigger } = found;
     const now = this.now();
     const reading = readWebhookCall(trigger.webhook, headers, body, now);
     if (reading.outcome !== 'accepted') {
@@ -207,7 +205,7 @@ export class SessionWebhooks {
       this.note(trigger.id, 'refused', detail);
       return { status: 429, body: { ok: false, result: 'refused', detail } };
     }
-    if (!await this.deps.sessions.addWebhookCall(session.id, trigger.id, trigger.webhook, { at: new Date(now).toISOString(), values: reading.values })) {
+    if (!await this.deps.sessions.addWebhookCall(sessionId, trigger.id, trigger.webhook, { at: new Date(now).toISOString(), values: reading.values })) {
       return this.accept(address, signedWith, headers, body);
     }
     log.accepted.push({ key: reading.key, at: now });
@@ -221,9 +219,8 @@ export class SessionWebhooks {
   async renew(triggerId: string, webhook: SessionWebhook, typed?: string): Promise<SessionWebhookLink> {
     await this.ready();
     const own = typed?.trim() || undefined;
-    if (own !== undefined && own.length < WEBHOOK_SECRET_MIN_LENGTH) {
-      throw new PaneError('ERR_WEBHOOK_SECRET', `A webhook's secret needs at least ${WEBHOOK_SECRET_MIN_LENGTH} characters. The secret was not saved.`, 'Copy it again from the sender, or leave it empty and Pane makes one.');
-    }
+    const problem = own === undefined ? null : secretProblem(webhook.from, own);
+    if (problem) throw new PaneError('ERR_WEBHOOK_SECRET', `${problem} The secret was not saved.`, 'Show it in full at the sender and copy it again, or leave it empty and Pane makes one.');
     const made = webhook.from === 'github' ? randomBytes(32).toString('hex') : `whsec_${randomBytes(32).toString('base64')}`;
     const link: Link = { from: webhook.from, address: randomBytes(32).toString('base64url'), secret: own ?? made };
     this.logOf(triggerId);
@@ -278,7 +275,7 @@ export class SessionWebhooks {
   /** Clears what is kept for triggers that no longer exist, no longer wait for a call, or moved away. */
   async forgetGone(): Promise<void> {
     await this.ready();
-    if (this.logs.size === 0) return;
+    if (this.logs.size === 0 || !this.deps.sessions.knowsEverySession()) return;
     const kept = this.deps.sessions.webhookTriggerIds();
     const gone = [...this.logs.keys()].filter(id => !kept.has(id));
     for (const id of gone) {

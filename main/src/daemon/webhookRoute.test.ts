@@ -42,13 +42,17 @@ async function setup({ webhook = GITHUB, bodyTimeoutMs }: { webhook?: SessionWeb
   let now = NOW;
   const trigger: SessionTrigger = { id: 't1', name: 'CI broke on main', prompt: 'Find the cause.', webhook, enabled: true, countedTo: new Date(NOW).toISOString(), runs: [] };
   const session = { id: 's1', name: 'App', agent: 'claude', triggers: [trigger] };
-  const state = { sessions: [session] };
+  const state = { sessions: [session], complete: true };
   const secrets = memorySecrets();
   const logged: string[] = [];
   const log = (message: string, error?: Error) => { logged.push(`${message} ${error?.stack ?? ''}`); };
   const service = () => new SessionWebhooks({
     sessions: {
-      triggers: () => state.sessions,
+      webhookTrigger: id => {
+        const found = state.sessions.flatMap(item => item.triggers.filter(one => one.id === id).map(one => ({ sessionId: item.id, trigger: one })));
+        return found[0] ?? null;
+      },
+      knowsEverySession: () => state.complete,
       webhookTriggerIds: () => new Set(state.sessions.flatMap(item => item.triggers.filter(one => one.webhook).map(one => one.id))),
       addWebhookCall: async (_sessionId, id, _checked, call) => {
         const target = state.sessions.find(item => item.triggers.some(one => one.id === id && one.enabled));
@@ -200,6 +204,11 @@ describe('a trigger that is paused, deleted or given a new secret', () => {
     // Archived, moving or deleted: the Session's triggers are not there.
     at.state.sessions = [];
     expect(answerOf(await at.call(githubRun({ id: 2 })))).toEqual(NOT_FOUND);
+    // After a damaged Session file the trigger only seems gone, and the file's saved copy may bring it back.
+    at.state.complete = false;
+    await at.forgetGone();
+    expect(at.secrets.saved.size).toBe(1);
+    at.state.complete = true;
     await at.forgetGone();
     expect(at.secrets.saved.size).toBe(0);
     expect(fs.readFileSync(path.join(folder, 'webhook-calls.json'), 'utf8')).toBe('{"version":1,"triggers":{}}\n');
@@ -230,6 +239,56 @@ describe('a flood', () => {
     socket.write(Buffer.alloc(1024 * 1024 + 1, 0x20));
     expect(await closed).toContain('404 Not Found');
     expect((await at.status()).calls).toMatchObject([{ outcome: 'refused', detail: 'Larger than 1 MB' }]);
+  });
+
+  it('of callers that never finish keeps no real call out, and shows nobody that the address is real', async () => {
+    const at = await setup();
+    const idle = (path: string) => {
+      const socket = net.connect(at.port, '127.0.0.1');
+      const state = { socket, ended: false, closed: new Promise<void>(resolve => { socket.on('close', () => { state.ended = true; resolve(); }); }) };
+      socket.on('error', () => undefined);
+      socket.resume();
+      socket.write(`POST ${path} HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{`);
+      return state;
+    };
+    const paths = [at.path, `/hooks/${'A'.repeat(43)}`];
+    for (const path of paths) {
+      const held: Array<ReturnType<typeof idle>> = [];
+      for (let count = 0; count < 9; count++) {
+        held.push(idle(path));
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      // The ninth takes the place of the first, at a real address and at a made-up one.
+      await held[0].closed;
+      expect(held.map(item => item.ended)).toEqual([true, ...Array.from({ length: 8 }, () => false)]);
+      if (path === at.path) expect((await at.call()).text).toContain('accepted');
+      for (const { socket } of held) socket.destroy();
+    }
+    expect((await at.status()).calls).toContainEqual(expect.objectContaining({ outcome: 'refused', detail: 'Too many calls at once', count: 2 }));
+  });
+
+  it('of tiny pieces is put together as it was sent, also when it is long', async () => {
+    const at = await setup();
+    const body = bytes({ ...githubRun(), padding: 'é'.repeat(150_000) });
+    const { status } = await new Promise<{ status: number }>((resolve, reject) => {
+      const request = http.request({ host: '127.0.0.1', port: at.port, path: at.path, method: 'POST', headers: githubHeaders(body, at.secret) }, response => { response.resume(); resolve({ status: response.statusCode ?? 0 }); });
+      request.on('error', reject);
+      for (let start = 0; start < 5_000; start++) request.write(body.subarray(start, start + 1));
+      for (let start = 5_000; start < body.length; start += 7_001) request.write(body.subarray(start, start + 7_001));
+      request.end();
+    });
+    expect(status).toBe(202);
+    expect(at.trigger().waiting?.calls).toHaveLength(1);
+  });
+
+  it('of a body in more pieces than a network makes is cut off', async () => {
+    const at = await setup();
+    const socket = net.connect(at.port, '127.0.0.1');
+    socket.on('error', () => undefined);
+    const closed = new Promise<string>(resolve => { let text = ''; socket.on('data', chunk => { text += chunk.toString(); }); socket.on('close', () => resolve(text)); });
+    socket.write(`POST ${at.path} HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n${'1\r\na\r\n'.repeat(10_001)}`);
+    expect(await closed).toContain('404 Not Found');
+    expect((await at.status()).calls).toMatchObject([{ outcome: 'refused', detail: 'In too many pieces' }]);
   });
 
   it('of slow callers is cut off, takes at most 8 places of its own address, and leaves another address working', async () => {
@@ -278,8 +337,14 @@ describe('the secret', () => {
   });
 
   it('typed by the person must be long enough, and is not shown back', async () => {
-    const webhooks = new SessionWebhooks({ sessions: { triggers: () => [], webhookTriggerIds: () => new Set(), addWebhookCall: async () => false }, values: memorySecrets(), file: path.join(folder, 'own.json'), origin: () => ({ address: null, unreachable: 'Off' }) });
+    const webhooks = new SessionWebhooks({ sessions: { webhookTrigger: () => null, webhookTriggerIds: () => new Set(), knowsEverySession: () => true, addWebhookCall: async () => false }, values: memorySecrets(), file: path.join(folder, 'own.json'), origin: () => ({ address: null, unreachable: 'Off' }) });
     await expect(webhooks.renew('t9', GITHUB, 'short')).rejects.toMatchObject({ code: 'ERR_WEBHOOK_SECRET', message: expect.not.stringContaining('short.') });
     expect(await webhooks.renew('t9', GITHUB, 'a-long-enough-secret')).toEqual({ address: null, unreachable: 'Off' });
+    // Dots shown in place of a secret would be saved as a key that anyone can guess, or as none at all.
+    const signed: SessionWebhook = { from: 'signed', fields: [] };
+    for (const hidden of ['•'.repeat(20), '*'.repeat(32), `whsec_${'•'.repeat(20)}`, 'whsec_MfKQ************', 'whsec_c2hvcnQ=', 'whsec_not base64 at all!!']) {
+      await expect(webhooks.renew('t9', signed, hidden)).rejects.toMatchObject({ code: 'ERR_WEBHOOK_SECRET', message: expect.not.stringContaining(hidden) });
+    }
+    expect(await webhooks.renew('t9', signed, 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw')).toEqual({ address: null, unreachable: 'Off' });
   });
 });

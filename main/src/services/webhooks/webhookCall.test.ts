@@ -135,7 +135,7 @@ describe('what the agent sees', () => {
   });
 
   it('has no invisible, right-to-left or control characters, and at most 200 characters a value', () => {
-    expect(outsideValue('a\u202Eb\u200Bc\u0000d\u{E0041}e\uFE0Ff\u2066g\u{E0101}h\u00ADi\u3164')).toBe('abcdefghi');
+    expect(outsideValue('a\u202Eb\u200Bc\u0000d\u{E0041}e\uFE0Ff\u2066g\u{E0101}h\u00ADi\u3164\u180B\u180F\u2800')).toBe('abcdefghi');
     expect(outsideValue('line one\r\n\u2028line\u0085two\ttabs')).toBe('line one line two tabs'.replace('line two', 'linetwo'));
     expect([...outsideValue('🎄'.repeat(500))]).toHaveLength(200);
     expect(outsideValue('Tests (héllo, 日本語)')).toBe('Tests (héllo, 日本語)');

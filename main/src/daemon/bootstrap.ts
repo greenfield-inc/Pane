@@ -132,6 +132,7 @@ import { createTriggerHost } from '../services/sessionTriggerHost';
 import { hostValueBackend } from '../services/paneSecrets';
 import { SessionWebhooks } from '../services/webhooks/sessionWebhooks';
 import { webhookOrigin } from '../services/webhooks/webhookOrigin';
+import { remoteHostRuntimeStateStore } from './remoteHostRuntimeState';
 import { WebhookRoute } from './webhookRoute';
 import { thisMachineName } from '../services/approvals/approvalStore';
 import { claudeCheckBacks } from '../services/claudePrompts/claudeCheckBacks';
@@ -873,7 +874,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     sessions: orchestrationSessionManager,
     values: hostValueBackend(),
     file: path.join(getAppDirectory(), 'webhook-calls.json'),
-    origin: () => webhookOrigin(relayHost?.service.getStatus() ?? null),
+    origin: () => webhookOrigin(relayHost?.service.getStatus() ?? null, remoteHostRuntimeStateStore.getState()),
     log: webhookLog,
   });
   services.sessionWebhooks = sessionWebhooks;

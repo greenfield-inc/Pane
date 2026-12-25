@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 import type { IncomingHttpHeaders } from 'http';
-import { WEBHOOK_VALUE_MAX_LENGTH, type GitHubWebhook, type SessionWebhook, type SessionWebhookEvent, type SignedWebhook } from '../../../../shared/types/sessionWebhook';
+import { WEBHOOK_SECRET_MIN_LENGTH, WEBHOOK_VALUE_MAX_LENGTH, type GitHubWebhook, type SessionWebhook, type SessionWebhookEvent, type SignedWebhook } from '../../../../shared/types/sessionWebhook';
 import { boundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 
 /** A call is refused this long after what it reports, or after it was signed for a sender that signs the time. */
@@ -41,6 +41,18 @@ export function isSignedCall(from: SessionWebhook['from'], secret: string, heade
 /** The key bytes in a Standard Webhooks secret: base64 after `whsec_`, else the text itself. */
 function standardKey(secret: string): Buffer {
   return secret.startsWith(STANDARD_SECRET_PREFIX) ? Buffer.from(secret.slice(STANDARD_SECRET_PREFIX.length), 'base64') : Buffer.from(secret);
+}
+
+/**
+ * Why a secret the person pasted can't be used. A sender's page may show dots in place of it; saved like that, the
+ * key would be one that anyone can guess.
+ */
+export function secretProblem(from: SessionWebhook['from'], secret: string): string | null {
+  if (secret.length < WEBHOOK_SECRET_MIN_LENGTH) return `A webhook's secret needs at least ${WEBHOOK_SECRET_MIN_LENGTH} characters.`;
+  const encoded = from === 'signed' && secret.startsWith(STANDARD_SECRET_PREFIX) ? secret.slice(STANDARD_SECRET_PREFIX.length) : null;
+  const whole = /^[\x20-\x7e]+$/.test(secret) && new Set(secret).size >= 6
+    && (encoded === null || (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) && standardKey(secret).length >= WEBHOOK_SECRET_MIN_LENGTH));
+  return whole ? null : 'This is not a whole secret; part of it looks hidden.';
 }
 
 /** One header's value; '' when it is missing. Node joins a repeated one with commas, which then matches nothing. */
@@ -167,7 +179,7 @@ function fieldValue(call: JsonObject, path: string): string {
  * tags, variation selectors, private use) go: they can carry words a person reading the chat would miss.
  */
 export function outsideValue(text: string): string {
-  const line = text.replace(/\s+/gu, ' ').replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\u115F\u1160\u17B4\u17B5\u3164\uFFA0\u034F\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]/gu, '').trim();
+  const line = text.replace(/\s+/gu, ' ').replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\u115F\u1160\u17B4\u17B5\u3164\uFFA0\u034F\u180B-\u180F\u2800\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]/gu, '').trim();
   const characters = [...line];
   return characters.length <= WEBHOOK_VALUE_MAX_LENGTH ? line : `${characters.slice(0, WEBHOOK_VALUE_MAX_LENGTH - 1).join('')}…`;
 }

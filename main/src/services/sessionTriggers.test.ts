@@ -138,6 +138,52 @@ describe('a webhook trigger', () => {
     expect(pausedTrigger(second.session.triggers[0]).unsent).toBeUndefined();
   });
 
+  it('keeps a call that comes while its agent is found busy or is told to compact', async () => {
+    for (const [fields, answer] of [[{}, { state: 'busy' }], [{ compact: true }, { state: 'sent' }]] as Array<[Partial<SessionTrigger>, TriggerSend]>) {
+      let settle: (send: TriggerSend) => void = () => undefined;
+      const { session, sent, pass } = setupRunner([hook({ ...fields, waiting: { at: iso(at(15, 7, 29)), calls: [call('1')] } })], [new Promise<TriggerSend>(resolve => { settle = resolve; })]);
+      const first = pass();
+      await Promise.resolve();
+      session.triggers = [withWebhookCall(session.triggers[0], call('2'), at(15, 7, 30))];
+      settle(answer);
+      await first;
+      expect(session.triggers[0].waiting).toMatchObject({ calls: [call('1'), call('2')], ...(answer.state === 'busy' ? { late: 'busy' } : { compactedAt: iso(at(15, 7, 30)) }) });
+      await pass(31_000);
+      expect(sent.at(-1)).toContain('"2"');
+      expect(session.triggers[0].waiting).toBeUndefined();
+    }
+  });
+
+  it('paused or deleted while the pass was sending to another Session, sends nothing', async () => {
+    const waiting = { at: iso(at(15, 7, 29)), calls: [call('1')] };
+    const sessions: SessionWithTriggers[] = ['s1', 's2', 's3'].map(id => ({ id, name: id, agent: 'claude', triggers: [hook({ id: `hook-${id}`, waiting })] }));
+    const sent: string[] = [];
+    const runner = new SessionTriggerRunner({
+      machine: MACHINE, now: () => at(15, 7, 30), triggers: () => sessions.map(session => ({ ...session })), advance: async () => undefined, runEnded: () => undefined, pauseAgain: async () => false,
+      send: async sessionId => {
+        sent.push(sessionId);
+        sessions[1].triggers = [];
+        sessions[2].triggers = sessions[2].triggers.map(pausedTrigger);
+        return { state: 'sent' };
+      },
+    });
+    await runner.pass();
+    expect(sent).toEqual(['s1']);
+  });
+
+  it('is not held up by a clock that was wrong', async () => {
+    const month = 30 * 24 * 60 * MINUTE;
+    expect(withWebhookCall(hook({ calledRunAt: iso(at(15, 7, 30) + month) }), call('1'), at(15, 7, 30)).waiting?.after).toBe(iso(at(15, 7, 40)));
+    const { sent, pass } = setupRunner([hook({ waiting: { at: iso(at(15, 7, 29)), after: iso(at(15, 7, 30) + month), calls: [call('1')] } })], []);
+    await pass();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('stopped and started again, leaves the calls of its last failed run behind', () => {
+    const stopped = stoppedTrigger(hook({ unsent: { calls: [call('old')] } }), { at: iso(at(15, 8)), by: 'agent' });
+    expect(stopped.unsent).toBeUndefined();
+  });
+
   it('paused, skips the run its calls were waiting for', () => {
     const paused = pausedTrigger(withWebhookCall(hook(), call('1'), at(15, 7, 30)));
     expect(paused).toMatchObject({ enabled: false, runs: [{ status: 'skipped', detail: 'Paused before it was sent' }] });

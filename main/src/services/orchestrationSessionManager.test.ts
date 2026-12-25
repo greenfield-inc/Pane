@@ -3766,6 +3766,41 @@ describe('OrchestrationSessionManager', () => {
     await expect(restarted.addWebhookCall('gone', trigger.id, webhook, call)).resolves.toBe(false);
   });
 
+  it('gives an arriving Session\'s webhook an id of its own, so it never answers to the address of one that is here', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Here first' });
+    const webhook = { from: 'signed' as const, fields: ['type'] };
+    const { trigger } = await fixture.manager.saveTrigger({ sessionId: named.session.id }, { name: 'Deploys', prompt: 'Look.', webhook, compact: false, enabled: true }, 'user', { window: true });
+    const here = fixture.store.read().sessions.find(session => session.id === named.session.id)!;
+    const weekly = { ...here.triggers![0], id: 'weekly', name: 'Weekly', cron: '0 9 * * 1', webhook: undefined };
+    const arrived = await fixture.manager.importArriving({
+      ...here, id: 'arriving', name: 'From elsewhere', internalSessionId: 'arriving-owner', panelIds: {}, associations: [],
+      triggers: [{ ...here.triggers![0], prompt: 'Someone else\'s message.' }, weekly], move: { state: 'arriving', machine: 'Studio Mac', moveId: 'm1', at: new Date().toISOString() },
+    });
+    expect(arrived.triggers?.[0]).toMatchObject({ webhook, prompt: 'Someone else\'s message.', enabled: false });
+    expect(arrived.triggers?.[0].id).not.toBe(trigger.id);
+    expect(arrived.triggers?.[1]).toMatchObject({ id: 'weekly', enabled: true });
+    await fixture.manager.deleteTrigger({ sessionId: named.session.id }, trigger.id, 'agent');
+    expect(fixture.manager.webhookTrigger(trigger.id)).toBeNull();
+    expect(fixture.manager.webhookTriggerIds()).not.toContain(trigger.id);
+  });
+
+  it('looks up a webhook\'s trigger without copying every Session, and finds none that is archived or moving', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Called often' });
+    const selector = { sessionId: named.session.id };
+    const { trigger } = await fixture.manager.saveTrigger(selector, { name: 'Deploys', prompt: 'Look.', webhook: { from: 'signed', fields: [] }, compact: false, enabled: true }, 'user', { window: true });
+    const read = vi.spyOn(fixture.store, 'read');
+    expect(fixture.manager.webhookTrigger(trigger.id)).toMatchObject({ sessionId: named.session.id, trigger: { id: trigger.id, enabled: true } });
+    expect(fixture.manager.webhookTrigger('another')).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    fixture.manager.holdTimersForMove(named.session.id, true);
+    expect(fixture.manager.webhookTrigger(trigger.id)).toBeNull();
+    fixture.manager.holdTimersForMove(named.session.id, false);
+    await fixture.manager.update(selector, { archived: true });
+    expect(fixture.manager.webhookTrigger(trigger.id)).toBeNull();
+  });
+
   it('keeps a Session\'s triggers across a restart, and leaves them paused after it is archived and restored', async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Triggered work' });

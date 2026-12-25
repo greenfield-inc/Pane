@@ -3,7 +3,7 @@ import {
   TRIGGER_KEPT_RUNS, TRIGGER_NAME_MAX_LENGTH, agentCompacts, agentCompactsWithMessage, triggerNameFrom, triggerScheduleError,
   type SessionTrigger, type SessionTriggerInput, type SessionTriggerRun, type SessionTriggerSent, type SessionTriggerSetBy, type SessionTriggerStopped, type SessionTriggerWaiting,
 } from '../../../shared/types/sessionTrigger';
-import { sameWebhook, tidyWebhook, webhookProblem, webhookWhenText, type SessionWebhook } from '../../../shared/types/sessionWebhook';
+import { WEBHOOK_RUN_GAP_MS, sameWebhook, tidyWebhook, webhookProblem, webhookWhenText, type SessionWebhook } from '../../../shared/types/sessionWebhook';
 import { SESSION_WHEN_MAX_MS } from '../../../shared/utils/sessionWhen';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import { TRIGGER_DONE, TRIGGER_LIMIT_MAX, isTriggerLimit, triggerUntil, untilIsDate, type TriggerStops } from '../../../shared/utils/triggerStops';
@@ -139,7 +139,7 @@ function savedStops(input: SessionTriggerInput, previous: SessionTrigger | undef
 }
 
 /** Stopped by itself: off until it is started again. A scheduled run that was still waiting is skipped. */
-export function stoppedTrigger(trigger: SessionTrigger, stopped: SessionTriggerStopped): SessionTrigger {
+export function stoppedTrigger({ unsent: _unsent, ...trigger }: SessionTrigger, stopped: SessionTriggerStopped): SessionTrigger {
   const off = { ...trigger, enabled: false, stopped };
   return trigger.waiting && !trigger.waiting.manual ? finished(off, 'skipped', 'Stopped before it was sent') : off;
 }
@@ -243,8 +243,10 @@ function sentRun(trigger: SessionTrigger, now: number, machine: string): Session
 }
 
 /** A webhook's run waits a moment for more calls; every other goes at once. */
-function mayGoAt(waiting: SessionTriggerWaiting): number {
-  return waiting.after === undefined ? 0 : Date.parse(waiting.after);
+function mayGoAt({ after }: SessionTriggerWaiting, now: number): number {
+  const at = after === undefined ? 0 : Date.parse(after);
+  // Further off than any run waits: it was set while the clock was wrong.
+  return at - now > WEBHOOK_RUN_GAP_MS ? 0 : at;
 }
 
 function clock(ms: number): string {
@@ -278,15 +280,23 @@ export class SessionTriggerRunner {
         if (takeDue(trigger, this.now(), machine)) await this.host.advance(session.id, trigger.id, current => takeDue(current, this.now(), machine) ?? current);
       }
     }
-    for (const session of this.host.triggers()) {
-      if ((this.retryAfter.get(session.id) ?? 0) > this.now()) continue;
-      // A run that compacted goes before any other, so nothing lands between the two.
-      const [next] = session.triggers.filter(trigger => trigger.waiting && mayGoAt(trigger.waiting) <= this.now())
-        .sort((first, second) => Number(!first.waiting?.compactedAt) - Number(!second.waiting?.compactedAt) || Date.parse(first.waiting!.at) - Date.parse(second.waiting!.at));
-      if (next) await this.run(session, next);
+    for (const listed of this.host.triggers()) {
+      if (!this.nextOf(listed)) continue;
+      // Read again: while the Sessions before it were sent to, this one's trigger may have been paused or deleted.
+      const session = this.host.triggers().find(item => item.id === listed.id);
+      const next = session && this.nextOf(session);
+      if (session && next) await this.run(session, next);
     }
     const pausing = await this.host.pauseAgain().catch(() => true);
     this.pauseAt = pausing ? this.now() + BUSY_RETRY_MS : null;
+  }
+
+  /** The run that goes to this Session now, if any. One that compacted goes before any other, so nothing lands between the two. */
+  private nextOf(session: SessionWithTriggers): SessionTrigger | undefined {
+    if ((this.retryAfter.get(session.id) ?? 0) > this.now()) return undefined;
+    const [next] = session.triggers.filter(trigger => trigger.waiting && mayGoAt(trigger.waiting, this.now()) <= this.now())
+      .sort((first, second) => Number(!first.waiting?.compactedAt) - Number(!second.waiting?.compactedAt) || Date.parse(first.waiting!.at) - Date.parse(second.waiting!.at));
+    return next;
   }
 
   /** When something is next due, for the timer. */
@@ -294,7 +304,7 @@ export class SessionTriggerRunner {
     let soonest = this.pauseAt ?? Infinity;
     for (const session of this.host.triggers()) {
       for (const trigger of session.triggers) {
-        if (trigger.waiting) soonest = Math.min(soonest, Math.max(this.retryAfter.get(session.id) ?? 0, mayGoAt(trigger.waiting)));
+        if (trigger.waiting) soonest = Math.min(soonest, Math.max(this.retryAfter.get(session.id) ?? 0, mayGoAt(trigger.waiting, this.now())));
         soonest = Math.min(soonest, nextRun(trigger, Date.parse(trigger.countedTo)) ?? Infinity);
       }
     }
@@ -320,15 +330,17 @@ export class SessionTriggerRunner {
     }
     // The run may have been replaced, paused or deleted while this one was going out.
     const advance = (change: (current: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent) => this.host.advance(session.id, trigger.id, current => current.waiting?.at === waiting.at ? change(current) : current, sent);
+    // Marks the run as it is by now: a webhook's calls may have joined it.
+    const mark = (fields: Partial<SessionTriggerWaiting>) => advance(current => current.waiting ? { ...current, waiting: { ...current.waiting, ...fields } } : current);
     const soon = result.state !== 'busy' || waiting.compactedAt !== undefined || this.started.has(run);
     this.retryAfter.set(session.id, this.now() + (soon ? SOON_RETRY_MS : BUSY_RETRY_MS));
     if (result.state === 'starting') return;
     if (result.state === 'busy') {
-      if (!waiting.late && !soon) await advance(current => ({ ...current, waiting: { ...waiting, late: 'busy' } }));
+      if (!waiting.late && !soon) await mark({ late: 'busy' });
       return;
     }
     if (result.state === 'sent' && compacting) {
-      await advance(current => ({ ...current, waiting: { ...waiting, compactedAt: new Date(this.now()).toISOString() } }));
+      await mark({ compactedAt: new Date(this.now()).toISOString() });
       return;
     }
     this.started.delete(run);

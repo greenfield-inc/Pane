@@ -533,6 +533,17 @@ export class OrchestrationSessionManager extends EventEmitter {
     return added;
   }
 
+  /** The trigger an address stands for, while its Session is live here. */
+  webhookTrigger(id: string): { sessionId: string; trigger: SessionTrigger } | null {
+    const found = this.store.liveTrigger(id);
+    return found && !this.movingNow.has(found.sessionId) ? found : null;
+  }
+
+  /** Whether `webhookTriggerIds` is all of them: not after a damaged Session file. */
+  knowsEverySession(): boolean {
+    return this.store.isComplete();
+  }
+
   /** The webhook triggers of every Session here, archived ones too: what may keep an address and secret. None for a Session that moved away. */
   webhookTriggerIds(): Set<string> {
     return new Set(this.store.read().sessions.filter(session => session.move?.state !== 'moved').flatMap(session => (session.triggers ?? []).filter(trigger => trigger.webhook).map(trigger => trigger.id)));
@@ -591,6 +602,9 @@ export class OrchestrationSessionManager extends EventEmitter {
         throw new PaneError('ERR_MOVE_SESSION_NAME_TAKEN', `This machine already has a Session named “${clash.name}”, so the arriving copy wasn't saved.`, 'Rename one of them, then move again.');
       }
       const arriving: OrchestrationSessionRecord = clone(record);
+      // An address and secret belong to a trigger's id, so an arriving webhook never comes with the id of one that is
+      // here. Off until the person turns it on, which makes its address; a run that already waits still goes.
+      if (arriving.triggers) arriving.triggers = arriving.triggers.map(trigger => trigger.webhook ? { ...trigger, id: randomUUID(), enabled: false } : trigger);
       arriving.archived = false;
       delete arriving.archivedAt;
       const claimed = this.claimName(data, record.name, record.id);

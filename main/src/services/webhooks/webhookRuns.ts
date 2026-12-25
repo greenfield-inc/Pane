@@ -15,7 +15,8 @@ function joined(first: Calls | undefined, second: Calls | undefined): Calls {
 
 /** A run for `calls`: a moment after the first, so others can join it, and never sooner than the gap after the last run. */
 function runFor(calls: Calls, calledRunAt: string | undefined, now: number, at = now): SessionTriggerWaiting {
-  const gapEnds = calledRunAt === undefined ? 0 : Date.parse(calledRunAt) + WEBHOOK_RUN_GAP_MS;
+  // A last run in the future was noted while the clock was wrong.
+  const gapEnds = calledRunAt === undefined ? 0 : Math.min(Date.parse(calledRunAt), now) + WEBHOOK_RUN_GAP_MS;
   return { at: new Date(at).toISOString(), after: new Date(Math.max(now + WEBHOOK_SETTLE_MS, gapEnds)).toISOString(), ...calls };
 }
 

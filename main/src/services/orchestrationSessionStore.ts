@@ -273,6 +273,8 @@ export class OrchestrationSessionStore {
   private loaded = false;
   private data: OrchestrationSessionStoreData = emptyStore();
   private cursors: Record<string, RemoteJournalCursor> = {};
+  /** The file had problems, so Sessions may be missing from this run that its saved copy still has. */
+  private incomplete = false;
 
   constructor(
     private readonly filePath: string,
@@ -297,6 +299,22 @@ export class OrchestrationSessionStore {
     this.ensureLoaded();
     const session = this.data.sessions.find(candidate => candidate.id === sessionId);
     return session && membershipOf(session);
+  }
+
+  /** One trigger of a live Session, copying nothing else: a webhook's address makes Pane look, before anyone has signed anything. */
+  liveTrigger(id: string): { sessionId: string; trigger: SessionTrigger } | undefined {
+    this.ensureLoaded();
+    for (const session of this.data.sessions) {
+      const trigger = session.archived !== true && !session.move ? session.triggers?.find(item => item.id === id) : undefined;
+      if (trigger) return { sessionId: session.id, trigger: structuredClone(trigger) };
+    }
+    return undefined;
+  }
+
+  /** Whether every Session in the file was read. If not, what belongs to a missing one is not leftover. */
+  isComplete(): boolean {
+    this.ensureLoaded();
+    return !this.incomplete;
   }
 
   /**
@@ -399,6 +417,7 @@ export class OrchestrationSessionStore {
     }
     this.data = withRemoteMembers(this.data, this.readRemoteMembers(problems));
     if (problems.length > 0) {
+      this.incomplete = true;
       const backupPath = `${this.filePath}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       fs.copyFileSync(this.filePath, backupPath);
       console.warn(`[OrchestrationSessionStore] Loaded ${this.filePath} with problems; the original is saved as ${backupPath}: ${problems.join('; ')}`);

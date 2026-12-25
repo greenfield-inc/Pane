@@ -8,6 +8,10 @@ const ADDRESS = /^[A-Za-z0-9_-]{43}$/;
 const BODY_TIMEOUT_MS = 10_000;
 /** Bodies read at once for one address, so a flood on it holds at most this many megabytes and leaves other addresses alone. */
 const READING_AT_ONCE = 8;
+/** A megabyte over a network comes in a few hundred pieces. Far more is someone making Pane work. */
+const BODY_MAX_PIECES = 10_000;
+/** What a body gets to start with; most of GitHub's fit in it. */
+const BODY_START_BYTES = 64 * 1024;
 
 export type WebhookReceiver = Pick<SessionWebhooks, 'has' | 'receive' | 'refuse'>;
 
@@ -16,7 +20,8 @@ export type WebhookReceiver = Pick<SessionWebhooks, 'has' | 'receive' | 'refuse'
  * caller who can't sign learns nothing: a wrong address, a wrong signature and a trigger that is off get the same answer.
  */
 export class WebhookRoute {
-  private readonly reading = new Map<string, number>();
+  /** What ends each body still being read, by address, oldest first. */
+  private readonly reading = new Map<string, Set<(why: string) => void>>();
 
   constructor(
     private readonly receiver: WebhookReceiver,
@@ -41,52 +46,48 @@ export class WebhookRoute {
   private async take(request: IncomingMessage, response: ServerResponse, pathname: string): Promise<void> {
     const address = pathname.slice(WEBHOOK_PATH.length);
     const real = request.method === 'POST' && ADDRESS.test(address) && await this.receiver.has(address);
-    if (!real) {
-      // Read to its end and thrown away, as long as a real address would take.
-      await this.readBody(request, false);
-      answer(request, response, WEBHOOK_NOT_FOUND);
-      return;
-    }
-    const reading = this.reading.get(address) ?? 0;
-    if (reading >= READING_AT_ONCE) {
-      this.receiver.refuse(address, 'Too many calls at once');
-      answer(request, response, WEBHOOK_NOT_FOUND);
-      return;
-    }
-    this.reading.set(address, reading + 1);
-    let result: WebhookAnswer;
-    try {
-      const body = await this.readBody(request, true);
-      if (typeof body === 'string') this.receiver.refuse(address, body);
-      result = typeof body === 'string' ? WEBHOOK_NOT_FOUND : await this.receiver.receive(address, request.headers, body);
-    } finally {
-      const left = (this.reading.get(address) ?? 1) - 1;
-      if (left > 0) this.reading.set(address, left);
-      else this.reading.delete(address);
-    }
+    // For a wrong address too, with the same limits, so nothing about the answer or its timing tells the two apart.
+    const body = await this.readBody(request, address, real);
+    let result = WEBHOOK_NOT_FOUND;
+    if (real && typeof body === 'string') this.receiver.refuse(address, body);
+    else if (real && typeof body !== 'string') result = await this.receiver.receive(address, request.headers, body);
     answer(request, response, result);
   }
 
-  /** The body's exact bytes, or why there is none. `keep` false only waits for its end. */
-  private readBody(request: IncomingMessage, keep: boolean): Promise<Buffer | string> {
+  /** The body's exact bytes, or why there is none. `keep` false throws them away. */
+  private readBody(request: IncomingMessage, address: string, keep: boolean): Promise<Buffer | string> {
     return new Promise(resolve => {
-      const chunks: Buffer[] = [];
+      const reading = this.reading.get(address) ?? new Set();
+      // The oldest makes room, so callers that never finish can't keep a real call out.
+      if (reading.size >= READING_AT_ONCE) [...reading][0]('Too many calls at once');
+      // One buffer, so many small pieces take no more memory than one large one.
+      let body = Buffer.allocUnsafe(keep ? BODY_START_BYTES : 0);
       let bytes = 0;
+      let pieces = 0;
       const done = (result: Buffer | string) => {
         clearTimeout(timer);
         request.off('data', onData);
+        reading.delete(done);
+        if (reading.size === 0) this.reading.delete(address);
         // Nothing else is read from a caller that was cut off.
         if (typeof result === 'string') request.pause();
         resolve(result);
       };
       const timer = setTimeout(() => done('It took too long to arrive'), this.bodyTimeoutMs);
       const onData = (chunk: Buffer) => {
+        const start = bytes;
         bytes += chunk.length;
-        if (bytes > WEBHOOK_BODY_MAX_BYTES) done('Larger than 1 MB');
-        else if (keep) chunks.push(chunk);
+        pieces += 1;
+        if (bytes > WEBHOOK_BODY_MAX_BYTES) return done('Larger than 1 MB');
+        if (pieces > BODY_MAX_PIECES) return done('In too many pieces');
+        if (!keep) return;
+        if (bytes > body.length) body = Buffer.concat([body], Math.min(WEBHOOK_BODY_MAX_BYTES, Math.max(bytes, 2 * body.length)));
+        chunk.copy(body, start);
       };
+      reading.add(done);
+      this.reading.set(address, reading);
       request.on('data', onData);
-      request.once('end', () => done(Buffer.concat(chunks)));
+      request.once('end', () => done(body.subarray(0, bytes)));
       request.once('error', () => done('It was cut off'));
       request.once('close', () => done('It was cut off'));
     });
