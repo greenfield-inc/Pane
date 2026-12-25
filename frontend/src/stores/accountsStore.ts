@@ -86,8 +86,9 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
     set({ stopped });
     // An answer from before an account ran out still says there is some left. One new answer does for every chat that stopped with it.
     const ranOut = new Map<AccountId, number>();
-    for (const { account, at, resetsAt } of stopped) {
-      if (resetsAt === undefined || Date.parse(resetsAt) > Date.now()) ranOut.set(account, Math.min(ranOut.get(account) ?? Infinity, Date.parse(at)));
+    for (const { account, at } of stopped) {
+      // What shows an account asks again by then anyway, so an older stop says nothing about this one.
+      if (Date.now() - Date.parse(at) < ASK_AGAIN_MS) ranOut.set(account, Math.min(ranOut.get(account) ?? Infinity, Date.parse(at)));
     }
     const old = new Set([...ranOut].filter(([id, at]) => (askedAt.get(id) ?? Infinity) < at).map(([id]) => id));
     if (old.size > 0) void get().loadStatuses(account => old.has(account.id));
@@ -108,14 +109,16 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
     // Without a number that still holds, a signed-in account is being checked, not unknown.
     set(({ statuses }) => ({ statuses: { ...statuses, ...Object.fromEntries(due.filter(({ id }) => statuses[id]?.state === 'signed-in' && !accountUsage(statuses[id], Date.now())).map(({ id }) => [id, undefined])) } }));
     await Promise.all(due.map(async ({ id }) => {
-      askedAt.set(id, Date.now());
+      const at = Date.now();
+      askedAt.set(id, at);
       let status: AgentAccountStatus;
       try {
         status = await accountsAnswer(window.electronAPI?.accounts?.status(id));
       } catch (error) {
         status = { state: 'unknown', detail: ipcErrorMessage(error, 'Pane could not ask the tool.') };
       }
-      if (asked === computer) set(state => ({ statuses: { ...state.statuses, [id]: status } }));
+      // A later ask knows better, whichever answer comes first.
+      if (asked === computer && askedAt.get(id) === at) set(state => ({ statuses: { ...state.statuses, [id]: status } }));
     }));
   },
 }));

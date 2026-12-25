@@ -428,11 +428,22 @@ export class AgentUsageService {
     const existing = this.pending.get(target.cacheKey);
     if (existing) return existing;
 
-    const request = this.loadSnapshot(target).finally(() => {
-      this.pending.delete(target.cacheKey);
+    const request: Promise<AgentUsageSnapshot> = this.loadSnapshot(target).then(snapshot => {
+      // Forgotten while it was on its way: whoever asked gets it, and nobody later does.
+      if (this.pending.get(target.cacheKey) === request) {
+        this.pending.delete(target.cacheKey);
+        this.cache.set(target.cacheKey, { expiresAt: Date.now() + this.cacheTtlMs, snapshot });
+      }
+      return snapshot;
     });
     this.pending.set(target.cacheKey, request);
     return request;
+  }
+
+  /** The next look asks again: what was read, or is being read, is from before something changed. */
+  forget(cacheKey: string): void {
+    this.cache.delete(cacheKey);
+    this.pending.delete(cacheKey);
   }
 
   private async loadSnapshot(target: AgentUsageTarget): Promise<AgentUsageSnapshot> {
@@ -454,12 +465,7 @@ export class AgentUsageService {
       };
     }
 
-    const snapshot = { providers: [provider], fetchedAt: fetchedAt.toISOString() };
-    this.cache.set(target.cacheKey, {
-      expiresAt: Date.now() + this.cacheTtlMs,
-      snapshot,
-    });
-    return snapshot;
+    return { providers: [provider], fetchedAt: fetchedAt.toISOString() };
   }
 }
 

@@ -8,8 +8,7 @@ import { dismissDialogs, isolatedPane, type IsolatedPane } from './isolatedPane'
 // Sessions that stop at a usage limit (docs/ACCOUNTS.md), in a real, isolated Pane. The chats run the
 // scripted ACP agent and `claude` and `codex` are the stand-ins below, so no real account is asked or used.
 
-/** Every account is signed in and has something left, until the test uses up the original Claude account (USED_UP). */
-const USED_UP = 'used-up';
+/** Every account is signed in and has something left, until the test uses it up (`useUp`). */
 const TOOLS = `
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -18,7 +17,7 @@ const folder = tool === 'claude' ? process.env.CLAUDE_CONFIG_DIR : process.env.C
 // The original login has the tool's own folder (~/.claude, ~/.codex); an added account has one named after it.
 const own = path.basename(folder ?? '.');
 const account = own.startsWith('.') ? 'main' : own;
-const usedUp = account === 'main' && existsSync(path.join(import.meta.dirname, '${USED_UP}'));
+const usedUp = existsSync(path.join(import.meta.dirname, 'used-up-' + tool + '-' + account));
 const say = value => console.log(JSON.stringify(value));
 if (args[0] === '--version') console.log(tool === 'claude' ? '2.1.400 (Claude Code)' : 'codex-cli 0.200.0');
 else if (tool === 'claude' && args[0] === 'auth') say({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max', email: account + '@example.com', configDirectory: folder });
@@ -26,7 +25,7 @@ else if (tool === 'claude' && args.includes('/usage')) say({ result: 'Current se
 else if (tool === 'codex' && args[0] === 'login') console.log('Logged in using ChatGPT');
 else if (tool === 'codex' && args[0] === 'app-server') {
   const { createInterface } = await import('node:readline');
-  const week = { usedPercent: 25, windowDurationMins: 10080, resetsAt: Math.round(Date.now() / 1000) + 86400 };
+  const week = { usedPercent: usedUp ? 100 : 25, windowDurationMins: 10080, resetsAt: Math.round(Date.now() / 1000) + 86400 };
   const answers = { 'initialize': {}, 'account/read': { account: { email: account + '@example.com', planType: 'plus' } }, 'account/rateLimits/read': { rateLimits: { limitId: 'codex', primary: week } } };
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method } = JSON.parse(line);
@@ -70,6 +69,7 @@ test('Sessions that stop at a usage limit wait for the person, then go on where 
   test.setTimeout(240_000);
   const pane = isolatedPane('pane-limit', { SHELL: '/bin/bash' });
   withStandInTools(pane);
+  const useUp = (tool: string, account: string) => writeFileSync(path.join(pane.root, 'bin', `used-up-${tool}-${account}`), '');
   const { app, page } = await launchWithScriptedAgent(pane, baseURL);
   // Pane lists the SSH hosts of whoever runs the test, whatever its folder: they stay out of the pictures.
   const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`${name}.png`), style: '[data-testid^="ssh-host"] { visibility: hidden }' });
@@ -110,7 +110,7 @@ test('Sessions that stop at a usage limit wait for the person, then go on where 
 
     // The title bar shows what is left, from before the account runs out.
     await expect(page.getByRole('button', { name: 'Claude account: main, 60% left' })).toBeVisible({ timeout: 60_000 });
-    writeFileSync(path.join(pane.root, 'bin', USED_UP), '');
+    useUp('claude', 'main');
     for (const panelId of [worker, ...sessions.map(session => session.panelId)]) await send(page, panelId, 'limit 90');
 
     // One notice for all three, with the other agent first.
@@ -154,6 +154,7 @@ test('Sessions that stop at a usage limit wait for the person, then go on where 
 
     // That account runs out too: the other agent takes over in a new chat that reads this one first.
     const [first] = sessions;
+    useUp('claude', 'work');
     await send(page, first.panelId, 'limit 90');
     await expect(notice).toContainText('Claude · work is used up', { timeout: 30_000 });
     await expect(notice).toContainText('Shop launch stopped');
@@ -174,14 +175,18 @@ test('Sessions that stop at a usage limit wait for the person, then go on where 
     await expect.poll(() => transcript(page, codex.panelId), { timeout: 60_000 }).toContain('You said: ');
     await shot('5-other-agent');
 
-    // ChatGPT runs out, and Claude's default account is used up: the person's second ChatGPT account has plenty
+    // ChatGPT runs out, and both Claude accounts are used up: the person's second ChatGPT account has plenty
     // left, but it is never offered.
+    await expect(page.getByRole('button', { name: 'ChatGPT account: main, 75% left' })).toBeVisible({ timeout: 60_000 });
+    useUp('codex', 'main');
     await send(page, codex.panelId, 'limit 90');
     await expect(notice).toContainText('ChatGPT · main is used up', { timeout: 30_000 });
     await expect(notice).toContainText('Nothing else can go on now.', { timeout: 60_000 });
     await expect(notice.getByRole('button', { name: 'Open Accounts' })).toBeVisible();
     await expect(notice.getByRole('button', { name: /^Go on|Other choices/ })).toHaveCount(0);
     await expect(notice).not.toContainText('team');
+    // What was left before the stop is gone from the title bar too, however short ago Pane asked.
+    await expect(page.getByRole('button', { name: /^ChatGPT account: main, Blocked/ })).toBeVisible({ timeout: 30_000 });
     await shot('6-chatgpt-used-up');
   } finally {
     await app.close();

@@ -473,8 +473,10 @@ async function askClaudeUsage(id: AccountId): Promise<AccountUsage> {
   }
 }
 
+const codexUsageKey = (id: AccountId) => `account:${id}`;
+
 async function askCodexUsage(id: AccountId): Promise<AccountUsage> {
-  const snapshot = await agentUsageService.getSnapshot({ cacheKey: `account:${id}`, cwd: os.homedir(), wslContext: null, env: accountEnv(id) });
+  const snapshot = await agentUsageService.getSnapshot({ cacheKey: codexUsageKey(id), cwd: os.homedir(), wslContext: null, env: accountEnv(id) });
   const codex = snapshot.providers.find(provider => provider.status === 'available');
   const found: AccountUsage = {};
   if (codex?.plan) found.plan = codex.plan;
@@ -495,6 +497,7 @@ const signedIn = new Map<string, number>();
 /** Forgets what the tools said about `id`: it is being signed in again, or a chat just stopped at its limit. */
 export function forgetAccountStatus(id: AccountId): void {
   usage.delete(id);
+  agentUsageService.forget(codexUsageKey(id));
   for (const key of signedIn.keys()) if (key.startsWith(`${id}\n`)) signedIn.delete(key);
 }
 
@@ -519,7 +522,7 @@ const codexAccountSchema = boundary.object({
 export async function readAccountLogin(id: AccountId): Promise<AgentAccountStatus> {
   const status = await askAccount(id);
   if (status.state !== 'signed-in' || accountVendor(id) === 'claude') return status;
-  const answer = await probeCodexUsage({ cacheKey: `account:${id}`, cwd: os.homedir(), wslContext: null, env: accountEnv(id) }).catch(() => undefined);
+  const answer = await probeCodexUsage({ cacheKey: codexUsageKey(id), cwd: os.homedir(), wslContext: null, env: accountEnv(id) }).catch(() => undefined);
   const account = decodeOptionalBoundary(answer?.account, codexAccountSchema)?.account;
   if (account?.email) status.login = { email: account.email };
   if (account?.planType) status.plan = capitalized(account.planType);

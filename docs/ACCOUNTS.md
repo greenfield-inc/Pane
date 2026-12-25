@@ -100,26 +100,29 @@ no notice: the chat already says it.
 
 - **The other vendor's agent**, on the default account there, which becomes the Session's. That is a switch of
   profile ([Sessions](SESSIONS.md)), so it needs Settings → Advanced → Profiles, starts a new chat given the
-  earlier one to read, and leaves a profile of your own behind.
+  earlier one to read, and leaves a profile of your own behind. After a ChatGPT limit your other Claude accounts
+  are listed after the default one.
 - **Another Claude account of yours**, the one with the most of its week left first. The Session's account
   changes, its chat restarts there, and Claude is asked to go on from where it stopped. Recent versions of
   Claude don't continue a conversation that another account started; then a new one starts, given the earlier
   one to read. A server that is only busy changes nothing: the conversation stays, for you to send again.
   The Session's other chats that wait at that account's limit, such as its workers', go along the same way. One
-  whose limit has reset since, or whose Pane is archived, stays as it is.
+  whose limit has reset since or gave no reset time, whose Pane is archived, or that runs on another computer
+  stays as it is.
 
 After a ChatGPT limit the notice never offers another ChatGPT account (the lists still mark the one that has the
-most), and a Session whose own ChatGPT account is used up isn't given another one on its way back from Claude:
+most), and a Session whose own ChatGPT account Pane knows is used up isn't given another one on its way back from Claude:
 [OpenAI's terms](https://openai.com/policies/terms-of-use/) forbid getting around a rate limit. [Anthropic's policy](https://www.anthropic.com/legal/aup) doesn't mention usage
 limits and its docs describe using several accounts, but neither says anything about switching at a limit.
 `anotherAtLimit` in `shared/types/agentAccounts.ts` holds this for each vendor, and the host refuses what it rules out.
 
-Only accounts that are signed in and not used up are offered, and Pane checks both again before it moves
-anything: the sign-in then, the usage from at most five minutes before. Nothing moves without the click, which only Pane on this computer or on another of the owner's takes,
+Only accounts that are signed in and not known to be used up are offered, and Pane checks both again before it moves
+anything: the sign-in then, the usage from a few minutes before at most. Nothing moves without the click, which only Pane on this computer or on another of the owner's takes,
 as for Switch profile. What was said in the Session goes to the account you choose, so choose one that may have
 it. The accounts have to be your own.
 
-**Not now** keeps the notice away from that account until a message you type yourself stops at the limit again.
+**Not now** keeps the notice away from that account until a message you type yourself in a chat stops at the limit
+again, or until you restart Pane.
 The notice also goes once the limit has reset, where the agent said when, and once the Session goes on.
 
 The notice is about a Session's lead chat. A lead or a worker in a terminal, a chat outside a Session, and a

@@ -135,8 +135,15 @@ describe('the accounts a stopped Session can go on with', () => {
     expect(goOn({ 'claude/a': left(undefined, undefined), 'claude/b': left(5, 20) })).toEqual(['claude/b', 'claude/a']);
   });
 
+  it('are Claude\'s default, then its others, after a ChatGPT limit', () => {
+    expect(goOn({ 'claude/main': left(4, 50), 'claude/a': left(30, 90), 'claude/b': left(62, 20) }, codex)).toEqual(['claude/main', 'claude/b', 'claude/a']);
+    expect(goOn({ 'claude/main': left(80, 0), 'claude/a': left(30, 90) }, codex)).toEqual(['claude/a']);
+    expect(goOn({ 'claude/a': left(30, 90) }, codex, [main, a, codex], false)).toEqual([]);
+  });
+
   it('never another ChatGPT account: OpenAI\'s terms forbid getting around a limit', () => {
     expect(goOn({ 'codex/team': left(90, 90), 'claude/main': left(4, 50) }, codex)).toEqual(['claude/main']);
+    expect(goOn({ 'codex/team': left(90, 90), 'codex/main': left(90, 0) })).toEqual([]);
   });
 
   it('never the one that stopped, one used up, signed out, removed or not answered for', () => {

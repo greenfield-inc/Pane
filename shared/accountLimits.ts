@@ -71,20 +71,23 @@ export function newestStop(stopped: readonly StoppedSession[], now: number): Sto
 }
 
 /**
- * The person's accounts that could take over from `used`: the other vendor's default, with `otherAgent`, and
- * the vendor's own others where its terms allow it (`anotherAtLimit`).
+ * The person's accounts that could take over from `used`: the other vendor's, with `otherAgent`, and the
+ * vendor's own others. Beside a vendor's default, only where its terms allow another account (`anotherAtLimit`).
  */
 export function accountsToAsk(accounts: readonly AgentAccount[], used: Pick<AgentAccount, 'id' | 'vendor'>, otherAgent: boolean): AgentAccount[] {
   return accounts.filter(account => !account.removed && account.id !== used.id
-    && (account.vendor === used.vendor ? ACCOUNT_VENDOR_INFO[used.vendor].anotherAtLimit : otherAgent && account.isDefault));
+    && (account.vendor === used.vendor || otherAgent)
+    && (ACCOUNT_VENDOR_INFO[account.vendor].anotherAtLimit || (account.vendor !== used.vendor && account.isDefault)));
 }
 
 /**
- * Those of them that can go on now, the other agent first, then by what is left of their week: only accounts
- * known to be signed in and not used up. Pane offers them; the person picks.
+ * Those of them that can go on now, the other agent first and its default before its others, then by what is
+ * left of their week: only accounts signed in and not known to be used up. Pane offers them; the person picks.
  */
 export function accountsToGoOn(asked: readonly AgentAccount[], statuses: AccountStatuses, used: Pick<AgentAccount, 'vendor'>, now: number): AgentAccount[] {
   return asked.filter(account => statuses[account.id]?.state === 'signed-in' && accountUsage(statuses[account.id], now)?.state !== 'blocked')
     // An account that doesn't say what is left comes after those that do.
-    .sort((left, right) => Number(left.vendor === used.vendor) - Number(right.vendor === used.vendor) || mostLeftFirst(statuses, now)(left, right));
+    .sort((left, right) => Number(left.vendor === used.vendor) - Number(right.vendor === used.vendor)
+      || (left.vendor === used.vendor ? 0 : Number(right.isDefault) - Number(left.isDefault))
+      || mostLeftFirst(statuses, now)(left, right));
 }
