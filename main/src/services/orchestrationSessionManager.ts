@@ -150,7 +150,7 @@ import {
 } from '../../../shared/types/paneChat';
 import { isAgentSupportedOnPlatform } from '../../../shared/constants/agentLaunchPresets';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
-import { OrchestrationSessionStore, type RemoteJournalCursor, type RemoteMemberRecord } from './orchestrationSessionStore';
+import { openAppStore, type RemoteJournalCursor, type RemoteMemberRecord } from './orchestrationSessionStore';
 import { SessionActivityService, type SessionActivityMembers } from './sessionActivity';
 import type { WorkspaceSessionMembership } from './workspaceJournal';
 import { chatWorkerStatus, freeName, isWorkerName, moveWorker, nameWorkers, terminalWorkerStatus, type ChatWorkerEvidence, type NamedWorker } from './sessionWorkers';
@@ -229,7 +229,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     private readonly skillCacheManager: SkillCacheManager | undefined,
     private readonly paneChatManager: PaneChatManager | undefined,
     private readonly gitStatusManager: GitStatusManager | undefined,
-    private readonly store = new OrchestrationSessionStore(`${getAppDirectory()}/orchestration-sessions.json`),
+    private readonly store = openAppStore(),
   ) {
     super();
     this.setMaxListeners(100);
@@ -251,7 +251,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   async list(options?: OrchestrationSessionListOptions): Promise<OrchestrationSessionListResult<OrchestrationSessionSummary>> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const data = this.store.read();
+      const data = this.store.look();
       // A profile edited since shows its changed mark once the hashes are read (an event follows).
       void this.refreshPluginHashes().catch(error => console.warn(`[Sessions] Could not check Sessions' profiles for changes: ${reasonOf(error)}`));
       return this.listed(data, options);
@@ -366,7 +366,7 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** A Claude check-back was set or cleared in `panelId`: its Session's row shows or drops its clock. */
   notifyCheckBack(panelId: string): void {
-    const record = this.store.read().sessions.find(session => Object.values(session.panelIds).includes(panelId));
+    const record = this.store.look().sessions.find(session => Object.values(session.panelIds).includes(panelId));
     if (record) this.emit('changed', { sessionId: record.id, kind: 'updated' });
   }
 
@@ -414,7 +414,7 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** True while a move has stopped, packed, frozen or received this Session. */
   isMoving(sessionId: string): boolean {
-    return this.movingNow.has(sessionId) || !!this.store.read().sessions.find(session => session.id === sessionId)?.move;
+    return this.movingNow.has(sessionId) || !!this.store.look().sessions.find(session => session.id === sessionId)?.move;
   }
 
   /**
@@ -515,14 +515,14 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** Every live Session's triggers, for the host's timer; none for a Session being moved. */
   triggers(): SessionWithTriggers[] {
-    return this.store.read().sessions
+    return this.store.look().sessions
       .filter(session => session.archived !== true && !session.move && !this.movingNow.has(session.id) && session.triggers?.length)
-      .map(session => ({ id: session.id, name: session.name, agent: session.agent, triggers: session.triggers ?? [] }));
+      .map(session => ({ id: session.id, name: session.name, agent: session.agent, triggers: clone(session.triggers ?? []) }));
   }
 
   /** Every live snoozed Session, for the host's timer; none for a Session being moved. */
   timers(): Array<{ id: string; name: string; snoozeUntil: number }> {
-    return this.store.read().sessions.filter(session => session.archived !== true && !session.move && !this.movingNow.has(session.id) && session.snooze).map(session => ({
+    return this.store.look().sessions.filter(session => session.archived !== true && !session.move && !this.movingNow.has(session.id) && session.snooze).map(session => ({
       id: session.id,
       name: session.name,
       snoozeUntil: Date.parse(session.snooze!.until),
@@ -1485,7 +1485,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     if (!force && Date.now() - this.goneCheckedAt < PLUGIN_HASH_INTERVAL_MS) return Promise.resolve();
     this.goneCheckedAt = Date.now();
     this.goneChecking = (async () => {
-      const sessions = this.store.read().sessions.filter(session => session.archived !== true && !session.move && session.agentProfile);
+      const sessions = this.store.look().sessions.filter(session => session.archived !== true && !session.move && session.agentProfile);
       const goneChanged = await this.refreshGoneProfiles(sessions.map(session => session.agentProfile!.ref));
       for (const session of sessions) if (goneChanged.has(session.agentProfile!.ref)) this.emitChanged(session, 'updated');
     })().finally(() => { this.goneChecking = undefined; });
@@ -1498,7 +1498,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     if (!force && Date.now() - this.pluginHashesCheckedAt < PLUGIN_HASH_INTERVAL_MS) return Promise.resolve();
     this.pluginHashesCheckedAt = Date.now();
     this.pluginHashesChecking = (async () => {
-      const live = this.store.read().sessions.filter(session => session.archived !== true && !session.move);
+      const live = this.store.look().sessions.filter(session => session.archived !== true && !session.move);
       const sessions = live.filter(session => session.agentProfile);
       // T-110: a Session with a snapshot compares every plugin in it, so plugins workers run count too.
       const snapshotted = live.filter(session => session.agentFarmSnapshot);
@@ -1743,7 +1743,7 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** The launch a Session saved for its agent tab `panelId` (its template's when none was set); undefined for any other tab. */
   agentLaunchCommand(panelId: string): string | undefined {
-    const record = this.store.read().sessions.find(session => session.panelIds[session.agent] === panelId);
+    const record = this.store.look().sessions.find(session => session.panelIds[session.agent] === panelId);
     if (!record) return undefined;
     return record.launchCommand?.trim() || agentTerminalCommand(record.agent);
   }
@@ -1935,7 +1935,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     // their own timeouts) are read after it, so opening another Session never waits behind them.
     const record = await withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      return clone(this.findSession(this.store.read(), selector));
+      return clone(this.findSession(this.store.look(), selector));
     });
     const panes = await Promise.all(record.associations.map(association => this.readPaneOverview(association)));
     // Only terminals carry an agent state; a page or Files tab never makes the Session's status unknown.
@@ -2016,7 +2016,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * `workspaceMembership`.
    */
   alertSubject(paneId: string): MobileAlertSubject {
-    const sessions = this.store.read().sessions;
+    const sessions = this.store.look().sessions;
     const own = sessions.find(session => session.internalSessionId === paneId);
     if (own) return { title: own.name, groupPaneId: paneId };
     const parent = sessions.find(session => session.associations.some(association => association.paneId === paneId));
@@ -2096,7 +2096,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * A Session's own orchestrator Pane never counts. Reads the in-memory store without the lock.
    */
   memberSessionIds(paneId: string, panelId: string): string[] {
-    return this.store.read().sessions
+    return this.store.look().sessions
       .filter(record => record.internalSessionId !== paneId && !Object.values(record.panelIds).includes(panelId))
       .filter(record => record.associations.some(association => association.paneId === paneId
         && (association.panelIds.length === 0 || association.panelIds.includes(panelId))))
@@ -2114,7 +2114,7 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** The Session's chat Pane and its Panes that are not archived: what Pause and Resume act on. */
   pausablePaneIds(sessionId: string): string[] {
-    const record = this.store.read().sessions.find(session => session.id === sessionId);
+    const record = this.store.look().sessions.find(session => session.id === sessionId);
     return record ? this.pausablePaneIdsOf(record) : [];
   }
 
@@ -2126,7 +2126,7 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** Tells clients that the Sessions holding these Panes may have paused or resumed. */
   notifyPausedChange(paneIds: readonly string[]): void {
-    for (const record of this.store.read().sessions) {
+    for (const record of this.store.look().sessions) {
       if (paneIds.includes(record.internalSessionId) || record.associations.some(association => paneIds.includes(association.paneId))) {
         this.emit('changed', { sessionId: record.id, kind: 'paused' });
       }
@@ -2141,7 +2141,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   async notifyViewed(paneId: string): Promise<void> {
     await withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const data = this.store.read();
+      const data = this.store.look();
       const current = data.sessions.find(session => session.internalSessionId === paneId);
       const viewed = current && viewedReadState(current.readState);
       if (!current || !viewed) return;
@@ -2159,7 +2159,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   async viewNeedsWrite(paneId: string, lastViewedAt: string | undefined, now = Date.now()): Promise<boolean> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const record = this.store.read().sessions.find(session => session.internalSessionId === paneId);
+      const record = this.store.look().sessions.find(session => session.internalSessionId === paneId);
       if (record) this.noteVisit(paneId, lastViewedAt, now);
       if (!record || viewedReadState(record.readState)) return true;
       const lastMs = lastViewedAt ? parseSessionTimestampMs(lastViewedAt) : Number.NaN;
@@ -2279,7 +2279,7 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** The hidden owner Pane of each Session that is not archived, read like `activeMemberPaneIds`. */
   ownerPaneIds(): string[] {
-    return this.store.read().sessions
+    return this.store.look().sessions
       .filter(session => session.archived !== true)
       .map(session => session.internalSessionId);
   }
@@ -2289,7 +2289,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * in-memory store without taking the Session lock, like `workspaceMembership`.
    */
   activeMemberPaneIds(): string[] {
-    const paneIds = this.store.read().sessions
+    const paneIds = this.store.look().sessions
       .filter(session => session.archived !== true)
       .flatMap(session => session.associations.map(association => association.paneId));
     return [...new Set(paneIds)];
@@ -2302,7 +2302,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   async sessionIdForPane(paneId: string, panelId?: string): Promise<string | undefined> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const sessions = this.store.read().sessions;
+      const sessions = this.store.look().sessions;
       const byPanel = panelId ? sessions.find(session => Object.values(session.panelIds).includes(panelId)) : undefined;
       return (byPanel
         ?? sessions.find(session => session.internalSessionId === paneId)
@@ -2326,7 +2326,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     // One after another, as they came: whoever waits for the lock may get it in any order.
     const recorded = this.lastRecorded.then(() => withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const data = this.store.read();
+      const data = this.store.look();
       const panel = panelManager.getPanel(panelId);
       const parentPaneId = panel?.sessionId;
       const changed: OrchestrationSessionRecord[] = [];
@@ -2389,7 +2389,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   private async replyCursorsOf(panelId: string): Promise<TranscriptCursor[]> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const saved = this.store.read().sessions.find(session => session.replyCursors?.panelId === panelId)?.replyCursors;
+      const saved = this.store.look().sessions.find(session => session.replyCursors?.panelId === panelId)?.replyCursors;
       return saved ? saved.cursors.map(cursor => ({ ...cursor })) : [];
     });
   }
@@ -2397,7 +2397,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   private async saveReplyCursors(panelId: string, cursors: readonly TranscriptCursor[]): Promise<void> {
     await withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const data = this.store.read();
+      const data = this.store.look();
       const current = data.sessions.find(session => Object.values(session.panelIds).includes(panelId));
       if (!current) return;
       this.store.write(replaceSession(data, { ...current, replyCursors: { panelId, cursors: cursors.map(cursor => ({ ...cursor })) } }));
@@ -2410,7 +2410,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    */
   private async stampAgentReply(sessionId: string, turn: number, at: string, reply: TurnReply): Promise<void> {
     await withLock('orchestration-sessions', async () => {
-      const data = this.store.read();
+      const data = this.store.look();
       const current = data.sessions.find(session => session.id === sessionId);
       const state = current?.readState;
       if (!current || !state || turn <= state.replied) return;
@@ -2441,7 +2441,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   async recordAgentReport(panelId: string, report: TerminalAgentReport): Promise<string[]> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const data = this.store.read();
+      const data = this.store.look();
       const parentPaneId = panelManager.getPanel(panelId)?.sessionId;
       if (!parentPaneId) return [];
       const changed: OrchestrationSessionRecord[] = [];

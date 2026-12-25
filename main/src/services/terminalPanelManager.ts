@@ -28,7 +28,7 @@ import * as os from 'os';
 import { randomUUID } from 'crypto';
 import { getShellPath, warmShellPath } from '../utils/shellPath';
 import { terminalTiming } from '../utils/terminalTiming';
-import { trimAnsiSafe } from '../utils/ansiTrim';
+import { appendAnsiSafe, trimAnsiSafe } from '../utils/ansiTrim';
 import { databaseService } from './database';
 import { paneScratchDirectory } from './paneScratch';
 import { ProjectEnvService } from './projectEnvVars';
@@ -123,8 +123,9 @@ function programResumeAllowed(): boolean {
 const BYPASS_WARNING_CONFIRM_DELAY_MS = 300;
 /** Consecutive status polls whose screen must show an agent's signature before Pane adopts it. */
 const SCREEN_SIGNATURE_MATCHES = 2;
-const MAX_SCROLLBACK_BUFFER_SIZE = 500_000; // 500KB of normal shell history
-const MAX_ALTERNATE_SCREEN_BUFFER_SIZE = 100_000; // 100KB of recent TUI redraw state
+// Characters kept of each terminal's output; a live buffer runs up to 10% past these before it is cut (appendAnsiSafe).
+const MAX_SCROLLBACK_BUFFER_SIZE = 500_000; // normal shell history
+const MAX_ALTERNATE_SCREEN_BUFFER_SIZE = 100_000; // recent TUI redraw state
 const MIN_PTY_COLS = 20;
 const MIN_PTY_ROWS = 5;
 /** How often the host looks for remote screens that went silent. */
@@ -3068,15 +3069,17 @@ export class TerminalPanelManager extends EventEmitter {
   
   private addToScrollback(terminal: TerminalProcess, data: string): void {
     if (terminal.isAlternateScreen) {
-      terminal.alternateScreenBuffer = trimAnsiSafe(
-        terminal.alternateScreenBuffer + data,
+      terminal.alternateScreenBuffer = appendAnsiSafe(
+        terminal.alternateScreenBuffer,
+        data,
         MAX_ALTERNATE_SCREEN_BUFFER_SIZE
       );
       return;
     }
 
-    terminal.scrollbackBuffer = trimAnsiSafe(
-      terminal.scrollbackBuffer + data,
+    terminal.scrollbackBuffer = appendAnsiSafe(
+      terminal.scrollbackBuffer,
+      data,
       MAX_SCROLLBACK_BUFFER_SIZE
     );
   }

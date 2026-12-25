@@ -4,6 +4,7 @@ import { NOTIFY_SUMMARY_CSP } from '../../../../shared/types/notify';
 import { attachDebugger } from '../debuggerLifetime';
 import { isTurned } from '../../../../shared/utils/imageSize';
 import { isThumbnailOf, systemThumbnail, withTimeout } from '../pageAssets/resize';
+import { coveredFrame, isBlank, uncoveredFrame, type WatchFrames } from './coveredFrames';
 
 /** A preview's pixels: the phone's Files grid tile (171 × 128 points) at 3x. */
 const PREVIEW_WIDTH = 513;
@@ -48,20 +49,6 @@ function sealedSession(): Session {
   return sealed;
 }
 
-/** One colour throughout: an empty page, one only scripts fill in, or an image that didn't decode. */
-function isBlank(pixels: Buffer): boolean {
-  for (let index = 4; index < pixels.length; index++) {
-    if (Math.abs(pixels[index] - pixels[index % 4]) > 2) return false;
-  }
-  return true;
-}
-
-/** Whether a frame is nothing but the cover: magenta, or green when the page inverts its colours. */
-function isCovered(pixels: Buffer): boolean {
-  const [blue, green, red] = pixels;
-  return isBlank(pixels) && Math.abs(red - blue) < 60 && Math.abs(red - green) > 100;
-}
-
 /**
  * The page's finished frame, cut to the tile. It comes from the offscreen view's own `paint`: ending a page's process,
  * or the process dying, while a DevTools screenshot is in flight crashes Electron 43, all of Pane with it.
@@ -82,21 +69,18 @@ async function capture(contents: WebContents, url: string, dark: boolean): Promi
   await contents.loadURL(url);
   // Again: Chromium sometimes loses these as the page moves to a process of its own.
   await emulate();
-  /** The first frame from now on that is, or isn't, the cover. */
-  const nextFrame = (covered: boolean) => new Promise<{ tile: NativeImage; pixels: Buffer }>((resolve) => {
+  const watch: WatchFrames = (onFrame) => {
     const look = (_event: Event, _dirty: Rectangle, frame: NativeImage) => {
       const tile = frame.crop({ x: 0, y: 0, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT });
-      const pixels = tile.toBitmap();
-      if (isCovered(pixels) !== covered) return;
-      contents.off('paint', look);
-      resolve({ tile, pixels });
+      onFrame({ tile, pixels: tile.toBitmap() });
     };
     contents.on('paint', look);
-  });
-  const cover = nextFrame(true);
+    return () => { contents.off('paint', look); };
+  };
+  const cover = coveredFrame(watch);
   await contents.insertCSS(COVER, { cssOrigin: 'user' });
-  await cover;
-  const finished = nextFrame(false);
+  const covered = await cover;
+  const finished = uncoveredFrame(watch, covered.pixels);
   await contents.insertCSS(UNCOVER, { cssOrigin: 'user' });
   const { tile, pixels } = await finished;
   return isBlank(pixels) ? undefined : tile.toJPEG(JPEG_QUALITY);

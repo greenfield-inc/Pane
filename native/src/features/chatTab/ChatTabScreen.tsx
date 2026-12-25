@@ -127,6 +127,8 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   const [busy, setBusy] = useState(false);
   /** The message just sent, shown as sending until the conversation or its queue holds it. */
   const [leaving, setLeaving] = useState<ChatTabSend>();
+  /** The queued message Send now was pressed on, until it leaves the queue or stays in it. */
+  const [sendingNow, setSendingNow] = useState<string>();
   /** The send that emptied the box, until the box changes again. */
   const emptiedBy = useRef<{ text: string; at: number }>(undefined);
   const [settings, setSettings] = useState(false);
@@ -190,6 +192,22 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     catch (error) { failureHaptic(); viewer.setError(errorText(error)); }
     finally { setBusy(false); }
   };
+  /** The message just sent is what the person looks at next; why the agent wouldn't take one shows there too. */
+  const showSent = () => {
+    if (snapshot.hasNewer) void viewer.jumpToLatest();
+    else if (away) requestAnimationFrame(toLatest);
+  };
+  const sendNow = async (operationId: string) => {
+    setSendingNow(operationId);
+    showSent();
+    const over = () => setSendingNow(current => current === operationId ? undefined : current);
+    await act(async () => {
+      try { await chat.sendNow(panelId, operationId); }
+      catch (error) { over(); throw error; }
+      // The agent takes it within moments of the answer; if not, it still waits in the queue.
+      setTimeout(over, SHOWS_WITHIN_MS);
+    });
+  };
   /**
    * One request per message; a lost answer is resolved by its receipt, never by sending again blind.
    * `check` only asks. Otherwise the message leaves the box at once, or stays there for a retry.
@@ -246,9 +264,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     setLeaving(request);
     emptiedBy.current = { text, at: Date.now() };
     viewer.setError(undefined);
-    // The message just sent is what the person looks at next.
-    if (snapshot.hasNewer) void viewer.jumpToLatest();
-    else if (away) requestAnimationFrame(toLatest);
+    showSent();
     await deliver(request, 'send');
   };
 
@@ -526,7 +542,8 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
         </View>}
         {view?.questions.map(question => <QuestionCard key={question.id} question={question} disabled={disabled || busy} onAnswer={answer => void act(() => chat.answer(panelId, question.id, answer))} />)}
         {view?.permissions.map(permission => <ApprovalCard key={permission.id} permission={permission} agent={agent} disabled={disabled || busy} onAnswer={optionId => void act(() => chat.permission(panelId, permission.id, optionId))} />)}
-        {queued.length > 0 && <QueueList queue={queued} agent={agent} sending={sending?.operationId} label={queuedLabel} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} />}
+        {queued.length > 0 && <QueueList queue={queued} agent={agent} sending={sending?.operationId} working={working} steers={view?.sendNowSteers} sendingNow={queued.some(item => item.operationId === sendingNow) ? sendingNow : undefined} disabled={disabled}
+          label={queuedLabel} onSendNow={operationId => void sendNow(operationId)} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} />}
         {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}

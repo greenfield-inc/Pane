@@ -18,6 +18,7 @@ import { browserChannels } from './useBrowserStream';
 import { GoogleSignInLine } from './GoogleSignInLine';
 import { handOffSrc, htmlFromBase64, reloadFile, splitAddress, type BrowserPage } from './browserPage';
 import { StateScreen } from '../tabs/StateScreen';
+import { usePageFull } from './pageFull';
 import { useHostPage } from './useHostPage';
 
 const TAILSCALE_APP_URL = 'tailscale://';
@@ -37,6 +38,7 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const state = panel.state.customState as BrowserPanelState | undefined;
   const url = state?.currentUrl ?? '';
+  const full = usePageFull(current => current.panelId === panel.id);
   const webView = useRef<WebView>(null);
   const [inputError, setInputError] = useState<string | null>(null);
   const [nav, setNav] = useState({ back: false, forward: false });
@@ -125,7 +127,7 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
   return (
     <View testID="browser-tab" style={[styles.fill, { backgroundColor: colors.background }]}>
       {/* One fixed-height track, so the page never shifts when loading starts or ends. */}
-      <View style={styles.track}>
+      <View style={full ? styles.hidden : styles.track}>
         {src && progress < 1 && !failed ? <View style={[styles.progress, { width: `${Math.max(progress, 0.05) * 100}%`, backgroundColor: colors.accent }]} /> : null}
       </View>
       {inputError ? (
@@ -133,7 +135,7 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
           <Text variant="footnote" tone="danger">{inputError}</Text>
         </Pressable>
       ) : null}
-      {!offline && page.kind === 'web' && at?.src === page.src ? <GoogleSignInLine url={at.url} onWatchLive={onWatchLive} /> : null}
+      {!full && !offline && page.kind === 'web' && at?.src === page.src ? <GoogleSignInLine url={at.url} onWatchLive={onWatchLive} /> : null}
       <View style={styles.fill}>
         {offline ? (
           <StateScreen
@@ -151,7 +153,8 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
               testID="browser-webview"
               source={{ uri: page.src }}
               originWhitelist={['*']}
-              allowsBackForwardNavigationGestures
+              // In full screen a drag from the edge is the page's.
+              allowsBackForwardNavigationGestures={!full}
               allowsInlineMediaPlayback
               setSupportMultipleWindows={false}
               onNavigationStateChange={state => {
@@ -241,6 +244,7 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
         <SkeletonSwap loading={opening} skeleton={<PageSkeleton overlay />}>{null}</SkeletonSwap>
       </View>
       <BrowserBar
+        panelId={panel.id}
         address={page.address}
         onGo={submit}
         agent={copyStatus(state, profile.label)}
@@ -314,6 +318,7 @@ function PageSkeleton({ overlay = false }: { overlay?: boolean }) {
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   track: { height: 2 },
+  hidden: { display: 'none' },
   progress: { height: 2 },
   notice: { paddingHorizontal: 12, paddingVertical: 6 },
   page: { padding: 16, gap: 12 },
