@@ -85,7 +85,7 @@ it('comments under the options and submits where the computer takes comments, an
   expect(shows(talks)).toEqual([false, true, 'Submit, Pick one first']);
   press(talks, 'notify-choice-0');
   setBoxText('approval/host-1/q-t', 'reply', 'Is CI green?');
-  expect(shows(asking)[2]).toBe('Send, Sends “Merge” and your comment');
+  expect(shows(asking)[2]).toBe('Send, Sends “Merge”, with your words as a note');
   expect(shows(talks)[2]).toBe('Submit, Submits your comment. Claude answers it before acting on “Merge”.');
   setBoxText('approval/host-1/q-t', 'reply', '');
   expect(shows(talks)[2]).toBe('Submit, Submits “Merge”');

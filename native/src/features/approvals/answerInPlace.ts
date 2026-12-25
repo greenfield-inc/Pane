@@ -112,6 +112,11 @@ export function sendState(item: NotifyItem, picks: readonly string[], text: stri
   if (first) return { line: first, ready: true };
   const said = hasWords(item, text);
   const words = sendingWords(item, picks, said ? 'said' : text) ?? (said ? 'your comment' : null);
+  // Without comments the computer takes a pick as the answer whatever is typed beside it: never call that a comment.
+  if (!item.takesComments && item.ui !== 'ask' && !item.optionsOnly && text.trim()) {
+    const picked = sendingWords(item, picks);
+    return { line: picked ? `Sends ${picked}, with your words as a note` : 'Sends your reply', ready: true };
+  }
   if (words) return { line: `${item.takesComments ? 'Submits' : 'Sends'} ${words}`, ready: true };
   if (asksSeveral(item)) return { line: `0 of ${item.questions?.length} answered`, ready: false };
   return { line: item.takesComments && item.ui !== 'ask' ? 'Pick one first' : '', ready: false };
