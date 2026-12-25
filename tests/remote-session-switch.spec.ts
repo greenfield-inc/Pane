@@ -148,14 +148,14 @@ const LANDED_ELSEWHERE_MS = 2_000;
 const ROW_GRACE_MS = 5_000;
 
 /** Enter on a Session's row; times its machine and chat on screen and counts the bytes over the link meanwhile. */
-async function openWithEnter(rig: Rig, session: SeededChat, direction: OpenSample['direction']): Promise<OpenSample> {
+async function openWithEnter(rig: Rig, session: SeededChat, direction: OpenSample['direction'], watchMs = WATCH_MS): Promise<OpenSample> {
   const { page } = rig.desktop;
   const row = sessionRow(page, session.name);
   await row.scrollIntoViewIfNeeded();
   const target = await row.getAttribute('aria-label') ?? '';
   const machine = target.slice(target.lastIndexOf(' on ') + 4);
   const selectedOnHost = await hostSelection(rig);
-  await armVisibleProbe(page, { panelId: session.panelId, mark: endMark(session.name), focuses: false, timeoutMs: OPEN_TIMEOUT_MS, watchMs: WATCH_MS });
+  await armVisibleProbe(page, { panelId: session.panelId, mark: endMark(session.name), focuses: false, timeoutMs: OPEN_TIMEOUT_MS, watchMs });
   // The recorder stops itself once the chat probe is done and the row marked now is on the target's
   // machine (or a grace period passed), or once a landing on another Session of that machine has held.
   // A machine that flashed and went back is neither: the recorder waits out the grace period.
@@ -584,9 +584,13 @@ test('another machine\'s Sessions over a slow link: opening its short chats (tim
 test('another machine\'s Sessions over a slow link: opening its long chats (timing reported only)', openChats('long'));
 
 test('another machine\'s Sessions over a slow link: arrow keys, an idle link and a cut link (timing reported only)', async ({ baseURL }) => withLinkedRig(baseURL, async ({ rig, page, pressed }) => {
-  // Apart from the opens, so no open finds a Session the cursor already read (D-658): the cursor
-  // shows each host row as it passes. One pass first, unreported, reads every row, so the next has nothing to load.
-  await measureCursor(rig.desktop, 'first pass');
+  // Every host Session is opened once first, unreported, so the arrow keys below find nothing left to load.
+  // Never the other way round: the cursor reads each host row it passes, so a later open would be a seen one (D-658).
+  for (const session of pressed) {
+    const opened = await openWithEnter(rig, session, 'there', 0);
+    expect(opened.settledOnMachine, `the window stays on ${HOST_LABEL} after Enter on ${session.name} (rows on screen: ${JSON.stringify(opened.timeline)})`).toBe(true);
+  }
+  await openWithEnter(rig, rig.desktop.sessions[0], 'back');
   report.cursor.push(await measureCursor(rig.desktop, 'with nothing loading'));
 
   // Arrow keys again, right after an Enter on a host Session, while that switch is in flight (D-6).

@@ -496,10 +496,9 @@ jobs:
           - { suite: journeys, shard: 2, of: 4 }
           - { suite: journeys, shard: 3, of: 4 }
           - { suite: journeys, shard: 4, of: 4 }
-          - { suite: switch, shard: 1, of: 4 }
-          - { suite: switch, shard: 2, of: 4 }
-          - { suite: switch, shard: 3, of: 4 }
-          - { suite: switch, shard: 4, of: 4 }
+          - { suite: switch, shard: 1, of: 3 }
+          - { suite: switch, shard: 2, of: 3 }
+          - { suite: switch, shard: 3, of: 3 }
           - { suite: remote, shard: 1, of: 3 }
           - { suite: remote, shard: 2, of: 3 }
           - { suite: remote, shard: 3, of: 3 }
