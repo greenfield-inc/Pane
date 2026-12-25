@@ -162,6 +162,13 @@ run `pnpm electron:rebuild` yourself before starting the app again. A batch of
 main tests failing with `NODE_MODULE_VERSION` means the module is built for the
 wrong runtime, not that your change broke something.
 
+The build for Electron is compiled from source, because none can be downloaded
+for this Electron version. That takes minutes, so it happens once per computer:
+`scripts/electron-sqlite.mjs` keeps a copy in your user cache folder, and
+`pnpm install`, `pnpm dev` and `pnpm electron:rebuild` in any worktree reuse it.
+A new Electron or SQLite version, or other compiler flags, get their own copy.
+`pnpm electron:rebuild --force` compiles again and replaces the copy.
+
 ## Tests
 
 ```bash

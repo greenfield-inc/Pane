@@ -51,6 +51,7 @@ See Microsoft's [Win32 input protocol specification](https://github.com/microsof
 
 ### electron-rebuild failures
 - Ensure Xcode Command Line Tools are installed: `xcode-select --install`
+- Compile SQLite again: `pnpm electron:rebuild --force`
 - Clear node_modules and reinstall: `rm -rf node_modules && pnpm install`
 
 ### pnpm permission errors
