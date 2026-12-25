@@ -57,7 +57,7 @@ test('keeps live log history bounded while following the newest output', async (
   await expect(page.locator('.log-line').last()).toBeInViewport({ ratio: 1 });
   // Dropping the oldest line leaves the others as they were drawn, text and all.
   expect(await drawn.evaluate(text => text?.isConnected && text.textContent)).toBe('line 1001');
-  // The browser styles the lines beside a dropped one again, so only few share its parent.
+  // Dropping a line costs style work that grows with the lines under its parent, so only few share one.
   expect(await page.locator('.log-line').first().evaluate(line => line.parentElement?.childElementCount)).toBeLessThanOrEqual(100);
   // Filtered and back, the lines are in the same order.
   const lines = await page.locator('.log-line').allTextContents();

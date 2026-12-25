@@ -28,9 +28,8 @@ function lineKey(log: LogEntry): number {
 }
 
 /**
- * Lines are drawn in blocks of this many. When the oldest line is dropped, the browser styles every
- * element after it with the same parent again (Tailwind's `space-y-*` and `divide-*` can match any
- * of them): about 45 ms for 1,000 lines, for each new one.
+ * Lines are drawn in blocks of this many. With all 1,000 under one parent, dropping the oldest cost
+ * the browser about 45 ms of style calculation in the app, for each update.
  */
 const LINES_PER_BLOCK = 100;
 
