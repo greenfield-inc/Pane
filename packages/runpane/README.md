@@ -509,7 +509,7 @@ dialog blocks delivery or evidence is missing, handoff exits nonzero and include
 the created Pane, panel ID and a `runpane panels screen` inspection command.
 Inspect that receiver before retrying to avoid creating a duplicate Pane.
 
-`runpane handoff --help` lists every option. Model selection works for Claude, Codex and Cursor. Effort selection works for Claude and Codex; Cursor effort is rejected before committing or sending.
+`runpane handoff --help` lists every option. Model selection works for Claude, Codex, Cursor, OpenCode, Pi and Antigravity. Effort selection works for Claude, Codex and Antigravity; Cursor and Pi effort is rejected before committing or sending.
 
 ## Asking another model
 
