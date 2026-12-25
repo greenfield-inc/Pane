@@ -8,8 +8,8 @@
 //   rebuild [--force]  `pnpm electron:rebuild`: puts the copy in place, or
 //                      compiles without one. --force compiles again
 //
-// Both keep a copy of what they compile. A copy carries the mark
-// @electron/rebuild leaves on its own builds, and a checksum.
+// Both keep a copy of what they compile: one file with a checksum, the mark
+// @electron/rebuild leaves on its own builds, and the build.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -18,9 +18,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+const require = createRequire(import.meta.url);
+
 const BINARY = 'better_sqlite3.node';
 const MARK = '.forge-meta';
-const CHECKSUM = 'sha256';
 const COMPILER_VARIABLES = ['CC', 'CXX', 'CPPFLAGS', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS'];
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -30,11 +31,19 @@ function read(...parts) {
   return fs.existsSync(file) ? fs.readFileSync(file) : null;
 }
 
+/** The text before the first line break, and what follows it. */
+function firstLine(data) {
+  const end = data.indexOf('\n');
+  return [data.subarray(0, end).toString(), data.subarray(end + 1)];
+}
+
 /** This computer's copy, or null when there is none or it is damaged. */
-function readCopy(cacheDir) {
+function readCopy(cacheFile) {
   try {
-    const [binary, mark, checksum] = [BINARY, MARK, CHECKSUM].map((name) => read(cacheDir, name));
-    return binary && mark && checksum?.toString() === sha256(binary) ? { binary, mark } : null;
+    const [checksum, rest] = firstLine(fs.readFileSync(cacheFile));
+    if (checksum !== sha256(rest)) return null;
+    const [mark, binary] = firstLine(rest);
+    return { mark: Buffer.from(mark), binary };
   } catch {
     return null;
   }
@@ -52,39 +61,33 @@ function replaceFile(file, data) {
 }
 
 /** Puts the copy in this checkout. Returns whether there is one. */
-function restore({ releaseDir, cacheDir, log }) {
-  const copy = readCopy(cacheDir);
+function restore({ releaseDir, cacheFile, log }) {
+  const copy = readCopy(cacheFile);
   if (!copy) return false;
-  if (read(releaseDir, BINARY)?.equals(copy.binary) && read(releaseDir, MARK)?.equals(copy.mark)) return true;
+  if (read(releaseDir, BINARY)?.equals(copy.binary) && read(releaseDir, MARK)?.equals(copy.mark)) {
+    log('already in place.');
+    return true;
+  }
   fs.mkdirSync(releaseDir, { recursive: true });
   try {
     replaceFile(path.join(releaseDir, BINARY), copy.binary);
     replaceFile(path.join(releaseDir, MARK), copy.mark);
   } catch (error) {
-    // Windows does not replace a module that a running program has loaded.
-    if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-    throw new Error("A running program has this checkout's SQLite open. Stop the app and the tests of this checkout, then run this again.", { cause: error });
+    throw new Error(`could not replace the build in ${releaseDir} (${error.code}). Most often the app or a test of this checkout has it open: stop it, then run this again.`, { cause: error });
   }
-  log(`put this computer's copy in place, from ${cacheDir}`);
+  log(`put this computer's copy in place, from ${cacheFile}`);
   return true;
 }
 
 /** Keeps a copy for the other worktrees. Without one, the next worktree compiles its own, so a failure is only a note. */
-function save({ releaseDir, cacheDir, log }) {
-  let partial;
+function save({ releaseDir, cacheFile, log }) {
   try {
-    const [binary, mark] = [BINARY, MARK].map((name) => read(releaseDir, name));
-    if (!binary || !mark) return;
-    // Other worktrees may install at the same time: they see the whole folder or none.
-    fs.mkdirSync(path.dirname(cacheDir), { recursive: true });
-    partial = fs.mkdtempSync(`${cacheDir}-`);
-    for (const [name, data] of [[BINARY, binary], [MARK, mark], [CHECKSUM, sha256(binary)]]) fs.writeFileSync(path.join(partial, name), data);
-    fs.rmSync(cacheDir, { recursive: true, force: true });
-    fs.renameSync(partial, cacheDir);
-    log(`kept a copy for other worktrees in ${cacheDir}`);
+    const build = Buffer.concat([fs.readFileSync(path.join(releaseDir, MARK)), Buffer.from('\n'), fs.readFileSync(path.join(releaseDir, BINARY))]);
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    replaceFile(cacheFile, Buffer.concat([Buffer.from(`${sha256(build)}\n`), build]));
+    log(`kept a copy for other worktrees in ${cacheFile}`);
   } catch (error) {
-    if (partial) fs.rmSync(partial, { recursive: true, force: true });
-    if (!readCopy(cacheDir)) log(`no copy kept for other worktrees: ${error.message}`);
+    log(`could not keep this build for other worktrees: ${error.message}`);
   }
 }
 
@@ -97,7 +100,7 @@ function lastCompile(releaseDir) {
 /** Leaves a checkout that already has a build for this Electron alone, also when `npm rebuild` put one for Node over it. */
 export function install(place, compile) {
   const mark = read(place.releaseDir, MARK);
-  const copy = readCopy(place.cacheDir);
+  const copy = readCopy(place.cacheFile);
   if (copy && !mark?.equals(copy.mark)) restore(place);
   const before = lastCompile(place.releaseDir);
   compile();
@@ -127,20 +130,19 @@ export function cacheKey({ platform, arch, electron, sqlite, env }) {
 /** Where this checkout builds SQLite and where its copy lives, or null when SQLite or Electron is not installed. */
 function locate() {
   const main = createRequire(new URL('../main/package.json', import.meta.url));
-  const root = createRequire(import.meta.url);
   try {
     const moduleDir = path.dirname(main.resolve('better-sqlite3-multiple-ciphers/package.json'));
     const key = cacheKey({
       platform: process.platform,
       arch: process.arch,
-      electron: root('electron/package.json').version,
+      electron: require('electron/package.json').version,
       // pnpm's folder name carries the version and the patch, so a patched SQLite gets its own copy.
       sqlite: path.basename(path.resolve(moduleDir, '../..')),
       env: process.env,
     });
     return {
       releaseDir: path.join(moduleDir, 'build', 'Release'),
-      cacheDir: path.join(userCacheDir(), 'pane-dev', 'electron-sqlite', key),
+      cacheFile: path.join(userCacheDir(), 'pane-dev', 'electron-sqlite', key),
       log: (message) => console.log(`SQLite for Electron: ${message}`),
     };
   } catch (error) {
@@ -149,9 +151,18 @@ function locate() {
   }
 }
 
-/** Runs a package's own script with this Node, from the repository root. */
-function run(script, args = []) {
-  const { status, error } = spawnSync(process.execPath, [script, ...args], { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'inherit', windowsHide: true });
+/**
+ * The tools behind the two commands, as arguments for Node. install-app-deps goes through
+ * electron-builder's own command: its `install-app-deps.js` does nothing when another file loads it.
+ */
+export const TOOLS = {
+  installAppDeps: [require.resolve('electron-builder/cli.js'), 'install-app-deps'],
+  electronRebuild: [path.join(path.dirname(require.resolve('@electron/rebuild')), 'cli.js'), '--force', '--only', 'better-sqlite3-multiple-ciphers', '--module-dir', './main'],
+};
+
+/** Runs a tool from the repository root. */
+function run(tool) {
+  const { status, error } = spawnSync(process.execPath, tool, { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'inherit', windowsHide: true });
   if (error) throw error;
   if (status !== 0) process.exit(status ?? 1);
 }
@@ -162,13 +173,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
     console.error('Usage: node scripts/electron-sqlite.mjs install | rebuild [--force]');
     process.exit(2);
   }
-  const { resolve } = createRequire(import.meta.url);
-  const installAppDeps = () => run(resolve('electron-builder/install-app-deps.js'));
-  const electronRebuild = () => run(path.join(path.dirname(resolve('@electron/rebuild')), 'cli.js'), ['--force', '--only', 'better-sqlite3-multiple-ciphers', '--module-dir', './main']);
   try {
     const place = locate();
-    if (command === 'install') place ? install(place, installAppDeps) : installAppDeps();
-    else place ? rebuild(place, electronRebuild, { force: flags.includes('--force') }) : electronRebuild();
+    if (!place) run(command === 'install' ? TOOLS.installAppDeps : TOOLS.electronRebuild);
+    else if (command === 'install') install(place, () => run(TOOLS.installAppDeps));
+    else rebuild(place, () => run(TOOLS.electronRebuild), { force: flags.includes('--force') });
   } catch (error) {
     console.error(`SQLite for Electron: ${error.message}`);
     process.exit(1);

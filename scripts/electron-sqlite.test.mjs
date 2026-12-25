@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { cacheKey, install, rebuild } from './electron-sqlite.mjs';
+import { cacheKey, install, rebuild, TOOLS } from './electron-sqlite.mjs';
 
 const BINARY = 'better_sqlite3.node';
 const MARK = '.forge-meta';
@@ -12,7 +13,7 @@ const MARK = '.forge-meta';
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'electron-sqlite-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const cacheDir = path.join(root, 'cache', 'key');
+  const cacheFile = path.join(root, 'cache', 'key');
   const notes = [];
   let compiled = 0;
   const checkout = (name, build = {}) => {
@@ -28,7 +29,7 @@ function fixture(t) {
       write(MARK, 'x64--148');
     };
     return {
-      place: { releaseDir, cacheDir, log: (note) => notes.push(note) },
+      place: { releaseDir, cacheFile, log: (note) => notes.push(note) },
       read: (file) => (fs.existsSync(path.join(releaseDir, file)) ? fs.readFileSync(path.join(releaseDir, file), 'utf8') : null),
       write,
       file: (file) => path.join(releaseDir, file),
@@ -39,7 +40,7 @@ function fixture(t) {
       },
     };
   };
-  return { root, cacheDir, notes, checkout, compiled: () => compiled };
+  return { root, cacheFile, notes, checkout, compiled: () => compiled };
 }
 
 test('the first worktree compiles, the next ones copy its build', (t) => {
@@ -50,7 +51,7 @@ test('the first worktree compiles, the next ones copy its build', (t) => {
   rebuild(two.place, two.force);
   assert.equal(f.compiled(), 1);
   assert.deepEqual([two.read(BINARY), two.read(MARK)], ['electron build 1', 'x64--148']);
-  assert.deepEqual(fs.readdirSync(path.dirname(f.cacheDir)), ['key']);
+  assert.deepEqual(fs.readdirSync(path.dirname(f.cacheFile)), ['key']);
 });
 
 test('an install leaves a build for Node in place, and electron:rebuild replaces it', (t) => {
@@ -68,22 +69,24 @@ test('a build this run did not compile is never kept', (t) => {
   const f = fixture(t);
   const one = f.checkout('one', { [BINARY]: 'node build', [MARK]: 'x64--148' });
   install(one.place, one.unlessMarked);
-  assert.equal(fs.existsSync(f.cacheDir), false);
+  assert.equal(fs.existsSync(f.cacheFile), false);
   rebuild(one.place, one.force);
   assert.equal(f.compiled(), 1);
-  assert.equal(fs.readFileSync(path.join(f.cacheDir, BINARY), 'utf8'), 'electron build 1');
+  const two = f.checkout('two');
+  install(two.place, two.unlessMarked);
+  assert.equal(two.read(BINARY), 'electron build 1');
 });
 
 for (const [name, damage] of [
-  ['cut off', (dir) => fs.truncateSync(path.join(dir, BINARY), 3)],
-  ['without its binary', (dir) => fs.rmSync(path.join(dir, BINARY))],
-  ['without its mark', (dir) => fs.rmSync(path.join(dir, MARK))],
+  ['cut off', (file) => fs.truncateSync(file, fs.statSync(file).size - 1)],
+  ['empty', (file) => fs.truncateSync(file)],
+  ['changed', (file) => fs.appendFileSync(file, 'x')],
 ]) {
   test(`a copy that is ${name} is not used, and the next build replaces it`, (t) => {
     const f = fixture(t);
     const [one, two, three] = [f.checkout('one'), f.checkout('two'), f.checkout('three')];
     install(one.place, one.unlessMarked);
-    damage(f.cacheDir);
+    damage(f.cacheFile);
     install(two.place, two.unlessMarked);
     assert.equal(two.read(BINARY), 'electron build 2');
     install(three.place, three.unlessMarked);
@@ -117,7 +120,14 @@ test('a cache folder that cannot be written does not fail the install', (t) => {
   const one = f.checkout('one');
   install(one.place, one.unlessMarked);
   assert.equal(one.read(BINARY), 'electron build 1');
-  assert.match(f.notes.at(-1), /^no copy kept for other worktrees: /);
+  assert.match(f.notes.at(-1), /^could not keep this build for other worktrees: /);
+});
+
+test('both commands reach their tool, which says so when asked for help', () => {
+  for (const [tool, option] of [[TOOLS.installAppDeps, '--platform'], [TOOLS.electronRebuild, '--module-dir']]) {
+    const { stdout, stderr } = spawnSync(process.execPath, [...tool, '--help'], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    assert.ok(stdout.includes(option), `${tool[0]} --help printed: ${stdout}${stderr}`);
+  }
 });
 
 test('compiler settings, Electron and the SQLite package each get their own copy', () => {
