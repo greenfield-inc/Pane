@@ -590,7 +590,8 @@ test('another machine\'s Sessions over a slow link: arrow keys, an idle link and
     const opened = await openWithEnter(rig, session, 'there', 0);
     expect(opened.settledOnMachine, `the window stays on ${HOST_LABEL} after Enter on ${session.name} (rows on screen: ${JSON.stringify(opened.timeline)})`).toBe(true);
   }
-  await openWithEnter(rig, rig.desktop.sessions[0], 'back');
+  const back = await openWithEnter(rig, rig.desktop.sessions[0], 'back');
+  expect(back.settledOnMachine, `the window is back on this computer before the arrow keys (rows on screen: ${JSON.stringify(back.timeline)})`).toBe(true);
   report.cursor.push(await measureCursor(rig.desktop, 'with nothing loading'));
 
   // Arrow keys again, right after an Enter on a host Session, while that switch is in flight (D-6).
