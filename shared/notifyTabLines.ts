@@ -60,7 +60,7 @@ export interface PaneApprovalLine {
 
 const KINDS = ['answer', 'reply', 'correction'] as const;
 const LINE = /^(answer|reply|correction): (Q-[0-9]+|(?:earlier question )?"[^\n]*?") → [^\n]*\(by [^\n()]+\)$/u;
-const CLOSED = /^closed: ((?:Q-[0-9]+|(?:earlier question )?"[^\n]*?")(?:, (?:Q-[0-9]+|(?:earlier question )?"[^\n]*?"))*) \(by [^\n()]+\)/u;
+const CLOSED = /^closed: ((?:Q-[0-9]+|"[^\n]*?")(?:, (?:Q-[0-9]+|"[^\n]*?"))*) \(by [^\n()]+\)/u;
 
 /** Only the shape: a line shaped like Pane's proves nothing by itself (the person can type one). */
 function lineKindOf(text: string): PaneApprovalLine | undefined {
