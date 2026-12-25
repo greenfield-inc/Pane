@@ -382,7 +382,7 @@ export class SessionWaker {
   /** Types a message; one that stays unsent in the composer is sent from there at the next try. */
   private async type(state: SessionState, message: Message, wanted: () => boolean): Promise<WakerTypeResult> {
     const result = await this.options.host.typeIntoTab(message.panelId, message.text, wanted);
-    if (result === 'busy' || result === 'staged') state.left = message;
+    if (result === 'busy') state.left = message;
     if (result === 'delivered') {
       state.left = undefined;
       state.sent = message;
@@ -502,7 +502,6 @@ export class SessionWaker {
       return COALESCE_MS;
     }
     if (result === 'gone' || result === 'typing') return this.backOff(state);
-    if (result === 'staged') return this.backOff(state);
     state.typingFailures += 1;
     // Pane can't tell whether a failed send arrived, so it never repeats one for long.
     if (state.typingFailures >= MAX_TRIES) return this.giveUp(session, state, panelId, 'type');

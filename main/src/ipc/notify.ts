@@ -872,8 +872,8 @@ let memberMachines: NotifyMachines | null = null;
 const NOTIFY_TYPE_INTO_TAB = 'notify:type-into-tab';
 
 /** What typing an owed answer into a tab came to. */
-type TabTypeOutcome = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated' | 'staged';
-const tabTypeOutcomeSchema = boundary.enumeration('delivered', 'busy', 'gone', 'unsupported', 'staged');
+type TabTypeOutcome = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
+const tabTypeOutcomeSchema = boundary.enumeration('delivered', 'busy', 'gone', 'unsupported');
 
 /**
  * Types an answer into a Session member's tab on another saved machine. That machine's Pane runs

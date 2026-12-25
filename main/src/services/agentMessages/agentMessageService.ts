@@ -4,7 +4,7 @@ import { messageRef, type AgentMessageParty, type AgentMessageRecord } from '../
 import { AGENT_MESSAGE_RETENTION_MS, messageRecord, type AgentMessageStore, type MessagePointer, type StoredMessage } from './agentMessageStore';
 import { replyLine, withReplyRoute } from './agentMessageText';
 
-export type MessageTypeResult = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated' | 'staged';
+export type MessageTypeResult = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
 
 /** A tab as messages see it: who it is, and whether an agent runs in it (a shell tab is the person). */
 export interface MessagePanelInfo extends AgentMessageParty {
@@ -50,7 +50,7 @@ const UNDELIVERED = {
   gone: 'its tab closed',
   unsupported: 'its tab takes no typed messages here',
   outdated: 'its Pane is too old to take it',
-} as const satisfies Record<Exclude<MessageTypeResult, 'delivered' | 'busy' | 'staged'>, string>;
+} as const satisfies Record<Exclude<MessageTypeResult, 'delivered' | 'busy'>, string>;
 
 function party(info: MessagePanelInfo): AgentMessageParty {
   return { panelId: info.panelId, paneId: info.paneId, sessionId: info.sessionId, name: info.name, orchestrator: info.orchestrator };
@@ -291,7 +291,7 @@ export class AgentMessageService extends EventEmitter {
     if (this.targetOf(current) !== panelId) return 'rerouted';
     const original = reply.replyTo === null ? undefined : this.store.get(reply.replyTo);
     const result = await this.host.typeIntoTab(panelId, replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name));
-    if (result === 'busy' || result === 'staged') return undefined;
+    if (result === 'busy') return undefined;
     if (result !== 'delivered') {
       // The tab closed while it was typed into, and the Session has another orchestrator tab now: try that one.
       const moved = this.targetOf(current);
