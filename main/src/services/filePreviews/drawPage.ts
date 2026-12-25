@@ -16,6 +16,8 @@ export const PAGE_HEIGHT = PREVIEW_HEIGHT / SCALE;
 /** How long one page may take to load and draw. */
 const DRAW_LIMIT_MS = 4_000;
 const JPEG_QUALITY = 80;
+/** How long a frame that still shows some of the cover waits for the next one. */
+const COVER_LEFT_MS = 250;
 
 const SCHEME = 'pane-preview:';
 /** The policy Pane's phone viewer shows a page under. `sandbox` also stops scripts, forms, popups and refreshes. */
@@ -62,6 +64,14 @@ function isCovered(pixels: Buffer): boolean {
   return isBlank(pixels) && Math.abs(red - blue) < 60 && Math.abs(red - green) > 100;
 }
 
+/** Whether any of a frame still shows the cover, whose colour this page's covered frame gave. */
+export function hasCoverLeft(pixels: Buffer, cover: Buffer): boolean {
+  for (let index = 0; index < pixels.length; index += 4) {
+    if (Math.abs(pixels[index] - cover[0]) <= 2 && Math.abs(pixels[index + 1] - cover[1]) <= 2 && Math.abs(pixels[index + 2] - cover[2]) <= 2) return true;
+  }
+  return false;
+}
+
 /**
  * The page's finished frame, cut to the tile. It comes from the offscreen view's own `paint`: ending a page's process,
  * or the process dying, while a DevTools screenshot is in flight crashes Electron 43, all of Pane with it.
@@ -75,21 +85,28 @@ async function capture(contents: WebContents, url: string, dark: boolean): Promi
   await send('Emulation.setDeviceMetricsOverride', { width: PAGE_WIDTH, height: Math.ceil(PAGE_HEIGHT), deviceScaleFactor: SCALE, mobile: true });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
   await contents.loadURL(url);
-  /** The first frame from now on that is, or isn't, the cover. */
-  const nextFrame = (covered: boolean) => new Promise<{ tile: NativeImage; pixels: Buffer }>((resolve) => {
+  /**
+   * The first frame from now on that `accept` takes; `later` says another may follow that is better. That one is
+   * waited for, and the last frame stands when none comes in COVER_LEFT_MS.
+   */
+  const nextFrame = (accept: (pixels: Buffer) => boolean, later: (pixels: Buffer) => boolean = () => false) => new Promise<{ tile: NativeImage; pixels: Buffer }>((resolve) => {
+    let timer: NodeJS.Timeout | undefined;
     const look = (_event: Event, _dirty: Rectangle, frame: NativeImage) => {
       const tile = frame.crop({ x: 0, y: 0, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT });
       const pixels = tile.toBitmap();
-      if (isCovered(pixels) !== covered) return;
-      contents.off('paint', look);
-      resolve({ tile, pixels });
+      if (!accept(pixels)) return;
+      clearTimeout(timer);
+      const finish = () => { contents.off('paint', look); resolve({ tile, pixels }); };
+      if (later(pixels)) timer = setTimeout(finish, COVER_LEFT_MS);
+      else finish();
     };
     contents.on('paint', look);
   });
-  const cover = nextFrame(true);
+  const cover = nextFrame(isCovered);
   await contents.insertCSS(COVER, { cssOrigin: 'user' });
-  await cover;
-  const finished = nextFrame(false);
+  const covered = (await cover).pixels;
+  // The cover can go piece by piece. A page that really shows its colour only waits COVER_LEFT_MS longer.
+  const finished = nextFrame(pixels => !isCovered(pixels), pixels => hasCoverLeft(pixels, covered));
   await contents.insertCSS(UNCOVER, { cssOrigin: 'user' });
   const { tile, pixels } = await finished;
   return isBlank(pixels) ? undefined : tile.toJPEG(JPEG_QUALITY);
