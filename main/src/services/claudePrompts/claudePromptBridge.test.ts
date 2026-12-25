@@ -180,6 +180,20 @@ describe('ClaudePromptBridge', () => {
     expect(ctx.queue.snapshot().items[0]).toMatchObject({ state: 'answered', answerSummary: ANSWERED_IN_TERMINAL });
   }, 10_000);
 
+  it('notices a terminal answer that lands before the transcript’s first read finishes', async () => {
+    const ctx = await setup();
+    bridge = ctx.bridge;
+    const transcript = path.join(mkdtempSync(path.join(os.tmpdir(), 'pane-claude-prompts-')), 's-1.jsonl');
+    const toolUse = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_early', name: 'Bash', input }] } });
+    const toolResult = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_early', is_error: true, content: "The user doesn't want to proceed with this tool use." }] } });
+    // Both lines are present for the initial read, as when Esc lands while that read is in flight.
+    writeFileSync(transcript, `${toolUse}\n${toolResult}\n`);
+    const response = ctx.call({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: input, transcript_path: transcript });
+
+    expect(await (await response).json()).toEqual({});
+    expect(ctx.queue.snapshot().items[0]).toMatchObject({ state: 'answered', answerSummary: ANSWERED_IN_TERMINAL });
+  });
+
   it('keeps the question, without answers, when Claude stops waiting on the hook; the terminal still settles it', async () => {
     const ctx = await setup();
     bridge = ctx.bridge;

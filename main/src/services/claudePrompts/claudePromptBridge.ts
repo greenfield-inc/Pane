@@ -69,8 +69,8 @@ interface TranscriptWatch {
   file: string;
   /** End of the last complete line read. */
   offset: number;
-  /** Calls to the prompt's tool, with its input, that had no result yet. */
-  calls: Set<string>;
+  /** The newest matching call read, so an older call's result cannot settle its prompt. */
+  latestCall?: string;
   reading: boolean;
   /** Set when the transcript outgrew TRANSCRIPT_WATCH_CEILING. */
   stopped?: boolean;
@@ -245,7 +245,7 @@ export class ClaudePromptBridge {
    * transcript gains and settles the prompt when one of those calls gets its result.
    */
   private async watchTranscript(prompt: WaitingPrompt, file: string): Promise<void> {
-    const watch: TranscriptWatch = { file, offset: 0, calls: new Set(), reading: true };
+    const watch: TranscriptWatch = { file, offset: 0, reading: true };
     try {
       const { size } = await fs.stat(file);
       watch.offset = await lineStart(file, Math.max(0, size - TRANSCRIPT_READ_BYTES));
@@ -253,9 +253,11 @@ export class ClaudePromptBridge {
       return;
     }
     const answered = await readNewLines(watch, prompt);
-    for (const id of answered) watch.calls.delete(id);
+    const terminalAnswer = isTerminalAnswer(watch, answered);
     watch.reading = false;
     if (!this.waiting.has(prompt.id)) return;
+    // Esc can land while this first read is in flight; its result is nowhere later for the poll to find.
+    if (terminalAnswer) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
     prompt.poll = setInterval(() => {
       if (watch.stopped) {
         clearInterval(prompt.poll);
@@ -265,7 +267,7 @@ export class ClaudePromptBridge {
       watch.reading = true;
       void readNewLines(watch, prompt).then((results) => {
         watch.reading = false;
-        if (results.some(id => watch.calls.has(id))) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
+        if (isTerminalAnswer(watch, results)) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
       });
     }, TRANSCRIPT_POLL_MS);
     prompt.poll.unref();
@@ -292,9 +294,14 @@ async function lineStart(file: string, position: number): Promise<number> {
   }
 }
 
+/** Whether this batch answered the newest matching call, not an earlier identical one. */
+function isTerminalAnswer(watch: TranscriptWatch, results: string[]): boolean {
+  return watch.latestCall !== undefined && results.includes(watch.latestCall);
+}
+
 /**
- * Reads the transcript's complete lines past `watch.offset`, however long, adds the prompt's
- * matching calls to `watch.calls`, and returns the ids of the tool results it read.
+ * Reads the transcript's complete lines past `watch.offset`, however long, records the prompt's
+ * newest matching call, and returns the ids of the tool results it read.
  */
 async function readNewLines(watch: TranscriptWatch, prompt: WaitingPrompt): Promise<string[]> {
   let text: string;
@@ -324,7 +331,7 @@ async function readNewLines(watch: TranscriptWatch, prompt: WaitingPrompt): Prom
   const results: string[] = [];
   for (const line of text.split('\n')) {
     for (const block of transcriptBlocks(line)) {
-      if (block.type === 'tool_use' && sameCall(prompt, block.name, block.input)) watch.calls.add(block.id);
+      if (block.type === 'tool_use' && sameCall(prompt, block.name, block.input)) watch.latestCall = block.id;
       if (block.type === 'tool_result') results.push(block.tool_use_id);
     }
   }
