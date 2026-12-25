@@ -5,6 +5,13 @@ import type { AddressInfo } from 'net';
 /** What a tab's token lets it reach: its Claude prompt hooks, or Pane's MCP tools. */
 export type TabTokenKind = 'claude-hook' | 'claude-check-back' | 'mcp';
 
+export type TabTokenRefusalReason = 'missing-token' | 'unknown-or-revoked-token' | 'wrong-token-kind';
+export type TabTokenAuthorization = { panelId: string } | {
+  reason: TabTokenRefusalReason;
+  actualKind?: TabTokenKind;
+  hasActiveTokens: boolean;
+};
+
 /** Serves the requests whose path starts with its prefix; the listener answers 404 to the rest. */
 export type TabRoute = (request: http.IncomingMessage, response: http.ServerResponse, path: string) => Promise<void>;
 
@@ -65,10 +72,21 @@ export class TabListener {
     return token;
   }
 
+  /** Authenticates a token and, on refusal, reports only non-secret diagnostic metadata. */
+  authenticate(token: string | undefined, kind: TabTokenKind): TabTokenAuthorization {
+    const entry = token ? this.tokens.get(token) : undefined;
+    if (entry?.kind === kind) return { panelId: entry.panelId };
+    return {
+      reason: !token ? 'missing-token' : entry ? 'wrong-token-kind' : 'unknown-or-revoked-token',
+      ...(entry ? { actualKind: entry.kind } : {}),
+      hasActiveTokens: [...this.tokens.values()].some(candidate => candidate.kind === kind),
+    };
+  }
+
   /** The tab a token belongs to, when it is a live token of this kind. */
   owner(token: string | undefined, kind: TabTokenKind): string | undefined {
-    const entry = token ? this.tokens.get(token) : undefined;
-    return entry?.kind === kind ? entry.panelId : undefined;
+    const authorization = this.authenticate(token, kind);
+    return 'panelId' in authorization ? authorization.panelId : undefined;
   }
 
   hasToken(panelId: string, kind: TabTokenKind): boolean {
