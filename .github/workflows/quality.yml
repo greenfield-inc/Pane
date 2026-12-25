@@ -293,8 +293,8 @@ jobs:
         './**/*.md'
 
   # The smoke suites run beside quality-checks. The browser shards split the
-  # browser suite (playwright.ci.minimal.config.ts), which loads the renderer
-  # from Vite with a mocked Electron API; the two renderer selection race shards
+  # browser suite (playwright.ci.minimal.config.ts), which loads the built
+  # renderer from Vite with a mocked Electron API; the two renderer selection race shards
   # also run from Vite alone. The Electron lanes launch real Electron.
   # scripts/playwright-shard.mjs splits a suite into shards of about equal
   # time, from the seconds per test in scripts/ci-test-durations.json, and

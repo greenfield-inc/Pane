@@ -199,7 +199,11 @@ To test approvals' timers without waiting, start a dev build with
 - Playwright tests live in `tests/*.spec.ts`. Install the browser once with
   `pnpm exec playwright install chromium`. `pnpm test:ci:minimal` runs the
   browser suite CI runs: every spec `playwright.ci.minimal.config.ts` lists,
-  with the chat composer specs at a desktop and a phone size.
+  with the chat composer specs at a desktop and a phone size. It builds the
+  renderer and runs the specs that open the app's own pages on that build
+  (`BROWSER_SPECS`). Specs that load a source module in the page (a `/@fs/`
+  fixture, a `/src/` store) run on Vite's dev server (`SOURCE_SPECS` and the
+  chat composer specs).
 - `playwright.ci.stabilizing.config.ts` (browser) and
   `playwright.ci.stabilizing-electron.config.ts` (Electron) list specs that CI
   runs and reports but `CI result` does not wait for, each with the reason in
@@ -215,7 +219,8 @@ To test approvals' timers without waiting, start a dev build with
   `playwright.ci.minimal.config.ts`, `playwright.chat-tabs.config.ts`, or the
   `NOT_IN_CI` list in `scripts/ci-test-inventory.mjs` with its reason.
 - The tests load the renderer from Vite in Chromium, with a mocked Electron API
-  (`tests/electronApiMock.ts`). `pnpm test:ci:minimal` starts Vite alone. To
+  (`tests/electronApiMock.ts`). `pnpm test:ci:minimal` starts Vite alone, on
+  `PLAYWRIGHT_PORT` (4521) and the port after it. To
   start Vite, `pnpm test` runs `pnpm electron-dev` on port
   `4521`, which also opens an Electron window against your data directory, so
   set `PANE_DIR` for the run. Don't run two Playwright commands on the
