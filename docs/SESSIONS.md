@@ -1346,7 +1346,8 @@ writes them into the Session's `AGENTS.md` (the `pane-session-group` block).
 Its workers get what it passes on. Groups sync to your other computers and the
 phone.
 
-On the phone the tiles sit above Home's list. Tap one to filter, and tap it
+On the phone the tiles sit above Home's list, and above the sidebar's on an
+unfolded iPhone Duo turned to its wide side. Tap one to filter, and tap it
 again (or the group's name at the top) for its page, which is read-only: edit
 groups on a computer. **New Session** on the page, or on Home while a tile is
 chosen, starts one in that group. Hold a Session and drag it onto a tile to

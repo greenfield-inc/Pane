@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { SessionGroup } from '@shared/types/sessionGroups';
 
+import { duoExit } from '@/features/duo/duoStore';
 import { useOpenFromHome } from '@/features/layout/wideLayout';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, Text } from '@/ui';
@@ -23,6 +24,11 @@ export function GroupTiles({ groups, counts }: { groups: readonly SessionGroup[]
   const chosen = useGroupView(state => state.chosen);
   const choose = useGroupView(state => state.choose);
   const open = useOpenFromHome();
+  const openPage = (groupId: string) => {
+    // On the unfolded Duo, what is open beside the chat would cover the page.
+    duoExit();
+    open({ pathname: '/group/[groupId]', params: { groupId } });
+  };
   if (groups.length === 0) return null;
   // A chosen group that was deleted leaves All chosen, as Home's list does.
   const shown = groups.some(group => group.id === chosen) ? chosen : null;
@@ -32,7 +38,7 @@ export function GroupTiles({ groups, counts }: { groups: readonly SessionGroup[]
         <Icon ios="square.grid.2x2" android="grid_view" size={20 / theme.uiScale} color={theme.colors.textSecondary} />
       </Tile>
       {groups.map(group => (
-        <Tile key={group.id} id={group.id} name={group.name} waiting={counts.get(group.id)?.waiting} chosen={shown === group.id} onPress={() => (shown === group.id ? open({ pathname: '/group/[groupId]', params: { groupId: group.id } }) : choose(group.id))}>
+        <Tile key={group.id} id={group.id} name={group.name} waiting={counts.get(group.id)?.waiting} chosen={shown === group.id} onPress={() => (shown === group.id ? openPage(group.id) : choose(group.id))}>
           <GroupIcon group={group} size={23} />
         </Tile>
       ))}
