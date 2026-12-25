@@ -77,8 +77,9 @@ function Tile({ id, name, waiting = 0, chosen, onPress, children }: { id: string
 }
 
 const styles = StyleSheet.create({
-  // A horizontal ScrollView in Home's column would otherwise take all the height the list leaves.
-  strip: { flexGrow: 0 },
+  // A horizontal ScrollView in a column would otherwise take all the height the list leaves, and
+  // give up its own to a long list, which cut the names off in the Duo's sidebar.
+  strip: { flexGrow: 0, flexShrink: 0 },
   row: { paddingHorizontal: 10, paddingBottom: 10 },
   tile: { width: 68, alignItems: 'center', gap: 4, paddingHorizontal: 3 },
   box: { width: TILE, height: TILE, borderRadius: 12, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
