@@ -44,12 +44,9 @@ const update = (...args: string[]) => main(['update', '--json', '--pane-dir', pa
 const printed = () => {
   // Background work shares this worker's console. Parse complete log entries as
   // JSON documents instead of joining unrelated diagnostics into the CLI result.
-  const documents = output.flatMap((line): Record<string, unknown>[] => {
+  const documents = output.flatMap(line => {
     try {
-      const parsed: unknown = JSON.parse(line);
-      return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? [parsed as Record<string, unknown>]
-        : [];
+      return [JSON.parse(line)];
     } catch {
       return [];
     }
