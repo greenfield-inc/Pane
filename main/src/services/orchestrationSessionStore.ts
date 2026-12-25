@@ -239,10 +239,30 @@ export interface OrchestrationSessionMembership {
   associations: Array<{ paneId: string; panelIds: string[]; machine?: OrchestrationAssociation['machine'] }>;
 }
 
+const appStorePath = () => path.join(getAppDirectory(), 'orchestration-sessions.json');
+/** The store the Session manager reads and writes, once it has one. */
+let appStore: OrchestrationSessionStore | undefined;
+
+/** The app's one lasting store: `savedSessions` finds what it holds. */
+export function openAppStore(): OrchestrationSessionStore {
+  appStore = new OrchestrationSessionStore(appStorePath());
+  return appStore;
+}
+
+/**
+ * Every Session as saved, only to look at, for a tab that opens or starts without the Session
+ * manager. The app's store already holds what it last loaded or saved, so the file, which for a
+ * heavy user is megabytes to read and check, is read only when it is not that.
+ */
+export function savedSessions(): readonly OrchestrationSessionRecord[] {
+  const filePath = appStorePath();
+  const store = appStore?.holdsFile(filePath) ? appStore : new OrchestrationSessionStore(filePath);
+  return store === appStore ? store.look().sessions : store.read().sessions;
+}
+
 // Both terminal and chat restarts can bypass the Session manager's open path.
 export function readSessionForLaunch(id: string): OrchestrationSessionRecord | undefined {
-  return new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json'))
-    .read().sessions.find(session => session.id === id);
+  return savedSessions().find(session => session.id === id);
 }
 
 export class OrchestrationSessionStore {
@@ -254,10 +274,18 @@ export class OrchestrationSessionStore {
    * neither checks, copies nor turns into text the ones it gets back unchanged.
    */
   private readonly texts = new WeakMap<OrchestrationSessionRecord, string>();
+  /** The store's file, and the remote members' file, as this store last loaded or saved them (`fileStamp`). */
+  private stamps = { sessions: '', remote: '' };
 
   constructor(
     private readonly filePath: string,
   ) {}
+
+  /** True while this store has loaded `filePath` and nothing else has written it since. */
+  holdsFile(filePath: string): boolean {
+    return this.loaded && path.resolve(filePath) === path.resolve(this.filePath)
+      && this.stamps.sessions === fileStamp(this.filePath) && this.stamps.remote === fileStamp(this.remoteFilePath);
+  }
 
   /** A copy of everything, for callers that change it in place. It costs a full copy: to only look, use `look`. */
   read(): OrchestrationSessionStoreData {
@@ -321,8 +349,9 @@ export class OrchestrationSessionStore {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
     const stored = this.own(validated);
     const remote = remoteMembersOf(stored);
-    if (Object.keys(remote).length > 0 || fs.existsSync(this.remoteFilePath)) writeAtomically(this.remoteFilePath, jsonText({ associations: remote, cursors: this.cursors }));
-    writeAtomically(this.filePath, this.fileText(stored));
+    const remoteStamp = Object.keys(remote).length > 0 || fs.existsSync(this.remoteFilePath)
+      ? writeAtomically(this.remoteFilePath, jsonText({ associations: remote, cursors: this.cursors })) : NO_FILE;
+    this.stamps = { sessions: writeAtomically(this.filePath, this.fileText(stored)), remote: remoteStamp };
     this.data = stored;
   }
 
@@ -366,7 +395,7 @@ export class OrchestrationSessionStore {
     this.ensureLoaded();
     this.cursors = { ...this.cursors, [machineId]: { ...cursor } };
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
-    writeAtomically(this.remoteFilePath, jsonText({ associations: remoteMembersOf(this.data), cursors: this.cursors }));
+    this.stamps.remote = writeAtomically(this.remoteFilePath, jsonText({ associations: remoteMembersOf(this.data), cursors: this.cursors }));
   }
 
   /** The remote members' file beside the store. */
@@ -381,6 +410,8 @@ export class OrchestrationSessionStore {
    */
   private ensureLoaded(): void {
     if (this.loaded) return;
+    // Taken first: a write that lands while the file is read then shows as a change.
+    this.stamps = { sessions: fileStamp(this.filePath), remote: fileStamp(this.remoteFilePath) };
     let raw: string;
     try {
       raw = fs.readFileSync(this.filePath, 'utf8');
@@ -476,11 +507,25 @@ function sessionText(session: OrchestrationSessionRecord): string {
   return `    ${JSON.stringify(local, null, 2).split('\n').join('\n    ')}`;
 }
 
-function writeAtomically(filePath: string, text: string): void {
+const NO_FILE = 'none';
+
+/** What tells one saved version of a file from the next: each save is a new file, renamed into place. */
+function fileStamp(filePath: string): string {
+  const stat = fs.statSync(filePath, { bigint: true, throwIfNoEntry: false });
+  return stat ? `${stat.ino}:${stat.mtimeNs}:${stat.size}` : NO_FILE;
+}
+
+/**
+ * Returns the `fileStamp` of what it saved, which a rename leaves as it is. Taken before the rename:
+ * nothing can fail once the file has landed, and another process's file is never taken for this one.
+ */
+function writeAtomically(filePath: string, text: string): string {
   const temporaryPath = `${filePath}.tmp-${process.pid}-${randomUUID()}`;
   try {
     fs.writeFileSync(temporaryPath, text, { mode: 0o600 });
+    const stamp = fileStamp(temporaryPath);
     fs.renameSync(temporaryPath, filePath);
+    return stamp;
   } finally {
     if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
   }

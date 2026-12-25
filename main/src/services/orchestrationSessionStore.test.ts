@@ -9,7 +9,7 @@ import {
   type OrchestrationSessionStoreData,
 } from '../../../shared/types/orchestrationSession';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
-import { OrchestrationSessionStore } from './orchestrationSessionStore';
+import { openAppStore, OrchestrationSessionStore, readSessionForLaunch, savedSessions } from './orchestrationSessionStore';
 
 const temporaryDirectories: string[] = [];
 
@@ -555,6 +555,65 @@ describe('OrchestrationSessionStore', () => {
       expect(fs.readdirSync(path.dirname(filePath))).toEqual(['orchestration-sessions.json']);
       store.write(withChange(data, { name: 'Saved' }));
       expect(new OrchestrationSessionStore(filePath).read().sessions[0].name).toBe('Saved');
+    });
+  });
+
+  describe('savedSessions, for a tab that opens or starts', () => {
+    function appStore() {
+      const filePath = createStorePath();
+      vi.stubEnv('PANE_DIR', path.dirname(filePath));
+      return { filePath, store: openAppStore() };
+    }
+
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    it('takes what the app already holds, without reading the file again', () => {
+      const { store } = appStore();
+      store.write(createData());
+      store.saveRemoteCursor('tailnet-devbox', { epoch: 'e-1', gen: 42 });
+      const reads = vi.spyOn(fs, 'readFileSync');
+      const held = store.look().sessions[0];
+
+      expect(savedSessions()[0]).toBe(held);
+      expect(readSessionForLaunch('session-1')).toBe(held);
+      expect(readSessionForLaunch('no-such-session')).toBeUndefined();
+      expect(reads).not.toHaveBeenCalled();
+      reads.mockRestore();
+    });
+
+    it('reads the file when the app has not loaded it yet', () => {
+      const { filePath } = appStore();
+      new OrchestrationSessionStore(filePath).write(createData());
+      expect(savedSessions().map(session => session.id)).toEqual(['session-1']);
+    });
+
+    it('reads the file when another Pane saved it right behind this one', () => {
+      const { filePath, store } = appStore();
+      store.write(createData());
+      const other = new OrchestrationSessionStore(filePath);
+      other.read();
+      const rename = fs.renameSync;
+      const behind = vi.spyOn(fs, 'renameSync').mockImplementationOnce((from, to) => {
+        rename(from, to);
+        other.write(createData(createRecord({ name: 'Saved right behind' })));
+      });
+      store.write(createData(createRecord({ name: 'Saved first' })));
+      behind.mockRestore();
+      expect(savedSessions()[0].name).toBe('Saved right behind');
+    });
+
+    it('reads the file, or its remote members, once something else has written it', () => {
+      const { filePath, store } = appStore();
+      store.write(createData());
+      const other = new OrchestrationSessionStore(filePath);
+      other.write(createData(createRecord({ name: 'Renamed elsewhere' })));
+      expect(savedSessions()[0].name).toBe('Renamed elsewhere');
+
+      store.write(createData());
+      expect(savedSessions()[0].name).toBe('Release review');
+      const remote = { paneId: 'pane-devbox', panelIds: [], attachedAt: '2026-09-16T12:00:00.000Z', machine: { id: 'tailnet-devbox', label: 'parsa-devbox' } };
+      fs.writeFileSync(filePath.replace('.json', '-remote.json'), JSON.stringify({ associations: { 'session-1': [remote] } }));
+      expect(savedSessions()[0].associations).toEqual([remote]);
     });
   });
 

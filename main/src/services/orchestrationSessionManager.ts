@@ -143,7 +143,7 @@ import {
 } from '../../../shared/types/paneChat';
 import { isAgentSupportedOnPlatform } from '../../../shared/constants/agentLaunchPresets';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
-import { OrchestrationSessionStore, type RemoteJournalCursor, type RemoteMemberRecord } from './orchestrationSessionStore';
+import { openAppStore, type RemoteJournalCursor, type RemoteMemberRecord } from './orchestrationSessionStore';
 import { SessionActivityService, type SessionActivityMembers } from './sessionActivity';
 import type { WorkspaceSessionMembership } from './workspaceJournal';
 import { agentReportData, readPanelAgentReport } from './agentReport';
@@ -219,7 +219,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     private readonly skillCacheManager: SkillCacheManager | undefined,
     private readonly paneChatManager: PaneChatManager | undefined,
     private readonly gitStatusManager: GitStatusManager | undefined,
-    private readonly store = new OrchestrationSessionStore(`${getAppDirectory()}/orchestration-sessions.json`),
+    private readonly store = openAppStore(),
   ) {
     super();
     this.setMaxListeners(100);
