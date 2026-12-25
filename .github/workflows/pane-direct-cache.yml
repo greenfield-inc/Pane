@@ -12,6 +12,7 @@ on:
     paths:
       - 'direct/**'
       - 'scripts/build-pane-direct.js'
+      - 'scripts/linux-glibc-compat.h'
       - 'package.json'
       - '.github/workflows/pane-direct-cache.yml'
       - '.github/actions/pane-direct-cache/**'
