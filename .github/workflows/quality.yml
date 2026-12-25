@@ -51,6 +51,7 @@ jobs:
     - name: Draw a page after one that never finishes
       run: |
         for n in 1 2 3; do
+          sleep 3
           (timeout 660 xvfb-run -a pnpm exec electron probe/previews.cjs --user-data-dir="$RUNNER_TEMP/p$n" 120 2>&1 | grep -E "PROBE" | sed "s/^/$n /") &
         done
         wait
