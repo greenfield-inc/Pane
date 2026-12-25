@@ -1,93 +1,99 @@
 #!/usr/bin/env bash
 # Claude Code statusLine — powerline-style segments
 # Cross-OS: Linux, macOS (bash 3.2), Windows Git Bash / WSL.
-# Requires: jq, git, awk, grep, sed, tail, basename, dirname.
+# Requires: git.
 # Requires a Powerline or Nerd Font in the terminal for the  separator glyph.
+#
+# Every open agent runs this after each of its messages, and Claude Code cancels
+# a run that is still going when the next one is due. So it starts one program,
+# git, once: on Windows every $(...), pipe or jq is a new process, and a version
+# that used them started 92 per refresh.
 
-input=$(cat)
+IFS= read -r -d '' input || true
 
-model_display=$(printf '%s' "$input" | jq -r '.model.display_name // .model.id // "unknown"')
-model_id=$(printf '%s' "$input" | jq -r '.model.id // ""')
-cwd=$(printf '%s' "$input" | jq -r '.workspace.current_dir // .cwd // ""')
-transcript=$(printf '%s' "$input" | jq -r '.transcript_path // ""')
-ctx_window=$(printf '%s' "$input" | jq -r '.context_window.context_window_size // 200000')
-used_pct_raw=$(printf '%s' "$input" | jq -r '.context_window.used_percentage // empty')
+# field <json> <key>: puts the key's first string or number in REPLY, empty when absent or null.
+field() {
+  local re="\"$2\":[[:space:]]*(\"([^\"]*)\"|[^\",}[:space:]]*)"
+  REPLY=""
+  [[ $1 =~ $re ]] || return 0
+  REPLY=${BASH_REMATCH[1]}
+  case "$REPLY" in
+    \"*) REPLY=${BASH_REMATCH[2]} ;;
+    null) REPLY="" ;;
+  esac
+}
 
-# 1M context detection via model id suffix
+model=${input#*\"model\":}
+field "$model" id; model_id=$REPLY
+field "$model" display_name; model_short=${REPLY:-${model_id:-unknown}}
+model_short=${model_short#Claude }   # "Claude Opus 4.7" -> "Opus 4.7"
+field "$input" current_dir; cwd=$REPLY
+[ -n "$cwd" ] || { field "$input" cwd; cwd=$REPLY; }
+cwd=${cwd//\\\\//}   # JSON writes a Windows path as C:\\repos\\Pane
+
+# Tokens of the last API call; before the first one, the pre-calculated percentage
+ctx_window=200000
+used_tokens=0
+if [[ $input == *'"context_window":'* ]]; then
+  context=${input#*\"context_window\":}
+  field "$context" context_window_size; ctx_window=${REPLY:-200000}
+fi
 context_suffix=""
 case "$model_id" in
   *"[1m]"*) ctx_window=1000000; context_suffix=" (1M context)" ;;
 esac
-
-# Shorten "Claude Opus 4.7" -> "Opus 4.7"
-model_short=$(printf '%s' "$model_display" | sed 's/^Claude //')
-
-# Token usage from transcript tail
-used_tokens=0
-if [ -n "$transcript" ] && [ -f "$transcript" ]; then
-  usage_json=$(tail -200 "$transcript" 2>/dev/null | grep -o '"usage":{[^}]*}' | tail -1)
-  if [ -n "$usage_json" ]; then
-    input_tok=$(printf '%s' "$usage_json"    | grep -o '"input_tokens":[0-9]*'                | grep -o '[0-9]*$')
-    cache_read=$(printf '%s' "$usage_json"   | grep -o '"cache_read_input_tokens":[0-9]*'     | grep -o '[0-9]*$')
-    cache_create=$(printf '%s' "$usage_json" | grep -o '"cache_creation_input_tokens":[0-9]*' | grep -o '[0-9]*$')
-    output_tok=$(printf '%s' "$usage_json"   | grep -o '"output_tokens":[0-9]*'               | grep -o '[0-9]*$')
-    used_tokens=$(( ${input_tok:-0} + ${cache_read:-0} + ${cache_create:-0} + ${output_tok:-0} ))
+if [ -n "${context:-}" ]; then
+  usage=${context#*\"current_usage\":}
+  if [[ $usage == "{"* ]]; then
+    usage=${usage%%\}*}
+    for key in input_tokens cache_read_input_tokens cache_creation_input_tokens output_tokens; do
+      field "$usage" "$key"
+      used_tokens=$((used_tokens + ${REPLY:-0}))
+    done
+  fi
+  if [ "$used_tokens" -eq 0 ]; then
+    field "$context" used_percentage
+    REPLY=${REPLY%%.*}
+    used_tokens=$((${REPLY:-0} * ctx_window / 100))
   fi
 fi
 
-# Fallback to pre-calculated percentage
-if [ "$used_tokens" -eq 0 ] && [ -n "$used_pct_raw" ] && [ "$used_pct_raw" != "null" ]; then
-  used_tokens=$(awk -v p="$used_pct_raw" -v w="$ctx_window" 'BEGIN{printf "%d", p/100*w}')
+used_fmt=$used_tokens
+if [ "$used_tokens" -ge 1000 ]; then
+  tenths=$(((used_tokens + 50) / 100))
+  used_fmt="$((tenths / 10)).$((tenths % 10))k"
 fi
+pct=0
+[ "$ctx_window" -gt 0 ] && pct=$((used_tokens * 100 / ctx_window))
 
-fmt_k() {
-  n=$1
-  if [ -z "$n" ] || [ "$n" -eq 0 ] 2>/dev/null; then echo "0"; return; fi
-  if [ "$n" -ge 1000 ]; then
-    awk -v n="$n" 'BEGIN{printf "%.1fk", n/1000}'
-  else
-    echo "$n"
-  fi
-}
-
-used_fmt=$(fmt_k "$used_tokens")
-
-if [ "$used_tokens" -gt 0 ] && [ "$ctx_window" -gt 0 ] 2>/dev/null; then
-  pct=$(awk -v u="$used_tokens" -v w="$ctx_window" 'BEGIN{printf "%d", u/w*100}')
-else
-  pct=0
-fi
-
-# Git branch + clean/dirty + project name (follows worktrees to the main repo root)
+# Git branch + clean/dirty + project name (follows worktrees to the main repo root).
+# --no-optional-locks: never hold index.lock while the agent runs its own git command.
 branch=""
 git_mark=""
 project=""
 if [ -n "$cwd" ] && [ -d "$cwd" ]; then
-  branch=$(git -C "$cwd" symbolic-ref --short HEAD 2>/dev/null)
+  status=$(git -C "$cwd" --no-optional-locks status --porcelain=v2 --branch --no-ahead-behind 2>/dev/null)
+  re='# branch\.head ([^[:space:]]+)'
+  [[ $status =~ $re ]] && branch=${BASH_REMATCH[1]}
+  [ "$branch" = "(detached)" ] && branch=""
   if [ -n "$branch" ]; then
-    if [ -z "$(git -C "$cwd" status --porcelain 2>/dev/null)" ]; then
-      git_mark="✓"
-    else
-      git_mark="●"
+    git_mark="✓"
+    [[ $'\n'$status == *$'\n'[^#]* ]] && git_mark="●"
+    root=$cwd
+    while [ ! -e "$root/.git" ] && [ "$root" != "${root%/*}" ]; do root=${root%/*}; done
+    if [ -f "$root/.git" ]; then
+      # A worktree's .git file names <main repo>/.git/worktrees/<name>
+      read -r _ common_dir < "$root/.git"
+      common_dir=${common_dir%/worktrees/*}
+      root=${common_dir%/*}
     fi
-    # --git-common-dir points at the main repo's .git even inside a worktree.
-    # It may be relative; resolve against cwd if so. Avoids needing git 2.31+ (--path-format=absolute).
-    common_dir=$(git -C "$cwd" rev-parse --git-common-dir 2>/dev/null)
-    if [ -n "$common_dir" ]; then
-      case "$common_dir" in
-        /*|[A-Za-z]:[\\/]*) ;;          # already absolute (unix or windows drive)
-        *) common_dir="$cwd/$common_dir" ;;
-      esac
-      project=$(basename "$(dirname "$common_dir")")
-    fi
+    project=${root##*/}
   fi
 fi
 
 # Fallback: if not in a git repo, use cwd basename for the project slot
-if [ -z "$project" ]; then
-  project=$(basename "$cwd")
-  [ -z "$project" ] && project="."
-fi
+[ -n "$project" ] || project=${cwd##*/}
+[ -n "$project" ] || project="."
 
 # 256-color palette
 model_bg=203   # coral/red
@@ -110,37 +116,34 @@ SEP=""       # U+E0B0 right-pointing arrow (between segments)
 CAP_L=""     # U+E0B6 left rounded cap (pill start)
 CAP_R=""     # U+E0B4 right rounded cap (pill end)
 
+ESC=$'\033'
 seg() {
   # bg, fg, text
-  printf '\033[48;5;%sm\033[38;5;%sm %s \033[0m' "$1" "$2" "$3"
+  out="${out}${ESC}[48;5;$1m${ESC}[38;5;$2m $3 ${ESC}[0m"
 }
 sep_mid() {
   # from_bg (becomes fg of arrow), to_bg (becomes bg of arrow)
-  printf '\033[48;5;%sm\033[38;5;%sm%s\033[0m' "$2" "$1" "$SEP"
+  out="${out}${ESC}[48;5;$2m${ESC}[38;5;$1m${SEP}${ESC}[0m"
 }
-cap_left() {
-  # bg of first segment, drawn as fg on default bg so the curve blends in
-  printf '\033[38;5;%sm%s\033[0m' "$1" "$CAP_L"
-}
-cap_right() {
-  # bg of last segment, drawn as fg on default bg
-  printf '\033[38;5;%sm%s\033[0m' "$1" "$CAP_R"
+cap() {
+  # bg of the first or last segment, drawn as fg on default bg so the curve blends in; glyph
+  out="${out}${ESC}[38;5;$1m$2${ESC}[0m"
 }
 
 out=""
-out=${out}$(cap_left "$model_bg")
-out=${out}$(seg "$model_bg" "$fg_dark" "Model: ${model_short}${context_suffix}")
-out=${out}$(sep_mid "$model_bg" "$ctx_bg")
-out=${out}$(seg "$ctx_bg" "$fg_dark" "Ctx: ${used_fmt} (${pct}%)")
-out=${out}$(sep_mid "$ctx_bg" "$project_bg")
-out=${out}$(seg "$project_bg" "$fg_light" "${project}")
+cap "$model_bg" "$CAP_L"
+seg "$model_bg" "$fg_dark" "Model: ${model_short}${context_suffix}"
+sep_mid "$model_bg" "$ctx_bg"
+seg "$ctx_bg" "$fg_dark" "Ctx: ${used_fmt} (${pct}%)"
+sep_mid "$ctx_bg" "$project_bg"
+seg "$project_bg" "$fg_light" "${project}"
 
 if [ -n "$branch" ]; then
-  out=${out}$(sep_mid "$project_bg" "$branch_bg")
-  out=${out}$(seg "$branch_bg" "$fg_dark" "${git_mark} ${branch}")
-  out=${out}$(cap_right "$branch_bg")
+  sep_mid "$project_bg" "$branch_bg"
+  seg "$branch_bg" "$fg_dark" "${git_mark} ${branch}"
+  cap "$branch_bg" "$CAP_R"
 else
-  out=${out}$(cap_right "$project_bg")
+  cap "$project_bg" "$CAP_R"
 fi
 
 printf '%s\n' "$out"
