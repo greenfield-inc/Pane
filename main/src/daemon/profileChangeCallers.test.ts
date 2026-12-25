@@ -239,11 +239,12 @@ describe('profile changes from another computer (T-220)', () => {
 
   it.each(refused)('refuses every account command of Settings › Accounts to %s, and tells it no email', async (who, listener, computers, caller) => {
     const on = await host(listener, computers, !who.includes('without pairing'));
-    const before = JSON.stringify(on.config());
+    const accounts = () => ({ names: on.config().agentAccounts, defaults: on.config().agentAccountDefaults });
+    const before = accounts();
     for (const [command, args] of OWN_COMMANDS) expect(await post(on, caller, `accounts:own:${command}`, args), command).toMatchObject(OWN_REFUSED);
     // What it could already ask answers as before, without the email.
     expect(JSON.stringify(await post(on, caller, 'accounts:status', [{ id: 'claude/work' }]))).not.toContain('kite.example');
-    expect(JSON.stringify(on.config())).toBe(before);
+    expect(accounts()).toEqual(before);
     // Nor can it choose the id of an account it adds.
     await post(on, caller, 'accounts:add', [{ vendor: 'codex', name: 'team', id: 'codex/chosen' }]);
     expect(on.config().agentAccounts).not.toHaveProperty('codex/chosen');

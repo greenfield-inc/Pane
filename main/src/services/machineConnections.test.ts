@@ -626,7 +626,7 @@ describe('MachineConnections: which saved computers are yours (D-500)', () => {
     await expect(machines.run('teammate', typed)).rejects.toMatchObject({ code: 'MACHINE_ACCOUNTS_OWNER_ONLY' });
     await expect(machines.read('teammate', 'accounts:own:status', [{ id: 'claude/work' }])).rejects.toMatchObject({ code: 'MACHINE_READ_OWNER_ONLY' });
     expect(invokes.get('teammate')?.mock.calls.filter(([channel]) => String(channel).startsWith('accounts:'))).toEqual([]);
-    await expect(machines.run('studio', { type: 'account', action: 'for-tab', request: {} })).rejects.toMatchObject({ code: 'ERR_MACHINE_COMMAND_REFUSED' });
+    await expect(machines.run('studio', { type: 'account', action: 'for-tab', request: {} })).rejects.toMatchObject({ code: 'ERR_MACHINE_COMMAND_INVALID' });
   });
 
   it('marks a saved computer yours once it connects over its Tailscale route and Tailscale names this computer\'s login as its owner', async () => {

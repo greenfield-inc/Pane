@@ -47,31 +47,36 @@ interface ComputerAccounts {
 }
 
 async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded', profiles?: boolean, fixture: SessionFixtureOptions = {}, session: Partial<Parameters<typeof installSessionsFixture>[1][number]> = {}, others: Record<string, ComputerAccounts> = {}) {
-  await installSessionsFixture(page, [{ ...sessionFixture('shop', 'Shop launch', '', '', '2026-12-20T10:00:00.000Z'), ...session }], [], { initialConfig: { theme, ...(profiles !== undefined && { sessionProfilesEnabled: profiles }) }, ...fixture });
+  await installSessionsFixture(page, [{ ...sessionFixture('shop', 'Shop launch', '', '', '2026-12-20T10:00:00.000Z'), ...session }], [], { ...fixture, initialConfig: { theme, ...(profiles !== undefined && { sessionProfilesEnabled: profiles }), ...fixture.initialConfig } });
   await page.addInitScript(({ list, statuses, others }) => {
     window.computerAccounts = others;
     window.accountRuns = [];
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const emitChanged = (machineId: string) => (window as typeof window & { __paneTestElectronMock: { emitMachineEvent(event: MachineConnectionsEvent): void } }).__paneTestElectronMock.emitMachineEvent({ type: 'event', machineId, channel: 'accounts:changed', args: [] });
     let current = list;
     const listeners = new Set<() => void>();
-    const mock: Window['signInMock'] = { next: {}, first: {}, started: [], stopped: [], typed: '', tabs: [], opened: [], leftBehind: [], changed: () => listeners.forEach(listener => listener()) };
+    const mock: Window['signInMock'] = { next: {}, first: {}, started: [], stopped: [], typed: '', tabs: [], opened: [], leftBehind: [], changed: () => { listeners.forEach(listener => listener()); emitChanged('local'); } };
     window.signInMock = mock;
+    /** What a finished sign-in left its account at. */
+    const signedIn = new Map<string, AgentAccountStatus>();
     const answer = <T,>(data: T) => Promise.resolve({ success: true, data });
     Object.assign(window.electronAPI, { accounts: {
       list: () => answer(current),
       status: async (id: string) => {
         if (window.slowAccounts?.includes(id)) await new Promise<void>(resolve => { window.answerNow = resolve; });
-        return answer(Object.entries(statuses).find(([known]) => known === id)?.[1] ?? { state: 'signed-out' });
+        return answer(signedIn.get(id) ?? Object.entries(statuses).find(([known]) => known === id)?.[1] ?? { state: 'signed-out' });
       },
       add: (vendor: 'claude' | 'codex', name: string) => {
         const added = { id: `${vendor}/${name}` as const, vendor, name, isDefault: false, folder: `/made/up/${vendor}/${name}` };
         current = [...current, added];
+        mock.changed();
         return answer(added);
       },
       setDefault: (id: string) => {
         const vendor = id.split('/')[0];
         current = current.map(item => item.vendor === vendor ? { ...item, isDefault: item.id === id } : item);
         mock.changed();
-        return answer(true);
+        return answer({ id });
       },
       signIn: (id: string) => {
         mock.tabs.push(id);
@@ -82,6 +87,8 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
         return answer({ run: `run-${mock.started.length}`, state: 'starting', output: '', next: 0, ...mock.first });
       },
       readSignIn: (run: string, from: number) => {
+        const { status } = mock.next;
+        if (mock.next.state === 'done' && status) signedIn.set(mock.started.at(-1)?.split(' ')[0] ?? '', status);
         const output = mock.next.output ?? '';
         return answer({ run, state: 'starting', ...mock.next, output: output.slice(from), next: output.length });
       },
@@ -133,13 +140,11 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
         }
       }
       const there = window.computerAccounts[machineId];
-      // SAFETY: installElectronApiMock installs this controller before the app loads.
-      const changed = () => (window as typeof window & { __paneTestElectronMock: { emitMachineEvent(event: MachineConnectionsEvent): void } }).__paneTestElectronMock.emitMachineEvent({ type: 'event', machineId, channel: 'accounts:changed', args: [] });
       if (action === 'add' && !there.accounts.some(item => item.id === request.id)) there.accounts.push({ id: request.id, vendor: request.vendor, name: request.name, isDefault: false, folder: `/made/up/${request.id}` });
       if (action === 'rename') there.accounts = there.accounts.map(item => item.id === request.id ? { ...item, name: request.name } : item);
       if (action === 'remove') there.accounts = there.accounts.filter(item => item.id !== request.id);
       if (action === 'set-default') there.accounts = there.accounts.map(item => item.vendor === request.id.split('/')[0] ? { ...item, isDefault: item.id === request.id } : item);
-      if (['add', 'rename', 'remove', 'set-default'].includes(action)) changed();
+      if (['add', 'rename', 'remove', 'set-default'].includes(action)) emitChanged(machineId);
       if (action === 'left-behind') return result(machineId, answer([]));
       if (action === 'sign-in-start') return result(machineId, answer({ run: request.id, state: 'starting', output: '', next: 0 }));
       if (action === 'sign-in-read') {
@@ -228,7 +233,7 @@ test('the menu and Settings say of every account what is left, that it is being 
   await expect(menu.getByRole('menuitemradio', { name: 'spare Checking…' })).toBeVisible();
   await expect(menu.getByRole('menuitemradio', { name: 'studio Not known' })).toBeVisible();
   if (process.env.PANE_VERIFY_DIR) await page.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/accounts-menu-1.png` });
-  await page.evaluate(() => window.answerNow?.());
+  await page.evaluate(() => { window.slowAccounts = []; window.answerNow?.(); });
   await expect(menu.getByRole('menuitemradio', { name: /^spare Blocked until / })).toBeVisible();
   await expect(menu.getByRole('menuitemradio', { name: /personal/ })).toHaveAttribute('aria-checked', 'true');
   if (process.env.PANE_VERIFY_DIR) await page.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/accounts-menu-2.png` });
@@ -598,7 +603,7 @@ test('Add account names it once and signs in on each ticked computer in turn', a
   expect(await page.evaluate(() => window.signInMock.typed)).toBe('');
 
   await signInOn(page, 'studio-mini', { state: 'done', status: EMAIL('sam@other.example') });
-  await expect(step('studio-mini')).toContainText('That\'s a different login from This computer');
+  await expect(step('studio-mini')).toContainText('That\'s a different login from devbox');
   await expect(step('studio-mini')).toContainText('sam@other.example');
   await shot(page, 'other-login');
   await step('studio-mini').getByRole('button', { name: 'Keep it anyway' }).click();
@@ -614,7 +619,8 @@ test('Add account names it once and signs in on each ticked computer in turn', a
   await step('garage-mini').getByRole('button', { name: 'Keep it anyway' }).click();
   await expect(dialog).toContainText('Signed in on all 3 computers');
   await dialog.getByRole('button', { name: 'Done' }).click();
-  expect(await page.evaluate(() => window.accountRuns.filter(run => run.includes(' add ')))).toEqual(['local add kite', 'local add claude/kite', 'studio-mini add claude/kite', 'garage-mini add claude/kite']);
+  // garage-mini was started twice, and gets the same account both times.
+  expect(await page.evaluate(() => window.accountRuns.filter(run => run.includes(' add ')))).toEqual(['local add kite', 'local add claude/kite', 'studio-mini add claude/kite', 'garage-mini add claude/kite', 'garage-mini add claude/kite']);
 });
 
 test('Skip leaves a computer for later, with a Sign in button there', async ({ page }) => {
@@ -625,14 +631,14 @@ test('Skip leaves a computer for later, with a Sign in button there', async ({ p
   await page.getByLabel('Name it').fill('kite');
   await page.getByRole('button', { name: 'Continue to sign in' }).click();
   const dialog = page.getByRole('dialog', { name: 'Sign in to Claude Code: kite' });
-  await dialog.getByRole('button', { name: 'Skip This computer' }).click();
+  await dialog.getByRole('button', { name: 'Skip devbox' }).click();
   await signInOn(page, 'studio-mini', { state: 'done', status: EMAIL('alex@kite.example') });
   await expect(dialog).toContainText('Signed in on 1 of 2 computers');
   await expect(dialog).toContainText('alex@kite.example');
-  await expect(dialog.getByRole('button', { name: 'Sign in on This computer' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Sign in on devbox' })).toBeVisible();
   await shot(page, 'skipped');
   await dialog.getByRole('button', { name: 'Done' }).click();
-  await expect(on(page, 'local').getByRole('button', { name: 'Sign in to kite on This computer' })).toBeVisible();
+  await expect(on(page, 'local').getByRole('button', { name: 'Sign in to kite on devbox' })).toBeVisible();
 });
 
 test('a Session\'s account menu names its computer, and Manage accounts opens the page there', async ({ page }) => {

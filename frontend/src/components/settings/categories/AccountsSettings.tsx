@@ -41,7 +41,10 @@ export function AccountsSettings({ openAt }: { openAt?: string }) {
   const signingIn = useAccountsStore(state => state.signingIn);
   const local = computers.find(computer => computer.here);
   const localId = local?.id;
-  useEffect(() => { if (!signingIn && localId) void loadStatuses(localId); }, [signingIn, localId]);
+  useEffect(() => {
+    if (!signingIn || !localId) return;
+    return () => void loadStatuses(localId);
+  }, [signingIn, localId]);
 
   const makeDefault = (computer: AccountsComputer, account: AgentAccount) => {
     const accounts = accountsOn(computer.id);
@@ -119,18 +122,20 @@ export function AccountsSettings({ openAt }: { openAt?: string }) {
   );
 }
 
-/** Scrolls to the computer the page was opened at and outlines it for a moment, again once the lists above it have come in. */
+/** Outlines the computer the page was opened at for a moment, and keeps it in view meanwhile, as the lists and emails come in. */
 function useOutlined(openAt: string | undefined, computers: readonly AccountsComputer[]): string | undefined {
   const [outlined, setOutlined] = useState<string>();
   const listed = computers.some(computer => computer.id === openAt);
   const loading = computers.some(computer => computer.access === 'loading');
   useEffect(() => {
     if (!openAt || !listed) return;
-    document.querySelector(`[data-computer="${CSS.escape(openAt)}"]`)?.scrollIntoView({ block: 'nearest' });
     setOutlined(openAt);
     const timer = setTimeout(() => setOutlined(undefined), OUTLINE_MS);
     return () => clearTimeout(timer);
   }, [openAt, listed, loading]);
+  useEffect(() => {
+    if (outlined) document.querySelector(`[data-computer="${CSS.escape(outlined)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [outlined, computers]);
   return outlined;
 }
 
@@ -191,12 +196,11 @@ function ComputerVendor({ computer, where, accounts, missingElsewhere, onMakeDef
               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left enabled:hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive">
               <span className="flex w-[104px] flex-none items-center gap-2 text-[13px] text-text-secondary" aria-hidden="true">{index === 0 && <><span className="text-text-primary">{agentIdIcon(account.vendor, 'h-4 w-4')}</span>{label}</>}</span>
               <span className="flex h-4 w-4 flex-none items-center justify-center">{account.isDefault && <Check className="h-3.5 w-3.5 text-interactive" aria-hidden="true" />}</span>
-              <span className="flex min-w-0 flex-1 flex-col">
-                {/* Signed out, the button beside it says so. */}
-                <AccountRow account={account} status={signedOut && canChange ? undefined : status} said={!signedOut || !canChange} best={account.id === better} now={now} />
+              {/* Signed out, the button beside it says so. */}
+              <AccountRow account={account} status={signedOut && canChange ? undefined : status} said={!signedOut || !canChange} best={account.id === better} now={now} detail={<>
                 {status?.login && <span className="truncate text-xs text-text-tertiary" title={status.login.email} data-testid="account-email">{status.login.email}</span>}
                 {note && <span className="text-xs text-text-tertiary">{note}</span>}
-              </span>
+              </>} />
             </button>
             {canChange && <>
               {signedOut && <Button type="button" variant="secondary" size="sm" aria-label={`Sign in to ${account.name} on ${where}`} onClick={() => onSignIn(account)}>Sign in</Button>}

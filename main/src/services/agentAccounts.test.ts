@@ -34,8 +34,17 @@ elif grep -qs apiKeyHelper .claude/settings.json; then echo '{"loggedIn":true,"a
 elif [ -f "$dir/signed-in" ]; then printf '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","configDirectory":"%s"}' "$dir"
 else echo '{"loggedIn":false,"authMethod":"none"}'; exit 1; fi
 `;
+const CODEX_LIMITS = {
+  codex: { limitId: 'codex', secondary: { usedPercent: 59, windowDurationMins: 10_080, resetsAt: Date.parse('2026-12-28T17:00:00.000Z') / 1000 } },
+  codex_other: { limitId: 'codex_other', limitName: 'Other', primary: { usedPercent: 1, windowDurationMins: 300, resetsAt: null } },
+};
 const CODEX = `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "codex-cli 0.166.0"; exit 0; fi
+if [ "$1" = "app-server" ]; then echo asked >> "$HOME/asked"; while read -r line; do case "$line" in
+  *'"id":1'*) echo '{"id":1,"result":{}}';;
+  *account/read*) echo '{"id":2,"result":{"account":{"type":"chatgpt","email":"sam@team.example","planType":"plus"}}}';;
+  *rateLimits*) echo '{"id":3,"result":${JSON.stringify({ rateLimits: CODEX_LIMITS.codex, rateLimitsByLimitId: CODEX_LIMITS })}}';;
+esac; done; exit 0; fi
 if [ -f "\${CODEX_HOME:-$HOME/.codex}/signed-in" ]; then echo "Logged in using ChatGPT" >&2; else echo "Not logged in" >&2; exit 1; fi
 `;
 
@@ -516,19 +525,9 @@ describe('what the vendors\' tools say', () => {
   it.skipIf(process.platform === 'win32')('reads Codex\'s own 5 hours and week, not one model\'s, and asks again only after five minutes', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-accounts-codex-'));
     try {
-      const limits = {
-        codex: { limitId: 'codex', secondary: { usedPercent: 59, windowDurationMins: 10_080, resetsAt: Date.parse('2026-12-28T17:00:00.000Z') / 1000 } },
-        codex_other: { limitId: 'codex_other', limitName: 'Other', primary: { usedPercent: 1, windowDurationMins: 300, resetsAt: null } },
-      };
-      fs.writeFileSync(path.join(root, 'codex'), CODEX.replace('if [ -f', `if [ "$1" = "app-server" ]; then echo asked >> "$HOME/asked"; while read -r line; do case "$line" in
-  *'"id":1'*) echo '{"id":1,"result":{}}';;
-  *account/read*) echo '{"id":2,"result":{"account":{"type":"chatgpt","email":"sam@team.example","planType":"plus"}}}';;
-  *rateLimits*) echo '{"id":3,"result":${JSON.stringify({ rateLimits: limits.codex, rateLimitsByLimitId: limits })}}';;
-esac; done; exit 0; fi
-if [ -f`), { mode: 0o700 });
       fs.mkdirSync(path.join(root, '.codex'));
       fs.writeFileSync(path.join(root, '.codex', 'signed-in'), '');
-      fs.writeFileSync(path.join(root, '.bash_profile'), `export PATH="${root}:$PATH"\n`);
+      fs.writeFileSync(path.join(root, '.bash_profile'), `export PATH="${bin}:$PATH"\n`);
       for (const [name, value] of Object.entries({ HOME: root, PANE_DIR: root, SHELL: '/bin/bash', CODEX_HOME: undefined })) vi.stubEnv(name, value);
       const configManager = new ConfigManager();
       vi.spyOn(configManager, 'getPreferredShell').mockReturnValue('auto');
