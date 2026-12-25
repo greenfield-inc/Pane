@@ -48,7 +48,7 @@ export const LANES = [
   ] } },
   { workflow: 'quality.yml', job: 'main-tests', run: 'pnpm --filter main exec vitest run --shard', list: { vitest: 'main' } },
   { workflow: 'quality.yml', job: 'cross-os-main-tests', run: 'pnpm --filter main exec vitest run --shard', list: { vitest: 'main' } },
-  { workflow: 'quality.yml', job: 'typecheck-lint', list: { named: ['scripts/ci-gate.test.mjs', 'scripts/ci-timings.test.mjs', 'scripts/pre-push.test.mjs', 'scripts/ci-test-inventory.test.mjs', 'scripts/playwright-shard.test.mjs', 'scripts/todo-key-lint.test.mjs', 'scripts/lint-disable-hygiene.test.mjs', 'scripts/pane-lint-rules.test.mjs', 'scripts/check-repo-budgets.test.mjs', 'scripts/ci-asc-build-number.test.mjs', 'scripts/ci-asc-testflight.test.mjs', 'scripts/ci-asc-app-store.test.mjs', 'scripts/ci-ios-release-plan.test.mjs', 'scripts/ci-asc-key-check.test.mjs', 'scripts/verify-chat-adapters.test.mjs', 'scripts/electron-sqlite.test.mjs'] } },
+  { workflow: 'quality.yml', job: 'typecheck-lint', list: { named: ['scripts/ci-affected.test.mjs', 'scripts/ci-gate.test.mjs', 'scripts/ci-timings.test.mjs', 'scripts/pre-push.test.mjs', 'scripts/ci-test-inventory.test.mjs', 'scripts/playwright-shard.test.mjs', 'scripts/todo-key-lint.test.mjs', 'scripts/lint-disable-hygiene.test.mjs', 'scripts/pane-lint-rules.test.mjs', 'scripts/check-repo-budgets.test.mjs', 'scripts/ci-asc-build-number.test.mjs', 'scripts/ci-asc-testflight.test.mjs', 'scripts/ci-asc-app-store.test.mjs', 'scripts/ci-ios-release-plan.test.mjs', 'scripts/ci-asc-key-check.test.mjs', 'scripts/verify-chat-adapters.test.mjs', 'scripts/electron-sqlite.test.mjs'] } },
   { workflow: 'quality.yml', job: 'functional-smoke-browser', run: 'scripts/playwright-shard.mjs --config=playwright.ci.minimal.config.ts', list: { playwright: 'playwright.ci.minimal.config.ts' } },
   { workflow: 'quality.yml', job: 'functional-smoke-stabilizing', run: 'playwright test --config=playwright.ci.stabilizing.config.ts', list: { playwright: 'playwright.ci.stabilizing.config.ts' }, stabilizing: STABILIZING },
   { workflow: 'quality.yml', job: 'functional-smoke-webgl', run: 'playwright test --config=playwright.ci.webgl.config.ts', list: { playwright: 'playwright.ci.webgl.config.ts' } },
@@ -195,7 +195,7 @@ function resolveLanes(trackedFiles) {
 }
 
 function main() {
-  const [command] = process.argv.slice(2);
+  const [command = 'check'] = process.argv.slice(2);
   if (command !== 'check' && command !== 'list') throw new Error(`Unknown command ${command ?? '(none)'}. Use \`check\` or \`list\`.`);
   const tracked = sh('git', ['ls-files', '-z']).split('\0').filter(Boolean);
   const testFiles = tracked.filter((file) => TEST_FILE_PATTERNS.some((pattern) => pattern.test(file)));
