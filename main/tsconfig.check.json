@@ -1,6 +1,7 @@
-// Type checking with bun check (TypeScript 7). tsconfig.json stays the build
-// config for TypeScript 5, which still emits dist; TypeScript 7 dropped
-// `moduleResolution: node` and no longer infers rootDir.
+// Type checking with bun check (TypeScript 7), and the base of the build config
+// (tsconfig.build.json). tsconfig.json stays for TypeScript 5, which editors and
+// `tsc -w` use; TypeScript 7 dropped `moduleResolution: node` and no longer
+// infers rootDir.
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {

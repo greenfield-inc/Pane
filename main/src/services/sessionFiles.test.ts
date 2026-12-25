@@ -26,8 +26,10 @@ describe('listSessionFiles on a slow disk', () => {
   });
   afterEach(async () => {
     await vi.runAllTimersAsync();
-    vi.restoreAllMocks();
+    // Real timers first: restoring mocks puts back every spy this worker ever made, and one on setTimeout
+    // from another file would make useRealTimers delete it.
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   /** The answers, and how long the slowest took. */
