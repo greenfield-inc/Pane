@@ -1,0 +1,37 @@
+name: Reuse the pane-direct helper
+description: >-
+  Sets up Rust, then restores the pane-direct helper (direct/) an earlier run
+  built from the same source. Run it before packaging. For the package checks
+  on pull requests only: release builds always compile the helper.
+# Compiling the helper took 214 s of a 540 s Windows ARM64 build and about 120 s
+# of each Linux package build. scripts/build-pane-direct.js reads
+# PANE_DIRECT_CACHE_DIR: it takes the helper from there, or builds it and leaves
+# a copy. The key names everything the helper is built from (its source and lock
+# file, the build script, the Rust version, the runner's OS image), so a change
+# to any of them compiles it again.
+inputs:
+  target:
+    description: The platform and arch to build for, as scripts/build-pane-direct.js names them, such as win32-arm64.
+    required: true
+outputs:
+  cache-hit:
+    description: true when the helper came from the cache.
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Set up Rust
+      id: rust
+      shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal && rustup default stable
+        echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+        echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
+        echo "PANE_DIRECT_CACHE_DIR=$RUNNER_TEMP/pane-direct-cache" >> "$GITHUB_ENV"
+
+    - name: Restore the helper
+      id: cache
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/pane-direct-cache
+        key: pane-direct-${{ steps.rust.outputs.image }}-${{ inputs.target }}-rust${{ steps.rust.outputs.version }}-${{ hashFiles('direct/**', 'scripts/build-pane-direct.js') }}

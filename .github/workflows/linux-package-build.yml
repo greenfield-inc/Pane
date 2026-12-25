@@ -17,6 +17,7 @@ on:
       - '.github/workflows/build.yml'
       - '.github/workflows/nightly-release.yml'
       - '.github/workflows/linux-package-build.yml'
+      - '.github/actions/pane-direct-cache/**'
   workflow_dispatch:
 
 # A new push to a PR cancels that PR's in-flight build. A manual run gets its
@@ -53,9 +54,12 @@ jobs:
         run: |
           echo 'CFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
           echo 'CXXFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
-      # afterPack builds the pane-direct helper (direct/) for each packaged arch.
-      - name: Set up Rust
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+      # afterPack builds the pane-direct helper (direct/) for each packaged arch,
+      # or takes the one an earlier run built from the same source.
+      - name: Reuse the pane-direct helper
+        uses: ./.github/actions/pane-direct-cache
+        with:
+          target: linux-${{ matrix.arch }}
       - run: pnpm install --frozen-lockfile
       - run: node --test scripts/test-packaged-native-architecture.js
       - name: Build native ${{ matrix.arch }} Linux packages

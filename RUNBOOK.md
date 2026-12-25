@@ -91,7 +91,11 @@ computers (`direct/`). `scripts/after-pack.js` builds it in release mode for eac
 packaged platform and arch (`scripts/build-pane-direct.js`, which adds the Rust
 target with rustup) and copies it into the app's resources folder, where main
 finds it. A universal macOS app merges the two copies. Every packaging job
-installs the stable Rust toolchain first, and CI fails without it. A local
+installs the stable Rust toolchain first, and CI fails without it. The pull
+request package checks (`windows-arm64-build.yml`, `linux-package-build.yml`)
+reuse a helper an earlier run built from the same source, with the same Rust
+version and runner image (`.github/actions/pane-direct-cache`);
+`pane-direct-cache.yml` builds it on `main`. Releases always compile it. A local
 package build without cargo warns and leaves the helper out, so its linked
 computers connect through the relay only.
 
