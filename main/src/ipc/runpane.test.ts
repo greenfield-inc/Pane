@@ -4007,6 +4007,21 @@ describe('runpane IPC handlers', () => {
       expect(written).toEqual([notice]);
     });
 
+    it('does not press Enter on a different paste badge than the one Pane staged', async () => {
+      vi.useFakeTimers();
+      const written = tab(() => claude('[Pasted text #2 +5 lines]'));
+      const pending = submitOnlyToAgent(
+        terminalPanel.id,
+        () => createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: notice }]),
+        () => true,
+        true,
+        '[Pasted text #1 +2 lines]',
+      );
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(await pending).toMatchObject({ ok: false });
+      expect(written).toEqual([]);
+    });
+
     it('sends a multi-line reply already staged in Claude from its paste badge without typing it twice', async () => {
       vi.useFakeTimers();
       const reply = 'reply: Q-1 → "line one\nline two" (by you)';

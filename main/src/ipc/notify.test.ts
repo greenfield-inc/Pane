@@ -1455,8 +1455,9 @@ describe('typeIntoLocalTab', () => {
     } as const;
     const draw = (composer: string) => `────\n❯ ${composer}\n────\n  ? for shortcuts`;
 
-    const setup = (initialComposer: string) => {
+    const setup = (initialComposer: string, { replyText = reply, renderFor = (input: string) => input }: { replyText?: string; renderFor?: (input: string) => string } = {}) => {
       let composer = initialComposer;
+      let shown = initialComposer;
       let screen: string | undefined;
       let readBack: 'in-composer' | 'taken' = 'in-composer';
       const typed: string[] = [];
@@ -1467,6 +1468,7 @@ describe('typeIntoLocalTab', () => {
         if (composer !== '') return { ok: false, inputBytes: 0 };
         typed.push(input);
         composer = input;
+        shown = renderFor(input);
         if (readBack === 'taken') return { ok: true, inputBytes: Buffer.byteLength(input), delivery: { state: 'taken', evidence: 'transcript' } };
         return { ok: false, inputBytes: Buffer.byteLength(input), delivery: { state: 'in-composer', evidence: 'screen' } };
       });
@@ -1476,14 +1478,14 @@ describe('typeIntoLocalTab', () => {
       vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(true);
       vi.spyOn(terminalPanelManager, 'getTerminalSnapshot').mockImplementation(() => ({
         initialized: true, scrollbackBuffer: '', alternateScreenBuffer: '', isAlternateScreen: true,
-        agentType: 'claude', activityStatus: 'idle', lastActivityTime: '', screenText: screen ?? draw(composer),
+        agentType: 'claude', activityStatus: 'idle', lastActivityTime: '', screenText: screen ?? draw(shown),
       }));
       return {
         typed,
-        setComposer: (text: string) => { composer = text; screen = undefined; },
+        setComposer: (text: string) => { composer = text; shown = text; screen = undefined; },
         setScreen: (text: string | undefined) => { screen = text; },
         readBack: (state: 'in-composer' | 'taken') => { readBack = state; },
-        send: () => typeIntoLocalTab(registry, panelId, reply),
+        send: () => typeIntoLocalTab(registry, panelId, replyText),
       };
     };
 
@@ -1545,6 +1547,25 @@ describe('typeIntoLocalTab', () => {
       tab.setComposer('');
       expect(await tab.send()).toBe('delivered');
       expect(tab.typed).toEqual([reply]);
+    });
+
+    it('does not take the person\'s different paste badge for the staged reply', async () => {
+      const multiLine = 'reply: Q-1 → "line one\nline two" (by you)';
+      const tab = setup('', {
+        replyText: multiLine,
+        renderFor: input => input.includes('\n') ? '[Pasted text #1 +2 lines]' : input,
+      });
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([multiLine]);
+
+      tab.setComposer('[Pasted text #2 +5 lines]');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([multiLine]);
+
+      tab.setComposer('');
+      tab.readBack('taken');
+      expect(await tab.send()).toBe('delivered');
+      expect(tab.typed).toEqual([multiLine, multiLine]);
     });
   });
 });

@@ -19,7 +19,7 @@ import { databaseService } from '../services/database';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { composerFor, composerStateFor, submitOnlyToAgent } from './runpane';
-import { detectAgentFromScreen, hasReadableComposer } from '../services/agents/agentScreenSignature';
+import { detectAgentFromScreen, hasReadableComposer, readComposerHeldText, readPasteBadge } from '../services/agents/agentScreenSignature';
 import { NotifyService } from '../services/notify/notifyService';
 import { ASKING_TAB_CLOSED, cardsOnStatus } from '../services/notify/notifyQueue';
 import { readingMachines } from '../daemon/readingMachines';
@@ -412,7 +412,20 @@ function askerPaneGone(database: NotifyServices['databaseService'], item: Notify
 const CHAT_START_MS = 1_500;
 const CHAT_POLL_MS = 100;
 
-const stagedTabText = new Map<string, string>();
+const stagedTabText = new Map<string, { text: string; badge?: string }>();
+
+/** The exact paste badge Pane's staging left in this tab's composer, when it left one. */
+function observedStagedBadge(panelId: string): string | undefined {
+  const snapshot = terminalPanelManager.getTerminalSnapshot(panelId);
+  const screen = snapshot?.screenText;
+  if (!screen) return undefined;
+  const agentType = snapshot.agentType ?? detectAgentFromScreen(screen);
+  const held = readComposerHeldText(screen, agentType, {
+    typedText: terminalPanelManager.getInputScreenText(panelId),
+    ghostText: terminalPanelManager.getGhostScreenText(panelId),
+  });
+  return held === undefined ? undefined : readPasteBadge(held);
+}
 
 function stagedInComposer(panelId: string, result: { inputBytes?: number; delivery?: { state?: string } }): boolean {
   if (result.delivery?.state === 'in-composer') return true;
@@ -439,8 +452,10 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     return 'gone';
   }
   let alreadyStaged = false;
-  if (panel.type !== 'chat' && stagedTabText.get(panelId) === text) {
-    const shows = composerStateFor(panelId, text, true);
+  let expectedBadge: string | undefined;
+  const staged = panel.type === 'chat' ? undefined : stagedTabText.get(panelId);
+  if (staged?.text === text) {
+    const shows = composerStateFor(panelId, text, true, staged.badge);
     if (shows === 'empty') {
       stagedTabText.delete(panelId);
       return 'delivered';
@@ -453,6 +468,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
       return 'busy';
     }
     alreadyStaged = true;
+    expectedBadge = staged.badge;
   }
   if (panel.type === 'chat') {
     if (getChatTabManager().isRemovedAutopilotTab(panelId)) return 'gone';
@@ -473,7 +489,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
     if (wanted?.() === false) return 'busy';
     const guard = wanted ?? (() => true);
-    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, guard, alreadyStaged)),
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, guard, alreadyStaged, expectedBadge)),
       boundary.object({
         ok: boundary.optional(boundary.boolean),
         operationId: boundary.optional(boundary.string),
@@ -481,7 +497,9 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
         delivery: boundary.optional(boundary.object({ state: boundary.optional(boundary.string) })),
       }));
     if (result?.ok === false) {
-      if (panel.type !== 'chat' && stagedInComposer(panelId, result)) stagedTabText.set(panelId, text);
+      if (panel.type !== 'chat' && stagedInComposer(panelId, result)) {
+        stagedTabText.set(panelId, { text, badge: observedStagedBadge(panelId) });
+      }
       return 'busy';
     }
     stagedTabText.delete(panelId);

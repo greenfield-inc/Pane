@@ -163,6 +163,12 @@ export function hasReadableComposer(agent: string): boolean {
 const PASTE_MARKER = /^\[Pasted (?:text #\d+(?: \+\d+ lines)?|Content \d+ chars)\]$/iu;
 const lettersAndDigits = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, '');
 
+/** The exact paste badge in `held`, if it is one: `[Pasted text #1 +2 lines]`. */
+export function readPasteBadge(held: string): string | undefined {
+  const trimmed = held.trim();
+  return PASTE_MARKER.test(trimmed) ? trimmed : undefined;
+}
+
 /**
  * The text held in a readable Claude or Codex composer: '' when it is empty, undefined when there is
  * no composer to read (a menu, a full-screen view, an agent Pane cannot read).
@@ -190,7 +196,8 @@ export type ComposerReadState = 'empty' | 'holds' | 'replaced' | 'unreadable';
 /**
  * Whether a Claude or Codex composer is empty, holds exactly `message` however it wraps, holds
  * different text (`replaced`), or cannot be read (`unreadable`). `justTyped` also takes the agent's
- * paste marker for `message`, which only the one who just typed into an empty composer can know.
+ * paste marker for `message`, which only the one who just typed into an empty composer can know;
+ * `expectedBadge` narrows that to the exact badge Pane saw when it staged the text.
  */
 export function readComposerState(
   message: string | undefined,
@@ -198,13 +205,17 @@ export function readComposerState(
   agentType: CliAgentType | undefined,
   layers: ComposerScreenLayers,
   justTyped: boolean,
+  expectedBadge?: string,
 ): ComposerReadState {
   const held = readComposerHeldText(text, agentType, layers);
   if (held === undefined) return 'unreadable';
   if (held === '') return 'empty';
   if (message === undefined) return 'replaced';
   if (lettersAndDigits(held) === lettersAndDigits(message)) return 'holds';
-  if (justTyped && PASTE_MARKER.test(held.trim())) return 'holds';
+  if (justTyped) {
+    const badge = readPasteBadge(held);
+    if (badge !== undefined && (expectedBadge === undefined || badge === expectedBadge)) return 'holds';
+  }
   return 'replaced';
 }
 

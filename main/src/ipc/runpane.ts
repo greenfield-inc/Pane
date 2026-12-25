@@ -575,16 +575,17 @@ const lockListRequestSchema = boundary.object({
 });
 
 /** Panels where a submit in flight is an owed answer: it is written only while an agent, not Pane's shell, has the foreground. */
-const agentOnlySubmits = new Map<string, { wanted?: () => boolean; alreadyStaged: boolean }>();
+const agentOnlySubmits = new Map<string, { wanted?: () => boolean; alreadyStaged: boolean; expectedBadge?: string }>();
 
 /**
  * Runs `submit` (a `runpane:panels:submit` to `panelId`) so it writes nothing once Pane's own shell has the foreground (F-7).
  * With `wanted`, a Claude or Codex tab also gets Enter only while `wanted()` holds and its composer shows
  * exactly the text Pane typed: never a menu, where Enter picks an option, and never the person's text.
  * `alreadyStaged` says Pane staged that exact text in this composer on an earlier try, so its paste badge counts as the text.
+ * `expectedBadge` is the badge that earlier staging left; a different one is the person's own paste.
  */
-export async function submitOnlyToAgent<T>(panelId: string, submit: () => Promise<T>, wanted?: () => boolean, alreadyStaged = false): Promise<T> {
-  agentOnlySubmits.set(panelId, { wanted, alreadyStaged });
+export async function submitOnlyToAgent<T>(panelId: string, submit: () => Promise<T>, wanted?: () => boolean, alreadyStaged = false, expectedBadge?: string): Promise<T> {
+  agentOnlySubmits.set(panelId, { wanted, alreadyStaged, expectedBadge });
   try {
     return await submit();
   } finally {
@@ -606,23 +607,26 @@ function readableComposerScreen(panelId: string) {
  * What this Claude or Codex tab's composer shows right now, next to the text Pane would send:
  * unreadable when there is no screen, a blocked menu, or no composer to read.
  */
-export function composerStateFor(panelId: string, message: string | undefined, justTyped = false): ComposerReadState {
+export function composerStateFor(panelId: string, message: string | undefined, justTyped = false, expectedBadge?: string): ComposerReadState {
   const read = readableComposerScreen(panelId);
   if (!read) return 'unreadable';
   return readComposerState(message, read.screen, read.agentType, {
     typedText: terminalPanelManager.getInputScreenText(panelId),
     ghostText: terminalPanelManager.getGhostScreenText(panelId),
-  }, justTyped);
+  }, justTyped, expectedBadge);
 }
 
-/** What this Claude or Codex tab's composer shows right now, next to the text Pane would send (readComposerFor). */
-export function composerFor(panelId: string, message: string | undefined, justTyped = false): 'empty' | 'holds' | 'other' {
+/** What this Claude or Codex tab's composer shows right now, next to the text Pane would send (readComposerState). */
+export function composerFor(panelId: string, message: string | undefined, justTyped = false, expectedBadge?: string): 'empty' | 'holds' | 'other' {
   const read = readableComposerScreen(panelId);
   if (!read) return 'other';
-  return readComposerFor(message, read.screen, read.agentType, {
+  const layers = {
     typedText: terminalPanelManager.getInputScreenText(panelId),
     ghostText: terminalPanelManager.getGhostScreenText(panelId),
-  }, justTyped);
+  };
+  if (expectedBadge === undefined) return readComposerFor(message, read.screen, read.agentType, layers, justTyped);
+  const state = readComposerState(message, read.screen, read.agentType, layers, justTyped, expectedBadge);
+  return state === 'empty' || state === 'holds' ? state : 'other';
 }
 
 export function registerRunpaneHandlers(
@@ -2190,14 +2194,15 @@ export function registerRunpaneHandlers(
       const claim = agentOnlySubmits.get(panel.id);
       const wanted = claim?.wanted;
       const alreadyStaged = claim?.alreadyStaged === true;
+      const expectedBadge = alreadyStaged ? claim?.expectedBadge : undefined;
       let mayPressEnter: (() => boolean) | undefined;
       let staged: Pick<StagedComposerText, 'inputBytes'> = { inputBytes: 0 };
       if (wanted) {
-        const shows = composerFor(panel.id, stagedInput, alreadyStaged);
+        const shows = composerFor(panel.id, stagedInput, alreadyStaged, expectedBadge);
         if (shows === 'other' || !wanted()) return blocked('The composer is not empty, or this message is no longer wanted; no input was sent.');
         // Text an earlier try left there is sent, never typed twice.
         if (shows === 'empty') staged = await stageComposerText(panel, agentType, stagedInput);
-        const ready = () => composerFor(panel.id, stagedInput, alreadyStaged || shows === 'empty') === 'holds' && wanted();
+        const ready = () => composerFor(panel.id, stagedInput, alreadyStaged || shows === 'empty', shows === 'empty' ? undefined : expectedBadge) === 'holds' && wanted();
         for (let waited = 0; !ready() && waited < CODEX_PASTE_ECHO_TIMEOUT_MS; waited += DEFAULT_COMPOSER_VERIFY_INTERVAL_MS) await sleep(DEFAULT_COMPOSER_VERIFY_INTERVAL_MS);
         mayPressEnter = ready;
       } else {
