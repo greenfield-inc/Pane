@@ -10,9 +10,10 @@ removeTempDirs();
 
 describe('profile sync: Pane\'s own plugins', () => {
   /** Really installed on each: an installed copy names its own folder, so one can't stand in for another. */
-  const installPanePlugins = (...computers: Computer[]) => Promise.all(
-    computers.map(({ paneDir }) => installBundledAgentFarm({ paneDir, bundle, log: () => undefined })),
-  );
+  const installPanePlugins = async (...computers: Computer[]) => {
+    // One after the other: side by side takes as long, and starves the test files running beside this one.
+    for (const { paneDir } of computers) await installBundledAgentFarm({ paneDir, bundle, log: () => undefined });
+  };
 
   it('syncs a display override on a Pane plugin without making it edited, and an edit of one as yours', async () => {
     const a = computer('studio', 'a-id');
