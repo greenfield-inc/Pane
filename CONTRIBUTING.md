@@ -165,9 +165,9 @@ wrong runtime, not that your change broke something.
 The build for Electron is compiled from source, because none can be downloaded
 for this Electron version. That takes minutes, so it happens once per computer:
 `scripts/electron-sqlite.mjs` keeps a copy in your user cache folder, and
-`pnpm install` and `pnpm electron:rebuild` in any worktree reuse it. A new
-Electron or SQLite version gets its own copy. To compile again, delete the
-folder that `pnpm electron:rebuild` prints and `build/` in the SQLite package.
+`pnpm install`, `pnpm dev` and `pnpm electron:rebuild` in any worktree reuse it.
+A new Electron or SQLite version, or other compiler flags, get their own copy.
+`pnpm electron:rebuild --force` compiles again and replaces the copy.
 
 ## Tests
 
