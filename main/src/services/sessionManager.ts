@@ -21,6 +21,7 @@ import { isCliAgentType, resolveAgentTypeFromCommand } from './agents/agentIdent
 import { resolveResumeId } from './agents/agentResume';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
+import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
 
 interface CreateSessionOptions {
   detached?: boolean;
@@ -1596,7 +1597,7 @@ export class SessionManager extends EventEmitter {
   /** A project's Panes, or the project-less Session orchestrator owners when `projectId` is null. */
   getResumableSessions(projectId: number | null): ResumableSession[] {
     const dbSessions = projectId === null
-      ? this.db.getAllSessions(undefined, { includeHidden: true }).filter(session => session.project_id === null && isOrchestrationInternalSessionId(session.id))
+      ? this.db.getAllSessions(undefined, { includeHidden: true }).filter(session => session.project_id === null && session.id !== PANE_CHAT_SESSION_ID && isOrchestrationInternalSessionId(session.id))
       : this.db.getAllSessions(projectId);
     const interruptedSessions = dbSessions.filter(s => s.status === 'interrupted');
 
