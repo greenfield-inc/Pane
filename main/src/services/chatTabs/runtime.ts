@@ -39,6 +39,11 @@ export interface ChatTabRuntimeOptions {
   /** Advertise text-only follow-ups to agents that support ACP's draft capability. */
   promptSuggestions?: boolean;
   onApprovedOnce?: (request: RequestPermissionRequest) => void;
+  /**
+   * The command is an adapter that runs the agent as its own child process (claude-agent-acp runs
+   * `claude`, codex-acp runs `codex app-server`), so an adapter left without one has lost its agent.
+   */
+  agentAsChild?: boolean;
 }
 
 /** ACP's JSON-RPC code for "authentication required". */
@@ -158,6 +163,8 @@ export class ChatTabRuntime {
   private early: SessionNotification[] = [];
   private stopping = false;
   private sequence = 0;
+  /** Undefined until a process table read tells whether the adapter runs its agent as a child. */
+  private agentChildSeen: boolean | undefined;
 
   constructor(private readonly options: ChatTabRuntimeOptions) {
     this.process = new AgentProcess(options.command);
@@ -302,6 +309,7 @@ export class ChatTabRuntime {
     } finally { this.opening = false; }
     this.sessionId = response.sessionId;
     this.configOptions = response.configOptions ?? [];
+    this.noteAgentChild();
     for (const params of this.early.splice(0)) this.receive(params);
     this.options.onState();
     return response;
@@ -319,6 +327,7 @@ export class ChatTabRuntime {
       throw chatFailure(error, decodeOptionalBoundary(error, rpcError)?.code === RESOURCE_NOT_FOUND ? { code: 'CHAT_CONVERSATION_NOT_FOUND', next: 'Press Restart.' } : undefined);
     }).finally(() => { this.opening = false; });
     this.configOptions = response.configOptions ?? [];
+    this.noteAgentChild();
     this.options.onState();
     return response;
   }
@@ -457,6 +466,36 @@ export class ChatTabRuntime {
     const exited = await Promise.race([this.process.exited.then(() => true), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), ms); })]);
     if (timer) clearTimeout(timer);
     return exited;
+  }
+
+  /**
+   * The adapter is alive but the agent process it ran has exited, as when a stray `pkill` ends
+   * `claude` and claude-agent-acp lives on, failing every prompt (#1948). Only for an adapter
+   * that was seen running its agent; one whose process table can't be read is taken as healthy.
+   */
+  async agentGone(): Promise<boolean> {
+    if (!this.options.agentAsChild || !this.isAlive()) return false;
+    if (this.agentChildSeen === undefined) {
+      // The baseline was unreadable (or has not landed): try again rather than deciding for the run.
+      const baseline = await this.process.children();
+      if (!baseline) return false;
+      this.agentChildSeen = baseline.length > 0;
+      // Whatever it holds now is the baseline: with an agent it is healthy, without one it has none to lose.
+      return false;
+    }
+    if (!this.agentChildSeen) return false;
+    const children = await this.process.children();
+    return children?.length === 0 && this.isAlive();
+  }
+
+  private noteAgentChild(): void {
+    if (!this.options.agentAsChild) return;
+    // `query()` in claude-agent-acp spawns `claude` as the session opens; one snapshot then is the baseline.
+    void this.process.children().then(children => {
+      if (!children) return;
+      if (children.length > 0) this.agentChildSeen = true;
+      else this.agentChildSeen ??= false;
+    }, () => undefined);
   }
 
   private setSuggestion(text: string | undefined): void {
