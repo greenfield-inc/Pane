@@ -188,9 +188,10 @@ export async function takeUpdateRestoreResult({ sessionManager, databaseService,
   const note = takeRestoreNote(getAppDirectory());
   if (!note) return null;
 
-  const sessionIds = databaseService.getAllProjects()
-    .flatMap(project => sessionManager.getResumableSessions(project.id))
-    .map(session => session.sessionId);
+  const sessionIds = [...new Set([
+    ...databaseService.getAllProjects().flatMap(project => sessionManager.getResumableSessions(project.id)),
+    ...sessionManager.getResumableSessions(null),
+  ].map(session => session.sessionId))];
   let panesFailed: number;
   try {
     panesFailed = (await sessionManager.resumeInterruptedSessions(sessionIds)).failedSessionIds.length;
