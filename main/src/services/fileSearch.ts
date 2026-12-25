@@ -38,18 +38,21 @@ const UNWRITABLE = /["\x00-\x1f\x7f-\x9f\u2028\u2029\ufffd]/;
  */
 export class FileSearch {
   private readonly lists = new Map<string, Listing>();
-  /** The newest search of each folder and kind: an older one still ranking gives way, so overlapping searches never queue on the main process. */
+  /** The newest search of each folder, scope and mode: an older one still ranking gives way, so overlapping searches never queue on the main process. */
   private readonly newest = new Map<string, number>();
   private searches = 0;
 
   /**
    * `fuzzy: false` leaves out names that only hold the query's letters in order (a search box, unlike a menu).
    * `fresh` lists the folder again for this search, as an empty query does.
+   * `scope` separates callers that share a folder (the Files tab and the @ menu), so one never cancels
+   * the other's overlapping search; searches in the same scope and fuzzy mode still cancel older ones.
    */
-  async search(folder: SearchFolder, query: string, limit: number, options: { fuzzy?: boolean; fresh?: boolean } = {}): Promise<ChatTabFile[]> {
+  async search(folder: SearchFolder, query: string, limit: number, options: { fuzzy?: boolean; fresh?: boolean; scope?: string } = {}): Promise<ChatTabFile[]> {
     const wanted = normalizeSearchQuery(query).replaceAll('\\', '/');
     const root = folder.pathResolver.toFileSystem(folder.storedPath);
-    const kind = `${options.fuzzy === false ? 'exact' : 'fuzzy'}\0${root}`;
+    const mode = options.fuzzy === false ? 'exact' : 'fuzzy';
+    const kind = options.scope === undefined ? `${mode}\0${root}` : `${options.scope}\0${mode}\0${root}`;
     const id = ++this.searches;
     this.newest.set(kind, id);
     const stale = () => this.newest.get(kind) !== id;

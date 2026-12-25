@@ -15,8 +15,8 @@ const write = async (file: string, text = '') => {
   await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
   await fs.writeFile(path.join(root, file), text);
 };
-const find = async (query: string, options: { walk?: boolean; limit?: number; fuzzy?: boolean; fresh?: boolean } = {}) =>
-  (await search.search({ storedPath: root, pathResolver: new PathResolver({ path: root }), commandRunner: new CommandRunner({ path: root }), walk: options.walk }, query, options.limit ?? 80, { fuzzy: options.fuzzy, fresh: options.fresh }))
+const find = async (query: string, options: { walk?: boolean; limit?: number; fuzzy?: boolean; fresh?: boolean; scope?: string } = {}) =>
+  (await search.search({ storedPath: root, pathResolver: new PathResolver({ path: root }), commandRunner: new CommandRunner({ path: root }), walk: options.walk }, query, options.limit ?? 80, { fuzzy: options.fuzzy, fresh: options.fresh, scope: options.scope }))
     .map(file => file.isDirectory ? `${file.path}/` : file.path);
 
 beforeEach(async () => {
@@ -92,6 +92,24 @@ describe('a worktree', () => {
     for (let index = 0; index < 3000; index += 1) await write(`many/file-${index}.ts`);
     await find('');
     const [older, newer] = await Promise.all([find('file-1'), find('file-29')]);
+    expect(older).toEqual([]);
+    expect(newer[0]).toBe('many/file-29.ts');
+  });
+
+  it('keeps overlapping Files tab and @ menu searches apart, and still cancels within one surface', async () => {
+    for (let index = 0; index < 3000; index += 1) await write(`many/file-${index}.ts`);
+    await find('');
+    const [files, menu] = await Promise.all([
+      find('file-1', { fuzzy: true, scope: 'files' }),
+      find('file-29', { fuzzy: true, scope: 'chat-tab' }),
+    ]);
+    expect(files[0]).toBe('many/file-1.ts');
+    expect(menu[0]).toBe('many/file-29.ts');
+
+    const [older, newer] = await Promise.all([
+      find('file-1', { fuzzy: true, scope: 'files' }),
+      find('file-29', { fuzzy: true, scope: 'files' }),
+    ]);
     expect(older).toEqual([]);
     expect(newer[0]).toBe('many/file-29.ts');
   });

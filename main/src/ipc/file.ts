@@ -868,7 +868,7 @@ export function registerFileHandlers(
       const files = leavesFolder(pattern) ? [] : await fileSearch.search(
         { storedPath: storedDir, pathResolver, commandRunner, walk: !!request.sessionId && isOrchestrationInternalSessionId(request.sessionId) },
         // The Files tab's search box: names that hold the text, listed fresh each time; fuzzy adds its letters in order.
-        pattern, request.limit || 50, { fuzzy: request.fuzzy === true, fresh: true },
+        pattern, request.limit || 50, { fuzzy: request.fuzzy === true, fresh: true, scope: 'files' },
       );
       return { success: true, files: files.map(file => ({ ...file, name: path.posix.basename(file.path) })) };
     } catch (error) {
