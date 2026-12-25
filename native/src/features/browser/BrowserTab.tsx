@@ -19,7 +19,9 @@ import { isDemoProfile } from '../demo/demoHost';
 import { pickFiles, type AttachSource } from '../upload/pickFiles';
 import { BrowserBar, type AgentAction } from './BrowserBar';
 import { driverAction, KEYBOARD_EMPTY, keyboardEdit, liveStatus, stopLine } from './browserStream';
+import { FullPage } from './FullPage';
 import { OwnCopyBrowserTab } from './OwnCopyBrowserTab';
+import { usePageFull } from './pageFull';
 import { browserChannels, useBrowserStream } from './useBrowserStream';
 import { useStreamChoice } from './useStreamChoice';
 
@@ -43,6 +45,16 @@ const NOTICE_MS = 4_000;
 const UPLOAD_LIMIT_BYTES = 10 * 1_048_576;
 
 export function BrowserTab({ panel }: { panel: ToolPanel }) {
+  const full = usePageFull(state => state.panelId === panel.id);
+  return (
+    <>
+      <PageBody panel={panel} />
+      {full ? <FullPage /> : null}
+    </>
+  );
+}
+
+function PageBody({ panel }: { panel: ToolPanel }) {
   const { profile } = useDaemon();
   const state = panel.state.customState as BrowserPanelState | undefined;
   const choice = useStreamChoice(panel.id, state);
@@ -314,10 +326,11 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
 
   const history = (to: 'back' | 'forward' | 'reload') => send({ kind: 'history', go: to });
   const line = stop ? stopLine(stop, host) : notice;
+  const full = usePageFull(state => state.panelId === panel.id);
 
   return (
     <View testID="browser-tab" style={[styles.fill, { backgroundColor: colors.background }]}>
-      {view?.signIn && view.signIn.url !== signInOpened ? (
+      {!full && view?.signIn && view.signIn.url !== signInOpened ? (
         <View testID="browser-sign-in" style={[styles.live, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
           <Text variant="footnote" tone="secondary" style={styles.shrink}>{`${view.signIn.site} won't sign in here.`}</Text>
           <Pressable accessibilityRole="button" hitSlop={6} onPress={() => { const { url } = view.signIn ?? {}; if (!url) return; setSignInOpened(url); void Linking.openURL(url); }}>
@@ -330,7 +343,7 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
           <Text variant="footnote" tone="danger">{addressError}</Text>
         </Pressable>
       ) : null}
-      <View style={styles.track}>
+      <View style={full ? styles.hidden : styles.track}>
         {view?.loading ? <View style={[styles.track, { backgroundColor: colors.accent }]} /> : null}
       </View>
       <GestureDetector gesture={Gesture.Race(pan, longPress, tap)}>
@@ -371,6 +384,7 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
         </View>
       </GestureDetector>
       <BrowserBar
+        panelId={panel.id}
         address={view?.url ?? ''}
         onGo={go}
         liveFrom={host}
@@ -459,6 +473,7 @@ const styles = StyleSheet.create({
   shrink: { flexShrink: 1 },
   notice: { paddingHorizontal: 12, paddingVertical: 6 },
   track: { height: 2 },
+  hidden: { display: 'none' },
   stage: { overflow: 'hidden' },
   frame: { position: 'absolute' },
   dim: { opacity: 0.4 },
