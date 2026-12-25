@@ -73,11 +73,13 @@ test('keeps live log history bounded while following the newest output', async (
   // Out of view it follows no new lines but still hears that they were cleared; back in view it shows
   // what the main process kept.
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('show-logs', { detail: false })));
-  // SAFETY: the fixture page above defines these.
+  // SAFETY: The fixture page sets this entry point and removes it when the view stops listening.
   await page.waitForFunction(() => (window as typeof window & { emitLog?: unknown }).emitLog === undefined);
+  // SAFETY: The fixture page keeps the callback that hears about cleared lines.
   await page.evaluate(() => (window as typeof window & { clearLogs: (data: { sessionId: string }) => void }).clearLogs({ sessionId: 'logs-test' }));
   await expect(page.locator('.log-line')).toHaveCount(0);
   await page.evaluate(() => {
+    // SAFETY: The fixture page returns this list as what the main process kept.
     (window as typeof window & { savedLogs: FixtureLogEvent['entry'][] }).savedLogs = [{ timestamp: '2026-01-01T00:00:00Z', level: 'info', message: 'printed meanwhile' }];
     window.dispatchEvent(new CustomEvent('show-logs', { detail: true }));
   });
