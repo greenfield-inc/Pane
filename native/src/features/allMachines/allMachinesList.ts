@@ -1,6 +1,6 @@
 import type { AgentDisplayStatus } from '@shared/types/agentStatus';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
-import type { OrchestrationSessionRecord, SessionActivity } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary, SessionActivity } from '@shared/types/orchestrationSession';
 import type { TerminalPausedMark } from '@shared/types/panels';
 import type { PanePermissionRequest } from '@shared/types/permissions';
 
@@ -18,7 +18,7 @@ export interface MachineSnapshot {
   permissions?: PanePermissionRequest[];
   notify?: NotifySharedState;
   /** Orchestrator Sessions; missing on hosts without them. */
-  sessions?: OrchestrationSessionRecord[];
+  sessions?: OrchestrationSessionSummary[];
   /** Which Sessions have an agent at work; missing on hosts that don't say, and when the read failed. */
   activity?: SessionActivity[];
   /**
@@ -109,7 +109,7 @@ export type RecentRow =
   }
   | RowBase & {
     type: 'session';
-    session: OrchestrationSessionRecord;
+    session: OrchestrationSessionSummary;
     paneCount: number;
     activeAt: number;
     /** Epoch ms someone last opened it, on any device. Hosts before `openedAt` leave it out. */
