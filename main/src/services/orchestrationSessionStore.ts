@@ -27,6 +27,7 @@ import {
 } from '../../../shared/types/orchestrationSession';
 import { accountChoicesSchema } from '../../../shared/types/agentAccounts';
 import { triggerNameFrom, type SessionTrigger } from '../../../shared/types/sessionTrigger';
+import { sessionWebhookSchema } from '../../../shared/types/sessionWebhook';
 import { getPaneChatPanelId, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { CONFIGURED_AGENT_IDS, agentLabel, configuredAgentSchema, type ConfiguredAgentId } from '../../../shared/agents';
 
@@ -118,12 +119,17 @@ const setBySchema = boundary.object({
   seen: boundary.optional(boundary.literal(true)),
   stops: boundary.optional(boundary.literal(true)),
 });
+const webhookCallsFields = {
+  calls: boundary.optional(boundary.array(boundary.object({ at: timestampSchema, values: boundary.array(boundary.object({ name: boundary.string, value: boundary.string })) }))),
+  moreCalls: boundary.optional(boundary.number),
+};
 const triggerSchema: BoundarySchema<SessionTrigger> = boundary.object({
   id: boundary.nonEmptyString,
   name: boundary.nonEmptyString,
   prompt: boundary.nonEmptyString,
   cron: boundary.optional(boundary.nonEmptyString),
   at: boundary.optional(timestampSchema),
+  webhook: boundary.optional(sessionWebhookSchema),
   compact: boundary.optional(boundary.literal(true)),
   compactMessage: boundary.optional(boundary.string),
   limit: boundary.optional(boundary.number),
@@ -134,11 +140,15 @@ const triggerSchema: BoundarySchema<SessionTrigger> = boundary.object({
   })),
   enabled: boundary.boolean,
   countedTo: timestampSchema,
+  calledRunAt: boundary.optional(timestampSchema),
+  unsent: boundary.optional(boundary.object(webhookCallsFields)),
   waiting: boundary.optional(boundary.object({
     at: timestampSchema,
     manual: boundary.optional(boundary.literal(true)),
     late: boundary.optional(boundary.enumeration('busy', 'away')),
     compactedAt: boundary.optional(timestampSchema),
+    after: boundary.optional(timestampSchema),
+    ...webhookCallsFields,
   })),
   runs: boundary.array(boundary.object({ at: timestampSchema, status: boundary.enumeration('ok', 'waited', 'skipped', 'failed'), detail: boundary.string })),
   setBy: boundary.optional(setBySchema),
@@ -263,6 +273,8 @@ export class OrchestrationSessionStore {
   private loaded = false;
   private data: OrchestrationSessionStoreData = emptyStore();
   private cursors: Record<string, RemoteJournalCursor> = {};
+  /** The file had problems, so Sessions may be missing from this run that its saved copy still has. */
+  private incomplete = false;
 
   constructor(
     private readonly filePath: string,
@@ -287,6 +299,22 @@ export class OrchestrationSessionStore {
     this.ensureLoaded();
     const session = this.data.sessions.find(candidate => candidate.id === sessionId);
     return session && membershipOf(session);
+  }
+
+  /** One trigger of a live Session, copying nothing else: a webhook's address makes Pane look, before anyone has signed anything. */
+  liveTrigger(id: string): { sessionId: string; trigger: SessionTrigger } | undefined {
+    this.ensureLoaded();
+    for (const session of this.data.sessions) {
+      const trigger = session.archived !== true && !session.move ? session.triggers?.find(item => item.id === id) : undefined;
+      if (trigger) return { sessionId: session.id, trigger: structuredClone(trigger) };
+    }
+    return undefined;
+  }
+
+  /** Whether every Session in the file was read. If not, what belongs to a missing one is not leftover. */
+  isComplete(): boolean {
+    this.ensureLoaded();
+    return !this.incomplete;
   }
 
   /**
@@ -389,6 +417,7 @@ export class OrchestrationSessionStore {
     }
     this.data = withRemoteMembers(this.data, this.readRemoteMembers(problems));
     if (problems.length > 0) {
+      this.incomplete = true;
       const backupPath = `${this.filePath}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       fs.copyFileSync(this.filePath, backupPath);
       console.warn(`[OrchestrationSessionStore] Loaded ${this.filePath} with problems; the original is saved as ${backupPath}: ${problems.join('; ')}`);

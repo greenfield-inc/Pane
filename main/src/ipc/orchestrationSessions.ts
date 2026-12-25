@@ -20,6 +20,7 @@ import { accountChoicesSchema } from '../../../shared/types/agentAccounts';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { previewLoopSchedule } from '../services/loops/loopSchedule';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
+import { sessionWebhookSchema } from '../../../shared/types/sessionWebhook';
 import { SESSION_SNAPSHOTS_CHANNEL, type SessionSnapshotsRequest } from '../../../shared/types/sessionSnapshot';
 import { SESSION_FILES_CHANNEL, type SessionFilesResult } from '../../../shared/types/sessionFiles';
 import { thisMachineName } from '../services/approvals/approvalStore';
@@ -120,12 +121,13 @@ const associationSchema = boundary.object({
   panelIds: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
 const snoozeSchema = boundary.object({ until: boundary.number, message: boundary.optional(boundary.string) });
-const saveTriggerSchema = boundary.object({
+export const saveTriggerSchema = boundary.object({
   id: boundary.optional(boundary.nonEmptyString),
   name: boundary.optional(boundary.string),
   prompt: boundary.string,
   cron: boundary.optional(boundary.string),
   at: boundary.optional(boundary.string),
+  webhook: boundary.optional(sessionWebhookSchema),
   compact: boundary.boolean,
   compactMessage: boundary.optional(boundary.string),
   limit: boundary.optional(boundary.nullable(boundary.number)),
@@ -489,11 +491,11 @@ function decodeListOptions(value: PaneCommandValue | undefined): OrchestrationSe
   return { summary: decodeOptionalBoundary(value, listOptionsSchema)?.summary === true };
 }
 
-function decodeSelector(value: PaneCommandValue): OrchestrationSessionSelector {
+export function decodeSelector(value: PaneCommandValue): OrchestrationSessionSelector {
   return decodeBoundary(value, selectorSchema);
 }
 
-async function invokeSafely<Value>(operation: () => Promise<Value>, options: { withCode?: boolean } = {}): Promise<object> {
+export async function invokeSafely<Value>(operation: () => Promise<Value>, options: { withCode?: boolean } = {}): Promise<object> {
   try {
     return { success: true, data: await operation() };
   } catch (error) {

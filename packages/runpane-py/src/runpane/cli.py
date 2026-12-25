@@ -207,6 +207,7 @@ FLAG_OWNERS = {
     "--person-said": ("todos done",),
     "--until": ("todos snooze", "sessions snooze", "sessions add-trigger"),
     "--times": ("sessions add-trigger",),
+    "--github": ("sessions add-trigger",),
     "--at": ("sessions send-later", "sessions add-trigger"),
     "--why": ("sessions send-later", "sessions add-trigger", "sessions stop-trigger"),
     "--compact": ("sessions add-trigger",),
@@ -230,7 +231,7 @@ HEAD_PATTERN = re.compile(r"[0-9a-fA-F]{7,40}")
 GROUP_VALUE_FLAGS = {
     "--at": "at", "--why": "why", "--description": "description", "--icon": "icon", "--color": "color",
     "--instructions-file": "instructionsFile", "--before": "before", "--position": "position",
-    "--compact-message": "compactMessage", "--trigger": "trigger", "--times": "times",
+    "--compact-message": "compactMessage", "--trigger": "trigger", "--times": "times", "--github": "github",
 }
 
 

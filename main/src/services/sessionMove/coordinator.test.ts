@@ -187,6 +187,27 @@ describe('a move of a Session whose trigger stops by itself', () => {
   });
 });
 
+describe('a move of a Session with a webhook trigger', () => {
+  it('needs a Pane that knows webhooks there, and says the address stays behind', async () => {
+    vi.spyOn(databaseService, 'getDb').mockReturnValue(new Database(':memory:'));
+    vi.spyOn(FileVersions.prototype, 'countOpen').mockReturnValue(0);
+    const recordFixture = { id: 'session', name: 'Session', internalSessionId: 'owner', associations: [], triggers: [{ name: 'CI broke on main', webhook: { from: 'signed', fields: [] } }] };
+    // SAFETY: the check reads only these record fields on the path this test drives.
+    const record = recordFixture as OrchestrationSessionRecord;
+    const servicesFixture = { configManager: { getConfig: () => ({}) }, orchestrationSessionManager: { get: async () => record }, sessionManager: { getSession: () => undefined } };
+    // SAFETY: the fixture supplies the exact AppServices members the check reads, with their call shapes.
+    const coordinator = new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());
+    Object.assign(coordinator, { manifest: async () => ({ manifest: { panes: [] } }), estimate: async () => 0, heldBackChecks: () => [] });
+    let features = ['session-move', 'file-versions'];
+    vi.spyOn(peers, 'resolvePeer').mockReturnValue({ name: 'B', invoke: async (channel, _args, schema) => decodeBoundary(channel === 'runpane:doctor' ? { daemon: { features } } : { machine: 'B', checks: [], branchTips: {}, home: '/home' }, schema) });
+
+    expect(await coordinator.check({ sessionId: 'session', target: 'B' })).toMatchObject({ ready: false, checks: [{ id: 'trigger-webhooks', level: 'block' }] });
+    features = [...features, 'trigger-webhooks'];
+    expect(await coordinator.check({ sessionId: 'session', target: 'B' })).toMatchObject({ ready: true, checks: [{ id: 'trigger-webhooks', level: 'warning', detail: expect.stringContaining('needs a new address') }] });
+    vi.restoreAllMocks();
+  });
+});
+
 describe('a move to a linked computer', () => {
   it('whose connection drops halfway through sending leaves the Session whole here: not frozen, its uncommitted work and refs as they were', async () => {
     const worktree = path.join(root, 'repo');

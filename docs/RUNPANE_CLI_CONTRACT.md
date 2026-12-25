@@ -328,7 +328,7 @@ Commands with a contract `daemonAction` (the `panes` git, script, restore, and m
 
 `runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.
 
-`runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>]` sends a Session's agent a message once or on a schedule, after `/compact` when asked; `sessions send-later --at <time> --message <text>` is the same as `add-trigger --at`. Agents may set triggers by themselves, saying why with `--why`; Pane shows those in blue until the person sees them. With `--cron`, `--times <n>` stops it after that many sent runs and `--until <words>` when the agent says so, with `sessions stop-trigger --trigger <id|name> [--why <text>]`; each run tells the agent which run it is and that command. A Pane too old for this refuses both. `sessions remove-trigger --trigger <id|name>` deletes one, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.
+`runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr> | --name <name> --github <owner/name>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>]` sends a Session's agent a message once or on a schedule, after `/compact` when asked; `sessions send-later --at <time> --message <text>` is the same as `add-trigger --at`. Agents may set triggers by themselves, saying why with `--why`; Pane shows those in blue until the person sees them. `--github` only proposes a trigger, for when a workflow fails on that repository's default branch: it stays off until the person turns it on in Pane, on the computer that runs the Session. With `--cron` or `--github`, `--times <n>` stops it after that many sent runs and `--until <words>` when the agent says so, with `sessions stop-trigger --trigger <id|name> [--why <text>]`; each run tells the agent which run it is and that command. A Pane too old for this refuses both. `sessions remove-trigger --trigger <id|name>` deletes one, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.
 
 `runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane.
 
@@ -481,7 +481,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `sessions snooze`: Snooze a Session until a time: it waits under Snoozed, and Pane wakes it then and sends your message.
 - `sessions wake`: Wake a snoozed Session now: it returns to the list and its wake-up message is sent.
 - `sessions send-later`: Send a message to a Session's agent at a time: the same as sessions add-trigger --at.
-- `sessions add-trigger`: Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).
+- `sessions add-trigger`: Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron), or propose one for when CI fails (--github).
 - `sessions remove-trigger`: Delete a Session's trigger and its run history.
 - `sessions stop-trigger`: Stop a Session's repeating trigger because its work is done.
 - `groups list`: List the Session Groups, in tile order, with how many Sessions each has.
@@ -681,7 +681,7 @@ runpane sessions resume --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]
 runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]
 runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--why <text>] [--json] [--pane-dir <path>]
-runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]
+runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr> | --name <name> --github <owner/name>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]
 runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]
 runpane sessions stop-trigger [--session <id|name>] --trigger <id|name> [--why <text>] [--json] [--pane-dir <path>]
 runpane groups list [--json] [--pane-dir <path>]
@@ -956,6 +956,7 @@ These flags are consumed by local daemon-control commands:
 --position <n>
 --compact-message <text>
 --trigger <id|name>
+--github <owner/name>
 --times <n>
 --why <text>
 --json

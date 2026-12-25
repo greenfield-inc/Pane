@@ -3,7 +3,8 @@
 // orchestration host, and the gestures the specs share.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { installElectronApiMock, type ElectronApiMockOptions } from './electronApiMock';
-import type { SessionTrigger } from '../shared/types/sessionTrigger';
+import type { SessionTrigger, SessionTriggerInput } from '../shared/types/sessionTrigger';
+import type { SessionWebhookLink, WebhookCall } from '../shared/types/sessionWebhook';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { NotifySnapshot } from '../shared/types/notify';
@@ -113,7 +114,14 @@ export type SessionFixtureOptions = {
   /** This computer's Agent Farm profiles, for the New Session palette (T-63). */
   agentFarmProfiles?: ElectronApiMockOptions['agentFarmProfiles'];
   profileEditor?: ElectronApiMockOptions['profileEditor'];
+  /** Webhook triggers that have an address and secret, by trigger id, with the calls that came. */
+  webhooks?: Record<string, WebhookCall[]>;
+  /** Why no call can come through to their addresses right now. */
+  webhooksUnreachable?: string;
 };
+
+/** What the app asked of its triggers with the fixture's own answers: a pause, or a webhook turned on, changed or given a new address. */
+export type TriggerSave = [call: 'save' | 'save-webhook' | 'renew-webhook', input: SessionTriggerInput & { id?: string } | { id: string }, secret?: string];
 
 export function sessionFixture(
   id: string,
@@ -213,7 +221,7 @@ export async function installSessionsFixture(
     profileEditor: fixtureOptions.profileEditor,
     ...fixtureOptions.machines,
   });
-  await page.addInitScript(({ seed, listDelayMs, getDelayMs, overviewPanes, overviewFacts, distributions, chatChoices, sessionActivity }: { seed: UiSessionFixture[]; listDelayMs: number; getDelayMs: number; overviewPanes: Record<string, UiPaneOverviewFixture[]>; overviewFacts: Record<string, UiOverviewFacts>; distributions: string[]; chatChoices: SessionRuntimes['chatChoices']; sessionActivity: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> | null }) => {
+  await page.addInitScript(({ seed, listDelayMs, getDelayMs, overviewPanes, overviewFacts, distributions, chatChoices, sessionActivity, webhooks, unreachable }: { seed: UiSessionFixture[]; listDelayMs: number; getDelayMs: number; overviewPanes: Record<string, UiPaneOverviewFixture[]>; overviewFacts: Record<string, UiOverviewFacts>; distributions: string[]; chatChoices: SessionRuntimes['chatChoices']; sessionActivity: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> | null; webhooks: Record<string, WebhookCall[]>; unreachable?: string }) => {
     type SessionRecord = UiSessionFixture;
     type Selector = { sessionId?: string; name?: string };
     type Update = Partial<Pick<SessionRecord, 'name' | 'goal' | 'context' | 'decisions' | 'blockers' | 'nextAction' | 'archived' | 'isPinned' | 'launchCommand' | 'profile' | 'customResume' | 'accounts'>> & { expectedRevision?: number };
@@ -273,6 +281,9 @@ export async function installSessionsFixture(
       nextMembershipRejection = null;
       throw new Error(failure);
     };
+    const triggerSaves: TriggerSave[] = [];
+    // As main: the addresses are beside the Session records, and a secret is only ever in the answer that made it.
+    const webhookAddresses = new Map(Object.keys(webhooks).map((id, index) => [id, index + 1]));
     const viewRequests: Array<{ sessionId: string; agent: SessionRecord['agent']; panelId: string }> = [];
 
     const find = (selector: Selector): SessionRecord => {
@@ -326,6 +337,25 @@ export async function installSessionsFixture(
     const changed = (kind = 'updated', selectionChanged = false) => {
       const detail = { sessionId: selectedSessionId, kind, selectionChanged };
       return window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail }));
+    };
+
+    const saveTriggerRecord = (selector: Selector, input: SessionTriggerInput & { id?: string }): string => {
+      const record = find(selector);
+      const id = input.id ?? `trigger-${nextId++}`;
+      const previous = record.triggers?.find(trigger => trigger.id === id);
+      const { compact, limit: _limit, until: _until, name = '', ...fields } = input;
+      const saved: SessionTrigger = { countedTo: now, runs: [], setBy: { by: 'person', at: now }, ...previous, ...fields, id, name, ...(compact && { compact: true as const }) };
+      record.triggers = previous ? record.triggers?.map(trigger => trigger.id === id ? saved : trigger) : [...record.triggers ?? [], saved];
+      record.revision += 1;
+      persistState();
+      changed();
+      return id;
+    };
+    const webhookAddress = (count: number) => `https://example-computer.pane.example/hooks/${String(count).padStart(3, '0')}-made-up-address-for-a-test-0123456789ab`;
+    const newWebhookLink = (id: string, secret?: string): SessionWebhookLink => {
+      const count = Math.max(0, ...webhookAddresses.values()) + 1;
+      webhookAddresses.set(id, count);
+      return { address: webhookAddress(count), ...(unreachable && { unreachable }), ...(!secret && { secret: `made-up-secret-${count}-0123456789abcdef0123456789abcdef0123456789abcdef` }) };
     };
 
     const api = {
@@ -525,6 +555,26 @@ export async function installSessionsFixture(
         changed();
         return success(clone(record));
       },
+      saveTrigger: async (selector: Selector, input: SessionTriggerInput & { id?: string }) => {
+        triggerSaves.push(['save', clone(input)]);
+        // As main: a webhook is only ever paused this way.
+        if (input.webhook && input.enabled) return { success: false, error: 'A webhook is turned on in Pane, on the computer that runs its Session.' };
+        saveTriggerRecord(selector, input);
+        return success(clone(find(selector)));
+      },
+      saveWebhook: async (selector: Selector, input: SessionTriggerInput & { id?: string }, secret?: string) => {
+        triggerSaves.push(secret === undefined ? ['save-webhook', clone(input)] : ['save-webhook', clone(input), secret]);
+        const triggerId = saveTriggerRecord(selector, input);
+        return success(webhookAddresses.has(triggerId) && secret === undefined ? { triggerId } : { triggerId, link: newWebhookLink(triggerId, secret) });
+      },
+      webhookStatus: async (_selector: Selector, id: string) => {
+        const count = webhookAddresses.get(id);
+        return success({ ready: count !== undefined, address: count === undefined ? null : webhookAddress(count), ...(unreachable && { unreachable }), calls: clone(webhooks[id] ?? []) });
+      },
+      renewWebhook: async (_selector: Selector, id: string, secret?: string) => {
+        triggerSaves.push(secret === undefined ? ['renew-webhook', { id }] : ['renew-webhook', { id }, secret]);
+        return success(newWebhookLink(id, secret));
+      },
       archivePreview: async (selector: Selector) => {
         const record = find(selector);
         return success({
@@ -564,6 +614,7 @@ export async function installSessionsFixture(
       getProfileCalls: () => clone(profileCalls),
       getOrchestrationViewRequests: () => clone(viewRequests),
       getOrchestrationOverviewCalls: () => overviewCalls,
+      getTriggerSaves: () => clone(triggerSaves),
       setOrchestrationOverviewPanes: (sessionId: string, panes: UiPaneOverviewFixture[]) => {
         overviewPanes[sessionId] = clone(panes);
       },
@@ -599,7 +650,7 @@ export async function installSessionsFixture(
         selectedSessionId = sessions.find(session => !session.archived)?.id;
       },
     });
-  }, { seed: initialSessions, listDelayMs: fixtureOptions.listDelayMs ?? 0, getDelayMs: fixtureOptions.getDelayMs ?? 0, overviewPanes: fixtureOptions.overviewPanes ?? {}, overviewFacts: fixtureOptions.overviewFacts ?? {}, distributions: fixtureOptions.distributions ?? [], chatChoices: fixtureOptions.chatChoices, sessionActivity: fixtureOptions.sessionActivity ?? null });
+  }, { seed: initialSessions, listDelayMs: fixtureOptions.listDelayMs ?? 0, getDelayMs: fixtureOptions.getDelayMs ?? 0, overviewPanes: fixtureOptions.overviewPanes ?? {}, overviewFacts: fixtureOptions.overviewFacts ?? {}, distributions: fixtureOptions.distributions ?? [], chatChoices: fixtureOptions.chatChoices, sessionActivity: fixtureOptions.sessionActivity ?? null, webhooks: fixtureOptions.webhooks ?? {}, unreachable: fixtureOptions.webhooksUnreachable });
 }
 
 export async function dismissStartupDialogs(page: Page): Promise<void> {

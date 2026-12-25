@@ -23,6 +23,7 @@ import type { TodoService } from '../services/todos/todoService';
 import type { SessionEvents } from '../services/sessionEvents/sessionEvents';
 import type { AgentMessageService } from '../services/agentMessages/agentMessageService';
 import type { LoopMoveResult } from '../services/loops/loopMove';
+import type { SessionWebhooks } from '../services/webhooks/sessionWebhooks';
 import type { SessionSnapshotService } from '../services/sessionSnapshots';
 import type { JsonStoreImportOutcome } from '../database/jsonStoreImport';
 
@@ -62,6 +63,8 @@ export interface DaemonHostServices extends CoreServices {
   sessionEvents?: SessionEvents;
   /** This start's move of loops to Session triggers, and what the person still has to be told about it. */
   movedLoops?: Promise<LoopMoveResult>;
+  /** Webhook triggers' addresses, secrets and recent calls on this computer. */
+  sessionWebhooks?: SessionWebhooks;
   /** Host snapshots of this machine's chat Sessions for the owner's other machines (T-116 PR 4). */
   sessionSnapshots?: SessionSnapshotService;
 }

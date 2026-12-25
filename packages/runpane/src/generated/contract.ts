@@ -3197,9 +3197,9 @@ const CONTRACT_SECTION_11 = [
   },
   {
     "name": "sessions add-trigger",
-    "summary": "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).",
+    "summary": "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron), or propose one for when CI fails (--github).",
     "usage": [
-      "runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]"
+      "runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr> | --name <name> --github <owner/name>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "toolsets": [
@@ -4500,6 +4500,11 @@ const CONTRACT_SECTION_12 = {
       "description": "sessions remove-trigger and stop-trigger only: the trigger to delete or stop."
     },
     {
+      "name": "--github",
+      "value": "<owner/name>",
+      "description": "sessions add-trigger only: propose a trigger for when a workflow fails on this GitHub repository's default branch."
+    },
+    {
       "name": "--times",
       "value": "<n>",
       "description": "sessions add-trigger only: stop after this many sent runs."
@@ -4770,7 +4775,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]",
       "  runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]",
       "  runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--why <text>] [--json] [--pane-dir <path>]",
-      "  runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]",
+      "  runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr> | --name <name> --github <owner/name>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]",
       "  runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]",
       "  runpane sessions stop-trigger [--session <id|name>] --trigger <id|name> [--why <text>] [--json] [--pane-dir <path>]",
       "  runpane groups list [--json] [--pane-dir <path>]",
@@ -7641,34 +7646,37 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions add-trigger": [
       "Usage:",
-      "  runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]",
+      "  runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr> | --name <name> --github <owner/name>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]",
       "",
-      "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).",
+      "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron), or propose one for when CI fails (--github).",
       "The computer that runs the Session sends the message at the time, starting the agent first when it is down. If the agent is busy, it waits for it. A one-time trigger leaves the Session once it is sent, and its message in the chat says it came from a trigger. A repeating one runs each time; after sleep, only the latest time missed runs, if it is less than half an interval late. Run from a Session's tab, the trigger is the agent's: Pane shows it in blue with --why until the person sees it, and they can cancel it.",
       "",
       "Rules:",
       "  - Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
       "  - Give a repeating trigger an end whenever you can: --times, --until, or both. When its work is done, stop it with `runpane sessions stop-trigger`.",
       "  - Triggers reach only the Session's own agent.",
+      "  - A --github trigger lets GitHub start the agent, so only the person can turn it on. Tell them it waits under Triggers… on the Session.",
       "",
       "Options:",
       "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
-      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at or --cron.",
+      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at, --cron or --github.",
       "  --name <name>                  A repeating trigger's name; each in a Session is different. A one-time trigger is named from its message unless given one.",
       "  --cron <expr>                  Repeats: five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart.",
       "  --message <text>               The message to send, as you would type it in the chat: @path and /skill work as there.",
       "  --why <text>                   Why you set it, in a sentence. Pane shows it on the trigger's card.",
       "  --compact                      Send /compact and wait for it before each message. Claude and Codex Sessions only.",
       "  --compact-message <text>       What the compaction should keep, with --compact. Claude Sessions only.",
-      "  --times <n>                    Stops the trigger after this many runs were sent, with --cron. Skipped and failed runs and Run now do not count.",
-      "  --until <words>                Stops the trigger when the agent says this is so, with --cron: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it.",
+      "  --github <owner/name>          Proposes a trigger for each GitHub workflow that fails on this repository's default branch. It stays off until the person turns it on in Pane, on the computer that runs the Session. Pass --at, --cron or --github.",
+      "  --times <n>                    Stops the trigger after this many runs were sent, with --cron or --github. Skipped and failed runs and Run now do not count.",
+      "  --until <words>                Stops the trigger when the agent says this is so, with --cron or --github: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
       "Examples:",
       "  runpane sessions add-trigger --at \"1:15pm\" --message \"Check whether the price list arrived, then import it\" --why \"The supplier said it comes by 1 PM\" --json",
       "  runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json",
-      "  runpane sessions add-trigger --name \"supplier-file\" --cron \"0 9 * * *\" --times 4 --until \"the file is here\" --message \"Look in @imports/ for the price file\" --json"
+      "  runpane sessions add-trigger --name \"supplier-file\" --cron \"0 9 * * *\" --times 4 --until \"the file is here\" --message \"Look in @imports/ for the price file\" --json",
+      "  runpane sessions add-trigger --name \"ci-on-main\" --github octo-org/example-app --message \"Find why CI failed and open a draft fix\" --why \"You asked me to keep main green\" --json"
     ],
     "sessions remove-trigger": [
       "Usage:",
@@ -10404,34 +10412,37 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions add-trigger": [
       "Usage:",
-      "  python -m runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]",
+      "  python -m runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr> | --name <name> --github <owner/name>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]",
       "",
-      "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).",
+      "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron), or propose one for when CI fails (--github).",
       "The computer that runs the Session sends the message at the time, starting the agent first when it is down. If the agent is busy, it waits for it. A one-time trigger leaves the Session once it is sent, and its message in the chat says it came from a trigger. A repeating one runs each time; after sleep, only the latest time missed runs, if it is less than half an interval late. Run from a Session's tab, the trigger is the agent's: Pane shows it in blue with --why until the person sees it, and they can cancel it.",
       "",
       "Rules:",
       "  - Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
       "  - Give a repeating trigger an end whenever you can: --times, --until, or both. When its work is done, stop it with `runpane sessions stop-trigger`.",
       "  - Triggers reach only the Session's own agent.",
+      "  - A --github trigger lets GitHub start the agent, so only the person can turn it on. Tell them it waits under Triggers… on the Session.",
       "",
       "Options:",
       "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
-      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at or --cron.",
+      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at, --cron or --github.",
       "  --name <name>                  A repeating trigger's name; each in a Session is different. A one-time trigger is named from its message unless given one.",
       "  --cron <expr>                  Repeats: five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart.",
       "  --message <text>               The message to send, as you would type it in the chat: @path and /skill work as there.",
       "  --why <text>                   Why you set it, in a sentence. Pane shows it on the trigger's card.",
       "  --compact                      Send /compact and wait for it before each message. Claude and Codex Sessions only.",
       "  --compact-message <text>       What the compaction should keep, with --compact. Claude Sessions only.",
-      "  --times <n>                    Stops the trigger after this many runs were sent, with --cron. Skipped and failed runs and Run now do not count.",
-      "  --until <words>                Stops the trigger when the agent says this is so, with --cron: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it.",
+      "  --github <owner/name>          Proposes a trigger for each GitHub workflow that fails on this repository's default branch. It stays off until the person turns it on in Pane, on the computer that runs the Session. Pass --at, --cron or --github.",
+      "  --times <n>                    Stops the trigger after this many runs were sent, with --cron or --github. Skipped and failed runs and Run now do not count.",
+      "  --until <words>                Stops the trigger when the agent says this is so, with --cron or --github: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
       "Examples:",
       "  runpane sessions add-trigger --at \"1:15pm\" --message \"Check whether the price list arrived, then import it\" --why \"The supplier said it comes by 1 PM\" --json",
       "  runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json",
-      "  runpane sessions add-trigger --name \"supplier-file\" --cron \"0 9 * * *\" --times 4 --until \"the file is here\" --message \"Look in @imports/ for the price file\" --json"
+      "  runpane sessions add-trigger --name \"supplier-file\" --cron \"0 9 * * *\" --times 4 --until \"the file is here\" --message \"Look in @imports/ for the price file\" --json",
+      "  runpane sessions add-trigger --name \"ci-on-main\" --github octo-org/example-app --message \"Find why CI failed and open a draft fix\" --why \"You asked me to keep main green\" --json"
     ],
     "sessions remove-trigger": [
       "Usage:",
@@ -10838,7 +10849,7 @@ const CONTRACT_SECTION_14 = {
     "`runpane pr unwatch`: Remove a Pane’s explicit PR registration.",
     "`runpane pr list`: List PR registrations and stopped watches.",
     "`runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.",
-    "`runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>]` sends a Session's agent a message once or on a schedule, after `/compact` when asked; `sessions send-later --at <time> --message <text>` is the same as `add-trigger --at`. Agents may set triggers by themselves, saying why with `--why`; Pane shows those in blue until the person sees them. With `--cron`, `--times <n>` stops it after that many sent runs and `--until <words>` when the agent says so, with `sessions stop-trigger --trigger <id|name> [--why <text>]`; each run tells the agent which run it is and that command. A Pane too old for this refuses both. `sessions remove-trigger --trigger <id|name>` deletes one, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.",
+    "`runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr> | --name <name> --github <owner/name>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>]` sends a Session's agent a message once or on a schedule, after `/compact` when asked; `sessions send-later --at <time> --message <text>` is the same as `add-trigger --at`. Agents may set triggers by themselves, saying why with `--why`; Pane shows those in blue until the person sees them. `--github` only proposes a trigger, for when a workflow fails on that repository's default branch: it stays off until the person turns it on in Pane, on the computer that runs the Session. With `--cron` or `--github`, `--times <n>` stops it after that many sent runs and `--until <words>` when the agent says so, with `sessions stop-trigger --trigger <id|name> [--why <text>]`; each run tells the agent which run it is and that command. A Pane too old for this refuses both. `sessions remove-trigger --trigger <id|name>` deletes one, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.",
     "`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane."
   ],
   "wrapperFlagNote": "The top-level `runpane --version` form prints the wrapper version. The install subcommand form `runpane install --version vX.Y.Z` selects a Pane release.",
@@ -33141,7 +33152,7 @@ const CONTRACT_SECTION_17 = {
     },
     "sessions add-trigger": {
       "name": "sessions add-trigger",
-      "summary": "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).",
+      "summary": "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron), or propose one for when CI fails (--github).",
       "details": "The computer that runs the Session sends the message at the time, starting the agent first when it is down. If the agent is busy, it waits for it. A one-time trigger leaves the Session once it is sent, and its message in the chat says it came from a trigger. A repeating one runs each time; after sleep, only the latest time missed runs, if it is less than half an interval late. Run from a Session's tab, the trigger is the agent's: Pane shows it in blue with --why until the person sees it, and they can cancel it.",
       "requiresPaneDaemon": true,
       "mutates": true,
@@ -33156,7 +33167,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--at",
           "value": "<time>",
           "required": false,
-          "description": "When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at or --cron."
+          "description": "When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at, --cron or --github."
         },
         {
           "name": "--name",
@@ -33194,16 +33205,22 @@ const CONTRACT_SECTION_17 = {
           "description": "What the compaction should keep, with --compact. Claude Sessions only."
         },
         {
+          "name": "--github",
+          "value": "<owner/name>",
+          "required": false,
+          "description": "Proposes a trigger for each GitHub workflow that fails on this repository's default branch. It stays off until the person turns it on in Pane, on the computer that runs the Session. Pass --at, --cron or --github."
+        },
+        {
           "name": "--times",
           "value": "<n>",
           "required": false,
-          "description": "Stops the trigger after this many runs were sent, with --cron. Skipped and failed runs and Run now do not count."
+          "description": "Stops the trigger after this many runs were sent, with --cron or --github. Skipped and failed runs and Run now do not count."
         },
         {
           "name": "--until",
           "value": "<words>",
           "required": false,
-          "description": "Stops the trigger when the agent says this is so, with --cron: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it."
+          "description": "Stops the trigger when the agent says this is so, with --cron or --github: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it."
         },
         {
           "name": "--json",
@@ -33220,7 +33237,8 @@ const CONTRACT_SECTION_17 = {
       "examples": [
         "runpane sessions add-trigger --at \"1:15pm\" --message \"Check whether the price list arrived, then import it\" --why \"The supplier said it comes by 1 PM\" --json",
         "runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json",
-        "runpane sessions add-trigger --name \"supplier-file\" --cron \"0 9 * * *\" --times 4 --until \"the file is here\" --message \"Look in @imports/ for the price file\" --json"
+        "runpane sessions add-trigger --name \"supplier-file\" --cron \"0 9 * * *\" --times 4 --until \"the file is here\" --message \"Look in @imports/ for the price file\" --json",
+        "runpane sessions add-trigger --name \"ci-on-main\" --github octo-org/example-app --message \"Find why CI failed and open a draft fix\" --why \"You asked me to keep main green\" --json"
       ],
       "jsonSchemas": [
         "sessionTimerResult"
@@ -33228,7 +33246,8 @@ const CONTRACT_SECTION_17 = {
       "notes": [
         "Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
         "Give a repeating trigger an end whenever you can: --times, --until, or both. When its work is done, stop it with `runpane sessions stop-trigger`.",
-        "Triggers reach only the Session's own agent."
+        "Triggers reach only the Session's own agent.",
+        "A --github trigger lets GitHub start the agent, so only the person can turn it on. Tell them it waits under Triggers… on the Session."
       ]
     },
     "sessions remove-trigger": {

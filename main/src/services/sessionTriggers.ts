@@ -1,13 +1,16 @@
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
 import {
   TRIGGER_KEPT_RUNS, TRIGGER_NAME_MAX_LENGTH, agentCompacts, agentCompactsWithMessage, triggerNameFrom, triggerScheduleError,
-  type SessionTrigger, type SessionTriggerInput, type SessionTriggerRun, type SessionTriggerSent, type SessionTriggerSetBy, type SessionTriggerStopped,
+  type SessionTrigger, type SessionTriggerInput, type SessionTriggerRun, type SessionTriggerSent, type SessionTriggerSetBy, type SessionTriggerStopped, type SessionTriggerWaiting,
 } from '../../../shared/types/sessionTrigger';
+import { WEBHOOK_RUN_GAP_MS, sameWebhook, tidyWebhook, webhookProblem, webhookWhenText, type SessionWebhook } from '../../../shared/types/sessionWebhook';
 import { SESSION_WHEN_MAX_MS } from '../../../shared/utils/sessionWhen';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import { TRIGGER_DONE, TRIGGER_LIMIT_MAX, isTriggerLimit, triggerUntil, untilIsDate, type TriggerStops } from '../../../shared/utils/triggerStops';
 import { describeSchedule, scheduleFromCron } from '../../../shared/utils/loopSchedule';
 import { nextLoopRun, previewLoopSchedule } from './loops/loopSchedule';
+import { afterWebhookRun } from './webhooks/webhookRuns';
+import { webhookRunText } from './webhooks/webhookText';
 
 /** A run noticed this late was missed: the computer slept or Pane was closed. The timer itself is at most a minute late. */
 const AWAY_MS = 2 * 60_000;
@@ -53,16 +56,18 @@ export function savedTrigger(
   const prompt = input.prompt.trim();
   const cron = input.cron?.trim() || undefined;
   const at = input.at === undefined ? undefined : Date.parse(input.at);
+  const webhook = input.webhook && savedWebhook(input.webhook);
+  const repeats = cron !== undefined || webhook !== undefined;
   if (!prompt) throw new PaneError('ERR_TRIGGER_PROMPT', 'A trigger needs a message. Nothing was saved.', 'Write the message to send.');
-  if ((cron === undefined) === (at === undefined)) {
-    throw new PaneError('ERR_TRIGGER_SCHEDULE', 'A trigger needs either a time (once) or a schedule (repeats). Nothing was saved.', 'Pass --at "fri 2pm" for once, or --cron "0 9 * * 1-5" to repeat.');
+  if ([cron, at, webhook].filter(when => when !== undefined).length !== 1) {
+    throw new PaneError('ERR_TRIGGER_SCHEDULE', 'A trigger needs one of a time (once), a schedule (repeats) or a webhook. Nothing was saved.', 'Pass --at "fri 2pm" for once, or --cron "0 9 * * 1-5" to repeat.');
   }
   const typed = input.name?.trim();
-  if (cron !== undefined && !typed) throw new PaneError('ERR_TRIGGER_NAME', 'A repeating trigger needs a name. Nothing was saved.', 'Give it a short name.');
+  if (repeats && !typed) throw new PaneError('ERR_TRIGGER_NAME', 'A repeating trigger needs a name. Nothing was saved.', 'Give it a short name.');
   const name = typed || triggerNameFrom(prompt);
   if (name.length > TRIGGER_NAME_MAX_LENGTH) throw new PaneError('ERR_TRIGGER_NAME', `A trigger's name is at most ${TRIGGER_NAME_MAX_LENGTH} characters. Nothing was saved.`, 'Give it a shorter name.');
   // Names typed for repeating triggers pick them out on the command line; once triggers may share theirs.
-  if (cron !== undefined && session.triggers?.some(other => other.id !== id && other.cron !== undefined && other.name.toLowerCase() === name.toLowerCase())) {
+  if (repeats && session.triggers?.some(other => other.id !== id && other.at === undefined && other.name.toLowerCase() === name.toLowerCase())) {
     throw new PaneError('ERR_TRIGGER_NAME_TAKEN', `Session ${session.name} already has a trigger named ${name}. Nothing was saved.`, 'Pick another name.');
   }
   if (cron !== undefined) {
@@ -82,33 +87,47 @@ export function savedTrigger(
   const sentRuns = again ? undefined : previous?.sentRuns;
   const stopped = again ? undefined : previous?.stopped;
   const stops = savedStops(input, previous, stopped ? 0 : sentRuns ?? 0);
-  const restarts = !previous || previous.cron !== cron || previous.at !== atText || (input.enabled && !previous.enabled);
+  const sameCalls = sameWebhook(previous?.webhook, webhook);
+  const restarts = !previous || previous.cron !== cron || previous.at !== atText || !sameCalls || (input.enabled && !previous.enabled);
   // A time already past goes out now: what was due counts from just before it.
   const countedTo = !restarts ? previous.countedTo : new Date(at !== undefined ? Math.min(now, at - 1) : now).toISOString();
   const by = previous?.setBy ?? setBy;
+  // A one-time trigger given a new time no longer goes at the old one, nor a webhook for calls it no longer waits for; Send now's run still does.
+  const waiting = previous?.waiting;
+  const goes = waiting && ((previous.at === atText && sameCalls) || waiting.manual);
   const sameStops = !previous || (stops.limit === previous.limit && stops.until === previous.until);
   const saved: SessionTrigger = {
     id, name, prompt,
     ...(cron !== undefined && { cron }),
     ...(atText !== undefined && { at: atText }),
+    ...(webhook && { webhook }),
     ...(input.compact && { compact: true as const }),
     ...(compactMessage && { compactMessage }),
     ...stops,
-    ...(cron !== undefined && sentRuns !== undefined && { sentRuns }),
-    ...(cron !== undefined && stopped && { stopped }),
+    ...(repeats && sentRuns !== undefined && { sentRuns }),
+    ...(repeats && stopped && { stopped }),
     enabled: input.enabled,
     countedTo,
-    // A one-time trigger given a new time no longer goes at the old one; Send now's run still does.
-    ...(previous?.waiting && (previous.at === atText || previous.waiting.manual) && { waiting: previous.waiting }),
-    runs: previous?.runs ?? [],
+    // A webhook saved again, or turned off and on, keeps its gap between runs; calls it no longer waits for go.
+    ...(webhook && previous?.calledRunAt && { calledRunAt: previous.calledRunAt }),
+    ...(webhook && sameCalls && previous?.unsent && { unsent: previous.unsent }),
+    ...(goes && { waiting }),
+    runs: waiting && !goes && !sameCalls ? withRun(previous, { at: waiting.at, status: 'skipped', detail: 'What it waits for changed before it was sent' }).runs : previous?.runs ?? [],
     ...(by && { setBy: sameStops ? by : { ...by, stops: undefined } }),
   };
   return input.enabled ? saved : pausedTrigger(saved);
 }
 
+function savedWebhook(input: SessionWebhook): SessionWebhook {
+  const webhook = tidyWebhook(input);
+  const problem = webhookProblem(webhook);
+  if (problem) throw new PaneError('ERR_TRIGGER_WEBHOOK', `${problem} Nothing was saved.`, 'Correct it, then save again.');
+  return webhook;
+}
+
 /** When the saved trigger stops: what was sent, else what it had. A date, or a limit it is already past, is refused. */
 function savedStops(input: SessionTriggerInput, previous: SessionTrigger | undefined, sentRuns: number): TriggerStops {
-  const repeats = input.cron !== undefined;
+  const repeats = input.cron !== undefined || input.webhook !== undefined;
   // Given a time instead of its schedule, a trigger runs once and has nothing to stop.
   const limit = (input.limit === undefined && repeats ? previous?.limit : input.limit) ?? undefined;
   const typed = (input.until === undefined && repeats ? previous?.until : input.until) ?? undefined;
@@ -122,13 +141,13 @@ function savedStops(input: SessionTriggerInput, previous: SessionTrigger | undef
 }
 
 /** Stopped by itself: off until it is started again. A scheduled run that was still waiting is skipped. */
-export function stoppedTrigger(trigger: SessionTrigger, stopped: SessionTriggerStopped): SessionTrigger {
+export function stoppedTrigger({ unsent: _unsent, ...trigger }: SessionTrigger, stopped: SessionTriggerStopped): SessionTrigger {
   const off = { ...trigger, enabled: false, stopped };
   return trigger.waiting && !trigger.waiting.manual ? finished(off, 'skipped', 'Stopped before it was sent') : off;
 }
 
 /** Off, with a scheduled run that was still waiting recorded as skipped. Run now's goes on. */
-export function pausedTrigger(trigger: SessionTrigger): SessionTrigger {
+export function pausedTrigger({ unsent: _unsent, ...trigger }: SessionTrigger): SessionTrigger {
   const paused = { ...trigger, enabled: false };
   return trigger.waiting && !trigger.waiting.manual ? finished(paused, 'skipped', 'Paused before it was sent') : paused;
 }
@@ -139,13 +158,13 @@ export function computedTrigger(trigger: SessionTrigger, now: number): SessionTr
   return {
     ...trigger,
     nextRunAt: next === null ? undefined : new Date(next).toISOString(),
-    scheduleText: trigger.cron === undefined ? 'Once' : describeSchedule(scheduleFromCron(trigger.cron)) ?? `Cron ${trigger.cron}`,
+    scheduleText: trigger.webhook ? webhookWhenText(trigger.webhook) : trigger.cron === undefined ? 'Once' : describeSchedule(scheduleFromCron(trigger.cron)) ?? `Cron ${trigger.cron}`,
   };
 }
 
 /** A once trigger's time while it has yet to come due, or a repeating one's next slot after `from`. */
 function nextRun(trigger: SessionTrigger, from: number): number | null {
-  if (!trigger.enabled) return null;
+  if (!trigger.enabled || trigger.webhook) return null;
   if (trigger.at !== undefined) return Date.parse(trigger.countedTo) < Date.parse(trigger.at) ? Date.parse(trigger.at) : null;
   return nextLoopRun(trigger.cron ?? '', from);
 }
@@ -156,7 +175,7 @@ function nextRun(trigger: SessionTrigger, from: number): number | null {
  * skipped. Null when nothing came due.
  */
 export function takeDue(trigger: SessionTrigger, now: number, machine: string): SessionTrigger | null {
-  if (!trigger.enabled) return null;
+  if (!trigger.enabled || trigger.webhook) return null;
   if (trigger.at !== undefined) {
     // Once: it goes however late. Send now's run, already waiting, is that run.
     const at = Date.parse(trigger.at);
@@ -195,8 +214,14 @@ function finished(trigger: SessionTrigger, status: SessionTriggerRun['status'], 
   return waiting ? withRun(rest, { at: waiting.at, status, detail }) : rest;
 }
 
-/** What the agent gets: the message, and for a trigger that can stop, which run this is and how to say it's done. */
-function runText(sessionId: string, { id, name, prompt, limit, until, sentRuns = 0, waiting }: SessionTrigger): string {
+/** What the agent gets: the message, and for a webhook's run what the calls said, after everything the person or Pane wrote. */
+function runText(sessionId: string, trigger: SessionTrigger): string {
+  const message = messageText(sessionId, trigger);
+  return trigger.webhook ? webhookRunText(message, trigger) : message;
+}
+
+/** The message, and for a trigger that can stop, which run this is and how to say it's done. */
+function messageText(sessionId: string, { id, name, prompt, limit, until, sentRuns = 0, waiting }: SessionTrigger): string {
   if (limit === undefined && until === undefined) return prompt;
   const run = waiting?.manual ? "an extra run, which doesn't count" : `run ${sentRuns + 1}${limit === undefined ? '' : ` of ${limit}`}`;
   const stops = until === undefined ? 'If there is nothing left to do, stop it' : `It stops when ${until}. Once that is so, stop it`;
@@ -212,11 +237,26 @@ function sent(trigger: SessionTrigger, now: number, machine: string): SessionTri
   return trigger.limit !== undefined && sentRuns >= trigger.limit ? stoppedTrigger(counted, { at: new Date(now).toISOString(), by: 'limit' }) : counted;
 }
 
+/** A webhook's run that went out while its trigger was paused or changed: it was sent after all, and what waits by now stays. */
+function sentMeanwhile(current: SessionTrigger, waiting: SessionTriggerWaiting, now: number, machine: string): SessionTrigger {
+  const done = sent({ ...current, waiting, runs: current.runs.filter(run => run.at !== waiting.at) }, now, machine);
+  const next = current.waiting && (done.enabled || current.waiting.manual) ? current.waiting : undefined;
+  const after = next?.after && new Date(Math.max(Date.parse(next.after), now + WEBHOOK_RUN_GAP_MS)).toISOString();
+  return { ...done, calledRunAt: new Date(now).toISOString(), ...(next && { waiting: { ...next, ...(after && { after }) } }) };
+}
+
 function sentRun(trigger: SessionTrigger, now: number, machine: string): SessionTrigger {
   const how = trigger.waiting?.compactedAt ? 'Compacted, then sent' : 'Sent';
   const late = trigger.waiting?.late;
   if (!late) return finished(trigger, 'ok', how);
   return finished(trigger, 'waited', `${how} at ${clock(now)}, when ${late === 'busy' ? 'its agent finished' : `${machine} was back`}`);
+}
+
+/** A webhook's run waits a moment for more calls; every other goes at once. */
+function mayGoAt({ after }: SessionTriggerWaiting, now: number): number {
+  const at = after === undefined ? 0 : Date.parse(after);
+  // Further off than any run waits: it was set while the clock was wrong.
+  return at - now > WEBHOOK_RUN_GAP_MS ? 0 : at;
 }
 
 function clock(ms: number): string {
@@ -250,15 +290,23 @@ export class SessionTriggerRunner {
         if (takeDue(trigger, this.now(), machine)) await this.host.advance(session.id, trigger.id, current => takeDue(current, this.now(), machine) ?? current);
       }
     }
-    for (const session of this.host.triggers()) {
-      if ((this.retryAfter.get(session.id) ?? 0) > this.now()) continue;
-      // A run that compacted goes before any other, so nothing lands between the two.
-      const [next] = session.triggers.filter(trigger => trigger.waiting)
-        .sort((first, second) => Number(!first.waiting?.compactedAt) - Number(!second.waiting?.compactedAt) || Date.parse(first.waiting!.at) - Date.parse(second.waiting!.at));
-      if (next) await this.run(session, next);
+    for (const listed of this.host.triggers()) {
+      if (!this.nextOf(listed)) continue;
+      // Read again: while the Sessions before it were sent to, this one's trigger may have been paused or deleted.
+      const session = this.host.triggers().find(item => item.id === listed.id);
+      const next = session && this.nextOf(session);
+      if (session && next) await this.run(session, next);
     }
     const pausing = await this.host.pauseAgain().catch(() => true);
     this.pauseAt = pausing ? this.now() + BUSY_RETRY_MS : null;
+  }
+
+  /** The run that goes to this Session now, if any. One that compacted goes before any other, so nothing lands between the two. */
+  private nextOf(session: SessionWithTriggers): SessionTrigger | undefined {
+    if ((this.retryAfter.get(session.id) ?? 0) > this.now()) return undefined;
+    const [next] = session.triggers.filter(trigger => trigger.waiting && mayGoAt(trigger.waiting, this.now()) <= this.now())
+      .sort((first, second) => Number(!first.waiting?.compactedAt) - Number(!second.waiting?.compactedAt) || Date.parse(first.waiting!.at) - Date.parse(second.waiting!.at));
+    return next;
   }
 
   /** When something is next due, for the timer. */
@@ -266,7 +314,7 @@ export class SessionTriggerRunner {
     let soonest = this.pauseAt ?? Infinity;
     for (const session of this.host.triggers()) {
       for (const trigger of session.triggers) {
-        if (trigger.waiting) soonest = Math.min(soonest, this.retryAfter.get(session.id) ?? 0);
+        if (trigger.waiting) soonest = Math.min(soonest, Math.max(this.retryAfter.get(session.id) ?? 0, mayGoAt(trigger.waiting, this.now())));
         soonest = Math.min(soonest, nextRun(trigger, Date.parse(trigger.countedTo)) ?? Infinity);
       }
     }
@@ -291,31 +339,38 @@ export class SessionTriggerRunner {
       else this.started.add(run);
     }
     // The run may have been replaced, paused or deleted while this one was going out.
-    const advance = (change: (current: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent) => this.host.advance(session.id, trigger.id, current => current.waiting?.at === waiting.at ? change(current) : current, sent);
+    const advance = (change: (current: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent, otherwise = (current: SessionTrigger) => current) =>
+      this.host.advance(session.id, trigger.id, current => current.waiting?.at === waiting.at ? change(current) : otherwise(current), sent);
+    // Marks the run as it is by now: a webhook's calls may have joined it.
+    const mark = (fields: Partial<SessionTriggerWaiting>) => advance(current => current.waiting ? { ...current, waiting: { ...current.waiting, ...fields } } : current);
     const soon = result.state !== 'busy' || waiting.compactedAt !== undefined || this.started.has(run);
     this.retryAfter.set(session.id, this.now() + (soon ? SOON_RETRY_MS : BUSY_RETRY_MS));
     if (result.state === 'starting') return;
     if (result.state === 'busy') {
-      if (!waiting.late && !soon) await advance(current => ({ ...current, waiting: { ...waiting, late: 'busy' } }));
+      if (!waiting.late && !soon) await mark({ late: 'busy' });
       return;
     }
     if (result.state === 'sent' && compacting) {
-      await advance(current => ({ ...current, waiting: { ...waiting, compactedAt: new Date(this.now()).toISOString() } }));
+      await mark({ compactedAt: new Date(this.now()).toISOString() });
       return;
     }
     this.started.delete(run);
     this.host.runEnded(session.id);
     const outcome = result;
+    // Calls that came while this run went out are not part of it.
+    const ended = (current: SessionTrigger, end: (trigger: SessionTrigger) => SessionTrigger) => trigger.webhook
+      ? afterWebhookRun(end({ ...current, waiting }), waiting, current.waiting, outcome.state === 'failed', this.now()) : end(current);
     if (outcome.state === 'failed') {
-      await advance(current => finished(current, 'failed', outcome.reason));
+      await advance(current => ended(current, item => finished(item, 'failed', outcome.reason)));
       return;
     }
     // A once trigger that went out leaves the Session; its chat says where the message came from.
     const setBy = trigger.setBy ?? { by: 'person' as const, at: trigger.countedTo };
     const note: SessionTriggerSent = {
       text, at: new Date(this.now()).toISOString(), setBy: setBy.by, setAt: setBy.at,
-      ...(setBy.agent && { agent: setBy.agent }), ...(trigger.cron !== undefined && { name: trigger.name }),
+      ...(setBy.agent && { agent: setBy.agent }), ...(trigger.at === undefined && { name: trigger.name }),
     };
-    await advance(current => current.at !== undefined ? null : sent(current, this.now(), this.host.machine), note);
+    await advance(current => current.at !== undefined ? null : ended(current, item => sent(item, this.now(), this.host.machine)), note,
+      current => current.webhook ? sentMeanwhile(current, waiting, this.now(), this.host.machine) : current);
   }
 }

@@ -600,6 +600,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     deleteTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:delete-trigger', selector, { id }),
     runTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:run-trigger', selector, { id }),
     seeTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:see-trigger', selector, { id }),
+    // Webhook triggers are turned on only in this window, for a Session on this computer: these never go to another host.
+    saveWebhook: (selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }, secret?: string): Promise<IPCResponse> => ipcRenderer.invoke('session-webhooks:save', selector, input, secret),
+    webhookStatus: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => ipcRenderer.invoke('session-webhooks:status', selector, id),
+    renewWebhook: (selector: OrchestrationSessionSelector, id: string, secret?: string): Promise<IPCResponse> => ipcRenderer.invoke('session-webhooks:renew', selector, id, secret),
   },
 
   // The one-time dialog about loops that became Session triggers: this computer's only.

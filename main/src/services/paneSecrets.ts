@@ -230,7 +230,7 @@ export function fileSecretBackend(filePath: string, encryption: SecretEncryption
     storage: () => ({ kind: 'file', encrypted: encryption.available() }),
     read: key => serial(async () => {
       const entry = (await load()).values[key];
-      if (!entry) throw new Error('No value is stored for it on this host');
+      if (!entry) throw new KeychainItemMissing('No value is stored for it on this host');
       return entry.encrypted ? await encryption.decrypt(Buffer.from(entry.data, 'base64')) : entry.data;
     }),
     write: (key, value) => serial(async () => {
@@ -1089,8 +1089,8 @@ export function loginUseLog(): LoginUseLog {
   return sharedUses;
 }
 
-/** One value store per host, so secrets and leases share its write queue. */
-function hostValueBackend(): SecretValueBackend {
+/** One value store per host, so secrets, leases and webhook triggers share its write queue. */
+export function hostValueBackend(): SecretValueBackend {
   sharedValues ??= systemSecretBackend(getAppDirectory());
   return sharedValues;
 }

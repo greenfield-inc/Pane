@@ -272,6 +272,7 @@ describe('OrchestrationSessionStore', () => {
     const store = new OrchestrationSessionStore(filePath);
 
     expect(store.read().sessions).toEqual([]);
+    expect(store.isComplete()).toBe(false);
     expect(fs.readFileSync(filePath, 'utf8')).toBe('{"version":1,"sessions":[');
     store.write(createData());
 

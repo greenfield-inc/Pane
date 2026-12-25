@@ -61,6 +61,7 @@ interface SessionTimerRequest {
   message?: string;
   name?: string;
   cron?: string;
+  github?: string;
   compact?: boolean;
   compactMessage?: string;
   trigger?: string;
@@ -96,16 +97,19 @@ export async function runSessionTimer(parsed: ParsedArgs): Promise<number> {
     // send-later is add-trigger --at.
     const at = parsed.groupFlags?.at?.trim();
     const cron = verb === 'add-trigger' ? parsed.cron?.trim() : undefined;
-    const usage = verb === 'send-later' ? 'Pass --at "fri 2pm" and --message "<text>".' : 'Pass --at "fri 2pm" (once) or --name <name> --cron "0 9 * * 1-5" (repeats), and --message "<text>".';
-    if (!at && !cron) throw new RunpaneError('ERR_RUNPANE_TIME_REQUIRED', `runpane sessions ${verb} needs ${verb === 'send-later' ? '--at' : '--at or --cron'}. Nothing was scheduled.`, usage);
+    const github = parsed.groupFlags?.github?.trim();
+    const usage = verb === 'send-later' ? 'Pass --at "fri 2pm" and --message "<text>".' : 'Pass --at "fri 2pm" (once), --name <name> --cron "0 9 * * 1-5" (repeats) or --name <name> --github <owner/name> (when CI fails), and --message "<text>".';
+    if (!at && !cron && !github) throw new RunpaneError('ERR_RUNPANE_TIME_REQUIRED', `runpane sessions ${verb} needs ${verb === 'send-later' ? '--at' : '--at, --cron or --github'}. Nothing was scheduled.`, usage);
     if (at && cron) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions add-trigger takes --at or --cron, not both. Nothing was scheduled.', usage);
-    if (cron && !parsed.name?.trim()) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions add-trigger --cron needs --name. Nothing was added.', usage);
+    if (github && (at || cron)) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions add-trigger takes --github without --at or --cron. Nothing was scheduled.', 'Pass --name <name> --github <owner/name> --message "<text>".');
+    if ((cron || github) && !parsed.name?.trim()) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', `runpane sessions add-trigger ${cron ? '--cron' : '--github'} needs --name. Nothing was added.`, usage);
     if (!parsed.message?.trim()) throw new RunpaneError('ERR_RUNPANE_MESSAGE_REQUIRED', `runpane sessions ${verb} needs --message. Nothing was scheduled.`, usage);
     if (at) {
       request.when = at;
       request.zone = cliTimeZone();
     }
     request.cron = cron;
+    request.github = github;
     request.name = parsed.name;
     request.message = parsed.message;
     request.why = parsed.groupFlags?.why;
@@ -115,7 +119,7 @@ export async function runSessionTimer(parsed: ParsedArgs): Promise<number> {
     if (times !== undefined && !/^\d+$/.test(times)) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions add-trigger --times takes a whole number of runs. Nothing was scheduled.', 'Pass a number such as --times 4.');
     request.limit = times === undefined ? undefined : Number(times);
     request.until = parsed.snoozeUntil;
-    if (at && (request.limit !== undefined || request.until !== undefined)) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions add-trigger takes --times and --until only with --cron: --at runs once. Nothing was scheduled.', usage);
+    if (at && (request.limit !== undefined || request.until !== undefined)) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions add-trigger takes --times and --until only with --cron or --github: --at runs once. Nothing was scheduled.', usage);
     if (request.limit !== undefined || request.until !== undefined) await assertHostStopsTriggers(parsed);
   } else if (verb === 'remove-trigger' || verb === 'stop-trigger') {
     if (!parsed.groupFlags?.trigger?.trim()) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', `runpane sessions ${verb} needs --trigger. Nothing was ${verb === 'stop-trigger' ? 'stopped' : 'deleted'}.`, 'Run `runpane sessions get` for its triggers, then pass --trigger <id|name>.');
