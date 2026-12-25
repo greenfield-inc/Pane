@@ -14,6 +14,7 @@ import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '..
 import { WORKER_STATES, type OrchestrationPanelOverview } from '../../../shared/types/orchestrationSession';
 import { configuredAgentSchema } from '../../../shared/agents';
 import { SESSION_GROUP_CHANNELS } from '../../../shared/types/sessionGroups';
+import { ACCOUNT_ACTIONS } from '../../../shared/types/agentAccounts';
 import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
 import { agentReportFields } from './workspaceJournalSchema';
 import type { RemoteMachineAccess } from './orchestrationSessionManager';
@@ -128,7 +129,7 @@ export type FollowedChatListener = (channel: FollowedChatChannel, payload: JsonV
 const isMachineEventChannel = (channel: string): channel is MachineEventChannel => eventChannels.has(channel);
 const itemSchema = boundary.object({ kind: boundary.enumeration('pane', 'session'), id: boundary.nonEmptyString });
 const commandTypeSchema = boundary.object({
-  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session', 'upload', 'group-session', 'session-timer'),
+  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session', 'upload', 'group-session', 'session-timer', 'account'),
 });
 const groupsEnabledSchema = boundary.object({ success: boundary.literal(true), data: boundary.boolean });
 
@@ -153,6 +154,7 @@ const commandSchemas = {
   'move-session': boundary.object({ channel: boundary.enumeration(...Object.values(SESSION_MOVE_CHANNELS)), request: boundary.jsonObject }),
   'group-session': boundary.object({ sessionId: boundary.nonEmptyString, groupId: boundary.nullable(boundary.nonEmptyString) }),
   'session-timer': boundary.object({ action: boundary.enumeration(...SESSION_TIMER_ACTIONS), sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
+  account: boundary.object({ action: boundary.enumeration(...ACCOUNT_ACTIONS), request: boundary.jsonObject }),
   upload: boundary.object({ channel: boundary.enumeration(...MACHINE_UPLOAD_CHANNELS), args: boundary.array(boundary.json) }),
 };
 
@@ -354,7 +356,7 @@ export class MachineConnections {
     if (saved && OWNER_ONLY_MACHINE_READS.has(channel) && saved.state.mine !== true) {
       throw new PaneError('MACHINE_READ_OWNER_ONLY',
         `Pane reads "${channel}" only from your own computers, and ${saved.state.label} isn't marked as yours. Nothing was read.`,
-        'Open the Session there with Enter, or turn on "This is my computer" for it in Settings › Remote Access › Computers.');
+        `${channel.startsWith('accounts:') ? 'If it is yours, turn' : 'Open the Session there with Enter, or turn'} on "This is my computer" for it in Settings › Remote Access › Computers.`);
     }
     const answer = saved?.state.access === 'read' ? READ_ONLY_HOST_ANSWERS.get(channel) : undefined;
     return { machineId, data: answer !== undefined ? answer : await this.invoke(machineId, { channel, args }) };
@@ -367,6 +369,12 @@ export class MachineConnections {
       throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
         'That computer takes no profile change from this one. Nothing was sent.',
         'Right-click the Session in Pane on that computer.');
+    }
+    const saved = this.machines.get(machineId);
+    if (saved && invocation.channel.startsWith('accounts:own:') && saved.state.mine !== true) {
+      throw new PaneError('MACHINE_ACCOUNTS_OWNER_ONLY',
+        `Pane changes accounts only on your own computers, and ${saved.state.label} isn't marked as yours. Nothing was sent.`,
+        'If it is yours, turn on "This is my computer" for it in Settings › Remote Access › Computers.');
     }
     if (machineId !== LOCAL_MACHINE_ID && invocation.channel === SESSION_GROUP_CHANNELS.assign) await this.refuseGroupsOff(machineId);
     return { machineId, data: await this.invoke(machineId, invocation, { write: true }) };
@@ -658,7 +666,7 @@ function toInvocation(command: PaneCommandValue): Invocation {
   if (!type) {
     const named = decodeOptionalBoundary(command, boundary.object({ type: boundary.string }))?.type;
     throw new PaneError('ERR_MACHINE_COMMAND_REFUSED',
-      `Pane can't run ${named ? `"${named}"` : 'that command'} on another machine: only answering Notify and permissions, pin, pause, resume, archive, rename, create, switching a Session to chat, asking a Session's agent to hand it off, machine health actions, moving a Session, putting one in a group, snoozing it, setting its triggers and copying a file for a reply are allowed. Nothing was sent.`,
+      `Pane can't run ${named ? `"${named}"` : 'that command'} on another machine: only answering Notify and permissions, pin, pause, resume, archive, rename, create, switching a Session to chat, asking a Session's agent to hand it off, machine health actions, moving a Session, putting one in a group, snoozing it, setting its triggers, copying a file for a reply and managing accounts on your own computers are allowed. Nothing was sent.`,
       'Switch to that machine to do this there.');
   }
   try {
@@ -743,6 +751,12 @@ function toInvocation(command: PaneCommandValue): Invocation {
         // The host decodes the request and applies its own checks, as for its own menu.
         const { action, sessionId, request } = decodeBoundary(command, commandSchemas['session-timer']);
         return { channel: `orchestration-sessions:${action}`, args: [{ sessionId }, request] };
+      }
+      case 'account': {
+        const { action, request } = decodeBoundary(command, commandSchemas.account);
+        // Shaped like `terminal:input`, so the keys arrive in order (shared/remoteInputQueue.ts).
+        if (action === 'sign-in-type') return { channel: 'accounts:own:sign-in-type', args: [request.run, request.data] };
+        return { channel: `accounts:own:${action}`, args: [request] };
       }
       case 'upload': {
         // A file for a reply to one of that machine's approvals, copied as a chat's paste is; the host checks each call.

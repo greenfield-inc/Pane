@@ -83,15 +83,20 @@ export function SaveState({ state }: { state: SettingSaveState }) {
 interface SettingsPageProps {
   title: string;
   description?: string;
+  /** At the right of the title, such as Add account. */
+  action?: ReactNode;
   children: ReactNode;
 }
 
-export function SettingsPage({ title, description, children }: SettingsPageProps) {
+export function SettingsPage({ title, description, action, children }: SettingsPageProps) {
   return (
     <section className="mx-auto w-full max-w-3xl pb-8">
-      <header className="mb-7">
-        <h2 className="text-xl font-semibold text-text-primary">{title}</h2>
-        {description && <p className="mt-1.5 max-w-2xl text-sm text-text-tertiary">{description}</p>}
+      <header className="mb-7 flex items-start gap-4">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-xl font-semibold text-text-primary">{title}</h2>
+          {description && <p className="mt-1.5 max-w-2xl text-sm text-text-tertiary">{description}</p>}
+        </div>
+        {action}
       </header>
       <div className="space-y-8">{children}</div>
     </section>

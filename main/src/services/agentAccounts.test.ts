@@ -4,7 +4,6 @@ import os from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountId } from '../../../shared/types/agentAccounts';
-import type { AgentUsageProviderSnapshot } from '../../../shared/types/agentUsage';
 import type { ToolPanel } from '../../../shared/types/panels';
 import type { PtyHostSpawnOpts } from '../ptyHost/types';
 import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
@@ -12,7 +11,6 @@ import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import { panelManager as panelManagerMock } from '../test/setup';
 import type { AppConfig } from '../types/config';
 import { accountEnv, accountFolder, accountShellPrefix, accountsLeftBehind, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount, signedOutAccount } from './agentAccounts';
-import { agentUsageService } from './agentUsageService';
 import { ArchiveProcessTracker } from './archiveProcessTracker';
 import { AgentChatLauncher, type ChatAgentEnv } from './chatTabs/launch';
 import { ConfigManager } from './configManager';
@@ -499,14 +497,18 @@ describe('what the vendors\' tools say', () => {
   });
 
   it.skipIf(process.platform === 'win32')('reads Codex\'s own 5 hours and week, not one model\'s, and asks again only after five minutes', async () => {
-    const provider = { id: 'codex', name: 'Codex', status: 'available', plan: 'Plus', fetchedAt: '', limits: [
-      { id: 'codex:secondary', name: 'Weekly limit', remainingPercent: 41, windowDurationMinutes: 10_080, resetsAt: '2026-12-28T17:00:00.000Z' },
-      { id: 'codex_other:primary', name: 'Other 5-hour limit', remainingPercent: 99, windowDurationMinutes: 300, resetsAt: null },
-    ] } satisfies AgentUsageProviderSnapshot;
-    const ask = vi.spyOn(agentUsageService, 'getSnapshot').mockResolvedValue({ providers: [provider], fetchedAt: '' });
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-accounts-codex-'));
     try {
-      fs.writeFileSync(path.join(root, 'codex'), CODEX, { mode: 0o700 });
+      const limits = {
+        codex: { limitId: 'codex', secondary: { usedPercent: 59, windowDurationMins: 10_080, resetsAt: Date.parse('2026-12-28T17:00:00.000Z') / 1000 } },
+        codex_other: { limitId: 'codex_other', limitName: 'Other', primary: { usedPercent: 1, windowDurationMins: 300, resetsAt: null } },
+      };
+      fs.writeFileSync(path.join(root, 'codex'), CODEX.replace('if [ -f', `if [ "$1" = "app-server" ]; then echo asked >> "$HOME/asked"; while read -r line; do case "$line" in
+  *'"id":1'*) echo '{"id":1,"result":{}}';;
+  *account/read*) echo '{"id":2,"result":{"account":{"type":"chatgpt","email":"sam@team.example","planType":"plus"}}}';;
+  *rateLimits*) echo '{"id":3,"result":${JSON.stringify({ rateLimits: limits.codex, rateLimitsByLimitId: limits })}}';;
+esac; done; exit 0; fi
+if [ -f`), { mode: 0o700 });
       fs.mkdirSync(path.join(root, '.codex'));
       fs.writeFileSync(path.join(root, '.codex', 'signed-in'), '');
       fs.writeFileSync(path.join(root, '.bash_profile'), `export PATH="${root}:$PATH"\n`);
@@ -516,10 +518,10 @@ describe('what the vendors\' tools say', () => {
       setPaneRuntime({ eventSink: { send: () => undefined }, getConfigManager: () => configManager, getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map() });
       forgetAccountStatus('codex/main');
       const status = await readAccountStatus('codex/main');
-      expect(status).toMatchObject({ state: 'signed-in', plan: 'Plus', week: { leftPercent: 41, resetsAt: '2026-12-28T17:00:00.000Z' }, limitsAt: expect.any(String) });
+      expect(status).toMatchObject({ state: 'signed-in', plan: 'Plus', login: { email: 'sam@team.example' }, week: { leftPercent: 41, resetsAt: '2026-12-28T17:00:00.000Z' }, limitsAt: expect.any(String) });
       expect(status).not.toHaveProperty('fiveHour');
       expect(await readAccountStatus('codex/main')).toEqual(status);
-      expect(ask).toHaveBeenCalledTimes(1);
+      expect(fs.readFileSync(path.join(root, 'asked'), 'utf8')).toBe('asked\n');
     } finally {
       forgetAccountStatus('codex/main');
       resetPaneRuntimeForTests();

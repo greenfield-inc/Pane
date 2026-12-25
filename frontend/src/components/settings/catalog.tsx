@@ -112,7 +112,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
   {
     id: 'accounts',
     label: 'Accounts',
-    description: 'Your Claude and ChatGPT accounts on this computer.',
+    description: 'Your Claude and ChatGPT accounts on each of your computers.',
     icon: CircleUser,
     settingIds: ['accounts'],
     aliases: ['accounts', 'login', 'sign in', 'subscription', 'plan', 'chatgpt', 'default account'],

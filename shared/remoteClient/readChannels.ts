@@ -41,6 +41,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   // A computer's Claude and ChatGPT accounts and what their tools say; no account or sign-in changes.
   'accounts:list',
   'accounts:status',
+  'accounts:own:list',
+  'accounts:own:status',
   // A machine's usage (Usage & Limits, the leaderboard); nothing on the host changes.
   'usage:get-report',
   'usage:get-leaderboard-snapshot',

@@ -17,7 +17,7 @@ import {
   type AgentAccountStatus,
 } from '../../../shared/types/agentAccounts';
 import { PaneError } from '../../../shared/paneError';
-import { boundary, decodeOptionalBoundary, type JsonObject } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { AppConfig } from '../types/config';
 import { getAppDirectory } from '../utils/appDirectory';
 import { getClaudeConfigDir, getCodexHomeDir } from '../utils/env';
@@ -27,7 +27,7 @@ import { findExecutableInPath, getShellPath } from '../utils/shellPath';
 import { LOOKUP_GUARD } from '../utils/windowsProgram';
 import { getRuntimeConfigManager } from '../core/runtime';
 import { hostCommand } from './agentChat/hostCommand';
-import { agentUsageService, probeCodexUsage } from './agentUsageService';
+import { normalizeCodexUsage, probeCodexUsage } from './agentUsageService';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { ensurePrivateFolder } from './privateFolder';
@@ -387,7 +387,7 @@ export function readCodexStatus(output: string, folder: string): AgentAccountSta
 }
 
 /** What an account's tool answers when Pane asks for its usage. */
-type AccountUsage = Pick<AgentAccountStatus, 'fiveHour' | 'week' | 'plan'>;
+type AccountUsage = Pick<AgentAccountStatus, 'fiveHour' | 'week' | 'plan' | 'login'>;
 
 /** `Dec 29 at 8:59pm`, `Dec 29, 8am`, or `5pm` for the next time the clock says so. */
 const CLAUDE_RESET = /^(?:([A-Z][a-z]{2}) (\d{1,2})(?:,| at) )?(\d{1,2})(?::(\d{2}))? ?([ap])m$/i;
@@ -464,15 +464,24 @@ async function askClaudeUsage(id: AccountId): Promise<AccountUsage> {
   }
 }
 
+const codexAccountSchema = boundary.object({
+  account: boundary.nullable(boundary.object({ email: boundary.optional(boundary.nullable(boundary.string)), planType: boundary.optional(boundary.nullable(boundary.string)) })),
+});
+const codexAccount = (answer: JsonValue | undefined) => decodeOptionalBoundary(answer, codexAccountSchema)?.account;
+const codexTarget = (id: AccountId) => ({ cacheKey: `account:${id}`, cwd: os.homedir(), wslContext: null, env: accountEnv(id) });
+
 async function askCodexUsage(id: AccountId): Promise<AccountUsage> {
-  const snapshot = await agentUsageService.getSnapshot({ cacheKey: `account:${id}`, cwd: os.homedir(), wslContext: null, env: accountEnv(id) });
-  const codex = snapshot.providers.find(provider => provider.status === 'available');
+  // Asked here, not through `agentUsageService`: its snapshot is shown to every client, so it never says who is signed in.
+  const answer = await probeCodexUsage(codexTarget(id));
+  const codex = normalizeCodexUsage(answer.account, answer.rateLimits);
   const found: AccountUsage = {};
-  if (codex?.plan) found.plan = codex.plan;
+  const email = codexAccount(answer.account)?.email;
+  if (email) found.login = { email };
+  if (codex.plan) found.plan = codex.plan;
   for (const [kind, minutes] of [['fiveHour', 300], ['week', 10_080]] as const) {
     // The plan's own limits come first; a single model's own 5 hours are not the plan's.
-    const plan = codex?.limits[0]?.id.split(':')[0];
-    const limit = codex?.limits.find(item => item.windowDurationMinutes === minutes && item.id.split(':')[0] === plan);
+    const plan = codex.limits[0]?.id.split(':')[0];
+    const limit = codex.limits.find(item => item.windowDurationMinutes === minutes && item.id.split(':')[0] === plan);
     if (!limit) continue;
     found[kind] = { leftPercent: Math.round(limit.remainingPercent) };
     if (limit.resetsAt) Object.assign(found[kind], { resetsAt: limit.resetsAt, resets: new Date(limit.resetsAt).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric' }) });
@@ -502,16 +511,11 @@ function askAccount(id: AccountId): Promise<AgentAccountStatus> {
   return askStatus(id, { ...interactiveTerminalEnv(), PATH: getShellPath(), ...accountEnv(id) }, true, os.homedir());
 }
 
-const codexAccountSchema = boundary.object({
-  account: boundary.nullable(boundary.object({ email: boundary.optional(boundary.nullable(boundary.string)), planType: boundary.optional(boundary.nullable(boundary.string)) })),
-});
-
 /** Whether an account is signed in now and as whom, without its usage. Codex names the person only through its app server. */
 export async function readAccountLogin(id: AccountId): Promise<AgentAccountStatus> {
   const status = await askAccount(id);
   if (status.state !== 'signed-in' || accountVendor(id) === 'claude') return status;
-  const answer = await probeCodexUsage({ cacheKey: `account:${id}`, cwd: os.homedir(), wslContext: null, env: accountEnv(id) }).catch(() => undefined);
-  const account = decodeOptionalBoundary(answer?.account, codexAccountSchema)?.account;
+  const account = codexAccount((await probeCodexUsage(codexTarget(id)).catch(() => undefined))?.account);
   if (account?.email) status.login = { email: account.email };
   if (account?.planType) status.plan = capitalized(account.planType);
   return status;

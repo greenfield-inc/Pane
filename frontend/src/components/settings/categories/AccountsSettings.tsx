@@ -1,174 +1,218 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Check, MoreHorizontal, Plus } from 'lucide-react';
 import { betterAccount, canUseAccount } from '../../../../../shared/accountLimits';
-import { ACCOUNT_VENDOR_INFO, ACCOUNT_VENDORS, accountNameProblem, accountTitle, isOriginalAccount, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../../../shared/types/agentAccounts';
-import { accountLabel, accountsAnswer, announceAccountSwitch, orShowFailure, startAccountSignIn, useAccountsStore, useThisComputer } from '../../../stores/accountsStore';
+import { ACCOUNT_VENDOR_INFO, ACCOUNT_VENDORS, accountTitle, isOriginalAccount, originalAccount, type AccountId, type AgentAccount, type AgentAccountStatus } from '../../../../../shared/types/agentAccounts';
+import { accountLabel, orShowFailure, sayAccountSwitch, startAccountSignIn, useAccountsStore } from '../../../stores/accountsStore';
+import { accountsOn, loadStatuses, useAccountsComputers, useComputerAccountsRefresh, type AccountsComputer } from '../../../stores/computerAccountsStore';
 import { cn } from '../../../utils/cn';
+import { isMac } from '../../../utils/platformUtils';
 import { AccountRow } from '../../accounts/AccountUsage';
+import { AddAccountDialog } from '../../accounts/AddAccountDialog';
+import { SignInOnComputersDialog, type ComputersSignIn } from '../../accounts/SignInOnComputersDialog';
+import { ThisComputerNote } from '../../accounts/ThisComputerNote';
 import { ConfirmDialog } from '../../ConfirmDialog';
 import { RenameDialog } from '../../CompactSessionMenu';
+import { MachineMark } from '../../machines/MachineMark';
 import { agentIdIcon } from '../../ui/brandIconRegistry';
 import { useNow } from '../../notify/useNow';
 import { Button } from '../../ui/Button';
 import { Dropdown, type DropdownItem } from '../../ui/Dropdown';
-import { Modal, ModalBody, ModalFooter, ModalHeader } from '../../ui/Modal';
 import { settingDomId } from '../catalog';
 import { SettingsPage } from '../SettingRow';
 
-/** Settings › Accounts (docs/ACCOUNTS.md): the person's Claude and ChatGPT accounts on this computer. */
-export function AccountsSettings() {
-  const { accounts, loaded, statuses, error } = useAccountsStore();
-  const thisComputer = useThisComputer();
-  const now = useNow();
-  const [adding, setAdding] = useState<AccountVendor | null>(null);
-  const [renaming, setRenaming] = useState<AgentAccount | null>(null);
-  const [removing, setRemoving] = useState<AgentAccount | null>(null);
-  // Asks the tools when the page opens and when an account comes or goes; there is no timer.
-  const shown = accounts.map(account => account.id).join();
-  useEffect(() => { if (shown) void useAccountsStore.getState().loadStatuses(); }, [shown]);
+/** How long the computer the page was opened at stays outlined. */
+const OUTLINE_MS = 2_500;
 
-  const change = (action: Promise<object>, failure: string) => {
-    void orShowFailure(failure, action.then(() => useAccountsStore.getState().load()));
+interface Picked { computer: AccountsComputer; account: AgentAccount }
+
+/** Settings › Accounts (docs/ACCOUNTS.md): the person's Claude and ChatGPT accounts on each of their computers. `openAt`: the computer to show first. */
+export function AccountsSettings({ openAt }: { openAt?: string }) {
+  useComputerAccountsRefresh();
+  const computers = useAccountsComputers();
+  const several = computers.length > 1;
+  const thisComputer = isMac() ? 'this Mac' : 'this computer';
+  const nameOf = (computer: AccountsComputer) => several ? computer.name : thisComputer;
+  const [adding, setAdding] = useState(false);
+  const [renaming, setRenaming] = useState<Picked | null>(null);
+  const [removing, setRemoving] = useState<Picked | null>(null);
+  const [signIn, setSignIn] = useState<ComputersSignIn | null>(null);
+  const outlined = useOutlined(openAt, computers);
+  // The one-computer dialog, which a stopped Session shares, closes without saying how it ended.
+  const signingIn = useAccountsStore(state => state.signingIn);
+  const local = computers.find(computer => computer.here);
+  const localId = local?.id;
+  useEffect(() => { if (!signingIn && localId) void loadStatuses(localId); }, [signingIn, localId]);
+
+  const makeDefault = (computer: AccountsComputer, account: AgentAccount) => {
+    const accounts = accountsOn(computer.id);
+    const previous = computer.accounts.find(item => item.vendor === account.vendor && item.isDefault);
+    void orShowFailure('Could not change the default account', accounts.setDefault(account.id).then(async () => {
+      const left = await accounts.leftBehind(account.id).catch((): AccountId[] => []);
+      sayAccountSwitch(account, left, computer.accounts, () => {
+        if (previous) void orShowFailure('Could not change the default account back', accounts.setDefault(previous.id));
+      }, several ? computer.name : undefined);
+    }));
   };
-  const setDefault = async (account: AgentAccount) => {
-    await accountsAnswer(window.electronAPI?.accounts?.setDefault(account.id));
-    await useAccountsStore.getState().load();
-  };
-  const makeDefault = (account: AgentAccount, previous: AgentAccount | undefined) => {
-    void orShowFailure('Could not change the default account', setDefault(account).then(() => announceAccountSwitch(account, () => {
-      if (previous) void orShowFailure('Could not change the default account back', setDefault(previous));
-    })));
+  /** From one computer's row: that one, with the others listed. The first login is each computer's own, so it is never the same account elsewhere. */
+  const startSignIn = (account: AgentAccount, first: string, all = false) => {
+    if (!several) { startAccountSignIn(account.id); return; }
+    const on = isOriginalAccount(account.id) ? [first] : computers.filter(computer => computer.access === 'full').map(computer => computer.id);
+    setSignIn({ id: account.id, name: account.name, on, first, all });
   };
 
   return (
-    <SettingsPage title="Accounts" description={`Each computer signs in for itself. The ticked account is the default on ${thisComputer}.`}>
-      {error && <p role="alert" className="text-sm text-status-error">{error}</p>}
+    <SettingsPage title="Accounts" description={several ? 'Each computer signs in for itself. The ticked account is that computer’s default.' : `The ticked account is the default on ${thisComputer}.`}
+      action={<Button type="button" variant="secondary" size="sm" disabled={local?.access !== 'full'} onClick={() => setAdding(true)}><Plus className="mr-1.5 h-3.5 w-3.5" />Add account</Button>}>
       <div id={settingDomId('accounts')} data-setting-id="accounts" tabIndex={-1} className="space-y-8 outline-none">
-        {loaded && !error && ACCOUNT_VENDORS.map(vendor => {
-          const { label } = ACCOUNT_VENDOR_INFO[vendor];
-          const own = accounts.filter(account => account.vendor === vendor);
-          const current = own.find(account => account.isDefault);
-          const better = current && betterAccount(own, statuses, current, now);
-          return (
-            <section key={vendor} aria-label={`${label} accounts`}>
+        {computers.map(computer => (
+          <section key={computer.id} aria-label={several ? `Accounts on ${computer.name}` : 'Accounts'} data-computer={computer.id}
+            className={cn('rounded-lg outline-offset-8 transition-[outline-color] duration-normal', outlined === computer.id ? 'outline outline-2 outline-interactive' : 'outline-transparent')}>
+            {several && (
               <div className="flex items-center gap-2 pb-2">
-                <span className="text-text-primary">{agentIdIcon(vendor, 'h-4 w-4')}</span>
-                <h3 className="text-sm font-semibold text-text-primary">{label}</h3>
-                <Button type="button" variant="ghost" size="sm" className="ml-auto" aria-label={`Add account to ${label}`} onClick={() => setAdding(vendor)}><Plus className="mr-1.5 h-3.5 w-3.5" />Add account</Button>
+                <MachineMark letters={computer.letters} slot={computer.slot} size="sm" presence={computer.access === 'offline' ? 'dimmed' : 'solid'} />
+                <h3 className={cn('min-w-0 truncate text-sm font-semibold', computer.access === 'offline' ? 'text-text-tertiary' : 'text-text-primary')}>{computer.name}</h3>
+                <ThisComputerNote computer={computer} />
+                <span className="ml-auto text-right text-xs text-text-tertiary">{headNote(computer)}</span>
               </div>
-              <div className="overflow-hidden rounded-lg border border-border-primary">
-                {own.map(account => <SettingsAccount key={account.id} account={account} status={statuses[account.id]} thisComputer={thisComputer} best={account.id === better} now={now}
-                  onMakeDefault={() => makeDefault(account, current)} onRename={() => setRenaming(account)} onRemove={() => setRemoving(account)} />)}
+            )}
+            {computer.accounts.length === 0 ? <p className="flex min-h-11 items-center rounded-lg border border-dashed border-border-primary px-3.5 py-2 text-[13px] text-text-tertiary">{withoutAccounts(computer)}</p> : (
+              <div className="divide-y divide-border-primary overflow-hidden rounded-lg border border-border-primary">
+                {ACCOUNT_VENDORS.map(vendor => (
+                  <ComputerVendor key={vendor} computer={computer} where={nameOf(computer)} accounts={computer.accounts.filter(account => account.vendor === vendor)}
+                    missingElsewhere={id => !isOriginalAccount(id) && computers.some(other => other.id !== computer.id && other.access === 'full' && other.statuses[id]?.state === 'signed-out')}
+                    onMakeDefault={account => makeDefault(computer, account)} onSignIn={account => startSignIn(account, computer.id)}
+                    onSignInElsewhere={account => {
+                      const missing = computers.find(other => other.id !== computer.id && other.access === 'full' && other.statuses[account.id]?.state === 'signed-out');
+                      if (missing) startSignIn(account, missing.id, true);
+                    }}
+                    onRename={account => setRenaming({ computer, account })} onRemove={account => setRemoving({ computer, account })} />
+                ))}
               </div>
-            </section>
-          );
-        })}
+            )}
+          </section>
+        ))}
       </div>
-      {adding && <AddAccountDialog vendor={adding} taken={accounts.filter(account => account.vendor === adding && !account.removed).map(account => account.name)} onClose={() => setAdding(null)} />}
-      {renaming && <RenameDialog noun="account" initialName={renaming.name} selectOnOpen onClose={() => setRenaming(null)}
-        save={async name => { await accountsAnswer(window.electronAPI?.accounts?.rename(renaming.id, name)); await useAccountsStore.getState().load(); }} />}
+      {adding && <AddAccountDialog computers={computers} onClose={() => setAdding(false)} onAdded={({ id, name }, on) => {
+        setAdding(false);
+        if (several) setSignIn({ id, name, on, first: on[0], all: true });
+        else startAccountSignIn(id);
+      }} />}
+      {signIn && <SignInOnComputersDialog signIn={signIn} computers={computers} onClose={() => setSignIn(null)} />}
+      {renaming && <RenameDialog noun="account" initialName={renaming.account.name} selectOnOpen onClose={() => setRenaming(null)}
+        save={async name => { await accountsOn(renaming.computer.id).rename(renaming.account.id, name); }} />}
       <ConfirmDialog
         isOpen={removing !== null}
         onClose={() => setRemoving(null)}
-        onConfirm={() => { if (removing) change(accountsAnswer(window.electronAPI?.accounts?.remove(removing.id)), 'Could not remove the account'); }}
-        title={removing ? `Remove ${accountTitle(removing.vendor, removing.name)} from Pane?` : ''}
+        onConfirm={() => { if (removing) void orShowFailure('Could not remove the account', accountsOn(removing.computer.id).remove(removing.account.id)); }}
+        title={removing ? `Remove ${accountTitle(removing.account.vendor, removing.account.name)} from Pane?` : ''}
         message={removing ? [
           'It leaves the list on all your computers. Nothing is deleted or signed out: its folder and login stay on each computer.',
-          `Here that is ${removing.folder}. Delete it yourself if you don't want it any more.`,
-          removing.isDefault ? `New agents on ${thisComputer} will use ${accountLabel(accounts, removing.vendor, `${removing.vendor}/main`)}.` : '',
+          `On ${nameOf(removing.computer)} that is ${removing.account.folder}. Delete it yourself if you don't want it any more.`,
+          ...computers.filter(computer => computer.accounts.some(account => account.id === removing.account.id && account.isDefault))
+            .map(computer => `New agents on ${nameOf(computer)} ${computer.id === removing.computer.id
+              ? `will use ${accountLabel(computer.accounts, removing.account.vendor, originalAccount(removing.account.vendor))}.` : 'won\'t start until you make another account its default.'}`),
           'A Session that uses it won\'t start agents until you choose another account for it.',
-        ].filter(Boolean).join('\n\n') : ''}
+        ].join('\n\n') : ''}
         confirmText="Remove from Pane"
       />
     </SettingsPage>
   );
 }
 
-function SettingsAccount({ account, status, thisComputer, best, now, onMakeDefault, onRename, onRemove }: {
-  account: AgentAccount; status: AgentAccountStatus | undefined; thisComputer: string; best: boolean; now: number; onMakeDefault: () => void; onRename: () => void; onRemove: () => void;
+/** Scrolls to the computer the page was opened at and outlines it for a moment, again once the lists above it have come in. */
+function useOutlined(openAt: string | undefined, computers: readonly AccountsComputer[]): string | undefined {
+  const [outlined, setOutlined] = useState<string>();
+  const listed = computers.some(computer => computer.id === openAt);
+  const loading = computers.some(computer => computer.access === 'loading');
+  useEffect(() => {
+    if (!openAt || !listed) return;
+    document.querySelector(`[data-computer="${CSS.escape(openAt)}"]`)?.scrollIntoView({ block: 'nearest' });
+    setOutlined(openAt);
+    const timer = setTimeout(() => setOutlined(undefined), OUTLINE_MS);
+    return () => clearTimeout(timer);
+  }, [openAt, listed, loading]);
+  return outlined;
+}
+
+function headNote(computer: AccountsComputer): string | null {
+  switch (computer.access) {
+    case 'offline': return 'Offline';
+    case 'older': return `Update Pane on ${computer.name} to change these`;
+    case 'view': return 'View only';
+    case 'not-mine': return 'Not marked as yours';
+    default: return null;
+  }
+}
+
+/** The one line in place of a computer's accounts. */
+function withoutAccounts(computer: AccountsComputer): ReactNode {
+  const mark = 'Settings › Remote Access › Computers';
+  switch (computer.access) {
+    case 'offline': return 'Its accounts show here when it’s back.';
+    case 'older': return 'Its Pane is too old to show its accounts here.';
+    case 'view': return 'You can only view this computer, so its accounts don’t show here.';
+    case 'not-mine': return `If it is yours, turn on This is my computer for it in ${mark}.`;
+    case 'refused': return `It doesn’t know this computer as yours. If both are yours: on ${computer.name}, open ${mark}, expand this computer and choose This is my computer.`;
+    case 'failed': return computer.problem;
+    default: return 'Checking…';
+  }
+}
+
+/** One vendor's accounts on a computer, named beside the first. */
+function ComputerVendor({ computer, where, accounts, missingElsewhere, onMakeDefault, onSignIn, onSignInElsewhere, onRename, onRemove }: {
+  computer: AccountsComputer; where: string; accounts: readonly AgentAccount[]; missingElsewhere: (id: AccountId) => boolean;
+  onMakeDefault: (account: AgentAccount) => void; onSignIn: (account: AgentAccount) => void; onSignInElsewhere: (account: AgentAccount) => void; onRename: (account: AgentAccount) => void; onRemove: (account: AgentAccount) => void;
 }) {
-  const title = accountTitle(account.vendor, account.name);
-  const signedOut = status?.state === 'signed-out' && !account.removed;
-  const note = useProblem(account, status);
-  const items: DropdownItem[] = [
-    { id: 'rename', label: 'Rename…', onClick: onRename },
-    ...(account.removed ? [] : [{ id: 'sign-in', label: status?.state === 'signed-in' ? 'Sign in again…' : 'Sign in…', onClick: () => startAccountSignIn(account.id) }]),
-    ...(isOriginalAccount(account.id) || account.removed ? [] : [{ id: 'remove', label: 'Remove from Pane…', variant: 'danger' as const, separatorBefore: true, onClick: onRemove }]),
-  ];
+  const now = useNow();
+  const { statuses } = computer;
+  const current = accounts.find(account => account.isDefault);
+  const better = current && betterAccount(accounts, statuses, current, now);
+  const cancelled = useAccountsStore(state => state.cancelled);
+  if (accounts.length === 0) return null;
+  const { label } = ACCOUNT_VENDOR_INFO[accounts[0].vendor];
+  const canChange = computer.access === 'full';
   return (
-    <div className="flex items-center gap-1 pr-2" data-testid="account-row" data-account={account.id}>
-      <button type="button" aria-pressed={account.isDefault} title={account.isDefault ? `The default on ${thisComputer}` : `Make default on ${thisComputer}`} disabled={!canUseAccount(account, status)}
-        onClick={() => { if (!account.isDefault) onMakeDefault(); }}
-        className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left enabled:hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive">
-        <span className="flex h-4 w-4 flex-none items-center justify-center">{account.isDefault && <Check className="h-3.5 w-3.5 text-interactive" aria-hidden="true" />}</span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          {/* Signed out, the button beside it says so. */}
-          <AccountRow account={account} status={signedOut ? undefined : status} said={!signedOut} best={best} now={now} />
-          {note && <span className="text-xs text-text-tertiary">{note}</span>}
-        </span>
-      </button>
-      {signedOut && <Button type="button" variant="secondary" size="sm" aria-label={`Sign in to ${account.name}`} onClick={() => startAccountSignIn(account.id)}>Sign in</Button>}
-      <Dropdown trigger={<Button type="button" variant="ghost" size="sm" aria-label={`Actions for ${title}`}><MoreHorizontal className="h-4 w-4" /></Button>} items={items} position="bottom-right" width="sm" />
+    <div role="group" aria-label={label}>
+      {accounts.map((account, index) => {
+        const status = statuses[account.id];
+        const signedOut = status?.state === 'signed-out' && !account.removed;
+        const usable = canUseAccount(account, status);
+        const note = problemOf(account, status) ?? (cancelled === account.id && signedOut ? 'Sign-in cancelled' : undefined);
+        const items: DropdownItem[] = [
+          { id: 'rename', label: 'Rename…', onClick: () => onRename(account) },
+          ...(account.removed ? [] : [{ id: 'sign-in', label: status?.state === 'signed-in' ? 'Sign in again…' : 'Sign in…', onClick: () => onSignIn(account) }]),
+          ...(missingElsewhere(account.id) ? [{ id: 'sign-in-elsewhere', label: 'Sign in on other computers…', onClick: () => onSignInElsewhere(account) }] : []),
+          ...(isOriginalAccount(account.id) || account.removed ? [] : [{ id: 'remove', label: 'Remove from Pane…', variant: 'danger' as const, separatorBefore: true, onClick: () => onRemove(account) }]),
+        ];
+        return (
+          <div key={account.id} className="flex items-center gap-1 pr-2" data-testid="account-row" data-account={account.id}>
+            <button type="button" aria-pressed={account.isDefault} title={account.isDefault ? `The default on ${where}` : canChange ? `Make default on ${where}` : undefined} disabled={!canChange || !usable}
+              onClick={() => { if (!account.isDefault) onMakeDefault(account); }}
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left enabled:hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive">
+              <span className="flex w-[104px] flex-none items-center gap-2 text-[13px] text-text-secondary" aria-hidden="true">{index === 0 && <><span className="text-text-primary">{agentIdIcon(account.vendor, 'h-4 w-4')}</span>{label}</>}</span>
+              <span className="flex h-4 w-4 flex-none items-center justify-center">{account.isDefault && <Check className="h-3.5 w-3.5 text-interactive" aria-hidden="true" />}</span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                {/* Signed out, the button beside it says so. */}
+                <AccountRow account={account} status={signedOut && canChange ? undefined : status} said={!signedOut || !canChange} best={account.id === better} now={now} />
+                {status?.login && <span className="truncate text-xs text-text-tertiary" title={status.login.email} data-testid="account-email">{status.login.email}</span>}
+                {note && <span className="text-xs text-text-tertiary">{note}</span>}
+              </span>
+            </button>
+            {canChange && <>
+              {signedOut && <Button type="button" variant="secondary" size="sm" aria-label={`Sign in to ${account.name} on ${where}`} onClick={() => onSignIn(account)}>Sign in</Button>}
+              {account.id === better && <Button type="button" variant="secondary" size="sm" aria-label={`Make ${account.name} the default on ${where}`} onClick={() => onMakeDefault(account)}>Make default</Button>}
+              <Dropdown trigger={<Button type="button" variant="ghost" size="sm" aria-label={`Actions for ${accountTitle(account.vendor, account.name)} on ${where}`}><MoreHorizontal className="h-4 w-4" /></Button>} items={items} position="bottom-right" width="sm" />
+            </>}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 /** What the person has to know or fix about an account; undefined for one that works. */
-function useProblem(account: AgentAccount, status: AgentAccountStatus | undefined): string | undefined {
-  const cancelled = useAccountsStore(state => state.cancelled === account.id);
+function problemOf(account: AgentAccount, status: AgentAccountStatus | undefined): string | undefined {
   if (account.removed) return 'Removed on another computer. Agents won\'t start until you make another account the default.';
   if (status?.state === 'other-login') return `${ACCOUNT_VENDOR_INFO[account.vendor].tool} uses ${status.detail}, not this login`;
-  if (status?.state === 'unknown') return status.detail;
-  return cancelled && status?.state === 'signed-out' ? 'Sign-in cancelled' : undefined;
-}
-
-function AddAccountDialog({ vendor, taken, onClose }: { vendor: AccountVendor; taken: readonly string[]; onClose: () => void }) {
-  const { label, tool } = ACCOUNT_VENDOR_INFO[vendor];
-  const thisComputer = useThisComputer();
-  const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const problem = name.trim() ? accountNameProblem(name, taken) : null;
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (accountNameProblem(name, taken)) return;
-    setBusy(true);
-    try {
-      const account = await accountsAnswer(window.electronAPI?.accounts?.add(vendor, name));
-      onClose();
-      startAccountSignIn(account.id);
-    } catch (error) {
-      setFailure(error instanceof Error ? error.message : 'The account was not saved.');
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal isOpen onClose={() => { if (!busy) onClose(); }} size="md" ariaLabel={`Add a ${label} account`}>
-      <form onSubmit={event => void submit(event)}>
-        <ModalHeader title={`Add a ${label} account`} />
-        <ModalBody>
-          <div className="space-y-5 text-sm text-text-secondary">
-            <div>
-              <label htmlFor="account-name" className="mb-1.5 block font-medium text-text-primary">Name it</label>
-              <div className="flex h-9 items-center rounded-md border border-border-primary bg-surface-secondary pl-3 focus-within:ring-2 focus-within:ring-interactive">
-                <span className="whitespace-pre text-text-tertiary">{label} · </span>
-                <input id="account-name" autoFocus value={name} onChange={event => { setName(event.target.value); setFailure(null); }} placeholder="work" autoComplete="off" spellCheck={false}
-                  aria-invalid={problem !== null} aria-describedby="account-name-note" className="h-full min-w-0 flex-1 bg-transparent pr-3 text-text-primary placeholder:text-text-muted focus:outline-none" />
-              </div>
-              <p id="account-name-note" className={cn('mt-1.5 text-xs', problem || failure ? 'text-status-error' : 'text-text-tertiary')}>{problem ?? failure ?? 'The name shows on your other computers too. Each one signs in for itself.'}</p>
-            </div>
-            <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed">
-              <li>Pane makes a folder for it on {thisComputer}, with your own {tool} setup linked in.</li>
-              <li>{tool}'s own sign-in starts there. You finish in your browser.</li>
-              <li>Your default account stays the default.</li>
-            </ol>
-          </div>
-        </ModalBody>
-        <ModalFooter>
-          <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button type="submit" disabled={busy || accountNameProblem(name, taken) !== null}>Continue to sign in</Button>
-        </ModalFooter>
-      </form>
-    </Modal>
-  );
+  return status?.state === 'unknown' ? status.detail : undefined;
 }

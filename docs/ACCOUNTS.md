@@ -1,7 +1,8 @@
 # Accounts
 
-Settings → Accounts lists your Claude and ChatGPT accounts on this computer. Each account signs in
-through the vendor's own tool, in its own folder. Pane keeps only the name you gave it: it never reads,
+Settings → Accounts lists your Claude and ChatGPT accounts on each of your computers, this one first, with the
+email each is signed in as. The page is the same whichever computer the window shows. Each account signs in
+through the vendor's own tool, in its own folder, on each computer. Pane keeps only the name you gave it: it never reads,
 stores, copies, syncs or forwards a login, and never sends a request with one.
 
 The login you already had (`~/.claude`, `~/.codex`) is the first account of each vendor and the default.
@@ -9,7 +10,12 @@ Until you add another, agents start exactly as before.
 
 ## Add an account
 
-**Add a Claude account** asks for a name, then signs in in a dialog, with no tab: Pane runs
+**Add account** asks for Claude or ChatGPT, a name, and which of your computers to sign in on, then signs in on
+each in turn. **Skip** goes on to the next one and **Finish later** stops; a **Sign in** button stays on the page
+where the account isn't signed in. If a computer signs in with another email than the others have for that
+account, the dialog says so before it goes on.
+
+A sign-in happens in a dialog, with no tab: Pane runs
 `claude auth login` (`codex login` for ChatGPT) for that account's folder, and the tool opens its own page
 in your browser. The dialog says when the tool reports you're signed in, with the email and plan. The same
 dialog opens from **Sign in** on an account, and from a Session or chat that won't start because its account
@@ -26,7 +32,7 @@ logged, saved or sent as an event. On another computer the browser can't come ba
 open from the start: Claude's page shows a code to paste into it, and Codex shows a code to type on its page
 (`codex login --device-auth`).
 
-**Do it in a terminal tab** runs the same command in a tab, which closes once you're signed in. If it fails,
+With one computer, and from a Session or chat, **Do it in a terminal tab** runs the same command in a tab, which closes once you're signed in. If it fails,
 the tab stays with the tool's own words and **Run again**.
 
 The folder is `<PANE_DIR>/accounts/<vendor>/<name>`, readable only by you. Your own setup is linked into
@@ -96,10 +102,26 @@ The names follow you, on the same syncs as [the Approvals switch](SHARED_CREDENT
 (`accounts:names:get`, `accounts:names:apply`); the newest change to each name wins. Sign-ins, folders, the
 default and the name of the first account stay on each computer, so each one signs in for itself.
 
+From Settings → Accounts you can add, rename, remove, sign in and choose the default on any computer that is
+yours, over the connection All machines already has (`machines:read`, `machines:run`). The computer that is asked
+decides: it answers `accounts:own:*` only for its own window and for a computer it can prove is its owner's, by
+the owner's Tailscale login or by a link marked **This is my computer** there (Settings → Remote Access →
+Computers). It refuses teammates, view-only connections, phones and web clients.
+
+- **Offline**: its accounts show when it's back.
+- **An older Pane**: its accounts show, without emails, and can't be changed from here until it is updated.
+- **View only, or not marked as yours**: its accounts don't show.
+
+An email travels only in the answers of `accounts:own:status` and `accounts:own:sign-in-*`. The page holds it in
+memory while it is open; it is never saved or logged. What you type into another computer's sign-in goes to that
+tool's prompt there and nowhere else.
+
+A Session's **Account** menu names the computer it is on, and its **Manage accounts…** opens the page there.
+
 ## Remove an account
 
 **Remove from Pane** takes the name off every computer. Nothing is deleted or signed out: the dialog shows
-the folder, and deleting it is up to you. A Session that used the account starts no agents of that vendor
+the folder on that computer, and deleting it is up to you. A Session that used the account starts no agents of that vendor
 until you choose another.
 
 ## Limits

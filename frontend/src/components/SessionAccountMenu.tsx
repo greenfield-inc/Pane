@@ -4,10 +4,13 @@ import { ACCOUNT_VENDOR_INFO, ACCOUNT_VENDORS, type AccountVendor, type AgentAcc
 import { accountUsage, betterAccount, canUseAccount, isShort, type AccountUsage } from '../../../shared/accountLimits';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { announceAccountSwitch, defaultAccount, orShowFailure, sessionAccount, useAccountsStore, useFreshStatuses } from '../stores/accountsStore';
+import { useShownComputer } from '../stores/computerAccountsStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { cn } from '../utils/cn';
 import { requestOpenSettings } from '../utils/openSettings';
 import { AccountRow, usageText } from './accounts/AccountUsage';
+import { ThisComputerNote } from './accounts/ThisComputerNote';
+import { MachineMark } from './machines/MachineMark';
 import { useNow } from './notify/useNow';
 import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { AccountMark } from './ui/AccountMark';
@@ -62,6 +65,7 @@ function AccountSubmenu({ session, vendors, x, y, flipY, focus, onBack, onClose 
 }) {
   const { accounts, statuses } = useAccountsStore();
   const now = useNow();
+  const computer = useShownComputer();
   const listRef = useRef<HTMLDivElement>(null);
   const items = () => Array.from(listRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
   useEffect(() => { void useAccountsStore.getState().loadStatuses(); }, []);
@@ -90,7 +94,13 @@ function AccountSubmenu({ session, vendors, x, y, flipY, focus, onBack, onClose 
 
   return (
     <TerminalPopover visible submenu x={x} y={y} flipY={flipY} onClose={onBack} className="w-auto min-w-[19rem]">
-      <div ref={listRef} role="menu" aria-label="Account" data-testid="session-account-menu" className="max-w-[24rem]" onKeyDown={handleKeyDown}>
+      <div ref={listRef} role="menu" aria-label={computer ? `Accounts on ${computer.name}` : 'Account'} data-testid="session-account-menu" className="max-w-[24rem]" onKeyDown={handleKeyDown}>
+        {computer && <>
+          <div className="flex items-center gap-2 px-3 pb-1.5 pt-2 text-[13px] font-medium text-text-primary" data-testid="session-account-computer">
+            <MachineMark letters={computer.letters} slot={computer.slot} size="row" /><span className="min-w-0 truncate">{computer.name}</span><ThisComputerNote computer={computer} />
+          </div>
+          <div role="separator" className="my-1 border-t border-border-primary" />
+        </>}
         {vendors.map(vendor => {
           const { label } = ACCOUNT_VENDOR_INFO[vendor];
           const usedId = session.accounts?.[vendor] ?? defaultAccount(accounts, vendor);
@@ -115,7 +125,7 @@ function AccountSubmenu({ session, vendors, x, y, flipY, focus, onBack, onClose 
           );
         })}
         <div role="separator" className="my-1 border-t border-border-primary" />
-        <PopoverButton role="menuitem" className="pl-9 text-[13px] text-text-secondary" onClick={() => { onClose(); requestOpenSettings({ category: 'accounts' }); }}>Manage accounts…</PopoverButton>
+        <PopoverButton role="menuitem" className="pl-9 text-[13px] text-text-secondary" onClick={() => { onClose(); requestOpenSettings({ category: 'accounts', machine: computer?.id }); }}>Manage accounts…</PopoverButton>
       </div>
     </TerminalPopover>
   );
