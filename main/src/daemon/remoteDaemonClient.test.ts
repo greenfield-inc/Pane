@@ -166,6 +166,24 @@ describe('RemoteDaemonClient with the fetch event stream transport', () => {
     client.disconnect();
   });
 
+  it('sends the event headers it was given with the event stream only', async () => {
+    const host = createFakeHost();
+    const client = new RemoteDaemonClient({
+      profile: PROFILE,
+      transport: createFetchEventStreamTransport(host.fetch, { 'X-Pane-Terminal-Output': 'shown' }),
+      fetch: host.fetch,
+      runtimeId: async () => 'runtime-1',
+      clientLabel: 'Pane for iOS',
+    });
+    await client.connect();
+    await flush();
+    await client.invoke('panels:list', ['session-1']);
+
+    const asked = host.requests.filter(({ init }) => new Headers(init?.headers).get('X-Pane-Terminal-Output') === 'shown').map(({ url }) => new URL(url).pathname.split('/').pop());
+    expect(asked).toEqual(['events']);
+    client.disconnect();
+  });
+
   it('decodes ready, heartbeat and daemon events split across chunks', async () => {
     const host = createFakeHost();
     const client = createClient(host);

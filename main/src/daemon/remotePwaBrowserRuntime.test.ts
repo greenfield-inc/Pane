@@ -262,6 +262,7 @@ describe('Remote PWA browser runtime', () => {
     expect(eventUrl.searchParams.get('access_token')).toBe('secret-token');
     expect(eventUrl.searchParams.get('runtime_id')).toBe('runtime-id-1');
     expect(eventUrl.searchParams.get('client_label')).toBe('Pane PWA on TestOS');
+    expect(eventUrl.searchParams.get('terminal_output')).toBe('shown');
     expect(fetchMock.mock.calls[1][1]).toEqual({
       signal: expect.any(AbortSignal),
     });
@@ -314,6 +315,7 @@ describe('Remote PWA browser runtime', () => {
     expect(eventUrl.searchParams.get('access_token')).toBe('secret-token');
     expect(eventUrl.searchParams.get('runtime_id')).toBe('runtime-id-1');
     expect(eventUrl.searchParams.get('client_label')).toBe('Pane PWA on TestOS');
+    expect(eventUrl.searchParams.get('terminal_output')).toBe('shown');
 
     eventSource.open();
     eventSource.emit('ready', '{"timestamp":"2026-05-19T00:00:00.000Z"}');

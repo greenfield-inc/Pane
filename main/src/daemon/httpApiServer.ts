@@ -12,7 +12,7 @@ import {
 } from 'zlib';
 import net, { type AddressInfo } from 'net';
 import WebSocket, { createWebSocketStream, WebSocketServer } from 'ws';
-import { createFanoutEventSink, noopPaneEventSink, type PaneEventSink } from '../core/eventSink';
+import { createFanoutEventSink, noopPaneEventSink, type PaneEventArgument, type PaneEventSink } from '../core/eventSink';
 import type { ConfigManager } from '../services/configManager';
 import {
   getConnectedClientCountBucket,
@@ -102,6 +102,13 @@ interface ConnectedRemoteEventClient {
    * stream, which names its install (`X-Pane-Machine-Id`), only follows Notify and does not.
    */
   shown: boolean;
+  /**
+   * Which terminals' output the stream gets. `none`: a saved machine's, which shows no terminal; the
+   * window beside it, with the same runtime id, may, and has a stream of its own. `shown`: only the
+   * ones it says it shows, as the phone app and the web page ask for when they connect. `all`: every
+   * one until it first says what it shows, for clients from before they could ask.
+   */
+  terminalOutput: 'none' | 'shown' | 'all';
   remoteAddress: string | null;
   connectedAt: string;
   heartbeatTimer: NodeJS.Timeout;
@@ -427,6 +434,14 @@ export class PaneRemoteHttpApiServer {
             return;
           }
 
+          // Who gets it comes first: most output is of terminals no client shows, and costs nothing more.
+          const terminalOutputPanelId = channel === 'terminal:output' ? extractTerminalOutputPanelId(args[0]) : null;
+          const receivers = [...this.eventClients].filter(([, client]) => mayReceive(client.access, channel)
+            && (terminalOutputPanelId === null || this.getsTerminalOutput(client, terminalOutputPanelId)));
+          if (receivers.length === 0) {
+            return;
+          }
+
           const eventArgs = serializeJsonTransport(args, boundary.array(boundary.json));
           const payload: RemoteDaemonEventEnvelope = {
             channel,
@@ -435,17 +450,10 @@ export class PaneRemoteHttpApiServer {
           };
 
           // Pre-serialize once per broadcast instead of once per connected client.
-          const terminalOutputPanelId = channel === 'terminal:output' ? extractTerminalOutputPanelId(eventArgs[0]) : null;
           const fullFrame = formatSseEvent('daemon-event', payload);
           let readFrame: string | null | undefined;
 
-          for (const [clientConnectionId, client] of this.eventClients) {
-            if (!mayReceive(client.access, channel)) {
-              continue;
-            }
-            if (terminalOutputPanelId !== null && !this.isPanelVisibleToClient(client.visibilityPrefix, terminalOutputPanelId)) {
-              continue;
-            }
+          for (const [clientConnectionId, client] of receivers) {
             let frame: string | null = fullFrame;
             if (client.access === 'read') {
               if (readFrame === undefined) {
@@ -1305,6 +1313,7 @@ export class PaneRemoteHttpApiServer {
       this.sendHeartbeat(clientConnectionId);
     }, this.heartbeatIntervalMs);
     const remoteRuntimeId = getRemoteRuntimeIdFromRequest(request, url.searchParams.get('runtime_id'));
+    const isSavedMachine = Boolean(getSingleHeaderValue(request.headers['x-pane-machine-id']));
     const connectedClient: ConnectedRemoteEventClient = {
       id: clientConnectionId,
       stream,
@@ -1320,7 +1329,9 @@ export class PaneRemoteHttpApiServer {
         auth.client?.tokenHash ?? null,
         remoteRuntimeId,
       ),
-      shown: access !== 'read' && !getSingleHeaderValue(request.headers['x-pane-machine-id'])?.trim(),
+      shown: access !== 'read' && !isSavedMachine,
+      // What a read-only device says it shows is answered without being noted (`readOnlyAnswer`), so it can't ask.
+      terminalOutput: isSavedMachine ? 'none' : access !== 'read' && asksForShownTerminals(request, url) ? 'shown' : 'all',
       remoteAddress: getRemoteAddress(request),
       connectedAt,
       heartbeatTimer,
@@ -2137,10 +2148,10 @@ export class PaneRemoteHttpApiServer {
     }
   }
 
-  private isPanelVisibleToClient(clientPrefix: string, panelId: string): boolean {
-    const viewers = this.visiblePanelsByClientPrefix.get(clientPrefix);
-    // Clients that have never reported visibility receive all terminal output (backwards-compatible).
-    if (!viewers) return true;
+  private getsTerminalOutput(client: ConnectedRemoteEventClient, panelId: string): boolean {
+    if (client.terminalOutput === 'none') return false;
+    const viewers = this.visiblePanelsByClientPrefix.get(client.visibilityPrefix);
+    if (!viewers) return client.terminalOutput === 'all';
     for (const panels of viewers.values()) {
       if (panels.has(panelId)) return true;
     }
@@ -2201,7 +2212,7 @@ const terminalOutputPanelIdSchema = boundary.object({
   panelId: boundary.nonEmptyString,
 });
 
-function extractTerminalOutputPanelId(arg: JsonValue | undefined): string | null {
+function extractTerminalOutputPanelId(arg: PaneEventArgument): string | null {
   return decodeOptionalBoundary(arg, terminalOutputPanelIdSchema)?.panelId ?? null;
 }
 
@@ -2465,6 +2476,11 @@ function getRemoteRuntimeIdFromHeaders(request: IncomingMessage): string | null 
 
 function getRemoteRuntimeIdFromRequest(request: IncomingMessage, fallback?: string | null): string | null {
   return getRemoteRuntimeIdFromHeaders(request) ?? getSingleString(fallback);
+}
+
+/** Whether a client wants only the output of terminals it says it shows: a header from the phone app, a query from the web page. */
+function asksForShownTerminals(request: IncomingMessage, url: URL): boolean {
+  return (getSingleHeaderValue(request.headers['x-pane-terminal-output']) ?? url.searchParams.get('terminal_output')) === 'shown';
 }
 
 /**

@@ -1,9 +1,21 @@
 # Remote terminal output flow control
 
 Terminal panels begin hidden until a client registers visibility with
-`terminal:setVisibility`. Hidden panels still stream to daemon subscribers and
-retain scrollback, but do not wait for renderer acknowledgements. A raw SSE
+`terminal:setVisibility`. Hidden panels still stream to local daemon subscribers
+and retain scrollback, but do not wait for renderer acknowledgements. A raw SSE
 subscriber does not register visibility by merely opening `/events`.
+
+Over `/events`, a client that has registered a terminal gets only the output of
+the terminals it shows. Until it registers its first one:
+
+- the phone app and the web page get no terminal output. They ask for that as they
+  connect (`X-Pane-Terminal-Output: shown`, or `?terminal_output=shown`), and they
+  register a terminal before they read its screen, again after each reconnect;
+- any other client gets every terminal's output. A read-only device keeps getting it,
+  because the host answers what it registers without noting it.
+
+The connection a desktop keeps to each saved computer (`X-Pane-Machine-Id`) never
+gets terminal output. The window that shows a terminal there has its own stream.
 
 Visible panels pause their PTY at 100,000 unacknowledged characters and resume
 at 5,000. The five-second safety timeout abandons the stale acknowledgement
