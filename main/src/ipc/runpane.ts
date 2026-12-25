@@ -575,15 +575,16 @@ const lockListRequestSchema = boundary.object({
 });
 
 /** Panels where a submit in flight is an owed answer: it is written only while an agent, not Pane's shell, has the foreground. */
-const agentOnlySubmits = new Map<string, (() => boolean) | undefined>();
+const agentOnlySubmits = new Map<string, { wanted?: () => boolean; alreadyStaged: boolean }>();
 
 /**
  * Runs `submit` (a `runpane:panels:submit` to `panelId`) so it writes nothing once Pane's own shell has the foreground (F-7).
  * With `wanted`, a Claude or Codex tab also gets Enter only while `wanted()` holds and its composer shows
  * exactly the text Pane typed: never a menu, where Enter picks an option, and never the person's text.
+ * `alreadyStaged` says Pane staged that exact text in this composer on an earlier try, so its paste badge counts as the text.
  */
-export async function submitOnlyToAgent<T>(panelId: string, submit: () => Promise<T>, wanted?: () => boolean): Promise<T> {
-  agentOnlySubmits.set(panelId, wanted);
+export async function submitOnlyToAgent<T>(panelId: string, submit: () => Promise<T>, wanted?: () => boolean, alreadyStaged = false): Promise<T> {
+  agentOnlySubmits.set(panelId, { wanted, alreadyStaged });
   try {
     return await submit();
   } finally {
@@ -2166,15 +2167,17 @@ export function registerRunpaneHandlers(
       // the message), so staging never waits for it to be idle.
       if (shellTookOver()) return blocked('The agent in this tab exited before Pane typed the answer; no input was sent.');
       if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
-      const wanted = agentOnlySubmits.get(panel.id);
+      const claim = agentOnlySubmits.get(panel.id);
+      const wanted = claim?.wanted;
+      const alreadyStaged = claim?.alreadyStaged === true;
       let mayPressEnter: (() => boolean) | undefined;
       let staged: Pick<StagedComposerText, 'inputBytes'> = { inputBytes: 0 };
       if (wanted) {
-        const shows = composerFor(panel.id, stagedInput);
+        const shows = composerFor(panel.id, stagedInput, alreadyStaged);
         if (shows === 'other' || !wanted()) return blocked('The composer is not empty, or this message is no longer wanted; no input was sent.');
         // Text an earlier try left there is sent, never typed twice.
         if (shows === 'empty') staged = await stageComposerText(panel, agentType, stagedInput);
-        const ready = () => composerFor(panel.id, stagedInput, shows === 'empty') === 'holds' && wanted();
+        const ready = () => composerFor(panel.id, stagedInput, alreadyStaged || shows === 'empty') === 'holds' && wanted();
         for (let waited = 0; !ready() && waited < CODEX_PASTE_ECHO_TIMEOUT_MS; waited += DEFAULT_COMPOSER_VERIFY_INTERVAL_MS) await sleep(DEFAULT_COMPOSER_VERIFY_INTERVAL_MS);
         mayPressEnter = ready;
       } else {

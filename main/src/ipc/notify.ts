@@ -438,6 +438,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     stagedTabText.delete(panelId);
     return 'gone';
   }
+  let alreadyStaged = false;
   if (panel.type !== 'chat' && stagedTabText.get(panelId) === text) {
     const shows = composerFor(panelId, text, true);
     if (shows === 'empty') {
@@ -445,6 +446,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
       return 'delivered';
     }
     if (shows === 'other') return 'busy';
+    alreadyStaged = true;
   }
   if (panel.type === 'chat') {
     if (getChatTabManager().isRemovedAutopilotTab(panelId)) return 'gone';
@@ -465,7 +467,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
     if (wanted?.() === false) return 'busy';
     const guard = wanted ?? (() => true);
-    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, guard)),
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, guard, alreadyStaged)),
       boundary.object({
         ok: boundary.optional(boundary.boolean),
         operationId: boundary.optional(boundary.string),

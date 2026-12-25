@@ -48,6 +48,7 @@ import { agentTranscripts } from '../services/agentTranscript';
 import { claudeProjectDirName } from '../services/agentTranscript/claude';
 import { watchAgainMessage } from '../services/autoContinue/wakeMessage';
 import { previewOrchestrationSessionArchive, registerRunpaneHandlers, submitOnlyToAgent, updateOrchestrationSession } from './runpane';
+import { typeIntoLocalTab } from './notify';
 import type { TaskQueue } from '../services/taskQueue';
 import { PaneError } from '../../../shared/paneError';
 import Database from 'better-sqlite3-multiple-ciphers';
@@ -4004,6 +4005,57 @@ describe('runpane IPC handlers', () => {
       const written = tab(keys => claude(keys.length === 0 ? '' : notice));
       expect(await send(() => written.length === 0)).toMatchObject({ ok: false });
       expect(written).toEqual([notice]);
+    });
+
+    it('sends a multi-line reply already staged in Claude from its paste badge without typing it twice', async () => {
+      vi.useFakeTimers();
+      const reply = 'reply: Q-1 → "line one\nline two" (by you)';
+      const claudePanel: ToolPanel = {
+        ...terminalPanel,
+        title: 'Claude',
+        state: { ...terminalPanel.state, customState: { agentType: 'claude', isCliPanel: true } },
+      };
+      const rests = vi.spyOn(terminalPanelManager, 'restsWithBackgroundWork').mockReturnValue(false);
+      const foreground = vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(true);
+      try {
+        vi.mocked(panelManager.getPanel).mockReturnValue(claudePanel);
+        vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue('idle');
+        vi.mocked(terminalPanelManager.isBracketedPasteEnabled).mockReturnValue(true);
+        let staged = false;
+        let submitted = false;
+        let retrying = false;
+        const written: string[] = [];
+        vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => {
+          written.push(data);
+          if (data === '\r') {
+            if (retrying) submitted = true;
+          } else {
+            staged = true;
+          }
+        });
+        vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => (submitted ? 3 : staged ? 2 : 0));
+        vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(
+          submitted ? `✻ Working\n${claude('')}` : staged ? claude('[Pasted text #1 +2 lines]') : claude(''),
+          submitted ? 'active' : 'idle',
+          'claude',
+        ));
+        const registry = createRegistry();
+
+        const first = typeIntoLocalTab(registry, claudePanel.id, reply);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(await first).toBe('busy');
+        expect(written.filter(data => data !== '\r')).toEqual([`\x1b[200~${reply}\x1b[201~`]);
+
+        retrying = true;
+        written.length = 0;
+        const second = typeIntoLocalTab(registry, claudePanel.id, reply);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(await second).toBe('delivered');
+        expect(written).toEqual(['\r']);
+      } finally {
+        rests.mockRestore();
+        foreground.mockRestore();
+      }
     });
   });
 
