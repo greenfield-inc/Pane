@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyPick, commandRows, commandText, composerPlaceholder, detectComposerTrigger, fileReference, matchedParts, messageReferences, moveMarks } from '../../../../shared/composerMentions';
+import { applyPick, commandRows, commandText, composerPlaceholder, detectComposerTrigger, fileReference, matchedParts, matchesAllTokens, messageReferences, moveMarks } from '../../../../shared/composerMentions';
 import { referencedFile } from './chatReferences';
 
 /** `|` is the caret. */
@@ -78,6 +78,21 @@ describe('what it lists and writes', () => {
     expect(matchedParts('appsettings.json', 'api appsettings')).toEqual([{ text: 'appsettings', matched: true }, { text: '.json', matched: false }]);
     expect(matchedParts('ChatComposer.tsx', 'chat src')).toEqual([{ text: 'Chat', matched: true }, { text: 'Composer.tsx', matched: false }]);
     expect(matchedParts('abc.ts', 'b zz')).toEqual([{ text: 'a', matched: false }, { text: 'b', matched: true }, { text: 'c.ts', matched: false }]);
+  });
+  it('splits a Windows path query on backslashes too', () => {
+    expect(matchedParts('ProjectA.API/appsettings.json', 'api\\appsettings')).toEqual([
+      { text: 'ProjectA.', matched: false },
+      { text: 'API', matched: true },
+      { text: '/', matched: false },
+      { text: 'appsettings', matched: true },
+      { text: '.json', matched: false },
+    ]);
+  });
+  it('keeps stale rows only while every query token matches the path', () => {
+    expect(matchesAllTokens('ProjectA.API/appsettings.json', 'api/appsettings')).toBe(true);
+    expect(matchesAllTokens('ProjectA.API/appsettings.json', 'api\\appsettings')).toBe(true);
+    expect(matchesAllTokens('ProjectA.Web/application.ts', 'api/appsettings')).toBe(false);
+    expect(matchesAllTokens('ProjectA.API/appsettings.json', 'api appsettings')).toBe(true);
   });
 });
 

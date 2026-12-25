@@ -1,5 +1,5 @@
 import { useId, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
-import { applyPick, COMPOSER_MENU_TEXT, commandRows, commandText, fileReference, isMidMessageSlash, matchedParts, messageReferences, moveMarks, type ComposerMark, type ComposerTrigger } from '../../../../shared/composerMentions';
+import { applyPick, COMPOSER_MENU_TEXT, commandRows, commandText, fileReference, isMidMessageSlash, matchesAllTokens, messageReferences, moveMarks, type ComposerMark, type ComposerTrigger } from '../../../../shared/composerMentions';
 import { sessionMentionPrompt, type SessionMention } from '../../../../shared/sessionMentions';
 import type { ChatTabClient, ChatTabView } from '../../../../shared/types/chatTab';
 import type { ChatTabViewer } from '../../../../shared/chatTabViewer';
@@ -29,7 +29,7 @@ export function preventComposerMenuEscape(event: KeyboardEvent): void {
 function fileMenu(trigger: ComposerTrigger, search: FileSearch): ComposerMenu {
   const status = search.status === 'searching' || search.query !== trigger.query ? COMPOSER_MENU_TEXT.searchingFiles : search.status === 'failed' ? COMPOSER_MENU_TEXT.filesFailed : COMPOSER_MENU_TEXT.noFiles;
   // Rows of the query before, while this one's search runs: only those it still matches.
-  const rows = search.query === trigger.query ? search.rows : search.rows.filter(file => matchedParts(file.path, trigger.query).some(part => part.matched));
+  const rows = search.query === trigger.query ? search.rows : search.rows.filter(file => matchesAllTokens(file.path, trigger.query));
   return { trigger, rows: rows.map(file => ({ id: `file:${file.path}`, file })), status };
 }
 

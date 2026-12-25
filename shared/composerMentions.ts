@@ -282,9 +282,30 @@ export function referenceSegments(prompt: string, names: ReadonlySet<string>): A
   return segments;
 }
 
+/** Each query word: a whole word, or its letters in order. */
+function hasToken(lower: string, token: string): boolean {
+  if (lower.includes(token)) return true;
+  let found = 0;
+  for (let index = 0; index < lower.length && found < token.length; index += 1) if (lower[index] === token[found]) found += 1;
+  return found === token.length;
+}
+
+/**
+ * Every word of a path query matches `text`, for keeping rows across a search: a row that matches
+ * only one word of `api/appsettings` is stale. Words split on spaces and both slash kinds, as
+ * FileSearch splits its query.
+ */
+export function matchesAllTokens(text: string, query: string): boolean {
+  const wanted = query.trim().toLowerCase().split(/[\s/\\]+/).filter(Boolean);
+  const lower = text.toLowerCase();
+  // Lower-casing a few letters changes their length, and offsets with it: those names match nothing.
+  if (lower.length !== text.length) return false;
+  return wanted.every(token => hasToken(lower, token));
+}
+
 /** `text` split where `query` matches, for the menu's bold letters: each of its words when it is there, else its letters in order. */
 export function matchedParts(text: string, query: string): Array<{ text: string; matched: boolean }> {
-  const wanted = query.trim().toLowerCase().split(/[\s/]+/).filter(Boolean);
+  const wanted = query.trim().toLowerCase().split(/[\s/\\]+/).filter(Boolean);
   const lower = text.toLowerCase();
   const bold = new Set<number>();
   // Lower-casing a few letters changes their length, and offsets with it: those names are not marked.
