@@ -92,7 +92,6 @@ export function ApprovalsScreen() {
         <WaitingApprovalRow
           {...shared(row, index, rows)}
           item={row.item}
-          at={row.at}
           fresh={fresh}
           origin={origin}
           machine={here ? null : machine?.profile ?? null}

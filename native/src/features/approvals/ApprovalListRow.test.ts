@@ -23,7 +23,7 @@ const TITLE = 'Merge #2031 and delete the old sessions table once the nightly ba
 const REASON = 'CI is green. '.repeat(30).trim();
 const item: NotifyItem = { id: 'q1', ui: 'options', title: TITLE, context: REASON, state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Merge' }, { label: 'Wait' }] };
 const opened = vi.fn();
-const row = (shown: NotifyItem, canAnswer = true) => draw(createElement(WaitingApprovalRow, { item: shown, at: 1, now: 1, last: true, fresh: false, origin: false, machine: null, canAnswer, onPress: opened, testID: 'row' }));
+const row = (shown: NotifyItem, canAnswer = true) => draw(createElement(WaitingApprovalRow, { item: shown, now: 1, last: true, fresh: false, origin: false, machine: null, canAnswer, onPress: opened, testID: 'row' }));
 const lines = (shown: NotifyItem, words: string) => row(shown).find(element => element.type === 'Text' as never && textOf(element) === words)?.props.numberOfLines;
 
 it('shows the whole title beside answers that go in one tap', () => {

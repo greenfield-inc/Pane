@@ -8,6 +8,7 @@ import { runNotify, sendNotify, useNotifyStore } from '../../stores/notifyStore'
 import { canAdvanceTo } from './approvalAdvance';
 import { todoRefOfItem } from '../../stores/todosStore';
 import { approvalLinkScope, resolveApprovalLink } from './approvalLink';
+import { approvalTime } from '../../../../shared/approvalOrder';
 import { leadingQn } from '../../../../shared/leadingQn';
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useApprovalColumnStore, type ApprovalSurface } from '../../stores/approvalColumnStore';
@@ -675,7 +676,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     <div ref={rootRef} className="group/decide relative flex h-full min-h-0 flex-col" data-approval-decide="" onKeyDown={pickByNumber} {...(composing ? dropProps : {})}>
       {composing && dropOverlay}
       <div className="pane-copyable min-h-0 flex-1 overflow-y-auto px-6 py-5" data-testid="approval-qa">
-        <p className="text-[13px] text-text-tertiary">{[...askedBy(item), relativeAge(item.createdAt, now)].join(' · ')}</p>
+        <p className="text-[13px] text-text-tertiary">{[...askedBy(item), approvalTime(item, (at) => relativeAge(at, now))].join(' · ')}</p>
         <h2 className="mt-1.5 text-[19px] font-semibold leading-snug text-text-primary" data-testid="approval-title">{item.title}</h2>
         {tidied && (
           <div className="mt-2 rounded-lg bg-status-warning/10 px-3 py-2 text-[13px] text-status-warning-on-tint" data-testid="approval-tidied">

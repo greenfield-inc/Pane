@@ -74,7 +74,7 @@ const { useApprovalReply } = await import('@/features/notify/replyDrafts');
 
 let asked = 0;
 const ask = (state: NotifyItem['state'] = 'waiting'): NotifyItem => ({ id: `q${++asked}`, ui: 'options', title: 'Merge it?', state, answerSummary: state === 'waiting' ? undefined : 'Merge', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Merge', recommended: true }, { label: 'Wait' }] });
-const row = (item: NotifyItem) => createElement(WaitingApprovalRow, { item, at: 1, now: 1, last: true, fresh: false, origin: false, machine: null, canAnswer: true, onPress: () => void did.push('opened'), testID: 'row' });
+const row = (item: NotifyItem) => createElement(WaitingApprovalRow, { item, now: 1, last: true, fresh: false, origin: false, machine: null, canAnswer: true, onPress: () => void did.push('opened'), testID: 'row' });
 const card = (item: NotifyItem, inChat = false) => createElement(AnswerCard, { item, sessionId: 's1', inChat });
 const page = (item: NotifyItem) => createElement(ApprovalPage, {
   item, shared: { items: [] } as never, walk: { position: null, previous: null, next: null, onward: null }, beside: false, part: 'questions', onPart: () => undefined,

@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { approvalTime } from '@shared/approvalOrder';
 import { canClose } from '@shared/approvalReceipts';
 
 import { noteScroll, takeScroll } from '@/features/app/keptScroll';
@@ -119,7 +120,7 @@ export function HistoryScreen() {
             {group.rows.map((row, index) => {
               const { title, detail } = waitingRowText(row);
               const machine = machineOf(row.machineKey);
-              const time = sinceLabel(tab === 'done' ? row.item.resolvedAt ?? row.item.createdAt : row.item.createdAt, now);
+              const time = tab === 'done' ? sinceLabel(row.item.resolvedAt ?? row.item.createdAt, now) : approvalTime(row.item, at => sinceLabel(at, now));
               // The card's Close with no reason, for this machine's stale questions it can close.
               const archive = tab === 'stale' && row.machineKey === here.profile.id && !row.stale && canClose(row.item)
                 ? () => archiving.archive({ key: row.key, id: row.item.id, title: row.item.title })
