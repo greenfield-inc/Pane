@@ -109,7 +109,6 @@ const NOT_READ = [
   ...['shared/types/generatedRunpaneContract.ts', 'contracts/runpane/contract.json', 'packages/runpane/src/generated/contract.ts'].flatMap((file) => CONTRACT_DOC_LINKS.map((target) => ({
     file, target, why: 'the contract names this page as a link for readers; no code opens it',
   }))),
-  { file: 'main/src/services/sessionMove/gitSnapshot.test.ts', target: 'build', why: "an expected path inside the test's own scratch repository" },
   { file: 'main/src/services/fileSearch.test.ts', target: 'docs', why: "an expected folder inside the test's own scratch repository" },
   { file: 'main/src/services/skillCacheManager.test.ts', target: '.', why: 'the checkout root is used only to redact its name from generated text' },
   { file: 'main/src/services/agentMessages/replyRule.test.ts', target: '.', why: 'repo is joined only to the three literal files above; each target is declared and scanned' },
