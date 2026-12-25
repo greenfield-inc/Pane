@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useEffect, useImperativeHandle, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
+import { approvalTime } from '@shared/approvalOrder';
 import { notifyAnswerCommand, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
@@ -234,7 +235,7 @@ function ApprovalHead({ item, machine, now, part }: { item: NotifyItem; machine:
   const [whole, setWhole] = useState(false);
   const { target } = connectedLink(item, machine);
   const from = approvalFrom(item);
-  const where = `${machine} · ${rowTime(item.createdAt, now)}`;
+  const where = `${machine} · ${approvalTime(item, at => rowTime(at, now))}`;
   const origin = `${from} · ${where}`;
   const openOrigin = target && (() => {
     if (target.kind === 'session') router.push({ pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } });

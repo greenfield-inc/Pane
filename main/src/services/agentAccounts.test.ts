@@ -118,12 +118,12 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
   }
 
   let nextPanel = 0;
-  async function startTerminal(paneId: string, customState: ToolPanel['state']['customState']): Promise<PtyHostSpawnOpts['env']> {
+  async function startTerminal(paneId: string, customState: ToolPanel['state']['customState'], cwd = root): Promise<PtyHostSpawnOpts['env']> {
     const manager = new TerminalPanelManager(inProcessEmulatorHost, undefined, undefined, new ProjectEnvService(databaseService, () => new FakeKeychain(), () => memorySecretStore(new FakeKeychain())));
     managers.push(manager);
     const panel: ToolPanel = { id: `panel-${nextPanel += 1}`, sessionId: paneId, type: 'terminal', title: 'Terminal', state: { isActive: false, customState }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
     panelManagerMock.getPanel.mockReturnValue(panel);
-    await manager.initializeTerminal(panel, root);
+    await manager.initializeTerminal(panel, cwd);
     const spawned = ptyHost.spawnOptions.at(-1);
     if (!spawned) throw new Error('no PTY was spawned');
     return spawned.env;
@@ -337,6 +337,14 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
       expect(fs.statSync(mine).ino).toBe(ino);
     });
 
+    it.each(['agent-farm run team/builder', 'claude'])('gives them to a worker started with `%s`', async command => {
+      given({ [repo]: YES });
+      saveSession({ id: 'launch', paneId: 'worker-pane', accounts: { claude: WORK } });
+      const env = await startTerminal('worker-pane', { initialCommand: command }, path.join(root, 'shop-worker'));
+      expect(env.CLAUDE_CONFIG_DIR).toBe(accountFolder(WORK));
+      expect(read()).toEqual({ hasCompletedOnboarding: true, projects: { [repo]: YES } });
+    });
+
     it('lets Claude ask when only a parent folder was trusted, the account has its own answer, or its file doesn\'t parse', async () => {
       given({ [path.posix.dirname(repo)]: YES, '*': YES });
       await carryOverClaudeAnswers(WORK, repo, gitEnv());
@@ -349,6 +357,15 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
         await carryOverClaudeAnswers(WORK, repo, gitEnv());
         expect(fs.readFileSync(mine, 'utf8')).toBe(content);
       }
+    });
+
+    it('says in the log that it failed, and nothing from the file', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      given({ [repo]: YES });
+      fs.writeFileSync(mine, 'someone@example.com');
+      await carryOverClaudeAnswers(WORK, repo, gitEnv());
+      expect(warn.mock.calls).toEqual([[expect.stringContaining('not carried over to claude/work')]]);
+      expect(String(warn.mock.calls)).not.toContain('someone');
     });
 
     it('writes nothing while Claude holds its lock, and leaves the lock alone', async () => {

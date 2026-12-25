@@ -44,7 +44,8 @@ Claude also asks some things once per account: its first-run questions, "Trust t
 instructions. So that a worker nobody is watching doesn't stop there, Pane adds the yes answers you already
 gave Claude on the login you had, only for the repository the agent starts in, to the account's own
 `.claude.json`: `hasCompletedOnboarding`, `hasTrustDialogAccepted` and `hasClaudeMdExternalIncludesApproved`.
-It writes only a flag that is missing, under Claude's own lock, and never writes to `~/.claude.json`. A
+It does so for `claude` and for a command it can't name an agent for, such as `agent-farm run`; if it can't,
+Pane's log says why. It writes only a flag that is missing, under Claude's own lock, and never writes to `~/.claude.json`. A
 repository you haven't trusted still asks. Claude documents only the trust flag; if a later version ignores
 the others, it asks. Codex keeps its trusted folders in `config.toml`, which is linked, so it needs nothing.
 

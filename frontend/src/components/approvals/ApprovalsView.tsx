@@ -18,6 +18,7 @@ import { advanceApproval } from './approvalAdvance';
 import { noteSwitchIntent, type ApprovalDone } from './approvalMotion';
 import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { cardChip } from './approvalCard';
+import { approvalTime } from '../../../../shared/approvalOrder';
 import { approvalStatus } from '../../../../shared/approvalStatus';
 import { APPROVALS_SORTS, approvalIdsInListOrder, approvalRowLines, groupApprovals, groupCountText, offlineRowText, readApprovalsSort, saveApprovalsSort, type ApprovalGroup, type ApprovalsSort, type ApprovalsTab, type OfflineRow } from './approvalGroups';
 import { handleApprovalsEscape } from './approvalsNavigation';
@@ -151,7 +152,7 @@ function ItemRow({ item, now, underSession = false, selected = false, tabbable, 
       {/* The chip may name a long reader: it gives way to the title, never the other way round. */}
       <span className="flex min-w-0 max-w-[45%] shrink-0 flex-col items-end gap-1">
         {/* Archive takes the age's place on hover or key focus: the same box, so nothing around it moves. */}
-        <span className={cn('flex h-[18px] items-center text-[12px] tabular-nums text-text-tertiary', onArchive && 'group-hover/row:invisible group-has-[:focus-visible]/row:invisible')}>{relativeAge(item.resolvedAt ?? item.createdAt, now)}</span>
+        <span className={cn('flex h-[18px] items-center text-[12px] tabular-nums text-text-tertiary', onArchive && 'group-hover/row:invisible group-has-[:focus-visible]/row:invisible')}>{item.resolvedAt === undefined ? approvalTime(item, (at) => relativeAge(at, now)) : relativeAge(item.resolvedAt, now)}</span>
         {chip && chip.tone !== 'success' && <ApprovalChip chip={chip} testId="approvals-row-chip" />}
         {taken?.kind === 'taken' && <ApprovalChip chip={{ tone: 'success', text: 'Taken as your answer' }} testId="approvals-row-chip" />}
       </span>

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import { approvalTime } from '@shared/approvalOrder';
 import { standingPicks } from '@shared/approvalReply';
 import type { NotifyItem } from '@shared/types/notify';
 
@@ -62,7 +63,7 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
           <View style={styles.kind}>
             <Icon ios="tray" android="inbox" size={16} color={colors.warning} />
             <Text variant="subhead" style={[styles.fill, styles.bold, { color: colors.warning }]}>{approvalCount(item)}</Text>
-            <Text variant="rowDetail" tone="muted" style={styles.time}>{clock(item.createdAt)}</Text>
+            <Text variant="rowDetail" tone="muted" style={styles.time}>{approvalTime(item, clock)}</Text>
           </View>
         ) : null}
         <View style={stacked ? undefined : styles.titleRow}>
@@ -70,7 +71,7 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
           {/* The trash sits under the time, so the title keeps its width. */}
           {inChat ? null : (
             <View style={stacked ? styles.stackedMeta : styles.meta}>
-              <Text variant="rowDetail" tone="muted" style={styles.time}>{clock(item.createdAt)}</Text>
+              <Text variant="rowDetail" tone="muted" style={styles.time}>{approvalTime(item, clock)}</Text>
               <TrashButton item={item} />
             </View>
           )}

@@ -183,22 +183,29 @@ function withMissingAnswers(state: JsonObject, given: JsonObject, repo: string |
  * the login it had, for the repository the agent starts in. It writes only the flags that are missing.
  *
  * Claude keeps the account's name in the same file and writes it while running, so this takes Claude's own
- * lock (a `.lock` folder beside the file). Whatever goes wrong, nothing is written and Claude asks.
+ * lock (a `.lock` folder beside the file). Whatever goes wrong, nothing is written, Claude asks, and one line says why.
  */
 export async function carryOverClaudeAnswers(id: AccountId, cwd: string, env: Record<string, string>): Promise<void> {
   if (isOriginalAccount(id)) return;
+  // Never the error's own words: a JSON error quotes the file.
+  const failed = (why: string) => console.warn(`[Accounts] Claude's first-run answers were not carried over to ${id}: ${why}`);
   const given = readClaudeState(originalClaudeState());
-  if (!given) return;
+  if (!given) {
+    if (fs.existsSync(originalClaudeState())) failed('the first login\'s .claude.json could not be read');
+    return;
+  }
   const file = path.join(accountFolder(id), '.claude.json');
   const repo = await claudeRepoKey(cwd, env);
   const missing = () => {
     const found = fs.lstatSync(file, { throwIfNoEntry: false });
     const state = !found ? {} : found.isFile() ? readClaudeState(file) : undefined;
-    return state && withMissingAnswers(state, given, repo);
+    if (!state) throw new Error('unreadable');
+    return withMissingAnswers(state, given, repo);
   };
   const lock = `${file}.lock`;
   try {
-    for (let attempt = 0; attempt < CLAUDE_LOCK_TRIES && missing(); attempt++) {
+    for (let attempt = 0; missing(); attempt++) {
+      if (attempt === CLAUDE_LOCK_TRIES) return failed('Claude held its lock on the account\'s .claude.json');
       if (takeLock(lock)) {
         // No await while it is held: Claude treats a lock older than ten seconds as abandoned.
         try {
@@ -211,8 +218,9 @@ export async function carryOverClaudeAnswers(id: AccountId, cwd: string, env: Re
       }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-  } catch {
-    // Claude asks. The error could quote the file, so it isn't logged.
+  } catch (error) {
+    // SAFETY: fs functions throw ErrnoException, and only its optional code is read.
+    failed(`the account's .claude.json could not be read or written (${(error as NodeJS.ErrnoException).code ?? 'not JSON'})`);
   }
 }
 
@@ -559,16 +567,18 @@ export async function readAccountStatus(id: AccountId): Promise<AgentAccountStat
  * falls back to another account: that would spend a plan the person didn't pick (docs/ACCOUNTS.md).
  */
 export async function requireTabAccount(accounts: TabAccounts, vendor: AccountVendor | undefined, env: Record<string, string>, { interactive, cwd }: { interactive: boolean; cwd: string }): Promise<void> {
+  const config = getRuntimeConfigManager().getConfig();
+  // A command Pane can't name an agent for, such as `agent-farm run`, may start Claude too, and it gets the account's folder.
+  const claude = accounts.ids.claude;
+  if (claude && vendor !== 'codex' && isKept(config, claude)) await carryOverClaudeAnswers(claude, cwd, env);
   const id = vendor && accounts.ids[vendor];
   if (!vendor || !id) return;
-  const config = getRuntimeConfigManager().getConfig();
   const name = title(config, id);
   const { tool } = ACCOUNT_VENDOR_INFO[vendor];
   const choose = 'choose another account in the Session\'s menu > Account or in Settings > Accounts, then start the agent again.';
   if (!isKept(config, id)) {
     throw new PaneError('ACCOUNT_REMOVED', `The account ${name} was removed from Pane, so ${tool} was not started. Pane never moves an agent to another account by itself.`, capitalized(choose));
   }
-  if (vendor === 'claude') await carryOverClaudeAnswers(id, cwd, env);
   // The names of the variables, never their values: a project's own key can change the answer.
   const key = `${id}\n${interactive}\n${cwd}\n${Object.keys(env).filter(variable => /^(ANTHROPIC|CLAUDE|CODEX|OPENAI)_/.test(variable)).sort().join()}`;
   if ((signedIn.get(key) ?? 0) > Date.now()) return;

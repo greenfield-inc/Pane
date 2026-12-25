@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, type ReactNode, type RefObject } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import { approvalTime } from '@shared/approvalOrder';
 import { originLine } from '@shared/approvalReceipts';
 import type { NotifyItem } from '@shared/types/notify';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
@@ -33,9 +34,8 @@ interface RowBase {
  * A question that waits on the person: its title, two lines of why (a longer one ends in …, and the row opens the rest), what it would run, and its answers
  * one tap away. Once answered it leaves the list; the toast has Undo.
  */
-export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machine, canAnswer, onArchive, ...row }: RowBase & {
+export function WaitingApprovalRow({ item, fresh, origin, machineName, machine, canAnswer, onArchive, ...row }: RowBase & {
   item: NotifyItem;
-  at: number;
   /** New since the person last looked. */
   fresh: boolean;
   /** Says whose it is, where the list has no Session above it. */
@@ -63,7 +63,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
       title={item.title}
       // Nobody answers what they can't read: beside answers the title wraps. A permission prompt names what it would run there.
       wholeTitle={offered.kind === 'answers' || item.agentPrompt !== undefined}
-      at={at}
+      time={approvalTime(item, at => rowTime(at, row.now))}
       leading={<View style={styles.dotSlot}>{fresh ? <View testID={`${row.testID}-new`} style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}</View>}
       spoken={[fresh ? 'New' : undefined, item.title, from, subtitle, command?.text, status?.text, machineName]}
       onArchive={onArchive ? { swipeId: item.id, archive: onArchive } : undefined}
@@ -94,7 +94,7 @@ export function PermissionRow({ title, detail, at, fresh, machineName, ...row }:
     <Row
       {...row}
       title={title}
-      at={at}
+      time={rowTime(at, row.now)}
       leading={<View style={styles.dotSlot}>{fresh ? <View style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}</View>}
       spoken={[fresh ? 'New' : undefined, title, detail, machineName]}
       below={<View style={styles.chips}><Chip testID={`${row.testID}-open`} title="Review" spoken={`Review, ${title}`} opens onPress={row.onPress} /></View>}
@@ -123,7 +123,7 @@ export function DoneRow({ item, at, machineName, ...row }: RowBase & { item: Not
     <Row
       {...row}
       title={item.title}
-      at={at}
+      time={rowTime(at, row.now)}
       leading={<View style={styles.ring}><Icon ios={answered ? 'checkmark' : 'xmark'} android={answered ? 'check' : 'close'} size={18} color={answered ? colors.success : colors.textMuted} /></View>}
       spoken={[answered ? 'Answered' : 'Closed', item.title, detail, machineName]}
     >
@@ -132,10 +132,10 @@ export function DoneRow({ item, at, machineName, ...row }: RowBase & { item: Not
   );
 }
 
-function Row({ title, wholeTitle = false, at, leading, spoken, below, onArchive, onPress, now, last, testID, children }: RowBase & {
+function Row({ title, wholeTitle = false, time, leading, spoken, below, onArchive, onPress, last, testID, children }: RowBase & {
   title: string;
   wholeTitle?: boolean;
-  at?: number;
+  time?: string;
   leading: ReactNode;
   spoken: (string | undefined)[];
   /** Controls of its own, under the part that opens the approval. */
@@ -146,7 +146,6 @@ function Row({ title, wholeTitle = false, at, leading, spoken, below, onArchive,
   const theme = useTheme();
   const { colors } = theme;
   const { fontScale } = useWindowDimensions();
-  const time = at === undefined ? undefined : rowTime(at, now);
   const swipe = onArchive ? { onArchive: onArchive.archive } : undefined;
   const accessibility = useSwipeRowAccessibility(swipe);
   const menu = useRowMenu(title, onPress, swipe);

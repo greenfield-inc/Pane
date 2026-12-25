@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, CornerDownLeft, X } from 'lucide-react';
+import { approvalTime } from '../../../../shared/approvalOrder';
 import { notifyAnswerCommand, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../../shared/types/notify';
 import { setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
@@ -237,7 +238,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
           <span className={cn('h-[7px] w-[7px] rounded-full', NOTIFY_KIND_DOT[item.ui])} aria-hidden="true" />
           {NOTIFY_KIND_LABEL[item.ui]}
         </span>
-        <span className="truncate">{askedBy(item)} · {relativeAge(item.createdAt, now)}</span>
+        <span className="truncate">{askedBy(item)} · {approvalTime(item, at => relativeAge(at, now))}</span>
       </div>
       {item.unreachable && <UnreachableNotice item={item} className="px-[26px] pt-2" />}
       {/* What a profile update can do is read whole before it is accepted. */}
