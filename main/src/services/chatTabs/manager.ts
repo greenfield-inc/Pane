@@ -695,7 +695,7 @@ export class ChatTabManager {
     if (request.images?.length) queued.imageCount = request.images.length;
     // Send now goes ahead of everything already waiting.
     const queue = (current: ChatPanelState) => request.now ? [queued, ...(current.queue ?? [])] : [...(current.queue ?? []), queued];
-    // A message the agent never got went back into the composer; sending anything settles it.
+    // A message the agent never got is preserved in state/view for clients; sending anything settles it.
     try { this.update(panelId, current => ({ ...current, receipts: [...(current.receipts ?? []), receipt].slice(-RECEIPT_LIMIT), queue: queue(current), unsent: undefined })); }
     catch (error) { this.bodies.remove(panelId, request.operationId); throw error; }
     this.publish(panelId);
@@ -1398,8 +1398,9 @@ export class ChatTabManager {
       this.publish(panelId);
       // The next queued message waits for the new agent rather than failing on the old adapter.
       if (agentGone) {
+        const hadMessage = Boolean(body.text?.trim() || (body.images?.length ?? 0) > 0);
         const unsent: ChatTabUnsent | undefined = body.text?.trim() ? { operationId: next.operationId, text: body.text } : undefined;
-        void this.restartGoneAgent(panelId, tab, generation, unsent).catch(() => undefined);
+        void this.restartGoneAgent(panelId, tab, generation, unsent, error?.message, hadMessage).catch(() => undefined);
         return;
       }
       this.drain(panelId);
@@ -1439,13 +1440,14 @@ export class ChatTabManager {
 
   /**
    * Ends an adapter whose agent exited and starts the agent again on the same conversation, saying so in
-   * the tab. The message that found it gone (`unsent`) never reached the agent and is not in the replayed
-   * conversation, so the view offers it to the composer. A restart that fails leaves the tab stopped with
-   * Restart, and is logged.
+   * the tab with the adapter's error. The message that found it gone never reached the agent and is not in
+   * the replayed conversation, so its text (`unsent`) is preserved in state/view for clients. A restart that
+   * fails leaves the tab stopped with Restart, and is logged.
    */
-  private async restartGoneAgent(panelId: string, tab: Tab, generation: number, unsent?: ChatTabUnsent): Promise<void> {
+  private async restartGoneAgent(panelId: string, tab: Tab, generation: number, unsent?: ChatTabUnsent, failure?: string, hadMessage = false): Promise<void> {
     if (tab.run !== generation || this.tabs.get(panelId) !== tab) return;
-    const notice = `The agent process exited, so Pane restarted it with this conversation.${unsent ? ' Your message did not reach it.' : ''}`;
+    const detail = failure?.trim();
+    const notice = `The agent process exited, so Pane restarted it with this conversation.${detail ? ` ${detail}` : ''}${hadMessage ? ' Your message did not reach it.' : ''}`;
     this.update(panelId, current => ({ ...current, notice, ...(unsent && { unsent }) }));
     try { await this.restart(panelId); }
     catch (error) {

@@ -461,13 +461,32 @@ describe('chat tab manager', () => {
       expect(before && (() => { try { process.kill(before, 0); return true; } catch { return false; } })()).toBe(false);
       expect(store.state('p1')?.acpSessionId).toBe(sessionId);
       expect(manager.view('p1').notice).toMatch(/agent process exited.*restarted.*did not reach it/i);
+      expect(manager.view('p1').notice).toContain('The Claude Agent session has ended');
       expect(warn.mock.calls.flat().join('\n')).toMatch(/p1.*agent process.*exited/i);
-      // The message never reached the agent, so the replayed chat lacks it: it goes back into the composer.
+      // The message never reached the agent, so the replayed chat lacks it: its text is kept in state/view for clients.
       expect(manager.view('p1').unsent).toEqual({ operationId: 'b', text: 'are you there' });
       manager.send('p1', { operationId: 'c', text: 'hello again' });
       expect(manager.view('p1').unsent).toBeUndefined();
       await expect.poll(() => manager.receipt('p1', 'c')?.state, { timeout: 10_000 }).toBe('completed');
       expect(replyText(manager.view('p1'))).toContain('You said: hello again');
+    });
+
+    it('says an image-only failed message did not reach the agent', { timeout: 30_000 }, async () => {
+      const { manager, store, directory } = harness(new MemoryStore(), { SCRIPTED_AGENT_CHILD: '1' });
+      store.add('p1', newTab(directory));
+      await manager.ensure('p1');
+      manager.send('p1', { operationId: 'a', text: 'hello' });
+      await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      cleanup.push(() => warn.mockRestore());
+      await killAgentChild(directory, manager);
+
+      manager.send('p1', { operationId: 'image', text: '', images: [{ mimeType: 'image/png', data: 'AA==' }] });
+
+      await expect.poll(() => manager.receipt('p1', 'image')?.state, { timeout: 10_000 }).toBe('failed');
+      await expect.poll(() => manager.view('p1').notice, { timeout: 15_000 }).toContain('The Claude Agent session has ended');
+      expect(manager.view('p1').notice).toContain('Your message did not reach it.');
+      expect(manager.view('p1').unsent).toBeUndefined();
     });
 
     it('restartIfAgentGone restarts a tab whose agent is gone, and leaves a healthy one running', { timeout: 30_000 }, async () => {
