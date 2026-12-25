@@ -192,8 +192,14 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     catch (error) { failureHaptic(); viewer.setError(errorText(error)); }
     finally { setBusy(false); }
   };
+  /** The message just sent is what the person looks at next; why the agent wouldn't take one shows there too. */
+  const showSent = () => {
+    if (snapshot.hasNewer) void viewer.jumpToLatest();
+    else if (away) requestAnimationFrame(toLatest);
+  };
   const sendNow = async (operationId: string) => {
     setSendingNow(operationId);
+    showSent();
     const over = () => setSendingNow(current => current === operationId ? undefined : current);
     await act(async () => {
       try { await chat.sendNow(panelId, operationId); }
@@ -258,9 +264,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     setLeaving(request);
     emptiedBy.current = { text, at: Date.now() };
     viewer.setError(undefined);
-    // The message just sent is what the person looks at next.
-    if (snapshot.hasNewer) void viewer.jumpToLatest();
-    else if (away) requestAnimationFrame(toLatest);
+    showSent();
     await deliver(request, 'send');
   };
 
