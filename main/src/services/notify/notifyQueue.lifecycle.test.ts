@@ -494,6 +494,70 @@ describe('NotifyQueue with its store', () => {
     expect(item(queue, id)?.state).toBe('sent');
   });
 
+  it('an updated card counts its three days from the update, not from when it was asked', async () => {
+    const queue = queueWith();
+    void queue.ask({ question: ask('Q-2: updated?'), source: orchestrator });
+    const [{ id }] = queue.snapshot().items;
+    await vi.advanceTimersByTimeAsync(3 * DAY);
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBeDefined();
+
+    void queue.update({ panelId: 'orch' }, id, { asked: '', whatChanged: 'Added the missing detail' });
+    const updatedAt = Date.now();
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(3 * DAY - 1);
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBe(updatedAt + 3 * DAY);
+  });
+
+  it('an update at 5.5 hours keeps the card waiting past 72 hours after it was created', async () => {
+    const queue = queueWith();
+    void queue.ask({ question: ask('Q-2: updated?'), source: orchestrator });
+    const [{ id }] = queue.snapshot().items;
+    await vi.advanceTimersByTimeAsync(5.5 * 60 * 60_000);
+    void queue.update({ panelId: 'orch' }, id, { asked: '', whatChanged: 'Added the missing detail' });
+
+    await vi.advanceTimersByTimeAsync(72.1 * 60 * 60_000 - 5.5 * 60 * 60_000);
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(77.6 * 60 * 60_000 - 72.1 * 60 * 60_000);
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBeDefined();
+  });
+
+  it('the later of an update and a Reopen starts the three days', async () => {
+    const queue = queueWith();
+    void queue.ask({ question: ask('Q-2: updated then reopened?'), source: orchestrator });
+    void queue.ask({ question: ask('Q-3: reopened then updated?'), source: orchestrator });
+    const [updatedFirst, reopenedFirst] = queue.snapshot().items;
+
+    await vi.advanceTimersByTimeAsync(5.5 * 60 * 60_000);
+    void queue.update({ panelId: 'orch' }, updatedFirst.id, { asked: '', whatChanged: 'Updated first' });
+    queue.run({ type: 'close', id: reopenedFirst.id, reason: 'stale' });
+    queue.run({ type: 'reopen', id: reopenedFirst.id });
+
+    await vi.advanceTimersByTimeAsync(0.5 * 60 * 60_000);
+    queue.run({ type: 'close', id: updatedFirst.id, reason: 'stale' });
+    queue.run({ type: 'reopen', id: updatedFirst.id });
+    void queue.update({ panelId: 'orch' }, reopenedFirst.id, { asked: '', whatChanged: 'Updated second' });
+
+    await vi.advanceTimersByTimeAsync(77.6 * 60 * 60_000 - 6 * 60 * 60_000);
+    queue.sweep();
+    expect(item(queue, updatedFirst.id)?.staleSince).toBeUndefined();
+    expect(item(queue, reopenedFirst.id)?.staleSince).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(78 * 60 * 60_000 - 77.6 * 60 * 60_000);
+    queue.sweep();
+    expect(item(queue, updatedFirst.id)?.staleSince).toBeDefined();
+    expect(item(queue, reopenedFirst.id)?.staleSince).toBeDefined();
+  });
+
   it('J24: closing tells an open call, or a tab with no call', async () => {
     const queue = queueWith();
     const call = queue.ask({ question: ask('Q-2: x?'), source: orchestrator });
