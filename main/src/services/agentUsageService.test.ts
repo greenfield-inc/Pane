@@ -124,6 +124,29 @@ describe('AgentUsageService', () => {
     expect(refreshed.providers[0].status).toBe('available');
   });
 
+  it('asks again after a forget, and keeps no answer that was on its way by then', async () => {
+    const answers: Array<() => void> = [];
+    const probe = vi.fn(async () => {
+      await new Promise<void>(resolve => { answers.push(resolve); });
+      return { account: accountResponse, rateLimits: rateLimitsResponse };
+    });
+    const service = new AgentUsageService(probe, 10_000);
+
+    const before = service.getSnapshot(target);
+    service.forget(target.cacheKey);
+    const after = service.getSnapshot(target);
+    expect(probe).toHaveBeenCalledTimes(2);
+    answers[1]();
+    const kept = await after;
+    answers[0]();
+    expect(await before).not.toBe(kept);
+    expect(await service.getSnapshot(target)).toBe(kept);
+
+    service.forget(target.cacheKey);
+    void service.getSnapshot(target);
+    expect(probe).toHaveBeenCalledTimes(3);
+  });
+
   it('returns an unavailable provider without rejecting the whole widget', async () => {
     const service = new AgentUsageService(async () => {
       throw new Error('codex not found');

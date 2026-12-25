@@ -9,6 +9,7 @@ import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { CHAT_CONVERSATION_LIMIT, type ChatTabCommand, type ChatTabContextUsage, type ChatTabTask } from '../../../../shared/types/chatTab';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
+import { USAGE_LIMIT_WORDS } from '../agents/agentScreenSignature';
 import { AgentProcess, type AgentCommand } from './agentProcess';
 
 /** The agent's terminal sign-in: arguments for its own command, and variables to set. */
@@ -43,6 +44,14 @@ export interface ChatTabRuntimeOptions {
 
 /** ACP's JSON-RPC code for "authentication required". */
 const AUTH_REQUIRED = RequestError.authRequired().code;
+/** ACP's JSON-RPC code for "quota exceeded": claude-agent-acp and codex-acp fail a turn with it at the account's usage limit. */
+const QUOTA_EXCEEDED = -32003;
+const quotaData = boundary.object({ resetsAt: boundary.optional(boundary.string), poolId: boundary.optional(boundary.string) });
+/** The adapters' quota pools that cover a whole account. Any other is one model's, and the account goes on with the rest. */
+const ACCOUNT_POOLS: ReadonlySet<string> = new Set(['plan', 'extra_usage', 'codex', 'credits']);
+/** "You've hit your Opus limit", against "your weekly limit". */
+const ONE_MODEL_WORDS = /^You['’]ve hit your [A-Z]/u;
+const failureKind = boundary.object({ errorKind: boundary.string });
 /** ACP's JSON-RPC code for "resource not found": a load of a conversation the agent doesn't have. */
 const RESOURCE_NOT_FOUND = RequestError.resourceNotFound().code;
 const terminalSignIn = boundary.object({ args: boundary.optional(boundary.array(boundary.string)), env: boundary.optional(boundary.record(boundary.string)) });
@@ -58,10 +67,41 @@ export function chatFailure(cause: unknown, fallback: { code: string; next: stri
   if (rpc?.code === AUTH_REQUIRED) return new PaneError('CHAT_NOT_SIGNED_IN', 'The agent is not signed in on this machine.', 'Sign in with the agent\'s own login in a terminal tab, then press Retry.');
   // An agent's JSON-RPC `data` often says what is wrong (a missing provider, a bad setting).
   const detail = decodeOptionalBoundary(rpc?.data, boundary.string) ?? decodeOptionalBoundary(rpc?.data, boundary.object({ message: boundary.string }))?.message;
-  return new PaneError(fallback.code, `The agent reported an error: ${reasonOf(cause)}${detail ? ` (${detail})` : ''}.`, fallback.next);
+  const message = `The agent reported an error: ${reasonOf(cause)}${detail ? ` (${detail})` : ''}.`;
+  const limit = usageLimitOf(cause);
+  if (limit) return new UsageLimitError(limit, fallback.code, message, fallback.next);
+  const kind = decodeOptionalBoundary(rpc?.data, failureKind)?.errorKind;
+  return kind ? new KnownFailure(kind, fallback.code, message, fallback.next) : new PaneError(fallback.code, message, fallback.next);
 }
 
 export function isAuthRequired(error: PaneError): boolean { return error.code === 'CHAT_NOT_SIGNED_IN'; }
+
+/** A turn failed because its account's usage is used up. */
+export class UsageLimitError extends PaneError {
+  constructor(readonly limit: UsageLimit, code: string, message: string, next: string) { super(code, message, next); }
+}
+
+/** A turn failed for a reason claude-agent-acp has a name for (its `errorKind`), such as `overloaded`. */
+export class KnownFailure extends PaneError {
+  constructor(readonly kind: string, code: string, message: string, next: string) { super(code, message, next); }
+}
+
+/** The vendor's own words, and when the account works again (ISO), where the agent says. */
+interface UsageLimit { words: string; resetsAt?: string }
+
+function usageLimitOf(cause: unknown): UsageLimit | undefined {
+  const rpc = decodeOptionalBoundary(cause, rpcError);
+  if (rpc?.code !== QUOTA_EXCEEDED) return usageLimitWords(reasonOf(cause));
+  const { resetsAt, poolId } = decodeOptionalBoundary(rpc.data, quotaData) ?? {};
+  if ((poolId !== undefined && !ACCOUNT_POOLS.has(poolId)) || ONE_MODEL_WORDS.test(rpc.message ?? '')) return undefined;
+  return { words: rpc.message ?? 'Usage limit reached', ...(resetsAt && !Number.isNaN(Date.parse(resetsAt)) && { resetsAt }) };
+}
+
+/** An older adapter, or a limit the vendor sent without its window, brings only the notice itself. */
+function usageLimitWords(text: string): UsageLimit | undefined {
+  const line = text.trim().replace(/^Internal error: /u, '');
+  return line.length < 300 && !line.includes('\n') && USAGE_LIMIT_WORDS.test(line) && !ONE_MODEL_WORDS.test(line) ? { words: line } : undefined;
+}
 
 /** claude-agent-acp's extension: stops a task; for the task of an agent's own turn, it interrupts the turn. */
 const ASYNC_TASK_STOP = '_session/async_task/stop';

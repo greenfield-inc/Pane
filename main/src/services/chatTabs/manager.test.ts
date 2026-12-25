@@ -1136,8 +1136,10 @@ describe('chat tab manager', () => {
     manager.send('p1', { operationId: 'op-1', text: 'permission' });
     await expect.poll(() => manager.view('p1').permissions.length).toBe(1);
     const data = Buffer.from('png').toString('base64');
-    manager.send('p1', { operationId: 'op-2', text: 'before', images: [{ mimeType: 'image/png', data }] });
+    manager.send('p1', { operationId: 'op-2', text: 'before', images: [{ mimeType: 'image/png', data }] }, true);
     manager.editQueued('p1', 'op-2', 'after');
+    // Still the person's own message, which decides whether a usage limit is news to them (docs/ACCOUNTS.md).
+    expect(store.state('p1')?.queue).toEqual([expect.objectContaining({ operationId: 'op-2', person: true })]);
     expect(manager.view('p1').queue).toEqual([expect.objectContaining({ operationId: 'op-2', text: 'after', imageCount: 1 })]);
     expect(() => manager.editQueued('p1', 'op-2', '  ')).not.toThrow();
     manager.editQueued('p1', 'op-2', 'after');

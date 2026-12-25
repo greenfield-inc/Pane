@@ -634,6 +634,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     stopSignIn: (run: string, keep = false): Promise<IPCResponse> => invokeIpc('accounts:sign-in-stop', { run, keep }),
     forTab: (panelId: string): Promise<IPCResponse> => invokeIpc('accounts:for-tab', { panelId }),
     leftBehind: (id: AccountId, sessionId?: string): Promise<IPCResponse> => invokeIpc('accounts:left-behind', sessionId ? { id, sessionId } : { id }),
+    stopped: (): Promise<IPCResponse> => invokeIpc('accounts:stopped'),
+    continueOn: (sessions: Array<{ sessionId: string; at: string }>, account: AccountId): Promise<IPCResponse> => invokeIpc('accounts:continue', { sessions, account }),
   },
 
   // Token usage, cost and rate-limit reporting
@@ -1023,6 +1025,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onRemoteSettingsChanged: onSignal('remote:settings-changed'),
     onSessionGroupsChanged: onSignal('session-groups:changed'),
     onAccountsChanged: onSignal('accounts:changed'),
+    onAccountsStopped: onSignal('accounts:stopped-changed'),
     onTodosChanged: onSignal('todos:changed'),
     onAgentMessagesChanged: onSignal('agent-messages:changed'),
     onPaneFocusRequested: on<[data: RunpanePaneFocusRequestedEvent]>('pane:focus-requested'),

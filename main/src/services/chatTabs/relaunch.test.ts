@@ -3,6 +3,7 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
+import type { AccountId } from '../../../../shared/types/agentAccounts';
 import type { ChatPanelState, ChatTabView } from '../../../../shared/types/chatTab';
 import { ChatTabManager, type ChatTabLauncher, type ChatTabStore } from './manager';
 
@@ -27,11 +28,14 @@ interface HarnessOptions {
   env?: Record<string, string>;
   profilesOn?: () => boolean;
   stopTimeoutMs?: number;
+  /** The account the Session uses when an agent starts, whether it is signed out, and how it fails another account's conversation: `1` refuses it, else the `errorKind`. */
+  account?: () => { id: AccountId; signedOut?: boolean; refusesResumed?: string };
 }
 
 /**
- * The scripted agent keeps conversations in a store folder; a launch of the profile `lab/elsewhere`
- * uses another folder, so it can't load the conversation (as when a profile's home differs).
+ * The scripted agent keeps conversations in a store folder; a launch of the profile `lab/elsewhere` or on
+ * the account `claude/elsewhere` uses another folder, so it can't load the conversation (as when a
+ * profile's home differs).
  */
 function harness(options: HarnessOptions = {}) {
   const directory = mkdtempSync(path.join(tmpdir(), 'pane-chat-relaunch-'));
@@ -49,15 +53,17 @@ function harness(options: HarnessOptions = {}) {
   const launcher: ChatTabLauncher = {
     resolve: async (_panel, state) => {
       const profile = state.launch.kind === 'profile' ? state.launch.profile : 'agent';
-      launched.push(profile);
-      const agentStore = path.join(directory, profile === 'lab/elsewhere' ? 'agent-elsewhere' : 'agent');
-      return { command: { executable: process.execPath, args: [AGENT], cwd: directory, env: { ...process.env, ...options.env, SCRIPTED_AGENT_STORE: agentStore } } };
+      const account = options.account?.();
+      launched.push(account?.id ?? profile);
+      const agentStore = path.join(directory, profile === 'lab/elsewhere' || account?.id === 'claude/elsewhere' ? 'agent-elsewhere' : 'agent');
+      return { account: account?.id, command: { executable: process.execPath, args: [AGENT], cwd: directory, env: { ...process.env, ...options.env, SCRIPTED_AGENT_STORE: agentStore, ...(account?.signedOut && { SCRIPTED_AGENT_SIGNED_OUT: '1' }), ...(account?.refusesResumed && { SCRIPTED_AGENT_REFUSES_RESUMED: account.refusesResumed }) } } };
     },
   };
   const spool = path.join(directory, 'spool');
   const conversationChanged = vi.fn();
+  const limitChanged = vi.fn();
   const create = () => {
-    const manager = new ChatTabManager({ store, onConversationChanged: conversationChanged, launcher, send: () => undefined, spoolDirectory: spool, profilesOn: options.profilesOn ?? (() => true), stopTimeoutMs: options.stopTimeoutMs });
+    const manager = new ChatTabManager({ store, onConversationChanged: conversationChanged, onLimitChange: limitChanged, launcher, send: () => undefined, spoolDirectory: spool, profilesOn: options.profilesOn ?? (() => true), stopTimeoutMs: options.stopTimeoutMs });
     cleanup.push(() => manager.stopAll());
     return manager;
   };
@@ -65,7 +71,7 @@ function harness(options: HarnessOptions = {}) {
   const folder = path.join(directory, 'session');
   mkdirSync(folder);
   store.add('p1', { agent: 'claude', launch: { kind: 'profile', profile: 'lab/one' }, cwd: directory, status: 'starting', orchestrationSessionId: 's1', sessionFolder: folder });
-  return { manager, store, directory, folder, launched, spool, create, conversationChanged };
+  return { manager, store, directory, folder, launched, spool, create, conversationChanged, limitChanged };
 }
 
 /** The tab's rows in order: `you: …`, `agent: …`, and `--- divider ---`. */
@@ -333,5 +339,164 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
     expect(launched).toEqual(['lab/one']);
     expect(store.state('p1')?.relaunch).toBeUndefined();
     expect(store.state('p1')?.launch).toEqual({ kind: 'profile', profile: 'lab/one' });
+  });
+});
+
+describe('a chat that stops at its account\'s usage limit', () => {
+  const GO_ON = 'you: Your last turn stopped at a usage limit before it was finished. Go on from where it stopped.';
+  const onAccount = (id: AccountId) => { const state = { id, signedOut: false }; return { state, account: () => state }; };
+  /** The tab after a reply and a turn that stopped at the limit. */
+  async function stopped(options: HarnessOptions) {
+    const tab = harness(options);
+    await tab.manager.ensure('p1');
+    tab.manager.send('p1', { operationId: 'a', text: 'remember QUINCE' });
+    await expect.poll(() => tab.manager.receipt('p1', 'a')?.state).toBe('completed');
+    tab.manager.send('p1', { operationId: 'b', text: 'limit' });
+    await expect.poll(() => tab.manager.receipt('p1', 'b')?.state).toBe('failed');
+    return tab;
+  }
+
+  it('says so with the reset time and the account, also after Pane restarts, until another turn starts', { timeout: 30_000 }, async () => {
+    const { manager, store, create, limitChanged } = await stopped(onAccount('claude/main'));
+    const limit = manager.usageLimit('p1');
+    expect(limit).toMatchObject({ words: 'You\'ve hit your session limit \u00b7 resets 3pm', account: 'claude/main' });
+    expect(Date.parse(limit?.resetsAt ?? '')).toBeGreaterThan(Date.now());
+    expect(manager.view('p1').status).toBe('idle');
+    expect(limitChanged).toHaveBeenCalledTimes(1);
+    expect(create().usageLimit('p1')).toEqual(limit);
+
+    manager.send('p1', { operationId: 'c', text: 'hello again' });
+    await expect.poll(() => manager.receipt('p1', 'c')?.state).toBe('completed');
+    expect(store.state('p1')?.limit).toBeUndefined();
+    expect(limitChanged).toHaveBeenCalledTimes(2);
+
+    // A message from Pane, an agent or a loop leaves out whose it was; one typed in the chat says so.
+    expect(limit).not.toHaveProperty('person');
+    manager.send('p1', { operationId: 'd', text: 'limit' }, true);
+    await expect.poll(() => manager.usageLimit('p1')?.person).toBe(true);
+  });
+
+  it('knows the vendor\'s words alone, and takes no other failure for a limit', { timeout: 30_000 }, async () => {
+    const { manager } = harness(onAccount('claude/main'));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'a', text: 'limit words' });
+    await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('failed');
+    expect(manager.usageLimit('p1')).toEqual({ at: expect.any(String), words: 'You\'ve hit your weekly limit \u00b7 resets 3pm', account: 'claude/main' });
+    // One model's limit leaves the account's other models, so the account isn't used up.
+    for (const [operationId, text] of [['b', 'suggest fail'], ['c', 'limit model']]) {
+      manager.send('p1', { operationId, text });
+      await expect.poll(() => manager.receipt('p1', operationId)?.state).toBe('failed');
+      expect(manager.usageLimit('p1')).toBeUndefined();
+    }
+  });
+
+  it('goes on in the same conversation on the other account, with Profiles off too', { timeout: 30_000 }, async () => {
+    const { state, account } = onAccount('claude/main');
+    const { manager, store, launched, spool, conversationChanged } = await stopped({ account, profilesOn: () => false });
+    const conversation = store.state('p1')?.acpSessionId;
+    // Nothing moves until the person asks.
+    expect(launched).toEqual(['claude/main']);
+
+    state.id = 'claude/work';
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
+    await expect.poll(() => rows(manager.view('p1')).at(-1), { timeout: 15_000 }).toContain('agent: You said: Your last turn stopped');
+    expect(launched).toEqual(['claude/main', 'claude/work']);
+    expect(store.state('p1')).toMatchObject({ acpSessionId: conversation, launch: { kind: 'profile', profile: 'lab/one' } });
+    expect(manager.usageLimit('p1')).toBeUndefined();
+    expect(conversationChanged).not.toHaveBeenCalled();
+    expect(privateFiles(spool)).toEqual([]);
+    const shown = rows(manager.view('p1'));
+    expect(shown).toContain('you: remember QUINCE');
+    expect(shown.slice(-3)).toEqual(['--- Moved to another Claude account ---', GO_ON, expect.stringContaining('agent: You said:')]);
+  });
+
+  it('starts a new conversation given the transcript when the other account can\'t open this one, and asks once', { timeout: 30_000 }, async () => {
+    const { state, account } = onAccount('claude/main');
+    const { manager, store } = await stopped({ account });
+    state.id = 'claude/elsewhere';
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
+    await expect.poll(() => transcriptSent(store), { timeout: 15_000 }).toBe(true);
+    const shown = rows(manager.view('p1'));
+    expect(shown[0]).toBe('--- Couldn\'t continue the conversation \u00b7 new conversation, given the transcript ---');
+    expect(shown[1]).toContain('couldn\'t continue this Session\'s conversation on the other account, so Pane started a new one.');
+    expect(shown).not.toContain(GO_ON);
+  });
+
+  it('starts over the same way when the other account opens the conversation but refuses to go on with it', { timeout: 30_000 }, async () => {
+    const { state, account } = onAccount('claude/main');
+    const { manager, store, launched } = await stopped({ account, profilesOn: () => false });
+    const old = store.state('p1')?.acpSessionId;
+    Object.assign(state, { id: 'claude/work', refusesResumed: '1' });
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
+    await expect.poll(() => transcriptSent(store), { timeout: 20_000 }).toBe(true);
+    await idle(manager);
+    expect(store.state('p1')?.acpSessionId).not.toBe(old);
+    const shown = rows(manager.view('p1'));
+    expect(shown[0]).toBe('--- Couldn\'t continue the conversation \u00b7 new conversation, given the transcript ---');
+    expect(shown[1]).toContain('couldn\'t continue this Session\'s conversation on the other account, so Pane started a new one.');
+    // Once: the new conversation's own turns are the agent's to fail.
+    expect(launched).toEqual(['claude/main', 'claude/work', 'claude/work']);
+  });
+
+  it('starts over also in a worker\'s chat, which has no Session folder for the transcript', { timeout: 30_000 }, async () => {
+    const { state, account } = onAccount('claude/main');
+    const { manager, store } = await stopped({ account });
+    store.commit('p1', { ...store.state('p1')!, sessionFolder: undefined });
+    Object.assign(state, { id: 'claude/work', refusesResumed: '1' });
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
+    await expect.poll(() => transcriptSent(store), { timeout: 20_000 }).toBe(true);
+    const handed = /saved in (\S+\.md)/.exec(rows(manager.view('p1')).join('\n'))?.[1];
+    expect(readFileSync(handed ?? '', 'utf8')).toContain('remember QUINCE');
+
+    // The new conversation was told to read that file, so moving on once more leaves it in place.
+    await idle(manager);
+    manager.send('p1', { operationId: 'c', text: 'limit' });
+    await expect.poll(() => manager.receipt('p1', 'c')?.state).toBe('failed');
+    Object.assign(state, { id: 'claude/main', refusesResumed: undefined });
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
+    await expect.poll(() => rows(manager.view('p1')).at(-1), { timeout: 15_000 }).toContain('agent: You said: Your last turn stopped');
+    expect(readFileSync(handed ?? '', 'utf8')).toContain('remember QUINCE');
+  });
+
+  it('keeps the conversation when the other account\'s first turn fails for a reason that passes', { timeout: 30_000 }, async () => {
+    const { state, account } = onAccount('claude/main');
+    const { manager, store, launched } = await stopped({ account });
+    const conversation = store.state('p1')?.acpSessionId;
+    Object.assign(state, { id: 'claude/work', refusesResumed: 'overloaded' });
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
+    await expect.poll(() => store.state('p1')?.receipts?.at(-1), { timeout: 15_000 }).toMatchObject({ operationId: expect.stringMatching(/^continue:/), state: 'failed' });
+    await idle(manager);
+    expect(store.state('p1')?.acpSessionId).toBe(conversation);
+    expect(launched).toEqual(['claude/main', 'claude/work']);
+  });
+
+  it('still starts on the other account, and says so in the chat, when "go on" can\'t be saved', { timeout: 30_000 }, async () => {
+    const { state, account } = onAccount('claude/main');
+    const { manager, store, launched } = await stopped({ account });
+    const commit = store.commit.bind(store);
+    vi.spyOn(store, 'commit').mockImplementation((panelId, next) => {
+      if (next.queue?.some(item => item.operationId.startsWith('continue:'))) throw new Error('disk full');
+      commit(panelId, next);
+    });
+    state.id = 'claude/work';
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
+    await expect.poll(() => launched, { timeout: 15_000 }).toEqual(['claude/main', 'claude/work']);
+    await idle(manager);
+    expect(manager.view('p1').notice).toMatch(/was not asked to go on \(.*disk full.*\)/);
+  });
+
+  it('keeps the conversation when the other account turns out signed out, and goes on once it is signed in', { timeout: 30_000 }, async () => {
+    const { state, account } = onAccount('claude/main');
+    const { manager, store } = await stopped({ account });
+    const conversation = store.state('p1')?.acpSessionId;
+    Object.assign(state, { id: 'claude/work', signedOut: true });
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
+    await expect.poll(() => store.state('p1')?.problem?.code, { timeout: 15_000 }).toBe('signed-out');
+    expect(store.state('p1')?.acpSessionId).toBe(conversation);
+
+    state.signedOut = false;
+    await manager.restart('p1');
+    await expect.poll(() => rows(manager.view('p1')).at(-1), { timeout: 15_000 }).toContain('agent: You said: Your last turn stopped');
+    expect(store.state('p1')?.acpSessionId).toBe(conversation);
   });
 });

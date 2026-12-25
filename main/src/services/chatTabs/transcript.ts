@@ -142,6 +142,16 @@ export class ChatTranscript {
     return { event, saved: after ? { after, stopReason: marker.stopReason, startedAt: marker.startedAt, endedAt: marker.endedAt } : undefined, text };
   }
 
+  /** Whether the agent used a tool in the turn of this message. */
+  usedTools(operationId: string): boolean {
+    for (let index = this.residentMessages.length - 1; index >= 0; index--) {
+      const { id, parts } = this.residentMessages[index];
+      if (id === `user:${operationId}`) return false;
+      if (parts.some(part => part.type === 'tool')) return true;
+    }
+    return false;
+  }
+
   /**
    * The text the turn ending now ended with: its newest assistant message's (after the last user
    * message or turn marker), when that ends, past its thinking and Pane's rows, with non-blank text.

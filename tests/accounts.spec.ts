@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { AccountSignIn, AgentAccount, AgentAccountStatus } from '../shared/types/agentAccounts';
+import type { AccountSignIn, AgentAccount, AgentAccountStatus, StoppedSession } from '../shared/types/agentAccounts';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import { gotoApp } from './electronApiMock';
 import { dismissStartupDialogs, installSessionsFixture, sessionFixture, type SessionFixtureOptions } from './orchestrationSessionsFixture';
@@ -14,6 +14,7 @@ const STATUSES = {
   'claude/spare': { state: 'signed-in', plan: 'Max', limitsAt: from(0), week: { leftPercent: 0, resetsAt: from(24 * 9) } },
   'claude/mute': { state: 'signed-in', plan: 'Pro' },
   'codex/main': { state: 'signed-in', plan: 'Plus' },
+  'codex/team': { state: 'signed-in', plan: 'Business' },
 } satisfies Record<string, AgentAccountStatus>;
 
 const LINK = 'https://claude.ai/oauth/authorize?made-up=1';
@@ -27,8 +28,14 @@ declare global {
     answerNow?: () => void;
     signInMock: { next: Partial<AccountSignIn>; first: Partial<AccountSignIn>; started: string[]; stopped: string[]; typed: string; tabs: string[]; opened: string[]; leftBehind: string[]; changed: () => void; refusesTab?: boolean };
     letItStart?: () => void;
+    /** The Sessions at a usage limit, what each click on their notice asked for, and why the next one is refused. */
+    limitMock: { stopped: StoppedSession[]; asked: Array<{ sessions: string[]; account: string }>; refuse?: string; changed: () => void };
   }
 }
+
+const stop = (sessionId: string, name: string, minutesAgo: number, account: AgentAccount['id'] = 'claude/main'): StoppedSession => ({ sessionId, name, vendor: account.startsWith('claude') ? 'claude' : 'codex', account, at: from(-minutesAgo / 60), resetsAt: from(2) });
+/** Sessions stop at the limit while the window is open. */
+const stopSessions = (page: Page, stopped: StoppedSession[]) => page.evaluate(list => { window.limitMock.stopped = list; window.limitMock.changed(); }, stopped);
 
 async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded', profiles?: boolean, fixture: SessionFixtureOptions = {}, session: Partial<Parameters<typeof installSessionsFixture>[1][number]> = {}) {
   await installSessionsFixture(page, [{ ...sessionFixture('shop', 'Shop launch', '', '', '2026-12-20T10:00:00.000Z'), ...session }], [], { initialConfig: { theme, ...(profiles !== undefined && { sessionProfilesEnabled: profiles }) }, ...fixture });
@@ -37,6 +44,9 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
     const listeners = new Set<() => void>();
     const mock: Window['signInMock'] = { next: {}, first: {}, started: [], stopped: [], typed: '', tabs: [], opened: [], leftBehind: [], changed: () => listeners.forEach(listener => listener()) };
     window.signInMock = mock;
+    const limitListeners = new Set<() => void>();
+    const limit: Window['limitMock'] = { stopped: [], asked: [], changed: () => limitListeners.forEach(listener => listener()) };
+    window.limitMock = limit;
     const answer = <T,>(data: T) => Promise.resolve({ success: true, data });
     Object.assign(window.electronAPI, { accounts: {
       list: () => answer(current),
@@ -70,13 +80,21 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
       typeInSignIn: (_run: string, data: string) => { mock.typed += data; return answer({}); },
       stopSignIn: (run: string, keep?: boolean) => { mock.stopped.push(`${run}${keep ? ' keep' : ''}`); return answer({}); },
       leftBehind: () => answer(mock.leftBehind),
+      stopped: () => answer(limit.stopped),
+      continueOn: (sessions: Array<{ sessionId: string }>, account: string) => {
+        limit.asked.push({ sessions: sessions.map(session => session.sessionId), account });
+        const { refuse } = limit;
+        if (!refuse) limit.stopped = limit.stopped.filter(item => !sessions.some(session => session.sessionId === item.sessionId));
+        return answer(sessions.map(({ sessionId }) => refuse ? { sessionId, error: refuse } : { sessionId }));
+      },
       forTab: () => mock.refusesTab ? Promise.resolve({ success: false, error: 'Only this computer\'s owner can see its accounts.' }) : answer({ id: 'claude/side' }),
     }, openExternal: (url: string) => { mock.opened.push(url); return answer(true); } });
     const { events } = window.electronAPI;
     // The mock answers every event name itself, so a plain assignment to it would never be read.
-    window.electronAPI.events = new Proxy(events, { get: (_target, name: keyof typeof events) => name === 'onAccountsChanged'
-      ? (callback: () => void) => { listeners.add(callback); return () => listeners.delete(callback); }
-      : events[name] });
+    window.electronAPI.events = new Proxy(events, { get: (_target, name: keyof typeof events) => {
+      const heard = name === 'onAccountsChanged' ? listeners : name === 'onAccountsStopped' ? limitListeners : undefined;
+      return heard ? (callback: () => void) => { heard.add(callback); return () => heard.delete(callback); } : events[name];
+    } });
   }, { list: accounts, statuses: STATUSES });
   await gotoApp(page);
   await dismissStartupDialogs(page);
@@ -413,4 +431,119 @@ test('a Session whose account is signed out says so, signs in over it and starts
   await page.evaluate(() => { window.letItStart?.(); window.signInMock.changed(); });
   await expect(card).toHaveCount(0);
   await expect(page.locator('.xterm-screen').first()).toBeAttached();
+});
+
+test.describe('an account that runs out', () => {
+  const WORK = account('claude', 'work', 'work');
+  const SIDE = account('claude', 'side', 'side project');
+
+  test('is one notice for every Session it stopped, and one click sets them all going on the next account', async ({ page }) => {
+    await open(page, [...ORIGINAL, WORK, SIDE], 'light-rounded', true);
+    const notice = page.getByTestId('used-up-notice');
+    await expect(notice).toHaveCount(0);
+    await stopSessions(page, [stop('shop', 'Shop launch', 3), stop('farm', 'Farm', 2), stop('docs', 'Docs', 1)]);
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toContainText('Claude \u00b7 personal is used up until');
+    await expect(notice).toContainText('3 Sessions stopped before they were finished: Shop launch, Farm, Docs.');
+    await expect(page.getByTestId('used-up-what')).toHaveText('Starts a new chat in Codex that reads the old one first.');
+    // Nothing moves until the person asks.
+    expect(await page.evaluate(() => window.limitMock.asked)).toEqual([]);
+    await notice.getByRole('button', { name: 'Go on with ChatGPT \u00b7 personal' }).click();
+    await expect(notice).toHaveCount(0);
+    expect(await page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop', 'farm', 'docs'], account: 'codex/main' }]);
+  });
+
+  test('offers another Claude account of the person\'s in the list, and as the button without Profiles', async ({ page }) => {
+    await open(page, [...ORIGINAL, WORK], 'light-rounded', true);
+    await stopSessions(page, [{ ...stop('shop', 'Shop launch', 1), others: 1 }]);
+    const notice = page.getByTestId('used-up-notice');
+    // Another agent takes only the Session's lead chat; its workers' chats can only go to an account of theirs.
+    await expect(page.getByTestId('used-up-what')).toHaveText('Starts a new chat in Codex that reads the old one first. 1 more stopped tab stays as it is.');
+    await stopSessions(page, [{ ...stop('shop', 'Shop launch', 1), others: 3 }]);
+    await notice.getByRole('button', { name: 'Other choices' }).click();
+    const other = page.getByRole('menuitem', { name: /Claude \u00b7 work/ });
+    await expect(other).toContainText('62% of the week left. The chat goes on there, or in a new one that reads it first. 3 more stopped tabs go along.');
+    await other.click();
+    await expect.poll(() => page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop'], account: 'claude/work' }]);
+  });
+
+  test('never offers a second ChatGPT account: OpenAI\'s terms forbid getting around a limit', async ({ page }) => {
+    await open(page, [...ORIGINAL, account('codex', 'team', 'team'), WORK], 'light-rounded', false);
+    await stopSessions(page, [stop('shop', 'Shop launch', 1, 'codex/main')]);
+    const notice = page.getByTestId('used-up-notice');
+    await expect(notice).toContainText('ChatGPT \u00b7 personal is used up until');
+    await expect(page.getByTestId('used-up-what')).toHaveText('Nothing else can go on now. To go on with Claude Code, turn on Profiles in Settings \u203a Advanced.');
+    await expect(notice).not.toContainText('team');
+  });
+
+  test('takes a Session back from Claude only to the ChatGPT account it uses', async ({ page }) => {
+    await open(page, [...ORIGINAL, account('codex', 'team', 'team')], 'light-rounded', true, {}, { accounts: { codex: 'codex/team' } });
+    await stopSessions(page, [stop('shop', 'Shop launch', 3), stop('farm', 'Farm', 2), stop('docs', 'Docs', 1)]);
+    const notice = page.getByTestId('used-up-notice');
+    await expect(notice.getByRole('button', { name: 'Go on with ChatGPT \u00b7 personal' })).toBeEnabled();
+    await expect(page.getByTestId('used-up-what')).toHaveText('Starts a new chat in Codex that reads the old one first. Shop launch stays: it uses another ChatGPT account.');
+    await notice.getByRole('button', { name: 'Other choices' }).click();
+    const team = page.getByRole('menuitem', { name: /ChatGPT \u00b7 team/ });
+    await expect(team).toContainText('Farm, Docs stay: they use another ChatGPT account.');
+    await team.click();
+    await expect.poll(() => page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop'], account: 'codex/team' }]);
+    // The others still wait, for the account they use.
+    await expect(notice).toContainText('2 Sessions stopped');
+    await notice.getByRole('button', { name: 'Go on with ChatGPT \u00b7 personal' }).click();
+    await expect.poll(() => page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop'], account: 'codex/team' }, { sessions: ['farm', 'docs'], account: 'codex/main' }]);
+  });
+
+  test('offers only accounts that can go on, and the Accounts page when there is none', async ({ page }) => {
+    await open(page, [...ORIGINAL, SIDE, account('claude', 'spare', 'spare')], 'light-rounded', false);
+    await stopSessions(page, [stop('shop', 'Shop launch', 1)]);
+    const notice = page.getByTestId('used-up-notice');
+    await expect(notice).toContainText('Nothing else can go on now.');
+    await expect(notice.getByRole('button', { name: /Go on/ })).toHaveCount(0);
+    await notice.getByRole('button', { name: 'Open Accounts' }).click();
+    await expect(page.getByRole('heading', { name: 'Accounts' }).first()).toBeVisible();
+  });
+
+  test('stays away with one login per tool and nothing to go on with, where the chat already says it all', async ({ page }) => {
+    await open(page, ORIGINAL, 'light-rounded', false);
+    await stopSessions(page, [stop('shop', 'Shop launch', 1)]);
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId('used-up-notice')).toHaveCount(0);
+  });
+
+  test('stays quiet after Not now, until the person\'s own message stops at the limit again', async ({ page }) => {
+    await open(page, [...ORIGINAL, WORK]);
+    await page.getByTestId('orchestration-session-shop').click();
+    await stopSessions(page, [stop('shop', 'Shop launch', 1)]);
+    const notice = page.getByTestId('used-up-notice');
+    await notice.getByRole('button', { name: 'Not now' }).click();
+    await expect(notice).toHaveCount(0);
+    // A worker's report stops the one on screen again, and another Session stops by itself: the person has said not now.
+    await stopSessions(page, [stop('shop', 'Shop launch', -1), stop('farm', 'Farm', -1)]);
+    await page.waitForTimeout(500);
+    await expect(notice).toHaveCount(0);
+    await stopSessions(page, [{ ...stop('shop', 'Shop launch', -1), person: true }, stop('farm', 'Farm', -1)]);
+    await expect(notice).toContainText('Shop launch stopped before it was finished.');
+  });
+
+  // The Sessions can run on another computer, and its clock stamps their stops.
+  for (const [clock, minutesAgo] of [['ahead', -5], ['behind', 5]] as const) {
+    test(`takes Not now for the stop on screen when that computer's clock is ${clock}`, async ({ page }) => {
+      await open(page, [...ORIGINAL, WORK]);
+      await stopSessions(page, [{ ...stop('shop', 'Shop launch', minutesAgo), person: true }]);
+      const notice = page.getByTestId('used-up-notice');
+      await notice.getByRole('button', { name: 'Not now' }).click();
+      await expect(notice).toHaveCount(0);
+      // The person's next message stops a minute later.
+      await stopSessions(page, [{ ...stop('shop', 'Shop launch', minutesAgo - 1), person: true }]);
+      await expect(notice).toContainText('Shop launch stopped before it was finished.');
+    });
+  }
+
+  test('says why a Session could not go on, and keeps the notice', async ({ page }) => {
+    await open(page, [...ORIGINAL, WORK]);
+    await stopSessions(page, [stop('shop', 'Shop launch', 1)]);
+    await page.evaluate(() => { window.limitMock.refuse = 'Claude \u00b7 work is used up too, so this Session wasn\'t moved.'; });
+    await page.getByRole('button', { name: 'Go on with Claude \u00b7 work' }).click();
+    await expect(page.getByText('Shop launch: Claude \u00b7 work is used up too')).toBeVisible();
+  });
 });

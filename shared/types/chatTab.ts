@@ -1,5 +1,6 @@
 import type { JsonValue } from '../validation/boundaryDecoder';
 import type { AgentChatConfigOption, AgentChatMessage, AgentChatPart, AgentChatPermission, AgentChatReceipt } from './agentChat';
+import type { AccountId } from './agentAccounts';
 import type { TerminalAgentReport, TerminalPausedMark } from './panels';
 
 /**
@@ -106,18 +107,34 @@ export interface ChatPanelState {
   turnTimes?: { sessionId: string; turns: ChatTurnTime[] };
   /** A Reload or Switch profile waiting for the agent to finish its reply (T-63). */
   relaunch?: ChatTabRelaunch;
+  /** The last turn stopped at its account's usage limit; gone once another turn starts or the tab moves to another account. */
+  limit?: ChatTabLimit;
   /** Lines across the conversation where its profile changed, put back after a restart's replay (T-63). */
   dividers?: ChatDivider[];
   /**
    * Set by a Reload or Switch that keeps the conversation, until the next start ends: when the agent can't
    * load the conversation then, a new one starts and is given the transcript saved privately in `file`,
    * in Pane's own chat-tabs folder (the fail-safe, T-63). The file is deleted once the start ends.
+   * `account`: the chat moved to another account, not to another profile.
    */
-  loadFallback?: { file: string };
+  loadFallback?: { file: string; account?: true };
 }
 
 /** A conversation saved for a new one to read (T-63): `transcript` is the file, absent when nothing was said. */
 export interface ChatConversationExport { transcript?: string }
+
+/** A turn that stopped because its account's usage is used up (docs/ACCOUNTS.md). */
+export interface ChatTabLimit {
+  at: string;
+  /** The vendor's own notice. */
+  words: string;
+  /** When the account works again (ISO), where the agent says. */
+  resetsAt?: string;
+  /** The account the agent ran on; absent for an agent that has no accounts in Pane. */
+  account?: AccountId;
+  /** The person's own message ran into it, not one from Pane, an agent or a loop. */
+  person?: true;
+}
 
 /** A launch change that waits for the agent to finish its reply: Reload or Switch profile (T-63). */
 export interface ChatTabRelaunch {
@@ -130,6 +147,10 @@ export interface ChatTabRelaunch {
    * gives the new conversation its own earlier one in its place. `reason` says why it could not continue.
    */
   newConversation?: { transcript?: string; reason: string };
+  /** The person moved the chat to another of their accounts, which has nothing to do with Profiles: it applies with them off too. */
+  account?: true;
+  /** Sent first once a kept conversation runs again. */
+  message?: string;
 }
 
 /**
@@ -237,9 +258,9 @@ export interface SessionChatSwitchResult { sessionId: string; items: SessionChat
 
 /**
  * A prompt waiting for the agent. With `stored`, `text` is a preview and the full
- * text and images are kept on the host beside the tab's state.
+ * text and images are kept on the host beside the tab's state. `person`: sent from a chat's own message box.
  */
-export interface ChatTabQueuedPrompt { operationId: string; text: string; images?: Array<{ mimeType: string; data: string }>; queuedAt: string; stored?: true; imageCount?: number }
+export interface ChatTabQueuedPrompt { operationId: string; text: string; images?: Array<{ mimeType: string; data: string }>; queuedAt: string; stored?: true; imageCount?: number; person?: true }
 
 /** An agent's question (ACP form elicitation), shown as a card on every surface. */
 export interface ChatTabQuestion {

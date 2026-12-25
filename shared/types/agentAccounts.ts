@@ -7,11 +7,15 @@ import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
 export const ACCOUNT_VENDORS = ['claude', 'codex'] as const;
 export type AccountVendor = typeof ACCOUNT_VENDORS[number];
 
-/** `signInElsewhere` signs in from a browser on another computer: its code is typed into the tool (`codeGoesInTool`), or into the page. */
+/**
+ * `signInElsewhere` signs in from a browser on another computer: its code is typed into the tool (`codeGoesInTool`), or into the page.
+ * `anotherAtLimit`: whether Pane offers another of the person's own accounts when one is used up. OpenAI's
+ * terms forbid getting around a rate limit, so it doesn't for ChatGPT (docs/ACCOUNTS.md, "When an account runs out").
+ */
 export const ACCOUNT_VENDOR_INFO = {
-  claude: { label: 'Claude', tool: 'Claude Code', signIn: 'claude auth login', signInElsewhere: 'claude auth login', codeGoesInTool: true, company: 'Anthropic', site: 'claude.ai' },
-  codex: { label: 'ChatGPT', tool: 'Codex', signIn: 'codex login', signInElsewhere: 'codex login --device-auth', codeGoesInTool: false, company: 'OpenAI', site: 'chatgpt.com' },
-} as const satisfies Record<AccountVendor, { label: string; tool: string; signIn: string; signInElsewhere: string; codeGoesInTool: boolean; company: string; site: string }>;
+  claude: { label: 'Claude', tool: 'Claude Code', signIn: 'claude auth login', signInElsewhere: 'claude auth login', codeGoesInTool: true, company: 'Anthropic', site: 'claude.ai', anotherAtLimit: true },
+  codex: { label: 'ChatGPT', tool: 'Codex', signIn: 'codex login', signInElsewhere: 'codex login --device-auth', codeGoesInTool: false, company: 'OpenAI', site: 'chatgpt.com', anotherAtLimit: false },
+} as const satisfies Record<AccountVendor, { label: string; tool: string; signIn: string; signInElsewhere: string; codeGoesInTool: boolean; company: string; site: string; anotherAtLimit: boolean }>;
 
 /** `<vendor>/<slug>`: which account, and its folder under `<Pane's folder>/accounts`. */
 export type AccountId = `${AccountVendor}/${string}`;
@@ -148,6 +152,28 @@ export const SIGN_IN_TERMINAL = { cols: 60, rows: 11 } as const;
 
 /** `accounts:changed`: read the accounts again. Carries nothing. */
 export const ACCOUNTS_CHANGED_EVENT = 'accounts:changed';
+
+/** `accounts:stopped-changed`: read `accounts:stopped` again. Carries nothing. */
+export const ACCOUNTS_STOPPED_EVENT = 'accounts:stopped-changed';
+
+/** A Session whose lead chat stopped at its account's usage limit, and has been asked nothing since. */
+export interface StoppedSession {
+  sessionId: string;
+  name: string;
+  vendor: AccountVendor;
+  account: AccountId;
+  /** When it stopped (ISO). A click goes only for the stop the person saw. */
+  at: string;
+  /** When the account works again (ISO), where the agent says. */
+  resetsAt?: string;
+  /** The person's own message ran into the limit, not one from Pane, an agent or a loop. */
+  person?: true;
+  /** How many more of its chats stopped on that account, such as its workers'. On another account of the vendor they go on with it. */
+  others?: number;
+}
+
+/** What became of each Session of one click. */
+export interface ContinuedSession { sessionId: string; error?: string }
 
 /** An account's name as the person typed it, or why it can't be used. */
 export function accountNameProblem(name: string, taken: readonly string[]): string | null {

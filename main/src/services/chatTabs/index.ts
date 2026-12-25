@@ -14,6 +14,8 @@ import { databaseService } from '../database';
 import type { TerminalPanelState, ToolPanel } from '../../../../shared/types/panels';
 import type { ChatTabNotifyBridge } from './notifyBridge';
 import { agentConfig } from '../../../../shared/agents';
+import { ACCOUNTS_STOPPED_EVENT, agentAccountVendor, originalAccount } from '../../../../shared/types/agentAccounts';
+import { forgetAccountStatus, tabAccounts } from '../agentAccounts';
 import { ChatAgentCatalog } from './agentCatalog';
 import { isOnPath } from '../../utils/onPath';
 import { chatAgentName, getAgentRegistry, registryCatalogEntries } from '../agentRegistry';
@@ -88,8 +90,12 @@ function scriptedAgentLauncher(): ChatTabLauncher | undefined {
   return {
     resolve: async (panel, state) => {
       const env = chatTabEnv(panel, state);
+      // As the real launcher: the agent runs on its Session's account, so a test can use one up and move to another.
+      const accounts = tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: state.orchestrationSessionId });
+      const vendor = agentAccountVendor(state.agent);
+      Object.assign(env, accounts.env);
       // Full access as the real launcher resolves it, so a tab opened with it behaves the same here.
-      return { command: { executable: process.execPath, args: [script], cwd: state.cwd, env: { ...env, ELECTRON_RUN_AS_NODE: '1', SCRIPTED_AGENT_STORE: path.join(getAppDirectory(), 'scripted-agent') } }, ...fullAccessLaunch(agentConfig(state.agent)?.chat, state.launch) };
+      return { command: { executable: process.execPath, args: [script], cwd: state.cwd, env: { ...env, ELECTRON_RUN_AS_NODE: '1', SCRIPTED_AGENT_STORE: path.join(getAppDirectory(), 'scripted-agent') } }, account: vendor && (accounts.ids[vendor] ?? originalAccount(vendor)), ...fullAccessLaunch(agentConfig(state.agent)?.chat, state.launch) };
     },
   };
 }
@@ -121,6 +127,12 @@ export function getChatTabManager(): ChatTabManager {
     onPausedChange: (panelId, paused) => {
       const paneId = panelManager.getPanel(panelId)?.sessionId;
       if (paneId) terminalPanelManager.emit('pause-changed', { panelIds: [], paneIds: [paneId], paused });
+    },
+    onLimitChange: panelId => {
+      // The account's last number is from before it ran out, so the next look at it asks the tool again.
+      const account = store.state(panelId)?.limit?.account;
+      if (account) forgetAccountStatus(account);
+      getPaneEventSink().send(ACCOUNTS_STOPPED_EVENT);
     },
     openConversations,
     agentName: chatAgentName,

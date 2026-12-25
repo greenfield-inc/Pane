@@ -72,7 +72,8 @@ Beside an account's name Pane shows one thing (`shared/accountLimits.ts`):
 
 The title bar and New Session's button show only the account's name instead of these two.
 
-Only the plan's own limits count. A limit on a single model doesn't block the account, so Pane doesn't show it.
+Only the plan's own limits count. A limit on a single model doesn't block the account, so Pane doesn't show it,
+here or when a chat stops at one.
 
 While the account in use is low or blocked, the lists mark the one that **has the most**: signed in, of the
 same vendor, not blocked, with the most of its week left. You choose: Pane never switches or retries on
@@ -80,8 +81,8 @@ another account by itself.
 
 The numbers come from the tools (`claude auth status`, `claude -p /usage`, `codex login status` and Codex's
 own usage answer), asked when New Session, the Account menu or the Settings page opens, and at most every five
-minutes for usage; an answer without a number isn't kept, so the next look asks again. An account needn't have
-been used first. With one account, the title bar shows it only while it is low or blocked. It asks
+minutes for usage; an answer without a number is kept for a minute at most, and one from before a chat stopped
+at that account's limit not at all. An account needn't have been used first. With one account, the title bar shows it only while it is low or blocked. It asks
 again only about the accounts it already shows, while the window is visible.
 
 With one account, New Session shows only what is left, with nothing to choose.
@@ -89,6 +90,48 @@ With one account, New Session shows only what is left, with nothing to choose.
 New Session on a linked computer uses that computer's accounts and limits. An older Pane there offers
 no choice, and starts on its default until it is updated (`accountChoice` in
 `orchestration-sessions:runtimes` says it takes a choice).
+
+## When an account runs out
+
+A chat stops when its account's usage is used up. Pane then shows one notice (`UsedUpNotice.tsx`), however many
+Sessions stopped: which account, until when (where the agent says), and which Sessions. One button goes on with
+the first choice; the arrow beside it lists the others. With no account added and nothing to go on with, there is
+no notice: the chat already says it.
+
+- **The other vendor's agent**, on the account the Session uses there: its own choice, else the default. That is a switch of
+  profile ([Sessions](SESSIONS.md)), so it needs Settings → Advanced → Profiles, starts a new chat given the
+  earlier one to read, and leaves a profile of your own behind. After a ChatGPT limit your other Claude accounts
+  are listed after that one; the one you pick becomes the Session's.
+- **Another Claude account of yours**, the one with the most of its week left first. The Session's account
+  changes, its chat restarts there, and Claude is asked to go on from where it stopped. The chat says "Moved to
+  another Claude account"; the Account menu says which. Recent versions of
+  Claude don't continue a conversation that another account started; then a new one starts, given the earlier
+  one to read. A server that is only busy changes nothing: the conversation stays, for you to send again.
+  The Session's other chats that wait at that account's limit, such as its workers', go along the same way. One
+  whose limit has reset since or gave no reset time, whose Pane is archived, or that runs on another computer
+  stays as it is.
+
+The notice never moves a Session to another ChatGPT account, neither after a ChatGPT limit nor on its way back from
+Claude, whether or not Pane can read what is left there. Choosing one yourself, for the Session or as the default,
+works as always, and the lists still mark the one that has the most.
+[OpenAI's terms](https://openai.com/policies/terms-of-use/) forbid getting around a rate limit. [Anthropic's policy](https://www.anthropic.com/legal/aup) doesn't mention usage
+limits and its docs describe using several accounts, but neither says anything about switching at a limit.
+`anotherAtLimit` in `shared/types/agentAccounts.ts` holds this for each vendor, and the host refuses what it rules out.
+
+Only accounts that are signed in and not known to be used up are offered. Without a number from its tool, an account
+counts as used up while a Session stands stopped there at a limit that hasn't reset. Pane checks both again before it
+moves anything: the sign-in then, the usage from a few minutes before at most. Nothing moves without the click, which only Pane on this computer or on another of the owner's takes,
+as for Switch profile. What was said in the Session goes to the account you choose, so choose one that may have
+it. The accounts have to be your own.
+
+**Not now** keeps the notice away from that account until a message you type yourself in a Session's lead chat stops at
+the limit again, or you go on with that account from another notice. It lasts while the window is open and shows the
+same computer.
+The notice also goes once the limit has reset, and once the Session goes on. Where the agent didn't say when the limit
+resets, it goes a day after the stop.
+
+The notice is about a Session's lead chat. A lead or a worker in a terminal, a chat outside a Session, and a
+worker's chat while its lead goes on or moves to the other agent stop as before, with the vendor's own words.
 
 ## Your other computers
 

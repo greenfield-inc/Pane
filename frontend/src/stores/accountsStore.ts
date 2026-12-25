@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { accountTitle, isAccountId, originalAccount, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../shared/types/agentAccounts';
+import { accountTitle, isAccountId, originalAccount, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus, type StoppedSession } from '../../../shared/types/agentAccounts';
 import { accountUsage } from '../../../shared/accountLimits';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
@@ -28,12 +28,19 @@ interface AccountsState {
   loaded: boolean;
   /** What each account's tool last said; absent until it has answered. */
   statuses: Partial<Record<AccountId, AgentAccountStatus>>;
+  /** The same, but the last answer stays while an account is asked again. */
+  answers: Partial<Record<AccountId, AgentAccountStatus>>;
   error: string | null;
   /** The account the sign-in dialog is open for, and the last one it was cancelled for. */
   signingIn: AccountId | null;
   cancelled: AccountId | null;
   switched: AccountSwitch | null;
+  /** The Sessions whose lead chat stopped at a usage limit. */
+  stopped: StoppedSession[];
+  /** When the person pressed Not now on the notice about each account (ISO). */
+  notNow: Partial<Record<AccountId, string>>;
   load: () => Promise<void>;
+  loadStopped: () => Promise<void>;
   /** Asks the tools again, about every account or those `asks` names. Only what shows the answers calls it. */
   loadStatuses: (asks?: (account: AgentAccount) => boolean) => Promise<void>;
 }
@@ -60,6 +67,8 @@ let computer = 0;
 
 /** When each account's tool was last asked. */
 const askedAt = new Map<AccountId, number>();
+/** The accounts being asked because a chat stopped there: what stops meanwhile gets that answer too. */
+const askingAfterStop = new Set<AccountId>();
 /** Just over the time main keeps an answer, so asking again gets a new one before the last is too old to show. */
 const ASK_AGAIN_MS = 5.5 * 60_000;
 
@@ -67,10 +76,33 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
   accounts: [],
   loaded: false,
   statuses: {},
+  answers: {},
   error: null,
   signingIn: null,
   cancelled: null,
   switched: null,
+  stopped: [],
+  notNow: {},
+  loadStopped: async () => {
+    const asked = computer;
+    // An older Pane on the computer doesn't say.
+    const stopped = await accountsAnswer(window.electronAPI?.accounts?.stopped?.()).catch((): StoppedSession[] => []);
+    if (asked !== computer) return;
+    set({ stopped });
+    // An answer from before an account ran out still says there is some left. One new answer does for every chat that stopped with it.
+    const now = Date.now();
+    const ranOut = new Map<AccountId, number>();
+    for (const { account, at, resetsAt } of stopped) {
+      // It is the same limit until that resets. Without a reset time, what shows the account has asked again by itself since.
+      const same = resetsAt === undefined ? now - Date.parse(at) < ASK_AGAIN_MS : Date.parse(resetsAt) > now;
+      if (same) ranOut.set(account, Math.min(ranOut.get(account) ?? Infinity, Date.parse(at)));
+    }
+    const { statuses } = get();
+    const old = new Set([...ranOut].filter(([id, at]) => !askingAfterStop.has(id) && (askedAt.get(id) ?? Infinity) < at && accountUsage(statuses[id], now)?.state !== 'blocked').map(([id]) => id));
+    if (old.size === 0) return;
+    old.forEach(id => askingAfterStop.add(id));
+    void get().loadStatuses(account => old.has(account.id)).finally(() => old.forEach(id => askingAfterStop.delete(id)));
+  },
   load: async () => {
     const asked = computer;
     try {
@@ -87,14 +119,16 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
     // Without a number that still holds, a signed-in account is being checked, not unknown.
     set(({ statuses }) => ({ statuses: { ...statuses, ...Object.fromEntries(due.filter(({ id }) => statuses[id]?.state === 'signed-in' && !accountUsage(statuses[id], Date.now())).map(({ id }) => [id, undefined])) } }));
     await Promise.all(due.map(async ({ id }) => {
-      askedAt.set(id, Date.now());
+      const at = Date.now();
+      askedAt.set(id, at);
       let status: AgentAccountStatus;
       try {
         status = await accountsAnswer(window.electronAPI?.accounts?.status(id));
       } catch (error) {
         status = { state: 'unknown', detail: ipcErrorMessage(error, 'Pane could not ask the tool.') };
       }
-      if (asked === computer) set(state => ({ statuses: { ...state.statuses, [id]: status } }));
+      // A later ask knows better, whichever answer comes first.
+      if (asked === computer && askedAt.get(id) === at) set(state => ({ statuses: { ...state.statuses, [id]: status }, answers: { ...state.answers, [id]: status } }));
     }));
   },
 }));
@@ -105,9 +139,15 @@ export function useAccountsRefresh(): void {
   useEffect(() => {
     computer += 1;
     askedAt.clear();
-    useAccountsStore.setState({ accounts: [], loaded: false, statuses: {}, signingIn: null, cancelled: null, switched: null });
+    askingAfterStop.clear();
+    useAccountsStore.setState({ accounts: [], loaded: false, statuses: {}, answers: {}, signingIn: null, cancelled: null, switched: null, stopped: [], notNow: {} });
     void useAccountsStore.getState().load();
-    return window.electronAPI?.events?.onAccountsChanged?.(() => void useAccountsStore.getState().load());
+    void useAccountsStore.getState().loadStopped();
+    const stops = [
+      window.electronAPI?.events?.onAccountsChanged?.(() => void useAccountsStore.getState().load()),
+      window.electronAPI?.events?.onAccountsStopped?.(() => void useAccountsStore.getState().loadStopped()),
+    ];
+    return () => stops.forEach(stop => stop?.());
   }, [hostId]);
 }
 

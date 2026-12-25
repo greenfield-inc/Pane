@@ -11,7 +11,8 @@ import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHandleLike, type PtyH
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import { panelManager as panelManagerMock } from '../test/setup';
 import type { AppConfig } from '../types/config';
-import { accountEnv, accountFolder, accountShellPrefix, accountsLeftBehind, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount, signedOutAccount } from './agentAccounts';
+import { accountEnv, accountFolder, accountShellPrefix, accountsLeftBehind, carryOverClaudeAnswers, claudeUsageArgs, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount, signedOutAccount } from './agentAccounts';
+import { hostCommand } from './agentChat/hostCommand';
 import { agentUsageService } from './agentUsageService';
 import { ArchiveProcessTracker } from './archiveProcessTracker';
 import { AgentChatLauncher, type ChatAgentEnv } from './chatTabs/launch';
@@ -476,6 +477,19 @@ describe('what the vendors\' tools say', () => {
     ['Logged in using ChatGPT\nPANE_CODEX_HOME=/elsewhere', { state: 'other-login' }],
   ])('reads codex login status: %s', (output, expected) => {
     expect(readCodexStatus(output, '/account')).toMatchObject(expected);
+  });
+
+  it('asks for them in words that cmd can pass to the claude.cmd that npm installs on Windows', () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-accounts-usage-'));
+    vi.stubEnv('PANE_DIR', folder);
+    try {
+      const args = claudeUsageArgs();
+      expect(() => hostCommand('C:\\npm\\claude.cmd', args, 'win32')).not.toThrow();
+      expect(JSON.parse(fs.readFileSync(args.at(-1) ?? '', 'utf8'))).toEqual({ disableAllHooks: true });
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it('reads both limits from /usage, with when they reset', () => {
