@@ -163,6 +163,62 @@ export function hasReadableComposer(agent: string): boolean {
 const PASTE_MARKER = /^\[Pasted (?:text #\d+(?: \+\d+ lines)?|Content \d+ chars)\]$/iu;
 const lettersAndDigits = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, '');
 
+/** The exact paste badge in `held`, if it is one: `[Pasted text #1 +2 lines]`. */
+export function readPasteBadge(held: string): string | undefined {
+  const trimmed = held.trim();
+  return PASTE_MARKER.test(trimmed) ? trimmed : undefined;
+}
+
+/**
+ * The text held in a readable Claude or Codex composer: '' when it is empty, undefined when there is
+ * no composer to read (a menu, a full-screen view, an agent Pane cannot read).
+ */
+export function readComposerHeldText(
+  text: string,
+  agentType: CliAgentType | undefined,
+  layers: ComposerScreenLayers = {},
+): string | undefined {
+  const composer = detectAgentComposer(text, agentType, layers);
+  if (!composer.isPresent) return undefined;
+  if (!composer.hasUndeliveredText) return '';
+  const lines = screenLines(layers.typedText ?? text);
+  if (agentType === 'claude') return findClaudeComposerBox(lines)?.heldText ?? '';
+  const prompt = findCodexPrompt(lines);
+  if (!prompt) return undefined;
+  // Codex wraps held text onto the rows below its prompt, up to the next empty one or its frame.
+  const after = lines.slice(prompt.row + 1);
+  const end = after.findIndex(line => line.length === 0 || isRule(line));
+  return [prompt.heldText, ...(end < 0 ? after : after.slice(0, end))].join('\n');
+}
+
+export type ComposerReadState = 'empty' | 'holds' | 'replaced' | 'unreadable';
+
+/**
+ * Whether a Claude or Codex composer is empty, holds exactly `message` however it wraps, holds
+ * different text (`replaced`), or cannot be read (`unreadable`). `justTyped` also takes the agent's
+ * paste marker for `message`, which only the one who just typed into an empty composer can know;
+ * `expectedBadge` narrows that to the exact badge Pane saw when it staged the text.
+ */
+export function readComposerState(
+  message: string | undefined,
+  text: string,
+  agentType: CliAgentType | undefined,
+  layers: ComposerScreenLayers,
+  justTyped: boolean,
+  expectedBadge?: string,
+): ComposerReadState {
+  const held = readComposerHeldText(text, agentType, layers);
+  if (held === undefined) return 'unreadable';
+  if (held === '') return 'empty';
+  if (message === undefined) return 'replaced';
+  if (lettersAndDigits(held) === lettersAndDigits(message)) return 'holds';
+  if (justTyped) {
+    const badge = readPasteBadge(held);
+    if (badge !== undefined && (expectedBadge === undefined || badge === expectedBadge)) return 'holds';
+  }
+  return 'replaced';
+}
+
 /**
  * Whether a Claude or Codex composer is empty, holds exactly `message` however it wraps, or shows
  * anything else: other text, a menu, or no composer at all. `justTyped` also takes the agent's paste
@@ -175,22 +231,8 @@ export function readComposerFor(
   layers: ComposerScreenLayers,
   justTyped: boolean,
 ): 'empty' | 'holds' | 'other' {
-  const composer = detectAgentComposer(text, agentType, layers);
-  if (!composer.isPresent) return 'other';
-  if (!composer.hasUndeliveredText) return 'empty';
-  const lines = screenLines(layers.typedText ?? text);
-  let held = '';
-  if (agentType === 'claude') held = findClaudeComposerBox(lines)?.heldText ?? '';
-  else {
-    const prompt = findCodexPrompt(lines);
-    if (!prompt) return 'other';
-    // Codex wraps held text onto the rows below its prompt, up to the next empty one or its frame.
-    const after = lines.slice(prompt.row + 1);
-    const end = after.findIndex(line => line.length === 0 || isRule(line));
-    held = [prompt.heldText, ...(end < 0 ? after : after.slice(0, end))].join('\n');
-  }
-  if (message === undefined) return 'other';
-  return (justTyped && PASTE_MARKER.test(held.trim())) || lettersAndDigits(held) === lettersAndDigits(message) ? 'holds' : 'other';
+  const state = readComposerState(message, text, agentType, layers, justTyped);
+  return state === 'empty' || state === 'holds' ? state : 'other';
 }
 
 // Claude 2.1 lists queued messages above its composer with a `ctrl+x ctrl+s to

@@ -18,7 +18,8 @@ import { getMobilePushSender } from '../daemon/mobilePushSender';
 import { databaseService } from '../services/database';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
-import { composerFor, submitOnlyToAgent } from './runpane';
+import { composerFor, composerStateFor, submitOnlyToAgent } from './runpane';
+import { detectAgentFromScreen, hasReadableComposer, readComposerHeldText, readPasteBadge } from '../services/agents/agentScreenSignature';
 import { NotifyService } from '../services/notify/notifyService';
 import { ASKING_TAB_CLOSED, cardsOnStatus } from '../services/notify/notifyQueue';
 import { readingMachines } from '../daemon/readingMachines';
@@ -411,6 +412,31 @@ function askerPaneGone(database: NotifyServices['databaseService'], item: Notify
 const CHAT_START_MS = 1_500;
 const CHAT_POLL_MS = 100;
 
+const stagedTabText = new Map<string, { text: string; badge?: string }>();
+
+/** The exact paste badge Pane's staging left in this tab's composer, when it left one. */
+function observedStagedBadge(panelId: string): string | undefined {
+  const snapshot = terminalPanelManager.getTerminalSnapshot(panelId);
+  const screen = snapshot?.screenText;
+  if (!screen) return undefined;
+  const agentType = snapshot.agentType ?? detectAgentFromScreen(screen);
+  const held = readComposerHeldText(screen, agentType, {
+    typedText: terminalPanelManager.getInputScreenText(panelId),
+    ghostText: terminalPanelManager.getGhostScreenText(panelId),
+  });
+  return held === undefined ? undefined : readPasteBadge(held);
+}
+
+function stagedInComposer(panelId: string, result: { inputBytes?: number; delivery?: { state?: string } }): boolean {
+  if (result.delivery?.state === 'in-composer') return true;
+  if ((result.inputBytes ?? 0) <= 0) return false;
+  const panel = panelManager.getPanel(panelId);
+  const declared = decodeOptionalBoundary(panel?.state.customState, panelAgentSchema)?.agentType;
+  const snapshot = terminalPanelManager.getTerminalSnapshot(panelId);
+  const agent = snapshot?.agentType ?? declared ?? (snapshot?.screenText ? detectAgentFromScreen(snapshot.screenText) : undefined);
+  return agent !== undefined && hasReadableComposer(agent);
+}
+
 /**
  * Types replies, owed answers, to-do messages and Session updates only at a live agent's prompt.
  * A command left running in the background can keep the agent's status at working after its turn
@@ -421,7 +447,29 @@ const CHAT_POLL_MS = 100;
 export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted }: { wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
   const panel = panelManager.getPanel(panelId);
   // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
-  if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
+  if (!panel || databaseService.getSession(panel.sessionId)?.archived) {
+    stagedTabText.delete(panelId);
+    return 'gone';
+  }
+  let alreadyStaged = false;
+  let expectedBadge: string | undefined;
+  const staged = panel.type === 'chat' ? undefined : stagedTabText.get(panelId);
+  if (staged?.text === text) {
+    const shows = composerStateFor(panelId, text, true, staged.badge);
+    if (shows === 'empty') {
+      stagedTabText.delete(panelId);
+      return 'delivered';
+    }
+    // An unreadable screen (mid-refresh, a menu, a full-screen view) says nothing about whose text
+    // is in the composer: keep the staged memory until the composer can be read again.
+    if (shows === 'unreadable') return 'busy';
+    if (shows === 'replaced') {
+      stagedTabText.delete(panelId);
+      return 'busy';
+    }
+    alreadyStaged = true;
+    expectedBadge = staged.badge;
+  }
   if (panel.type === 'chat') {
     if (getChatTabManager().isRemovedAutopilotTab(panelId)) return 'gone';
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
@@ -440,9 +488,21 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
   try {
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
     if (wanted?.() === false) return 'busy';
-    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, wanted)),
-      boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string) }));
-    if (result?.ok === false) return 'busy';
+    const guard = wanted ?? (() => true);
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, guard, alreadyStaged, expectedBadge)),
+      boundary.object({
+        ok: boundary.optional(boundary.boolean),
+        operationId: boundary.optional(boundary.string),
+        inputBytes: boundary.optional(boundary.number),
+        delivery: boundary.optional(boundary.object({ state: boundary.optional(boundary.string) })),
+      }));
+    if (result?.ok === false) {
+      if (panel.type !== 'chat' && stagedInComposer(panelId, result)) {
+        stagedTabText.set(panelId, { text, badge: observedStagedBadge(panelId) });
+      }
+      return 'busy';
+    }
+    stagedTabText.delete(panelId);
     return wanted && panel.type === 'chat' && result?.operationId && await chatRefused(panelId, result.operationId) ? 'busy' : 'delivered';
   } catch (error) {
     // Not started yet, say: the next time it's at its prompt, or the next sweep, tries again.

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { ipcMain } from 'electron';
+import fs from 'fs';
 import fsPromises from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -1442,5 +1443,129 @@ describe('typeIntoLocalTab', () => {
     prompt('');
     expect(await send()).toBe('delivered');
     expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a reply whose submit read it back as still in the composer (#1967)', () => {
+    const reply = 'reply: Q-1 → "Ship it" (by you)';
+    const panelId = 'tab-1967';
+    const terminalPanel = {
+      id: panelId, sessionId: 'pane', type: 'terminal', title: 'Claude',
+      state: { isActive: true, customState: { agentType: 'claude' } },
+      metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    } as const;
+    const draw = (composer: string) => `────\n❯ ${composer}\n────\n  ? for shortcuts`;
+
+    const setup = (initialComposer: string, { replyText = reply, renderFor = (input: string) => input }: { replyText?: string; renderFor?: (input: string) => string } = {}) => {
+      let composer = initialComposer;
+      let shown = initialComposer;
+      let screen: string | undefined;
+      let readBack: 'in-composer' | 'taken' = 'in-composer';
+      const typed: string[] = [];
+      const registry = new PaneCommandRegistry();
+      registry.register('runpane:panels:submit', async request => {
+        // SAFETY: typeIntoLocalTab submits one request with the text as `input`.
+        const { input } = request as { input: string };
+        if (composer !== '') return { ok: false, inputBytes: 0 };
+        typed.push(input);
+        composer = input;
+        shown = renderFor(input);
+        if (readBack === 'taken') return { ok: true, inputBytes: Buffer.byteLength(input), delivery: { state: 'taken', evidence: 'transcript' } };
+        return { ok: false, inputBytes: Buffer.byteLength(input), delivery: { state: 'in-composer', evidence: 'screen' } };
+      });
+      vi.spyOn(panelManager, 'getPanel').mockReturnValue(terminalPanel);
+      vi.spyOn(terminalPanelManager, 'getAgentStatus').mockReturnValue('idle');
+      vi.spyOn(terminalPanelManager, 'restsWithBackgroundWork').mockReturnValue(false);
+      vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(true);
+      vi.spyOn(terminalPanelManager, 'getTerminalSnapshot').mockImplementation(() => ({
+        initialized: true, scrollbackBuffer: '', alternateScreenBuffer: '', isAlternateScreen: true,
+        agentType: 'claude', activityStatus: 'idle', lastActivityTime: '', screenText: screen ?? draw(shown),
+      }));
+      return {
+        typed,
+        setComposer: (text: string) => { composer = text; shown = text; screen = undefined; },
+        setScreen: (text: string | undefined) => { screen = text; },
+        readBack: (state: 'in-composer' | 'taken') => { readBack = state; },
+        send: () => typeIntoLocalTab(registry, panelId, replyText),
+      };
+    };
+
+    it('is recorded as delivered after the composer empties, and is never typed a second time', async () => {
+      const tab = setup('');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setComposer('');
+      expect(await tab.send()).toBe('delivered');
+      expect(tab.typed).toEqual([reply]);
+    });
+
+    it('does not enter the staged guard when the first submit typed nothing', async () => {
+      const tab = setup('the person\'s own draft');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([]);
+
+      tab.setComposer('');
+      tab.readBack('taken');
+      expect(await tab.send()).toBe('delivered');
+      expect(tab.typed).toEqual([reply]);
+    });
+
+    it('forgets a staged reply the person replaced with their own draft, then types it cleanly', async () => {
+      const tab = setup('');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setComposer('the person\'s draft');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setComposer('');
+      tab.readBack('taken');
+      expect(await tab.send()).toBe('delivered');
+      expect(tab.typed).toEqual([reply, reply]);
+    });
+
+    it('keeps the staged reply through unreadable, blocked and absent-composer screens', async () => {
+      const permission = fs.readFileSync(path.join(__dirname, '../services/agentStatus/__fixtures__/screens/j17/claude-permission.txt'), 'utf8');
+      const tab = setup('');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setScreen('Plan mode\n1. Read the code\n2. Write the fix');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setScreen('');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setScreen(permission);
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      // The composer comes back empty after the person sent Pane's staged reply themselves.
+      tab.setComposer('');
+      expect(await tab.send()).toBe('delivered');
+      expect(tab.typed).toEqual([reply]);
+    });
+
+    it('does not take the person\'s different paste badge for the staged reply', async () => {
+      const multiLine = 'reply: Q-1 → "line one\nline two" (by you)';
+      const tab = setup('', {
+        replyText: multiLine,
+        renderFor: input => input.includes('\n') ? '[Pasted text #1 +2 lines]' : input,
+      });
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([multiLine]);
+
+      tab.setComposer('[Pasted text #2 +5 lines]');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([multiLine]);
+
+      tab.setComposer('');
+      tab.readBack('taken');
+      expect(await tab.send()).toBe('delivered');
+      expect(tab.typed).toEqual([multiLine, multiLine]);
+    });
   });
 });
