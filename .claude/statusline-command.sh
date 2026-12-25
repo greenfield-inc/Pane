@@ -23,7 +23,15 @@ field() {
   esac
 }
 
+# digits <json> <key>: like field, but only a whole number, or empty. Bash runs commands found in the text of a $(( )).
+digits() {
+  field "$1" "$2"
+  REPLY=${REPLY%%.*}
+  case "$REPLY" in *[!0-9]*) REPLY="" ;; esac
+}
+
 model=${input#*\"model\":}
+model=${model%%\}*}
 field "$model" id; model_id=$REPLY
 field "$model" display_name; model_short=${REPLY:-${model_id:-unknown}}
 model_short=${model_short#Claude }   # "Claude Opus 4.7" -> "Opus 4.7"
@@ -36,7 +44,8 @@ ctx_window=200000
 used_tokens=0
 if [[ $input == *'"context_window":'* ]]; then
   context=${input#*\"context_window\":}
-  field "$context" context_window_size; ctx_window=${REPLY:-200000}
+  context=${context%%\"rate_limits\":*}   # it has percentages of its own
+  digits "$context" context_window_size; ctx_window=${REPLY:-200000}
 fi
 context_suffix=""
 case "$model_id" in
@@ -47,13 +56,12 @@ if [ -n "${context:-}" ]; then
   if [[ $usage == "{"* ]]; then
     usage=${usage%%\}*}
     for key in input_tokens cache_read_input_tokens cache_creation_input_tokens output_tokens; do
-      field "$usage" "$key"
+      digits "$usage" "$key"
       used_tokens=$((used_tokens + ${REPLY:-0}))
     done
   fi
   if [ "$used_tokens" -eq 0 ]; then
-    field "$context" used_percentage
-    REPLY=${REPLY%%.*}
+    digits "$context" used_percentage
     used_tokens=$((${REPLY:-0} * ctx_window / 100))
   fi
 fi
@@ -82,10 +90,10 @@ if [ -n "$cwd" ] && [ -d "$cwd" ]; then
     root=$cwd
     while [ ! -e "$root/.git" ] && [ "$root" != "${root%/*}" ]; do root=${root%/*}; done
     if [ -f "$root/.git" ]; then
-      # A worktree's .git file names <main repo>/.git/worktrees/<name>
+      # A worktree's .git file names <main repo>/.git/worktrees/<name>, in some setups relative to the worktree
       read -r _ common_dir < "$root/.git"
       common_dir=${common_dir%/worktrees/*}
-      root=${common_dir%/*}
+      cd "$root" && cd "${common_dir%/*}" && root=$PWD
     fi
     project=${root##*/}
   fi
