@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { AccountSignIn, AgentAccount, AgentAccountStatus, ContinueOn, StoppedSession } from '../shared/types/agentAccounts';
+import type { AccountSignIn, AgentAccount, AgentAccountStatus, StoppedSession } from '../shared/types/agentAccounts';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import { gotoApp } from './electronApiMock';
 import { dismissStartupDialogs, installSessionsFixture, sessionFixture, type SessionFixtureOptions } from './orchestrationSessionsFixture';
@@ -28,7 +28,7 @@ declare global {
     signInMock: { next: Partial<AccountSignIn>; first: Partial<AccountSignIn>; started: string[]; stopped: string[]; typed: string; tabs: string[]; opened: string[]; leftBehind: string[]; changed: () => void; refusesTab?: boolean };
     letItStart?: () => void;
     /** The Sessions at a usage limit, what each click on their notice asked for, and why the next one is refused. */
-    limitMock: { stopped: StoppedSession[]; asked: Array<{ sessions: string[]; on: ContinueOn }>; refuse?: string; changed: () => void };
+    limitMock: { stopped: StoppedSession[]; asked: Array<{ sessions: string[]; account: string }>; refuse?: string; changed: () => void };
   }
 }
 
@@ -80,8 +80,8 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
       stopSignIn: (run: string, keep?: boolean) => { mock.stopped.push(`${run}${keep ? ' keep' : ''}`); return answer({}); },
       leftBehind: () => answer(mock.leftBehind),
       stopped: () => answer(limit.stopped),
-      continueOn: (sessions: Array<{ sessionId: string }>, on: ContinueOn) => {
-        limit.asked.push({ sessions: sessions.map(session => session.sessionId), on });
+      continueOn: (sessions: Array<{ sessionId: string }>, account: string) => {
+        limit.asked.push({ sessions: sessions.map(session => session.sessionId), account });
         const { refuse } = limit;
         if (!refuse) limit.stopped = limit.stopped.filter(item => !sessions.some(session => session.sessionId === item.sessionId));
         return answer(sessions.map(({ sessionId }) => refuse ? { sessionId, error: refuse } : { sessionId }));
@@ -449,7 +449,7 @@ test.describe('an account that runs out', () => {
     expect(await page.evaluate(() => window.limitMock.asked)).toEqual([]);
     await notice.getByRole('button', { name: 'Go on with ChatGPT \u00b7 personal' }).click();
     await expect(notice).toHaveCount(0);
-    expect(await page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop', 'farm', 'docs'], on: { agent: 'codex' } }]);
+    expect(await page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop', 'farm', 'docs'], account: 'codex/main' }]);
   });
 
   test('offers another Claude account of the person\'s in the list, and as the button without Profiles', async ({ page }) => {
@@ -458,9 +458,9 @@ test.describe('an account that runs out', () => {
     const notice = page.getByTestId('used-up-notice');
     await notice.getByRole('button', { name: 'Other choices' }).click();
     const other = page.getByRole('menuitem', { name: /Claude \u00b7 work/ });
-    await expect(other).toContainText('62% of the week left. The conversation goes along to this account.');
+    await expect(other).toContainText('62% of the week left. This chat goes on there, or in a new one that reads it first.');
     await other.click();
-    await expect.poll(() => page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop'], on: { account: 'claude/work' } }]);
+    await expect.poll(() => page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop'], account: 'claude/work' }]);
   });
 
   test('never offers a second ChatGPT account: OpenAI\'s terms forbid getting around a limit', async ({ page }) => {
@@ -468,7 +468,7 @@ test.describe('an account that runs out', () => {
     await stopSessions(page, [stop('shop', 'Shop launch', 1, 'codex/main')]);
     const notice = page.getByTestId('used-up-notice');
     await expect(notice).toContainText('ChatGPT \u00b7 personal is used up until');
-    await expect(page.getByTestId('used-up-what')).toHaveText('No other agent or account can go on now. Send a message once this one works again.');
+    await expect(page.getByTestId('used-up-what')).toHaveText('Nothing else can go on now. To go on with Claude Code, turn on Profiles in Settings \u203a Advanced.');
     await expect(notice).not.toContainText('team');
   });
 
@@ -476,24 +476,31 @@ test.describe('an account that runs out', () => {
     await open(page, [...ORIGINAL, SIDE, account('claude', 'spare', 'spare')], 'light-rounded', false);
     await stopSessions(page, [stop('shop', 'Shop launch', 1)]);
     const notice = page.getByTestId('used-up-notice');
-    await expect(notice).toContainText('No other agent or account can go on now.');
+    await expect(notice).toContainText('Nothing else can go on now.');
     await expect(notice.getByRole('button', { name: /Go on/ })).toHaveCount(0);
     await notice.getByRole('button', { name: 'Open Accounts' }).click();
     await expect(page.getByRole('heading', { name: 'Accounts' }).first()).toBeVisible();
   });
 
-  test('stays quiet after Not now, until the person asks a Session on it again', async ({ page }) => {
+  test('stays away with one login per tool and nothing to go on with, where the chat already says it all', async ({ page }) => {
+    await open(page, ORIGINAL, 'light-rounded', false);
+    await stopSessions(page, [stop('shop', 'Shop launch', 1)]);
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId('used-up-notice')).toHaveCount(0);
+  });
+
+  test('stays quiet after Not now, until the person\'s own message stops at the limit again', async ({ page }) => {
     await open(page, [...ORIGINAL, WORK]);
     await page.getByTestId('orchestration-session-shop').click();
     await stopSessions(page, [stop('shop', 'Shop launch', 1)]);
     const notice = page.getByTestId('used-up-notice');
     await notice.getByRole('button', { name: 'Not now' }).click();
     await expect(notice).toHaveCount(0);
-    // Another Session stops by itself: the person has said not now.
-    await stopSessions(page, [stop('shop', 'Shop launch', 1), stop('farm', 'Farm', -1)]);
-    await expect(notice).toHaveCount(0);
-    // They write in the one on screen, and it stops again.
+    // A worker's report stops the one on screen again, and another Session stops by itself: the person has said not now.
     await stopSessions(page, [stop('shop', 'Shop launch', -1), stop('farm', 'Farm', -1)]);
+    await page.waitForTimeout(500);
+    await expect(notice).toHaveCount(0);
+    await stopSessions(page, [{ ...stop('shop', 'Shop launch', -1), person: true }, stop('farm', 'Farm', -1)]);
     await expect(notice).toContainText('Shop launch stopped before it was finished.');
   });
 

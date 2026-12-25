@@ -11,6 +11,7 @@
 //   signout             fails the turn with ACP authRequired (sign-in expired mid-conversation)
 //   limit [MINUTES]     fails the turn as claude-agent-acp and codex-acp do at a usage limit that resets in MINUTES (default 90)
 //   limit words         fails it with the vendor's notice alone, as for a limit the vendor sends without its window
+//   limit model         fails it at the weekly limit of one model, which leaves the account's other models
 //   plan                sends a todo list (plan update)
 //   edit                a completed edit step with a diff
 //   env NAME [NAME...]  replies with those environment variables as JSON
@@ -41,7 +42,7 @@
 // SCRIPTED_AGENT_SKILLS=1 lists the skills simplify and audit, and answers every prompt with the parts it was sent.
 // SCRIPTED_AGENT_NO_STEERING=1 does not offer steering; SCRIPTED_AGENT_STEER_FAILS=1 answers each steer `failed` (as codex-acp can); SCRIPTED_AGENT_SIGNED_OUT=1 refuses every session with ACP authRequired; SCRIPTED_AGENT_LIST_FAILS=1 refuses session/list.
 // SCRIPTED_AGENT_REPLY_MS=<ms> waits that long before each "You said" reply, so a test can act while the turn runs.
-// SCRIPTED_AGENT_REFUSES_RESUMED=1 fails every turn of a loaded conversation, as Claude does with one that another account started.
+// SCRIPTED_AGENT_REFUSES_RESUMED=1 fails every turn of a loaded conversation, as Claude does with one that another account started; another value fails it as that `errorKind`, such as overloaded.
 // SCRIPTED_AGENT_SLOW_CLOSE_MS=<ms> answers session/close only after that long (a slow shutdown).
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
@@ -196,13 +197,15 @@ async function prompt({ params, client }) {
       await send({ sessionUpdate: 'prompt_suggestions_update', suggestions: [{ prompt: [{ type: 'text', text: stale }] }] });
     }
     await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
-    if (process.env.SCRIPTED_AGENT_REFUSES_RESUMED === '1' && session.loaded) throw RequestError.internalError(undefined, 'This session belongs to another account, so nothing was sent.');
+    const refuses = process.env.SCRIPTED_AGENT_REFUSES_RESUMED;
+    if (refuses && session.loaded) throw refuses === '1' ? RequestError.internalError(undefined, 'This session belongs to another account, so nothing was sent.') : RequestError.internalError({ errorKind: refuses }, 'The server is busy.');
     const [word, ...rest] = text.trim().split(/\s+/);
     if (word === 'signout') throw RequestError.authRequired();
     if (word === 'limit') {
       if (rest[0] === 'words') throw RequestError.internalError(undefined, "You've hit your weekly limit \u00b7 resets 3pm");
+      if (rest[0] === 'model') throw new RequestError(-32003, "You've hit your Opus limit \u00b7 resets 3pm", { poolId: 'seven_day_opus', meterId: 'seven_day', resetsAt: new Date(Date.now() + 90 * 60_000).toISOString(), errorKind: 'rate_limit' });
       await say("You've hit your session limit \u00b7 resets 3pm");
-      throw new RequestError(-32003, "You've hit your session limit \u00b7 resets 3pm", { poolId: 'five_hour', meterId: 'five_hour', resetsAt: new Date(Date.now() + Number(rest[0] ?? 90) * 60_000).toISOString(), errorKind: 'rate_limit' });
+      throw new RequestError(-32003, "You've hit your session limit \u00b7 resets 3pm", { poolId: 'plan', meterId: 'five_hour', resetsAt: new Date(Date.now() + Number(rest[0] ?? 90) * 60_000).toISOString(), errorKind: 'rate_limit' });
     }
     if (word === 'crash') { await say('About to stop.'); process.exit(3); }
     if (word === 'slow') {

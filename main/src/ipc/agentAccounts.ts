@@ -18,7 +18,6 @@ import {
   type AccountId,
   type AccountVendor,
   type ContinuedSession,
-  type ContinueOn,
 } from '../../../shared/types/agentAccounts';
 import { accountUsage } from '../../../shared/accountLimits';
 import { accountSignInOf, type TerminalPanelState } from '../../../shared/types/panels';
@@ -30,13 +29,14 @@ import { getChatTabManager } from '../services/chatTabs';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { AppConfig } from '../types/config';
+import { refuseProfileChangeUnlessOwner } from './runpane';
 
 const CHANNELS = ['accounts:list', 'accounts:status', 'accounts:add', 'accounts:rename', 'accounts:remove', 'accounts:set-default', 'accounts:sign-in',
   'accounts:sign-in-start', 'accounts:sign-in-read', 'accounts:sign-in-type', 'accounts:sign-in-stop', 'accounts:for-tab', 'accounts:left-behind', 'accounts:stopped', 'accounts:continue'] as const;
 
-const continueSchema: BoundarySchema<{ sessions: Array<{ sessionId: string; at: string }>; on: ContinueOn }> = boundary.object({
+const continueSchema: BoundarySchema<{ sessions: Array<{ sessionId: string; at: string }>; account: AccountId }> = boundary.object({
   sessions: boundary.array(boundary.object({ sessionId: boundary.nonEmptyString, at: boundary.nonEmptyString })),
-  on: boundary.union(boundary.object({ account: accountIdSchema }), boundary.object({ agent: boundary.enumeration(...ACCOUNT_VENDORS) })),
+  account: accountIdSchema,
 });
 
 /** "Work laptop" → `work-laptop`, with a number where another account already has the folder. */
@@ -159,28 +159,24 @@ export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServ
     return accountsLeftBehind(idOf(input), sessionId, [...terminalPanelManager.runningAccounts(), ...getChatTabManager().runningAccounts()]);
   });
 
-  /** The Sessions that stopped at a usage limit, and a click on their notice. No command line or MCP tool reaches these: only the person moves a chat. */
+  /** The Sessions that stopped at a usage limit, and a click on their notice. A move needs what Switch profile needs of its caller. */
   register('accounts:stopped', async () => await services.orchestrationSessionManager?.stoppedAtLimit() ?? []);
   register('accounts:continue', async input => {
-    const { sessions, on } = decodeBoundary(input, continueSchema);
+    refuseProfileChangeUnlessOwner('Nothing was moved.');
+    const { sessions, account } = decodeBoundary(input, continueSchema);
     const manager = services.orchestrationSessionManager;
     if (!manager) throw new PaneError('SESSIONS_UNAVAILABLE', 'Sessions aren\'t ready yet, so nothing was moved.', 'Try again in a moment.');
-    if ('account' in on) idOf({ id: on.account });
-    /** The other agent starts on the account the Session uses there, which can differ from the default. */
-    const targetOf = async (sessionId: string): Promise<AccountId> => 'account' in on ? on.account
-      : (await manager.get({ sessionId })).accounts?.[on.agent] ?? configManager.getConfig().agentAccountDefaults?.[on.agent] ?? originalAccount(on.agent);
-    /** Asked before a chat stops: a move to an account that can't start would only trade one stop for another. */
-    const checkStarts = async (target: AccountId) => {
-      const status = await readAccountStatus(target);
-      const name = accountTitle(accountVendor(target), accountName(configManager.getConfig(), target));
-      if (status.state !== 'signed-in') throw new PaneError('ACCOUNT_SIGNED_OUT', `${name} ${status.state === 'signed-out' ? 'isn\'t signed in on this computer' : 'can\'t be used now'}, so this Session wasn't moved.`, 'Sign in to it in Settings > Accounts, or choose another.');
-      if (accountUsage(status, Date.now())?.state === 'blocked') throw new PaneError('ACCOUNT_USED_UP', `${name} is used up too, so this Session wasn't moved.`, 'Choose another, or wait for the reset.');
-    };
+    // Asked before a chat stops: a move to an account that can't start would only trade one stop for another.
+    const known = listAccounts(configManager.getConfig()).find(({ id }) => id === account);
+    if (!known || known.removed) throw new PaneError('ACCOUNT_REMOVED', 'That account was removed, so nothing was moved.', 'Choose another account.');
+    const name = accountTitle(known.vendor, known.name);
+    const status = await readAccountStatus(account);
+    if (status.state !== 'signed-in') throw new PaneError('ACCOUNT_SIGNED_OUT', `${name} ${status.state === 'signed-out' ? 'isn\'t signed in on this computer' : 'can\'t be used now'}, so nothing was moved.`, 'Sign in to it in Settings > Accounts, or choose another.');
+    if (accountUsage(status, Date.now())?.state === 'blocked') throw new PaneError('ACCOUNT_USED_UP', `${name} is used up too, so nothing was moved.`, 'Choose another, or wait for the reset.');
     const continued: ContinuedSession[] = [];
     for (const { sessionId, at } of sessions) {
       try {
-        await checkStarts(await targetOf(sessionId));
-        await manager.continueAfterLimit(sessionId, at, on);
+        await manager.continueAfterLimit(sessionId, at, account);
         continued.push({ sessionId });
       } catch (error) {
         continued.push({ sessionId, error: error instanceof PaneError ? paneErrorText(error) : reasonOf(error) });

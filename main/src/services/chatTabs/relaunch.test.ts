@@ -28,8 +28,8 @@ interface HarnessOptions {
   env?: Record<string, string>;
   profilesOn?: () => boolean;
   stopTimeoutMs?: number;
-  /** The account the Session uses when an agent starts, whether it is signed out, and whether it refuses another account's conversation. */
-  account?: () => { id: AccountId; signedOut?: boolean; refusesResumed?: boolean };
+  /** The account the Session uses when an agent starts, whether it is signed out, and how it fails another account's conversation: `1` refuses it, else the `errorKind`. */
+  account?: () => { id: AccountId; signedOut?: boolean; refusesResumed?: string };
 }
 
 /**
@@ -56,7 +56,7 @@ function harness(options: HarnessOptions = {}) {
       const account = options.account?.();
       launched.push(account?.id ?? profile);
       const agentStore = path.join(directory, profile === 'lab/elsewhere' || account?.id === 'claude/elsewhere' ? 'agent-elsewhere' : 'agent');
-      return { account: account?.id, command: { executable: process.execPath, args: [AGENT], cwd: directory, env: { ...process.env, ...options.env, SCRIPTED_AGENT_STORE: agentStore, ...(account?.signedOut && { SCRIPTED_AGENT_SIGNED_OUT: '1' }), ...(account?.refusesResumed && { SCRIPTED_AGENT_REFUSES_RESUMED: '1' }) } } };
+      return { account: account?.id, command: { executable: process.execPath, args: [AGENT], cwd: directory, env: { ...process.env, ...options.env, SCRIPTED_AGENT_STORE: agentStore, ...(account?.signedOut && { SCRIPTED_AGENT_SIGNED_OUT: '1' }), ...(account?.refusesResumed && { SCRIPTED_AGENT_REFUSES_RESUMED: account.refusesResumed }) } } };
     },
   };
   const spool = path.join(directory, 'spool');
@@ -369,6 +369,11 @@ describe('a chat that stops at its account\'s usage limit', () => {
     await expect.poll(() => manager.receipt('p1', 'c')?.state).toBe('completed');
     expect(store.state('p1')?.limit).toBeUndefined();
     expect(limitChanged).toHaveBeenCalledTimes(2);
+
+    // A message from Pane, an agent or a loop leaves out whose it was; one typed in the chat says so.
+    expect(limit).not.toHaveProperty('person');
+    manager.send('p1', { operationId: 'd', text: 'limit' }, true);
+    await expect.poll(() => manager.usageLimit('p1')?.person).toBe(true);
   });
 
   it('knows the vendor\'s words alone, and takes no other failure for a limit', { timeout: 30_000 }, async () => {
@@ -377,9 +382,12 @@ describe('a chat that stops at its account\'s usage limit', () => {
     manager.send('p1', { operationId: 'a', text: 'limit words' });
     await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('failed');
     expect(manager.usageLimit('p1')).toEqual({ at: expect.any(String), words: 'You\'ve hit your weekly limit \u00b7 resets 3pm', account: 'claude/main' });
-    manager.send('p1', { operationId: 'b', text: 'suggest fail' });
-    await expect.poll(() => manager.receipt('p1', 'b')?.state).toBe('failed');
-    expect(manager.usageLimit('p1')).toBeUndefined();
+    // One model's limit leaves the account's other models, so the account isn't used up.
+    for (const [operationId, text] of [['b', 'suggest fail'], ['c', 'limit model']]) {
+      manager.send('p1', { operationId, text });
+      await expect.poll(() => manager.receipt('p1', operationId)?.state).toBe('failed');
+      expect(manager.usageLimit('p1')).toBeUndefined();
+    }
   });
 
   it('goes on in the same conversation on the other account, with Profiles off too', { timeout: 30_000 }, async () => {
@@ -418,7 +426,7 @@ describe('a chat that stops at its account\'s usage limit', () => {
     const { state, account } = onAccount('claude/main');
     const { manager, store, launched } = await stopped({ account, profilesOn: () => false });
     const old = store.state('p1')?.acpSessionId;
-    Object.assign(state, { id: 'claude/work', refusesResumed: true });
+    Object.assign(state, { id: 'claude/work', refusesResumed: '1' });
     manager.continueOnAccount('p1', 'Moved to Claude \u00b7 work');
     await expect.poll(() => transcriptSent(store), { timeout: 20_000 }).toBe(true);
     await idle(manager);
@@ -428,6 +436,18 @@ describe('a chat that stops at its account\'s usage limit', () => {
     expect(shown[1]).toContain('couldn\'t continue this Session\'s conversation on the other account, so Pane started a new one.');
     // Once: the new conversation's own turns are the agent's to fail.
     expect(launched).toEqual(['claude/main', 'claude/work', 'claude/work']);
+  });
+
+  it('keeps the conversation when the other account\'s first turn fails for a reason that passes', { timeout: 30_000 }, async () => {
+    const { state, account } = onAccount('claude/main');
+    const { manager, store, launched } = await stopped({ account });
+    const conversation = store.state('p1')?.acpSessionId;
+    Object.assign(state, { id: 'claude/work', refusesResumed: 'overloaded' });
+    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 work');
+    await expect.poll(() => store.state('p1')?.receipts?.at(-1), { timeout: 15_000 }).toMatchObject({ operationId: expect.stringMatching(/^continue:/), state: 'failed' });
+    await idle(manager);
+    expect(store.state('p1')?.acpSessionId).toBe(conversation);
+    expect(launched).toEqual(['claude/main', 'claude/work']);
   });
 
   it('keeps the conversation when the other account turns out signed out, and goes on once it is signed in', { timeout: 30_000 }, async () => {

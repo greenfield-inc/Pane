@@ -132,6 +132,8 @@ export interface ChatTabLimit {
   resetsAt?: string;
   /** The account the agent ran on; absent for an agent that has no accounts in Pane. */
   account?: AccountId;
+  /** The person's own message ran into it, not one from Pane, an agent or a loop. */
+  person?: true;
 }
 
 /** A launch change that waits for the agent to finish its reply: Reload or Switch profile (T-63). */
@@ -256,9 +258,9 @@ export interface SessionChatSwitchResult { sessionId: string; items: SessionChat
 
 /**
  * A prompt waiting for the agent. With `stored`, `text` is a preview and the full
- * text and images are kept on the host beside the tab's state.
+ * text and images are kept on the host beside the tab's state. `person`: sent from a chat's own message box.
  */
-export interface ChatTabQueuedPrompt { operationId: string; text: string; images?: Array<{ mimeType: string; data: string }>; queuedAt: string; stored?: true; imageCount?: number }
+export interface ChatTabQueuedPrompt { operationId: string; text: string; images?: Array<{ mimeType: string; data: string }>; queuedAt: string; stored?: true; imageCount?: number; person?: true }
 
 /** An agent's question (ACP form elicitation), shown as a card on every surface. */
 export interface ChatTabQuestion {

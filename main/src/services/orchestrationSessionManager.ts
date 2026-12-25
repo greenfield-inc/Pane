@@ -32,7 +32,7 @@ import { profilesEnabled } from './agentFarm/profilesFeature';
 import type { AgentFarmProfileList, SessionAgentProfile } from '../../../shared/types/agentFarmProfiles';
 import type { SessionAdoption } from './chatTabs/switchToChat';
 import type { ChatConversationExport, ChatDivider, ChatPanelState, ChatTabLaunch, ChatTabLimit, ChatTabRelaunch } from '../../../shared/types/chatTab';
-import { ACCOUNT_VENDOR_INFO, accountTitle, accountVendor, agentAccountVendor, originalAccount, type ContinueOn, type StoppedSession } from '../../../shared/types/agentAccounts';
+import { ACCOUNT_VENDOR_INFO, accountTitle, accountVendor, agentAccountVendor, originalAccount, type AccountId, type StoppedSession } from '../../../shared/types/agentAccounts';
 import { accountName } from './agentAccounts';
 import type { NotifySession } from '../../../shared/types/notify';
 
@@ -1047,9 +1047,9 @@ export class OrchestrationSessionManager extends EventEmitter {
    *
    * `request.expect` is what the person agreed to; the switch is refused when the Session or the
    * switch's effect changed since (review F-1), and when the outgoing conversation can't be saved
-   * whole for a new one (review F-3).
+   * whole for a new one (review F-3). `atLimit`: a switch away from a used-up account (`continueAfterLimit`).
    */
-  async switchProfile(selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest | OrchestrationSessionProfileSwitchCommand, source: 'user' | 'agent' = 'user'): Promise<OrchestrationSessionProfileSwitch> {
+  async switchProfile(selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest | OrchestrationSessionProfileSwitchCommand, source: 'user' | 'agent' = 'user', atLimit?: { account: AccountId; check: (record: OrchestrationSessionRecord) => void }): Promise<OrchestrationSessionProfileSwitch> {
     const outcome = 'The Session was not switched.';
     const ref = request.ref;
     this.refuseProfilesOff(outcome);
@@ -1065,6 +1065,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
       const current = this.findSession(data, selector);
+      atLimit?.check(current);
       const { fromPanel, toPanel, effect, agentChanging, previous } = this.switchChecks(current, target, ref, request, outcome);
       if (effect === 'current') return { session: this.withComputed(clone(current)), previous, effect, applied: 'now' };
       if (fromPanel.type === 'terminal') {
@@ -1079,6 +1080,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         ...current, agent: target.agent, agentProfile: target.profile,
         revision: current.revision + 1, updatedAt: new Date().toISOString(), activity: [...current.activity],
       };
+      if (atLimit) next.accounts = this.accountsWith(current, atLimit.account);
       if (snapshot) next.agentFarmSnapshot = snapshot.path;
       if (effect === 'new-conversation') next.latestMessage = undefined;
       if (agentChanging) { next.launchCommand = ''; next.customResume = undefined; next.resume = undefined; }
@@ -1138,7 +1140,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       const limit = this.leadLimit(session);
       const vendor = agentAccountVendor(session.agent);
       if (!limit || !vendor || session.archived === true || session.move) return [];
-      return [{ sessionId: session.id, name: session.name, vendor, account: limit.account ?? originalAccount(vendor), at: limit.at, ...(limit.resetsAt && { resetsAt: limit.resetsAt }) }];
+      return [{ sessionId: session.id, name: session.name, vendor, account: limit.account ?? originalAccount(vendor), at: limit.at, ...(limit.resetsAt && { resetsAt: limit.resetsAt }), ...(limit.person && { person: true as const }) }];
     });
   }
 
@@ -1147,28 +1149,38 @@ export class OrchestrationSessionManager extends EventEmitter {
     return lead?.type === 'chat' ? this.chatTabs().usageLimit(lead.id) : undefined;
   }
 
+  /** The Session's accounts with `account` for its vendor. The default isn't saved as a choice, so the Session follows it when it changes. */
+  private accountsWith(record: OrchestrationSessionRecord, account: AccountId): OrchestrationSessionRecord['accounts'] {
+    const vendor = accountVendor(account);
+    const { [vendor]: _previous, ...others } = record.accounts ?? {};
+    return (this.configManager.getConfig().agentAccountDefaults?.[vendor] ?? originalAccount(vendor)) === account ? others : { ...others, [vendor]: account };
+  }
+
   /**
-   * Sets a Session that stopped at its account's usage limit going again where the person chose. Only their
-   * click calls this, and it goes only for the stop they saw (`at`). On another account the conversation
-   * goes on; another agent starts a new one, given the transcript.
+   * Sets a Session that stopped at its account's usage limit going again on the account the person chose. Only
+   * their click calls this, and it goes only for the stop they saw (`at`). On an account of the same vendor the
+   * conversation goes on; the other vendor's agent starts a new one, given the transcript.
    */
-  async continueAfterLimit(sessionId: string, at: string, on: ContinueOn): Promise<void> {
+  async continueAfterLimit(sessionId: string, at: string, account: AccountId): Promise<void> {
     const current = await this.get({ sessionId });
     const stopped = (record: OrchestrationSessionRecord) => {
       if (this.leadLimit(record)?.at === at) return;
       throw new PaneError('SESSION_NOT_STOPPED', `${record.name} isn't stopped at that limit any more, so it stays as it is.`, 'Open the Session to see what it is doing.');
     };
     stopped(current);
-    if ('agent' in on) {
-      const ref = plainProfileRef(on.agent);
-      if (!ref) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `${configuredAgent(on.agent).title} can't take over a Session. ${current.name} stays as it is.`, 'Choose another account instead.');
-      await this.switchProfile({ sessionId }, { ref, agent: on.agent, expect: { agent: current.agent, ref: current.agentProfile?.ref, effect: 'new-conversation' } });
+    // After a restart of Pane the chat may not be open yet. A new conversation reads all of this one, so it is
+    // loaded first, which asks no model. Where that fails, the move says so or does without.
+    const chat = current.panelIds[current.agent];
+    if (chat) await this.chatTabs().ensure(chat).catch(error => console.warn(`[Sessions] ${current.name}'s chat did not open before its move: ${reasonOf(error)}`));
+    const vendor = accountVendor(account);
+    if (vendor !== current.agent) {
+      const ref = plainProfileRef(vendor);
+      if (!ref) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `${configuredAgent(vendor).title} can't take over a Session. ${current.name} stays as it is.`, 'Choose another account instead.');
+      await this.switchProfile({ sessionId }, { ref, agent: vendor, expect: { agent: current.agent, ref: current.agentProfile?.ref, effect: 'new-conversation' } }, 'user', { account, check: stopped });
       return;
     }
-    const vendor = accountVendor(on.account);
     if (!ACCOUNT_VENDOR_INFO[vendor].anotherAtLimit) throw new PaneError('ACCOUNT_LIMIT_TERMS', `${ACCOUNT_VENDOR_INFO[vendor].company}'s terms don't let another account take over at a usage limit, so ${current.name} stays as it is.`, 'Go on with the other agent, or wait for the reset.');
-    const config = this.configManager.getConfig();
-    const title = accountTitle(vendor, accountName(config, on.account));
+    const divider = `Moved to ${accountTitle(vendor, accountName(this.configManager.getConfig(), account))}`;
     await withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
@@ -1176,16 +1188,14 @@ export class OrchestrationSessionManager extends EventEmitter {
       stopped(record);
       const lead = this.profileChatPanel(record, 'switched');
       if (record.agent !== vendor) throw new PaneError('SESSION_PROFILE_CHANGED', `${record.name} runs ${configuredAgent(record.agent).title} now, so it stays as it is.`, 'Open the Session to see what it is doing.');
-      // The default isn't saved as a choice, so the Session follows it when it changes.
-      const { [vendor]: _previous, ...others } = record.accounts ?? {};
-      const isDefault = (config.agentAccountDefaults?.[vendor] ?? originalAccount(vendor)) === on.account;
-      const divider = `Moved to ${title}`;
       const next: OrchestrationSessionRecord = {
-        ...record, accounts: isDefault ? others : { ...others, [vendor]: on.account },
+        ...record, accounts: this.accountsWith(record, account),
         revision: record.revision + 1, updatedAt: new Date().toISOString(), activity: [...record.activity, this.activity('updated', `${divider}.`, 'user')],
       };
       this.trimActivity(next);
       this.store.write(replaceSession(data, next));
+      // A lead that came from a terminal has no folder yet, and a new conversation is given its transcript there.
+      this.chatTabs().setSessionFolder(lead.id, sessionWorkspacePath(record.id));
       this.chatTabs().continueOnAccount(lead.id, divider);
       this.emitChanged(next, 'updated');
     });

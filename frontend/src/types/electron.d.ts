@@ -79,7 +79,7 @@ import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, L
 import type { LoopSchedulePreview, MovedLoopsNotice } from '../../../shared/types/loop';
 import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
 import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
-import type { AccountId, AccountSignIn, AccountVendor, AgentAccount, AgentAccountStatus, ContinuedSession, ContinueOn, StoppedSession } from '../../../shared/types/agentAccounts';
+import type { AccountId, AccountSignIn, AccountVendor, AgentAccount, AgentAccountStatus, ContinuedSession, StoppedSession } from '../../../shared/types/agentAccounts';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
 import type { CreateSessionRequest } from '../../../shared/types/session';
@@ -401,7 +401,7 @@ interface ElectronAPI {
     forTab: (panelId: string) => Promise<IPCResponse<{ id?: AccountId }>>;
     leftBehind: (id: AccountId, sessionId?: string) => Promise<IPCResponse<AccountId[]>>;
     stopped: () => Promise<IPCResponse<StoppedSession[]>>;
-    continueOn: (sessions: Array<Pick<StoppedSession, 'sessionId' | 'at'>>, on: ContinueOn) => Promise<IPCResponse<ContinuedSession[]>>;
+    continueOn: (sessions: Array<Pick<StoppedSession, 'sessionId' | 'at'>>, account: AccountId) => Promise<IPCResponse<ContinuedSession[]>>;
   };
 
   // Token usage, cost and rate-limit reporting

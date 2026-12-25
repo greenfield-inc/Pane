@@ -166,10 +166,9 @@ export interface StoppedSession {
   at: string;
   /** When the account works again (ISO), where the agent says. */
   resetsAt?: string;
+  /** The person's own message ran into the limit, not one from Pane, an agent or a loop. */
+  person?: true;
 }
-
-/** Where a stopped Session goes on: another account of its vendor, or the other vendor's agent, which starts on the account its Session uses there. */
-export type ContinueOn = { account: AccountId } | { agent: AccountVendor };
 
 /** What became of each Session of one click. */
 export interface ContinuedSession { sessionId: string; error?: string }

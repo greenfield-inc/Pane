@@ -145,7 +145,7 @@ export function registerChatTabHandlers(ipcMain: IpcMain, services: AppServices,
   // `{ withStatus: true }` (T-116 D-19): `{ messages, unavailable }`, saying when earlier messages exist but
   // can't be read until the chat runs. Without it, the bare list, as older desktops expect.
   registry.register('chat-tab:history', (id: string, before: number, limit: number, options?: PaneCommandValue) => historyAnswer(manager, panelId(id), before, limit, options));
-  registry.register('chat-tab:send', (id: string, request: PaneCommandValue) => manager.send(panelId(id), decodeBoundary(request, sendSchema)));
+  registry.register('chat-tab:send', (id: string, request: PaneCommandValue) => manager.send(panelId(id), decodeBoundary(request, sendSchema), true));
   registry.register('chat-tab:receipt', (id: string, operationId: string) => manager.receipt(panelId(id), decodeBoundary(operationId, boundary.nonEmptyString)) ?? null);
   registry.register('chat-tab:unqueue', (id: string, operationId: string) => { manager.unqueue(panelId(id), decodeBoundary(operationId, boundary.nonEmptyString)); return undefined; });
   registry.register('chat-tab:send-now', (id: string, operationId: string) => { manager.sendNow(panelId(id), decodeBoundary(operationId, boundary.nonEmptyString)); return undefined; });

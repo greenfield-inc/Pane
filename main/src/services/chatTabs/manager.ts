@@ -13,7 +13,7 @@ import { readOnlyPaneCaller } from '../../daemon/commandRegistry';
 import { withTimeoutFallback } from '../../utils/withTimeout';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import type { AgentCommand } from './agentProcess';
-import { ChatTabRuntime, UsageLimitError, chatFailure, isAuthRequired, type RuntimeExit } from './runtime';
+import { ChatTabRuntime, KnownFailure, UsageLimitError, chatFailure, isAuthRequired, type RuntimeExit } from './runtime';
 import { ChatTranscript, type TurnMarker } from './transcript';
 import type { PauseOutcome } from '../terminalPanelManager';
 import { QueuedBodies } from './queuedBodies';
@@ -574,9 +574,8 @@ export class ChatTabManager {
   }
 
   /**
-   * The conversation opened on the other account, but its first turn there failed: Claude refuses to go on
-   * with one that another account started, and OpenAI can fail to read another account's items. A new
-   * conversation starts, given the transcript.
+   * The conversation opened on the other account, but the agent refused its first turn there, as Claude does
+   * with one that another account started. A new conversation starts, given the transcript.
    */
   private startOverOnAccount(panelId: string, failure: PaneError): void {
     try {
@@ -743,8 +742,8 @@ export class ChatTabManager {
     return structuredClone(this.required(panelId).receipts?.find(receipt => receipt.operationId === operationId));
   }
 
-  /** Accepts a prompt. A prompt sent while the agent works is queued and delivered after the turn. */
-  send(panelId: string, request: ChatTabSend): AgentChatReceipt {
+  /** Accepts a prompt. A prompt sent while the agent works is queued and delivered after the turn. `person`: from a chat's own message box. */
+  send(panelId: string, request: ChatTabSend, person = false): AgentChatReceipt {
     const state = this.required(panelId);
     this.refuseClosed(panelId);
     const tab = this.tab(panelId);
@@ -772,6 +771,7 @@ export class ChatTabManager {
     catch (error) { throw new PaneError('CHAT_PROMPT_NOT_SAVED', `The message could not be saved on this machine (${reasonOf(error)}). Nothing was sent.`, 'Check free disk space, then send it again.'); }
     const queued: ChatTabQueuedPrompt = { operationId: request.operationId, text: request.text.slice(0, QUEUE_PREVIEW), queuedAt: new Date().toISOString(), stored: true };
     if (request.images?.length) queued.imageCount = request.images.length;
+    if (person) queued.person = true;
     // Send now goes ahead of everything already waiting.
     const queue = (current: ChatPanelState) => request.now ? [queued, ...(current.queue ?? [])] : [...(current.queue ?? []), queued];
     try { this.update(panelId, current => ({ ...current, receipts: [...(current.receipts ?? []), receipt].slice(-RECEIPT_LIMIT), queue: queue(current) })); }
@@ -1464,12 +1464,13 @@ export class ChatTabManager {
       // A tool call the turn left open (an agent need not close one on cancel) is over with it.
       tab.toolsRunning = undefined;
       if (!this.options.store.state(panelId)) return;
+      const refused = stopReason === 'error' && error !== undefined && refusedConversation(error) && !tab.transcript?.usedTools(next.operationId);
       const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason, startedAt, endedAt: new Date().toISOString() });
       if (marker) this.options.send('chat-tab:event', marker);
       tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : undefined;
       this.update(panelId, current => ({
         ...current, turn: undefined, status: current.status === 'stopped' ? 'stopped' : 'idle',
-        limit: error instanceof UsageLimitError ? { at: new Date().toISOString(), ...error.limit, account: tab.launch?.account } : undefined,
+        limit: error instanceof UsageLimitError ? { at: new Date().toISOString(), ...error.limit, account: tab.launch?.account, ...(next.person && { person: true as const }) } : undefined,
         receipts: current.receipts?.map(receipt => receipt.operationId === next.operationId ? { ...receipt, state: outcome, error: error?.message } : receipt),
       }));
       if (error && isAuthRequired(error)) {
@@ -1477,7 +1478,7 @@ export class ChatTabManager {
         return;
       }
       this.publish(panelId);
-      if (error && stopReason === 'error' && !(error instanceof UsageLimitError) && next.operationId.startsWith(GO_ON)) this.startOverOnAccount(panelId, error);
+      if (refused && next.operationId.startsWith(GO_ON)) this.startOverOnAccount(panelId, error);
       this.drain(panelId);
     };
     this.publish(panelId);
@@ -1902,6 +1903,11 @@ const GO_ON = 'continue:';
 /** The divider of a conversation Pane started because the one before it couldn't go on. */
 const NOT_CONTINUED = 'Couldn\'t continue the conversation · new conversation, given the transcript';
 const GO_ON_TEXT = 'Your last turn stopped at a usage limit before it was finished. Go on from where it stopped.';
+/**
+ * Whether a new conversation can help: the agent won't go on with this one. A failure it has a name for, such as
+ * a busy server, has another cause, and the conversation stays.
+ */
+const refusedConversation = (error: PaneError): boolean => !(error instanceof UsageLimitError) && (!(error instanceof KnownFailure) || error.kind === 'invalid_request');
 
 function safeName(panelId: string): string { return createHash('sha256').update(panelId).digest('hex').slice(0, 32); }
 

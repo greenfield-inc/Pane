@@ -726,37 +726,50 @@ describe('OrchestrationSessionManager', () => {
         }));
 
         it('goes on with the account the person chose, and saves no choice for the default', async () => withStopped(async ({ fixture, port, id, panelId }) => {
-          await fixture.manager.continueAfterLimit(id, AT, { account: 'claude/work' });
+          await fixture.manager.continueAfterLimit(id, AT, 'claude/work');
           expect(port.continueOnAccount).toHaveBeenCalledWith(panelId, 'Moved to Claude \u00b7 work');
+          // A lead that came from a terminal has no folder for its transcript until now.
+          expect(port.setSessionFolder).toHaveBeenCalledWith(panelId, expect.stringContaining(id));
+          expect(port.setSessionFolder.mock.invocationCallOrder[0]).toBeLessThan(port.continueOnAccount.mock.invocationCallOrder[0]);
           expect(saved(fixture, id)).toMatchObject({ agent: 'claude', accounts: { claude: 'claude/work' } });
           expect(saved(fixture, id)?.activity.at(-1)).toMatchObject({ message: 'Moved to Claude \u00b7 work.' });
           Object.assign(fixture.configManager.getConfig(), { agentAccountDefaults: { claude: 'claude/work' } });
-          await fixture.manager.continueAfterLimit(id, AT, { account: 'claude/work' });
+          await fixture.manager.continueAfterLimit(id, AT, 'claude/work');
           expect(saved(fixture, id)?.accounts).toEqual({});
         }));
 
-        it('goes on with the other agent in a new conversation given the transcript', async () => withStopped(async ({ fixture, id }) => {
-          await fixture.manager.continueAfterLimit(id, AT, { agent: 'codex' });
+        it('goes on with the other agent, on the account the person saw, in a new conversation given the transcript', async () => withStopped(async ({ fixture, port, id, panelId }) => {
+          // The Session's own choice there is another one than the button names.
+          await fixture.manager.update({ sessionId: id }, { accounts: { codex: 'codex/team' } });
+          await fixture.manager.continueAfterLimit(id, AT, 'codex/main');
           const session = saved(fixture, id);
-          expect(session).toMatchObject({ agent: 'codex', agentProfile: { ref: 'pane/codex' } });
+          expect(session).toMatchObject({ agent: 'codex', accounts: {}, agentProfile: { ref: 'pane/codex' } });
+          // Opened first: after a restart of Pane the conversation isn't loaded, and only a whole one is handed over.
+          expect(port.ensure).toHaveBeenCalledWith(panelId);
+          expect(port.ensure.mock.invocationCallOrder.at(0)).toBeLessThan(port.exportConversation.mock.invocationCallOrder[0]);
           expect(panelManager.getPanel(session?.panelIds.codex)?.state.customState).toMatchObject({ agent: 'codex', initialInput: expect.stringContaining('saved in /sessions/s/transcripts/old.md') });
         }));
 
         it('changes nothing once the Session goes on, or for a stop the person didn\'t see', async () => withStopped(async ({ fixture, port, id }) => {
           const before = saved(fixture, id);
-          for (const on of [{ account: 'claude/work' }, { agent: 'codex' }] as const) {
-            await expect(fixture.manager.continueAfterLimit(id, '2026-12-24T19:00:00.000Z', on)).rejects.toMatchObject({ code: 'SESSION_NOT_STOPPED' });
+          for (const account of ['claude/work', 'codex/main'] as const) {
+            await expect(fixture.manager.continueAfterLimit(id, '2026-12-24T19:00:00.000Z', account)).rejects.toMatchObject({ code: 'SESSION_NOT_STOPPED' });
           }
-          port.usageLimit.mockReturnValue(undefined);
-          await expect(fixture.manager.continueAfterLimit(id, AT, { account: 'claude/work' })).rejects.toMatchObject({ code: 'SESSION_NOT_STOPPED' });
+          // Someone else's message gets it going between the click and the move.
+          for (const account of ['claude/work', 'codex/main'] as const) {
+            port.usageLimit.mockReturnValueOnce({ at: AT, words: '' }).mockReturnValue(undefined);
+            await expect(fixture.manager.continueAfterLimit(id, AT, account)).rejects.toMatchObject({ code: 'SESSION_NOT_STOPPED' });
+          }
           expect(await fixture.manager.stoppedAtLimit()).toEqual([]);
           expect(port.continueOnAccount).not.toHaveBeenCalled();
           expect(saved(fixture, id)).toEqual(before);
         }));
 
         it('refuses another ChatGPT account whoever asks: OpenAI\'s terms forbid getting around a limit', async () => withStopped(async ({ fixture, port, id }) => {
+          await fixture.manager.continueAfterLimit(id, AT, 'codex/main');
           const before = saved(fixture, id);
-          await expect(fixture.manager.continueAfterLimit(id, AT, { account: 'codex/team' })).rejects.toMatchObject({ code: 'ACCOUNT_LIMIT_TERMS' });
+          port.usageLimit.mockReturnValue({ at: AT, words: 'You\'ve hit your usage limit', account: 'codex/main' });
+          await expect(fixture.manager.continueAfterLimit(id, AT, 'codex/team')).rejects.toMatchObject({ code: 'ACCOUNT_LIMIT_TERMS' });
           expect(port.continueOnAccount).not.toHaveBeenCalled();
           expect(saved(fixture, id)).toEqual(before);
         }));
