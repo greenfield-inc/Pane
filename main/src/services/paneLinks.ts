@@ -374,7 +374,7 @@ async function sendToSession(commandRegistry: PaneCommandRegistry, opener: PaneL
     readiness = decodeBoundary(await commandRegistry.invoke('runpane:panels:wait', [{ panelId: session.panelId, condition: 'initialized' }]), readinessSchema);
   }
   const agent = agentLabel(session.agent);
-  if (readiness?.blocked) {
+  if (readiness?.blocked && readiness.state.running) {
     opener.showError(`${agent} is stopped at a prompt in the tab of ${where}, so the link's prompt was not sent. Answer it there, then open the link again.`);
     return;
   }

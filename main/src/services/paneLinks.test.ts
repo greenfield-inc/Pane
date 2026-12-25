@@ -375,6 +375,29 @@ describe('pane:// links', () => {
     expect(submitted).toEqual([]);
   });
 
+  it('reports a stopped chat tab as not running, not stopped at a prompt', async () => {
+    const { open, submitted, errors } = setup({
+      resume: () => ({
+        ok: true,
+        action: 'already-running',
+        agentType: 'claude',
+        panel: { type: 'chat', running: false, agentType: 'claude' },
+      }),
+      wait: () => ({
+        ok: false,
+        stopped: true,
+        blocked: { kind: 'unknown', message: 'Claude exited.' },
+        state: { running: false, agentType: 'claude', activityStatus: 'idle' },
+      }),
+    });
+
+    await open('pane://new?session=legacy-pane-chat&prompt=hi');
+
+    await vi.waitFor(() => expect(errors).toEqual([expect.stringContaining('is not running')]));
+    expect(errors[0]).not.toContain('stopped at a prompt');
+    expect(submitted).toEqual([]);
+  });
+
   it("names a Session by any id, such as Pane Chat's", async () => {
     const { open, submitted } = setup({ resume: () => ({ readiness: { ok: true, state: { running: true, agentType: 'claude' } } }) });
 
