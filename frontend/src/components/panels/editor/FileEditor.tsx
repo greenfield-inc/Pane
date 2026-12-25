@@ -16,6 +16,7 @@ import { explorerOpenAction, isHtmlFile } from './htmlFile';
 import { previewHtmlFileInBrowser } from './previewHtmlFile';
 import { editorPanelState, openFileInEditor } from '../../../services/openFileInEditor';
 import { usePanelStore } from '../../../stores/panelStore';
+import { FILE_SEARCH_DELAY_MS, matchedParts } from '../../../../../shared/composerMentions';
 interface FileItem {
   name: string;
   path: string;
@@ -24,8 +25,28 @@ interface FileItem {
   modified?: Date;
 }
 
+interface FileSearchState {
+  /** The trimmed query these results answer. */
+  query: string;
+  status: 'idle' | 'searching' | 'ready' | 'failed';
+  files: FileItem[];
+}
+
 const ROOT_ID = '\0root';
 const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15MB
+const SEARCH_LIMIT = 100;
+
+/** A `file:search` hit: its path names it, so the row can show the file and its parent folder. */
+function searchResultItem(file: { path: string; isDirectory: boolean }): FileItem {
+  const path = file.path.replace(/\\/g, '/');
+  return { name: path.split('/').pop() ?? path, path, isDirectory: file.isDirectory };
+}
+
+/** The folder a search hit sits in, relative to the worktree; '' for a top-level file. */
+function parentPathOf(filePath: string): string {
+  const slash = filePath.lastIndexOf('/');
+  return slash > 0 ? filePath.slice(0, slash) : '';
+}
 
 function containsEventTarget(container: Node, target: EventTarget | null): boolean {
   return target instanceof Node && container.contains(target);
@@ -76,6 +97,8 @@ export function HeadlessFileTree({
   const setErrorRef = useCommittedRef(setError);
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery || '');
   const [showSearch, setShowSearch] = useState(initialShowSearch || false);
+  const [fileSearch, setFileSearch] = useState<FileSearchState>({ query: '', status: 'idle', files: [] });
+  const searchRequestRef = useRef(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [showNewItemDialog, setShowNewItemDialog] = useState<'file' | 'folder' | null>(null);
   const [newItemName, setNewItemName] = useState('');
@@ -253,40 +276,68 @@ export function HeadlessFileTree({
     }
   }, [sessionId, tree]);
 
-  // Highlight matching text in search results
+  // Highlight matching text in search results. Shared with the @ menu: words and path segments
+  // match one by one, so a multi-word query marks each word and a fuzzy one marks its letters.
   const highlightText = useCallback((text: string, query: string) => {
-    if (!query) return text;
-    const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const parts = text.split(new RegExp(`(${escapedQuery})`, 'gi'));
+    if (!query.trim()) return text;
     return (
       <>
-        {parts.map((part, index) =>
-          part.toLowerCase() === query.toLowerCase() ? (
+        {matchedParts(text, query).map((part, index) =>
+          part.matched ? (
             <span key={index} className="bg-status-warning text-text-primary">
-              {part}
+              {part.text}
             </span>
           ) : (
-            part
+            part.text
           )
         )}
       </>
     );
   }, []);
 
-  // Search: flat filtered results from cache
-  const getFilteredFiles = useCallback((): FileItem[] => {
-    if (!searchQuery) return [];
-    const results: FileItem[] = [];
-    const query = searchQuery.toLowerCase();
-    filesCacheRef.current.forEach((items) => {
-      for (const item of items) {
-        if (item.name.toLowerCase().includes(query) || item.path.toLowerCase().includes(query)) {
-          results.push(item);
+  const activeSearchQuery = searchQuery.trim();
+
+  // The Files tab's search box searches the whole worktree through file:search, not just the
+  // folders the tree has expanded. Each keystroke waits out a short debounce, and a response only
+  // lands while it is still the newest request.
+  useEffect(() => {
+    const query = searchQuery.trim();
+    const request = ++searchRequestRef.current;
+    let current = true;
+    if (!query) {
+      setFileSearch({ query: '', status: 'idle', files: [] });
+      return () => { current = false; };
+    }
+    setFileSearch({ query, status: 'searching', files: [] });
+    const timer = window.setTimeout(() => {
+      window.electronAPI.invoke('file:search', {
+        sessionId,
+        pattern: query,
+        limit: SEARCH_LIMIT,
+        fuzzy: true,
+      }).then((result: { success: boolean; files?: Array<{ path: string; isDirectory: boolean }>; error?: string }) => {
+        if (!current || request !== searchRequestRef.current) return;
+        if (!result.success) {
+          setFileSearch({ query, status: 'failed', files: [] });
+          return;
         }
-      }
-    });
-    return results;
-  }, [searchQuery]);
+        setFileSearch({ query, status: 'ready', files: (result.files ?? []).map(searchResultItem) });
+      }).catch((error) => {
+        if (!current || request !== searchRequestRef.current) return;
+        console.error('Failed to search files:', error);
+        setFileSearch({ query, status: 'failed', files: [] });
+      });
+    }, FILE_SEARCH_DELAY_MS);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, sessionId]);
+
+  // Until the effect starts the next search, the previous query's rows never show under new text.
+  const visibleSearch: FileSearchState = fileSearch.query === activeSearchQuery
+    ? fileSearch
+    : { query: activeSearchQuery, status: activeSearchQuery ? 'searching' : 'idle', files: [] };
 
   // Context menu handlers
   const handleCopyPath = useCallback(async () => {
@@ -890,55 +941,68 @@ export function HeadlessFileTree({
           {uploadStatus}
         </div>
       )}
-      {/* Search mode: flat filtered results overlay */}
-      {searchQuery && (
+      {/* Search mode: flat results from the whole worktree, however deep the folders are. */}
+      {activeSearchQuery && (
         <div className="flex-1 overflow-auto">
-          {getFilteredFiles().map(file => (
-            <div
-              key={file.path}
-              className={`flex w-full items-center hover:bg-surface-hover group ${
-                selectedPath === file.path ? 'bg-interactive' : ''
-              }`}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setContextMenu({ x: e.clientX, y: e.clientY, file });
-              }}
-            >
-              <button
-                type="button"
-                disabled={file.isDirectory}
-                className="flex min-w-0 flex-1 items-center px-2 py-1 text-left disabled:cursor-default"
-                onClick={(e) => onFileSelect(file, { clickCount: e.detail })}
-                onDoubleClick={() => onFileOpen?.(file)}
-              >
-                {file.isDirectory ? (
-                  <Folder className="w-4 h-4 mr-2 text-interactive flex-shrink-0" />
-                ) : (
-                  <File className="w-4 h-4 mr-2 text-text-tertiary flex-shrink-0" />
-                )}
-                <span className="flex-1 text-sm truncate text-text-primary">
-                  {highlightText(file.name, searchQuery)}
-                </span>
-                <span className="text-xs text-text-tertiary ml-2 truncate max-w-[120px]">
-                  {file.path}
-                </span>
-              </button>
-              {!file.isDirectory && isHtmlFile(file.path) && (
-                <button
-                  type="button"
-                  onClick={(e) => { if (e.detail <= 1) onHtmlPreview(file.path); }}
-                  className="p-1 mr-1 hover:bg-surface-hover rounded text-text-tertiary hover:text-text-primary"
-                  title={`Preview ${file.name}`}
-                  aria-label={`Preview ${file.name}`}
-                >
-                  <Eye className="w-3 h-3" />
-                </button>
+          {visibleSearch.status === 'searching' ? (
+            <div className="p-4 text-text-secondary text-sm" role="status">Searching…</div>
+          ) : visibleSearch.status === 'failed' ? (
+            <div className="p-4 text-text-secondary text-sm" role="status">File search failed</div>
+          ) : (
+            <>
+              {visibleSearch.files.map(file => {
+                const parent = parentPathOf(file.path);
+                return (
+                  <div
+                    key={file.path}
+                    className={`flex w-full items-center hover:bg-surface-hover group ${
+                      selectedPath === file.path ? 'bg-interactive' : ''
+                    }`}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setContextMenu({ x: e.clientX, y: e.clientY, file });
+                    }}
+                  >
+                    <button
+                      type="button"
+                      disabled={file.isDirectory}
+                      className="flex min-w-0 flex-1 items-center px-2 py-1 text-left disabled:cursor-default"
+                      onClick={(e) => onFileSelect(file, { clickCount: e.detail })}
+                      onDoubleClick={() => onFileOpen?.(file)}
+                    >
+                      {file.isDirectory ? (
+                        <Folder className="w-4 h-4 mr-2 text-interactive flex-shrink-0" />
+                      ) : (
+                        <File className="w-4 h-4 mr-2 text-text-tertiary flex-shrink-0" />
+                      )}
+                      <span className="flex-1 text-sm truncate text-text-primary">
+                        {highlightText(file.name, activeSearchQuery)}
+                      </span>
+                      {parent && (
+                        <span className="text-xs text-text-tertiary ml-2 truncate max-w-[160px]" title={file.path}>
+                          {highlightText(parent, activeSearchQuery)}
+                        </span>
+                      )}
+                    </button>
+                    {!file.isDirectory && isHtmlFile(file.path) && (
+                      <button
+                        type="button"
+                        onClick={(e) => { if (e.detail <= 1) onHtmlPreview(file.path); }}
+                        className="p-1 mr-1 hover:bg-surface-hover rounded text-text-tertiary hover:text-text-primary"
+                        title={`Preview ${file.name}`}
+                        aria-label={`Preview ${file.name}`}
+                      >
+                        <Eye className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              {visibleSearch.files.length === 0 && (
+                <div className="p-4 text-text-secondary text-sm">No matching files</div>
               )}
-            </div>
-          ))}
-          {getFilteredFiles().length === 0 && (
-            <div className="p-4 text-text-secondary text-sm">No matching files</div>
+            </>
           )}
         </div>
       )}
@@ -946,7 +1010,7 @@ export function HeadlessFileTree({
           populates the cache. Hidden (not unmounted) when search is active. */}
       <div
         {...tree.getContainerProps()}
-        className={`overflow-auto outline-none ${searchQuery ? 'hidden' : 'flex-1'}`}
+        className={`overflow-auto outline-none ${activeSearchQuery ? 'hidden' : 'flex-1'}`}
         onContextMenu={(e) => {
           e.preventDefault();
           setContextMenu({ x: e.clientX, y: e.clientY, file: null });

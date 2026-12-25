@@ -81,6 +81,8 @@ interface FileSearchRequest {
   projectId?: number;
   pattern: string;
   limit?: number;
+  /** The Files tab's search box: match a query's words and path segments loosely, not only its text. */
+  fuzzy?: boolean;
 }
 
 const describeFailure = (cause: unknown) => (cause instanceof PaneError ? paneErrorText(cause) : cause instanceof Error ? cause.message : 'Unknown error');
@@ -865,8 +867,8 @@ export function registerFileHandlers(
       const pattern = request.pattern.replace(/^@/, '');
       const files = leavesFolder(pattern) ? [] : await fileSearch.search(
         { storedPath: storedDir, pathResolver, commandRunner, walk: !!request.sessionId && isOrchestrationInternalSessionId(request.sessionId) },
-        // The Files tab's search box: names that hold the text, listed fresh each time.
-        pattern, request.limit || 50, { fuzzy: false, fresh: true },
+        // The Files tab's search box: names that hold the text, listed fresh each time; fuzzy adds its letters in order.
+        pattern, request.limit || 50, { fuzzy: request.fuzzy === true, fresh: true },
       );
       return { success: true, files: files.map(file => ({ ...file, name: path.posix.basename(file.path) })) };
     } catch (error) {
