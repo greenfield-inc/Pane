@@ -545,7 +545,9 @@ composer marks it in amber like a mode that never asks.
   without steering, and a turn Claude started on its own, are stopped first and
   the message is sent next. The view's `sendNowSteers` says which applies, and
   Send now's tooltip says it (`chat-tab:send` with `now`, `chat-tab:send-now`,
-  `chat-tab:edit-queued`). Only Stop stops a steered turn.
+  `chat-tab:edit-queued`). Only Stop stops a steered turn. The phone app
+  offers Send now and remove on each queued message, and a line above the queue
+  says when Send now would stop the turn.
 - **/clear** (or **Clear** above the thread) ends the agent and starts a fresh
   conversation in the same tab, with the same agent, launch and settings
   (`chat-tab:clear`). It asks first while a turn runs; a turn cut off this way is

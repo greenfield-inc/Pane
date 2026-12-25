@@ -793,7 +793,11 @@ describe('OrchestrationSessionManager', () => {
         farm.pluginHash.mockImplementation(async (plugin: string) => plugin === 'greenfield' ? 'hash-greenfield-2' : `hash-${plugin}`);
         // The Session has a snapshot (T-110), so its mark follows the installed receipt-listed files.
         farm.receiptHash.mockImplementation(async (plugin: string) => plugin === 'greenfield' ? 'receipt-greenfield-2' : `receipt-${plugin}`);
+        // This check runs every 10 s for as long as Pane is open: it copies no Session's history.
+        const copies = vi.spyOn(fixture.store, 'read');
         await fixture.manager.refreshPluginHashes(true);
+        expect(copies).not.toHaveBeenCalled();
+        copies.mockRestore();
         const marked = (await fixture.manager.list()).sessions.find(session => session.id === created.session.id);
         expect(marked?.agentProfileChanged).toBe(true);
         const reloaded = await fixture.manager.reloadProfile({ sessionId: created.session.id });
@@ -3503,8 +3507,25 @@ describe('OrchestrationSessionManager', () => {
     expect(overview.status).toBe('unknown');
 
     liveStates.set(panePanel.id, 'working');
+    // Agents change state many times a minute: noting it, and the reads that follow each change, copy no Session's history.
+    const copies = vi.spyOn(fixture.store, 'read');
     await fixture.manager.notifyLiveActivity(panePanel.id, 'working');
+    fixture.manager.triggers();
+    fixture.manager.timers();
+    await fixture.manager.list(SESSION_LIST_SUMMARY);
     overview = await fixture.manager.overview({ sessionId: named.session.id });
+    // Nor do the lookups behind alerts, status lists, triggers and pausing.
+    const ownerPaneId = named.session.internalSessionId;
+    expect(fixture.manager.alertSubject(ownerPaneId)).toEqual({ title: named.session.name, groupPaneId: ownerPaneId });
+    expect(fixture.manager.ownerPaneIds()).toContain(ownerPaneId);
+    expect(await fixture.manager.sessionIdForPane(ownerPaneId)).toBe(named.session.id);
+    expect(fixture.manager.pausablePaneIds(named.session.id)).toContain(ownerPaneId);
+    expect(fixture.manager.isMoving(named.session.id)).toBe(false);
+    expect(fixture.manager.agentLaunchCommand('no-such-tab')).toBeUndefined();
+    fixture.manager.notifyPausedChange([ownerPaneId]);
+    fixture.manager.notifyCheckBack('no-such-tab');
+    expect(copies).not.toHaveBeenCalled();
+    copies.mockRestore();
     expect(overview.status).toBe('working');
     expect(overview.report?.freshness).toBe('stale');
     expect(overview.session.activity.some(activity => activity.kind === 'working' && activity.panelId === panePanel.id)).toBe(true);
