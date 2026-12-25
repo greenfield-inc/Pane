@@ -112,9 +112,9 @@ describe('serveConout', () => {
     const host = worker();
     const { pipe, output } = await terminal();
     const { text } = await open(host, pipe);
-    // Refused, or let go at once.
+    // Refused, or let go at once. Not `once`, which throws when it is refused.
     const other = connect(`${pipe}-worker`).on('error', () => undefined);
-    await once(other.resume(), 'close');
+    await new Promise(resolve => other.resume().on('close', resolve));
     (await output).write('still here');
     await vi.waitFor(() => expect(text()).toBe('still here'));
   });
