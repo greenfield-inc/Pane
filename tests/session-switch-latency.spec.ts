@@ -52,11 +52,15 @@ async function launch(pane: IsolatedPane, baseURL: string | undefined): Promise<
   return launched;
 }
 
-/** A launch to measure: every seeded Session is listed, then a moment for the app's own startup work. */
+/**
+ * A launch to measure: every seeded Session is listed, then 8 s for the app's own startup work. It can
+ * stall the window for a second about 10 s after launch, and a cursor that rests that long on a row
+ * starts its agent, which the walks below check never happens.
+ */
 async function launchSeeded(pane: IsolatedPane, sessions: Seeded[], baseURL: string | undefined): Promise<{ app: ElectronApplication; page: Page }> {
   const launched = await launch(pane, baseURL);
   await expect.poll(async () => (await sidebarOrder(launched.page, sessions)).length, { message: 'every seeded Session is in the sidebar', timeout: 30_000 }).toBe(sessions.length);
-  await launched.page.waitForTimeout(2_000);
+  await launched.page.waitForTimeout(8_000);
   return launched;
 }
 
