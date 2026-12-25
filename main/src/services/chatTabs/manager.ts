@@ -582,6 +582,7 @@ export class ChatTabManager {
     try {
       const { launch, agent, sessionFolder } = this.required(panelId);
       const transcript = sessionFolder ? this.exportConversation(panelId).transcript : this.saveFallback(panelId);
+      if (!transcript) throw new PaneError('CHAT_TRANSCRIPT_UNAVAILABLE', 'its conversation could not be saved for a new one to read', 'Send a message to try again in this one.');
       console.warn(`[ChatTabs] ${panelId} could not go on in its conversation on the other account (${reasonOf(failure)}); it starts a new one given the transcript.`);
       this.relaunch(panelId, { launch, divider: NOT_CONTINUED, account: true, newConversation: { transcript, reason: this.notContinued(agent, true) } });
     } catch (error) {
@@ -708,14 +709,17 @@ export class ChatTabManager {
     await this.ensure(panelId);
   }
 
-  /** The conversation as Markdown in Pane's own chat-tabs folder, for a failed load; undefined when only part of it is at hand. */
+  /**
+   * The conversation as Markdown in Pane's own chat-tabs folder, for a failed load; undefined when only part of
+   * it is at hand. Named by conversation: a chat with no Session folder was told to read the one before in its file.
+   */
   private saveFallback(panelId: string): string | undefined {
     const messages = this.wholeConversation(panelId);
     const markdown = messages && transcriptMarkdown(messages, this.name(this.required(panelId).agent));
     if (!markdown) return undefined;
     const directory = path.join(this.options.spoolDirectory, safeName(panelId));
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const file = path.join(directory, 'fallback-transcript.md');
+    const file = path.join(directory, `fallback-${safeName(this.required(panelId).acpSessionId ?? panelId)}.md`);
     writeFileSync(file, markdown, { mode: 0o600 });
     return file;
   }
@@ -804,6 +808,7 @@ export class ChatTabManager {
     catch (error) { throw new PaneError('CHAT_PROMPT_NOT_SAVED', `The edited message could not be saved on this machine (${reasonOf(error)}). The queued message was not changed.`, 'Check free disk space, then edit it again.'); }
     const replacement: ChatTabQueuedPrompt = { operationId, text: text.slice(0, QUEUE_PREVIEW), queuedAt: item.queuedAt, stored: true };
     if (edited.images?.length) replacement.imageCount = edited.images.length;
+    if (item.person) replacement.person = true;
     try {
       this.update(panelId, current => ({ ...current, queue: current.queue?.map(entry => entry.operationId === operationId ? replacement : entry) }));
     } catch (error) {

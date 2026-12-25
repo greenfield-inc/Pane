@@ -1140,7 +1140,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       const limit = this.leadLimit(session);
       const vendor = agentAccountVendor(session.agent);
       if (!limit || !vendor || session.archived === true || session.move) return [];
-      const others = this.othersStoppedWith(session, limit).length;
+      const others = this.othersStoppedWith(session).length;
       return [{
         sessionId: session.id, name: session.name, vendor, account: limit.account ?? originalAccount(vendor), at: limit.at,
         ...(limit.resetsAt && { resetsAt: limit.resetsAt }), ...(limit.person && { person: true as const }), ...(others > 0 && { others }),
@@ -1153,13 +1153,22 @@ export class OrchestrationSessionManager extends EventEmitter {
     return lead?.type === 'chat' ? this.chatTabs().usageLimit(lead.id) : undefined;
   }
 
-  /** The Session's other chats on this computer that stopped on its lead's account: its workers', and any more in its own Pane. */
-  private othersStoppedWith(record: Pick<OrchestrationSessionRecord, 'agent' | 'panelIds' | 'internalSessionId' | 'associations'>, limit: ChatTabLimit): string[] {
+  /**
+   * The Session's other chats on this computer that wait at a limit of its lead's account: its workers', and any
+   * more in its own Pane. One whose limit has reset since stopped for good some time ago, so it isn't set going
+   * again beside today's; nor is one that works, or one in an archived Pane.
+   */
+  private othersStoppedWith(record: Pick<OrchestrationSessionRecord, 'agent' | 'panelIds' | 'internalSessionId' | 'associations'>): string[] {
+    const account = this.leadLimit(record)?.account;
+    if (!account) return [];
     const own = panelManager.getPanelsForSession(record.internalSessionId);
-    const workers = record.associations.filter(association => !association.machine)
+    const workers = record.associations.filter(association => !association.machine && this.sessionManager.getSession(association.paneId)?.archived === false)
       .flatMap(({ paneId, panelIds }) => panelManager.getPanelsForSession(paneId).filter(panel => panelIds.length === 0 || panelIds.includes(panel.id)));
     const chats = new Set([...own, ...workers].filter(panel => panel.type === 'chat').map(panel => panel.id));
-    return [...chats].filter(id => id !== record.panelIds[record.agent] && limit.account !== undefined && this.chatTabs().usageLimit(id)?.account === limit.account);
+    return [...chats].filter(id => {
+      const limit = id === record.panelIds[record.agent] ? undefined : this.chatTabs().usageLimit(id);
+      return limit?.account === account && limit.resetsAt !== undefined && Date.parse(limit.resetsAt) > Date.now() && !this.chatTabs().replying(id);
+    });
   }
 
   /** The Session's accounts with `account` for its vendor. The default isn't saved as a choice, so the Session follows it when it changes. */
@@ -1182,11 +1191,11 @@ export class OrchestrationSessionManager extends EventEmitter {
       throw new PaneError('SESSION_NOT_STOPPED', `${record.name} isn't stopped at that limit any more, so it stays as it is.`, 'Open the Session to see what it is doing.');
     };
     stopped(current);
-    // After a restart of Pane the chat may not be open yet. A new conversation reads all of this one, so it is
+    // After a restart of Pane a chat may not be open yet. A new conversation reads all of this one, so it is
     // loaded first, which asks no model. Where that fails, the move says so or does without.
-    const chat = current.panelIds[current.agent];
-    if (chat) await this.chatTabs().ensure(chat).catch(error => console.warn(`[Sessions] ${current.name}'s chat did not open before its move: ${reasonOf(error)}`));
     const vendor = accountVendor(account);
+    const chats = [current.panelIds[current.agent], ...(vendor === current.agent ? this.othersStoppedWith(current) : [])].filter(id => id !== undefined);
+    await Promise.all(chats.map(id => this.chatTabs().ensure(id).catch(error => console.warn(`[Sessions] A chat of ${current.name} did not open before its move: ${reasonOf(error)}`))));
     if (vendor !== current.agent) {
       const ref = plainProfileRef(vendor);
       if (!ref) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `${configuredAgent(vendor).title} can't take over a Session. ${current.name} stays as it is.`, 'Choose another account instead.');
@@ -1201,8 +1210,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       const record = this.findSession(data, { sessionId });
       stopped(record);
       const lead = this.profileChatPanel(record, 'switched');
-      const limit = this.leadLimit(record);
-      const others = limit ? this.othersStoppedWith(record, limit) : [];
+      const others = this.othersStoppedWith(record);
       if (record.agent !== vendor) throw new PaneError('SESSION_PROFILE_CHANGED', `${record.name} runs ${configuredAgent(record.agent).title} now, so it stays as it is.`, 'Open the Session to see what it is doing.');
       const next: OrchestrationSessionRecord = {
         ...record, accounts: this.accountsWith(record, account),
@@ -1212,7 +1220,12 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.store.write(replaceSession(data, next));
       // A lead that came from a terminal has no folder yet, and a new conversation is given its transcript there.
       this.chatTabs().setSessionFolder(lead.id, sessionWorkspacePath(record.id));
-      for (const id of [lead.id, ...others]) this.chatTabs().continueOnAccount(id, divider);
+      this.chatTabs().continueOnAccount(lead.id, divider);
+      for (const id of others) {
+        // One that can't move stays stopped, and the rest still go on.
+        try { this.chatTabs().continueOnAccount(id, divider); }
+        catch (error) { console.warn(`[Sessions] A stopped chat of ${record.name} did not go along: ${reasonOf(error)}`); }
+      }
       this.emitChanged(next, 'updated');
     });
   }

@@ -447,6 +447,15 @@ describe('a chat that stops at its account\'s usage limit', () => {
     await expect.poll(() => transcriptSent(store), { timeout: 20_000 }).toBe(true);
     const handed = /saved in (\S+\.md)/.exec(rows(manager.view('p1')).join('\n'))?.[1];
     expect(readFileSync(handed ?? '', 'utf8')).toContain('remember QUINCE');
+
+    // The new conversation was told to read that file, so moving on once more leaves it in place.
+    await idle(manager);
+    manager.send('p1', { operationId: 'c', text: 'limit' });
+    await expect.poll(() => manager.receipt('p1', 'c')?.state).toBe('failed');
+    Object.assign(state, { id: 'claude/main', refusesResumed: undefined });
+    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 main');
+    await expect.poll(() => rows(manager.view('p1')).at(-1), { timeout: 15_000 }).toContain('agent: You said: Your last turn stopped');
+    expect(readFileSync(handed ?? '', 'utf8')).toContain('remember QUINCE');
   });
 
   it('keeps the conversation when the other account\'s first turn fails for a reason that passes', { timeout: 30_000 }, async () => {

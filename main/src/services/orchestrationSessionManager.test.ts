@@ -744,16 +744,32 @@ describe('OrchestrationSessionManager', () => {
           const real = panels.getMockImplementation();
           const tab = (panel: string, type = 'chat') => ({ ...panelManager.getPanel(panelId)!, id: panel, type } as ToolPanel);
           const lead = port.usageLimit.getMockImplementation()!;
-          const work = { at: AT, words: '', account: 'claude/work' };
-          port.usageLimit.mockImplementation((panel: string) => ({ worker: { ...work, account: 'claude/main' }, elsewhere: work } as Record<string, ChatTabLimit>)[panel] ?? lead(panel));
+          const holds = { at: AT, words: '', account: 'claude/main' as const, resetsAt: new Date(Date.now() + 3_600_000).toISOString() };
+          // Its limit reset since, or it doesn't say when: that chat stopped for good some time ago.
+          const reset = { ...holds, resetsAt: new Date(Date.now() - 1_000).toISOString() };
+          const limits: Record<string, ChatTabLimit> = { worker: holds, second: holds, archived: holds, busy: holds, reset, unsaid: { at: AT, words: '', account: 'claude/main' }, elsewhere: { ...holds, account: 'claude/work' } };
+          port.usageLimit.mockImplementation((panel: string) => limits[panel] ?? lead(panel));
+          port.replying.mockImplementation((...[panel]: string[]) => panel === 'busy');
+          const panes = vi.mocked(fixture.sessionManager.getSession);
+          const realPanes = panes.getMockImplementation()!;
+          panes.mockImplementation(pane => pane === 'feature' || pane === 'part' ? { ...realPanes(record.internalSessionId)!, archived: false } : pane === 'old' ? { ...realPanes(record.internalSessionId)!, archived: true } : realPanes(pane));
           fixture.store.write({ ...fixture.store.read(), sessions: fixture.store.read().sessions.map(session => session.id === id
-            ? { ...session, associations: [{ paneId: 'feature', panelIds: [], attachedAt: AT }, { paneId: 'part', panelIds: ['theirs'], attachedAt: AT }] } : session) });
-          panels.mockImplementation(pane => pane === record.internalSessionId ? [tab(panelId)] : pane === 'feature' ? [tab('worker'), tab('works on'), tab('elsewhere'), tab('worker-terminal', 'terminal')] : pane === 'part' ? [tab('worker')] : []);
+            ? { ...session, associations: [{ paneId: 'feature', panelIds: [], attachedAt: AT }, { paneId: 'part', panelIds: ['theirs'], attachedAt: AT }, { paneId: 'old', panelIds: [], attachedAt: AT }] } : session) });
+          const tabs: Record<string, ToolPanel[]> = {
+            [record.internalSessionId]: [tab(panelId)],
+            feature: [...['worker', 'second', 'works on', 'busy', 'reset', 'unsaid', 'elsewhere'].map(panel => tab(panel)), tab('worker-terminal', 'terminal')],
+            part: [tab('worker')], old: [tab('archived')],
+          };
+          panels.mockImplementation(pane => tabs[pane] ?? []);
           try {
-            expect(await fixture.manager.stoppedAtLimit()).toMatchObject([{ sessionId: id, others: 1 }]);
+            expect(await fixture.manager.stoppedAtLimit()).toMatchObject([{ sessionId: id, others: 2 }]);
+            // One that can't go along keeps the next from nothing.
+            port.continueOnAccount.mockImplementation((panel: string) => { if (panel === 'worker') throw new Error('disk full'); });
             await fixture.manager.continueAfterLimit(id, AT, 'claude/work');
-            expect(port.continueOnAccount.mock.calls).toEqual([[panelId, 'Moved to Claude \u00b7 work'], ['worker', 'Moved to Claude \u00b7 work']]);
-          } finally { if (real) panels.mockImplementation(real); else panels.mockRestore(); }
+            expect(port.continueOnAccount.mock.calls).toEqual([panelId, 'worker', 'second'].map(panel => [panel, 'Moved to Claude \u00b7 work']));
+            // Opened first, like the lead: a chat not opened since Pane started has nothing at hand for a new conversation to read.
+            for (const panel of ['worker', 'second']) expect(port.ensure).toHaveBeenCalledWith(panel);
+          } finally { if (real) panels.mockImplementation(real); else panels.mockRestore(); panes.mockImplementation(realPanes); }
         }));
 
         it('goes on with the other agent, on the account the person saw, in a new conversation given the transcript', async () => withStopped(async ({ fixture, port, id, panelId }) => {

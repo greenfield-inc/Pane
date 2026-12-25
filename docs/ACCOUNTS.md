@@ -105,10 +105,12 @@ no notice: the chat already says it.
   changes, its chat restarts there, and Claude is asked to go on from where it stopped. Recent versions of
   Claude don't continue a conversation that another account started; then a new one starts, given the earlier
   one to read. A server that is only busy changes nothing: the conversation stays, for you to send again.
-  The Session's other chats that stopped on that account, such as its workers', go along the same way.
+  The Session's other chats that wait at that account's limit, such as its workers', go along the same way. One
+  whose limit has reset since, or whose Pane is archived, stays as it is.
 
-After a ChatGPT limit the notice never offers another ChatGPT account (the lists still mark the one that has the most): [OpenAI's terms](https://openai.com/policies/terms-of-use/)
-forbid getting around a rate limit. [Anthropic's policy](https://www.anthropic.com/legal/aup) doesn't mention usage
+After a ChatGPT limit the notice never offers another ChatGPT account (the lists still mark the one that has the
+most), and a Session whose own ChatGPT account is used up isn't given another one on its way back from Claude:
+[OpenAI's terms](https://openai.com/policies/terms-of-use/) forbid getting around a rate limit. [Anthropic's policy](https://www.anthropic.com/legal/aup) doesn't mention usage
 limits and its docs describe using several accounts, but neither says anything about switching at a limit.
 `anotherAtLimit` in `shared/types/agentAccounts.ts` holds this for each vendor, and the host refuses what it rules out.
 

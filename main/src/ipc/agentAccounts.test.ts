@@ -2,16 +2,16 @@ import type { IpcMain } from 'electron';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
-import { readAccountStatus } from '../services/agentAccounts';
+import { readAccountStatus, tabAccounts } from '../services/agentAccounts';
 import { registerAgentAccountHandlers } from './agentAccounts';
 import type { AppServices } from './types';
 
-vi.mock('../services/agentAccounts', async importOriginal => ({ ...await importOriginal<typeof import('../services/agentAccounts')>(), readAccountStatus: vi.fn() }));
+vi.mock('../services/agentAccounts', async importOriginal => ({ ...await importOriginal<typeof import('../services/agentAccounts')>(), readAccountStatus: vi.fn(), tabAccounts: vi.fn(() => ({ ids: {}, env: {} })) }));
 
 describe('accounts:continue', () => {
   const continueAfterLimit = vi.fn(async (_sessionId: string, _at: string, _account: string) => undefined);
   const registry = new PaneCommandRegistry();
-  const config = { agentAccounts: { 'claude/work': { name: 'work', changedAt: 1 }, 'claude/old': { name: 'old', changedAt: 1, removed: true } } };
+  const config = { agentAccounts: { 'claude/work': { name: 'work', changedAt: 1 }, 'claude/old': { name: 'old', changedAt: 1, removed: true }, 'codex/team': { name: 'team', changedAt: 1 } } };
   registerAgentAccountHandlers(
     // SAFETY: The handlers only call ipcMain.handle, and this test invokes the registry directly.
     { handle: () => undefined } as unknown as IpcMain,
@@ -45,5 +45,12 @@ describe('accounts:continue', () => {
     says({ state: 'signed-in', limitsAt: new Date().toISOString(), week: { leftPercent: 0 } });
     expect(await registry.invoke('accounts:continue', click())).toMatchObject({ success: false, error: expect.stringContaining('is used up too') });
     expect(continueAfterLimit).not.toHaveBeenCalled();
+  });
+
+  it('gives a Session no other ChatGPT account while its own is used up, also on the way back from Claude', async () => {
+    vi.mocked(tabAccounts).mockImplementation(({ orchestrationSessionId }) => ({ ids: orchestrationSessionId === 'one' ? { codex: 'codex/team' } : {}, env: {} }));
+    vi.mocked(readAccountStatus).mockImplementation(async id => id === 'codex/team' ? { state: 'signed-in', limitsAt: new Date().toISOString(), week: { leftPercent: 0 } } : { state: 'signed-in' });
+    expect(await registry.invoke('accounts:continue', click('codex/main'))).toEqual({ success: true, data: [{ sessionId: 'one', error: expect.stringContaining('This Session uses ChatGPT \u00b7 team, which is used up') }, { sessionId: 'two' }] });
+    expect(continueAfterLimit.mock.calls).toEqual([['two', 'B', 'codex/main']]);
   });
 });
