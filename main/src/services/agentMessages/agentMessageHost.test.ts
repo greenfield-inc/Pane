@@ -22,12 +22,14 @@ let resumed: string[];
 let composer: () => { hasUndeliveredText: boolean };
 /** Whether `runpane panels submit` refuses to type. */
 let blocked: boolean;
+let readBack: 'delivered' | 'in-composer';
 
 beforeEach(() => {
   typed = [];
   resumed = [];
   composer = () => ({ hasUndeliveredText: false });
   blocked = false;
+  readBack = 'delivered';
   vi.spyOn(panelManager, 'getPanel').mockImplementation(id => partial<ToolPanel>({
     id, sessionId: `pane-${id}`, type: 'terminal', title: id, state: { isActive: true, customState: { agentType: 'claude' } },
   }));
@@ -42,8 +44,12 @@ beforeEach(() => {
   commands.register('runpane:panels:submit', async request => {
     // SAFETY: typeIntoLocalTab submits one request with the text as `input`.
     const { input } = request as { input: string };
-    if (!blocked) typed.push(input);
-    return { ok: !blocked };
+    if (blocked) return { ok: false };
+    typed.push(input);
+    if (readBack === 'in-composer') {
+      return { ok: false, inputBytes: Buffer.byteLength(input), delivery: { state: 'in-composer', evidence: 'screen' } };
+    }
+    return { ok: true };
   });
   const services = partial<AppServices>({ sessionManager: partial<AppServices['sessionManager']>({ getSession: () => undefined }) });
   db = new Database(':memory:');
@@ -78,4 +84,19 @@ it("resumes a sender's tab whose agent exited to its shell before it types the r
   expect(typed).toEqual([]);
   await service.flush();
   expect(typed).toHaveLength(1);
+});
+
+it('does not type a reply again after the composer it was staged in empties (#1967)', async () => {
+  readBack = 'in-composer';
+  vi.spyOn(terminalPanelManager, 'getTerminalSnapshot').mockReturnValue({
+    initialized: true, scrollbackBuffer: '', alternateScreenBuffer: '', isAlternateScreen: true,
+    agentType: 'claude', activityStatus: 'idle', lastActivityTime: '',
+    screenText: '────\n❯ \n────\n  ? for shortcuts',
+  });
+  expect((await reply()).delivery).toBe('queued');
+  expect(typed).toHaveLength(1);
+
+  await service.flush();
+  expect(typed).toHaveLength(1);
+  expect(service.show(1).replies[0]).toMatchObject({ state: 'delivered', deliveredVia: 'tab' });
 });

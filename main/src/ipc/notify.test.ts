@@ -1443,4 +1443,66 @@ describe('typeIntoLocalTab', () => {
     expect(await send()).toBe('delivered');
     expect(submit).toHaveBeenCalledTimes(1);
   });
+
+  describe('a reply whose submit read it back as still in the composer (#1967)', () => {
+    const reply = 'reply: Q-1 → "Ship it" (by you)';
+    const panelId = 'tab-1967';
+    const terminalPanel = {
+      id: panelId, sessionId: 'pane', type: 'terminal', title: 'Claude',
+      state: { isActive: true, customState: { agentType: 'claude' } },
+      metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    } as const;
+    const draw = (composer: string) => `────\n❯ ${composer}\n────\n  ? for shortcuts`;
+
+    const setup = (initialComposer: string) => {
+      let composer = initialComposer;
+      let readBack: 'in-composer' | 'taken' = 'in-composer';
+      const typed: string[] = [];
+      const registry = new PaneCommandRegistry();
+      registry.register('runpane:panels:submit', async request => {
+        // SAFETY: typeIntoLocalTab submits one request with the text as `input`.
+        const { input } = request as { input: string };
+        if (composer !== '') return { ok: false, inputBytes: 0 };
+        typed.push(input);
+        composer = input;
+        if (readBack === 'taken') return { ok: true, inputBytes: Buffer.byteLength(input), delivery: { state: 'taken', evidence: 'transcript' } };
+        return { ok: false, inputBytes: Buffer.byteLength(input), delivery: { state: 'in-composer', evidence: 'screen' } };
+      });
+      vi.spyOn(panelManager, 'getPanel').mockReturnValue(terminalPanel);
+      vi.spyOn(terminalPanelManager, 'getAgentStatus').mockReturnValue('idle');
+      vi.spyOn(terminalPanelManager, 'restsWithBackgroundWork').mockReturnValue(false);
+      vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(true);
+      vi.spyOn(terminalPanelManager, 'getTerminalSnapshot').mockImplementation(() => ({
+        initialized: true, scrollbackBuffer: '', alternateScreenBuffer: '', isAlternateScreen: true,
+        agentType: 'claude', activityStatus: 'idle', lastActivityTime: '', screenText: draw(composer),
+      }));
+      return {
+        typed,
+        setComposer: (text: string) => { composer = text; },
+        readBack: (state: 'in-composer' | 'taken') => { readBack = state; },
+        send: () => typeIntoLocalTab(registry, panelId, reply),
+      };
+    };
+
+    it('is recorded as delivered after the composer empties, and is never typed a second time', async () => {
+      const tab = setup('');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setComposer('');
+      expect(await tab.send()).toBe('delivered');
+      expect(tab.typed).toEqual([reply]);
+    });
+
+    it('does not enter the staged guard when the first submit typed nothing', async () => {
+      const tab = setup('the person\'s own draft');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([]);
+
+      tab.setComposer('');
+      tab.readBack('taken');
+      expect(await tab.send()).toBe('delivered');
+      expect(tab.typed).toEqual([reply]);
+    });
+  });
 });
