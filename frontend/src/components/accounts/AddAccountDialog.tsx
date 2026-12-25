@@ -21,7 +21,7 @@ const NOT_NOW = {
 export function AddAccountDialog({ computers, onAdded, onClose }: {
   computers: readonly AccountsComputer[]; onAdded: (account: { id: AccountId; name: string }, on: string[]) => void; onClose: () => void;
 }) {
-  const [vendor, setVendor] = useState<AccountVendor>('claude');
+  const [vendor, setVendor] = useState<AccountVendor>(ACCOUNT_VENDORS[0]);
   const [name, setName] = useState('');
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);

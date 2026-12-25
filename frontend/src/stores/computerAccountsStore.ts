@@ -45,7 +45,7 @@ interface ComputerAccountsState {
   statuses: Record<string, AccountStatuses>;
 }
 
-export const useComputerAccountsStore = create<ComputerAccountsState>(() => ({ machines: [], reads: {}, statuses: {} }));
+const useComputerAccountsStore = create<ComputerAccountsState>(() => ({ machines: [], reads: {}, statuses: {} }));
 
 const answerSchema = <Value>(data: BoundarySchema<Value>) => boundary.union(
   boundary.object({ success: boundary.literal(true), data }),
