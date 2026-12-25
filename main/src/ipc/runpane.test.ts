@@ -48,9 +48,13 @@ import { agentTranscripts } from '../services/agentTranscript';
 import { claudeProjectDirName } from '../services/agentTranscript/claude';
 import { watchAgainMessage } from '../services/autoContinue/wakeMessage';
 import { previewOrchestrationSessionArchive, registerRunpaneHandlers, submitOnlyToAgent, updateOrchestrationSession } from './runpane';
+import { typeIntoLocalTab } from './notify';
 import type { TaskQueue } from '../services/taskQueue';
 import { PaneError } from '../../../shared/paneError';
 import Database from 'better-sqlite3-multiple-ciphers';
+import { DEFAULT_NOTIFY_SETTINGS } from '../../../shared/types/notify';
+import { receiptLine } from '../../../shared/approvalReceipts';
+import { NotifyQueue } from '../services/notify/notifyQueue';
 import { TodoService } from '../services/todos/todoService';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
 import { TodoStore } from '../services/todos/todoStore';
@@ -3938,7 +3942,7 @@ describe('runpane IPC handlers', () => {
     expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, 'owed answer\r');
   });
 
-  describe('a message Auto-continue sends', () => {
+  describe('a message Pane types at an agent\'s prompt', () => {
     const rule = '─'.repeat(40);
     const notice = '[From Pane, workers] 1 update: 1 worker ready. Read the details.';
     const claude = (held: string) => `${rule}\n❯ ${held}\n${rule}\n  ? for shortcuts`;
@@ -4004,6 +4008,108 @@ describe('runpane IPC handlers', () => {
       const written = tab(keys => claude(keys.length === 0 ? '' : notice));
       expect(await send(() => written.length === 0)).toMatchObject({ ok: false });
       expect(written).toEqual([notice]);
+    });
+
+    describe('for an owed answer', () => {
+      beforeEach(() => {
+        vi.spyOn(terminalPanelManager, 'getAgentStatus').mockReturnValue('idle');
+        vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(true);
+        vi.useFakeTimers();
+      });
+
+      it('waits behind the person\'s unsent text, says so on the card, and is typed once that text is gone', async () => {
+        let draft = 'my half-written draft';
+        // Their text, then what Pane types, then an empty composer once Enter takes it.
+        const written = tab(keys => claude(keys.length === 0 ? draft : keys.at(-1) === '\r' ? '' : keys[0]));
+        const queue = new NotifyQueue({
+          settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS }), showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [],
+          typeIntoTab: (panelId, text) => typeIntoLocalTab(createRegistry(), panelId, text),
+        });
+        const asked = new AbortController();
+        void queue.ask({ question: { ui: 'ask', title: 'Q-5: which region?' }, source: { name: 'api', agent: 'Claude', paneId: session.id, panelId: terminalPanel.id }, id: 'q5' }, asked.signal);
+        asked.abort();
+        queue.run({ type: 'answer', id: 'q5', answer: { text: 'us-east' } });
+        await vi.advanceTimersByTimeAsync(60_000);
+        const receipt = () => receiptLine(queue.snapshot().items[0]);
+        expect(written).toEqual([]);
+        expect(receipt()).toBe('Answered by you · not delivered to api yet');
+
+        draft = '';
+        queue.sweep();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(written).toEqual(['answer: Q-5 → us-east (by you)', '\r']);
+        expect(receipt()).toBe('Answered by you');
+        queue.dispose();
+      });
+
+      it.each([
+        // Codex's own question above the composer reads as a menu once a "Yes" is on screen too.
+        ['with a "Yes" under Codex\'s own question', '• Do you want to deploy?', 'answer: Q-5 → Yes (by you)'],
+        ['with a blank line in it', '• Ready', 'reply: M-1 → "Use us-east.\n\nKeep a copy in eu-west."'],
+      ])('%s is submitted to Codex', async (_what, above, text) => {
+        const written = tab(keys => `${above}\n\n› ${keys.length === 1 ? text.replaceAll('\n', '\n  ') : 'Ask Codex to do anything'}\n\n  100% context left`, 'codex');
+        const typed = typeIntoLocalTab(createRegistry(), terminalPanel.id, text);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(await typed).toBe('delivered');
+        expect(written).toEqual([text, '\r']);
+      });
+
+      it('waits its turn while another message is being typed into the same tab', async () => {
+        // A terminal shows typed text a moment later, so each sender would still see an empty composer.
+        const typedAt: number[] = [];
+        const written = tab(keys => {
+          while (typedAt.length < keys.length) typedAt.push(Date.now());
+          const shown = keys.filter((_key, index) => Date.now() - typedAt[index] >= 20);
+          return claude(shown.at(-1) === '\r' ? '' : shown.join(''));
+        });
+        const registry = createRegistry();
+        const both = Promise.all(['answer: Q-5 → us-east (by you)', 'reply: M-1 → "done"'].map(text => typeIntoLocalTab(registry, terminalPanel.id, text)));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(await both).toEqual(['delivered', 'busy']);
+        expect(written).toEqual(['answer: Q-5 → us-east (by you)', '\r']);
+      });
+
+      it('that Pane could not confirm is still known after another message went to the tab', async () => {
+        const type = async (text: string) => {
+          const pending = typeIntoLocalTab(createRegistry(), terminalPanel.id, text);
+          await vi.advanceTimersByTimeAsync(60_000);
+          return pending;
+        };
+        tab(keys => claude(keys.length === 0 ? '' : 'reply: M-1 → "done"'));
+        expect(await type('reply: M-1 → "done"')).toBe('busy');
+        // The agent took it late, then an answer goes first.
+        tab(keys => claude(keys.length === 1 ? keys[0] : ''));
+        expect(await type('answer: Q-5 → us-east (by you)')).toBe('delivered');
+
+        findUserTurnSince.mockResolvedValue({ state: 'taken', file: '/transcript.jsonl' });
+        const written = tab(() => claude(''));
+        expect(await type('reply: M-1 → "done"')).toBe('delivered');
+        expect(written).toEqual([]);
+      });
+
+      // Every Enter of the first try is dropped, so the text is still in the composer when Pane stops looking.
+      it.each([
+        { outcome: 'is sent from the composer when it is still there', holds: notice, taken: false, writes: ['\r'] },
+        { outcome: 'is sent from the composer while a background command runs too', background: true, holds: notice, taken: false, writes: ['\r'] },
+        { outcome: 'is not typed again when the agent took it late (#1967)', holds: '', taken: true, writes: [] },
+        { outcome: 'is typed again when the person cleared it', holds: '', taken: false, writes: [notice, '\r'] },
+      ])('that Pane could not confirm $outcome', async ({ background, holds, taken, writes }) => {
+        vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue(background ? 'working' : 'idle');
+        vi.spyOn(terminalPanelManager, 'restsWithBackgroundWork').mockReturnValue(background ?? false);
+        const type = async () => {
+          const pending = typeIntoLocalTab(createRegistry(), terminalPanel.id, notice);
+          await vi.advanceTimersByTimeAsync(60_000);
+          return pending;
+        };
+        let written = tab(keys => claude(keys.length === 0 ? '' : notice));
+        expect(await type()).toBe('busy');
+        expect(written.filter(data => data === notice)).toHaveLength(1);
+
+        if (taken) findUserTurnSince.mockResolvedValue({ state: 'taken', file: '/transcript.jsonl' });
+        written = tab(keys => claude(keys.length === 0 ? holds : keys.at(-1) === '\r' ? '' : notice));
+        expect(await type()).toBe('delivered');
+        expect(written).toEqual(writes);
+      });
     });
   });
 

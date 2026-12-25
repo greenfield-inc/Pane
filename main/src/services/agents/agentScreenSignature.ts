@@ -166,7 +166,8 @@ const lettersAndDigits = (text: string): string => text.replace(/[^\p{L}\p{N}]+/
 /**
  * Whether a Claude or Codex composer is empty, holds exactly `message` however it wraps, or shows
  * anything else: other text, a menu, or no composer at all. `justTyped` also takes the agent's paste
- * marker for `message`, which only the one who just typed into an empty composer can know.
+ * marker for `message`, or its beginning (a Codex composer is read up to its first blank line), which
+ * only the one who just typed into an empty composer can know.
  */
 export function readComposerFor(
   message: string | undefined,
@@ -190,7 +191,10 @@ export function readComposerFor(
     held = [prompt.heldText, ...(end < 0 ? after : after.slice(0, end))].join('\n');
   }
   if (message === undefined) return 'other';
-  return (justTyped && PASTE_MARKER.test(held.trim())) || lettersAndDigits(held) === lettersAndDigits(message) ? 'holds' : 'other';
+  const shown = lettersAndDigits(held);
+  const sent = lettersAndDigits(message);
+  if (shown === sent) return 'holds';
+  return justTyped && (PASTE_MARKER.test(held.trim()) || (shown.length > 0 && sent.startsWith(shown))) ? 'holds' : 'other';
 }
 
 // Claude 2.1 lists queued messages above its composer with a `ctrl+x ctrl+s to

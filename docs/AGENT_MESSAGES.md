@@ -98,9 +98,11 @@ Delivery reuses the path that owed answers take
   reply in its new tab.
 - Delivery is at least once. Pane saves `delivered` right after the tab takes
   the reply. If Pane itself crashes or quits in between, the reply is still
-  `queued` when Pane starts again, and it is typed again. Pane can't ask a tab
-  whether it already took a line, so it doesn't guess. The reply's id (`M-13`)
-  is the same both times: act on each reply once, by its id.
+  `queued` when Pane starts again, and it is typed again: what Pane had already
+  typed isn't kept across a restart. The reply's id (`M-13`) is the same both
+  times: act on each reply once, by its id. While Pane runs, a reply it typed
+  but couldn't confirm is looked up in the agent's transcript before it is typed
+  again.
 - Overlapping retries of one operation take turns, so only the first writes a
   prompt file. Every retry returns the recorded file.
 - A sender whose tab is gone for good (a closed worker tab) gets nothing, and
