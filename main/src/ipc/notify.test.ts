@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { ipcMain } from 'electron';
+import fs from 'fs';
 import fsPromises from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -1456,6 +1457,7 @@ describe('typeIntoLocalTab', () => {
 
     const setup = (initialComposer: string) => {
       let composer = initialComposer;
+      let screen: string | undefined;
       let readBack: 'in-composer' | 'taken' = 'in-composer';
       const typed: string[] = [];
       const registry = new PaneCommandRegistry();
@@ -1474,11 +1476,12 @@ describe('typeIntoLocalTab', () => {
       vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(true);
       vi.spyOn(terminalPanelManager, 'getTerminalSnapshot').mockImplementation(() => ({
         initialized: true, scrollbackBuffer: '', alternateScreenBuffer: '', isAlternateScreen: true,
-        agentType: 'claude', activityStatus: 'idle', lastActivityTime: '', screenText: draw(composer),
+        agentType: 'claude', activityStatus: 'idle', lastActivityTime: '', screenText: screen ?? draw(composer),
       }));
       return {
         typed,
-        setComposer: (text: string) => { composer = text; },
+        setComposer: (text: string) => { composer = text; screen = undefined; },
+        setScreen: (text: string | undefined) => { screen = text; },
         readBack: (state: 'in-composer' | 'taken') => { readBack = state; },
         send: () => typeIntoLocalTab(registry, panelId, reply),
       };
@@ -1518,6 +1521,30 @@ describe('typeIntoLocalTab', () => {
       tab.readBack('taken');
       expect(await tab.send()).toBe('delivered');
       expect(tab.typed).toEqual([reply, reply]);
+    });
+
+    it('keeps the staged reply through unreadable, blocked and absent-composer screens', async () => {
+      const permission = fs.readFileSync(path.join(__dirname, '../services/agentStatus/__fixtures__/screens/j17/claude-permission.txt'), 'utf8');
+      const tab = setup('');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setScreen('Plan mode\n1. Read the code\n2. Write the fix');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setScreen('');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setScreen(permission);
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      // The composer comes back empty after the person sent Pane's staged reply themselves.
+      tab.setComposer('');
+      expect(await tab.send()).toBe('delivered');
+      expect(tab.typed).toEqual([reply]);
     });
   });
 });

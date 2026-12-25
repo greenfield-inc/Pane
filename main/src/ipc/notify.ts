@@ -18,7 +18,7 @@ import { getMobilePushSender } from '../daemon/mobilePushSender';
 import { databaseService } from '../services/database';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
-import { composerFor, submitOnlyToAgent } from './runpane';
+import { composerFor, composerStateFor, submitOnlyToAgent } from './runpane';
 import { detectAgentFromScreen, hasReadableComposer } from '../services/agents/agentScreenSignature';
 import { NotifyService } from '../services/notify/notifyService';
 import { ASKING_TAB_CLOSED, cardsOnStatus } from '../services/notify/notifyQueue';
@@ -440,12 +440,15 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
   }
   let alreadyStaged = false;
   if (panel.type !== 'chat' && stagedTabText.get(panelId) === text) {
-    const shows = composerFor(panelId, text, true);
+    const shows = composerStateFor(panelId, text, true);
     if (shows === 'empty') {
       stagedTabText.delete(panelId);
       return 'delivered';
     }
-    if (shows === 'other') {
+    // An unreadable screen (mid-refresh, a menu, a full-screen view) says nothing about whose text
+    // is in the composer: keep the staged memory until the composer can be read again.
+    if (shows === 'unreadable') return 'busy';
+    if (shows === 'replaced') {
       stagedTabText.delete(panelId);
       return 'busy';
     }

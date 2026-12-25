@@ -66,7 +66,7 @@ import { importJsonStoreOnce } from '../database/jsonStoreImport';
 import { ExpectedReportTracker, MAX_MISSING_REPORT_OUTPUT_LENGTH, type PanelLastOutput } from '../services/expectedReports';
 import { detectAgentState } from '../services/agentStatus/manifestEngine';
 import { getManifestForAgent, CURSOR_MANIFEST } from '../services/agentStatus/manifests';
-import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readComposerFor, screenShowsQueuedMessage } from '../services/agents/agentScreenSignature';
+import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readComposerFor, readComposerState, screenShowsQueuedMessage, type ComposerReadState } from '../services/agents/agentScreenSignature';
 import { agentTranscripts, type TranscriptLocator } from '../services/agentTranscript';
 import { panelTranscriptLocator } from '../services/agentTranscript/panelLocator';
 import {
@@ -592,14 +592,34 @@ export async function submitOnlyToAgent<T>(panelId: string, submit: () => Promis
   }
 }
 
-/** What this Claude or Codex tab's composer shows right now, next to the text Pane would send (readComposerFor). */
-export function composerFor(panelId: string, message: string | undefined, justTyped = false): 'empty' | 'holds' | 'other' {
+/** The screen when this tab's agent can be read; undefined for no screen or a blocked menu. */
+function readableComposerScreen(panelId: string) {
   const snapshot = terminalPanelManager.getTerminalSnapshot(panelId);
   const screen = snapshot?.screenText;
-  if (!screen) return 'other';
+  if (!screen) return undefined;
   const agentType = snapshot.agentType ?? detectAgentFromScreen(screen);
-  if (detectAgentState(getManifestForAgent(agentType), { screen, oscTitle: '', oscProgress: '' }).state === 'blocked') return 'other';
-  return readComposerFor(message, screen, agentType, {
+  if (detectAgentState(getManifestForAgent(agentType), { screen, oscTitle: '', oscProgress: '' }).state === 'blocked') return undefined;
+  return { screen, agentType };
+}
+
+/**
+ * What this Claude or Codex tab's composer shows right now, next to the text Pane would send:
+ * unreadable when there is no screen, a blocked menu, or no composer to read.
+ */
+export function composerStateFor(panelId: string, message: string | undefined, justTyped = false): ComposerReadState {
+  const read = readableComposerScreen(panelId);
+  if (!read) return 'unreadable';
+  return readComposerState(message, read.screen, read.agentType, {
+    typedText: terminalPanelManager.getInputScreenText(panelId),
+    ghostText: terminalPanelManager.getGhostScreenText(panelId),
+  }, justTyped);
+}
+
+/** What this Claude or Codex tab's composer shows right now, next to the text Pane would send (readComposerFor). */
+export function composerFor(panelId: string, message: string | undefined, justTyped = false): 'empty' | 'holds' | 'other' {
+  const read = readableComposerScreen(panelId);
+  if (!read) return 'other';
+  return readComposerFor(message, read.screen, read.agentType, {
     typedText: terminalPanelManager.getInputScreenText(panelId),
     ghostText: terminalPanelManager.getGhostScreenText(panelId),
   }, justTyped);
