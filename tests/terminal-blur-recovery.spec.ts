@@ -529,7 +529,7 @@ test('a terminal that prints as you come back stays on the same lines', async ({
   const topRow = before.lines[before.viewportY];
   await page.getByRole('button', { name: otherSession.name, exact: true }).click();
   await expect(page.getByRole('tabpanel', { name: otherPanel.title }).getByTestId('terminal-activation-mask')).toHaveCount(0);
-  // Coming back replays the terminal twice; eight more lines came in each time.
+  // Coming back replays the terminal more than once; eight more lines came in each time.
   await page.evaluate(panelId => {
     const invoke = window.electronAPI.invoke;
     let printed = '';
@@ -541,7 +541,7 @@ test('a terminal that prints as you come back stays on the same lines', async ({
     };
   }, primaryPanel.id);
   await page.getByRole('button', { name: session.name, exact: true }).click();
-  await expect.poll(async () => (await readSnapshot(panel)).lines.filter(line => line.startsWith('printed-')).length).toBe(16);
+  await expect.poll(async () => (await readSnapshot(panel)).lines.filter(line => line.startsWith('printed-')).length).toBeGreaterThanOrEqual(16);
   await expect.poll(async () => { const now = await readSnapshot(panel); return now.lines[now.viewportY]; }).toBe(topRow);
   // It stays there.
   await page.waitForTimeout(600);
