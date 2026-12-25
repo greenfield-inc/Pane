@@ -18,6 +18,7 @@ export function withReplyRoute(body: string, number: number, senderName: string)
 }
 
 /** A reply as Pane types it into the original sender's tab: always, even when a waiting command returned it too. */
-export function replyLine(original: number, reply: number, body: string, fromName: string): string {
-  return `reply: ${messageRef(original)} → "${body.trim()}" (from ${fromName}) [${messageRef(reply)}; answer it with runpane reply ${messageRef(reply)} "…"] — if a waiting command already returned this reply, act on it once.`;
+export function replyLine(original: number, reply: number, body: string, fromName: string, final = false): string {
+  const followUp = final ? 'final answer, no reply needed' : `reply only if more is needed: runpane reply ${messageRef(reply)} "…" — do not acknowledge a final answer`;
+  return `reply: ${messageRef(original)} → "${body.trim()}" (from ${fromName}) [${messageRef(reply)}; ${followUp}] — if a waiting command already returned this reply, act on it once.`;
 }

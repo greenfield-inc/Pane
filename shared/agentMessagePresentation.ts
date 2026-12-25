@@ -40,7 +40,7 @@ const ROUTE_HEAD = /Reply with runpane reply (M-[0-9]+) "…": it reaches /u;
 const ROUTE_END = /, who never sees your own chat\.\s*$/u;
 const REPLY_HEAD = /^reply: (M-[0-9]+) → "/u;
 const REPLY_FROM = '" (from ';
-const REPLY_END = /\) \[(M-[0-9]+); answer it with runpane reply M-[0-9]+ "…"\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
+const REPLY_END = /\) \[(M-[0-9]+); (?:answer it with runpane reply M-[0-9]+ "…"|reply only if more is needed: runpane reply M-[0-9]+ "…" — do not acknowledge a final answer|final answer, no reply needed)\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
 const FROM_PREFIX = /^\[From ([^\]\n]+)\][ \t]*\n?/u;
 const SESSION_ORCHESTRATOR = /^the "(.+)" Session orchestrator$/u;
 const IN_SESSION_OPEN = ' (in the "';
@@ -100,7 +100,8 @@ function fromPrefix(inner: string): { sender: ChatSender } | { via: string } | u
 }
 
 /**
- * A reply line's parts: `reply: M-12 → "<text>" (from <sender>) [M-13; answer it with runpane reply M-13 "…"]`.
+ * A reply line's parts: `reply: M-12 → "<text>" (from <sender>) [M-13; <follow-up guidance>]`.
+ * Current lines offer a conditional follow-up or mark a final answer; the legacy unconditional command still reads.
  * The text can hold quotes and line breaks, so it runs to the last `" (from ` before the closing
  * bracket; the sender is on one line.
  */

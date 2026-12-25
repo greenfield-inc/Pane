@@ -60,8 +60,8 @@ export function registerAgentMessageHandlers(ipcMain: IpcMainHandleLike, service
   const service = () => requireService(services);
 
   commandRegistry.register('runpane:reply', async (value: PaneCommandValue): Promise<RunpaneReplyResult> => {
-    const request = decodeBoundary(value, boundary.object({ message: boundary.string, text: boundary.string, callerPanelId: optionalString }));
-    const result = await service().reply({ to: requireRef(request.message), body: request.text, callerPanelId: callerPanel(request.callerPanelId) });
+    const request = decodeBoundary(value, boundary.object({ message: boundary.string, text: boundary.string, callerPanelId: optionalString, final: boundary.optional(boundary.boolean) }));
+    const result = await service().reply({ to: requireRef(request.message), body: request.text, callerPanelId: callerPanel(request.callerPanelId), final: request.final });
     const next = result.delivery === 'queued'
       ? `Pane types it into ${result.reply.receiver.name}'s tab at its next prompt. Check with runpane messages show ${result.reply.replyTo ?? result.reply.ref}.`
       : result.delivery === 'undelivered' ? undeliveredNext(result.reply) : undefined;

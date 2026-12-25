@@ -1864,7 +1864,7 @@ const PARSER_DEFAULT_DIFFERENCES = {
   asFilePointer: false, interrupt: false, noAssociate: false, removeWorktree: false, merged: false, closed: false,
   quiet: false, readOnly: false, launch: false, chat: false, fullAccess: false, launchArgs: {},
   all: false, inboxIds: [], waitForResult: false, paused: false, stackTabs: [], stackNext: false,
-  todoArgs: [], messageArgs: [], groupArgs: [], groupFlags: {}, awaitReply: false, forPerson: false, noStart: false, escalate: false, remindMe: false,
+  todoArgs: [], messageArgs: [], groupArgs: [], groupFlags: {}, awaitReply: false, replyFinal: false, forPerson: false, noStart: false, escalate: false, remindMe: false,
   answerApprove: false, answerDeny: false, hook: false, web: false, yaml: false, newConversation: false,
 };
 
@@ -5698,6 +5698,7 @@ async function checkMessagesParity() {
     { ok: true, message: 'M-12', outcome: 'reply', reply },
     { ok: false, message: 'M-12', outcome: 'timeout', next: 'Wait again.' },
     { ok: true, reply, delivery: 'delivered' },
+    { ok: true, reply, delivery: 'delivered' },
   ];
   const argvs = [
     ['reply', 'M-12', 'Yes,', 'until', 'Friday.'],
@@ -5708,6 +5709,7 @@ async function checkMessagesParity() {
     ['messages', 'wait', 'M-12', '--timeout', '30m'],
     ['messages', 'wait', 'M-12', '--timeout', '0'],
     ['reply', 'M-12', 'Yes, until Friday.', '--json'],
+    ['reply', 'M-12', 'Yes, until Friday.', '--final'],
   ];
   const invalidArgvs = [
     ['reply'],
@@ -5755,7 +5757,7 @@ async function checkMessagesParity() {
       return error.message;
     }
   });
-  assert.deepStrictEqual(codes, [0, 0, 0, 0, 0, 0, 124, 0]);
+  assert.deepStrictEqual(codes, [0, 0, 0, 0, 0, 0, 124, 0, 0]);
   assert.deepStrictEqual(calls.slice(0, 7), [
     { channel: 'runpane:reply', args: [{ message: 'M-12', text: 'Yes, until Friday.', callerPanelId: 'panel-caller' }] },
     { channel: 'runpane:reply', args: [{ message: 'M-12', text: 'Yes, until Friday.', callerPanelId: 'panel-caller' }] },
@@ -5764,6 +5766,10 @@ async function checkMessagesParity() {
     { channel: 'runpane:messages:show', args: [{ message: 'M-12' }] },
     { channel: 'runpane:messages:wait', args: [{ message: 'M-12', timeoutMs: 1_800_000 }] },
     { channel: 'runpane:messages:wait', args: [{ message: 'M-12', timeoutMs: 0 }] },
+  ]);
+  assert.deepStrictEqual(calls.slice(7), [
+    { channel: 'runpane:reply', args: [{ message: 'M-12', text: 'Yes, until Friday.', callerPanelId: 'panel-caller' }] },
+    { channel: 'runpane:reply', args: [{ message: 'M-12', text: 'Yes, until Friday.', callerPanelId: 'panel-caller', final: true }] },
   ]);
   assert.strictEqual(calls.length, argvs.length, 'every mistake is refused before any call');
   assert.ok(errors.every((message) => message?.endsWith('Nothing was sent.')), errors.join('\n'));

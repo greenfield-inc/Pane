@@ -14,7 +14,7 @@ const rowSchema = boundary.object({
   sender_panel_id: str, sender_pane_id: str, sender_session_id: str, sender_name: boundary.string, sender_orchestrator: boundary.number,
   receiver_panel_id: str, receiver_pane_id: str, receiver_session_id: str, receiver_name: boundary.string, receiver_orchestrator: boundary.number,
   body: boundary.string, state: boundary.enumeration(...AGENT_MESSAGE_STATES), delivered_via: str,
-  undelivered_reason: str, created_at: boundary.number, delivered_at: num, answered_at: num,
+  undelivered_reason: str, created_at: boundary.number, delivered_at: num, answered_at: num, reply_final: boundary.number,
   operation_id: boundary.optional(str),
   request_key: boundary.optional(str),
   prompt_file: boundary.optional(str),
@@ -51,6 +51,8 @@ export interface StoredMessage {
   deliveredAt: number | null;
   answeredAt: number | null;
   pointer: MessagePointer | null;
+  /** --final: omit the follow-up command when this reply is typed, including after a queued restart. */
+  final: boolean;
 }
 
 export interface NewMessage {
@@ -66,6 +68,7 @@ export interface NewMessage {
   /** What the submit asked for; a replay must ask the same. */
   requestKey?: string;
   pointer?: MessagePointer | null;
+  final?: boolean;
 }
 
 function party(row: MessageRow, side: 'sender' | 'receiver'): AgentMessageParty {
@@ -79,7 +82,7 @@ function toStored(row: MessageRow): StoredMessage {
   return {
     number: row.number, kind: row.kind, replyTo: row.reply_to, sender: party(row, 'sender'), receiver: party(row, 'receiver'),
     body: row.body, state: row.state, deliveredVia: deliveredViaOf(row.delivered_via), undeliveredReason: row.undelivered_reason,
-    createdAt: row.created_at, deliveredAt: row.delivered_at, answeredAt: row.answered_at, pointer: pointerOf(row),
+    createdAt: row.created_at, deliveredAt: row.delivered_at, answeredAt: row.answered_at, pointer: pointerOf(row), final: row.reply_final === 1,
   };
 }
 
@@ -117,14 +120,14 @@ export class AgentMessageStore {
     const result = this.db.prepare(`INSERT INTO agent_messages (kind, reply_to,
       sender_panel_id, sender_pane_id, sender_session_id, sender_name, sender_orchestrator,
       receiver_panel_id, receiver_pane_id, receiver_session_id, receiver_name, receiver_orchestrator,
-      body, state, created_at, operation_id, request_key, prompt_file, prompt_attachments)
-      VALUES (@kind, @reply_to, @sp, @spane, @ss, @sn, @so, @rp, @rpane, @rs, @rn, @ro, @body, @state, @now, @operation_id, @request_key, @prompt_file, @prompt_attachments)`).run({
+      body, state, created_at, operation_id, request_key, prompt_file, prompt_attachments, reply_final)
+      VALUES (@kind, @reply_to, @sp, @spane, @ss, @sn, @so, @rp, @rpane, @rs, @rn, @ro, @body, @state, @now, @operation_id, @request_key, @prompt_file, @prompt_attachments, @reply_final)`).run({
       kind: input.kind, reply_to: input.replyTo ?? null,
       sp: input.sender.panelId, spane: input.sender.paneId, ss: input.sender.sessionId, sn: input.sender.name, so: input.sender.orchestrator ? 1 : 0,
       rp: input.receiver.panelId, rpane: input.receiver.paneId, rs: input.receiver.sessionId, rn: input.receiver.name, ro: input.receiver.orchestrator ? 1 : 0,
       body: input.body, state: input.state, now: input.now, operation_id: input.operationId ?? null,
       request_key: input.requestKey ?? null, prompt_file: input.pointer?.promptFile ?? null,
-      prompt_attachments: input.pointer ? JSON.stringify(input.pointer.attachments) : null,
+      prompt_attachments: input.pointer ? JSON.stringify(input.pointer.attachments) : null, reply_final: input.final ? 1 : 0,
     });
     const created = this.get(Number(result.lastInsertRowid));
     if (!created) throw new Error('The message was written but could not be read back.');

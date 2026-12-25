@@ -242,6 +242,8 @@ export interface ParsedArgs {
   messageArgs?: string[];
   /** panels submit `--await-reply`: wait for the receiving agent's `runpane reply` and print it. */
   awaitReply?: boolean;
+  /** reply `--final`: deliver the answer without inviting an acknowledgement or other follow-up. */
+  replyFinal?: boolean;
   /** todos create|update `--done-when`, repeatable; a JSON array of lines also works (the MCP tool's input). */
   doneWhen?: string[];
   /** todos create `--parent <T-n>`. */
@@ -388,6 +390,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--no-start', ['todos create']],
   ['--escalate', ['todos comment']],
   ['--await-reply', ['panels submit']],
+  ['--final', ['reply']],
   ['--no-attachments', ['todos review']],
   ['--person-said', ['todos done']],
   ['--until', ['todos snooze', 'sessions snooze']],
@@ -1187,6 +1190,10 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
   }
   if (flag === '--await-reply') {
     parsed.awaitReply = true;
+    return;
+  }
+  if (flag === '--final') {
+    parsed.replyFinal = true;
     return;
   }
   if (flag === '--escalate') {

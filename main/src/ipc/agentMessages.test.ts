@@ -9,13 +9,14 @@ import { registerAgentMessageHandlers } from './agentMessages';
 const dbs: Database.Database[] = [];
 afterEach(() => { for (const db of dbs.splice(0)) db.close(); });
 
-function setup(count: number, typed: 'delivered' | 'unsupported' | 'gone' = 'delivered'): PaneCommandRegistry {
+function setup(count: number, typed: 'delivered' | 'unsupported' | 'gone' = 'delivered', typedText: string[] = []): PaneCommandRegistry {
   const db = new Database(':memory:');
   dbs.push(db);
   const panel = (panelId: string) => ({ panelId, paneId: `pane-${panelId}`, sessionId: null, name: panelId, orchestrator: false, agent: true });
   const service = new AgentMessageService(new AgentMessageStore(db), {
     panel, orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
-    isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => typed, log: () => undefined,
+    isMidTurn: () => false, hasUnsentText: async () => false,
+    typeIntoTab: async (_panelId, text) => { if (typed === 'delivered') typedText.push(text); return typed; }, log: () => undefined,
   });
   for (let index = 0; index < count; index++) service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: `Q${index}` });
   const registry = new PaneCommandRegistry();
@@ -43,6 +44,17 @@ describe('runpane:reply that Pane could not type', () => {
   it('says to pass it on another way when the tab is gone', async () => {
     const result = await reply(setup(1, 'gone'));
     expect(result).toMatchObject({ delivery: 'undelivered', next: "It can't reach a: its tab closed. Pass it on another way, such as runpane notify." });
+  });
+});
+
+describe('runpane:reply', () => {
+  it('delivers a final reply without a follow-up command', async () => {
+    const typed: string[] = [];
+    const registry = setup(1, 'delivered', typed);
+    const result = await registry.invoke<{ delivery: string }>('runpane:reply', [{ message: 'M-1', text: 'Yes.', callerPanelId: 'b', final: true }]);
+    expect(result.delivery).toBe('delivered');
+    expect(typed).toEqual([expect.stringContaining('[M-2; final answer, no reply needed]')]);
+    expect(typed[0]).not.toContain('runpane reply');
   });
 });
 

@@ -57,6 +57,7 @@ contents.
 ```sh
 runpane reply M-12 "Yes: the API is frozen until Friday."
 runpane reply M-12 --input-file answer.md
+runpane reply M-12 "Yes: the API is frozen until Friday." --final
 ```
 
 The pane MCP server has the same command as its `reply` tool, in the core
@@ -65,8 +66,23 @@ toolset. A reply can be up to 8,000 characters. Pane records it as message `M-13
 into the original sender's tab:
 
 ```text
-reply: M-12 → "Yes: the API is frozen until Friday." (from the "Billing" Session orchestrator) [M-13; answer it with runpane reply M-13 "…"] — if a waiting command already returned this reply, act on it once.
+reply: M-12 → "Yes: the API is frozen until Friday." (from the "Billing" Session orchestrator) [M-13; reply only if more is needed: runpane reply M-13 "…" — do not acknowledge a final answer] — if a waiting command already returned this reply, act on it once.
 ```
+
+A reply is already an answer. Its bracket offers a route for a real follow-up
+question or request, not an acknowledgement of the answer. Do not acknowledge a
+final answer or send a reply merely to acknowledge another reply.
+
+For an explicitly terminal answer, `--final` omits that follow-up command while
+keeping the reply's id and duplicate-delivery warning:
+
+```text
+reply: M-12 → "Yes: the API is frozen until Friday." (from the "Billing" Session orchestrator) [M-13; final answer, no reply needed] — if a waiting command already returned this reply, act on it once.
+```
+
+The final marker is stored with the reply, so a queued reply keeps it across a
+Pane restart. It changes only the typed guidance: the answer is still delivered,
+a waiting call still returns it, and delivery still follows all the rules below.
 
 Delivery reuses the path that owed answers take
 (`typeIntoLocalTab`):

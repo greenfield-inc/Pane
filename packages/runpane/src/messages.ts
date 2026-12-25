@@ -36,6 +36,7 @@ interface ReplyResult { ok: true; reply: AgentMessage; delivery: 'delivered' | '
 interface MessageListResult { ok: true; messages: AgentMessage[] }
 interface MessageShowResult { ok: true; message: AgentMessage; replies: AgentMessage[] }
 interface MessageWaitResult { ok: boolean; message: string; outcome: 'reply' | 'timeout'; reply?: AgentMessage; next?: string }
+interface ReplyRequest { message: string; text: string; callerPanelId?: string; final?: boolean }
 interface MessageWaitRequest { message: string; timeoutMs?: number }
 interface MessageListRequest { panelId?: string; all?: boolean; limit?: number; callerPanelId?: string }
 
@@ -127,7 +128,9 @@ export async function runMessages(parsed: ParsedArgs): Promise<number> {
   switch (parsed.command) {
     case 'reply': {
       const ref = messageRefFrom(parsed);
-      const result = await invokeDaemon('runpane:reply', [{ message: ref, text: replyText(parsed, ref), ...callerFields() }], replyResultSchema, { paneDir: parsed.paneDir });
+      const request: ReplyRequest = { message: ref, text: replyText(parsed, ref), ...callerFields() };
+      if (parsed.replyFinal) request.final = true;
+      const result = await invokeDaemon('runpane:reply', [request], replyResultSchema, { paneDir: parsed.paneDir });
       if (parsed.json) printJson(result);
       else {
         const where = result.delivery === 'delivered' ? 'Delivered' : result.delivery === 'queued' ? 'Queued' : 'Could not deliver';
