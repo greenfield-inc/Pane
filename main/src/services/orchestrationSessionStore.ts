@@ -249,14 +249,44 @@ export class OrchestrationSessionStore {
   private loaded = false;
   private data: OrchestrationSessionStoreData = emptyStore();
   private cursors: Record<string, RemoteJournalCursor> = {};
+  /**
+   * The store's own Sessions and each one's text in the file. They are valid and frozen, so `write`
+   * neither checks, copies nor turns into text the ones it gets back unchanged.
+   */
+  private readonly texts = new WeakMap<OrchestrationSessionRecord, string>();
 
   constructor(
     private readonly filePath: string,
   ) {}
 
+  /** A copy of everything, for callers that change it in place. It costs a full copy: to only look, use `look`. */
   read(): OrchestrationSessionStoreData {
     this.ensureLoaded();
     return cloneStore(this.data);
+  }
+
+  /**
+   * The stored data itself, for callers that only read it or build new records from it. It is
+   * frozen all the way down: changing it throws. Agents change state many times a minute, and each
+   * change reads the store several times, so those reads must not copy every Session's history.
+   */
+  look(): Readonly<OrchestrationSessionStoreData> {
+    this.ensureLoaded();
+    if (!Object.isFrozen(this.data)) this.data = this.own(this.data);
+    return this.data;
+  }
+
+  /** `data` as the store keeps it: Sessions it already owns as they are, the others copied, frozen and turned into text. */
+  private own(data: OrchestrationSessionStoreData): OrchestrationSessionStoreData {
+    return deepFreeze({
+      ...data,
+      sessions: data.sessions.map(session => {
+        if (this.texts.has(session)) return session;
+        const owned = deepFreeze(cloneJson(session));
+        this.texts.set(owned, sessionText(owned));
+        return owned;
+      }),
+    });
   }
 
   /**
@@ -277,27 +307,30 @@ export class OrchestrationSessionStore {
 
   /**
    * Validate and atomically publish a complete snapshot. Callers must pass a
-   * newly-created value; the in-memory snapshot is changed only after the
+   * newly-created value, which may hold Sessions from `look` that did not change:
+   * those are saved as they are. The in-memory snapshot is changed only after the
    * rename succeeds so readers never observe a mutation that failed to land.
    */
   write(next: OrchestrationSessionStoreData): void {
     this.ensureLoaded();
     const problems: string[] = [];
-    const validated = sanitizeStore(next, problems);
+    const { sessions, ...envelope } = next;
+    const validated = assembleStore(envelope, sessions, problems, (session, index) =>
+      this.texts.has(session) ? session : sanitizeSession(session, index, problems));
     if (problems.length > 0) throw new Error(`Invalid orchestration Session store write: ${problems.join('; ')}`);
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
-    const remote: Record<string, OrchestrationAssociation[]> = {};
-    const local = {
-      ...validated,
-      sessions: validated.sessions.map(session => {
-        const members = session.associations.filter(association => association.machine);
-        if (members.length > 0) remote[session.id] = members;
-        return { ...session, associations: session.associations.filter(association => !association.machine) };
-      }),
-    };
-    if (Object.keys(remote).length > 0 || fs.existsSync(this.remoteFilePath)) writeAtomically(this.remoteFilePath, { associations: remote, cursors: this.cursors });
-    writeAtomically(this.filePath, local);
-    this.data = cloneStore(validated);
+    const stored = this.own(validated);
+    const remote = remoteMembersOf(stored);
+    if (Object.keys(remote).length > 0 || fs.existsSync(this.remoteFilePath)) writeAtomically(this.remoteFilePath, jsonText({ associations: remote, cursors: this.cursors }));
+    writeAtomically(this.filePath, this.fileText(stored));
+    this.data = stored;
+  }
+
+  /** The file's text, the same as `jsonText` of the whole store, put together from each Session's own. */
+  private fileText(stored: OrchestrationSessionStoreData): string {
+    const texts = stored.sessions.map(session => this.texts.get(session) ?? sessionText(session));
+    // The version comes first, so the first empty list is the Sessions' own.
+    return jsonText({ ...stored, sessions: [] }).replace('"sessions": []', () => texts.length > 0 ? `"sessions": [\n${texts.join(',\n')}\n  ]` : '"sessions": []');
   }
 
   /**
@@ -332,13 +365,8 @@ export class OrchestrationSessionStore {
   saveRemoteCursor(machineId: string, cursor: RemoteJournalCursor): void {
     this.ensureLoaded();
     this.cursors = { ...this.cursors, [machineId]: { ...cursor } };
-    const remote: Record<string, OrchestrationAssociation[]> = {};
-    for (const session of this.data.sessions) {
-      const members = session.associations.filter(association => association.machine);
-      if (members.length > 0) remote[session.id] = members;
-    }
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
-    writeAtomically(this.remoteFilePath, { associations: remote, cursors: this.cursors });
+    writeAtomically(this.remoteFilePath, jsonText({ associations: remoteMembersOf(this.data), cursors: this.cursors }));
   }
 
   /** The remote members' file beside the store. */
@@ -426,10 +454,32 @@ function safeJson(raw: string): JsonValue | undefined {
   }
 }
 
-function writeAtomically(filePath: string, value: OrchestrationSessionStoreData | { associations: Record<string, OrchestrationAssociation[]>; cursors: Record<string, RemoteJournalCursor> }): void {
+/** Each Session's members on other machines, which are saved in their own file. */
+function remoteMembersOf(data: OrchestrationSessionStoreData) {
+  const remote: Record<string, OrchestrationAssociation[]> = {};
+  for (const session of data.sessions) {
+    const members = session.associations.filter(association => association.machine);
+    if (members.length > 0) remote[session.id] = members;
+  }
+  return remote;
+}
+
+function jsonText(value: OrchestrationSessionStoreData | { associations: Record<string, OrchestrationAssociation[]>; cursors: Record<string, RemoteJournalCursor> }): string {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+/** One Session as it stands in the file's list, without its members on other machines. */
+function sessionText(session: OrchestrationSessionRecord): string {
+  const local = { ...session, associations: session.associations.filter(association => !association.machine) };
+  // Every line break in the text is JSON's own layout: one inside a string is written as \n.
+  // Joined, not `replaceAll`: that leaves V8 a string of thousands of pieces, which takes far more memory while kept.
+  return `    ${JSON.stringify(local, null, 2).split('\n').join('\n    ')}`;
+}
+
+function writeAtomically(filePath: string, text: string): void {
   const temporaryPath = `${filePath}.tmp-${process.pid}-${randomUUID()}`;
   try {
-    fs.writeFileSync(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    fs.writeFileSync(temporaryPath, text, { mode: 0o600 });
     fs.renameSync(temporaryPath, filePath);
   } finally {
     if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
@@ -440,19 +490,29 @@ function writeAtomically(filePath: string, value: OrchestrationSessionStoreData 
  * Decodes a store, dropping or repairing each bad entry and describing it in `problems`. The
  * sessions array is taken whatever the version or other envelope fields say.
  */
-function sanitizeStore(value: JsonValue | OrchestrationSessionStoreData, problems: string[]): OrchestrationSessionStoreData {
+function sanitizeStore(value: JsonValue, problems: string[]): OrchestrationSessionStoreData {
   const envelope = decodeOptionalBoundary(value, boundary.jsonObject) ?? {};
+  const entries = decodeOptionalBoundary(envelope.sessions, boundary.array(boundary.json));
+  if (!entries) problems.push('found no sessions array');
+  return assembleStore(envelope, entries ?? [], problems, (entry, index) => sanitizeSession(entry, index, problems));
+}
+
+/** A store from its envelope fields and its Sessions, each checked by `sanitize`; what is wrong with the whole goes in `problems`. */
+function assembleStore<Entry>(
+  envelope: { version?: JsonValue; selectedSessionId?: JsonValue; order?: JsonValue },
+  entries: readonly Entry[],
+  problems: string[],
+  sanitize: (entry: Entry, index: number) => OrchestrationSessionRecord | undefined,
+): OrchestrationSessionStoreData {
   if (envelope.version !== ORCHESTRATION_SESSION_STORE_VERSION) {
     problems.push(`read a store marked version ${JSON.stringify(envelope.version) ?? 'missing'} as version ${ORCHESTRATION_SESSION_STORE_VERSION}`);
   }
-  const entries = decodeOptionalBoundary(envelope.sessions, boundary.array(boundary.json));
-  if (!entries) problems.push('found no sessions array');
   const selectedSessionId = optionalField(envelope.selectedSessionId, boundary.nonEmptyString, 'selectedSessionId', problems);
   const order = optionalField(envelope.order, boundary.array(boundary.nonEmptyString), 'order', problems);
   const sessions: OrchestrationSessionRecord[] = [];
   const ids = new Set<string>();
-  (entries ?? []).forEach((entry, index) => {
-    const session = sanitizeSession(entry, index, problems);
+  entries.forEach((entry, index) => {
+    const session = sanitize(entry, index);
     if (!session) return;
     if (ids.has(session.id)) {
       problems.push(`dropped a duplicate of Session ${session.id}`);
@@ -479,7 +539,7 @@ function optionalField<Value>(value: JsonValue | undefined, schema: BoundarySche
   return decoded;
 }
 
-function sanitizeSession(value: JsonValue, index: number, problems: string[]): OrchestrationSessionRecord | undefined {
+function sanitizeSession(value: JsonValue | OrchestrationSessionRecord, index: number, problems: string[]): OrchestrationSessionRecord | undefined {
   const entry = decodeOptionalBoundary(value, boundary.jsonObject);
   if (!entry) {
     problems.push(`dropped Session entry ${index}: expected an object`);
@@ -585,8 +645,21 @@ function membershipOf(session: OrchestrationSessionRecord): OrchestrationSession
 }
 
 function cloneStore(value: OrchestrationSessionStoreData): OrchestrationSessionStoreData {
+  return cloneJson(value);
+}
+
+function cloneJson<Value extends OrchestrationSessionStoreData | OrchestrationSessionRecord>(value: Value): Value {
   // SAFETY: Store values have just passed the versioned boundary schema and contain JSON data only.
-  return JSON.parse(JSON.stringify(value)) as OrchestrationSessionStoreData;
+  return JSON.parse(JSON.stringify(value)) as Value;
+}
+
+/** Freezes JSON data and everything in it. What counts as frozen already needs nothing: text and numbers, and parts frozen here before. */
+function deepFreeze<Value extends object>(value: Value): Value {
+  if (!Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) deepFreeze(child);
+  }
+  return value;
 }
 
 interface FileSystemError extends Error {

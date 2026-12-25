@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   LEGACY_ORCHESTRATION_SESSION_ID,
   ORCHESTRATION_SESSION_STORE_VERSION,
@@ -420,6 +420,142 @@ describe('OrchestrationSessionStore', () => {
     // SAFETY: the store just wrote this file from a validated OrchestrationSessionStoreData.
     const onDisk = JSON.parse(fs.readFileSync(filePath, 'utf8')) as OrchestrationSessionStoreData;
     expect(onDisk.sessions[0].associations).toEqual([local]);
+  });
+
+  describe('look', () => {
+    const at = '2026-09-16T12:00:00.000Z';
+    const remote = { paneId: 'pane-devbox', panelIds: [], attachedAt: at, machine: { id: 'devbox', label: 'Dev box' } };
+    /** A changed copy of the first Session, the others as the store handed them out. */
+    const withChange = (data: OrchestrationSessionStoreData, change: Partial<OrchestrationSessionRecord>): OrchestrationSessionStoreData =>
+      ({ ...data, sessions: data.sessions.map((session, index) => index === 0 ? { ...session, ...change } : session) });
+
+    it('hands out the stored data without copying it, and refuses changes to it', () => {
+      const store = new OrchestrationSessionStore(createStorePath());
+      store.write(createData());
+
+      const data = store.look();
+      expect(store.look()).toBe(data);
+      expect(() => { data.sessions[0].name = 'Changed'; }).toThrow(TypeError);
+      expect(() => { data.sessions[0].activity.pop(); }).toThrow(TypeError);
+      expect(() => { data.sessions[0].activity[0].message = 'Changed'; }).toThrow(TypeError);
+      expect(() => { data.sessions.pop(); }).toThrow(TypeError);
+      expect(store.read()).toEqual(createData());
+    });
+
+    it('gives each reader of `read` its own copy', () => {
+      const store = new OrchestrationSessionStore(createStorePath());
+      store.write(createData());
+
+      const copy = store.read();
+      copy.sessions[0].activity.push({ id: 'mine', kind: 'updated', message: 'Mine.', at, source: 'user' });
+      copy.sessions[0].name = 'Mine';
+
+      expect(store.read()).toEqual(createData());
+      expect(store.look()).toEqual(createData());
+    });
+
+    it('keeps the Sessions a write leaves alone as they are, and keeps nothing of the caller\'s', () => {
+      const store = new OrchestrationSessionStore(createStorePath());
+      store.write({ version: ORCHESTRATION_SESSION_STORE_VERSION, sessions: [createRecord(), createRecord({ id: 'session-2' })] });
+      const before = store.look();
+      const decisions = ['Ship it.'];
+
+      store.write(withChange(before, { decisions }));
+      decisions.push('Added after the write.');
+
+      const after = store.look();
+      expect(after.sessions[1]).toBe(before.sessions[1]);
+      expect(after.sessions[0].decisions).toEqual(['Ship it.']);
+      expect(before.sessions[0].decisions).toEqual(createRecord().decisions);
+    });
+
+    it('saves the same bytes as writing the whole store at once', () => {
+      const filePath = createStorePath();
+      // Text that looks like the file's own layout, or like a replacement pattern.
+      const awkward = 'Line one\n    "sessions": []\n$& $1 $` “quoted” ─ \u2028 \\n';
+      const sessions = [
+        createRecord({ associations: [{ paneId: 'pane-local', panelIds: ['tab'], attachedAt: at }, remote] }),
+        createRecord({ id: 'session-2', name: awkward, context: awkward, activity: [] }),
+        createRecord({ id: 'session-3' }),
+      ];
+      const store = new OrchestrationSessionStore(filePath);
+      const expectSaved = () => {
+        const { sessions: stored, ...envelope } = store.read();
+        const local = stored.map(session => ({ ...session, associations: session.associations.filter(association => !('machine' in association)) }));
+        const { version, ...rest } = envelope;
+        expect(fs.readFileSync(filePath, 'utf8')).toBe(`${JSON.stringify({ version, sessions: local, ...rest }, null, 2)}\n`);
+        expect(new OrchestrationSessionStore(filePath).read()).toEqual(store.read());
+      };
+
+      store.write({ version: ORCHESTRATION_SESSION_STORE_VERSION, sessions: [] });
+      expectSaved();
+      store.write({ version: ORCHESTRATION_SESSION_STORE_VERSION, sessions, selectedSessionId: 'session-2', order: ['session-3', 'session-1', 'session-2'] });
+      expectSaved();
+      store.write(withChange(store.look(), { nextAction: awkward, updatedAt: at }));
+      expectSaved();
+      expect(store.look().sessions[0].associations).toContainEqual(remote);
+      store.write({ ...store.look(), sessions: [...store.look().sessions].reverse().slice(1) });
+      expectSaved();
+    });
+
+    it('saves every Session it loaded from the file after one of them changes', () => {
+      const filePath = createStorePath();
+      const sessions = [createRecord({ associations: [remote] }), createRecord({ id: 'session-2' }), createRecord({ id: 'session-3', activity: [] })];
+      new OrchestrationSessionStore(filePath).write({ version: ORCHESTRATION_SESSION_STORE_VERSION, sessions });
+
+      const store = new OrchestrationSessionStore(filePath);
+      store.write(withChange(store.look(), { name: 'Renamed' }));
+
+      const expected = [{ ...sessions[0], name: 'Renamed' }, sessions[1], sessions[2]];
+      expect(store.read().sessions).toEqual(expected);
+      expect(new OrchestrationSessionStore(filePath).read().sessions).toEqual(expected);
+    });
+
+    it('turns only the Session that changed into text', () => {
+      const store = new OrchestrationSessionStore(createStorePath());
+      store.write({ version: ORCHESTRATION_SESSION_STORE_VERSION, sessions: [createRecord(), createRecord({ id: 'session-2' })] });
+      const next = withChange(store.look(), { name: 'Renamed' });
+
+      const stringify = vi.spyOn(JSON, 'stringify');
+      store.write(next);
+      const texts = stringify.mock.results.map(result => String(result.value));
+      stringify.mockRestore();
+
+      expect(texts.some(text => text.includes('session-1'))).toBe(true);
+      expect(texts.filter(text => text.includes('session-2'))).toEqual([]);
+    });
+
+    it('still checks a Session that changed, and the whole', () => {
+      const filePath = createStorePath();
+      const store = new OrchestrationSessionStore(filePath);
+      store.write(createData());
+      const before = fs.readFileSync(filePath, 'utf8');
+      const data = store.look();
+
+      expect(() => store.write(withChange(data, { name: '' }))).toThrow('session-1');
+      expect(() => store.write({ ...data, sessions: [...data.sessions, ...data.sessions] })).toThrow('duplicate of Session session-1');
+      expect(() => store.write({ ...data, sessions: [] })).toThrow('missing Session session-1');
+
+      expect(store.look()).toBe(data);
+      expect(fs.readFileSync(filePath, 'utf8')).toBe(before);
+    });
+
+    it('changes nothing in memory when the file could not be replaced', () => {
+      const filePath = createStorePath();
+      const store = new OrchestrationSessionStore(filePath);
+      store.write(createData());
+      const data = store.look();
+      const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('disk full'); });
+
+      expect(() => store.write(withChange(data, { name: 'Not saved' }))).toThrow('disk full');
+      rename.mockRestore();
+
+      expect(store.look()).toBe(data);
+      expect(new OrchestrationSessionStore(filePath).read()).toEqual(createData());
+      expect(fs.readdirSync(path.dirname(filePath))).toEqual(['orchestration-sessions.json']);
+      store.write(withChange(data, { name: 'Saved' }));
+      expect(new OrchestrationSessionStore(filePath).read().sessions[0].name).toBe('Saved');
+    });
   });
 
   it('forgets a remote member once it is detached', () => {
