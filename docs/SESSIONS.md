@@ -1329,13 +1329,13 @@ calls** and list up to 8 fields of its JSON that the agent may see, such as
 - **Only what you asked for counts:** that repository, that branch and that result.
   Only a run started by a push, a schedule, by hand or through GitHub's API counts.
   Runs from forks and pull requests never do, because anyone can cause those.
-- **A call counts once,** also when it is sent again later. A GitHub run that ended
+- **A call counts once,** also when it is sent again within two days. A GitHub run that ended
   over a day ago is refused, as is another app's call signed over 5 minutes ago.
 - **A flood is one run.** Calls within a minute share a run, runs are at least 10
   minutes apart, and calls in between join the next one. Over 60 accepted calls an
   hour or 1 MB a call, Pane refuses them.
 - **Only you turn one on,** change it or make a new secret, and only in Pane's
-  window on that computer. An agent can't, and neither can `runpane`, a phone or a
+  window on that computer. An agent can't, and neither can `runpane`, a browser or a
   linked computer. All of them can pause or delete one, which stops it at once. An
   agent can propose one (`runpane sessions add-trigger --github <owner/name>`): it
   is off, and **Review** in the list shows its message and what it waits for.
@@ -1343,7 +1343,7 @@ calls** and list up to 8 fields of its JSON that the agent may see, such as
   an agent in **Bypass** acts without asking you. The agent may also read more
   outside text by itself, such as a build log, and no wording makes that safe for
   certain. Give this work its own Session, with only the access it needs.
-- **The secret** is kept with your other secrets, encrypted, and is never in the
+- **The secret** is kept where Pane keeps your other secrets, and is never in the
   Session, a log, a message or a sync to another computer. **New address and
   secret** replaces both; the old ones stop at once.
 
@@ -1358,7 +1358,7 @@ came while the agent was busy is kept, also across a restart.
 
 A Session that moves to another computer keeps the trigger, but not its address:
 the trigger arrives paused, and turning it on there makes a new address and
-secret. Phones show the trigger's name but can't set one up.
+secret. The phone app does not show webhook triggers yet.
 
 ## Session Groups
 

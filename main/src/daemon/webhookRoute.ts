@@ -65,9 +65,10 @@ export class WebhookRoute {
       let bytes = 0;
       let pieces = 0;
       const done = (result: Buffer | string) => {
+        // Once: a body that ended also closes, by when others may be read for this address.
+        if (!reading.delete(done)) return;
         clearTimeout(timer);
         request.off('data', onData);
-        reading.delete(done);
         if (reading.size === 0) this.reading.delete(address);
         // Nothing else is read from a caller that was cut off.
         if (typeof result === 'string') request.pause();

@@ -555,7 +555,7 @@ describe('Approvals items, through the registered handlers', () => {
   const launch = { id: 'session-1', name: 'Launch', paneId: 'session-pane' };
   const later = { id: 'session-2', name: 'Later', paneId: 'later-pane' };
   let openSessions = [launch, later];
-  let sessionTriggers: Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string }> }> = [];
+  let sessionTriggers: Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string; at?: string; webhook?: { from: 'github'; repository: string; result: 'failure' } }> }> = [];
   const sessionListeners = new Set<() => void>();
   const sessions = {
     approvalSession: (paneId: string) => paneId === 'session-pane' ? { ...launch, orchestrator: true } : paneId === 'worker' ? launch : undefined,
@@ -590,8 +590,11 @@ describe('Approvals items, through the registered handlers', () => {
     return { configManager, registry, notify: registerNotifyHandlers(ipcMain, services, registry) };
   }
 
-  it('keeps the cards of a tab paused while its Session has a repeating trigger on, and withdraws the cards of any other paused tab', async () => {
-    sessionTriggers = [{ id: 'session-1', triggers: [{ enabled: true, cron: '30 7 * * *' }] }, { id: 'session-2', triggers: [{ enabled: false, cron: '0 9 * * *' }] }];
+  it.each([
+    ['a schedule', { cron: '30 7 * * *' }],
+    ['a webhook', { webhook: { from: 'github' as const, repository: 'octo-org/example-app', result: 'failure' as const } }],
+  ])('keeps the cards of a tab paused while its Session has a repeating trigger on (%s), and withdraws the cards of any other paused tab', async (_name, when) => {
+    sessionTriggers = [{ id: 'session-1', triggers: [{ enabled: true, ...when }] }, { id: 'session-2', triggers: [{ enabled: false, cron: '0 9 * * *' }] }];
     const pane = await startWithSessions();
     vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => ({
       id: panelId, sessionId: panelId.replace(/-tab$/u, ''), type: 'terminal', title: panelId,

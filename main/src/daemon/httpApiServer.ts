@@ -976,7 +976,7 @@ export class PaneRemoteHttpApiServer {
     });
   }
 
-  /** The only unauthenticated route: a one-time QR secret for a client token, behind a lockout. */
+  /** Needs no token, as webhooks don't: a one-time QR secret for a client token, behind a lockout. */
   private async handlePairingExchange(request: IncomingMessage, response: ServerResponse, pairing: PairingRoute): Promise<void> {
     if (request.method !== 'POST') {
       this.writeMethodNotAllowed(response, 'POST');

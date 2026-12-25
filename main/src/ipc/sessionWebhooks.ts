@@ -35,15 +35,17 @@ export function registerSessionWebhookHandlers(ipcMain: Pick<IpcMain, 'handle'>,
     const input = decodeBoundary(request, saveTriggerSchema);
     const secret = decodeBoundary(typed, secretSchema)?.trim() || undefined;
     if (!input.webhook) throw new PaneError('ERR_TRIGGER_WEBHOOK', 'Say what the webhook trigger waits for. Nothing was saved.', 'Pick GitHub or another app.');
+    const wasOn = input.id !== undefined && (await manager.get(selector)).triggers?.find(item => item.id === input.id)?.enabled === true;
     const { trigger } = await manager.saveTrigger(selector, input, 'user', { window: true });
     const { webhook } = trigger;
-    // Paused, it needs no address yet.
-    if (!webhook || (!trigger.enabled && !secret) || (!secret && await webhooks.isReady(trigger.id, webhook))) return { triggerId: trigger.id };
     try {
+      // Paused, it needs no address yet.
+      if (!webhook || (!trigger.enabled && !secret) || (!secret && await webhooks.isReady(trigger.id, webhook))) return { triggerId: trigger.id };
       return { triggerId: trigger.id, link: await webhooks.renew(trigger.id, webhook, secret) };
     } catch (error) {
-      // A new one whose secret could not be kept is not left behind for the next try to add a second.
+      // Its secret could not be kept: a new one is not left behind for the next try to add a second, and no other is left on without an address.
       if (!input.id) await manager.deleteTrigger(selector, trigger.id, 'user');
+      else if (trigger.enabled && !wasOn) await manager.saveTrigger(selector, { ...input, enabled: false }, 'user', { window: true });
       throw error;
     }
   }));

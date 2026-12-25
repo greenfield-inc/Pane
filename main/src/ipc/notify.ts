@@ -396,7 +396,7 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
     remoteMember?(paneId: string): { machine: { id: string; label: string } } | undefined;
     approvalSession(paneId: string, panelId?: string): NotifySession | undefined;
     approvalSessionRecord(sessionId: string): { name: string; paneId: string; archived: boolean } | undefined;
-    triggers?(): Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string }> }>;
+    triggers?(): Array<{ id: string; triggers: Array<{ enabled: boolean; at?: string }> }>;
     on(event: 'changed', listener: () => void): void;
     off(event: 'changed', listener: () => void): void;
   };
@@ -799,7 +799,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     if (!change.paused) return;
     // A Session put away with a repeating trigger on keeps its cards: its next run reads the answers.
     const repeating = new Set(services.orchestrationSessionManager?.triggers?.()
-      .filter(session => session.triggers.some(trigger => trigger.enabled && trigger.cron !== undefined)).map(session => session.id));
+      .filter(session => session.triggers.some(trigger => trigger.enabled && trigger.at === undefined)).map(session => session.id));
     const triggersOn = (panelId: string) => {
       const paneId = panelManager.getPanel(panelId)?.sessionId;
       const sessionId = paneId && services.orchestrationSessionManager?.approvalSession(paneId)?.id;

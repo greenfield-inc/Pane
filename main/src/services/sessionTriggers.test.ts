@@ -171,6 +171,28 @@ describe('a webhook trigger', () => {
     expect(sent).toEqual(['s1']);
   });
 
+  it('paused or changed while its run went out, has the run on record as sent, and keeps the gap after it', async () => {
+    const session = { name: 'Docs', agent: 'claude' as const, triggers: [] };
+    const other = { ...webhook, repository: 'octo-org/another' };
+    const changes: Array<(current: SessionTrigger) => SessionTrigger> = [
+      pausedTrigger,
+      current => savedTrigger('w1', { name: current.name, prompt: current.prompt, webhook: other, compact: false, enabled: true }, current, session, at(15, 7, 30)),
+    ];
+    for (const change of changes) {
+      let settle: (send: TriggerSend) => void = () => undefined;
+      const fixture = setupRunner([hook({ waiting: { at: iso(at(15, 7, 29)), calls: [call('1')] } })], [new Promise<TriggerSend>(resolve => { settle = resolve; })]);
+      const pass = fixture.pass();
+      await Promise.resolve();
+      fixture.session.triggers = fixture.session.triggers.map(change);
+      expect(fixture.session.triggers[0]).toMatchObject({ runs: [{ status: 'skipped' }] });
+      expect(fixture.session.triggers[0].waiting).toBeUndefined();
+      settle({ state: 'sent' });
+      await pass;
+      expect(fixture.session.triggers[0]).toMatchObject({ calledRunAt: iso(at(15, 7, 30)), sentRuns: 1, runs: [{ at: iso(at(15, 7, 29)), status: 'ok' }] });
+      expect(fixture.session.triggers[0].runs).toHaveLength(1);
+    }
+  });
+
   it('is not held up by a clock that was wrong', async () => {
     const month = 30 * 24 * 60 * MINUTE;
     expect(withWebhookCall(hook({ calledRunAt: iso(at(15, 7, 30) + month) }), call('1'), at(15, 7, 30)).waiting?.after).toBe(iso(at(15, 7, 40)));

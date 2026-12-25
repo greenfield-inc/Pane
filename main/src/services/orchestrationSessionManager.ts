@@ -992,7 +992,11 @@ export class OrchestrationSessionManager extends EventEmitter {
         else delete nextRecord.agentProfile;
       }
       // Restore here: a Session that moved away runs here again, so it is no longer marked moved.
-      if (input.archived === false && nextRecord.move?.state === 'moved') delete nextRecord.move;
+      if (input.archived === false && nextRecord.move?.state === 'moved') {
+        delete nextRecord.move;
+        // Its webhooks' addresses and secrets were cleared as it left: turning one on makes new ones.
+        if (nextRecord.triggers) nextRecord.triggers = nextRecord.triggers.map(trigger => trigger.webhook ? pausedTrigger(trigger) : trigger);
+      }
       if (nextRecord.move && nextRecord.move.state !== 'moved' && input.archived !== undefined) {
         throw new PaneError('ERR_SESSION_MOVING', `Session ${current.name} is ${nextRecord.move.state === 'arriving' ? `arriving from ${nextRecord.move.machine}` : `moving to ${nextRecord.move.machine}`}, so it can't be archived or restored now.`, 'Wait for the move to finish.');
       }

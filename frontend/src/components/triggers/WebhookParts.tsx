@@ -112,9 +112,9 @@ function AddressField({ at, action, autoFocus }: { at: WebhookAddress | null; ac
 }
 
 /** A saved webhook trigger's address, and a new one with a new secret. `status` is null until it is read. */
-export function SavedAddress({ place, id, from, status, secret, onSecret, onLink, onError }: {
-  place: TriggerPlace; id: string; from: SessionWebhook['from']; status: SessionWebhookStatus | null; secret: string;
-  onSecret: (secret: string) => void; onLink: (link: SessionWebhookLink) => void; onError: (error: string | null) => void;
+export function SavedAddress({ place, id, from, status, secret, blocked, onSecret, onLink, onTurnOn, onError }: {
+  place: TriggerPlace; id: string; from: SessionWebhook['from']; status: SessionWebhookStatus | null; secret: string; blocked: boolean;
+  onSecret: (secret: string) => void; onLink: (link: SessionWebhookLink) => void; onTurnOn: () => void; onError: (error: string | null) => void;
 }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -125,20 +125,22 @@ export function SavedAddress({ place, id, from, status, secret, onSecret, onLink
     onError(error);
     if (saved) onLink(saved);
   };
-  const moved = status?.ready === false;
-  const make = (label: string) => <Button size="sm" variant="secondary" autoFocus={asking} disabled={busy || secretTooShort(secret)} onClick={() => void renew()}>{label}</Button>;
+  // Such as for a Session that moved here, which leaves its addresses behind.
+  const none = status?.ready === false;
   return (
     <div className="flex flex-col gap-3" data-testid="trigger-address">
-      {!moved && <AddressField at={status} action={!asking && <button type="button" className={QUIET} disabled={!status} onClick={() => setAsking(true)}>New address and secret</button>} />}
-      {(moved || asking) && (
+      {!none && <AddressField at={status} action={!asking && <button type="button" className={QUIET} disabled={!status} onClick={() => setAsking(true)}>New address and secret</button>} />}
+      {(none || asking) && (
         <div className="needs-full-access flex flex-col gap-3">
           {from === 'signed' && <SenderSecret secret={secret} onSecret={onSecret} />}
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm text-text-secondary">
-            <p>{moved ? 'This Session moved here, so it needs a new address.' : 'The old address stops working at once.'}</p>
-            <div className="flex items-center gap-2">
-              {make(moved ? 'New address and secret' : 'Make new')}
-              {!moved && <Button size="sm" variant="ghost" onClick={() => { setAsking(false); onSecret(''); }}>Keep</Button>}
-            </div>
+            <p>{none ? 'It has no address on this computer yet.' : 'The old address stops working at once.'}</p>
+            {none ? <Button size="sm" variant="secondary" disabled={blocked} onClick={onTurnOn}>Create address</Button> : (
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="secondary" autoFocus disabled={busy || secretTooShort(secret)} onClick={() => void renew()}>Make new</Button>
+                <Button size="sm" variant="ghost" onClick={() => { setAsking(false); onSecret(''); }}>Keep</Button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -163,7 +165,7 @@ export function CallsFold({ calls, zone }: { calls: WebhookCall[] | undefined; z
 const Named = ({ children }: { children: ReactNode }) => <span className="font-medium text-text-primary">{children}</span>;
 
 /** In the form's place right after an address was made: where to paste it, and the secret, which is never shown again. */
-export function ConnectWebhook({ connect: { from, name, link }, expanded, onDone, onClose }: { connect: NonNullable<TriggerOnce['connect']>; expanded: boolean; onDone: () => void; onClose: () => void }) {
+export function ConnectWebhook({ connect: { from, name, link, paused }, expanded, onDone, onClose }: { connect: NonNullable<TriggerOnce['connect']>; expanded: boolean; onDone: () => void; onClose: () => void }) {
   const steps = from === 'github' ? [
     <>In the repository on GitHub, open <Named>Settings › Webhooks › Add webhook</Named>.</>,
     <>Paste the address into <Named>Payload URL</Named> and the secret into <Named>Secret</Named>.</>,
@@ -181,9 +183,10 @@ export function ConnectWebhook({ connect: { from, name, link }, expanded, onDone
         <AddressField at={link} autoFocus />
         {link.secret && (
           <CopyField label="Secret" value={link.secret} autoFocus={!link.address}>
-            <p className="text-sm text-text-secondary">Shown only now. Pane keeps it encrypted; if you lose it, make a new one.</p>
+            <p className="text-sm text-text-secondary">Shown only now. If you lose it, make a new one.</p>
           </CopyField>
         )}
+        {paused && <p role="note" className="text-sm text-status-warning-on-tint">This trigger is paused, so every call is refused until you turn it on.</p>}
         <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-sm text-text-secondary marker:text-text-tertiary">
           {steps.map((step, index) => <li key={index} className="pl-1">{step}</li>)}
         </ol>

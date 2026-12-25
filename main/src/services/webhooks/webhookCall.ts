@@ -11,7 +11,9 @@ const MAX_AHEAD_MS = 60 * 60_000;
 /** Remember an accepted call for longer than any copy of it could still pass the age checks. */
 export const WEBHOOK_REMEMBER_MS = 2 * GITHUB_MAX_AGE_MS;
 
-const STANDARD_SECRET_PREFIX = 'whsec_';
+/** A Standard Webhooks secret, `whsec_` and base64. Some senders show it with the signature's version in front. */
+const STANDARD_SECRET = /^(?:v1,)?whsec_(.*)$/s;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /** What a call turned out to be, once its signature held. `key` names what it reports, however often it is sent. */
 export type WebhookReading =
@@ -30,17 +32,23 @@ export function isSignedCall(from: SessionWebhook['from'], secret: string, heade
   const id = single(headers['webhook-id']);
   const time = single(headers['webhook-timestamp']);
   if (!/^[\x21-\x7e]{1,256}$/.test(id) || !/^\d{1,12}$/.test(time)) return false;
-  const expected = createHmac('sha256', standardKey(secret)).update(`${id}.${time}.`).update(body).digest();
+  const expected = standardKeys(secret).map(key => createHmac('sha256', key).update(`${id}.${time}.`).update(body).digest());
   // A sender that is changing its secret signs with both, so any one may match.
   return single(headers['webhook-signature']).split(' ').slice(0, 10).some(signature => {
     const sent = signature.startsWith('v1,') ? Buffer.from(signature.slice(3), 'base64') : null;
-    return sent?.length === expected.length && timingSafeEqual(sent, expected);
+    return expected.some(right => sent?.length === right.length && timingSafeEqual(sent, right));
   });
 }
 
-/** The key bytes in a Standard Webhooks secret: base64 after `whsec_`, else the text itself. */
-function standardKey(secret: string): Buffer {
-  return secret.startsWith(STANDARD_SECRET_PREFIX) ? Buffer.from(secret.slice(STANDARD_SECRET_PREFIX.length), 'base64') : Buffer.from(secret);
+/**
+ * What a sender may have signed with: the bytes in a secret that starts with `whsec_`. Without that, senders
+ * differ: some sign with the text itself, others show only the base64 of the bytes.
+ */
+function standardKeys(secret: string): Buffer[] {
+  const encoded = STANDARD_SECRET.exec(secret)?.[1];
+  if (encoded !== undefined) return [Buffer.from(encoded, 'base64')];
+  const decoded = BASE64.test(secret) ? Buffer.from(secret, 'base64') : Buffer.alloc(0);
+  return [Buffer.from(secret), ...(decoded.length >= WEBHOOK_SECRET_MIN_LENGTH ? [decoded] : [])];
 }
 
 /**
@@ -49,9 +57,9 @@ function standardKey(secret: string): Buffer {
  */
 export function secretProblem(from: SessionWebhook['from'], secret: string): string | null {
   if (secret.length < WEBHOOK_SECRET_MIN_LENGTH) return `A webhook's secret needs at least ${WEBHOOK_SECRET_MIN_LENGTH} characters.`;
-  const encoded = from === 'signed' && secret.startsWith(STANDARD_SECRET_PREFIX) ? secret.slice(STANDARD_SECRET_PREFIX.length) : null;
+  const encoded = from === 'signed' ? STANDARD_SECRET.exec(secret)?.[1] : undefined;
   const whole = /^[\x20-\x7e]+$/.test(secret) && new Set(secret).size >= 6
-    && (encoded === null || (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) && standardKey(secret).length >= WEBHOOK_SECRET_MIN_LENGTH));
+    && (encoded === undefined || (BASE64.test(encoded) && Buffer.from(encoded, 'base64').length >= WEBHOOK_SECRET_MIN_LENGTH));
   return whole ? null : 'This is not a whole secret; part of it looks hidden.';
 }
 

@@ -9,6 +9,7 @@ import {
   type SessionWebhook, type SessionWebhookEvent, type SessionWebhookLink, type SessionWebhookStatus, type WebhookAddress, type WebhookCall, type WebhookOutcome,
 } from '../../../../shared/types/sessionWebhook';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { KeychainItemMissing } from '../keychain';
 import type { SecretValueBackend } from '../paneSecrets';
 import { WEBHOOK_REMEMBER_MS, isSignedCall, readWebhookCall, secretProblem } from './webhookCall';
 
@@ -113,6 +114,8 @@ export class SessionWebhooks {
         // A new secret may have been made during the read.
         if (!this.links.has(id)) this.keep(id, link);
       } catch (error) {
+        // None was ever made here, such as for a trigger an agent proposed: turning it on makes one.
+        if (error instanceof KeychainItemMissing) continue;
         this.unread.set(id, reasonOf(error));
         this.deps.log?.(`[Webhooks] Could not read the secret of trigger ${id}, so its calls are refused: ${reasonOf(error)}`);
       }

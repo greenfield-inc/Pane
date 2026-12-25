@@ -4648,6 +4648,44 @@ test('a webhook an agent proposed is turned on only from its form, and one from 
   expect((await triggerSaves(page)).at(-1)).toEqual(['save-webhook', expect.objectContaining({ name: 'Look at the order', webhook: { from: 'signed', fields: ['type', 'data.status'] } }), 'a made-up secret of the sender']);
 });
 
+test('a webhook without an address here gets one as it is turned on, and Save keeps a new secret of the sender', async ({ page }) => {
+  await installSessionsFixture(page, [{ ...sessionFixture('alpha', 'Alpha', '', '', '2026-09-16T12:00:00.000Z'), triggers: [
+    triggerFixture('m1', 'CI broke on main', { ...WEBHOOK_FIELDS, webhook: CI_WEBHOOK, enabled: false }),
+    triggerFixture('w1', 'New order', { ...WEBHOOK_FIELDS, webhook: { from: 'signed', fields: ['type'] }, enabled: false }),
+  ] }], [], { webhooks: { w1: [] } });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('session-trigger').press('Enter');
+  const rows = page.getByRole('dialog', { name: 'Triggers' }).getByTestId('trigger-row');
+  const form = page.getByRole('dialog', { name: 'Edit trigger' });
+
+  // As after a move here: the button turns it on, so what the next screen says to expect is so.
+  await rows.nth(0).getByRole('button', { name: /^CI broke on main/ }).click();
+  await expect(form).toContainText('It has no address on this computer yet.');
+  await form.getByRole('button', { name: 'Create address' }).click();
+  const github = page.getByRole('dialog', { name: 'Connect GitHub' });
+  await expect(github.getByRole('textbox', { name: 'Secret' })).toBeVisible();
+  await expect(github).not.toContainText('paused');
+  expect(await triggerSaves(page)).toEqual([['save-webhook', expect.objectContaining({ id: 'm1', enabled: true })]]);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(rows.nth(0).getByRole('switch')).toBeChecked();
+
+  // A new address for a paused one says that calls are refused.
+  await rows.nth(1).getByRole('button', { name: /^New order/ }).click();
+  await form.getByRole('button', { name: 'New address and secret' }).click();
+  await form.getByRole('button', { name: 'Make new' }).click();
+  const sender = page.getByRole('dialog', { name: 'Connect the sender' });
+  await expect(sender).toContainText('This trigger is paused, so every call is refused until you turn it on.');
+  await page.getByRole('button', { name: 'Done' }).click();
+
+  // Typed, then Save instead of Make new: the secret is not dropped.
+  await rows.nth(1).getByRole('button', { name: /^New order/ }).click();
+  await form.getByRole('button', { name: 'New address and secret' }).click();
+  await form.getByLabel('The sender’s secret').fill('a new made-up secret of the sender');
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  expect((await triggerSaves(page)).at(-1)).toEqual(['save-webhook', expect.objectContaining({ id: 'w1', enabled: false }), 'a new made-up secret of the sender']);
+});
+
 test('where webhooks can\'t be set up, one can be read, paused and deleted, and a new trigger offers none', async ({ page }) => {
   await installSessionsFixture(page, [{ ...sessionFixture('alpha', 'Alpha', '', '', '2026-09-16T12:00:00.000Z'), triggers: [
     triggerFixture('w1', 'CI broke on main', { ...WEBHOOK_FIELDS, webhook: CI_WEBHOOK }),

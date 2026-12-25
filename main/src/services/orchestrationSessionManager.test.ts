@@ -3785,6 +3785,17 @@ describe('OrchestrationSessionManager', () => {
     expect(fixture.manager.webhookTriggerIds()).not.toContain(trigger.id);
   });
 
+  it('restores a Session that moved away with its webhook off, for its address and secret were cleared', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Went and came back' });
+    const selector = { sessionId: named.session.id };
+    const { trigger } = await fixture.manager.saveTrigger(selector, { name: 'Deploys', prompt: 'Look.', webhook: { from: 'signed', fields: [] }, compact: false, enabled: true }, 'user', { window: true });
+    await fixture.manager.setMoveMark(named.session.id, { state: 'moved', machine: 'Studio Mac', moveId: 'm1', at: new Date().toISOString() });
+    expect(fixture.manager.webhookTriggerIds()).not.toContain(trigger.id);
+    const restored = await fixture.manager.update(selector, { archived: false });
+    expect(restored.triggers).toMatchObject([{ id: trigger.id, enabled: false }]);
+  });
+
   it('looks up a webhook\'s trigger without copying every Session, and finds none that is archived or moving', async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Called often' });

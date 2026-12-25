@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionTrigger } from '../../../shared/types/sessionTrigger';
 import type { SessionWebhook } from '../../../shared/types/sessionWebhook';
 import { createDefaultRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
+import { KeychainItemMissing } from '../services/keychain';
 import type { SecretValueBackend } from '../services/paneSecrets';
 import { SessionWebhooks } from '../services/webhooks/sessionWebhooks';
 import { NOW, REPOSITORY, bytes, githubHeaders, githubRun, standardHeaders } from '../services/webhooks/webhookFixtures';
@@ -267,6 +268,27 @@ describe('a flood', () => {
     expect((await at.status()).calls).toContainEqual(expect.objectContaining({ outcome: 'refused', detail: 'Too many calls at once', count: 2 }));
   });
 
+  it('that has ended does not lift the limit for the ones after it when it closes', async () => {
+    const refused: string[] = [];
+    const route = new WebhookRoute({ has: async () => true, receive: () => new Promise(() => undefined), refuse: (_address, detail) => { refused.push(detail); } });
+    const open = async () => {
+      const request = new http.IncomingMessage(new net.Socket());
+      request.method = 'POST';
+      void route.handle(request, new http.ServerResponse(request), `/hooks/${'A'.repeat(43)}`);
+      await new Promise(resolve => setImmediate(resolve));
+      return request;
+    };
+    const first = await open();
+    first.push(null);
+    await new Promise(resolve => setImmediate(resolve));
+    const open9 = [await open()];
+    first.destroy();
+    await new Promise(resolve => setImmediate(resolve));
+    for (let count = 0; count < 8; count++) open9.push(await open());
+    expect(refused).toEqual(['Too many calls at once']);
+    for (const request of open9) request.destroy();
+  });
+
   it('of tiny pieces is put together as it was sent, also when it is long', async () => {
     const at = await setup();
     const body = bytes({ ...githubRun(), padding: 'é'.repeat(150_000) });
@@ -321,7 +343,7 @@ describe('the secret', () => {
   it('that can’t be read refuses every call and says so, and a broken call record starts again without losing the address', async () => {
     const at = await setup();
     const saved = at.secrets.saved.get('webhook:t1') ?? '';
-    at.secrets.saved.clear();
+    at.secrets.saved.set('webhook:t1', 'not what Pane wrote');
     at.restart();
     expect(answerOf(await at.call())).toEqual(NOT_FOUND);
     expect(await at.status()).toMatchObject({ ready: true, address: null, unreachable: expect.stringContaining('can’t read') });
@@ -334,6 +356,11 @@ describe('the secret', () => {
     at.restart();
     expect((await at.call(githubRun({ id: 5 }))).status).toBe(202);
     expect(fs.existsSync(path.join(folder, 'webhook-calls.json.unreadable'))).toBe(true);
+
+    // With no secret at all, as for a proposal nobody turned on, there is nothing to unlock: turning it on makes one.
+    at.secrets.read = async () => { throw new KeychainItemMissing('No value is stored for it on this host'); };
+    at.restart();
+    expect(await at.status()).toMatchObject({ ready: false, address: null });
   });
 
   it('typed by the person must be long enough, and is not shown back', async () => {

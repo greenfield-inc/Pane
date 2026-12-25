@@ -230,7 +230,7 @@ export function fileSecretBackend(filePath: string, encryption: SecretEncryption
     storage: () => ({ kind: 'file', encrypted: encryption.available() }),
     read: key => serial(async () => {
       const entry = (await load()).values[key];
-      if (!entry) throw new Error('No value is stored for it on this host');
+      if (!entry) throw new KeychainItemMissing('No value is stored for it on this host');
       return entry.encrypted ? await encryption.decrypt(Buffer.from(entry.data, 'base64')) : entry.data;
     }),
     write: (key, value) => serial(async () => {

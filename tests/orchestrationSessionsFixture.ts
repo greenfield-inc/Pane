@@ -565,7 +565,7 @@ export async function installSessionsFixture(
       saveWebhook: async (selector: Selector, input: SessionTriggerInput & { id?: string }, secret?: string) => {
         triggerSaves.push(secret === undefined ? ['save-webhook', clone(input)] : ['save-webhook', clone(input), secret]);
         const triggerId = saveTriggerRecord(selector, input);
-        return success(webhookAddresses.has(triggerId) ? { triggerId } : { triggerId, link: newWebhookLink(triggerId, secret) });
+        return success(webhookAddresses.has(triggerId) && secret === undefined ? { triggerId } : { triggerId, link: newWebhookLink(triggerId, secret) });
       },
       webhookStatus: async (_selector: Selector, id: string) => {
         const count = webhookAddresses.get(id);

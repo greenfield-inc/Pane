@@ -265,7 +265,7 @@ export function useWebhookStatus({ sessionId, machineId }: TriggerPlace, id: str
  */
 export interface TriggerOnce {
   secret: string;
-  connect: { from: SessionWebhook['from']; name: string; link: SessionWebhookLink } | null;
+  connect: { from: SessionWebhook['from']; name: string; link: SessionWebhookLink; paused?: boolean } | null;
 }
 
 /**

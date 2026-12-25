@@ -35,6 +35,11 @@ describe('a call’s signature', () => {
     expect(isSignedCall('signed', secret, { ...headers, 'webhook-id': 'msg_2' }, body)).toBe(false);
     expect(isSignedCall('signed', secret, { ...headers, 'webhook-timestamp': String(NOW / 1000 + 60) }, body)).toBe(false);
     expect(isSignedCall('signed', secret, { 'webhook-signature': headers['webhook-signature'] }, body)).toBe(false);
+    // The same secret as other senders show it, and one that is only text.
+    const base64 = secret.slice('whsec_'.length);
+    for (const shown of [`v1,${secret}`, base64]) expect(isSignedCall('signed', shown, headers, body)).toBe(true);
+    for (const text of ['a plain secret of the sender', base64]) expect(isSignedCall('signed', text, standardHeaders(body, text), body)).toBe(true);
+    expect(isSignedCall('signed', 'whsec_AAAA', headers, body)).toBe(false);
     // A GitHub signature on a trigger for another app, and the other way round.
     expect(isSignedCall('signed', GITHUB_SECRET, githubHeaders(body), body)).toBe(false);
     expect(isSignedCall('github', secret, headers, body)).toBe(false);

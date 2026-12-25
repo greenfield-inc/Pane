@@ -92,6 +92,9 @@ export function savedTrigger(
   // A time already past goes out now: what was due counts from just before it.
   const countedTo = !restarts ? previous.countedTo : new Date(at !== undefined ? Math.min(now, at - 1) : now).toISOString();
   const by = previous?.setBy ?? setBy;
+  // A one-time trigger given a new time no longer goes at the old one, nor a webhook for calls it no longer waits for; Send now's run still does.
+  const waiting = previous?.waiting;
+  const goes = waiting && ((previous.at === atText && sameCalls) || waiting.manual);
   const sameStops = !previous || (stops.limit === previous.limit && stops.until === previous.until);
   const saved: SessionTrigger = {
     id, name, prompt,
@@ -108,9 +111,8 @@ export function savedTrigger(
     // A webhook saved again, or turned off and on, keeps its gap between runs; calls it no longer waits for go.
     ...(webhook && previous?.calledRunAt && { calledRunAt: previous.calledRunAt }),
     ...(webhook && sameCalls && previous?.unsent && { unsent: previous.unsent }),
-    // A one-time trigger given a new time no longer goes at the old one; Send now's run still does.
-    ...(previous?.waiting && ((previous.at === atText && sameCalls) || previous.waiting.manual) && { waiting: previous.waiting }),
-    runs: previous?.runs ?? [],
+    ...(goes && { waiting }),
+    runs: waiting && !goes && !sameCalls ? withRun(previous, { at: waiting.at, status: 'skipped', detail: 'What it waits for changed before it was sent' }).runs : previous?.runs ?? [],
     ...(by && { setBy: sameStops ? by : { ...by, stops: undefined } }),
   };
   return input.enabled ? saved : pausedTrigger(saved);
@@ -235,6 +237,12 @@ function sent(trigger: SessionTrigger, now: number, machine: string): SessionTri
   return trigger.limit !== undefined && sentRuns >= trigger.limit ? stoppedTrigger(counted, { at: new Date(now).toISOString(), by: 'limit' }) : counted;
 }
 
+/** A webhook's run that went out while its trigger was paused or changed: it was sent after all, and what waits by now stays. */
+function sentMeanwhile(current: SessionTrigger, waiting: SessionTriggerWaiting, now: number, machine: string): SessionTrigger {
+  const done = sent({ ...current, waiting, runs: current.runs.filter(run => run.at !== waiting.at) }, now, machine);
+  return { ...done, calledRunAt: new Date(now).toISOString(), ...(current.waiting && (done.enabled || current.waiting.manual) && { waiting: current.waiting }) };
+}
+
 function sentRun(trigger: SessionTrigger, now: number, machine: string): SessionTrigger {
   const how = trigger.waiting?.compactedAt ? 'Compacted, then sent' : 'Sent';
   const late = trigger.waiting?.late;
@@ -329,7 +337,8 @@ export class SessionTriggerRunner {
       else this.started.add(run);
     }
     // The run may have been replaced, paused or deleted while this one was going out.
-    const advance = (change: (current: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent) => this.host.advance(session.id, trigger.id, current => current.waiting?.at === waiting.at ? change(current) : current, sent);
+    const advance = (change: (current: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent, otherwise = (current: SessionTrigger) => current) =>
+      this.host.advance(session.id, trigger.id, current => current.waiting?.at === waiting.at ? change(current) : otherwise(current), sent);
     // Marks the run as it is by now: a webhook's calls may have joined it.
     const mark = (fields: Partial<SessionTriggerWaiting>) => advance(current => current.waiting ? { ...current, waiting: { ...current.waiting, ...fields } } : current);
     const soon = result.state !== 'busy' || waiting.compactedAt !== undefined || this.started.has(run);
@@ -359,6 +368,7 @@ export class SessionTriggerRunner {
       text, at: new Date(this.now()).toISOString(), setBy: setBy.by, setAt: setBy.at,
       ...(setBy.agent && { agent: setBy.agent }), ...(trigger.at === undefined && { name: trigger.name }),
     };
-    await advance(current => current.at !== undefined ? null : ended(current, item => sent(item, this.now(), this.host.machine)), note);
+    await advance(current => current.at !== undefined ? null : ended(current, item => sent(item, this.now(), this.host.machine)), note,
+      current => current.webhook ? sentMeanwhile(current, waiting, this.now(), this.host.machine) : current);
   }
 }

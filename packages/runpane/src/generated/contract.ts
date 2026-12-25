@@ -7659,7 +7659,7 @@ const CONTRACT_SECTION_13 = {
       "",
       "Options:",
       "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
-      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at or --cron.",
+      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at, --cron or --github.",
       "  --name <name>                  A repeating trigger's name; each in a Session is different. A one-time trigger is named from its message unless given one.",
       "  --cron <expr>                  Repeats: five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart.",
       "  --message <text>               The message to send, as you would type it in the chat: @path and /skill work as there.",
@@ -7667,8 +7667,8 @@ const CONTRACT_SECTION_13 = {
       "  --compact                      Send /compact and wait for it before each message. Claude and Codex Sessions only.",
       "  --compact-message <text>       What the compaction should keep, with --compact. Claude Sessions only.",
       "  --github <owner/name>          Proposes a trigger for each GitHub workflow that fails on this repository's default branch. It stays off until the person turns it on in Pane, on the computer that runs the Session. Pass --at, --cron or --github.",
-      "  --times <n>                    Stops the trigger after this many runs were sent, with --cron. Skipped and failed runs and Run now do not count.",
-      "  --until <words>                Stops the trigger when the agent says this is so, with --cron: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it.",
+      "  --times <n>                    Stops the trigger after this many runs were sent, with --cron or --github. Skipped and failed runs and Run now do not count.",
+      "  --until <words>                Stops the trigger when the agent says this is so, with --cron or --github: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
@@ -10425,7 +10425,7 @@ const CONTRACT_SECTION_13 = {
       "",
       "Options:",
       "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
-      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at or --cron.",
+      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at, --cron or --github.",
       "  --name <name>                  A repeating trigger's name; each in a Session is different. A one-time trigger is named from its message unless given one.",
       "  --cron <expr>                  Repeats: five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart.",
       "  --message <text>               The message to send, as you would type it in the chat: @path and /skill work as there.",
@@ -10433,8 +10433,8 @@ const CONTRACT_SECTION_13 = {
       "  --compact                      Send /compact and wait for it before each message. Claude and Codex Sessions only.",
       "  --compact-message <text>       What the compaction should keep, with --compact. Claude Sessions only.",
       "  --github <owner/name>          Proposes a trigger for each GitHub workflow that fails on this repository's default branch. It stays off until the person turns it on in Pane, on the computer that runs the Session. Pass --at, --cron or --github.",
-      "  --times <n>                    Stops the trigger after this many runs were sent, with --cron. Skipped and failed runs and Run now do not count.",
-      "  --until <words>                Stops the trigger when the agent says this is so, with --cron: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it.",
+      "  --times <n>                    Stops the trigger after this many runs were sent, with --cron or --github. Skipped and failed runs and Run now do not count.",
+      "  --until <words>                Stops the trigger when the agent says this is so, with --cron or --github: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
@@ -33167,7 +33167,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--at",
           "value": "<time>",
           "required": false,
-          "description": "When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at or --cron."
+          "description": "When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at, --cron or --github."
         },
         {
           "name": "--name",
@@ -33214,13 +33214,13 @@ const CONTRACT_SECTION_17 = {
           "name": "--times",
           "value": "<n>",
           "required": false,
-          "description": "Stops the trigger after this many runs were sent, with --cron. Skipped and failed runs and Run now do not count."
+          "description": "Stops the trigger after this many runs were sent, with --cron or --github. Skipped and failed runs and Run now do not count."
         },
         {
           "name": "--until",
           "value": "<words>",
           "required": false,
-          "description": "Stops the trigger when the agent says this is so, with --cron: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it."
+          "description": "Stops the trigger when the agent says this is so, with --cron or --github: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it."
         },
         {
           "name": "--json",

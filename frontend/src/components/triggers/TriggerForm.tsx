@@ -124,7 +124,7 @@ export function TriggerForm({ session, place, trigger, host, expanded, secret, o
       ...(compactMessage.trim() && { compactMessage }),
     };
     const nameOrFirst = name.trim() || triggerNameFrom(prompt);
-    if (webhook) return saveWebhook(place, { ...input, name: nameOrFirst, webhook }, typesSecret || status?.ready === false ? secret.trim() || undefined : undefined);
+    if (webhook) return saveWebhook(place, { ...input, name: nameOrFirst, webhook }, webhook.from === 'signed' ? secret.trim() || undefined : undefined);
     const { cron, at } = when.reading!;
     return { error: await saveTrigger(place, {
       ...input,
@@ -147,10 +147,10 @@ export function TriggerForm({ session, place, trigger, host, expanded, secret, o
     setError(failure);
     if (failure) return;
     forgetTriggerDraft(place, trigger?.id ?? NEW_TRIGGER);
-    if (saved?.link) showLink(saved.link);
+    if (saved?.link) showLink(saved.link, enabled);
     else onDone();
   };
-  const showLink = (link: SessionWebhookLink) => { if (webhook) onOnce({ secret: '', connect: { from: webhook.from, name: name.trim() || triggerNameFrom(prompt), link } }); };
+  const showLink = (link: SessionWebhookLink, on: boolean) => { if (webhook) onOnce({ secret: '', connect: { from: webhook.from, name: name.trim() || triggerNameFrom(prompt), link, paused: !on } }); };
 
   /** The When box and the webhook box take each other's place, and the new one the focus. */
   const [swapped, setSwapped] = useState(false);
@@ -330,7 +330,7 @@ export function TriggerForm({ session, place, trigger, host, expanded, secret, o
             </p>
           )}
           {hasAddress && trigger?.webhook && (
-            <SavedAddress place={place} id={trigger.id} from={trigger.webhook.from} status={status} secret={secret} onSecret={next => onOnce({ secret: next })} onError={setError} onLink={showLink} />
+            <SavedAddress place={place} id={trigger.id} from={trigger.webhook.from} status={status} secret={secret} blocked={blocked} onSecret={next => onOnce({ secret: next })} onError={setError} onLink={link => showLink(link, trigger.enabled)} onTurnOn={() => void save(true)} />
           )}
 
           {canCompact && (

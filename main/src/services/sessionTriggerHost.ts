@@ -53,8 +53,11 @@ export function createTriggerHost(
         return { state: 'starting' };
       }
       if (chat) {
-        if (chats.agentState(panel.id) !== 'idle') return { state: 'busy' };
-        chats.send(panel.id, { operationId: sendId, text });
+        // Taken before Pane could note it, such as just before it quit: a webhook's text differs each time, so it isn't sent to compare.
+        if (!chats.receipt(panel.id, sendId)) {
+          if (chats.agentState(panel.id) !== 'idle') return { state: 'busy' };
+          chats.send(panel.id, { operationId: sendId, text });
+        }
         return await chatRefused(panel.id, sendId)
           ? { state: 'failed', reason: chats.receipt(panel.id, sendId)?.error ?? 'The agent refused the message.' }
           : { state: 'sent' };

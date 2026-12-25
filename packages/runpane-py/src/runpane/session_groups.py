@@ -50,7 +50,7 @@ def run_session_timer(parsed: Any) -> int:
         github = (parsed.group_flags.get("github") or "").strip()
         usage = 'Pass --at "fri 2pm" and --message "<text>".' if verb == "send-later" else 'Pass --at "fri 2pm" (once) or --name <name> --cron "0 9 * * 1-5" (repeats), and --message "<text>".'
         if not at and not cron and not github:
-            needs = "--at" if verb == "send-later" else "--at or --cron"
+            needs = "--at" if verb == "send-later" else "--at, --cron or --github"
             raise RunpaneError("ERR_RUNPANE_TIME_REQUIRED", f"runpane sessions {verb} needs {needs}. Nothing was scheduled.", usage)
         if at and cron:
             raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions add-trigger takes --at or --cron, not both. Nothing was scheduled.", usage)
