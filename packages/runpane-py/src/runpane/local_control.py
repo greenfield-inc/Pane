@@ -1642,10 +1642,17 @@ def run_inbox_ack(parsed: Any, env: Optional[Dict[str, str]] = None) -> int:
         if unknown:
             print(f"Not found (already acknowledged?): {', '.join(unknown)}")
         # One line per answer that has not reached its worker's tab, with the command that passes it on.
+        # The text names the question, because the worker may have asked another one since.
         for answer in result.get("undelivered") or []:
             why = answer.get("undelivered") or "not typed into its tab"
-            print(f"Not delivered to {answer.get('worker')}: \"{answer.get('answer')}\" ({why}). Pass it on: runpane panels submit --panel {answer.get('panelId') or '<panel-id>'} --text \"answer: {answer.get('answer')}\" --yes")
+            asked = _in_quotes(_clip(_one_line(answer.get("title") or "")))
+            print(f"Not delivered to {answer.get('worker')}: \"{answer.get('answer')}\" ({why}). Pass it on: runpane panels submit --panel {answer.get('panelId') or '<panel-id>'} --text \"answer to your earlier question '{asked}': {_in_quotes(answer.get('answer') or '')}\" --yes")
     return 0
+
+
+def _in_quotes(text: str) -> str:
+    """Text a shell reads as written inside "…", in bash, zsh and PowerShell."""
+    return re.sub(r'["`]', "'", text).replace("\\", "/").replace("$", "")
 
 
 def format_inbox_item(item: Dict[str, Any]) -> str:

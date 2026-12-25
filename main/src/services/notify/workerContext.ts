@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { NOTIFY_LINK_LABEL_MAX, NOTIFY_QUESTIONS_MAX, tabLink, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
+import type { TerminalAgentReport } from '../../../../shared/types/panels';
 import { PaneError } from '../../../../shared/paneError';
 import { admitCard, type AdmittedCard } from './cardAdmit';
 import { fitLinks } from './cardCheck';
@@ -235,6 +236,11 @@ function cardOf(needsYou: NeedsYou, title: string): StatusCard {
   return card;
 }
 
+/** Whether a needs_you gives its card anything besides the question; if not, a line of the status file stands in. */
+function fillsCard(card: StatusCard): boolean {
+  return Boolean(card.context || card.choices || card.questions || card.links || card.summaryPage || card.compact);
+}
+
 /**
  * A card's content from text that is a status file or a `needs_you` block, sent as JSON (often
  * cut short by the journal): the question and why as context, its options as choices, its files
@@ -253,7 +259,7 @@ export function statusCard(text: string, title: string): StatusCard | undefined 
   const needsYou = needsYouOf(json, body);
   if (needsYou) {
     const card = cardOf(needsYou, title);
-    if (card.context || card.choices || card.questions || card.links || card.summaryPage || card.compact) return card;
+    if (fillsCard(card)) return card;
   }
   const line = plainLine(json, body);
   return line ? { context: cut(line) } : {};
@@ -268,6 +274,22 @@ export function workerReportCard(summary: string | undefined, question: string):
   const text = summary?.trim();
   if (!text) return {};
   return statusCard(text, question) ?? { context: cut(text) };
+}
+
+/**
+ * All that a report's card asks the person, and the to-do, PR and commit it is about, as one string
+ * to compare with another report's: spaces and letter case don't count, every other change does. Undefined when the report asks nothing, or
+ * its page, prose or status file was cut short, so what the card shows can't be known. A whole
+ * needs_you that fills the card is enough, wherever the rest was cut.
+ */
+export function askedText({ question, choices, questions, compact, actIn, summary, summaryTruncated, summaryPath, todo, pr, head }: TerminalAgentReport): string | undefined {
+  if (!question?.trim()) return undefined;
+  const text = summary?.trim() ?? '';
+  // The whole needs_you, not the card made from it, which caps long text and drops a repeated question.
+  const needsYou = /^[{[]/u.test(text) ? needsYouOf(parse(text), text) : undefined;
+  if (summaryTruncated && !(needsYou && fillsCard(cardOf(needsYou, question)))) return undefined;
+  const asked = { question, choices, questions, compact, actIn, summaryPath, todo, pr, head, needsYou, shown: (statusCard(text, question) ?? { context: text }).context };
+  return JSON.stringify(asked, (_key, value: JsonValue | undefined) => decodeOptionalBoundary(value, boundary.string)?.replace(/\s+/gu, ' ').trim().toLowerCase() ?? value);
 }
 
 /**

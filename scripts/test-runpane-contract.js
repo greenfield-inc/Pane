@@ -8414,6 +8414,15 @@ async function checkAutopilotRemoved() {
         (frame) => { if (frame.type === 'request' && frame.id === 1) ackFrames.push(frame); });
       assert.deepStrictEqual(ackFrames[0].args, [{ ids: ['n-7'], decision: 'D-147' }], `${runtime} ack sends the decision`);
       assert.strictEqual(lf(acked.stdout), 'Acknowledged 1 inbox item, recorded as D-147.\n');
+      // An answer that never reached its worker: the command to pass it on names the question, in text a shell leaves alone.
+      const dropped = { id: 'n-9', title: 'Q-7: Delete "staging"\n in C:\\db with `rm` for $HOME?', answer: 'Yes', by: 'you', worker: 'Worker', panelId: 'panel-1', answeredAt: '2026-11-03T00:00:00.000Z', undelivered: 'the worker asked something else first' };
+      const passOn = await withFakeDaemon(paneDir, () => ({ result: { ok: true, acknowledged: ['n-9'], unknown: [], undelivered: [dropped] } }),
+        () => runCliOnce(runtime, ['inbox', 'ack', 'n-9', '--decision', 'D-4'], paneDir));
+      assert.strictEqual(lf(passOn.stdout), [
+        'Acknowledged 1 inbox item, recorded as D-4.',
+        `Not delivered to Worker: "Yes" (the worker asked something else first). Pass it on: runpane panels submit --panel panel-1 --text "answer to your earlier question 'Q-7: Delete 'staging' in C:/db with 'rm' for HOME?': Yes" --yes`,
+        '',
+      ].join('\n'), `${runtime} ack names the old question`);
       for (const [args, message] of [
         [['inbox', 'ack', 'n-7', '--decision', 'soon'], '--decision must look like D-147; got "soon". Nothing was acknowledged.'],
         [['inbox', 'ack', '--all', '--session', 's-1', '--decision', 'D-1'], "runpane inbox ack --decision records on the items you name, so it can't go with --all. Nothing was acknowledged."],

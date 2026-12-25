@@ -40,7 +40,8 @@ import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestra
 import type { ApprovalStore } from '../approvals/approvalStore';
 import type { JsonStoreImportOutcome } from '../../database/jsonStoreImport';
 import type { SessionInboxEnded } from '../sessionInbox';
-import { workerCard } from './workerContext';
+import { askedText, workerCard } from './workerContext';
+import type { TerminalAgentReport } from '../../../../shared/types/panels';
 import { agentConfig } from '../../../../shared/agents';
 import { todosEnabled } from '../todos/todosFeature';
 
@@ -337,6 +338,7 @@ export class NotifyService {
         compact: card.compact,
         asSent: card.asSent,
         todo: this.workerTodo(entry.panelId, entry.report?.todo, machine),
+        asked: entry.report && askedText(entry.report),
         ...summaryFiles(entry.report?.summaryPath, card.summaryPage),
       });
     }
@@ -363,7 +365,7 @@ export class NotifyService {
     const reports = new Map((this.deps.inbox?.all() ?? []).map(report => [report.id, report]));
     return this.queue.snapshot().items.filter(item => wanted.has(item.id) && item.state === 'waiting' && (item.machineId ?? 'local') === 'local').map(item => {
       const approval: MovedApproval = { item: JSON.parse(JSON.stringify(item)) };
-      const report = item.originKind === 'worker' ? reports.get(item.id) : undefined;
+      const report = item.originKind === 'worker' ? reports.get(workerReportId(item)) : undefined;
       if (report) approval.report = report;
       return approval;
     });
@@ -375,10 +377,10 @@ export class NotifyService {
    */
   takeMovingApprovals(moveId: string, ids: readonly string[], target: string): MovedApprovalsTaken {
     const { carried, stayed } = this.queue.takeForMove(moveId, ids, target);
-    const reports = new Map((this.deps.inbox?.release?.(carried.filter(item => item.originKind === 'worker').map(item => item.id)) ?? []).map(report => [report.id, report]));
+    const reports = new Map((this.deps.inbox?.release?.(carried.filter(item => item.originKind === 'worker').map(workerReportId)) ?? []).map(report => [report.id, report]));
     const approvals = carried.map(item => {
       const approval: MovedApproval = { item };
-      const report = reports.get(item.id);
+      const report = item.originKind === 'worker' ? reports.get(workerReportId(item)) : undefined;
       if (report) approval.report = report;
       return approval;
     });
@@ -392,11 +394,22 @@ export class NotifyService {
     if (reports.length) this.deps.inbox?.takeIn?.(reports);
   }
 
-  private workerQuestionEnded({ id, how, decision }: SessionInboxEnded): void {
+  private workerQuestionEnded({ id, how, decision, report, next }: SessionInboxEnded): void {
     if (decision) this.queue.recordDecision(id, decision);
-    if (how === 'moved-on') this.queue.endWorkerQuestion(id, 'the worker moved on');
-    // An ack records what the relay returned; a card the worker since reopened stays open.
-    else this.queue.endWorkerQuestion(id, 'its orchestrator dealt with it', true);
+    if (how === 'acked') {
+      // An ack records what the relay returned; a card the worker since reopened stays open.
+      this.queue.endWorkerQuestion(id, 'its orchestrator dealt with it', { keepReopened: true });
+      return;
+    }
+    const nextQuestion = next?.kind === 'report' && next.report?.state === 'blocked' ? next.report.question?.trim() : undefined;
+    // The same question again (#1353): its card, and the call relaying it, carry over to the newer report.
+    if (next?.report && report && nextQuestion && sameWorkerQuestion(report, next.report) && this.queue.carryWorkerQuestion(id, next.id)) return;
+    if (next && nextQuestion) {
+      // Other words or other choices get their own card, which the relaying call can take up.
+      this.queue.endWorkerQuestion(id, 'the worker asked a new question', { next: `Relay its new question with \`runpane notify --relays ${next.id}\`.` });
+      return;
+    }
+    this.queue.endWorkerQuestion(id, 'the worker moved on');
   }
 
   /** The liveness rule (D-147): connected Session first, then the Pane and the tab that asked. */
@@ -1072,4 +1085,18 @@ function besideStatusFile(statusFile: string, page: string): string {
   const folderName = path.basename(path.dirname(statusFile));
   const first = page.split(/[\\/]/u)[0];
   return path.resolve(first === folderName ? path.dirname(path.dirname(statusFile)) : path.dirname(statusFile), page);
+}
+
+/** The inbox item a worker's card answers now: the newer report it carried over to (#1353), or the one it was made from. */
+function workerReportId(item: NotifyItem): string {
+  return item.reportId ?? item.id;
+}
+
+/**
+ * A worker asking the same thing again: the same words and choices, spaces and letter case aside,
+ * so an answer never lands on a question the person did not read.
+ */
+export function sameWorkerQuestion(before: TerminalAgentReport, after: TerminalAgentReport): boolean {
+  const asked = askedText(before);
+  return asked !== undefined && asked === askedText(after);
 }

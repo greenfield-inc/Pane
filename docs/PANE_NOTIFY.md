@@ -596,7 +596,10 @@ each item it clears whose answer Pane could not type into the worker's tab, it p
 the answer, why, and the `runpane panels submit` command that passes it on
 (`undelivered` in `--json`). An answer still queued for the tab is not
 listed: Pane types it at the tab's next prompt, and passing it on too would
-deliver it twice. A chat tab counts as closing from the moment you close it or
+deliver it twice. When a worker asks something else under the same Q-n while its
+answer is still queued, Pane does not type that answer, since the worker would
+take it for the answer to its new question: it becomes `undelivered`, and whoever
+passes it on names the old question. A chat tab counts as closing from the moment you close it or
 archive its Pane: nothing is typed into it and no agent starts in it. An answer
 or a typed reply given in that time also skips a call the tab's agent still has
 open, and ends as "its tab closed". If the close fails, the tab takes messages
@@ -744,7 +747,8 @@ An approval exists only while you can act on it and someone can take the answer
 | Situation | What happens |
 | --- | --- |
 | Its Session is closed or archived | Closes within 5 s: "closed: Session closed", "closed: Session archived". |
-| Its asker is gone: its Pane archived or deleted, its tab closed, the worker sent a newer report, or a `notify` caller from outside Pane stopped waiting | Closes within 5 s of Pane learning it, with the reason: "closed: the asking tab was closed", "closed: the worker moved on", "closed: the asker stopped waiting". A sweep every 60 seconds catches anything missed. One exception: when only its tab closed and the orchestrator that relayed it can still read a reply for it, it stays open. |
+| Its asker is gone: its Pane archived or deleted, its tab closed, the worker sent a newer report, or a `notify` caller from outside Pane stopped waiting | Closes within 5 s of Pane learning it, with the reason: "closed: the asking tab was closed", "closed: the worker moved on", "closed: the worker asked a new question", "closed: the asker stopped waiting". A sweep every 60 seconds catches anything missed. One exception: when only its tab closed and the orchestrator that relayed it can still read a reply for it, it stays open. |
+| The worker sends a newer report asking the same question (the same words and choices, for the same to-do, PR and commit; only spaces and letter case may differ) | Stays open: the card, the orchestrator's relaying call and the answer route carry over to the newer report, and `--relays` or `inbox ack` take either report's id. If its Session moves to another machine, the card goes with the newer report. A newer report with any other change to the question, its choices or the rest of what its card says closes it and gets its own card, even under the same Q-n, so an answer never lands on a question you did not read. |
 | The call waiting on a question asked from a Pane tab ends (killed, timed out, stopped, the agent restarted) | Nothing: it stays open while its tab lives, and its answer is typed into that tab. |
 | Its asker withdraws it (`runpane notify --close <id\|Q-n>`, from the tab that asked) | Closes at once: "closed: its asker withdrew it". Nothing is sent to anyone. |
 | Pane restarts | Items whose asking tab still exists stay waiting. |
