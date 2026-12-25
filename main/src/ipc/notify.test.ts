@@ -1504,5 +1504,20 @@ describe('typeIntoLocalTab', () => {
       expect(await tab.send()).toBe('delivered');
       expect(tab.typed).toEqual([reply]);
     });
+
+    it('forgets a staged reply the person replaced with their own draft, then types it cleanly', async () => {
+      const tab = setup('');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setComposer('the person\'s draft');
+      expect(await tab.send()).toBe('busy');
+      expect(tab.typed).toEqual([reply]);
+
+      tab.setComposer('');
+      tab.readBack('taken');
+      expect(await tab.send()).toBe('delivered');
+      expect(tab.typed).toEqual([reply, reply]);
+    });
   });
 });

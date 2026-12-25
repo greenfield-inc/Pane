@@ -445,7 +445,10 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
       stagedTabText.delete(panelId);
       return 'delivered';
     }
-    if (shows === 'other') return 'busy';
+    if (shows === 'other') {
+      stagedTabText.delete(panelId);
+      return 'busy';
+    }
     alreadyStaged = true;
   }
   if (panel.type === 'chat') {
@@ -475,7 +478,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
         delivery: boundary.optional(boundary.object({ state: boundary.optional(boundary.string) })),
       }));
     if (result?.ok === false) {
-      if (stagedInComposer(panelId, result)) stagedTabText.set(panelId, text);
+      if (panel.type !== 'chat' && stagedInComposer(panelId, result)) stagedTabText.set(panelId, text);
       return 'busy';
     }
     stagedTabText.delete(panelId);
