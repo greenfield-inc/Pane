@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
+import { holdTerminalLoading } from './heldTerminal';
 
 const now = new Date(0).toISOString();
 const project = { id: 513, name: 'Popover', path: '/tmp/tab-popover', active: true, created_at: now, updated_at: now };
@@ -80,6 +81,24 @@ test('agent presets create JSON-valid terminal state without a resume profile', 
       hasResumeKey: Object.hasOwn(created.state.customState ?? {}, 'customResume'),
     };
   })).toEqual({ command: 'claude --dangerously-skip-permissions', hasResumeKey: false });
+});
+
+test('a command typed while the terminal is still loading stays in the Add tool menu', async ({ page }) => {
+  await installElectronApiMock(page, {
+    platform: 'darwin', initialProjects: [project], initialSessions: [session],
+    initialPanels: [panel], activeProjectId: project.id,
+  });
+  await gotoApp(page);
+  const terminalLoads = await holdTerminalLoading(page);
+  await page.getByRole('button', { name: /^Expand project Popover$/ }).click();
+  await page.getByRole('button', { name: 'Tool menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Add tool', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Add custom command…' }).click();
+  const name = page.getByRole('textbox', { name: 'Name (optional)' });
+  await expect(name).toBeFocused();
+  await terminalLoads();
+  await page.keyboard.type('Planner');
+  await expect(name).toHaveValue('Planner');
 });
 
 test('custom profiles keep their names and commands when renamed and launched', async ({ page }, testInfo) => {

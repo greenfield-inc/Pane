@@ -4,17 +4,20 @@ export interface FocusedElement {
   closest(selector: string): FocusedElement | null;
 }
 
+/** Where a person types, other than a terminal. */
+const TYPING_FIELD = 'input, textarea:not(.xterm-helper-textarea), [contenteditable="true"]';
+
 /**
  * Whether a terminal's activation refresh leaves focus where it is instead of taking it for xterm.
- * The sidebar cursor is DOM focus: a replay may finish after the user has moved that cursor, and
- * focusing xterm would send their next key there. With Profiles on (T-63), neither does it take
- * focus from an open dialog (Create New, Search), where the person is typing; off, as before.
- * `movedSinceShown`: focus moved after the terminal was shown. Moved into the right sidebar, it stays
- * there, or the second key of ⌘K ⌘M would go to the terminal.
+ * The refresh can end seconds after the terminal was shown, and taking focus then sends the next
+ * keys to the terminal's agent. So it never takes focus from an open dialog or from the sidebar
+ * cursor, which is DOM focus.
+ * `movedSinceShown`: focus moved after the terminal was shown. Moved into a field the person types in
+ * (renaming a tool in the Add tool menu) or into the right sidebar, it stays there, or the second key
+ * of ⌘K ⌘M would go to the terminal.
  */
-export function keepsFocusOnActivation(active: FocusedElement | null, profilesOn: boolean, movedSinceShown: boolean): boolean {
+export function keepsFocusOnActivation(active: FocusedElement | null, movedSinceShown: boolean): boolean {
   if (!active) return false;
-  if (movedSinceShown && active.closest('[data-focus-region="right-panel"]') !== null) return true;
-  if (active.matches('[data-sidebar-item]:focus-visible')) return true;
-  return profilesOn && active.closest('[aria-modal="true"]') !== null;
+  if (active.closest('[aria-modal="true"]') !== null || active.matches('[data-sidebar-item]:focus-visible')) return true;
+  return movedSinceShown && (active.closest('[data-focus-region="right-panel"]') !== null || active.matches(TYPING_FIELD));
 }
