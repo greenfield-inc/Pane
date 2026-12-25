@@ -157,7 +157,7 @@ export interface SettingsTarget {
   category: SettingsCategoryId;
   setting?: SettingsSettingId;
   subview?: RemoteAccessSubviewId;
-  /** Remote Access: the Tailscale machine whose password field opens. */
+  /** Remote Access: the Tailscale machine whose password field opens. Accounts: the computer whose accounts it opens at. */
   machine?: string;
 }
 

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { AccountSignIn, AgentAccount, AgentAccountStatus } from '../shared/types/agentAccounts';
-import type { JsonObject } from '../shared/validation/boundaryDecoder';
+import type { MachineCommand, MachineConnectionsEvent, MachineState } from '../shared/types/machineConnections';
+import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import { gotoApp } from './electronApiMock';
 import { dismissStartupDialogs, installSessionsFixture, sessionFixture, type SessionFixtureOptions } from './orchestrationSessionsFixture';
 
@@ -13,7 +14,7 @@ const STATUSES = {
   'claude/side': { state: 'signed-out' },
   'claude/spare': { state: 'signed-in', plan: 'Max', limitsAt: from(0), week: { leftPercent: 0, resetsAt: from(24 * 9) } },
   'claude/mute': { state: 'signed-in', plan: 'Pro' },
-  'codex/main': { state: 'signed-in', plan: 'Plus' },
+  'codex/main': { state: 'signed-in', plan: 'Plus', login: { email: 'alex@mail.example' } },
 } satisfies Record<string, AgentAccountStatus>;
 
 const LINK = 'https://claude.ai/oauth/authorize?made-up=1';
@@ -27,33 +28,55 @@ declare global {
     answerNow?: () => void;
     signInMock: { next: Partial<AccountSignIn>; first: Partial<AccountSignIn>; started: string[]; stopped: string[]; typed: string; tabs: string[]; opened: string[]; leftBehind: string[]; changed: () => void; refusesTab?: boolean };
     letItStart?: () => void;
+    /** The other computers' accounts, as `machines:read` and `machines:run` answer them; changed by what the page sends. */
+    computerAccounts: Record<string, ComputerAccounts>;
+    /** What the page sent: `computer action id-or-run`. */
+    accountRuns: string[];
   }
 }
 
-async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded', profiles?: boolean, fixture: SessionFixtureOptions = {}, session: Partial<Parameters<typeof installSessionsFixture>[1][number]> = {}) {
-  await installSessionsFixture(page, [{ ...sessionFixture('shop', 'Shop launch', '', '', '2026-12-20T10:00:00.000Z'), ...session }], [], { initialConfig: { theme, ...(profiles !== undefined && { sessionProfilesEnabled: profiles }) }, ...fixture });
-  await page.addInitScript(({ list, statuses }) => {
+interface ComputerAccounts {
+  accounts: AgentAccount[];
+  statuses: Record<string, AgentAccountStatus>;
+  /** A Pane from before `accounts:own:*`. */
+  older?: boolean;
+  /** That computer can't prove this one is its owner's. */
+  refuses?: boolean;
+  /** What the running sign-in says when asked. */
+  signIn?: Partial<AccountSignIn>;
+}
+
+async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded', profiles?: boolean, fixture: SessionFixtureOptions = {}, session: Partial<Parameters<typeof installSessionsFixture>[1][number]> = {}, others: Record<string, ComputerAccounts> = {}) {
+  await installSessionsFixture(page, [{ ...sessionFixture('shop', 'Shop launch', '', '', '2026-12-20T10:00:00.000Z'), ...session }], [], { ...fixture, initialConfig: { theme, ...(profiles !== undefined && { sessionProfilesEnabled: profiles }), ...fixture.initialConfig } });
+  await page.addInitScript(({ list, statuses, others }) => {
+    window.computerAccounts = others;
+    window.accountRuns = [];
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const emitChanged = (machineId: string) => (window as typeof window & { __paneTestElectronMock: { emitMachineEvent(event: MachineConnectionsEvent): void } }).__paneTestElectronMock.emitMachineEvent({ type: 'event', machineId, channel: 'accounts:changed', args: [] });
     let current = list;
     const listeners = new Set<() => void>();
-    const mock: Window['signInMock'] = { next: {}, first: {}, started: [], stopped: [], typed: '', tabs: [], opened: [], leftBehind: [], changed: () => listeners.forEach(listener => listener()) };
+    const mock: Window['signInMock'] = { next: {}, first: {}, started: [], stopped: [], typed: '', tabs: [], opened: [], leftBehind: [], changed: () => { listeners.forEach(listener => listener()); emitChanged('local'); } };
     window.signInMock = mock;
+    /** What a finished sign-in left its account at. */
+    const signedIn = new Map<string, AgentAccountStatus>();
     const answer = <T,>(data: T) => Promise.resolve({ success: true, data });
     Object.assign(window.electronAPI, { accounts: {
       list: () => answer(current),
       status: async (id: string) => {
         if (window.slowAccounts?.includes(id)) await new Promise<void>(resolve => { window.answerNow = resolve; });
-        return answer(Object.entries(statuses).find(([known]) => known === id)?.[1] ?? { state: 'signed-out' });
+        return answer(signedIn.get(id) ?? Object.entries(statuses).find(([known]) => known === id)?.[1] ?? { state: 'signed-out' });
       },
       add: (vendor: 'claude' | 'codex', name: string) => {
         const added = { id: `${vendor}/${name}` as const, vendor, name, isDefault: false, folder: `/made/up/${vendor}/${name}` };
         current = [...current, added];
+        mock.changed();
         return answer(added);
       },
       setDefault: (id: string) => {
         const vendor = id.split('/')[0];
         current = current.map(item => item.vendor === vendor ? { ...item, isDefault: item.id === id } : item);
         mock.changed();
-        return answer(true);
+        return answer({ id });
       },
       signIn: (id: string) => {
         mock.tabs.push(id);
@@ -64,6 +87,8 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
         return answer({ run: `run-${mock.started.length}`, state: 'starting', output: '', next: 0, ...mock.first });
       },
       readSignIn: (run: string, from: number) => {
+        const { status } = mock.next;
+        if (mock.next.state === 'done' && status) signedIn.set(mock.started.at(-1)?.split(' ')[0] ?? '', status);
         const output = mock.next.output ?? '';
         return answer({ run, state: 'starting', ...mock.next, output: output.slice(from), next: output.length });
       },
@@ -77,7 +102,61 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
     window.electronAPI.events = new Proxy(events, { get: (_target, name: keyof typeof events) => name === 'onAccountsChanged'
       ? (callback: () => void) => { listeners.add(callback); return () => listeners.delete(callback); }
       : events[name] });
-  }, { list: accounts, statuses: STATUSES });
+
+    // Settings > Accounts asks every computer over machines:*, this one too.
+    const { machines } = window.electronAPI;
+    const refuse = (code: string) => Promise.reject(new Error(`Error invoking remote method 'machines:read': Error [${code}]: Refused.`));
+    // SAFETY: the page decodes every answer itself, so the mock's answers need no more than their JSON.
+    const result = async (machineId: string, data: Promise<object>) => ({ machineId, data: await data as JsonValue });
+    const read: typeof machines.read = (machineId, channel, args) => {
+      if (!channel.startsWith('accounts:')) return machines.read(machineId, channel, args);
+      // SAFETY: the page sends `{ id }`, or nothing for a list.
+      const { id } = (args?.[0] ?? { id: 'claude/main' }) as { id: AgentAccount['id'] };
+      const api = window.electronAPI.accounts!;
+      if (machineId === 'local') return result(machineId, channel.endsWith('list') ? api.list() : api.status(id));
+      const there = window.computerAccounts[machineId];
+      if (!there) return machines.read(machineId, channel, args);
+      if (channel.startsWith('accounts:own:') && there.older) return refuse('ERR_UNKNOWN_CHANNEL');
+      if (channel.startsWith('accounts:own:') && there.refuses) return refuse('ERR_ACCOUNTS_OWN_COMPUTER_REQUIRED');
+      return result(machineId, answer(channel.endsWith('list') ? there.accounts : there.statuses[id] ?? { state: 'signed-out' }));
+    };
+    const run: typeof machines.run = (machineId, command: MachineCommand) => {
+      if (command.type !== 'account') return machines.run(machineId, command);
+      const { action } = command;
+      // SAFETY: the page builds these requests; the mock reads only the fields each action has.
+      const request = command.request as { id: `claude/${string}`; name: string; vendor: 'claude' | 'codex'; run: string; data: string; from: number; elsewhere: boolean; keep?: boolean };
+      window.accountRuns.push(`${machineId} ${action} ${request.id ?? request.run ?? request.name}`);
+      if (machineId === 'local') {
+        const api = window.electronAPI.accounts!;
+        switch (action) {
+          case 'add': return result(machineId, request.id ? answer({ id: request.id }) : api.add(request.vendor, request.name));
+          case 'set-default': return result(machineId, api.setDefault(request.id));
+          case 'left-behind': return result(machineId, api.leftBehind(request.id));
+          case 'sign-in-start': return result(machineId, api.startSignIn(request.id, request.elsewhere));
+          case 'sign-in-read': return result(machineId, api.readSignIn(request.run, request.from));
+          case 'sign-in-type': return result(machineId, api.typeInSignIn(request.run, request.data));
+          case 'sign-in-stop': return result(machineId, api.stopSignIn(request.run, request.keep));
+          default: return result(machineId, answer({ id: request.id }));
+        }
+      }
+      const there = window.computerAccounts[machineId];
+      if (action === 'add' && !there.accounts.some(item => item.id === request.id)) there.accounts.push({ id: request.id, vendor: request.vendor, name: request.name, isDefault: false, folder: `/made/up/${request.id}` });
+      if (action === 'rename') there.accounts = there.accounts.map(item => item.id === request.id ? { ...item, name: request.name } : item);
+      if (action === 'remove') there.accounts = there.accounts.filter(item => item.id !== request.id);
+      if (action === 'set-default') there.accounts = there.accounts.map(item => item.vendor === request.id.split('/')[0] ? { ...item, isDefault: item.id === request.id } : item);
+      if (['add', 'rename', 'remove', 'set-default'].includes(action)) emitChanged(machineId);
+      if (action === 'left-behind') return result(machineId, answer([]));
+      if (action === 'sign-in-start') return result(machineId, answer({ run: request.id, state: 'starting', output: '', next: 0 }));
+      if (action === 'sign-in-read') {
+        const view = { state: 'starting', ...there.signIn };
+        if (view.state === 'done' && view.status) there.statuses[request.run] = view.status;
+        const output = view.output ?? '';
+        return result(machineId, answer({ run: request.run, ...view, output: output.slice(request.from), next: output.length }));
+      }
+      return result(machineId, answer({ id: request.id }));
+    };
+    window.electronAPI.machines = { ...machines, read, run };
+  }, { list: accounts, statuses: STATUSES, others });
   await gotoApp(page);
   await dismissStartupDialogs(page);
 }
@@ -155,7 +234,7 @@ test('the menu and Settings say of every account what is left, that it is being 
   await expect(menu.getByRole('menuitemradio', { name: 'spare Checking…' })).toBeVisible();
   await expect(menu.getByRole('menuitemradio', { name: 'studio Not known' })).toBeVisible();
   if (process.env.PANE_VERIFY_DIR) await page.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/accounts-menu-1.png` });
-  await page.evaluate(() => window.answerNow?.());
+  await page.evaluate(() => { window.slowAccounts = []; window.answerNow?.(); });
   await expect(menu.getByRole('menuitemradio', { name: /^spare Blocked until / })).toBeVisible();
   await expect(menu.getByRole('menuitemradio', { name: /personal/ })).toHaveAttribute('aria-checked', 'true');
   if (process.env.PANE_VERIFY_DIR) await page.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/accounts-menu-2.png` });
@@ -282,8 +361,11 @@ test('Settings lists the accounts, adds one by name and makes another the defaul
   await expect(notice).toHaveCount(0);
   expect(await page.evaluate(() => window.signInMock.started)).toEqual([]);
 
-  await page.getByRole('button', { name: 'Add account to ChatGPT' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Add a ChatGPT account' });
+  await page.getByRole('button', { name: 'Add account' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add an account' });
+  // With one computer there is none to choose.
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('radio', { name: 'ChatGPT' }).click();
   await dialog.getByLabel('Name it').fill('Personal');
   await expect(dialog).toContainText('already');
   await expect(dialog.getByRole('button', { name: 'Continue to sign in' })).toBeDisabled();
@@ -365,11 +447,11 @@ test('each way a sign-in can end offers the next step', async ({ page }) => {
 
 test('on a linked computer the prompt is open from the start, and the page opens in this browser', async ({ page }) => {
   const remoteDaemon = { client: { mode: 'remote', activeProfileId: 'studio', profiles: [], computers: [{ id: 'studio', label: 'studio-mac', routes: [{ id: 'lan:studio', kind: 'lan', source: 'link', baseUrl: 'http://192.0.2.7:42137', token: 'made-up' }] }] } };
-  await open(page, SIDE, 'light-rounded', undefined, { initialConfig: { remoteDaemon } });
-  await page.keyboard.press('ControlOrMeta+Comma');
-  await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+  await refuseToStart(page);
+  await open(page, SIDE, 'light-rounded', undefined, { initialConfig: { remoteDaemon } }, { accounts: { claude: 'claude/side' } });
   await next(page, { state: 'waiting', link: LINK, output: PROMPT });
-  await page.locator('[data-account="claude/side"]').getByRole('button', { name: 'Sign in to side project' }).click();
+  await page.getByTestId('orchestration-session-shop').click();
+  await page.getByTestId('account-signed-out').getByRole('button', { name: 'Sign in…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Sign in to Claude Code: side project on studio-mac' });
   await expect(dialog.getByTestId('account-sign-in-terminal')).toContainText('Paste code here');
   expect(await page.evaluate(() => window.signInMock.started)).toEqual(['claude/side elsewhere']);
@@ -413,4 +495,168 @@ test('a Session whose account is signed out says so, signs in over it and starts
   await page.evaluate(() => { window.letItStart?.(); window.signInMock.changed(); });
   await expect(card).toHaveCount(0);
   await expect(page.locator('.xterm-screen').first()).toBeAttached();
+});
+
+const EMAIL = (email: string, more: Partial<AgentAccountStatus> = {}): AgentAccountStatus => ({ state: 'signed-in', plan: 'Max', login: { email }, limitsAt: from(0), week: { leftPercent: 70, resetsAt: from(90) }, ...more });
+const computer = (id: string, more: Partial<MachineState> = {}): MachineState => ({ id, label: id, kind: 'remote', status: 'online', offlineSince: null, mine: true, ...more });
+const LOCAL: MachineState = { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null };
+const saved = (id: string) => ({ id, label: id, routes: [{ id: `lan:${id}`, kind: 'lan' as const, source: 'link' as const, baseUrl: `http://192.0.2.7:42137/${id}`, token: 'made-up' }] });
+/** This computer and `machines`, with `others`' accounts on them. */
+const openComputers = (page: Page, accounts: AgentAccount[], machines: MachineState[], others: Record<string, ComputerAccounts>, theme?: string) => open(page, accounts, theme, undefined, {
+  machineConnections: { machines: [LOCAL, ...machines], reads: {} },
+  initialConfig: { remoteDaemon: { client: { mode: 'local', activeProfileId: null, profiles: [], computers: machines.map(({ id }) => saved(id)) } } },
+}, {}, others);
+const openAccounts = async (page: Page) => {
+  await page.keyboard.press('ControlOrMeta+Comma');
+  await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+};
+const on = (page: Page, id: string) => page.locator(`[data-computer="${id}"]`);
+const shot = async (page: Page, name: string) => { if (process.env.PANE_VERIFY_DIR) await page.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/${name}.png` }); };
+const STUDIO = (): ComputerAccounts => ({
+  accounts: [account('claude', 'main', 'main', true), account('claude', 'work', 'work'), account('codex', 'main', 'main', true)],
+  statuses: { 'claude/main': EMAIL('sam@studio.example'), 'claude/work': { state: 'signed-out' }, 'codex/main': EMAIL('alex@mail.example', { plan: 'Plus' }) },
+});
+
+test('Settings lists every computer\'s accounts under its name, this one first, and what each may do there', async ({ page }) => {
+  await openComputers(page, [...ORIGINAL, account('claude', 'work', 'work')], [
+    computer('studio-mini'), computer('old-mini'), computer('away-mini', { status: 'offline', offlineSince: 1 }), computer('watched-mini', { access: 'read' }), computer('team-mini', { mine: false }), computer('unsure-mini'),
+  ], { 'studio-mini': STUDIO(), 'old-mini': { ...STUDIO(), older: true }, 'team-mini': STUDIO(), 'unsure-mini': { ...STUDIO(), refuses: true } });
+  await openAccounts(page);
+  await expect(page.locator('[data-computer]').first()).toHaveAttribute('data-computer', 'local');
+  const studio = on(page, 'studio-mini');
+  // The same name is another login there, so the email says which.
+  await expect(studio.locator('[data-account="claude/main"]').getByTestId('account-email')).toHaveText('sam@studio.example');
+  await expect(on(page, 'local').locator('[data-account="codex/main"]').getByTestId('account-email')).toHaveText('alex@mail.example');
+  await expect(studio.getByRole('button', { name: 'Sign in to work on studio-mini' })).toBeVisible();
+
+  const old = on(page, 'old-mini');
+  await expect(old).toContainText('Update Pane on old-mini to change these');
+  await expect(old.locator('[data-account="claude/work"]')).toContainText('Not signed in');
+  await expect(old.getByRole('button', { name: /^(Sign in|Actions|Make)/ })).toHaveCount(0);
+  await expect(old.getByRole('button', { name: /work/ })).toBeDisabled();
+  await expect(on(page, 'away-mini')).toContainText('Its accounts show here when it’s back.');
+  await expect(on(page, 'watched-mini')).toContainText('You can only view this computer');
+  await expect(on(page, 'team-mini')).toContainText('If it is yours, turn on This is my computer');
+  await expect(on(page, 'unsure-mini')).toContainText('It doesn’t know this computer as yours.');
+  for (const id of ['away-mini', 'watched-mini', 'team-mini', 'unsure-mini']) await expect(on(page, id).getByTestId('account-row')).toHaveCount(0);
+  await shot(page, 'computers');
+});
+
+test('a change on another computer goes to that one, and says so', async ({ page }) => {
+  await openComputers(page, ORIGINAL, [computer('studio-mini')], { 'studio-mini': { ...STUDIO(), statuses: { ...STUDIO().statuses, 'claude/work': EMAIL('alex@kite.example') } } });
+  await openAccounts(page);
+  const work = on(page, 'studio-mini').locator('[data-account="claude/work"]');
+  await work.getByRole('button', { name: /work/ }).first().click();
+  await expect(work.getByRole('button', { name: /work/ }).first()).toHaveAttribute('aria-pressed', 'true');
+  const notice = page.getByRole('status').filter({ hasText: 'New agents on studio-mini use work' });
+  await notice.getByRole('button', { name: 'Undo' }).click();
+  await expect(on(page, 'studio-mini').locator('[data-account="claude/main"]').getByRole('button', { name: /main/ }).first()).toHaveAttribute('aria-pressed', 'true');
+  const menu = work.getByRole('button', { name: 'Actions for Claude · work on studio-mini' });
+  await menu.click();
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await page.getByRole('dialog').getByRole('textbox').fill('kite');
+  await page.keyboard.press('Enter');
+  await expect(work).toContainText('kite');
+  await menu.or(work.getByRole('button', { name: /^Actions/ })).first().click();
+  await page.getByRole('menuitem', { name: 'Remove from Pane…' }).click();
+  await expect(page.getByRole('dialog')).toContainText('On studio-mini that is /made/up/claude/work.');
+  await shot(page, 'remove');
+  await page.getByRole('button', { name: 'Remove from Pane' }).click();
+  await expect(work).toHaveCount(0);
+  const runs = await page.evaluate(() => window.accountRuns);
+  expect(runs.filter(run => !run.includes('left-behind'))).toEqual(['studio-mini set-default claude/work', 'studio-mini set-default claude/main', 'studio-mini rename claude/work', 'studio-mini remove claude/work']);
+});
+
+const signInOn = (page: Page, id: string, view: Partial<AccountSignIn>) => page.evaluate(([machine, value]) => { window.computerAccounts[machine].signIn = value; }, [id, view] as const);
+
+test('Add account names it once and signs in on each ticked computer in turn', async ({ page }) => {
+  await openComputers(page, ORIGINAL, [computer('studio-mini'), computer('garage-mini'), computer('away-mini', { status: 'offline', offlineSince: 1 }), computer('old-mini')], {
+    'studio-mini': STUDIO(), 'garage-mini': STUDIO(), 'old-mini': { ...STUDIO(), older: true },
+  });
+  await openAccounts(page);
+  await expect(on(page, 'garage-mini').getByTestId('account-row')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Add account' }).click();
+  const add = page.getByRole('dialog', { name: 'Add an account' });
+  await add.getByLabel('Name it').fill('work');
+  // Taken on another computer is taken: the name goes to all of them.
+  await expect(add).toContainText('already');
+  await add.getByLabel('Name it').fill('kite');
+  await expect(add.getByRole('checkbox', { name: /away-mini/ })).toBeDisabled();
+  await expect(add).toContainText('Update Pane there first');
+  await shot(page, 'add');
+  await add.getByRole('button', { name: 'Continue to sign in' }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Sign in to Claude Code: kite' });
+  const step = (id: string) => dialog.locator(`[data-testid="sign-in-step"][data-computer="${id}"]`);
+  await expect(step('local')).toContainText('Now');
+  await expect(step('studio-mini')).toContainText('Next');
+  await expect(step('garage-mini')).toContainText('Later');
+  await next(page, { state: 'done', status: EMAIL('alex@kite.example') });
+  await expect(step('local')).toContainText('Signed in');
+
+  // There the page can't come back by itself, so the prompt is open; what is typed goes to that computer alone.
+  await signInOn(page, 'studio-mini', { state: 'waiting', link: LINK, output: PROMPT });
+  await expect(step('studio-mini').getByTestId('account-sign-in-terminal')).toContainText('Paste code here');
+  await expect(step('studio-mini')).toContainText('Claude Code runs on studio-mini, your browser is here');
+  await shot(page, 'sign-in-second');
+  await step('studio-mini').getByRole('textbox', { name: /own sign-in/ }).press('x');
+  await expect.poll(() => page.evaluate(() => window.accountRuns.includes('studio-mini sign-in-type claude/kite'))).toBe(true);
+  expect(await page.evaluate(() => window.signInMock.typed)).toBe('');
+
+  await signInOn(page, 'studio-mini', { state: 'done', status: EMAIL('sam@other.example') });
+  await expect(step('studio-mini')).toContainText('That\'s a different login from devbox');
+  await expect(step('studio-mini')).toContainText('sam@other.example');
+  await shot(page, 'other-login');
+  await step('studio-mini').getByRole('button', { name: 'Keep it anyway' }).click();
+  await expect(step('garage-mini')).toContainText('Now');
+  // The last one has nothing left to skip to, only Finish later.
+  await expect(dialog.getByRole('button', { name: /^Skip/ })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Finish later' }).click();
+  await expect(dialog).toHaveCount(0);
+  // A Sign in button stays where it is missing, and goes on from there.
+  await on(page, 'garage-mini').getByRole('button', { name: 'Sign in to kite on garage-mini' }).click();
+  await signInOn(page, 'garage-mini', { state: 'done', status: EMAIL('alex@kite.example') });
+  await expect(step('garage-mini')).toContainText('That\'s a different login from studio-mini');
+  await step('garage-mini').getByRole('button', { name: 'Keep it anyway' }).click();
+  await expect(dialog).toContainText('Signed in on all 3 computers');
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  // garage-mini was started twice, and gets the same account both times.
+  expect(await page.evaluate(() => window.accountRuns.filter(run => run.includes(' add ')))).toEqual(['local add kite', 'local add claude/kite', 'studio-mini add claude/kite', 'garage-mini add claude/kite', 'garage-mini add claude/kite']);
+});
+
+test('Skip leaves a computer for later, with a Sign in button there', async ({ page }) => {
+  await openComputers(page, ORIGINAL, [computer('studio-mini')], { 'studio-mini': STUDIO() });
+  await openAccounts(page);
+  await expect(on(page, 'studio-mini').getByTestId('account-row')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Add account' }).click();
+  await page.getByLabel('Name it').fill('kite');
+  await page.getByRole('button', { name: 'Continue to sign in' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sign in to Claude Code: kite' });
+  await dialog.getByRole('button', { name: 'Skip devbox' }).click();
+  await signInOn(page, 'studio-mini', { state: 'done', status: EMAIL('alex@kite.example') });
+  await expect(dialog).toContainText('Signed in on 1 of 2 computers');
+  await expect(dialog).toContainText('alex@kite.example');
+  await expect(dialog.getByRole('button', { name: 'Sign in on devbox' })).toBeVisible();
+  await shot(page, 'skipped');
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(on(page, 'local').getByRole('button', { name: 'Sign in to kite on devbox' })).toBeVisible();
+});
+
+test('a Session\'s account menu names its computer, and Manage accounts opens the page there', async ({ page }) => {
+  const machines = ['studio-mini', 'garage-mini', 'attic-mini'].map(id => computer(id));
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await open(page, [...ORIGINAL, account('claude', 'work', 'work')], 'light-rounded', undefined, {
+    machineConnections: { machines: [LOCAL, ...machines], reads: {} },
+    initialConfig: { remoteDaemon: { client: { mode: 'remote', activeProfileId: 'attic-mini', profiles: [], computers: machines.map(({ id }) => saved(id)) } } },
+  }, {}, { 'studio-mini': STUDIO(), 'garage-mini': STUDIO(), 'attic-mini': STUDIO() });
+  await openMenu(page);
+  await page.getByTestId('session-account').click();
+  await expect(page.getByTestId('session-account-computer')).toContainText('attic-mini');
+  await shot(page, 'session-menu');
+  await page.getByRole('menuitem', { name: 'Manage accounts…' }).click();
+  await expect(on(page, 'attic-mini')).toBeInViewport({ ratio: 0.8 });
+  await expect(on(page, 'attic-mini')).toHaveCSS('outline-style', 'solid');
+  await shot(page, 'opened-at');
+  // The same page as from this computer: it is still first.
+  await expect(page.locator('[data-computer]').first()).toHaveAttribute('data-computer', 'local');
 });

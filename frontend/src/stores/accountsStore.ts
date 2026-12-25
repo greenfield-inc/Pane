@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { accountTitle, isAccountId, originalAccount, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../shared/types/agentAccounts';
-import { accountUsage } from '../../../shared/accountLimits';
+import { accountUsage, type AccountStatuses } from '../../../shared/accountLimits';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
 import { ipcErrorMessage } from '../utils/ipcErrorMessage';
@@ -36,6 +36,12 @@ interface AccountsState {
   load: () => Promise<void>;
   /** Asks the tools again, about every account or those `asks` names. Only what shows the answers calls it. */
   loadStatuses: (asks?: (account: AgentAccount) => boolean) => Promise<void>;
+}
+
+/** Without a number that still holds, a signed-in account that is asked about again is being checked, not unknown. */
+export function withoutStale(statuses: AccountStatuses, due: readonly AgentAccount[]): AccountStatuses {
+  const stale = due.filter(({ id }) => statuses[id]?.state === 'signed-in' && !accountUsage(statuses[id], Date.now()));
+  return { ...statuses, ...Object.fromEntries(stale.map(({ id }) => [id, undefined])) };
 }
 
 /** An IPC answer's data, or its error thrown in words. */
@@ -84,8 +90,7 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
   loadStatuses: async asks => {
     const asked = computer;
     const due = get().accounts.filter(account => !account.removed && (!asks || asks(account)));
-    // Without a number that still holds, a signed-in account is being checked, not unknown.
-    set(({ statuses }) => ({ statuses: { ...statuses, ...Object.fromEntries(due.filter(({ id }) => statuses[id]?.state === 'signed-in' && !accountUsage(statuses[id], Date.now())).map(({ id }) => [id, undefined])) } }));
+    set(({ statuses }) => ({ statuses: withoutStale(statuses, due) }));
     await Promise.all(due.map(async ({ id }) => {
       askedAt.set(id, Date.now());
       let status: AgentAccountStatus;
@@ -128,19 +133,23 @@ export function useFreshStatuses(ids: readonly AccountId[]): void {
 }
 
 /**
- * Says what a switch to `to` changed: always for the computer's default, and for a Session only while
- * agents of it still run on another account.
+ * Says what a Session's switch to `to` changed, only while agents of it still run on another account.
  */
-export async function announceAccountSwitch(to: AgentAccount, undo: () => void, sessionId?: string): Promise<void> {
+export async function announceAccountSwitch(to: AgentAccount, undo: () => void, sessionId: string): Promise<void> {
   const asked = computer;
   // An older Pane on the computer doesn't say.
   const left = await accountsAnswer(window.electronAPI?.accounts?.leftBehind(to.id, sessionId)).catch((): AccountId[] => []);
   if (asked !== computer) return;
-  if (sessionId && left.length === 0) { useAccountsStore.setState({ switched: null }); return; }
-  const name = new Set(left).size === 1 ? useAccountsStore.getState().accounts.find(account => account.id === left[0])?.name : undefined;
+  if (left.length === 0) { useAccountsStore.setState({ switched: null }); return; }
+  sayAccountSwitch(to, left, useAccountsStore.getState().accounts, undo);
+}
+
+/** Says new agents use `to`, on `computer` when there are several, and how many running ones stay on the accounts in `left`. */
+export function sayAccountSwitch(to: AgentAccount, left: readonly AccountId[], accounts: readonly AgentAccount[], undo: () => void, computer?: string): void {
+  const name = new Set(left).size === 1 ? accounts.find(account => account.id === left[0])?.name : undefined;
   const one = left.length === 1;
   useAccountsStore.setState({ switched: {
-    key: Date.now(), undo, message: `New agents use ${to.name}`,
+    key: Date.now(), undo, message: `New agents ${computer ? `on ${computer} ` : ''}use ${to.name}`,
     ...(left.length > 0 && { detail: `${left.length} running ${one ? 'agent stays' : 'agents stay'} on ${name ?? (one ? 'its account' : 'their accounts')} until you restart ${one ? 'it' : 'them'}.` }),
   } });
 }

@@ -1,9 +1,11 @@
 import http from 'http';
 import type { IpcMain } from 'electron';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, type RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
 import type { RemoteComputer } from '../../../shared/types/remoteComputers';
 import { boundary, decodeBoundary, type JsonObject, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { registerAgentAccountHandlers } from '../ipc/agentAccounts';
+import * as agentAccounts from '../services/agentAccounts';
 import { registerOrchestrationSessionHandlers } from '../ipc/orchestrationSessions';
 import type { AppServices } from '../ipc/types';
 import { PaneCommandRegistry } from './commandRegistry';
@@ -29,6 +31,12 @@ const FINGERPRINT = 'f'.repeat(43);
 const READ_TOKEN = newDeviceToken('read');
 const GLASSES_TOKEN = `${GLASSES_TOKEN_PREFIX}test`;
 const EVEN = 'https://even-app.example';
+
+// No test here asks this computer's own tools, or makes a folder for them.
+beforeEach(() => {
+  vi.spyOn(agentAccounts, 'readAccountStatus').mockResolvedValue({ state: 'signed-in', plan: 'Max', login: { email: 'alex@kite.example' } });
+  vi.spyOn(agentAccounts, 'prepareAccountFolder').mockImplementation(() => undefined);
+});
 
 const servers: PaneRemoteHttpApiServer[] = [];
 afterEach(async () => { for (const server of servers.splice(0)) await server.stop(); });
@@ -64,7 +72,7 @@ async function host(listener: 'workspace' | 'paired', computers: RemoteComputer[
     { ...client('viewer', ''), tokenHash: hashDeviceToken(READ_TOKEN, 'read'), access: 'read', kind: 'computer', computerId: MAC },
   ];
   remoteDaemon.client.computers = computers;
-  let config: Pick<AppConfig, 'remoteDaemon'> = { remoteDaemon };
+  let config: Pick<AppConfig, 'remoteDaemon' | 'agentAccounts' | 'agentAccountDefaults'> = { remoteDaemon, agentAccounts: { 'claude/work': { name: 'work', changedAt: 1 } } };
   const store = {
     getConfig: () => config,
     updateConfigWith: async (update: (current: AppConfig) => Partial<AppConfig>) => {
@@ -73,6 +81,13 @@ async function host(listener: 'workspace' | 'paired', computers: RemoteComputer[
       return config;
     },
   };
+  registerAgentAccountHandlers(
+    // SAFETY: The handlers only call ipcMain.handle, and these tests go through the HTTP server.
+    { handle: () => undefined } as IpcMain,
+    // SAFETY: The account commands tested here read only this much of the services.
+    { configManager: { ...store, on: () => undefined } } as AppServices,
+    registry,
+  );
   registerComputerCommands(registry, store, { relay: () => undefined, tailnet: () => null });
   const glasses = new GlassesAccess(store, { env: { PANE_GLASSES_ORIGINS: EVEN }, log: () => undefined });
   const relayLinks = new RelayLinks({ config: store, self: () => undefined, call: async () => undefined, disconnect: () => undefined, connectedClientIds: () => new Set(), sharerConfirmed: () => undefined, tailnetRelayKey });
@@ -90,7 +105,7 @@ async function host(listener: 'workspace' | 'paired', computers: RemoteComputer[
   } : { glasses });
   servers.push(server);
   await server.start();
-  return { server, prefix: listener === 'workspace' ? '/s' : '', switchProfile, reloadProfile, relayLinks, registry };
+  return { server, config: () => config, prefix: listener === 'workspace' ? '/s' : '', switchProfile, reloadProfile, relayLinks, registry };
 }
 type Host = Awaited<ReturnType<typeof host>>;
 
@@ -202,6 +217,42 @@ describe('profile changes from another computer (T-220)', () => {
     expect(on.switchProfile).not.toHaveBeenCalled();
     expect(on.reloadProfile).not.toHaveBeenCalled();
     expect(await told(on, caller)).toBe(false);
+  });
+
+  const OWN_REFUSED = { ok: false, error: { code: 'ERR_ACCOUNTS_OWN_COMPUTER_REQUIRED' } };
+  /** Every `accounts:own:` command, each with a request it would run. */
+  const OWN_COMMANDS: Array<[string, JsonValue[]]> = [
+    ['list', []], ['status', [{ id: 'claude/work' }]], ['add', [{ vendor: 'claude', name: 'side' }]], ['rename', [{ id: 'claude/work', name: 'job' }]],
+    ['remove', [{ id: 'claude/work' }]], ['set-default', [{ id: 'claude/work' }]], ['left-behind', [{ id: 'claude/work' }]],
+    ['sign-in-start', [{ id: 'claude/work', elsewhere: true }]], ['sign-in-read', [{ run: 'r', from: 0 }]], ['sign-in-type', ['r', 'made-up-code']], ['sign-in-stop', [{ run: 'r' }]],
+  ];
+
+  it.each(allowed)('shows and changes accounts for %s, with who each is signed in as', async (_who, listener, computers, caller) => {
+    const on = await host(listener, computers);
+    expect(await post(on, caller, 'accounts:own:status', [{ id: 'claude/work' }])).toMatchObject({ result: { success: true, data: { login: { email: 'alex@kite.example' } } } });
+    expect(await post(on, caller, 'accounts:own:set-default', [{ id: 'claude/work' }])).toMatchObject({ result: { success: true } });
+    expect(on.config().agentAccountDefaults).toEqual({ claude: 'claude/work' });
+    // An account just added on another of the owner's computers arrives under its own id.
+    expect(await post(on, caller, 'accounts:own:add', [{ vendor: 'codex', name: 'team', id: 'codex/team-2' }])).toMatchObject({ result: { success: true, data: { id: 'codex/team-2' } } });
+    expect(on.config().agentAccounts?.['codex/team-2']?.name).toBe('team');
+  });
+
+  it.each(refused)('refuses every account command of Settings › Accounts to %s, and tells it no email', async (who, listener, computers, caller) => {
+    const on = await host(listener, computers, !who.includes('without pairing'));
+    const accounts = () => ({ names: on.config().agentAccounts, defaults: on.config().agentAccountDefaults });
+    const before = accounts();
+    for (const [command, args] of OWN_COMMANDS) expect(await post(on, caller, `accounts:own:${command}`, args), command).toMatchObject(OWN_REFUSED);
+    // What it could already ask answers as before, without the email.
+    expect(JSON.stringify(await post(on, caller, 'accounts:status', [{ id: 'claude/work' }]))).not.toContain('kite.example');
+    expect(accounts()).toEqual(before);
+    // Nor can it choose the id of an account it adds.
+    await post(on, caller, 'accounts:add', [{ vendor: 'codex', name: 'team', id: 'codex/chosen' }]);
+    expect(on.config().agentAccounts).not.toHaveProperty('codex/chosen');
+  });
+
+  it('refuses every account command to a Read only device, even a computer marked as the owner\'s', async () => {
+    const on = await host('paired', [SWITCH_ON]);
+    for (const [command, args] of OWN_COMMANDS) expect(await post(on, { token: READ_TOKEN }, `accounts:own:${command}`, args), command).toMatchObject({ ok: false });
   });
 
   // The refusal says which rule it was, and never names the computer that is turned off.

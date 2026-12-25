@@ -4,6 +4,7 @@ import { ACCOUNT_VENDOR_INFO, accountVendor, type AccountId } from '../../../../
 import type { ToolPanel } from '../../../../shared/types/panels';
 import { useCommittedRef } from '../../hooks/useCommittedRef';
 import { accountLabel, accountsAnswer, orShowFailure, startAccountSignIn, useAccountsStore, useThisComputer } from '../../stores/accountsStore';
+import { useShownComputer } from '../../stores/computerAccountsStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { requestOpenSettings } from '../../utils/openSettings';
 import { AccountMark } from '../ui/AccountMark';
@@ -15,6 +16,7 @@ export function AccountSignedOutCard({ panel, fallback, onRetry }: { panel: Tool
   const accounts = useAccountsStore(state => state.accounts);
   const session = useOrchestrationSessionStore(state => state.sessions.find(item => item.internalSessionId === panel.sessionId));
   const thisComputer = useThisComputer();
+  const computer = useShownComputer();
   const [id, setId] = useState<AccountId | null>();
   useEffect(() => {
     let current = true;
@@ -26,7 +28,7 @@ export function AccountSignedOutCard({ panel, fallback, onRetry }: { panel: Tool
   if (!id) return id === null ? fallback : null;
   const vendor = accountVendor(id);
   const { tool } = ACCOUNT_VENDOR_INFO[vendor];
-  const manage: DropdownItem = { id: 'manage', label: 'Manage accounts…', separatorBefore: true, onClick: () => requestOpenSettings({ category: 'accounts' }) };
+  const manage: DropdownItem = { id: 'manage', label: 'Manage accounts…', separatorBefore: true, onClick: () => requestOpenSettings({ category: 'accounts', machine: computer?.id }) };
   const others = accounts.filter(account => account.vendor === vendor && account.id !== id && !account.removed).map((account): DropdownItem => ({
     id: account.id,
     label: accountLabel(accounts, vendor, account.id),

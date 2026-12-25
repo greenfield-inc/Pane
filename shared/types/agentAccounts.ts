@@ -149,6 +149,16 @@ export const SIGN_IN_TERMINAL = { cols: 60, rows: 11 } as const;
 /** `accounts:changed`: read the accounts again. Carries nothing. */
 export const ACCOUNTS_CHANGED_EVENT = 'accounts:changed';
 
+/**
+ * What Settings > Accounts asks of one of the person's own computers, each as `accounts:own:<action>`
+ * there. That computer refuses every caller it can't prove is its owner's own computer with full access.
+ */
+export const ACCOUNT_ACTIONS = ['add', 'rename', 'remove', 'set-default', 'left-behind', 'sign-in-start', 'sign-in-read', 'sign-in-type', 'sign-in-stop'] as const;
+export type AccountAction = typeof ACCOUNT_ACTIONS[number];
+
+/** The code of that refusal. */
+export const ACCOUNTS_OWN_COMPUTER_CODE = 'ERR_ACCOUNTS_OWN_COMPUTER_REQUIRED';
+
 /** An account's name as the person typed it, or why it can't be used. */
 export function accountNameProblem(name: string, taken: readonly string[]): string | null {
   const typed = name.trim();
@@ -189,11 +199,28 @@ const accountLimitSchema: BoundarySchema<AccountLimit> = boundary.object({
   resetsAt: boundary.optional(boundary.string),
 });
 
+const accountLoginSchema = boundary.object({ email: boundary.string, organization: boundary.optional(boundary.string) });
+
 export const agentAccountStatusSchema: BoundarySchema<AgentAccountStatus> = boundary.object({
   state: boundary.enumeration('signed-in', 'signed-out', 'other-login', 'unknown'),
   detail: boundary.optional(boundary.string),
   plan: boundary.optional(boundary.string),
+  // Sent only to the person's own computers.
+  login: boundary.optional(accountLoginSchema),
   fiveHour: boundary.optional(accountLimitSchema),
   week: boundary.optional(accountLimitSchema),
   limitsAt: boundary.optional(boundary.string),
+});
+
+/** `accounts:own:sign-in-start` and `accounts:own:sign-in-read` as another computer answers them. */
+export const accountSignInSchema: BoundarySchema<AccountSignIn> = boundary.object({
+  run: boundary.nonEmptyString,
+  state: boundary.enumeration('starting', 'waiting', 'checking', 'done', 'same-login', 'too-long', 'failed', 'unchecked', 'not-installed'),
+  link: boundary.optional(boundary.string),
+  earlier: boundary.optional(boundary.object({ email: boundary.optional(boundary.string) })),
+  status: boundary.optional(agentAccountStatusSchema),
+  sameAs: boundary.optional(accountIdSchema),
+  detail: boundary.optional(boundary.string),
+  output: boundary.string,
+  next: boundary.number,
 });
