@@ -49,8 +49,8 @@ export function SignInOnComputersDialog({ signIn: { id, name, on, first, all }, 
             <SignInNotice tone={signedIn === listed.length ? 'success' : 'info'} icon={<CheckCircle2 className="h-4 w-4" />}
               title={signedIn < listed.length ? `Signed in on ${signedIn} of ${listed.length} computers` : listed.length === 1 ? `Signed in on ${listed[0].name}` : `Signed in on ${listed.length === 2 ? 'both' : `all ${listed.length}`} computers`}
               text={<>
-                {last?.login && <strong className="font-semibold text-text-primary">{last.login.email}</strong>}{last?.login && last.plan && ' · '}{last?.plan && `${last.plan} plan`}{(last?.login || last?.plan) && '. '}
-                {signedIn < listed.length && 'Sign in on the rest now, or later from this page.'}
+                {last?.login && <strong className="font-semibold text-text-primary">{last.login.email}</strong>}{last?.login && last.plan && ' · '}{last?.plan && `${last.plan} plan`}
+                {signedIn < listed.length && `${last?.login || last?.plan ? '. ' : ''}Sign in on the rest now, or later from this page.`}
               </>} />
           )}
           <ul className="divide-y divide-border-primary overflow-hidden rounded-lg border border-border-primary">

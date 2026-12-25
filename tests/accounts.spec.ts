@@ -150,7 +150,8 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
       if (action === 'sign-in-read') {
         const view = { state: 'starting', ...there.signIn };
         if (view.state === 'done' && view.status) there.statuses[request.run] = view.status;
-        return result(machineId, answer({ run: request.run, output: '', next: 0, ...view }));
+        const output = view.output ?? '';
+        return result(machineId, answer({ run: request.run, ...view, output: output.slice(request.from), next: output.length }));
       }
       return result(machineId, answer({ id: request.id }));
     };
@@ -594,7 +595,7 @@ test('Add account names it once and signs in on each ticked computer in turn', a
   await expect(step('local')).toContainText('Signed in');
 
   // There the page can't come back by itself, so the prompt is open; what is typed goes to that computer alone.
-  await signInOn(page, 'studio-mini', { state: 'waiting', link: LINK, output: PROMPT, next: PROMPT.length });
+  await signInOn(page, 'studio-mini', { state: 'waiting', link: LINK, output: PROMPT });
   await expect(step('studio-mini').getByTestId('account-sign-in-terminal')).toContainText('Paste code here');
   await expect(step('studio-mini')).toContainText('Claude Code runs on studio-mini, your browser is here');
   await shot(page, 'sign-in-second');
