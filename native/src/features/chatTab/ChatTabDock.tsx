@@ -15,7 +15,7 @@ import { monoFontFamily, scaleType, useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
-import { queuedLabel } from './chatComposer';
+import { queuedLabel, sendNowEffect } from './chatComposer';
 
 /**
  * A 44pt target in the chat palette. `busy` dims it and spins beside the label, as ui/Button's
@@ -144,19 +144,54 @@ export function QuestionCard({ question, disabled, onAnswer }: { question: ChatT
   </View>;
 }
 
-/** Messages waiting for the agent: not in the conversation yet, so each says when it goes above its words. */
-export function QueueList({ queue, sending, agent, onRemove, label }: { /** The agent's name. */ agent: string; queue: ChatTabQueuedPrompt[]; /** The operation ID of one the computer doesn't have yet. */ sending?: string; onRemove: (operationId: string) => void; label?: (text: string) => string | undefined }) {
+/**
+ * Messages waiting for the agent: not in the conversation yet, so each says when it goes above its words.
+ * While a turn runs each can be sent now, as on desktop. Where that stops the turn, a line says so first.
+ */
+export function QueueList({ queue, sending, agent, working, steers, sendingNow, disabled, onSendNow, onRemove, label }: {
+  /** The agent's name. */
+  agent: string;
+  queue: ChatTabQueuedPrompt[];
+  /** The operation ID of one the computer doesn't have yet. */
+  sending?: string;
+  /** A turn is running, so Send now is offered. */
+  working: boolean;
+  /** Send now delivers into the running turn instead of stopping it. */
+  steers?: boolean;
+  /** The operation ID of one being sent now; the others wait for it. */
+  sendingNow?: string;
+  /** Send now can't be pressed. */
+  disabled: boolean;
+  onSendNow: (operationId: string) => void;
+  onRemove: (operationId: string) => void;
+  label?: (text: string) => string | undefined;
+}) {
   const theme = useTheme();
-  return <View style={styles.queue}>{queue.map((item, index) => <View key={item.operationId} testID="chat-queued" style={[styles.queued, { backgroundColor: theme.chat.muted }]}>
-    <View style={styles.queuedText}>
-      <View style={styles.queuedWhen}>
-        <Icon ios="clock" android="schedule" size={13} color={theme.chat.mutedForeground} />
-        <Text variant="rowDetail" style={{ color: theme.chat.mutedForeground, fontWeight: '600' }}>{item.operationId === sending ? 'Sending' : index === 0 ? 'Sends next' : 'Queued'}</Text>
-      </View>
-      <Text variant="subhead" numberOfLines={2} style={{ color: theme.chat.foreground }}>{isQueuedEventsNotice(item) ? `Pane ${newsText(agent)}` : label?.(item.text) ?? queuedLabel(item)}</Text>
-    </View>
-    <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" disabled={item.operationId === sending} onPress={() => onRemove(item.operationId)} style={[styles.icon, item.operationId === sending ? { opacity: 0.5 } : null]}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
-  </View>)}</View>;
+  const effect = sendNowEffect(steers);
+  return <View style={styles.queue}>
+    {working && !steers && <Text testID="chat-send-now-effect" variant="footnote" style={[styles.effect, { color: theme.chat.mutedForeground }]}>Send now {effect}.</Text>}
+    {queue.map((item, index) => {
+      const going = item.operationId === sendingNow;
+      const leaving = going || item.operationId === sending;
+      const nowOff = disabled || !!sendingNow || leaving;
+      return <View key={item.operationId} testID="chat-queued" style={[styles.queued, { backgroundColor: theme.chat.muted }]}>
+        <View style={styles.queuedText}>
+          <View style={styles.queuedWhen}>
+            <Icon ios="clock" android="schedule" size={13} color={theme.chat.mutedForeground} />
+            <Text variant="rowDetail" style={{ color: theme.chat.mutedForeground, fontWeight: '600' }}>{going ? 'Sending now' : item.operationId === sending ? 'Sending' : index === 0 ? 'Sends next' : 'Queued'}</Text>
+          </View>
+          <Text variant="subhead" numberOfLines={2} style={{ color: theme.chat.foreground }}>{isQueuedEventsNotice(item) ? `Pane ${newsText(agent)}` : label?.(item.text) ?? queuedLabel(item)}</Text>
+        </View>
+        {working && <Pressable testID="chat-send-now" accessibilityRole="button" accessibilityLabel="Send now" accessibilityHint={effect} accessibilityState={{ disabled: nowOff, busy: going }} disabled={nowOff}
+          onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onSendNow(item.operationId); }}
+          style={({ pressed }) => [styles.now, { backgroundColor: theme.chat.card, borderColor: theme.chat.border, opacity: nowOff && !going ? 0.5 : pressed ? 0.75 : 1 }]}>
+          <View style={styles.nowIcon}>{going ? <ActivityIndicator size="small" color={theme.chat.mutedForeground} /> : <Icon ios="bolt.fill" android="bolt" size={14} color={theme.chat.foreground} />}</View>
+          <Text variant="subhead" maxScale={1.3} style={{ color: theme.chat.foreground, fontWeight: '600' }}>Send now</Text>
+        </Pressable>}
+        <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" disabled={leaving} onPress={() => onRemove(item.operationId)} style={[styles.icon, leaving ? { opacity: 0.5 } : null]}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
+      </View>;
+    })}
+  </View>;
 }
 
 const styles = StyleSheet.create({
@@ -175,5 +210,8 @@ const styles = StyleSheet.create({
   queued: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 16, paddingLeft: 14 },
   queuedText: { flex: 1, paddingVertical: 8, gap: 1 },
   queuedWhen: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  effect: { paddingHorizontal: 14 },
+  now: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingLeft: 10, paddingRight: 14, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth },
+  nowIcon: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });
