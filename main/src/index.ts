@@ -159,7 +159,7 @@ import type { ClaudeCodeManager } from './services/panels/claude/claudeCodeManag
 import { setupConsoleWrapper } from './utils/consoleWrapper';
 import * as fs from 'fs';
 import { terminalPanelManager } from './services/terminalPanelManager';
-import { markTerminalPanelsInterrupted } from './services/terminalShutdown';
+import { markAgentsInterruptedForQuit } from './services/terminalShutdown';
 import { panelManager } from './services/panelManager';
 import { worktreePoolManager } from './services/worktreePoolManager';
 import { removePaneFsmonitorConfig } from './services/gitPerformanceConfig';
@@ -514,13 +514,13 @@ const quitController = new QuitController({
 
 /** Marks every running agent interrupted, so the next launch resumes it. */
 async function markAgentsInterrupted(): Promise<Map<string, string[]>> {
-  const interrupted = await markTerminalPanelsInterrupted(
+  terminalPanelManager.prepareForQuit();
+  return markAgentsInterruptedForQuit(
     terminalPanelManager.getAllPanelIds(),
     panelId => panelManager.getPanel(panelId),
     (panelId, updates) => panelManager.updatePanel(panelId, updates),
+    paneId => databaseService?.updateSession(paneId, { status: 'interrupted' }),
   );
-  for (const sessionId of interrupted.keys()) databaseService?.updateSession(sessionId, { status: 'interrupted' });
-  return interrupted;
 }
 
 const withoutQueryOrHash = (url: string): string => url.split(/[?#]/u)[0];
@@ -2152,6 +2152,10 @@ if (launchRemoteSetup) {
   }, 30_000);
 
   try {
+    // Agents this quit stops did not end on purpose. Mark them before any step that can stall:
+    // the safety net above may cut the rest short.
+    await markAgentsInterrupted().catch(error => console.error('[Main] Could not mark agent tabs interrupted; continuing shutdown:', error));
+
     if (paneDaemonHost?.paneDaemonServer) {
       logToFile('Stopping local daemon server early');
       console.log('[Main] Stopping local daemon server early...');
@@ -2176,7 +2180,7 @@ if (launchRemoteSetup) {
     const signaledPanels = await terminalPanelManager.interruptAllTerminals();
     logToFile(`Signaled ${signaledPanels.length} terminals: ${signaledPanels.join(', ')}`);
 
-    // Phase 2: Save terminal states and mark CLI agent terminals as interrupted
+    // Phase 2: Save terminal states and refresh the interrupted marks made at the start of the quit
     logToFile('Phase 2: saving terminal states');
     console.log('[Main] Saving terminal states...');
     await terminalPanelManager.saveAllTerminalStates();

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { JsonObject } from '../../../shared/validation/boundaryDecoder';
 import type { ToolPanel } from '../../../shared/types/panels';
-import { markTerminalPanelsInterrupted } from './terminalShutdown';
+import { markAgentsInterruptedForQuit, markTerminalPanelsInterrupted } from './terminalShutdown';
 
 function panel(id: string, sessionId: string, customState: JsonObject): ToolPanel {
   return {
@@ -68,5 +68,29 @@ describe('markTerminalPanelsInterrupted', () => {
     expect(interrupted).toEqual(new Map([['session-farm', ['farm']]]));
     expect(panels[0].state.customState).toMatchObject({ wasInterrupted: true });
     expect(panels[0].state.customState).not.toHaveProperty('customResume');
+  });
+});
+
+describe('markAgentsInterruptedForQuit', () => {
+  it('marks every open agent tab and its Pane, whatever its live mark says', async () => {
+    const panels = [
+      panel('live', 'pane-live', { agentType: 'claude', initialCommand: 'claude', agentLive: true }),
+      // Saved before Pane kept a live mark.
+      panel('older', 'pane-older', { agentType: 'codex', initialCommand: 'codex' }),
+      // Exited to its shell and started again by hand as `node`, which Pane cannot tell from another program.
+      panel('restarted', 'pane-restarted', { agentType: 'codex', initialCommand: 'codex', agentLive: false }),
+    ];
+    const getPanel = (id: string) => panels.find(candidate => candidate.id === id);
+    const updatePanel = vi.fn(async (id: string, updates: Partial<ToolPanel>) => {
+      const found = getPanel(id);
+      if (found && updates.state) found.state = updates.state;
+    });
+    const interruptedPanes: string[] = [];
+
+    await markAgentsInterruptedForQuit(panels.map(candidate => candidate.id), getPanel, updatePanel, paneId => interruptedPanes.push(paneId));
+
+    expect(interruptedPanes).toEqual(['pane-live', 'pane-older', 'pane-restarted']);
+    expect(panels[0].state.customState).toMatchObject({ wasInterrupted: true });
+    expect(panels[2].state.customState).toMatchObject({ wasInterrupted: true });
   });
 });
