@@ -140,7 +140,7 @@ vi.mock('@/features/tabs/PlaceholderTab', () => ({ PlaceholderTab: () => null })
 vi.mock('@/features/chatTab/ChatTabBody', () => ({ ChatTabBody: () => null }));
 vi.mock('@/features/chatTab/messageMenu', () => ({}));
 vi.mock('@/features/chatTab/useChatTab', () => ({}));
-vi.mock('@/features/links/LinkMenu', () => ({ LinkPane: () => null }));
+vi.mock('@/features/links/LinkPane', () => ({ LinkPane: () => null }));
 vi.mock('@/features/receive/ContentReceiver', () => ({ ContentReceiver: () => null }));
 vi.mock('@/features/receive/discard', () => ({}));
 vi.mock('@/features/receive/received', () => ({}));

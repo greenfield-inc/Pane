@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect, useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { notifyAnswerCommand, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
@@ -10,6 +10,7 @@ import { ACTIVATE_GUARD_MS } from '@/features/controller/FocusScope';
 import { useControllerActions } from '@/features/controller/useControllerActions';
 import { useClock } from '@/features/home/HomeNotes';
 import { rowTime } from '@/features/home/homeSessions';
+import { LinkPane } from '@/features/links/LinkPane';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyCommand } from '@/features/notify/hooks';
 import { accepted, QuestionForm } from '@/features/notify/QuestionForm';
@@ -25,11 +26,12 @@ import { ActivityPart } from './ActivityPart';
 import { QuestionActions } from './ApprovalActions';
 import { OnwardFooter } from './ApprovalFooter';
 import { openApprovalLink } from './approvalLinks';
-import { activityLines, approvalFrom, approvalParts, asksQuestions, type ApprovalPart } from './approvalRules';
+import { activityLines, approvalFrom, approvalParts, asksQuestions, submittedAsItStands, type ApprovalPart } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
 import { CornerClose } from './ApprovalNav';
 import { CLOSE_BOX } from './answerInPlace';
+import { useCommentGoing } from './commentsGoing';
 import { CloseWithMessage, useClosing } from './CloseWithMessage';
 import { useAnswering, useAnsweringState, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
@@ -52,7 +54,12 @@ type Part = ApprovalPart;
  * It stays where it is when it is answered, here or elsewhere, until the person goes on.
  * Mount it with a `key` of the item, so each one starts on its first question.
  */
-export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart, rail = false, opens, onStep, onLeave, leaveTitle, onRefresh }: {
+export function ApprovalPage(props: ComponentProps<typeof Page>) {
+  const { item } = props;
+  return <LinkPane value={summaryItemId(item) ? { paneId: item.source.paneId } : { elsewhere: item.machine ?? 'its machine' }}><Page {...props} /></LinkPane>;
+}
+
+function Page({ item, shared, walk, beside, part, onPart: setPart, rail = false, opens, onStep, onLeave, leaveTitle, onRefresh }: {
   item: NotifyItem;
   shared: NotifySharedState;
   walk: ApprovalWalk;
@@ -100,7 +107,10 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
   const [openedAt] = useState(Date.now);
   useControllerActions('tab', { 'controller-activate': () => Date.now() - openedAt < ACTIVATE_GUARD_MS });
   const command = useNotifyCommand(() => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
-  const { onLayout: revealBox, ...boxInView } = useFocusedBoxInView();
+  // The end of the talk is what a comment is about, and where it shows once it is sent.
+  const writes = item.takesComments === true && typing?.target.box === 'reply';
+  const going = useCommentGoing(item) !== undefined;
+  const { onLayout: revealBox, ...boxInView } = useFocusedBoxInView(writes || going);
 
   const settled = useTapGuard(approvalMark(item));
 
@@ -162,7 +172,7 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
   if (part === 'files') body = <FilesPart item={item} onOpen={link => openApprovalLink(item, link, { shared, machine: profile.label, beside })} />;
   else if (part === 'activity') body = <ActivityPart item={shownItem} now={now} machine={profile.label} />;
   else if (!waiting) body = <SentPart item={item} />;
-  else if (steps) body = <QuestionsPart item={item} reply={reply} uploads={uploads} at={at} busy={answer.busy} beside={beside} onAt={setQuestionAt} closing={closing} />;
+  else if (steps) body = <QuestionsPart item={item} reply={reply} uploads={uploads} at={at} busy={answer.sending} beside={beside} onAt={setQuestionAt} closing={closing} />;
   else if (item.ui === 'secret' || item.lease) {
     body = (
       <View style={styles.form}>
@@ -174,13 +184,13 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
   } else body = <ElsewhereLines item={item} beside={beside} />;
 
   // An agent reading the last reply leaves nothing to do here, unless the person answers it after all.
-  const reading = steps && isWithAgent(item) && !names.some(question => question.answered);
+  const reading = steps && isWithAgent(item) && (submittedAsItStands(item, reply.picks, reply.text) || !names.some(question => question.answered));
   // The Duo's is a thumb button.
   const close = rail ? null : <CornerClose />;
   let footer: ReactNode = null;
   if (closing) footer = answering ? <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View> : <View style={styles.closing}><CloseWithMessage item={item} /></View>;
   else if (part === 'questions') {
-    if (answering) footer = <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
+    if (answering) footer = <View style={[styles.composer, writes && styles.joined]}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
     else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} close={close} />;
     else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} close={close} />;
   }
@@ -196,7 +206,7 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
         testID="approval-card"
         onLayout={event => { const { layout } = event.nativeEvent; revealBox(event); perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true }); }}
         style={styles.fill}
-        contentContainerStyle={[styles.content, floats && styles.clearsClose]}
+        contentContainerStyle={[styles.content, floats && styles.clearsClose, writes && answering && styles.toBox]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.textMuted} colors={[colors.accent]} progressBackgroundColor={colors.surfaceRaised} />}
@@ -215,7 +225,7 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
 
 /**
  * Whose it is and when, what it needs, and why. The first line opens the Session or Pane it belongs to.
- * What it needs takes one line, so the part below gets the room; a tap shows it and the why whole.
+ * A very long one is cut, so the part below keeps its room; a tap shows it and the why whole.
  * The Explainer's page carries its own title.
  */
 function ApprovalHead({ item, machine, now, part }: { item: NotifyItem; machine: string; now: number; part: Part }) {
@@ -240,7 +250,7 @@ function ApprovalHead({ item, machine, now, part }: { item: NotifyItem; machine:
       </Pressable>
       {part === 'explainer' ? null : (
         <Pressable testID="approval-title" accessibilityRole="button" accessibilityLabel={item.title} accessibilityState={{ expanded: whole }} onPress={() => setWhole(!whole)}>
-          <Text testID="notify-title" variant="headline" accessibilityRole="header" numberOfLines={whole ? undefined : 1} style={styles.title}>{item.title}</Text>
+          <Text testID="notify-title" variant="headline" accessibilityRole="header" numberOfLines={whole ? undefined : 3} style={styles.title}>{item.title}</Text>
         </Pressable>
       )}
       {item.context && part === 'questions' ? (
@@ -257,6 +267,9 @@ const styles = StyleSheet.create({
   shrink: { flexShrink: 1 },
   content: { paddingBottom: 24 },
   clearsClose: { paddingBottom: 76 },
+  // The talk's line runs on to the box under it.
+  toBox: { paddingBottom: 0 },
+  joined: { paddingTop: 0 },
   head: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 12 },
   origin: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },

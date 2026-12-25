@@ -49,7 +49,7 @@ import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from
 import { CHAT_LIST, ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
 import { chatBody } from './chatBody';
 import { clearChat, clearQuestion, isWorking } from './chatClear';
-import { chatRows, whileLive } from './chatRows';
+import { chatRows, whileLive, type ChatRowOptions } from './chatRows';
 import { awayFromLatest, openingAt, placeShown } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments, sendingMessage } from './chatThread';
 import { firstMessageWaiting } from './firstMessage';
@@ -86,6 +86,7 @@ export interface ChatTabScreenProps {
   workers?: ChatWorkerLine[];
   onOpenWorker?: (paneId: string) => void;
   onOpenDevice?: (panelId: string) => void;
+  onOpenApproval?: (itemId: string) => void;
   onViewDiff?: (path: string) => void;
   /** The Session orchestrator's chat, for its placeholder. */
   session?: boolean;
@@ -99,8 +100,8 @@ export interface ChatTabScreenProps {
   /** A queued message's label instead of its raw text, or undefined to keep it. */
   queuedLabel?: (text: string) => string | undefined;
   userNotice?: (text: string) => string | undefined;
-  /** Whether a message is Pane's own line about an approval, not the person's. */
-  paneLine?: (text: string) => boolean;
+  /** A message as Pane's own line about an approval, not the person's. */
+  paneLine?: ChatRowOptions['paneLine'];
   /** The Session's approvals, shown where they were asked and drawn by `renderApproval`. */
   approvals?: readonly NotifyItem[];
   renderApproval?: (item: NotifyItem) => ReactNode;
@@ -118,7 +119,7 @@ export interface ChatTabScreenProps {
  * desktop, an assistant-ui external-store runtime owns the composer; Pane draws the
  * rows (Legend List over chatRows), the dock and the composer's parts.
  */
-export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker, onOpenDevice, onOpenApproval, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, unsentNotice, returned, whenConnected } = useChatTab(panelId);
@@ -159,7 +160,8 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   if (leaving && sending !== leaving) setLeaving(undefined);
   // Where the computer will put it: the conversation, or behind the running turn.
   const sendingRow = sending && !working && !snapshot.hasNewer ? sendingMessage(sending) : undefined;
-  const rows = chatRows(chatTurns(sendingRow ? [...messages, sendingRow] : messages, { running: working }), { sending: sendingRow, open, workers, waiting, blocks: new Set(Object.keys(blocks ?? {})), notice: userNotice, paneLine, approvals, files, hasEarlier: (snapshot.transcript?.start ?? 0) > 0 });
+  const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
+  const rows = chatRows(chatTurns(sendingRow ? [...messages, sendingRow] : messages, { running: working }), { sending: sendingRow, open, workers, waiting, blocks: new Set(Object.keys(blocks ?? {})), notice: userNotice, agent, paneLine, approvals, files, hasEarlier: (snapshot.transcript?.start ?? 0) > 0 });
   const commands = useMemo(() => view?.commands ?? [], [view?.commands]);
   // A view carries its whole command list each time; rows re-render only when a skill's name changes.
   const skillKey = [...skillNames(commands)].sort().join('\n');
@@ -170,10 +172,9 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   // Stable across streamed events, so rows that kept their identity skip rendering.
   const rowActions = useMemo<ChatRowActions>(() => whileLive(live, {
     onToggle: key => setOpen(chatPlaces.toggle(viewer, key)),
-    onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile, onSelectText: setSelecting, onOpenPicture: (pictures, at) => setViewing({ pictures: pictures.map(({ src }, index) => ({ src, label: `Attached image ${index + 1}` })), at }),
+    onViewDiff, onOpenWorker, onOpenDevice, onOpenApproval, skills, onOpenFile: openFile, onSelectText: setSelecting, onOpenPicture: (pictures, at) => setViewing({ pictures: pictures.map(({ src }, index) => ({ src, label: `Attached image ${index + 1}` })), at }),
     renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval, renderFiles,
-  }), [live, viewer, onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval, renderFiles]);
-  const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
+  }), [live, viewer, onViewDiff, onOpenWorker, onOpenDevice, onOpenApproval, skills, openFile, blocks, renderApproval, renderFiles]);
   const starting = view?.status === 'starting';
   const body = chatBody(snapshot, rows.length, readOnly);
   const queued = [...stillQueued(view?.queue ?? [], messages).filter(item => item.operationId !== sending?.operationId), ...(sending && working ? [sendingPrompt(sending)] : [])];
@@ -639,7 +640,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
         </View>}
         {view?.questions.map(question => <QuestionCard key={question.id} question={question} begun={chatPlaces.begun(viewer, question.id)} onBegun={begun => chatPlaces.begin(viewer, question.id, begun)} disabled={disabled || busy} onAnswer={answer => void act(() => chat.answer(panelId, question.id, answer))} />)}
         {view?.permissions.map(permission => <ApprovalCard key={permission.id} permission={permission} agent={agent} disabled={disabled || busy} onAnswer={optionId => void act(() => chat.permission(panelId, permission.id, optionId))} />)}
-        {queued.length > 0 && <QueueList queue={queued} sending={sending?.operationId} label={queuedLabel} takingBack={takingBack} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} onEdit={editQueued} />}
+        {queued.length > 0 && <QueueList queue={queued} agent={agent} sending={sending?.operationId} label={queuedLabel} takingBack={takingBack} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} onEdit={editQueued} />}
         {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}

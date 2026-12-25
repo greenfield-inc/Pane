@@ -6,7 +6,7 @@ import type { SessionFile } from '@shared/types/sessionFiles';
 import { draw, miniReact, textOf, type Drawn } from '@/testing/miniReact';
 
 const phone = vi.hoisted(() => ({
-  files: [] as unknown[], wide: false, doc: undefined as unknown, live: true, readOnly: false, fontScale: 1, steps: [] as unknown[],
+  files: [] as unknown[], wide: false, doc: undefined as unknown, live: true, readOnly: false, fontScale: 1, steps: [] as unknown[], pageError: null as Error | null,
 }));
 const here = { id: 'h', label: 'Studio' };
 
@@ -30,6 +30,7 @@ vi.mock('../approvals/QuestionsPart', () => ({ dictatesReply: () => false }));
 vi.mock('../notify/replyDrafts', () => ({}));
 vi.mock('@/features/browser/browserPage', () => ({ browserPage: () => ({ kind: 'loading' }) }));
 vi.mock('@/features/browser/usePorts', () => ({ usePorts: () => null }));
+vi.mock('@/features/browser/useHostPage', () => ({ useHostPage: () => ({ page: { kind: 'loading', address: 'localhost:5173' }, read: {}, addressError: phone.pageError }) }));
 vi.mock('@/features/files/FileViewer', () => ({ MarkdownView: 'MarkdownView' }));
 vi.mock('@/features/files/ZoomableImage', () => ({ ZoomableImage: 'ZoomableImage' }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: 'Focusable' }));
@@ -66,7 +67,7 @@ const viewer = (shown: SessionFile) => {
   return draw(createElement(FileViewerScreen, { sessionId: 's1', file: fileKey(shown) }));
 };
 
-beforeEach(() => Object.assign(phone, { wide: false, doc: { kind: 'text', text: 'hi' }, live: true, readOnly: false, fontScale: 1, steps: [] }));
+beforeEach(() => Object.assign(phone, { wide: false, doc: { kind: 'text', text: 'hi' }, live: true, readOnly: false, fontScale: 1, steps: [], pageError: null }));
 
 it('puts the file in the message box and goes to it', () => {
   // SAFETY: the button's onPress takes nothing here.
@@ -144,6 +145,14 @@ it('opens on the computer only a file that is there, and not from a phone that o
   expect(opens({ elsewhere: true, machine: 'mini' })).toBe(false);
   phone.readOnly = true;
   expect(opens({})).toBe(false);
+});
+
+it('never offers the phone’s browser a page on the computer, and says why one didn’t load', () => {
+  const page = (url: string) => viewer(file({ path: undefined, url }));
+  expect(byId(page('https://example.com/'), 'viewer-external')).toBeDefined();
+  expect(byId(page('http://localhost:5173/'), 'viewer-external')).toBeUndefined();
+  phone.pageError = new Error('No address');
+  expect(page('http://localhost:5173/').find(element => element.props.testID === 'linked-doc-error')?.props.error).toBe(phone.pageError);
 });
 
 it('gives the status bar light icons on the phone, and the theme’s background beside the docked Home', () => {

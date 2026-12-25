@@ -88,7 +88,7 @@ vi.mock('@/features/files/FileViewer', () => ({ FileViewer: Body }));
 vi.mock('@/features/runScript/LogsTab', () => ({ LogsTab: Body }));
 vi.mock('@/features/sessionBoard/SessionOverviewTab', () => ({ SessionOverviewTab: () => null }));
 vi.mock('@/features/sessionFiles/SessionFilesTab', () => ({ SessionFilesTab: () => null }));
-vi.mock('@/features/links/LinkMenu', () => ({ LinkPane: Children }));
+vi.mock('@/features/links/LinkPane', () => ({ LinkPane: Children, useOpenLink: () => ({}) }));
 vi.mock('@/features/sessionFiles/hooks', () => ({ useSessionFilesLive: () => undefined, useSessionFiles: () => ({ files: [], hidden: true }) }));
 vi.mock('@/features/panes/hooks', () => ({ useAgentStatuses: () => ({ data: { agentStatus: phone.agents, agentStatusSession: Object.fromEntries(Object.keys(phone.agents).map(id => [id, 'p1'])), agentType: {}, unseen: {} } }), useMarkPaneSeen: () => () => undefined }));
 vi.mock('@/features/home/useOpenedOnPhone', () => ({ useOpenedOnPhone: () => () => undefined }));

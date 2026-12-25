@@ -70,7 +70,10 @@ export interface NotifyChoice {
    * button out. Agents now say in `detail` that a choice needs words instead.
    */
   needsText?: boolean;
-  /** Deprecated (it fed the approvals shelf, now gone): accepted from agents and ignored. */
+  /**
+   * A picture of this choice: an image file on the asking machine, shown with it and opened full screen.
+   * Older machines and phones ignore it.
+   */
   image?: string;
   /**
    * `--update` only: the label this choice had in the version before, when it was reworded. A
@@ -262,6 +265,8 @@ export interface NotifyQuestion {
    * Waiting on you while it waits.
    */
   todo?: NotifyTodoLink;
+  /** `--hard-to-undo`: a pick sent with words is not acted on until the agent has answered them. */
+  hardToUndo?: boolean;
 }
 
 /** A prompt an agent shows in its terminal, asked here too; the first answer from either place wins. */
@@ -570,6 +575,54 @@ export interface NotifyItem extends NotifyQuestion {
   readyAgain?: number;
   /** The orchestrator tab that relayed this worker's question: it reads a reply when the worker can't. */
   relayedBy?: { panelId: string; name: string };
+  /**
+   * The person's comments and submissions, and the agent's answers in words alone, oldest first. An
+   * answer that changes the card is a version instead, which takes the words it answers with it.
+   */
+  talk?: NotifyTalkEntry[];
+  /** Done because the agent's turn ended after it read the pick and words, without saying so. */
+  unconfirmed?: true;
+  /** Snapshot only: this machine takes comments on this card. Absent from an older machine. */
+  takesComments?: true;
+  /** Snapshot only: what the agent is doing about the person's latest unanswered words. */
+  talkStatus?: NotifyTalkStatus;
+}
+
+/** One thing said on a card: the person's words, or (with `by`) the agent's answer in words alone. */
+export interface NotifyTalkEntry {
+  /** Each is delivered once, by id. */
+  id: string;
+  /** Empty for a submission that only sends picks after a comment. */
+  text: string;
+  /** Epoch ms. */
+  at: number;
+  /** The agent that said it; absent for the person. */
+  by?: string;
+  /** Sent with Submit: the card is with the agent. */
+  submitted?: true;
+  /** Submitted picks, one label per question, in order. */
+  picks?: string[];
+  /** The person's words: on their way, with the agent, or nobody can read them now. */
+  state?: 'sending' | 'delivered' | 'unread';
+  reader?: NotifyReplyReader;
+  deliveredAt?: number;
+  /** answered: the agent replied. silent, limit: its turn ended (at its usage limit) without a reply. */
+  ended?: 'answered' | 'silent' | 'limit';
+  /** The version that answered it, which shows these words itself (`NotifyRevision.replied`). */
+  version?: number;
+}
+
+/** What an agent's tab is doing, as far as Pane can see. */
+export type NotifyAgentState = 'working' | 'idle' | 'prompt' | 'stopped' | 'limit';
+
+/**
+ * sending: on its way. busy: the agent has other work first. received, working: it has the words.
+ * prompt: it waits on a question in its tab. stopped, limit: it can't get to them now.
+ */
+export interface NotifyTalkStatus {
+  kind: 'sending' | 'busy' | 'received' | 'working' | 'prompt' | 'stopped' | 'limit';
+  /** The agent's tab, when it is on this machine. */
+  panelId?: string;
 }
 
 /**
@@ -625,8 +678,10 @@ export interface NotifyVersion {
 
 /** Why a version exists: the person's question, and what the asker changed for it. */
 export interface NotifyRevision {
-  /** The person's question, as they typed it. */
+  /** The person's question, as the asker put it (`--asked`): not always their words. */
   asked: string;
+  /** What the person typed, as they typed it. Absent when they typed nothing, and on older cards. */
+  replied?: string;
   /** The asker's own lines, one per change. */
   whatChanged: string[];
   /** Who changed it: the reader's name. */
@@ -778,6 +833,24 @@ export interface NotifyAnswerCommand {
   id: string;
   answer: NotifyAnswer;
   version?: number;
+  /** Set by the Pane window that sends an answer on to another computer; absent from a phone's or an agent's. */
+  inWindow?: boolean;
+}
+
+/**
+ * The person's words on a card that `takesComments`. A comment leaves the card with them. With `submit`
+ * the picks go too, and the card waits on the agent: they come without words only over a comment still
+ * open, and are refused as changed once none is. Picks that are the answer go as `NotifyAnswerCommand`.
+ */
+export interface NotifyCommentCommand {
+  type: 'comment';
+  id: string;
+  text: string;
+  /** One label per question, '' for none. */
+  picks?: string[];
+  submit?: true;
+  /** The version on the screen that sent it; a submission for an earlier one is refused. */
+  version: number;
 }
 
 /** The error code of an answer refused because it was given to an earlier version of its item. */

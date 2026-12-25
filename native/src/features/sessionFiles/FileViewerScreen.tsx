@@ -9,6 +9,7 @@ import type { RunpanePanelOpenRequest, RunpanePanelOpenResult } from '@shared/ty
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
+import { isHostLocalUrl } from '@shared/utils/browserUrl';
 
 import { useDaemon, useInvokeMutation, useReadOnlyHost } from '@/daemon';
 import { useTheme, viewerColors } from '@/theme';
@@ -32,6 +33,7 @@ import { useHeldVoice } from '../approvals/ReplyVoice';
 import { useVoiceReply, VoiceReplyExtras, VoiceReplyRow } from '../approvals/VoiceReply';
 import { BesideColumn } from '../layout/BesideColumn';
 import { useWideLayout } from '../layout/wideLayout';
+import { LinkPane } from '../links/LinkPane';
 import { useMachines } from '../machines/useMachines';
 import { useNotifyShared } from '../notify/hooks';
 import { useApprovalReply } from '../notify/replyDrafts';
@@ -247,7 +249,13 @@ export function FilePage({ file, open, near, offline, onZoomed, viewer }: { file
     return <Plain><StateScreen testID="viewer-elsewhere" icon={{ ios: 'desktopcomputer', android: 'desktop_windows' }} title={`It is on ${file.machine}`} message={machine ? `This page runs on ${file.machine}. Connect this phone to ${file.machine} to see it.` : `This phone isn’t paired with ${file.machine}. Pair it to see the file here, or open it in Pane there.`} /></Plain>;
   }
   if (file.path ? !near : !open) return <Plain><View style={styles.waiting}><Icon {...fileIcon(file)} size={40} color={colors.textMuted} /></View></Plain>;
-  if (file.path) return <Plain><FileDoc {...docSource(file, machine, profile)} offline={offline} onZoomed={onZoomed} viewer={viewer} /></Plain>;
+  if (file.path) {
+    return (
+      <LinkPane value={file.elsewhere ? { elsewhere: file.machine } : { paneId: file.paneId }}>
+        <Plain><FileDoc {...docSource(file, machine, profile)} offline={offline} onZoomed={onZoomed} viewer={viewer} /></Plain>
+      </LinkPane>
+    );
+  }
   return <Plain><UrlDoc url={file.url ?? ''} offline={offline} /></Plain>;
 }
 
@@ -282,9 +290,9 @@ function OpenOnComputer({ file }: { file: SessionFile }) {
   return <Action testID="viewer-open-on-computer" label={openOnLabel(os)} busy={opening.isPending} icon={{ ios: 'desktopcomputer', android: 'desktop_windows' }} onPress={open} />;
 }
 
-/** A web page or pull request in the phone's own browser, signed in as the person is there. */
+/** A web page or pull request in the phone's own browser, signed in as the person is there. A page on the computer isn't there. */
 function OpenInBrowser({ url }: { url: string | undefined }) {
-  if (!url) return null;
+  if (!url || isHostLocalUrl(url)) return null;
   return <Action testID="viewer-external" label="Open in the browser" icon={{ ios: 'arrow.up.right.square', android: 'open_in_new' }} onPress={() => void Linking.openURL(url).catch(() => toastFailure('Couldn’t open the link', 'No app on this phone opens it.'))} />;
 }
 

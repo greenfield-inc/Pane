@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { answersInPlace, barFitsWhileAnswering, draftAnswer, placedQuestions, recommendedPicks, sendLabel, stillToAnswer, targetLabel, withSuggestion } from './answerInPlace';
+import { answersInPlace, barFitsWhileAnswering, draftAnswer, placedQuestions, recommendedPicks, sendState, stillToAnswer, targetLabel, withSuggestion } from './answerInPlace';
 
 const base: NotifyItem = { id: 'q1', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
 const several: NotifyItem = {
@@ -16,30 +16,29 @@ const one: NotifyItem = { ...base, choices: [{ label: 'Yes' }, { label: 'No', ne
 
 describe('several questions', () => {
   it('sends a pick for each as one answer per question', () => {
-    const questions = placedQuestions(several, ['Message', 'Row'], { text: '' });
-    expect(sendLabel(questions)).toEqual({ title: 'Send 2 answers', ready: true });
+    expect(sendState(several, ['Message', 'Row'], '')).toEqual({ line: 'Sends both answers', ready: true });
     expect(draftAnswer(several, ['Message', 'Row'], { text: '' })).toEqual({ picks: ['Message', 'Row'] });
   });
 
   it('sends some of the answers, the rest left for the asker as not answered', () => {
-    const questions = placedQuestions(several, ['Message'], { text: '' });
-    expect(sendLabel(questions)).toEqual({ title: 'Send 1 of 2 answers', ready: true });
+    expect(sendState(several, ['Message'], '')).toEqual({ line: 'Sends 1 of 2 answers', ready: true });
     expect(draftAnswer(several, ['Message'], { text: '' })).toEqual({ picks: ['Message', ''] });
   });
 
   it('is not ready while nothing is picked or typed', () => {
-    expect(sendLabel(placedQuestions(several, [], { text: '' }))).toEqual({ title: '0 of 2 answered', ready: false });
+    expect(sendState(several, [], '')).toEqual({ line: '0 of 2 answered', ready: false });
+    expect(sendState(one, [], '')).toEqual({ line: '', ready: false });
     expect(draftAnswer(several, [], { text: '' })).toBeNull();
   });
 
   it('takes one reply for the card, with any picks beside it (D-653)', () => {
     const replied = placedQuestions(several, [], { text: 'Not yet' });
     expect(replied.map(question => question.answered)).toEqual([true, true]);
-    expect(sendLabel(replied)).toEqual({ title: 'Send reply', ready: true });
+    expect(sendState(several, [], 'Not yet')).toEqual({ line: 'Sends your reply', ready: true });
     expect(draftAnswer(several, [], { text: 'Not yet' })).toEqual({ picks: ['', ''], text: 'Not yet' });
     // A pick on one question and the reply: both go, the other question left open.
     expect(draftAnswer(several, ['Message'], { text: 'Not yet' })).toEqual({ picks: ['Message', ''], text: 'Not yet' });
-    expect(sendLabel(placedQuestions(several, ['Message'], { text: 'Not yet' }))).toEqual({ title: 'Send answer', ready: true });
+    expect(sendState(several, ['Message'], 'Not yet')).toEqual({ line: 'Sends 1 of 2 answers, with your words as a note', ready: true });
     expect(draftAnswer(several, ['Message', 'Row'], { text: 'Also this' })).toEqual({ picks: ['Message', 'Row'], text: 'Also this' });
   });
 
@@ -82,16 +81,14 @@ describe('an unfinished Send', () => {
   });
 });
 
-it('carries what the asker said about a question and the picked option', () => {
+it('carries what the asker said about a question and its options', () => {
   const told: NotifyItem = { ...base, questions: [{ title: 'Merge?', why: ' CI is green. ', choices: [{ label: 'Merge', detail: 'Also deletes the old table' }, { label: 'Wait' }] }] };
-  expect(placedQuestions(told, ['Merge'], { text: '' })[0]).toMatchObject({ why: 'CI is green.', pickedDetail: 'Also deletes the old table' });
-  expect(placedQuestions(told, ['Wait'], { text: '' })[0]).not.toHaveProperty('pickedDetail');
+  expect(placedQuestions(told, ['Merge'], { text: '' })[0]).toMatchObject({ why: 'CI is green.', options: [{ detail: 'Also deletes the old table', on: true }, { on: false }] });
 });
 
 it('holds Send for a file on its way, by name', () => {
-  const questions = placedQuestions(several, ['Message', 'Row'], { text: '' });
-  expect(sendLabel(questions, ['layout.png'])).toEqual({ title: 'Waiting for layout.png', ready: false });
-  expect(sendLabel(questions, ['a.png', 'b.png'])).toEqual({ title: 'Waiting for 2 files', ready: false });
+  expect(sendState(several, ['Message', 'Row'], '', ['layout.png'])).toEqual({ line: 'Waiting for layout.png', ready: false });
+  expect(sendState(several, ['Message', 'Row'], '', ['a.png', 'b.png'])).toEqual({ line: 'Waiting for 2 files', ready: false });
 });
 
 describe('one question', () => {

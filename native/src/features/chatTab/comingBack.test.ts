@@ -3,10 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { REMOVED_FROM_QUEUE } from '@shared/chatTabQueue';
 import { ChatTabViewer } from '@shared/chatTabViewer';
+import { EVENTS_NOTICE, paneSendId } from '@shared/paneNotice';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { ChatTabClient, ChatTabView } from '@shared/types/chatTab';
 
-import { drawTouchable, tap } from '@/testing/touch';
+import { drawn, drawTouchable, tap } from '@/testing/touch';
 
 /** The real `ChatTabScreen` and the viewer that holds its messages, with the list and box stood in for: what is left of a chat after a look at another tab. */
 interface ListProps {
@@ -355,6 +356,12 @@ it('leaves a queued message that was sent, also when its turn then failed, and t
   await press('chat-edit-queued');
   expect(draft()).toBe('Run the tests ');
   expect(phone.alerts).toEqual([]);
+});
+
+it('offers no pencil on Pane’s own notice in the queue', async () => {
+  holds(conversation, [], [{ operationId: paneSendId('1'), text: EVENTS_NOTICE, queuedAt: '' }]);
+  await openChat();
+  expect([drawn('chat-unqueue'), drawn('chat-edit-queued')]).toEqual([true, false]);
 });
 
 it('takes a queued message back once when the pencil is pressed twice', async () => {

@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 
 import type { TerminalCommand, TerminalPageEvent } from '../src/features/terminal/bridge';
+import { hostLinkAt } from '../src/features/terminal/terminalLinks';
 
 declare global {
   interface Window {
@@ -200,6 +201,30 @@ function reset(data: string): void {
   });
 }
 
+/** The computer's page whose address is at a cell of the buffer, read across the rows it wraps over. */
+function linkInRow(row: number, col: number): string | null {
+  const buffer = terminal.buffer.active;
+  let first = row;
+  while (buffer.getLine(first)?.isWrapped) first--;
+  let text = '';
+  let at = -1;
+  for (let line = buffer.getLine(first), next = first; line && (next === first || line.isWrapped); line = buffer.getLine(++next)) {
+    if (next === row) at = text.length + line.translateToString(false, 0, col).length;
+    text += line.translateToString(false);
+  }
+  return hostLinkAt(text, at);
+}
+
+function tap(x: number, y: number): void {
+  const box = terminal.element?.querySelector('.xterm-screen')?.getBoundingClientRect();
+  if (!box) return;
+  const col = Math.floor((x - box.left) / (box.width / terminal.cols));
+  const row = terminal.buffer.active.viewportY + Math.floor((y - box.top) / (box.height / terminal.rows));
+  // A finger is taller than a row: the rows beside the one it landed on count too.
+  const url = linkInRow(row, col) ?? linkInRow(row - 1, col) ?? linkInRow(row + 1, col);
+  if (url) post({ type: 'link', url });
+}
+
 function write(data: string): void {
   terminal.write(data, () => post({ type: 'written', units: data.length }));
 }
@@ -242,6 +267,9 @@ window.paneTerminal = {
         break;
       case 'pan':
         pan(command.dx, command.dy);
+        break;
+      case 'tap':
+        tap(command.x, command.y);
         break;
       case 'theme':
         document.body.style.backgroundColor = command.theme.background ?? '';

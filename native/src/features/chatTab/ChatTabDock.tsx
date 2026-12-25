@@ -5,6 +5,7 @@ import { useMarkdown } from 'react-native-marked';
 
 import { permissionSummary } from '@shared/chatTabPermissions';
 import { questionAnswer, questionFields, questionSteps, steppedAnswer, stepSummary, unshownRequiredFields, type QuestionField } from '@shared/chatTabQuestions';
+import { isQueuedEventsNotice, newsText } from '@shared/paneNotice';
 import type { AgentChatPermission } from '@shared/types/agentChat';
 import type { ChatTabAnswer, ChatTabProblem, ChatTabQuestion, ChatTabQueuedPrompt } from '@shared/types/chatTab';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
@@ -162,7 +163,9 @@ export function QuestionCard({ question, begun, onBegun, disabled, onAnswer }: {
 const QUEUE_PREVIEW = 500;
 
 /** Messages waiting for the agent: not in the conversation yet, so each says when it goes above its words. */
-export function QueueList({ queue, sending, takingBack, onRemove, onEdit, label }: {
+export function QueueList({ queue, sending, agent, takingBack, onRemove, onEdit, label }: {
+  /** The agent's name. */
+  agent: string;
   queue: ChatTabQueuedPrompt[];
   /** The operation ID of one the computer doesn't have yet. */
   sending?: string;
@@ -174,15 +177,15 @@ export function QueueList({ queue, sending, takingBack, onRemove, onEdit, label 
   label?: (text: string) => string | undefined;
 }) {
   const theme = useTheme();
-  // The box can't get back a message's images, or the end of a long one: the queue has only its start.
-  const editable = (item: ChatTabQueuedPrompt) => item.operationId !== sending && !item.imageCount && item.text.length < QUEUE_PREVIEW && label?.(item.text) === undefined;
+  // The box can't get back a message's images, or the end of a long one: the queue has only its start. Pane's own notice isn't the person's to edit.
+  const editable = (item: ChatTabQueuedPrompt) => item.operationId !== sending && !item.imageCount && !isQueuedEventsNotice(item) && item.text.length < QUEUE_PREVIEW && label?.(item.text) === undefined;
   return <View style={styles.queue}>{queue.map((item, index) => <View key={item.operationId} testID="chat-queued" style={[styles.queued, { backgroundColor: theme.chat.muted }]}>
     <View style={styles.queuedText}>
       <View style={styles.queuedWhen}>
         <Icon ios="clock" android="schedule" size={13} color={theme.chat.mutedForeground} />
         <Text variant="rowDetail" style={{ color: theme.chat.mutedForeground, fontWeight: '600' }}>{item.operationId === sending ? 'Sending' : index === 0 ? 'Sends next' : 'Queued'}</Text>
       </View>
-      <Text variant="subhead" numberOfLines={2} style={{ color: theme.chat.foreground }}>{label?.(item.text) ?? queuedLabel(item)}</Text>
+      <Text variant="subhead" numberOfLines={2} style={{ color: theme.chat.foreground }}>{isQueuedEventsNotice(item) ? `Pane ${newsText(agent)}` : label?.(item.text) ?? queuedLabel(item)}</Text>
     </View>
     {editable(item) && <Pressable testID="chat-edit-queued" accessibilityRole="button" accessibilityLabel="Edit queued message" disabled={takingBack.includes(item.operationId)} onPress={() => onEdit(item.operationId, item.text)} style={[styles.icon, takingBack.includes(item.operationId) ? { opacity: 0.5 } : null]}><Icon ios="pencil" android="edit" size={14} color={theme.chat.mutedForeground} /></Pressable>}
     <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" disabled={item.operationId === sending} onPress={() => onRemove(item.operationId)} style={[styles.icon, item.operationId === sending ? { opacity: 0.5 } : null]}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
