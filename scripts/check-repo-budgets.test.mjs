@@ -69,9 +69,9 @@ test('a dropped check step fails', () => {
 });
 
 test('a skippable checks job fails', () => {
-  const problems = checkWorkflow({ files: { [QUALITY]: WORKFLOW }, skippable: { 'typecheck-lint': 'main' } });
+  const problems = checkWorkflow({ files: { [QUALITY]: WORKFLOW }, skippable: ['typecheck-lint'] });
   assert.equal(problems.length, 1);
-  assert.match(problems[0], /typecheck-lint is in SKIP_WHEN_UNCHANGED/);
+  assert.match(problems[0], /typecheck-lint is in SKIPPABLE_JOBS/);
 });
 
 test('a cache save that runs on pull requests fails, in the workflow or in an action', () => {

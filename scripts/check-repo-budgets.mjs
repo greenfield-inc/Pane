@@ -20,7 +20,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { SKIP_WHEN_UNCHANGED } from './ci-gate.mjs';
+import { SKIPPABLE_JOBS } from './ci-gate.mjs';
 import { jobText } from './ci-test-inventory.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -115,7 +115,7 @@ const stepName = (step) => /name:\s*(.+)/.exec(step)?.[1].trim() ?? '(unnamed st
  * `files` maps each workflow or action file's repo path to its text, with
  * quality.yml among them.
  */
-export function checkWorkflow({ files, invariants = CI_INVARIANTS, skippable = SKIP_WHEN_UNCHANGED }) {
+export function checkWorkflow({ files, invariants = CI_INVARIANTS, skippable = SKIPPABLE_JOBS }) {
   const problems = [];
   const workflow = files['.github/workflows/quality.yml'] ?? '';
   const fix = 'If this is intended, change CI_INVARIANTS in scripts/check-repo-budgets.mjs in the same pull request and say why in its description.';
@@ -137,8 +137,8 @@ export function checkWorkflow({ files, invariants = CI_INVARIANTS, skippable = S
       problems.push(`quality.yml ${invariants.checksJob}: no step runs \`${command}\`, so that check no longer runs on pull requests. ${fix}`);
     }
   }
-  if (skippable[invariants.checksJob]) {
-    problems.push(`scripts/ci-gate.mjs: ${invariants.checksJob} is in SKIP_WHEN_UNCHANGED, so a pull request that changes only AGENTS.md or a workflow would skip the budget checks. ${fix}`);
+  if (skippable.includes(invariants.checksJob)) {
+    problems.push(`scripts/ci-gate.mjs: ${invariants.checksJob} is in SKIPPABLE_JOBS, so a pull request could skip the budget checks. ${fix}`);
   }
 
   for (const [file, text] of Object.entries(files)) {
