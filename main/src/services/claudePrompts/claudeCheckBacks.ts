@@ -63,6 +63,11 @@ export class ClaudeCheckBacks extends EventEmitter {
     return { hooks: { PostToolUse: [{ matcher: CHECK_BACK_TOOL, hooks: [hook] }], SessionEnd: [{ hooks: [hook] }] } };
   }
 
+  /** Whether this panel still has a live check-back token. */
+  hasToken(panelId: string): boolean {
+    return this.listener.hasToken(panelId, 'claude-check-back');
+  }
+
   /** The tab's next check-back, while it is still ahead. */
   of(panelId: string): ClaudeCheckBack | undefined {
     const checkBack = this.byPanel.get(panelId);

@@ -50,6 +50,28 @@ describe('withClaudePromptHooks', () => {
     expect(JSON.parse(readFileSync(file, 'utf8')).hooks.SessionStart).toHaveLength(1);
   });
 
+  it('mints a fresh hook token when a restarted command reuses its settings file', async () => {
+    const command = withClaudePromptHooks('panel-1', 'claude', os.tmpdir(), 'bash')!;
+    const file = path.join(appDirectory, 'claude-prompts', readdirSync(path.join(appDirectory, 'claude-prompts'))[0]);
+    const first = JSON.parse(readFileSync(file, 'utf8')).hooks.Stop[0].hooks[0];
+    bridge.forgetPanel('panel-1');
+
+    withClaudePromptHooks('panel-1', command, os.tmpdir(), 'bash');
+
+    const settings = JSON.parse(readFileSync(file, 'utf8'));
+    const restarted = settings.hooks.Stop[0].hooks[0];
+    expect(restarted.headers['X-Pane-Hook-Token']).not.toBe(first.headers['X-Pane-Hook-Token']);
+    for (const event of ['PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'SessionEnd']) {
+      expect(settings.hooks[event], event).toHaveLength(1);
+    }
+    const response = await fetch(restarted.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...restarted.headers },
+      body: JSON.stringify({ hook_event_name: 'Stop', session_id: 's-1' }),
+    });
+    expect(response.status).toBe(200);
+  });
+
   it('launches without the hooks when their settings file cannot be written', () => {
     // A file where the settings folder belongs: creating the folder fails with EEXIST.
     writeFileSync(path.join(appDirectory, 'claude-prompts'), '');
