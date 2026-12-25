@@ -557,9 +557,11 @@ function workspaceOf(file) {
 
 /** The tracked path a candidate names, or null when it names nothing. */
 function resolveCandidate(file, { from, path: target }, tree) {
-  if (from === 'repo' && !tree.topDirs.has(target.split('/')[0]) && !tree.files.has(target.split('/')[0])) return null;
+  const clean = target.replace(/[?#].+$/, '');
+  if (!clean) return null;
+  if (from === 'repo' && !tree.topDirs.has(clean.split('/')[0]) && !tree.files.has(clean.split('/')[0])) return null;
   const base = { file: path.posix.dirname(file), workspace: workspaceOf(file), repo: '' }[from];
-  let resolved = path.posix.normalize(path.posix.join(base || '.', target)).replace(/\/+$/, '');
+  let resolved = path.posix.normalize(path.posix.join(base || '.', clean)).replace(/\/+$/, '');
   if (resolved === '.') resolved = '';
   if (resolved.startsWith('..')) return null;
   if (tree.dirs.has(resolved)) return { path: resolved, dir: true };

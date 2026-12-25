@@ -191,6 +191,11 @@ test('the guard detects hidden cross-lane reads, including lane-free paths', () 
   assert.deepEqual(scan({ 'main/src/a.ts': 'const u = new URL("../../notes/a.md", import.meta.url);' }), ['main main/src/a.ts:1 notes/a.md']);
 });
 
+test('the guard strips Vite query and hash suffixes', () => {
+  assert.deepEqual(scan({ 'main/src/a.ts': "import x from '../../frontend/page.ts?raw';" }), ['main main/src/a.ts:1 frontend/page.ts']);
+  assert.deepEqual(scan({ 'main/src/a.ts': "const x = require('../../frontend/page.ts?url');" }), ['main main/src/a.ts:1 frontend/page.ts']);
+});
+
 test('the guard follows a name for the repository root', () => {
   const source = "const repoRoot = path.join(__dirname, '..', '..');\nconst front = path.join(repoRoot, 'frontend');\nconst lib = path.join(repoRoot, 'lib', 'util.ts');";
   assert.deepEqual(scan({ 'main/src/a.ts': source }), ['main main/src/a.ts:2 frontend']);
