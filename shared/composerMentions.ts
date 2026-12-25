@@ -282,19 +282,21 @@ export function referenceSegments(prompt: string, names: ReadonlySet<string>): A
   return segments;
 }
 
-/** `text` split where `query` matches, for the menu's bold letters: the whole query when it is there, else its letters in order. */
+/** `text` split where `query` matches, for the menu's bold letters: each of its words when it is there, else its letters in order. */
 export function matchedParts(text: string, query: string): Array<{ text: string; matched: boolean }> {
-  const wanted = query.trim().toLowerCase().split('/').filter(Boolean).at(-1) ?? '';
+  const wanted = query.trim().toLowerCase().split(/[\s/]+/).filter(Boolean);
   const lower = text.toLowerCase();
   const bold = new Set<number>();
   // Lower-casing a few letters changes their length, and offsets with it: those names are not marked.
-  if (wanted && lower.length === text.length) {
-    const at = lower.indexOf(wanted);
-    if (at >= 0) for (let index = at; index < at + wanted.length; index += 1) bold.add(index);
-    else {
-      let next = 0;
-      for (let index = 0; index < lower.length && next < wanted.length; index += 1) if (lower[index] === wanted[next]) { bold.add(index); next += 1; }
-      if (next < wanted.length) bold.clear();
+  if (wanted.length && lower.length === text.length) {
+    for (const token of wanted) {
+      const at = lower.indexOf(token);
+      if (at >= 0) for (let index = at; index < at + token.length; index += 1) bold.add(index);
+      else {
+        const found: number[] = [];
+        for (let index = 0; index < lower.length && found.length < token.length; index += 1) if (lower[index] === token[found.length]) found.push(index);
+        if (found.length === token.length) for (const index of found) bold.add(index);
+      }
     }
   }
   const parts: Array<{ text: string; matched: boolean }> = [];

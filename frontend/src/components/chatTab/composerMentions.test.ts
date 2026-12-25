@@ -74,6 +74,11 @@ describe('what it lists and writes', () => {
     expect(matchedParts('ChatComposer.tsx', 'comp')).toEqual([{ text: 'Chat', matched: false }, { text: 'Comp', matched: true }, { text: 'oser.tsx', matched: false }]);
     expect(matchedParts('abc.ts', 'src/ac')).toEqual([{ text: 'a', matched: true }, { text: 'b', matched: false }, { text: 'c', matched: true }, { text: '.ts', matched: false }]);
   });
+  it('marks each word of a space- or slash-separated query', () => {
+    expect(matchedParts('appsettings.json', 'api appsettings')).toEqual([{ text: 'appsettings', matched: true }, { text: '.json', matched: false }]);
+    expect(matchedParts('ChatComposer.tsx', 'chat src')).toEqual([{ text: 'Chat', matched: true }, { text: 'Composer.tsx', matched: false }]);
+    expect(matchedParts('abc.ts', 'b zz')).toEqual([{ text: 'a', matched: false }, { text: 'b', matched: true }, { text: 'c.ts', matched: false }]);
+  });
 });
 
 describe('references', () => {
