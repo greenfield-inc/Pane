@@ -500,7 +500,17 @@ test.afterAll(() => {
 
 // ---------------------------------------------------------------------------
 
-test('another machine\'s Sessions over a slow link: today\'s baseline (timing reported only)', async ({ baseURL }) => {
+interface LinkedRig {
+  rig: Rig;
+  page: Page;
+  /** The host's Sessions the rig presses: all but the parked one. */
+  pressed: SeededChat[];
+  /** Enter on one of this computer's Sessions: back from the host, checked and reported. */
+  goBack: (index: number) => Promise<void>;
+}
+
+/** Starts the rig, checks its link, opens one of this computer's Sessions, then runs `measure`. */
+async function withLinkedRig(baseURL: string | undefined, measure: (linked: LinkedRig) => Promise<void>): Promise<void> {
   test.setTimeout(20 * 60_000);
   if (!existsSync(path.resolve('frontend/dist/index.html'))) {
     throw new Error('The rig serves the production renderer, and frontend/dist has none, so nothing was launched. Run `pnpm build:frontend`, then run it again.');
@@ -536,8 +546,22 @@ test('another machine\'s Sessions over a slow link: today\'s baseline (timing re
     const start = await openWithEnter(rig, rig.desktop.sessions[1], 'back');
     expect(start.visible, `${start.session} shows its last message (rows on screen: ${JSON.stringify(start.timeline)})`).not.toBeNull();
 
-    for (let index = 0; index < OPENS; index++) {
-      const there = pressed[index % pressed.length];
+    await measure({ rig, page, pressed, goBack });
+  } finally {
+    writeReport();
+    await rig.close();
+  }
+}
+
+// Three tests, each with its own rig, so CI can run them side by side (Functional Smoke, Electron remote).
+// The opens split by the length of the host's chats; together the two halves press every host Session.
+// Each test has its own line, since scripts/playwright-shard.mjs splits a suite by file:line.
+const openChats = (half: 'short' | 'long') => async ({ baseURL }: { baseURL: string | undefined }) =>
+  withLinkedRig(baseURL, async ({ rig, pressed, goBack }) => {
+    const opens = Array.from({ length: OPENS }, (_, index) => ({ index, session: pressed[index % pressed.length] }))
+      .filter(({ session }) => session.name.startsWith(`host-${half}-`));
+
+    for (const { index, session: there } of opens) {
       await parkHost(rig);
       const sample = await openWithEnter(rig, there, 'there');
       report.opens.push(sample);
@@ -547,62 +571,63 @@ test('another machine\'s Sessions over a slow link: today\'s baseline (timing re
     }
 
     // The same host Sessions again, each opened before (D-658 target: back to a seen Session in under 100 ms).
-    for (let index = 0; index < OPENS; index++) {
-      const again = pressed[index % pressed.length];
+    for (const { index, session: again } of opens) {
       await parkHost(rig);
       const sample = await openWithEnter(rig, again, 'again');
       report.opens.push(sample);
       expect(sample.settledOnMachine, `the window stays on ${HOST_LABEL} after Enter on ${again.name} again (rows on screen: ${JSON.stringify(sample.timeline)})`).toBe(true);
       await goBack(index);
     }
+  });
 
-    // Arrow keys after the opens, so no open finds a Session the cursor already read (D-658): the
-    // cursor shows each host row as it passes, which would make every later open a seen one.
-    report.cursor.push(await measureCursor(rig.desktop, 'with nothing loading'));
+test('another machine\'s Sessions over a slow link: opening its short chats (timing reported only)', openChats('short'));
+test('another machine\'s Sessions over a slow link: opening its long chats (timing reported only)', openChats('long'));
 
-    // Arrow keys again, right after an Enter on a host Session, while that switch is in flight (D-6).
-    await parkHost(rig);
-    const inFlight = pressed[pressed.length - 1];
-    report.cursor.push(await measureCursor(rig.desktop, 'while a switch to the host is in flight', async () => {
-      await sessionRow(page, inFlight.name).press('Enter');
-    }));
-    await page.waitForTimeout(3_000);
-    await dismissWelcome(page);
-    const home = await openWithEnter(rig, rig.desktop.sessions[0], 'back');
-    // The idle bytes below are labeled as the window on this computer (#1767 review F-18).
-    expect(home.settledOnMachine, `the window is back on this computer before the idle sample (rows on screen: ${JSON.stringify(home.timeline)})`).toBe(true);
+test('another machine\'s Sessions over a slow link: arrow keys, an idle link and a cut link (timing reported only)', async ({ baseURL }) => withLinkedRig(baseURL, async ({ rig, page, pressed }) => {
+  // Apart from the opens, so no open finds a Session the cursor already read (D-658): the cursor
+  // shows each host row as it passes. One pass first, unreported, reads every row, so the next has nothing to load.
+  await measureCursor(rig.desktop, 'first pass');
+  report.cursor.push(await measureCursor(rig.desktop, 'with nothing loading'));
 
-    // Idle: the window on this computer, the host's Sessions listed.
-    rig.proxy.resetBytes();
-    await page.waitForTimeout(IDLE_MS);
-    const idle = rig.proxy.bytes();
-    report.idle = { ms: IDLE_MS, toHost: idle.toTarget, toDesktop: idle.toClient, perMinute: Math.round(((idle.toTarget + idle.toClient) / IDLE_MS) * 60_000) };
+  // Arrow keys again, right after an Enter on a host Session, while that switch is in flight (D-6).
+  await parkHost(rig);
+  const inFlight = pressed[pressed.length - 1];
+  report.cursor.push(await measureCursor(rig.desktop, 'while a switch to the host is in flight', async () => {
+    await sessionRow(page, inFlight.name).press('Enter');
+  }));
+  await page.waitForTimeout(3_000);
+  await dismissWelcome(page);
+  const home = await openWithEnter(rig, rig.desktop.sessions[0], 'back');
+  // The idle bytes below are labeled as the window on this computer (#1767 review F-18).
+  expect(home.settledOnMachine, `the window is back on this computer before the idle sample (rows on screen: ${JSON.stringify(home.timeline)})`).toBe(true);
 
-    // Offline: the link goes quiet, as a sleeping laptop's does. The sidebar's first sign is the host's rows
-    // marked reconnecting (#1812: the "went offline" banner waits 5 minutes), timed in the page, each frame.
-    const reconnecting = `[data-testid="all-machines-sidebar"] [aria-label$=" on ${HOST_LABEL}, reconnecting"]`;
-    await expect(page.locator(reconnecting), 'the host answers before the cut').toHaveCount(0);
-    await page.evaluate(selector => {
-      globalThis.__paneOfflineAt = undefined;
-      const tick = () => {
-        if (document.querySelector(selector)) return void (globalThis.__paneOfflineAt = performance.timeOrigin + performance.now());
-        requestAnimationFrame(tick);
-      };
+  // Idle: the window on this computer, the host's Sessions listed.
+  rig.proxy.resetBytes();
+  await page.waitForTimeout(IDLE_MS);
+  const idle = rig.proxy.bytes();
+  report.idle = { ms: IDLE_MS, toHost: idle.toTarget, toDesktop: idle.toClient, perMinute: Math.round(((idle.toTarget + idle.toClient) / IDLE_MS) * 60_000) };
+
+  // Offline: the link goes quiet, as a sleeping laptop's does. The sidebar's first sign is the host's rows
+  // marked reconnecting (#1812: the "went offline" banner waits 5 minutes), timed in the page, each frame.
+  const reconnecting = `[data-testid="all-machines-sidebar"] [aria-label$=" on ${HOST_LABEL}, reconnecting"]`;
+  await expect(page.locator(reconnecting), 'the host answers before the cut').toHaveCount(0);
+  await page.evaluate(selector => {
+    globalThis.__paneOfflineAt = undefined;
+    const tick = () => {
+      if (document.querySelector(selector)) return void (globalThis.__paneOfflineAt = performance.timeOrigin + performance.now());
       requestAnimationFrame(tick);
-    }, reconnecting);
-    const cut = Date.now();
-    rig.proxy.forceDown();
-    const lastByte = rig.proxy.lastDelivered().toClient;
-    await expect(page.locator(reconnecting).first(), 'the sidebar notices the cut link').toBeVisible({ timeout: 120_000 });
-    await page.waitForFunction(() => globalThis.__paneOfflineAt !== undefined, undefined, { timeout: 5_000 });
-    const noticed = await page.evaluate(() => globalThis.__paneOfflineAt ?? null);
-    report.offline = {
-      sinceCutMs: noticed === null ? null : Math.round(noticed - cut),
-      sinceLastByteMs: noticed === null || lastByte === null ? null : Math.round(noticed - lastByte),
     };
-    rig.proxy.forceUp({ resume: false });
-  } finally {
-    writeReport();
-    await rig.close();
-  }
-});
+    requestAnimationFrame(tick);
+  }, reconnecting);
+  const cut = Date.now();
+  rig.proxy.forceDown();
+  const lastByte = rig.proxy.lastDelivered().toClient;
+  await expect(page.locator(reconnecting).first(), 'the sidebar notices the cut link').toBeVisible({ timeout: 120_000 });
+  await page.waitForFunction(() => globalThis.__paneOfflineAt !== undefined, undefined, { timeout: 5_000 });
+  const noticed = await page.evaluate(() => globalThis.__paneOfflineAt ?? null);
+  report.offline = {
+    sinceCutMs: noticed === null ? null : Math.round(noticed - cut),
+    sinceLastByteMs: noticed === null || lastByte === null ? null : Math.round(noticed - lastByte),
+  };
+  rig.proxy.forceUp({ resume: false });
+}));
