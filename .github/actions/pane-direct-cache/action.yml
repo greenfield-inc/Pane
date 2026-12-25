@@ -7,8 +7,8 @@ description: >-
 # of each Linux package build. scripts/build-pane-direct.js reads
 # PANE_DIRECT_CACHE_DIR: it takes the helper from there, or builds it and leaves
 # a copy. The key names everything the helper is built from (its source and lock
-# file, the build script, the Rust version, the runner's OS image), so a change
-# to any of them compiles it again.
+# file, the build script, the Rust version, the runner's OS image, and this file
+# for the compiler flags), so a change to any of them compiles it again.
 inputs:
   target:
     description: The platform and arch to build for, as scripts/build-pane-direct.js names them, such as win32-arm64.
@@ -20,6 +20,17 @@ outputs:
 runs:
   using: composite
   steps:
+    # As build.yml does for releases: Ubuntu 26.04's GCC defaults to
+    # -march=x86-64-v3, so the helper's C code would crash with SIGILL on older
+    # x86-64 CPUs (#1226). Set here, so every job that fills this cache builds
+    # the same helper.
+    - name: Target the generic x86-64 baseline
+      if: inputs.target == 'linux-x64'
+      shell: bash
+      run: |
+        echo 'CFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
+        echo 'CXXFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
+
     - name: Set up Rust
       id: rust
       shell: bash
@@ -34,4 +45,4 @@ runs:
       uses: actions/cache@v5
       with:
         path: ${{ runner.temp }}/pane-direct-cache
-        key: pane-direct-${{ steps.rust.outputs.image }}-${{ inputs.target }}-rust${{ steps.rust.outputs.version }}-${{ hashFiles('direct/**', 'scripts/build-pane-direct.js') }}
+        key: pane-direct-${{ steps.rust.outputs.image }}-${{ inputs.target }}-rust${{ steps.rust.outputs.version }}-${{ hashFiles('direct/**', 'scripts/build-pane-direct.js', '.github/actions/pane-direct-cache/action.yml') }}
