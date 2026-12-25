@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import { accountsToAsk, accountsToGoOn, accountUsage, newestStop } from '../../../../shared/accountLimits';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
-import { ACCOUNT_VENDOR_INFO, ACCOUNT_VENDORS, accountTitle, isOriginalAccount, type AgentAccount } from '../../../../shared/types/agentAccounts';
-import { accountLabel, accountsAnswer, orShowFailure, useAccountsStore, useFreshStatuses } from '../../stores/accountsStore';
+import { ACCOUNT_VENDOR_INFO, ACCOUNT_VENDORS, accountTitle, isOriginalAccount, type AccountVendor, type AgentAccount, type StoppedSession } from '../../../../shared/types/agentAccounts';
+import { accountLabel, accountsAnswer, defaultAccount, orShowFailure, useAccountsStore, useFreshStatuses } from '../../stores/accountsStore';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { requestOpenSettings } from '../../utils/openSettings';
@@ -20,7 +20,7 @@ import { untilText, usageText } from './AccountUsage';
  * account added and nothing to go on with, the chat's own words say all there is.
  */
 export function UsedUpNotice({ suppressed }: { suppressed: boolean }) {
-  const { accounts, statuses, stopped, notNow } = useAccountsStore();
+  const { accounts, answers, stopped, notNow } = useAccountsStore();
   const sessions = useOrchestrationSessionStore(state => state.sessions);
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
   const [moving, setMoving] = useState(false);
@@ -35,37 +35,45 @@ export function UsedUpNotice({ suppressed }: { suppressed: boolean }) {
     return quietSince === undefined || (person === true && at > quietSince);
   }), now);
   const shown = !suppressed && group.length > 0;
+  const otherVendors = ACCOUNT_VENDORS.filter(id => id !== group[0]?.vendor);
+  const accountOf = (sessionId: string, of: AccountVendor) => sessionOf(sessionId)?.accounts?.[of] ?? defaultAccount(accounts, of);
   // The other agent is a switch of profile, which needs Settings › Advanced › Profiles.
-  const others = shown ? accountsToAsk(accounts, { id: group[0].account, vendor: group[0].vendor }, profiles) : [];
+  const own = profiles ? otherVendors.flatMap(of => group.map(({ sessionId }) => accountOf(sessionId, of))) : [];
+  const others = shown ? accountsToAsk(accounts, { used: { id: group[0].account, vendor: group[0].vendor }, own }) : [];
   useFreshStatuses(others.map(account => account.id));
   if (!shown) return null;
 
   const { vendor, account: usedId } = group[0];
-  const checking = others.some(account => !statuses[account.id]);
-  const choices = checking ? [] : accountsToGoOn(others, statuses, { vendor }, now);
-  const first = choices[0];
+  const { choices, checking } = accountsToGoOn(others, answers, stopped, { used: { id: usedId, vendor }, own }, now);
+  const first = checking ? undefined : choices[0];
   if (!first && !accounts.some(account => !account.removed && !isOriginalAccount(account.id))) return null;
   // The latest of them: a Session can stop at the 5-hour limit and the next at the weekly one.
   const resets = group.map(session => session.resetsAt === undefined ? undefined : Date.parse(session.resetsAt));
   const until = resets.every(at => at !== undefined) ? untilText(Math.max(...resets), now) : undefined;
-  const names = group.map(session => sessionOf(session.sessionId)?.name ?? session.name);
-  const profileStays = group.some(({ sessionId }) => { const ref = sessionOf(sessionId)?.agentProfile?.ref; return ref !== undefined && !plainProfileAgent(ref); });
-  // Their other chats that stopped too, such as their workers'.
-  const tabs = group.reduce((sum, session) => sum + (session.others ?? 0), 0);
-  const moreTabs = (one: string, several: string) => tabs === 0 ? '' : tabs === 1 ? ` 1 more stopped tab ${one}.` : ` ${tabs} more stopped tabs ${several}.`;
+  const nameOf = (session: StoppedSession) => sessionOf(session.sessionId)?.name ?? session.name;
+  const names = group.map(nameOf);
+  /** Those that `choice` can take over: where the vendor's terms allow no other account at a limit, the Sessions that use it already. */
+  const takes = (choice: AgentAccount) => ACCOUNT_VENDOR_INFO[choice.vendor].anotherAtLimit ? group : group.filter(({ sessionId }) => accountOf(sessionId, choice.vendor) === choice.id);
 
   const what = (choice: AgentAccount): string => {
-    if (choice.vendor !== vendor) return `Starts a new chat in ${ACCOUNT_VENDOR_INFO[choice.vendor].tool} that reads the old one first.${profileStays ? ' The profile stays behind.' : ''}${moreTabs('stays as it is', 'stay as they are')}`;
-    const usage = accountUsage(statuses[choice.id], now);
+    const taken = takes(choice);
+    const profileStays = taken.some(({ sessionId }) => { const ref = sessionOf(sessionId)?.agentProfile?.ref; return ref !== undefined && !plainProfileAgent(ref); });
+    // Their other chats that stopped too, such as their workers'.
+    const tabs = taken.reduce((sum, session) => sum + (session.others ?? 0), 0);
+    const moreTabs = (one: string, several: string) => tabs === 0 ? '' : tabs === 1 ? ` 1 more stopped tab ${one}.` : ` ${tabs} more stopped tabs ${several}.`;
+    const left = group.filter(session => !taken.includes(session)).map(nameOf);
+    const rest = left.length === 0 ? '' : ` ${left.join(', ')} ${left.length === 1 ? 'stays: it uses' : 'stay: they use'} another ${ACCOUNT_VENDOR_INFO[choice.vendor].label} account.`;
+    if (choice.vendor !== vendor) return `Starts a new chat in ${ACCOUNT_VENDOR_INFO[choice.vendor].tool} that reads the old one first.${rest}${profileStays ? ' The profile stays behind.' : ''}${moreTabs('stays as it is', 'stay as they are')}`;
+    const usage = accountUsage(answers[choice.id], now);
     return `${usage ? `${usageText(usage, now, true)}. ` : ''}The chat goes on there, or in a new one that reads it first.${moreTabs('goes along', 'go along')}`;
   };
-  const otherTools = ACCOUNT_VENDORS.filter(id => id !== vendor).map(id => ACCOUNT_VENDOR_INFO[id].tool).join(' or ');
+  const otherTools = otherVendors.map(id => ACCOUNT_VENDOR_INFO[id].tool).join(' or ');
   const nothing = `Nothing else can go on now. ${profiles ? 'Send a message once this account works again.' : `To go on with ${otherTools}, turn on Profiles in Settings › Advanced.`}`;
   const goOn = (choice: AgentAccount) => {
     setMoving(true);
     // Going on with an account asks for it again: its own limit is news.
     useAccountsStore.setState(state => ({ notNow: { ...state.notNow, [choice.id]: undefined } }));
-    const picked = group.map(({ sessionId, at }) => ({ sessionId, at }));
+    const picked = takes(choice).map(({ sessionId, at }) => ({ sessionId, at }));
     void orShowFailure('Could not go on', (async () => {
       const results = await accountsAnswer(window.electronAPI?.accounts?.continueOn(picked, choice.id));
       const failed = results.flatMap(({ sessionId, error }) => error ? [`${sessionOf(sessionId)?.name ?? 'A Session'}: ${error}`] : []);
@@ -102,7 +110,7 @@ export function UsedUpNotice({ suppressed }: { suppressed: boolean }) {
               <span className="min-w-0 truncate">{first ? `Go on with ${accountTitle(first.vendor, first.name)}` : 'Go on'}</span>
             </Button>
           : <Button type="button" size="sm" variant="secondary" onClick={openAccounts}>Open Accounts</Button>}
-        {choices.length > 1 && (
+        {first && choices.length > 1 && (
           <Dropdown
             position="bottom-right"
             width="lg"

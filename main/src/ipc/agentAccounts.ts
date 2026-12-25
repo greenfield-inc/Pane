@@ -19,7 +19,7 @@ import {
   type AccountVendor,
   type ContinuedSession,
 } from '../../../shared/types/agentAccounts';
-import { accountUsage } from '../../../shared/accountLimits';
+import { isUsedUp } from '../../../shared/accountLimits';
 import { accountSignInOf, type TerminalPanelState } from '../../../shared/types/panels';
 import { getPaneEventSink } from '../core/runtime';
 import { AccountSignIns } from '../services/accountSignIn';
@@ -175,17 +175,17 @@ export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServ
     const name = accountTitle(known.vendor, known.name);
     const status = await checks.status(account);
     if (status.state !== 'signed-in') throw new PaneError('ACCOUNT_SIGNED_OUT', `${name} ${status.state === 'signed-out' ? 'isn\'t signed in on this computer' : 'can\'t be used now'}, so nothing was moved.`, 'Sign in to it in Settings > Accounts, or choose another.');
-    if (accountUsage(status, Date.now())?.state === 'blocked') throw new PaneError('ACCOUNT_USED_UP', `${name} is used up too, so nothing was moved.`, 'Choose another, or wait for the reset.');
-    /** Where the vendor's terms allow no other account at a limit, a Session whose own is used up isn't given one on its way back from the other agent either. */
-    const refuseAnotherAtLimit = async (sessionId: string) => {
+    if (isUsedUp(account, status, await manager.stoppedAtLimit(), Date.now())) throw new PaneError('ACCOUNT_USED_UP', `${name} is used up too, so nothing was moved.`, 'Choose another, or wait for the reset.');
+    /** Where the vendor's terms allow no other account at a limit, a Session comes back from the other agent only to the one it uses: Pane can't always tell whether that ran out. */
+    const refuseAnotherAtLimit = (sessionId: string) => {
       const own = checks.accountsOf({ paneId: '', orchestrationSessionId: sessionId }).ids[known.vendor] ?? originalAccount(known.vendor);
-      if (ACCOUNT_VENDOR_INFO[known.vendor].anotherAtLimit || own === account || accountUsage(await checks.status(own), Date.now())?.state !== 'blocked') return;
-      throw new PaneError('ACCOUNT_LIMIT_TERMS', `This Session uses ${accountTitle(known.vendor, accountName(configManager.getConfig(), own))}, which is used up, and ${ACCOUNT_VENDOR_INFO[known.vendor].company}'s terms don't let another account take over, so it stays as it is.`, 'Choose another, or wait for the reset.');
+      if (ACCOUNT_VENDOR_INFO[known.vendor].anotherAtLimit || own === account) return;
+      throw new PaneError('ACCOUNT_LIMIT_TERMS', `This Session uses ${accountTitle(known.vendor, accountName(configManager.getConfig(), own))}, and ${ACCOUNT_VENDOR_INFO[known.vendor].company}'s terms don't let another account take over at a limit, so it stays as it is.`, 'Choose another, or wait for the reset.');
     };
     const continued: ContinuedSession[] = [];
     for (const { sessionId, at } of sessions) {
       try {
-        await refuseAnotherAtLimit(sessionId);
+        refuseAnotherAtLimit(sessionId);
         await manager.continueAfterLimit(sessionId, at, account);
         continued.push({ sessionId });
       } catch (error) {

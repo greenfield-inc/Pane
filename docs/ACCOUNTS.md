@@ -81,8 +81,8 @@ another account by itself.
 
 The numbers come from the tools (`claude auth status`, `claude -p /usage`, `codex login status` and Codex's
 own usage answer), asked when New Session, the Account menu or the Settings page opens, and at most every five
-minutes for usage; an answer without a number isn't kept, so the next look asks again, and neither is one from
-before a chat stopped at that account's limit. An account needn't have been used first. With one account, the title bar shows it only while it is low or blocked. It asks
+minutes for usage; an answer without a number is kept for a minute at most, and one from before a chat stopped
+at that account's limit not at all. An account needn't have been used first. With one account, the title bar shows it only while it is low or blocked. It asks
 again only about the accounts it already shows, while the window is visible.
 
 With one account, New Session shows only what is left, with nothing to choose.
@@ -98,10 +98,10 @@ Sessions stopped: which account, until when (where the agent says), and which Se
 the first choice; the arrow beside it lists the others. With no account added and nothing to go on with, there is
 no notice: the chat already says it.
 
-- **The other vendor's agent**, on the default account there, which becomes the Session's. That is a switch of
+- **The other vendor's agent**, on the account the Session uses there: its own choice, else the default. That is a switch of
   profile ([Sessions](SESSIONS.md)), so it needs Settings → Advanced → Profiles, starts a new chat given the
   earlier one to read, and leaves a profile of your own behind. After a ChatGPT limit your other Claude accounts
-  are listed after the default one.
+  are listed after that one; the one you pick becomes the Session's.
 - **Another Claude account of yours**, the one with the most of its week left first. The Session's account
   changes, its chat restarts there, and Claude is asked to go on from where it stopped. Recent versions of
   Claude don't continue a conversation that another account started; then a new one starts, given the earlier
@@ -110,19 +110,22 @@ no notice: the chat already says it.
   whose limit has reset since or gave no reset time, whose Pane is archived, or that runs on another computer
   stays as it is.
 
-After a ChatGPT limit the notice never offers another ChatGPT account (the lists still mark the one that has the
-most), and a Session whose own ChatGPT account Pane knows is used up isn't given another one on its way back from Claude:
+The notice never moves a Session to another ChatGPT account, neither after a ChatGPT limit nor on its way back from
+Claude, whether or not Pane can read what is left there. Choosing one yourself, for the Session or as the default,
+works as always, and the lists still mark the one that has the most.
 [OpenAI's terms](https://openai.com/policies/terms-of-use/) forbid getting around a rate limit. [Anthropic's policy](https://www.anthropic.com/legal/aup) doesn't mention usage
 limits and its docs describe using several accounts, but neither says anything about switching at a limit.
 `anotherAtLimit` in `shared/types/agentAccounts.ts` holds this for each vendor, and the host refuses what it rules out.
 
-Only accounts that are signed in and not known to be used up are offered, and Pane checks both again before it moves
-anything: the sign-in then, the usage from a few minutes before at most. Nothing moves without the click, which only Pane on this computer or on another of the owner's takes,
+Only accounts that are signed in and not known to be used up are offered. Without a number from its tool, an account
+counts as used up while a Session stands stopped there at a limit that hasn't reset. Pane checks both again before it
+moves anything: the sign-in then, the usage from a few minutes before at most. Nothing moves without the click, which only Pane on this computer or on another of the owner's takes,
 as for Switch profile. What was said in the Session goes to the account you choose, so choose one that may have
 it. The accounts have to be your own.
 
-**Not now** keeps the notice away from that account until a message you type yourself in a chat stops at the limit
-again, or until you restart Pane.
+**Not now** keeps the notice away from that account until a message you type yourself in a Session's lead chat stops at
+the limit again, or you go on with that account from another notice. It lasts while the window is open and shows the
+same computer.
 The notice also goes once the limit has reset, where the agent said when, and once the Session goes on.
 
 The notice is about a Session's lead chat. A lead or a worker in a terminal, a chat outside a Session, and a

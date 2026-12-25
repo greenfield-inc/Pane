@@ -1,6 +1,6 @@
 import type { IpcMain } from 'electron';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AccountId, AgentAccountStatus } from '../../../shared/types/agentAccounts';
+import type { AccountId, AgentAccountStatus, StoppedSession } from '../../../shared/types/agentAccounts';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import type { TabAccounts } from '../services/agentAccounts';
 import type { ConfigManager } from '../services/configManager';
@@ -16,13 +16,14 @@ function stub<Service>(value: Partial<Service>): Service {
 
 describe('accounts:continue', () => {
   const continueAfterLimit = vi.fn(async (_sessionId: string, _at: string, _account: string) => undefined);
+  const stoppedAtLimit = vi.fn(async (): Promise<StoppedSession[]> => []);
   const registry = new PaneCommandRegistry();
   const config = stub<AppConfig>({ agentAccounts: { 'claude/work': { name: 'work', changedAt: 1 }, 'claude/old': { name: 'old', changedAt: 1, removed: true }, 'codex/team': { name: 'team', changedAt: 1 } } });
   const status = vi.fn(async (_id: AccountId): Promise<AgentAccountStatus> => ({ state: 'signed-in' }));
   const accountsOf = vi.fn((_tab: { orchestrationSessionId?: string }): TabAccounts => ({ ids: {}, env: {} }));
   registerAgentAccountHandlers(
     stub<IpcMain>({ handle: () => undefined }),
-    stub<AppServices>({ configManager: stub<ConfigManager>({ getConfig: () => config, on: vi.fn() }), orchestrationSessionManager: stub<OrchestrationSessionManager>({ continueAfterLimit }) }),
+    stub<AppServices>({ configManager: stub<ConfigManager>({ getConfig: () => config, on: vi.fn() }), orchestrationSessionManager: stub<OrchestrationSessionManager>({ continueAfterLimit, stoppedAtLimit }) }),
     registry,
     { status, accountsOf },
   );
@@ -51,13 +52,17 @@ describe('accounts:continue', () => {
     expect(await registry.invoke('accounts:continue', click())).toMatchObject({ success: false, error: expect.stringContaining('isn\'t signed in') });
     says({ state: 'signed-in', limitsAt: new Date().toISOString(), week: { leftPercent: 0 } });
     expect(await registry.invoke('accounts:continue', click())).toMatchObject({ success: false, error: expect.stringContaining('is used up too') });
+    // Its tool gives no number, but a Session stands stopped there.
+    says({ state: 'signed-in' });
+    stoppedAtLimit.mockResolvedValueOnce([{ sessionId: 'three', name: 'Three', vendor: 'claude', account: 'claude/work', at: new Date().toISOString(), resetsAt: new Date(Date.now() + 60_000).toISOString() }]);
+    expect(await registry.invoke('accounts:continue', click())).toMatchObject({ success: false, error: expect.stringContaining('is used up too') });
     expect(continueAfterLimit).not.toHaveBeenCalled();
   });
 
-  it('gives a Session no other ChatGPT account while its own is used up, also on the way back from Claude', async () => {
+  it('sends a Session back from Claude only to the ChatGPT account it uses, also when no number says that one ran out', async () => {
     accountsOf.mockImplementation(({ orchestrationSessionId }) => ({ ids: orchestrationSessionId === 'one' ? { codex: 'codex/team' } : {}, env: {} }));
-    status.mockImplementation(async id => id === 'codex/team' ? { state: 'signed-in', limitsAt: new Date().toISOString(), week: { leftPercent: 0 } } : { state: 'signed-in' });
-    expect(await registry.invoke('accounts:continue', click('codex/main'))).toEqual({ success: true, data: [{ sessionId: 'one', error: expect.stringContaining('This Session uses ChatGPT \u00b7 team, which is used up') }, { sessionId: 'two' }] });
-    expect(continueAfterLimit.mock.calls).toEqual([['two', 'B', 'codex/main']]);
+    expect(await registry.invoke('accounts:continue', click('codex/main'))).toEqual({ success: true, data: [{ sessionId: 'one', error: expect.stringContaining('This Session uses ChatGPT \u00b7 team') }, { sessionId: 'two' }] });
+    expect(await registry.invoke('accounts:continue', click('codex/team'))).toEqual({ success: true, data: [{ sessionId: 'one' }, { sessionId: 'two', error: expect.stringContaining('This Session uses ChatGPT \u00b7 main') }] });
+    expect(continueAfterLimit.mock.calls).toEqual([['two', 'B', 'codex/main'], ['one', 'A', 'codex/team']]);
   });
 });

@@ -14,6 +14,7 @@ const STATUSES = {
   'claude/spare': { state: 'signed-in', plan: 'Max', limitsAt: from(0), week: { leftPercent: 0, resetsAt: from(24 * 9) } },
   'claude/mute': { state: 'signed-in', plan: 'Pro' },
   'codex/main': { state: 'signed-in', plan: 'Plus' },
+  'codex/team': { state: 'signed-in', plan: 'Business' },
 } satisfies Record<string, AgentAccountStatus>;
 
 const LINK = 'https://claude.ai/oauth/authorize?made-up=1';
@@ -473,6 +474,23 @@ test.describe('an account that runs out', () => {
     await expect(notice).toContainText('ChatGPT \u00b7 personal is used up until');
     await expect(page.getByTestId('used-up-what')).toHaveText('Nothing else can go on now. To go on with Claude Code, turn on Profiles in Settings \u203a Advanced.');
     await expect(notice).not.toContainText('team');
+  });
+
+  test('takes a Session back from Claude only to the ChatGPT account it uses', async ({ page }) => {
+    await open(page, [...ORIGINAL, account('codex', 'team', 'team')], 'light-rounded', true, {}, { accounts: { codex: 'codex/team' } });
+    await stopSessions(page, [stop('shop', 'Shop launch', 3), stop('farm', 'Farm', 2), stop('docs', 'Docs', 1)]);
+    const notice = page.getByTestId('used-up-notice');
+    await expect(notice.getByRole('button', { name: 'Go on with ChatGPT \u00b7 personal' })).toBeEnabled();
+    await expect(page.getByTestId('used-up-what')).toHaveText('Starts a new chat in Codex that reads the old one first. Shop launch stays: it uses another ChatGPT account.');
+    await notice.getByRole('button', { name: 'Other choices' }).click();
+    const team = page.getByRole('menuitem', { name: /ChatGPT \u00b7 team/ });
+    await expect(team).toContainText('Farm, Docs stay: they use another ChatGPT account.');
+    await team.click();
+    await expect.poll(() => page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop'], account: 'codex/team' }]);
+    // The others still wait, for the account they use.
+    await expect(notice).toContainText('2 Sessions stopped');
+    await notice.getByRole('button', { name: 'Go on with ChatGPT \u00b7 personal' }).click();
+    await expect.poll(() => page.evaluate(() => window.limitMock.asked)).toEqual([{ sessions: ['shop'], account: 'codex/team' }, { sessions: ['farm', 'docs'], account: 'codex/main' }]);
   });
 
   test('offers only accounts that can go on, and the Accounts page when there is none', async ({ page }) => {

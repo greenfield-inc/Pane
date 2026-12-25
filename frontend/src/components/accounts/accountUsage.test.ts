@@ -125,12 +125,17 @@ describe('the Sessions one notice speaks for', () => {
 
 describe('the accounts a stopped Session can go on with', () => {
   const [codex, team] = [account('codex/main', { isDefault: true }), account('codex/team')];
-  const goOn = (statuses: Record<string, AgentAccountStatus>, used = main, accounts = [main, a, b, codex, team], otherAgent = true) => accountsToGoOn(accountsToAsk(accounts, used, otherAgent), statuses, used, NOW).map(item => item.id);
+  /** `own`: the other vendor's accounts that the stopped Sessions use, its default unless said. */
+  const wayOn = (statuses: Record<string, AgentAccountStatus>, used = main, accounts = [main, a, b, codex, team], own = [used === codex ? main.id : codex.id], stopped: StoppedSession[] = []) => {
+    const { choices, checking } = accountsToGoOn(accountsToAsk(accounts, { used, own }), statuses, stopped, { used, own }, NOW);
+    return { ids: choices.map(item => item.id), checking };
+  };
+  const goOn = (...given: Parameters<typeof wayOn>) => wayOn(...given).ids;
 
   it('are the other vendor\'s default, then Claude\'s own others, most left first', () => {
     expect(goOn({ 'claude/a': left(30, 90), 'claude/b': left(62, 20), 'codex/main': left(90, 90), 'codex/team': left(99, 99) })).toEqual(['codex/main', 'claude/b', 'claude/a']);
     // Without Profiles there is no switch to the other agent.
-    expect(goOn({ 'claude/b': left(62, 20), 'codex/main': left(90, 90) }, main, [main, b, codex], false)).toEqual(['claude/b']);
+    expect(goOn({ 'claude/b': left(62, 20), 'codex/main': left(90, 90) }, main, [main, b, codex], [])).toEqual(['claude/b']);
     // One that doesn't say what is left can still be tried, after those that do.
     expect(goOn({ 'claude/a': left(undefined, undefined), 'claude/b': left(5, 20) })).toEqual(['claude/b', 'claude/a']);
   });
@@ -138,12 +143,38 @@ describe('the accounts a stopped Session can go on with', () => {
   it('are Claude\'s default, then its others, after a ChatGPT limit', () => {
     expect(goOn({ 'claude/main': left(4, 50), 'claude/a': left(30, 90), 'claude/b': left(62, 20) }, codex)).toEqual(['claude/main', 'claude/b', 'claude/a']);
     expect(goOn({ 'claude/main': left(80, 0), 'claude/a': left(30, 90) }, codex)).toEqual(['claude/a']);
-    expect(goOn({ 'claude/a': left(30, 90) }, codex, [main, a, codex], false)).toEqual([]);
+    expect(goOn({ 'claude/a': left(30, 90) }, codex, [main, a, codex], [])).toEqual([]);
+    // The one the Session uses for Claude, where that isn't the default.
+    expect(goOn({ 'claude/main': left(80, 50), 'claude/a': left(30, 90) }, codex, undefined, [a.id])).toEqual(['claude/a', 'claude/main']);
   });
 
   it('never another ChatGPT account: OpenAI\'s terms forbid getting around a limit', () => {
     expect(goOn({ 'codex/team': left(90, 90), 'claude/main': left(4, 50) }, codex)).toEqual(['claude/main']);
     expect(goOn({ 'codex/team': left(90, 90), 'codex/main': left(90, 0) })).toEqual([]);
+    // Back from Claude, a Session gets the ChatGPT account it uses, and no other when that is used up or gives no answer.
+    expect(goOn({ 'codex/team': left(90, 90), 'codex/main': left(90, 90) }, main, undefined, [team.id])).toEqual(['codex/team']);
+    expect(goOn({ 'codex/team': left(90, 0), 'codex/main': left(90, 90) }, main, undefined, [team.id])).toEqual([]);
+    expect(goOn({ 'codex/team': { state: 'unknown' }, 'codex/main': left(90, 90) }, main, undefined, [team.id])).toEqual([]);
+  });
+
+  it('never one where another Session stopped since its tool was asked, until that limit resets', () => {
+    const stop = (at: string, resetsAt?: string): StoppedSession => ({ sessionId: 'other', name: 'Other', vendor: 'codex', account: codex.id, at, resetsAt });
+    const unread: AgentAccountStatus = { state: 'signed-in' };
+    const offered = (status: AgentAccountStatus, stopped: StoppedSession) => goOn({ 'codex/main': status }, main, undefined, undefined, [stopped]);
+    expect(offered(unread, stop('2026-12-22T17:00:00Z', LATER))).toEqual([]);
+    expect(offered(left(90, 90, { limitsAt: new Date(NOW - 120_000).toISOString() }), stop(new Date(NOW - 60_000).toISOString(), LATER))).toEqual([]);
+    // Its tool has said since that there is some left, the limit has reset, or nobody knows when it does.
+    expect(offered(left(90, 90), stop(new Date(NOW - 3_600_000).toISOString(), LATER))).toEqual(['codex/main']);
+    expect(offered(unread, stop('2026-12-22T17:00:00Z', PASSED))).toEqual(['codex/main']);
+    expect(offered(unread, stop('2026-12-22T17:00:00Z'))).toEqual(['codex/main']);
+  });
+
+  it('wait only for an answer that could change the first', () => {
+    expect(wayOn({ 'codex/main': left(90, 90) })).toEqual({ ids: ['codex/main'], checking: false });
+    expect(wayOn({ 'claude/a': left(90, 90) })).toEqual({ ids: ['claude/a'], checking: true });
+    expect(wayOn({ 'claude/a': left(90, 90), 'codex/main': left(90, 0) })).toMatchObject({ checking: true });
+    expect(wayOn({ 'claude/a': left(90, 90), 'claude/b': left(5, 5), 'codex/main': left(90, 0) })).toEqual({ ids: ['claude/a', 'claude/b'], checking: false });
+    expect(wayOn({ 'claude/main': left(5, 5) }, codex)).toEqual({ ids: ['claude/main'], checking: false });
   });
 
   it('never the one that stopped, one used up, signed out, removed or not answered for', () => {

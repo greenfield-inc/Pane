@@ -69,6 +69,7 @@ test('Sessions that stop at a usage limit wait for the person, then go on where 
   test.setTimeout(240_000);
   const pane = isolatedPane('pane-limit', { SHELL: '/bin/bash' });
   withStandInTools(pane);
+  const titleBar = process.platform !== 'linux';
   const useUp = (tool: string, account: string) => writeFileSync(path.join(pane.root, 'bin', `used-up-${tool}-${account}`), '');
   const { app, page } = await launchWithScriptedAgent(pane, baseURL);
   // Pane lists the SSH hosts of whoever runs the test, whatever its folder: they stay out of the pictures.
@@ -108,8 +109,8 @@ test('Sessions that stop at a usage limit wait for the person, then go on where 
     await page.waitForTimeout(1_000);
     await expect(notice).toHaveCount(0);
 
-    // The title bar shows what is left, from before the account runs out.
-    await expect(page.getByRole('button', { name: 'Claude account: main, 60% left' })).toBeVisible({ timeout: 60_000 });
+    // The title bar shows what is left, from before the account runs out. Linux has none.
+    if (titleBar) await expect(page.getByRole('button', { name: 'Claude account: main, 60% left' })).toBeVisible({ timeout: 60_000 });
     useUp('claude', 'main');
     for (const panelId of [worker, ...sessions.map(session => session.panelId)]) await send(page, panelId, 'limit 90');
 
@@ -177,7 +178,7 @@ test('Sessions that stop at a usage limit wait for the person, then go on where 
 
     // ChatGPT runs out, and both Claude accounts are used up: the person's second ChatGPT account has plenty
     // left, but it is never offered.
-    await expect(page.getByRole('button', { name: 'ChatGPT account: main, 75% left' })).toBeVisible({ timeout: 60_000 });
+    if (titleBar) await expect(page.getByRole('button', { name: 'ChatGPT account: main, 75% left' })).toBeVisible({ timeout: 60_000 });
     useUp('codex', 'main');
     await send(page, codex.panelId, 'limit 90');
     await expect(notice).toContainText('ChatGPT · main is used up', { timeout: 30_000 });
@@ -186,7 +187,7 @@ test('Sessions that stop at a usage limit wait for the person, then go on where 
     await expect(notice.getByRole('button', { name: /^Go on|Other choices/ })).toHaveCount(0);
     await expect(notice).not.toContainText('team');
     // What was left before the stop is gone from the title bar too, however short ago Pane asked.
-    await expect(page.getByRole('button', { name: /^ChatGPT account: main, Blocked/ })).toBeVisible({ timeout: 30_000 });
+    if (titleBar) await expect(page.getByRole('button', { name: /^ChatGPT account: main, Blocked/ })).toBeVisible({ timeout: 30_000 });
     await shot('6-chatgpt-used-up');
   } finally {
     await app.close();

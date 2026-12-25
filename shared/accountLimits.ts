@@ -60,34 +60,55 @@ const mostLeftFirst = (statuses: AccountStatuses, now: number) => (left: AgentAc
   || (statuses[right.id]?.fiveHour?.leftPercent ?? 0) - (statuses[left.id]?.fiveHour?.leftPercent ?? 0)
   || Number(right.isDefault) - Number(left.isDefault);
 
+const hasReset = (session: StoppedSession, now: number): boolean => session.resetsAt !== undefined && Date.parse(session.resetsAt) <= now;
+
 /**
  * The stopped Sessions one notice speaks for: those of the account that stopped last. A limit that has reset
  * since stops nothing.
  */
 export function newestStop(stopped: readonly StoppedSession[], now: number): StoppedSession[] {
-  const holding = stopped.filter(session => session.resetsAt === undefined || Date.parse(session.resetsAt) > now);
+  const holding = stopped.filter(session => !hasReset(session, now));
   const newest = holding.reduce<StoppedSession | undefined>((latest, session) => !latest || session.at > latest.at ? session : latest, undefined);
   return holding.filter(session => session.account === newest?.account);
 }
 
+/** Whether Pane knows that the account is used up: its tool says so, or a Session stopped there since the tool was asked, at a limit that hasn't reset. */
+export function isUsedUp(id: AccountId, status: Status, stopped: readonly StoppedSession[], now: number): boolean {
+  const usage = accountUsage(status, now);
+  if (usage?.state === 'blocked') return true;
+  const asked = usage && status?.limitsAt ? Date.parse(status.limitsAt) : -Infinity;
+  return stopped.some(session => session.account === id && session.resetsAt !== undefined && !hasReset(session, now) && Date.parse(session.at) > asked);
+}
+
+/** What going on after a limit is decided by. */
+export interface LimitChoice {
+  /** The account that is used up. */
+  used: Pick<AgentAccount, 'id' | 'vendor'>;
+  /** The other vendor's accounts that the stopped Sessions would use there; none when the other agent can't take over. */
+  own: readonly AccountId[];
+}
+
+/** The accounts to go on with, the first choice first; `checking` while an answer that could change the first is still to come. */
+export interface LimitChoices { choices: AgentAccount[]; checking: boolean }
+
 /**
- * The person's accounts that could take over from `used`: the other vendor's, with `otherAgent`, and the
- * vendor's own others. Beside a vendor's default, only where its terms allow another account (`anotherAtLimit`).
+ * The person's accounts that could take over: the other vendor's, and the vendor's own others. Where the terms
+ * allow no other account at a limit (`anotherAtLimit`), only the one a Session already uses.
  */
-export function accountsToAsk(accounts: readonly AgentAccount[], used: Pick<AgentAccount, 'id' | 'vendor'>, otherAgent: boolean): AgentAccount[] {
+export function accountsToAsk(accounts: readonly AgentAccount[], { used, own }: LimitChoice): AgentAccount[] {
   return accounts.filter(account => !account.removed && account.id !== used.id
-    && (account.vendor === used.vendor || otherAgent)
-    && (ACCOUNT_VENDOR_INFO[account.vendor].anotherAtLimit || (account.vendor !== used.vendor && account.isDefault)));
+    && (own.includes(account.id) || (ACCOUNT_VENDOR_INFO[account.vendor].anotherAtLimit && (account.vendor === used.vendor || own.length > 0))));
 }
 
 /**
- * Those of them that can go on now, the other agent first and its default before its others, then by what is
- * left of their week: only accounts signed in and not known to be used up. Pane offers them; the person picks.
+ * Those of them that can go on now: only accounts signed in and not known to be used up. The other agent comes
+ * first, on the account the Session uses there, then by what is left of their week. Pane offers them; the person picks.
  */
-export function accountsToGoOn(asked: readonly AgentAccount[], statuses: AccountStatuses, used: Pick<AgentAccount, 'vendor'>, now: number): AgentAccount[] {
-  return asked.filter(account => statuses[account.id]?.state === 'signed-in' && accountUsage(statuses[account.id], now)?.state !== 'blocked')
-    // An account that doesn't say what is left comes after those that do.
-    .sort((left, right) => Number(left.vendor === used.vendor) - Number(right.vendor === used.vendor)
-      || (left.vendor === used.vendor ? 0 : Number(right.isDefault) - Number(left.isDefault))
-      || mostLeftFirst(statuses, now)(left, right));
+export function accountsToGoOn(asked: readonly AgentAccount[], statuses: AccountStatuses, stopped: readonly StoppedSession[], { used, own }: LimitChoice, now: number): LimitChoices {
+  const turn = (account: AgentAccount) => own.includes(account.id) ? 0 : account.vendor === used.vendor ? 2 : 1;
+  const choices = asked.filter(account => statuses[account.id]?.state === 'signed-in' && !isUsedUp(account.id, statuses[account.id], stopped, now))
+    // Within a turn, one that doesn't say what is left comes after those that do.
+    .sort((left, right) => turn(left) - turn(right) || mostLeftFirst(statuses, now)(left, right));
+  const first = choices.length > 0 ? turn(choices[0]) : Infinity;
+  return { choices, checking: asked.some(account => !statuses[account.id] && turn(account) <= first) };
 }

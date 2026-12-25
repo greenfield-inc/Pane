@@ -28,6 +28,8 @@ interface AccountsState {
   loaded: boolean;
   /** What each account's tool last said; absent until it has answered. */
   statuses: Partial<Record<AccountId, AgentAccountStatus>>;
+  /** The same, but the last answer stays while an account is asked again. */
+  answers: Partial<Record<AccountId, AgentAccountStatus>>;
   error: string | null;
   /** The account the sign-in dialog is open for, and the last one it was cancelled for. */
   signingIn: AccountId | null;
@@ -65,6 +67,8 @@ let computer = 0;
 
 /** When each account's tool was last asked. */
 const askedAt = new Map<AccountId, number>();
+/** The accounts being asked because a chat stopped there: what stops meanwhile gets that answer too. */
+const askingAfterStop = new Set<AccountId>();
 /** Just over the time main keeps an answer, so asking again gets a new one before the last is too old to show. */
 const ASK_AGAIN_MS = 5.5 * 60_000;
 
@@ -72,6 +76,7 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
   accounts: [],
   loaded: false,
   statuses: {},
+  answers: {},
   error: null,
   signingIn: null,
   cancelled: null,
@@ -85,13 +90,18 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
     if (asked !== computer) return;
     set({ stopped });
     // An answer from before an account ran out still says there is some left. One new answer does for every chat that stopped with it.
+    const now = Date.now();
     const ranOut = new Map<AccountId, number>();
-    for (const { account, at } of stopped) {
-      // What shows an account asks again by then anyway, so an older stop says nothing about this one.
-      if (Date.now() - Date.parse(at) < ASK_AGAIN_MS) ranOut.set(account, Math.min(ranOut.get(account) ?? Infinity, Date.parse(at)));
+    for (const { account, at, resetsAt } of stopped) {
+      // It is the same limit until that resets. Without a reset time, what shows the account has asked again by itself since.
+      const same = resetsAt === undefined ? now - Date.parse(at) < ASK_AGAIN_MS : Date.parse(resetsAt) > now;
+      if (same) ranOut.set(account, Math.min(ranOut.get(account) ?? Infinity, Date.parse(at)));
     }
-    const old = new Set([...ranOut].filter(([id, at]) => (askedAt.get(id) ?? Infinity) < at).map(([id]) => id));
-    if (old.size > 0) void get().loadStatuses(account => old.has(account.id));
+    const { statuses } = get();
+    const old = new Set([...ranOut].filter(([id, at]) => !askingAfterStop.has(id) && (askedAt.get(id) ?? Infinity) < at && accountUsage(statuses[id], now)?.state !== 'blocked').map(([id]) => id));
+    if (old.size === 0) return;
+    old.forEach(id => askingAfterStop.add(id));
+    void get().loadStatuses(account => old.has(account.id)).finally(() => old.forEach(id => askingAfterStop.delete(id)));
   },
   load: async () => {
     const asked = computer;
@@ -118,7 +128,7 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
         status = { state: 'unknown', detail: ipcErrorMessage(error, 'Pane could not ask the tool.') };
       }
       // A later ask knows better, whichever answer comes first.
-      if (asked === computer && askedAt.get(id) === at) set(state => ({ statuses: { ...state.statuses, [id]: status } }));
+      if (asked === computer && askedAt.get(id) === at) set(state => ({ statuses: { ...state.statuses, [id]: status }, answers: { ...state.answers, [id]: status } }));
     }));
   },
 }));
@@ -129,7 +139,8 @@ export function useAccountsRefresh(): void {
   useEffect(() => {
     computer += 1;
     askedAt.clear();
-    useAccountsStore.setState({ accounts: [], loaded: false, statuses: {}, signingIn: null, cancelled: null, switched: null, stopped: [], notNow: {} });
+    askingAfterStop.clear();
+    useAccountsStore.setState({ accounts: [], loaded: false, statuses: {}, answers: {}, signingIn: null, cancelled: null, switched: null, stopped: [], notNow: {} });
     void useAccountsStore.getState().load();
     void useAccountsStore.getState().loadStopped();
     const stops = [
