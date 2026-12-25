@@ -99,7 +99,9 @@ export function evaluate({ needs, workflowJobs }) {
   const rawSkip = needs.changes?.outputs?.skip;
   if (needs.changes?.result === 'success') {
     try {
-      skip = JSON.parse(rawSkip ?? '');
+      const parsed = JSON.parse(rawSkip ?? '');
+      if (parsed !== null && !Array.isArray(parsed) && Object.getPrototypeOf(parsed) === Object.prototype) skip = parsed;
+      else problems.push(`changes: its skip manifest is not JSON (${JSON.stringify(rawSkip ?? null)}), so no skip can be allowed.`);
     } catch {
       problems.push(`changes: its skip manifest is not JSON (${JSON.stringify(rawSkip ?? null)}), so no skip can be allowed.`);
     }

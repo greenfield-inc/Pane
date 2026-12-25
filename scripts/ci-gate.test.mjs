@@ -86,6 +86,17 @@ test('an unreadable manifest allows no skip', () => {
   assert.match(verdict.problems[0], /skip manifest is not JSON/);
 });
 
+test('a non-object skip manifest allows no skip', () => {
+  for (const raw of ['null', '[]']) {
+    const verdict = evaluate({
+      needs: needsWith({ changes: { result: 'success', outputs: { skip: raw } } }),
+      workflowJobs: ALL_JOBS,
+    });
+    assert.equal(verdict.ok, false);
+    assert.match(verdict.problems[0], /skip manifest is not JSON/);
+  }
+});
+
 test('a forged skip reason cannot skip an always-run job', () => {
   const verdict = evaluate({
     needs: needsWith({ 'quality-checks': { result: 'skipped' } }, { 'quality-checks': 'forged' }),
