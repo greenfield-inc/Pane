@@ -5,13 +5,15 @@ import { asyncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, expandAll
 import type { ItemInstance } from '@headless-tree/core';
 import { useCommittedRef } from '../../../hooks/useCommittedRef';
 import { ExplorerPanelState } from '../../../../../shared/types/panels';
-import { isMac, isWindows } from '../../../utils/platformUtils';
+import { comparablePath, isMac, isWindows } from '../../../utils/platformUtils';
 import { formatKeyDisplay } from '../../../utils/hotkeyUtils';
 import { TerminalPopover, PopoverButton } from '../../terminal/TerminalPopover';
 import { areKeyboardShortcutsEnabled, htmlFileOpenModeOf, useConfigStore } from '../../../stores/configStore';
 import { LiveRegion } from '../../ui/LiveRegion';
 import { Bone, Skeleton, SkeletonSwap } from '../../ui/Skeleton';
 import { boundary, decodeBoundary } from '../../../../../shared/validation/boundaryDecoder';
+import { matchPath, pathSearchSegments } from '../../../../../shared/pathSearch';
+import { FILE_SEARCH_LIMIT, fileSearchResults } from './fileSearchResults';
 import { explorerOpenAction, isHtmlFile } from './htmlFile';
 import { previewHtmlFileInBrowser } from './previewHtmlFile';
 import { editorPanelState, openFileInEditor } from '../../../services/openFileInEditor';
@@ -25,6 +27,28 @@ interface FileItem {
 }
 
 const ROOT_ID = '\0root';
+/** Typing settles this long before the worktree is searched. */
+const SEARCH_DELAY_MS = 120;
+
+const searchResultSchema = boundary.object({
+  success: boundary.boolean,
+  error: boundary.optional(boundary.string),
+  files: boundary.optional(boundary.array(boundary.object({ path: boundary.string, isDirectory: boundary.boolean }))),
+});
+
+/** `text` with the characters at `positions` (offset by `offset`) highlighted. */
+function highlightPositions(text: string, positions: ReadonlySet<number>, offset: number) {
+  const parts: Array<{ text: string; hit: boolean }> = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const hit = positions.has(offset + index);
+    const last = parts[parts.length - 1];
+    if (last && last.hit === hit) last.text += text[index];
+    else parts.push({ text: text[index], hit });
+  }
+  return parts.map((part, index) => part.hit
+    ? <span key={index} className="bg-status-warning text-text-primary">{part.text}</span>
+    : <span key={index}>{part.text}</span>);
+}
 const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15MB
 
 function containsEventTarget(container: Node, target: EventTarget | null): boolean {
@@ -67,6 +91,8 @@ export function HeadlessFileTree({
 }: HeadlessFileTreeProps) {
   // Cache stores loaded directory contents. Key = dirPath, Value = FileItem[].
   const filesCacheRef = useRef(new Map<string, FileItem[]>());
+  /** Counts changes to the cache, so an open search runs again and follows the tree. */
+  const [listingsVersion, setListingsVersion] = useState(0);
   const keyboardScopeRef = useRef<HTMLDivElement>(null);
 
   // Refs for values used in dataLoader (avoids stale closures)
@@ -150,6 +176,7 @@ export function HeadlessFileTree({
         });
         if (result.success) {
           filesCacheRef.current.set(dirPath, result.files);
+          setListingsVersion(version => version + 1);
           return result.files.map((f: FileItem) => ({ id: f.path, data: f }));
         }
         setErrorRef.current(result.error ?? 'Failed to load directory');
@@ -211,16 +238,17 @@ export function HeadlessFileTree({
 
   const refreshAfterPathsChanged = useCallback((paths: string[]) => {
     const dirs = new Set<string>(['']);
-    for (const filePath of paths) {
+    for (const filePath of paths.map(comparablePath)) {
       dirs.add(getParentPath(filePath));
       getAncestorDirs(filePath).forEach(dir => dirs.add(dir));
-      filesCacheRef.current.delete(filePath);
-      const prefix = `${filePath}/`;
       for (const key of filesCacheRef.current.keys()) {
-        if (key.startsWith(prefix)) filesCacheRef.current.delete(key);
+        if (`${comparablePath(key)}/`.startsWith(`${filePath}/`)) filesCacheRef.current.delete(key);
       }
     }
-    dirs.forEach(refreshDirectory);
+    // The tree's own spelling of each folder it has read: on Windows that has `\`.
+    const listed = new Map([...filesCacheRef.current.keys()].map(key => [comparablePath(key), key]));
+    dirs.forEach(dir => refreshDirectory(listed.get(dir) ?? dir));
+    setListingsVersion(version => version + 1);
   }, [getParentPath, getAncestorDirs, refreshDirectory]);
 
   useEffect(() => {
@@ -253,40 +281,40 @@ export function HeadlessFileTree({
     }
   }, [sessionId, tree]);
 
-  // Highlight matching text in search results
-  const highlightText = useCallback((text: string, query: string) => {
-    if (!query) return text;
-    const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const parts = text.split(new RegExp(`(${escapedQuery})`, 'gi'));
-    return (
-      <>
-        {parts.map((part, index) =>
-          part.toLowerCase() === query.toLowerCase() ? (
-            <span key={index} className="bg-status-warning text-text-primary">
-              {part}
-            </span>
-          ) : (
-            part
-          )
-        )}
-      </>
-    );
-  }, []);
-
-  // Search: flat filtered results from cache
-  const getFilteredFiles = useCallback((): FileItem[] => {
-    if (!searchQuery) return [];
-    const results: FileItem[] = [];
-    const query = searchQuery.toLowerCase();
-    filesCacheRef.current.forEach((items) => {
-      for (const item of items) {
-        if (item.name.toLowerCase().includes(query) || item.path.toLowerCase().includes(query)) {
-          results.push(item);
-        }
+  // Search: the whole worktree's paths, matched in main, which leaves out gitignored files. Those in
+  // folders the tree has read, such as a root .env, are added here. It runs again when a listing
+  // changes, so a deleted file leaves the results.
+  const [searchResults, setSearchResults] = useState<{ query: string; files: FileItem[]; capped: boolean } | null>(null);
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (!query) {
+      setSearchResults(null);
+      return;
+    }
+    let current = true;
+    const search = async () => {
+      try {
+        const result = decodeBoundary(
+          await window.electronAPI.invoke('file:search', { sessionId, pattern: query, limit: FILE_SEARCH_LIMIT, match: 'path' }),
+          searchResultSchema,
+        );
+        if (!current) return;
+        if (!result.success) setError(`Couldn't search the files: ${result.error ?? 'the search failed'}. Edit the search to try again.`);
+        const found: FileItem[] = (result.files ?? []).map(file => ({ ...file, name: file.path.slice(file.path.lastIndexOf('/') + 1) }));
+        setSearchResults({ query, ...fileSearchResults(found, [...filesCacheRef.current.values()].flat(), query) });
+      } catch (err) {
+        if (!current) return;
+        console.error('Failed to search files:', err);
+        setError(`Couldn't search the files: ${err instanceof Error ? err.message : 'the search failed'}. Edit the search to try again.`);
       }
-    });
-    return results;
-  }, [searchQuery]);
+    };
+    const timer = window.setTimeout(() => { void search(); }, SEARCH_DELAY_MS);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, sessionId, listingsVersion]);
+  const searchSegments = useMemo(() => pathSearchSegments(searchResults?.query ?? ''), [searchResults]);
 
   // Context menu handlers
   const handleCopyPath = useCallback(async () => {
@@ -890,55 +918,67 @@ export function HeadlessFileTree({
           {uploadStatus}
         </div>
       )}
-      {/* Search mode: flat filtered results overlay */}
+      {/* Search mode: the worktree's matching paths, best first, over the tree */}
       {searchQuery && (
         <div className="flex-1 overflow-auto">
-          {getFilteredFiles().map(file => (
-            <div
-              key={file.path}
-              className={`flex w-full items-center hover:bg-surface-hover group ${
-                selectedPath === file.path ? 'bg-interactive' : ''
-              }`}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setContextMenu({ x: e.clientX, y: e.clientY, file });
-              }}
-            >
-              <button
-                type="button"
-                disabled={file.isDirectory}
-                className="flex min-w-0 flex-1 items-center px-2 py-1 text-left disabled:cursor-default"
-                onClick={(e) => onFileSelect(file, { clickCount: e.detail })}
-                onDoubleClick={() => onFileOpen?.(file)}
+          {searchResults?.files.map(file => {
+            const positions = new Set(matchPath(file.path, searchSegments)?.positions);
+            const nameStart = file.path.length - file.name.length;
+            const parent = file.path.slice(0, Math.max(0, nameStart - 1));
+            return (
+              <div
+                key={file.path}
+                className={`flex w-full items-center hover:bg-surface-hover group ${
+                  selectedPath === file.path ? 'bg-interactive' : ''
+                }`}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setContextMenu({ x: e.clientX, y: e.clientY, file });
+                }}
               >
-                {file.isDirectory ? (
-                  <Folder className="w-4 h-4 mr-2 text-interactive flex-shrink-0" />
-                ) : (
-                  <File className="w-4 h-4 mr-2 text-text-tertiary flex-shrink-0" />
-                )}
-                <span className="flex-1 text-sm truncate text-text-primary">
-                  {highlightText(file.name, searchQuery)}
-                </span>
-                <span className="text-xs text-text-tertiary ml-2 truncate max-w-[120px]">
-                  {file.path}
-                </span>
-              </button>
-              {!file.isDirectory && isHtmlFile(file.path) && (
                 <button
                   type="button"
-                  onClick={(e) => { if (e.detail <= 1) onHtmlPreview(file.path); }}
-                  className="p-1 mr-1 hover:bg-surface-hover rounded text-text-tertiary hover:text-text-primary"
-                  title={`Preview ${file.name}`}
-                  aria-label={`Preview ${file.name}`}
+                  disabled={file.isDirectory}
+                  className="flex min-w-0 flex-1 items-center px-2 py-1 text-left disabled:cursor-default"
+                  onClick={(e) => onFileSelect(file, { clickCount: e.detail })}
+                  onDoubleClick={() => onFileOpen?.(file)}
                 >
-                  <Eye className="w-3 h-3" />
+                  {file.isDirectory ? (
+                    <Folder className="w-4 h-4 mr-2 text-interactive flex-shrink-0" />
+                  ) : (
+                    <File className="w-4 h-4 mr-2 text-text-tertiary flex-shrink-0" />
+                  )}
+                  <span className="flex min-w-0 flex-1 flex-col" title={file.path}>
+                    <span className="text-sm truncate text-text-primary">
+                      {highlightPositions(file.name, positions, nameStart)}
+                    </span>
+                    {parent && (
+                      <span className="text-xs truncate text-text-tertiary">
+                        {highlightPositions(parent, positions, 0)}
+                      </span>
+                    )}
+                  </span>
                 </button>
-              )}
-            </div>
-          ))}
-          {getFilteredFiles().length === 0 && (
+                {!file.isDirectory && isHtmlFile(file.path) && (
+                  <button
+                    type="button"
+                    onClick={(e) => { if (e.detail <= 1) onHtmlPreview(file.path); }}
+                    className="p-1 mr-1 hover:bg-surface-hover rounded text-text-tertiary hover:text-text-primary"
+                    title={`Preview ${file.name}`}
+                    aria-label={`Preview ${file.name}`}
+                  >
+                    <Eye className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {searchResults?.files.length === 0 && (
             <div className="p-4 text-text-secondary text-sm">No matching files</div>
+          )}
+          {searchResults?.capped && (
+            <div className="px-2 py-1 text-xs text-text-tertiary">Showing the first {FILE_SEARCH_LIMIT} matches. Type more to narrow them.</div>
           )}
         </div>
       )}

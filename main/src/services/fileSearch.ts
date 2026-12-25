@@ -1,5 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
+import { matchPath, pathSearchSegments } from '../../../shared/pathSearch';
 import { insertRankedSearchResult, normalizeSearchQuery, scoreQueryMatch, type RankedSearchResult } from '../../../shared/searchRanking';
 import type { ChatTabFile } from '../../../shared/types/chatTab';
 import type { CommandRunner } from '../utils/commandRunner';
@@ -42,19 +43,23 @@ export class FileSearch {
 
   /**
    * `fuzzy: false` leaves out names that only hold the query's letters in order (a search box, unlike a menu).
+   * `paths` matches the whole relative path instead, with space-separated segments that must all match
+   * (`shared/pathSearch.ts`): the Files inspector's search.
    * `fresh` lists the folder again for this search, as an empty query does.
    */
-  async search(folder: SearchFolder, query: string, limit: number, options: { fuzzy?: boolean; fresh?: boolean } = {}): Promise<ChatTabFile[]> {
+  async search(folder: SearchFolder, query: string, limit: number, options: { fuzzy?: boolean; paths?: boolean; fresh?: boolean } = {}): Promise<ChatTabFile[]> {
     const wanted = normalizeSearchQuery(query).replaceAll('\\', '/');
     const root = folder.pathResolver.toFileSystem(folder.storedPath);
-    const kind = `${options.fuzzy === false ? 'exact' : 'fuzzy'}\0${root}`;
+    const mode = options.paths ? 'paths' : options.fuzzy === false ? 'exact' : 'fuzzy';
+    const kind = `${mode}\0${root}`;
     const id = ++this.searches;
     this.newest.set(kind, id);
     const stale = () => this.newest.get(kind) !== id;
     try {
       const entries = await this.entries(root, folder, !wanted || options.fresh === true);
       if (stale()) return [];
-      const candidates = wanted ? await ranked(entries, wanted, limit + SPARE, options.fuzzy !== false, stale) : topLevel(entries, limit + SPARE);
+      const score = options.paths ? pathScore(wanted) : (item: Entry, text: string) => scoreEntry(item, text, options.fuzzy !== false);
+      const candidates = wanted ? await ranked(entries, wanted, limit + SPARE, score, stale) : topLevel(entries, limit + SPARE);
       return candidates && !stale() ? await inside(root, candidates, limit) : [];
     } finally {
       if (!stale()) this.newest.delete(kind);
@@ -154,16 +159,16 @@ function topLevel(entries: readonly Entry[], limit: number): Entry[] {
     .slice(0, limit);
 }
 
-/** Best match first: the name, then the whole path, then letters in order. Undefined once `stale`. */
-async function ranked(entries: readonly Entry[], query: string, limit: number, fuzzy: boolean, stale: () => boolean): Promise<Entry[] | undefined> {
+/** Best match first by `score` (lower is better), at most `limit`. Undefined once `stale`. */
+async function ranked(entries: readonly Entry[], query: string, limit: number, score: (item: Entry, query: string) => number | null, stale: () => boolean): Promise<Entry[] | undefined> {
   const wanted = query.replace(/^\.\//, '').replace(/\/+$/, '');
   if (!wanted) return topLevel(entries, limit);
   const best: RankedSearchResult<Entry>[] = [];
   const pause = slices();
   for (const item of entries) {
-    const score = scoreEntry(item, wanted, fuzzy);
+    const itemScore = score(item, wanted);
     const worst = best.length === limit ? best[limit - 1] : undefined;
-    if (score !== null && (!worst || score <= worst.score)) insertRankedSearchResult(best, { item, score, tieBreaker: item.lower }, limit);
+    if (itemScore !== null && (!worst || itemScore <= worst.score)) insertRankedSearchResult(best, { item, score: itemScore, tieBreaker: item.lower }, limit);
     if (pause.due()) {
       await pause.yield();
       if (stale()) return undefined;
@@ -172,6 +177,7 @@ async function ranked(entries: readonly Entry[], query: string, limit: number, f
   return best.map(result => result.item);
 }
 
+/** The name, then the whole path, then letters in order: the chat menu and the phone's search box. */
 function scoreEntry(item: Entry, query: string, fuzzy: boolean): number | null {
   const name = item.nameStart ? item.lower.slice(item.nameStart) : item.lower;
   const exact = scoreQueryMatch({ value: name, query, exactBase: 0, prefixBase: 100, boundaryBase: 300, includesBase: 500, boundaryMarkers: ['-', '_', '.', ' '] })
@@ -179,6 +185,12 @@ function scoreEntry(item: Entry, query: string, fuzzy: boolean): number | null {
   if (exact !== null || !fuzzy) return exact;
   return scoreQueryMatch({ value: name, query, exactBase: 0, fuzzyBase: 20_000 })
     ?? scoreQueryMatch({ value: item.lower, query, exactBase: 0, fuzzyBase: 40_000 });
+}
+
+/** Scores by the whole path, every space-separated segment of the query matching somewhere in it. */
+function pathScore(query: string): (item: Entry) => number | null {
+  const segments = pathSearchSegments(query);
+  return item => matchPath(item.path, segments)?.score ?? null;
 }
 
 /** The files of `paths` a reference can name that exist inside `root`. */

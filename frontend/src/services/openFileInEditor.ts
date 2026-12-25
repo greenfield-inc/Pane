@@ -13,6 +13,7 @@ import { panelApi } from './panelApi';
 import { usePanelStore } from '../stores/panelStore';
 import { useConfigStore } from '../stores/configStore';
 import { rememberPaneLayout } from '../utils/paneLayoutMemory';
+import { comparablePath } from '../utils/platformUtils';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
 import { addPanelToGroup, findGroup, findGroupContainingPanel, primaryGroup } from '../utils/panelLayout';
 
@@ -51,7 +52,8 @@ export function editorTitleFor(filePath: string, isDirty?: boolean, diff?: Edito
 /** Same file *and* same diff context (an editor tab and a diff tab can coexist). */
 function showsTarget(panel: ToolPanel, filePath: string, diff: EditorDiffRef | undefined): boolean {
   const state = editorPanelState(panel);
-  return state?.filePath === filePath && sameDiffRef(state.diff, diff);
+  // A saved tab can hold no path.
+  return comparablePath(state?.filePath ?? '') === comparablePath(filePath) && sameDiffRef(state?.diff, diff);
 }
 
 /** Point the session's layout at `panelId`, inserting it if it is new. */
@@ -137,7 +139,8 @@ export async function openFileInEditor(options: OpenFileInEditorOptions): Promis
     // Dispatched after activation so a freshly mounted view has its listener.
     if (cursorPosition) {
       window.dispatchEvent(new CustomEvent('editor-panel:reveal', {
-        detail: { panelId: panel.id, filePath, cursorPosition },
+        // The tab's own spelling of the path, which its editor compares with.
+        detail: { panelId: panel.id, filePath: editorPanelState(panel)?.filePath, cursorPosition },
       }));
     }
     return panel;

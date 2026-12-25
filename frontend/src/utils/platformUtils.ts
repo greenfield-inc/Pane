@@ -17,6 +17,14 @@ export function isWindows(): boolean {
   return navigator.platform.toLowerCase().includes('win');
 }
 
+/**
+ * A worktree path in the form to compare it in. On Windows the file tree writes `\`, while search
+ * results and diff links write `/`. Elsewhere `\` can be part of a file's name, so it stays.
+ */
+export function comparablePath(filePath: string): string {
+  return isWindows() ? filePath.replace(/\\/g, '/') : filePath;
+}
+
 /** Which keyboard key bindings are matched on: Command is the command key on macOS, Control elsewhere. */
 export function rendererKeyboardPlatform(): 'mac' | 'other' {
   return isMac() ? 'mac' : 'other';
