@@ -97,21 +97,30 @@ describe('a worktree', () => {
   });
 
   it('keeps overlapping Files tab and @ menu searches apart, and still cancels within one surface', async () => {
-    for (let index = 0; index < 3000; index += 1) await write(`many/file-${index}.ts`);
-    await find('');
-    const [files, menu] = await Promise.all([
-      find('file-1', { fuzzy: true, scope: 'files' }),
-      find('file-29', { fuzzy: true, scope: 'chat-tab' }),
-    ]);
-    expect(files[0]).toBe('many/file-1.ts');
-    expect(menu[0]).toBe('many/file-29.ts');
+    await write('ProjectA.API/appsettings.json');
+    await write('ProjectB/readme.md');
+    const firstRun = Promise.withResolvers<{ stdout: string; stderr: string }>();
+    const firstRunner = new CommandRunner({ path: root });
+    vi.spyOn(firstRunner, 'execFile').mockReturnValue(firstRun.promise.then(result => ({ ...result, exitCode: 0 })));
+    const inScope = (instance: FileSearch, commandRunner: CommandRunner, query: string, scope: string) =>
+      instance.search({ storedPath: root, pathResolver: new PathResolver({ path: root }), commandRunner }, query, 80, { fuzzy: true, scope })
+        .then(files => files.map(file => file.path));
 
-    const [older, newer] = await Promise.all([
-      find('file-1', { fuzzy: true, scope: 'files' }),
-      find('file-29', { fuzzy: true, scope: 'files' }),
-    ]);
-    expect(older).toEqual([]);
-    expect(newer[0]).toBe('many/file-29.ts');
+    const files = inScope(search, firstRunner, 'api appsettings', 'files');
+    const menu = inScope(search, firstRunner, 'readme', 'chat-tab');
+    firstRun.resolve({ stdout: 'ProjectA.API/appsettings.json\0ProjectB/readme.md\0', stderr: '' });
+    expect(await files).toEqual(['ProjectA.API/appsettings.json']);
+    expect(await menu).toEqual(['ProjectB/readme.md']);
+
+    const secondRun = Promise.withResolvers<{ stdout: string; stderr: string }>();
+    const secondRunner = new CommandRunner({ path: root });
+    vi.spyOn(secondRunner, 'execFile').mockReturnValue(secondRun.promise.then(result => ({ ...result, exitCode: 0 })));
+    const scoped = new FileSearch();
+    const older = inScope(scoped, secondRunner, 'api appsettings', 'files');
+    const newer = inScope(scoped, secondRunner, 'readme', 'files');
+    secondRun.resolve({ stdout: 'ProjectA.API/appsettings.json\0ProjectB/readme.md\0', stderr: '' });
+    expect(await older).toEqual([]);
+    expect(await newer).toEqual(['ProjectB/readme.md']);
   });
 
   it('runs no file-watcher hook', async () => {
