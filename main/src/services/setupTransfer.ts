@@ -236,8 +236,15 @@ function agentTitle(command: string | undefined): string | undefined {
   return AGENT_LAUNCH_PRESETS.find(preset => preset.command.split(' ')[0] === program)?.title;
 }
 
+/** The file's single Session command slot: the legacy global command, else the default agent's own (#2023). */
+function sessionCommandForFile(config: AppConfig): string | undefined {
+  return config.defaultSessionCommand
+    ?? config.defaultSessionCommands?.[normalizePaneChatAgent(config.defaultOrchestratorAgent)];
+}
+
 function exportAgentPresets(config: AppConfig, home: string, leftOut: SetupLeftOutItem[]): SetupAgentPresets {
   const presets: SetupAgentPresets = pickDefined(config, AGENT_PRESET_KEYS);
+  if (presets.defaultSessionCommand === undefined) presets.defaultSessionCommand = sessionCommandForFile(config);
   const drop = (key: 'defaultSessionCommand' | 'defaultSessionProfile' | 'defaultSessionResume', text: string) => {
     if (looksSecret(text)) {
       delete presets[key];
@@ -822,7 +829,7 @@ export async function previewSetupImport(file: SetupFile, fileName: string, sour
     if (presets.defaultSessionProfile !== undefined) presets.defaultSessionProfile = tildeToHome(presets.defaultSessionProfile, home);
     const expanded = expandResume({ resume: presets.defaultSessionResume }, home).resume;
     if (expanded !== undefined) presets.defaultSessionResume = expanded;
-    const { section, changed } = previewValues('agentPresets', presets, pickDefined(config, AGENT_PRESET_KEYS));
+    const { section, changed } = previewValues('agentPresets', presets, { ...pickDefined(config, AGENT_PRESET_KEYS), defaultSessionCommand: sessionCommandForFile(config) });
     if (section.changes > 0) section.apply = { config: changed };
     sections.push(section);
   }

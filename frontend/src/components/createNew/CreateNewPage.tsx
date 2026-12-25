@@ -43,9 +43,8 @@ import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { profileDisplayName } from '../../../../shared/profileAvatar';
-import { defaultLaunch } from '../CreateOrchestrationSessionDialog';
+import { defaultLaunch, settingsResume } from '../../../../shared/newSession/sessionResume';
 import { chosenTo, createBlockedReason, launchAgent, recentSessions, sessionCreateInput, sessionLaunch } from '../../../../shared/newSession/newSession';
-import { rememberedLaunchDefaults, settingsResume } from '../../../../shared/newSession/sessionResume';
 import { CreatePaneForm, type CreatePaneFooterState } from '../CreateSessionDialog';
 import type { NewDialogProps } from '../NewDialog';
 import { SessionLaunchFields } from '../SessionLaunchFields';
@@ -261,7 +260,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
 
   // Session: To, message and images; More options holds the name and the old dialog's settings.
   const [settings, setSettings] = useState<SessionSettings>(() => initialSettings(config));
-  const launchEdited = useRef(false);
+  /** Launch commands edited in More options, kept by the choice they were edited for (#2023). */
+  const launchEdits = useRef<Partial<Record<string, string>>>({});
   const runtimes = useMachineRuntimes(machine);
   const distributions = runtimes?.distributions ?? [];
   // A distribution picked on another machine, or one this machine no longer lists, runs natively.
@@ -301,15 +301,17 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const [dragging, setDragging] = useState(false);
 
   // The launch the create sends (F-5). A profile brings its own. Settings left alone are the chosen
-  // agent's defaults, which main fills in; with a first message, a default custom resume is left
-  // out, since a resumed conversation can't take one. An edited launch command takes its resume
-  // template from Settings, as Create New has no resume options (build 8).
+  // agent's own defaults, which main fills in; with a first message, a default custom resume is left
+  // out, since a resumed conversation can't take one. A launch command edited for the picked choice
+  // keeps its edit while that choice is picked and takes its resume template from Settings, as
+  // Create New has no resume options (build 8).
   const agent = launchAgent(to, config?.defaultOrchestratorAgent);
-  const shownLaunch = { launchCommand: launchEdited.current ? settings.launchCommand : defaultLaunch(config, isConfiguredAgent(agent) ? agent : DEFAULT_PANE_CHAT_AGENT).launchCommand };
+  const editedLaunch = to ? launchEdits.current[to.key] : undefined;
+  const shownLaunch = { launchCommand: editedLaunch !== undefined ? editedLaunch : defaultLaunch(config, isConfiguredAgent(agent) ? agent : DEFAULT_PANE_CHAT_AGENT).launchCommand };
   const text = message.trim();
   const launch = sessionLaunch({
     to, hasMessage: !!text || images.length > 0,
-    edited: launchEdited.current ? { launchCommand: settings.launchCommand, customResume: settingsResume(config, settings.launchCommand) } : undefined,
+    edited: to && editedLaunch !== undefined ? { launchCommand: editedLaunch, customResume: settingsResume(config, editedLaunch) } : undefined,
   });
   const deliveryTarget: FirstMessageTarget = {
     here: !onOtherMachine, machineName: machine?.name ?? 'the machine', runtimes, chatTabsHere: config?.chatTabsEnabled === true, wsl, agent,
@@ -422,12 +424,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       const view = await store.create({ ...input, name: sessionName, nameFromFirstMessage: !typedName });
       rememberNewMachine(machine.id);
       rememberTo(to.key);
-      // As the old dialog did: an agent picked on its own, and launch settings you changed, become the defaults.
+      // An agent picked on its own becomes the default; a launch command edited here never does
+      // (#2023): saved launch defaults change only in Settings › AI & Agents › Session defaults.
       const defaults: Partial<AppConfig> = {};
       if (!to.profileRef && input.agent && config?.defaultOrchestratorAgent !== input.agent) defaults.defaultOrchestratorAgent = input.agent;
-      // The command and the template it started with are saved together (#1762 F-1).
-      const launch = launchEdited.current ? rememberedLaunchDefaults(config, settings.launchCommand, input.customResume ?? null) : null;
-      if (launch) Object.assign(defaults, launch);
       if (Object.keys(defaults).length > 0) void updateConfig(defaults).catch(() => undefined);
       if (sendImages) {
         const chat = window.electronAPI.chatTab;
@@ -662,11 +662,11 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     </div>
   );
 
-  // The first change to the launch starts from what the fields showed: the chosen agent's defaults.
-  const editLaunch = (patch: Partial<Pick<SessionSettings, 'launchCommand'>>) => {
-    const base = launchEdited.current ? {} : shownLaunch;
-    launchEdited.current = true;
-    setSettings(current => ({ ...current, ...base, ...patch }));
+  // The first change to the launch starts from what the fields showed: the picked choice's own
+  // default, and the edit stays with that choice while it stays picked (#2023).
+  const editLaunch = (launchCommand: string) => {
+    if (to) launchEdits.current[to.key] = launchCommand;
+    setSettings(current => ({ ...current, launchCommand }));
   };
 
   const sessionOptions = (
@@ -707,7 +707,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           profile={settings.profile}
           instructionMode={settings.instructionMode}
           customCommands={config?.customCommands}
-          onCommandChange={value => editLaunch({ launchCommand: value })}
+          onCommandChange={editLaunch}
           onProfileChange={values => setSettings(current => ({ ...current, ...values }))}
         />
       </div>

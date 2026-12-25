@@ -1,8 +1,4 @@
 {
-  "frontend/src/components/CreateOrchestrationSessionDialog.tsx": {
-    "reason": "Deferred terminal launch and resume rules for Session orchestrators (OpenCode direct commands, promoted Claude/Codex conversations).",
-    "count": 1
-  },
   "frontend/src/components/CustomResumeFields.tsx": {
     "reason": "Deferred terminal resume: custom command resume modes per agent.",
     "count": 6
@@ -246,6 +242,10 @@
   "packages/runpane/src/nativeSession.ts": {
     "reason": "Vendor file format: carries each agent's own session store in a handoff.",
     "count": 30
+  },
+  "shared/newSession/sessionResume.ts": {
+    "reason": "Deferred terminal launch and resume rules for Session orchestrators (OpenCode direct commands, per-agent defaults).",
+    "count": 1
   },
   "shared/types/agentChat.ts": {
     "reason": "Persisted record shape: the legacy agent conversation record.",

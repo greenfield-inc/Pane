@@ -99,7 +99,11 @@ export interface AppConfig {
   defaultOrchestratorAgent?: PaneChatAgent;
   // Open IDE command for every project without its own, e.g. `idea .`
   defaultIdeCommand?: string;
+  // Legacy: the Session launch command saved before per-agent commands. Read only for the agent
+  // the command runs (see ConfigManager); a newer per-agent default in `defaultSessionCommands` wins.
   defaultSessionCommand?: string;
+  /** Each agent's own launch command for new Sessions (#2023); a missing agent uses its built-in command. */
+  defaultSessionCommands?: Partial<Record<PaneChatAgent, string>>;
   defaultSessionResume?: CustomCommandResume | null;
   defaultSessionProfile?: string;
   defaultSessionInstructionMode?: SessionInstructionMode;
@@ -359,6 +363,8 @@ export interface UpdateConfigRequest {
   customLinks?: CustomLink[];
   defaultIdeCommand?: string;
   defaultSessionCommand?: string;
+  /** Replaces the per-agent launch commands Settings saved (#2023). */
+  defaultSessionCommands?: Partial<Record<PaneChatAgent, string>>;
   defaultSessionResume?: CustomCommandResume | null;
   defaultSessionProfile?: string;
   defaultSessionInstructionMode?: SessionInstructionMode;

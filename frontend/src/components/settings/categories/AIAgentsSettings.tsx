@@ -33,16 +33,18 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
   const config = persistence.config!;
   const [claudePath, setClaudePath] = useState(config.claudeExecutablePath ?? '');
   const [resumeDraft, setResumeDraft] = useState<CustomCommandResume | null>();
-  const [sessionCommand, setSessionCommand] = useState(config.defaultSessionCommand ?? '');
+  // The agent whose launch command the Session defaults fields edit (#2023), starting on the default agent.
+  const [sessionAgent, setSessionAgent] = useState<PaneChatAgent>(config.defaultOrchestratorAgent ?? DEFAULT_PANE_CHAT_AGENT);
+  const [sessionCommand, setSessionCommand] = useState(config.defaultSessionCommands?.[config.defaultOrchestratorAgent ?? DEFAULT_PANE_CHAT_AGENT] ?? '');
   const sessionResume = resumeDraft === undefined ? config.defaultSessionResume ?? null : resumeDraft;
   const savedResumeKey = JSON.stringify(config.defaultSessionResume ?? null);
   const claudeDirty = claudePath.trim() !== (config.claudeExecutablePath ?? '');
-  const commandDirty = JSON.stringify(sessionResume) !== savedResumeKey || sessionCommand !== (config.defaultSessionCommand ?? '');
+  const commandDirty = JSON.stringify(sessionResume) !== savedResumeKey || sessionCommand !== (config.defaultSessionCommands?.[sessionAgent] ?? '');
   const dirty = claudeDirty || commandDirty;
 
   // Saving behavior returns a fresh config object even when the resume settings are unchanged.
   useEffect(() => setResumeDraft(undefined), [savedResumeKey]);
-  useEffect(() => setSessionCommand(config.defaultSessionCommand ?? ''), [config.defaultSessionCommand]);
+  useEffect(() => setSessionCommand(config.defaultSessionCommands?.[sessionAgent] ?? ''), [config.defaultSessionCommands, sessionAgent]);
 
   useEffect(() => setClaudePath(config.claudeExecutablePath ?? ''), [config.claudeExecutablePath]);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
@@ -188,11 +190,17 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
         <SettingRow
           settingId="session-defaults"
           label="Launch command and behavior"
-          description="Used for new Sessions. Existing Sessions keep their saved settings. Pane runs the agent with its permission prompts off."
+          description="Used for new Sessions, per agent: pick the agent to view and change its own launch command. Existing Sessions keep their saved settings. Pane runs the agent with its permission prompts off."
           saveState={persistence.saveStates['session-defaults']}
           align="start"
         >
           <div className="w-full space-y-3 sm:max-w-xl">
+            <SegmentedControl<PaneChatAgent>
+              label="Agent whose launch command this is"
+              value={sessionAgent}
+              options={paneChatAgentOptions}
+              onChange={setSessionAgent}
+            />
             <SessionLaunchFields
               resume={sessionResume}
               onResumeChange={setResumeDraft}
@@ -207,7 +215,13 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
               })}
             />
             <div className="flex justify-end">
-              <Button type="button" size="sm" disabled={!commandDirty} onClick={() => void persistence.saveConfig('session-defaults', { defaultSessionCommand: sessionCommand, defaultSessionResume: sessionResume })}>Apply launch command</Button>
+              <Button type="button" size="sm" disabled={!commandDirty} onClick={() => {
+                // An emptied command clears that agent's default; the other agents' defaults stay (#2023).
+                const commands = { ...config.defaultSessionCommands };
+                if (sessionCommand) commands[sessionAgent] = sessionCommand;
+                else delete commands[sessionAgent];
+                void persistence.saveConfig('session-defaults', { defaultSessionCommands: commands, defaultSessionResume: sessionResume });
+              }}>Apply launch command</Button>
             </div>
           </div>
         </SettingRow>

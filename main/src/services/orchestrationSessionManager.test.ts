@@ -2083,6 +2083,19 @@ describe('OrchestrationSessionManager', () => {
       .rejects.toThrow('The launch command runs claude, but the Session agent is codex');
   });
 
+  it('starts a create on the agent\'s own saved launch command, never another agent\'s (#2023)', async () => {
+    const fixture = createFixture();
+    Object.assign(fixture.configManager.getConfig(), { defaultSessionCommands: { codex: 'codex --yolo', opencode: 'opencode --auto' } });
+    const created = await fixture.manager.create({ name: 'Codex saved default', agent: 'codex' });
+    expect(created.session).toMatchObject({ agent: 'codex', launchCommand: 'codex --yolo' });
+    // OpenCode's saved default still runs only through OpenCode's own rules.
+    const openCode = await fixture.manager.create({ name: 'OpenCode saved default', agent: 'opencode' });
+    expect(openCode.session).toMatchObject({ agent: 'opencode', launchCommand: 'opencode --auto' });
+    // An agent without a saved default takes no other agent's, and a new Session on it stays plain.
+    const plain = await fixture.manager.create({ name: 'Claude plain', agent: 'claude' });
+    expect(plain.session).toMatchObject({ agent: 'claude', launchCommand: '' });
+  });
+
   it.each([
     'opencode --auto', '"/opt/agent tools/opencode" --auto',
     'PANE_TEST_FLAG=value opencode --auto', 'env PANE_TEST_FLAG=value opencode --auto',
