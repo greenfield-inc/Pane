@@ -1,6 +1,6 @@
 import { exec, execFile, ExecOptions, ExecFileOptions } from 'child_process';
 import { promisify } from 'util';
-import { getShellPath } from './shellPath';
+import { getShellPath, warmShellPath } from './shellPath';
 import { WSLContext, buildWSLENV, escapeForBash, getWSLExecArgs } from './wslUtils';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { windowsProgramToStart, windowsShellCommand, windowsSystemProgram } from './windowsProgram';
@@ -121,12 +121,18 @@ interface ExecFileFailure extends Error {
   stderr?: string | Buffer;
 }
 
+/** The shell's PATH for a command that can wait: joins the lookup already running at startup instead of blocking on a second. */
+async function shellPathForCommand(): Promise<string> {
+  await warmShellPath();
+  return getShellPath();
+}
+
 export class CommandExecutor {
   constructor(private readonly fileExecutor: FileExecutor = execFileStoppingTree) {}
 
   async execAsync(command: string, options?: ExtendedExecAsyncOptions, wslContext?: WSLContext | null): Promise<{ stdout: string; stderr: string }> {
     const cwd = options?.cwd || process.cwd();
-    const shellPath = getShellPath();
+    const shellPath = await shellPathForCommand();
     const silentMode = options?.silent === true;
 
     if (wslContext) {
@@ -227,7 +233,7 @@ export class CommandExecutor {
     wslContext?: WSLContext | null,
   ): Promise<ExecFileResult> {
     const cwd = options?.cwd || process.cwd();
-    const shellPath = getShellPath();
+    const shellPath = await shellPathForCommand();
     const silentMode = options?.silent === true;
     const { okExitCodes = [], silent: _silent, ...cleanOptions } = options || {};
     void _silent;
