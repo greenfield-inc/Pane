@@ -1070,9 +1070,9 @@ describe('program status reports (OSC 7501)', () => {
     await vi.waitFor(async () => expect((await fixture.terminal.screenEmulator.refresh()).programStatus).toBeNull());
   });
 
-  it('on Windows, does not list processes again while a program it saw under the shell lives', async () => {
-    // This test's own process stands for a program that keeps running.
-    const listed = vi.fn(async () => [process.pid]);
+  it('on Windows, does not list processes again while the programs it saw under the shell live', async () => {
+    // This test's own process stands for a program that keeps running, and no process has the other pid.
+    const listed = vi.fn(async () => [process.pid]).mockResolvedValueOnce([process.pid, 999_999_999]);
     access.listShellPrograms = listed;
     const fixture = attach();
     fixture.terminal.agentType = undefined;
@@ -1085,12 +1085,13 @@ describe('program status reports (OSC 7501)', () => {
       access.endStaleProgramRecordsOnWindows(fixture.terminal);
       await Promise.resolve();
     }
-    expect(listed).toHaveBeenCalledTimes(1);
+    // One of the two was gone, so the second look listed again. Then the one left answered.
+    expect(listed).toHaveBeenCalledTimes(2);
 
     // Another process can hold the pid by now, so one list settles it.
     vi.setSystemTime(start + 11 * 60_000);
     access.endStaleProgramRecordsOnWindows(fixture.terminal);
-    await vi.waitFor(() => expect(listed).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(listed).toHaveBeenCalledTimes(3));
     expect((await fixture.terminal.screenEmulator.refresh()).programStatus?.state).toBe('idle');
   });
 

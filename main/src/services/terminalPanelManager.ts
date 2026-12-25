@@ -3777,8 +3777,8 @@ export class TerminalPanelManager extends EventEmitter {
   /**
    * Windows: a working, blocked or idle record ends once the shell Pane
    * started is running nothing. Looked for only while such a record exists
-   * and the tab is quiet, since each look reads the process table. A program
-   * seen there before answers for free while it lives.
+   * and the tab is quiet, since each look reads the process table. While all
+   * programs seen there before live, the answer is known without one.
    */
   private listShellPrograms: (shellPid: number, timeoutMs?: number) => Promise<number[]> = listProgramsUnderShell;
 
@@ -3795,7 +3795,7 @@ export class TerminalPanelManager extends EventEmitter {
     const lastOutputAt = terminal.lastOutputAt?.getTime() ?? 0;
     if (now < terminal.programExitCheckAfter || now - lastOutputAt < PROGRAM_EXIT_RECHECK_MS) return;
     const known = terminal.shellPrograms;
-    if (known && now - known.readAt < SHELL_PROGRAMS_TRUST_MS && known.pids.some(pid => isProcessAlive(pid))) {
+    if (known && known.pids.length > 0 && now - known.readAt < SHELL_PROGRAMS_TRUST_MS && known.pids.every(pid => isProcessAlive(pid))) {
       terminal.programExitCheckAfter = now + PROGRAM_EXIT_RECHECK_MS;
       return;
     }
