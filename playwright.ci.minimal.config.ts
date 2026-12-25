@@ -51,8 +51,6 @@ const BROWSER_SPECS = [
   'home-usage-card.spec.ts',
   'html-editable-source.spec.ts',
   'html-explorer-open.spec.ts',
-  'launch-intro.spec.ts',
-  'launch-outline.spec.ts',
   'launch-shortcuts.spec.ts',
   'leaderboard.spec.ts',
   'live-preview-toast.spec.ts',
@@ -115,14 +113,16 @@ const BROWSER_SPECS = [
   'window-title-bar.spec.ts',
 ];
 
-// Specs that load source modules in the page (`/@fs/` fixtures, `/src/` stores), which only
-// Vite's dev server serves. The chat composer specs (CHAT_PROJECTS) do too.
+// Specs that load source modules in the page (`/@fs/` fixtures, `/src/` stores) or intercept
+// `/src/` requests, which only Vite's dev server serves. The chat composer specs (CHAT_PROJECTS) do too.
 const SOURCE_SPECS = [
   'adaptive-panel-layout.spec.ts',
   'device-tab.spec.ts',
   'dictation.spec.ts',
   'file-preview-lifecycle.spec.ts',
   'keyboard-navigation.spec.ts',
+  'launch-intro.spec.ts',
+  'launch-outline.spec.ts',
   'link-popover.spec.ts',
   'machine-health-cards.spec.ts',
   'machine-health-resources.spec.ts',
