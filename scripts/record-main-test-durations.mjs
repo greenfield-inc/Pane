@@ -40,9 +40,12 @@ function main() {
   if (!run) throw new Error('Give the run to read: node scripts/record-main-test-durations.mjs --run=<run id>.');
   // Job logs hold color codes, which gh 2.101 prints only with --allow-escape-sequences.
   const gh = (endpoint, ...args) => execFileSync('gh', ['api', '--allow-escape-sequences', endpoint, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-  const jobs = gh(`repos/greenfield-inc/Pane/actions/runs/${run}/attempts/1/jobs?per_page=100`, '--paginate', '--jq', '.jobs[] | select(.name | startswith("Main Process Tests")) | "\\(.id) \\(.name)"')
-    .split('\n').filter(Boolean).map((line) => /^(\d+) (.*)$/.exec(line));
-  const read = (platform) => Object.assign({}, ...jobs.filter(([, , name]) => name.includes(platform)).map(([, id]) => fileSeconds(gh(`repos/greenfield-inc/Pane/actions/jobs/${id}/logs`))));
+  const jobs = gh(`repos/greenfield-inc/Pane/actions/runs/${run}/attempts/1/jobs?per_page=100`, '--paginate', '--jq', '.jobs[] | select(.name | startswith("Main Process Tests")) | "\\(.id) \\(.conclusion) \\(.name)"')
+    .split('\n').filter(Boolean).map((line) => /^(\d+) (\S+) (.*)$/.exec(line));
+  // A file that failed has no time in the log and would count as a fast one, also when a rerun then passed.
+  const failed = jobs.filter(([, , conclusion]) => conclusion !== 'success').map(([, , , name]) => name);
+  if (failed.length > 0) throw new Error(`The first attempt of run ${run} did not pass ${failed.join(', ')}, so its times are incomplete. Give a run whose Main Process Tests passed at the first try.`);
+  const read = (platform) => Object.assign({}, ...jobs.filter(([, , , name]) => name.includes(platform)).map(([, id]) => fileSeconds(gh(`repos/greenfield-inc/Pane/actions/jobs/${id}/logs`))));
   const durations = manifest({ linux: read('ubuntu'), windows: read('windows') });
   writeFileSync(DURATIONS, `${JSON.stringify(durations, null, 2)}\n`);
   console.log(`Wrote main/src/test/testDurations.json: ${Object.keys(durations.linux).length} Linux and ${Object.keys(durations.windows).length} Windows files of ${OWN_ENTRY_SECONDS} s or more.`);
