@@ -52,6 +52,14 @@ async function launch(pane: IsolatedPane, baseURL: string | undefined): Promise<
   return launched;
 }
 
+/** A launch to measure: every seeded Session is listed, then a moment for the app's own startup work. */
+async function launchSeeded(pane: IsolatedPane, sessions: Seeded[], baseURL: string | undefined): Promise<{ app: ElectronApplication; page: Page }> {
+  const launched = await launch(pane, baseURL);
+  await expect.poll(async () => (await sidebarOrder(launched.page, sessions)).length, { message: 'every seeded Session is in the sidebar', timeout: 30_000 }).toBe(sessions.length);
+  await launched.page.waitForTimeout(2_000);
+  return launched;
+}
+
 let seeded: Promise<Fixture> | undefined;
 
 /** Creates the Sessions once per run, then rewrites each scripted agent's stored history. */
@@ -302,7 +310,7 @@ test('click and Enter → chat visible, every scenario (timing reported only)', 
   test.setTimeout(15 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
   report.meta = meta();
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     // A Session to start from, outside the samples.
     await switchTo(page, bySize(sessions, 'short')[0], 'click', 'start');
@@ -328,7 +336,7 @@ test(`switching leaves at most ${MAX_RETAINED_NODES_PER_SWITCH} DOM nodes per sw
   const { pane, sessions } = await fixture(baseURL);
   const [a, b] = bySize(sessions, 'long');
   const rest = bySize(sessions, 'short')[0];
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     // Start both agents and compile the switch path first, so neither counts as retained.
     // Every switch must finish (its Session's last message on screen), or the delta would be
@@ -468,7 +476,7 @@ test('arrow keys show chat Sessions at once, and only a settle starts an agent (
   test.setTimeout(15 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
   report.meta ??= meta();
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     const order = await sidebarOrder(page, sessions);
     expect(order.length, 'every seeded Session follows the cursor').toBe(sessions.length);
@@ -685,7 +693,7 @@ async function saveFrames(app: ElectronApplication, name: string): Promise<void>
 test('the chat column holds still from the first preview frame to settle, with and without a split (T-140)', async ({ baseURL }) => {
   test.setTimeout(10 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     const order = await sidebarOrder(page, sessions);
     const named = new Map(sessions.map(session => [session.id, session.name]));
@@ -752,7 +760,7 @@ test('the chat column holds still from the first preview frame to settle, with a
 test(`arrow-key switching leaves at most ${MAX_RETAINED_NODES_PER_SWITCH} DOM nodes per switch after GC (T-87)`, async ({ baseURL }) => {
   test.setTimeout(10 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     const order = await sidebarOrder(page, sessions);
     // Two neighbouring rows, long chats where the order has them side by side.
@@ -864,7 +872,7 @@ test('arrow keys show this machine\'s chat Sessions at once in All machines too,
   test.setTimeout(15 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
   report.meta ??= meta();
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     // A fresh launch, as the Sessions sidebar's walk has: nothing read but the Session it opens on.
     await showAllMachines(page);
@@ -919,7 +927,7 @@ test('holding ↓ as 30 Hz key repeats over Sessions not read yet moves the curs
   report.meta ??= meta();
   // A fresh launch per view, so every row passed is one the window has not read.
   for (const view of ['all-machines', 'sessions'] as const) {
-    const { app, page } = await launch(pane, baseURL);
+    const { app, page } = await launchSeeded(pane, sessions, baseURL);
     try {
       if (view === 'all-machines') await showAllMachines(page);
       const order = view === 'all-machines' ? await allMachinesOrder(page, sessions) : await sidebarOrder(page, sessions);
@@ -948,7 +956,7 @@ test('DOM nodes and heap per mounted chat (reported only)', async ({ baseURL }) 
   test.setTimeout(10 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
   const [rest] = bySize(sessions, 'short');
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   const regionElements = () => page.evaluate(() => Math.max(0, ...Array.from(document.querySelectorAll('[aria-label="Conversation messages"]'))
     .filter(region => region.getClientRects().length > 0).map(region => region.querySelectorAll('*').length)));
   try {
