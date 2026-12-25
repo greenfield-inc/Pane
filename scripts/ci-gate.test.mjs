@@ -147,7 +147,7 @@ test('each Electron suite has shards 1/n to n/n, with none missing', () => {
   for (const [suite, lanes] of Object.entries(bySuite)) {
     assert.deepEqual(lanes, lanes.map((_, index) => `${index + 1}/${lanes.length}`), suite);
   }
-  for (const suite of ['journeys', 'switch']) {
+  for (const suite of ['journeys', 'switch', 'remote']) {
     assert.match(block, new RegExp(`matrix\\.suite == '${suite}'[^\\n]*\\n {6}run: [^\\n]*--shard=\\$\\{\\{ matrix\\.shard \\}\\}/\\$\\{\\{ matrix\\.of \\}\\}`), suite);
   }
 });
