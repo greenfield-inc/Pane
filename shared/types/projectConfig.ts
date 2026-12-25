@@ -9,7 +9,9 @@
  *   pane.json → conductor.json → .gitpod.yml → devcontainer.json
  */
 export interface DetectedProjectConfig {
-  /** Setup/install command — maps to Project.build_script. Runs on worktree creation. */
+  /** Automatic dependency install override. False disables it; undefined uses package detection. */
+  install?: string | false;
+  /** Setup command — maps to Project.build_script. Runs after dependency installation. */
   setup?: string;
   /** Dev server command — maps to Project.run_script. Runs on Play button click. */
   run?: string;

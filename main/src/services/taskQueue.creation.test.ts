@@ -511,6 +511,41 @@ describe('pane creation name reuse', () => {
   }, gitSteps(14));
 });
 
+describe('pane.json dependency install', () => {
+  async function runInstallConfig(install: string | false) {
+    // Real config detection and file selection; only the package manager itself is mocked.
+    vi.mocked(worktreeFileSyncService.syncWorktree).mockRestore();
+    const worktreePath = path.join(tempDir, 'install-config-worktree');
+    mkdirSync(worktreePath);
+    writeFileSync(path.join(worktreePath, 'pane.json'), JSON.stringify({ scripts: { install } }));
+    writeFileSync(path.join(project.path, 'package-lock.json'), '{}');
+    const execAsync = vi.spyOn(runner, 'execAsync').mockResolvedValue({ stdout: '', stderr: '' });
+    Object.assign(queueOptions.sessionManager, { updateSessionStatus: vi.fn() });
+    const setupQueue = testAccess<{
+      writeSetupLines: (sessionId: string, worktreePath: string, ctx: NonNullable<ReturnType<SessionManager['getProjectContextByProjectId']>>, lines: string[]) => Promise<void>;
+    }>(queue);
+    vi.spyOn(setupQueue, 'writeSetupLines').mockResolvedValue();
+    const ctx = queueOptions.sessionManager.getProjectContextByProjectId(project.id);
+    expect(ctx).not.toBeNull();
+
+    await queue.runWorktreeSetup({ id: 'install-config' }, project, worktreePath, ctx!);
+    return { execAsync, worktreePath };
+  }
+
+  it('runs the exact custom command from the worktree config', async () => {
+    const { execAsync, worktreePath } = await runInstallConfig('pnpm install --frozen-lockfile');
+
+    expect(execAsync).toHaveBeenCalledWith('pnpm install --frozen-lockfile', worktreePath, { timeout: 20 * 60_000 });
+    expect(execAsync).not.toHaveBeenCalledWith('npm install', worktreePath, expect.anything());
+  });
+
+  it('skips the automatic install when install is false', async () => {
+    const { execAsync } = await runInstallConfig(false);
+
+    expect(execAsync).not.toHaveBeenCalled();
+  });
+});
+
 describe('setup line for a skipped node_modules copy', () => {
   const notCopying = 'Not copying node_modules: pnpm links it from its store during install';
 
@@ -545,6 +580,15 @@ describe('setup line for a skipped node_modules copy', () => {
 
     expect(lines.slice(0, 2)).toEqual([notCopying, 'Installing dependencies: pnpm install']);
     expect(lines.filter(line => line === notCopying)).toHaveLength(1);
+  });
+
+  it('shows the lockfile choice reported by file sync', async () => {
+    const choice = 'Multiple root lockfiles found; using pnpm-lock.yaml. Also present: package-lock.json.';
+    const lines = await setupLinesAfter({
+      failures: [], installCommand: 'pnpm install', nodeModulesCopySkipped: true, installProgramNotRun: null, setupLines: [choice],
+    });
+
+    expect(lines.slice(0, 3)).toEqual([choice, notCopying, 'Installing dependencies: pnpm install']);
   });
 
   it.each([

@@ -76,7 +76,8 @@ type ProjectContext = NonNullable<ReturnType<SessionManager['getProjectContextBy
 
 /** Tells the person why a new worktree starts without the main checkout's node_modules. */
 function describeSkippedNodeModulesCopy(installCommand: string): string {
-  const packageManager = installCommand.split(' ')[0];
+  const [first, wrapped] = installCommand.trim().split(/\s+/);
+  const packageManager = first === 'corepack' ? wrapped : first;
   return `Not copying node_modules: ${packageManager} links it from its store during install`;
 }
 
@@ -546,6 +547,12 @@ export class TaskQueue {
    */
   async runWorktreeSetup(session: Pick<Session, 'id'>, targetProject: Project, worktreePath: string, ctx: ProjectContext): Promise<void> {
     const { sessionManager } = this.options;
+    // Config comes from the worktree so branch-local install and setup changes apply immediately.
+    const detected = await detectProjectConfig(
+      worktreePath || targetProject.path,
+      ctx.pathResolver.environment,
+      ctx.commandRunner
+    );
     // Copy gitignored files (.env, agent config, ...) before the install. node_modules is copied
     // too, except where the install links it from the package manager's store (pnpm).
     const syncResult = await worktreeFileSyncService.syncWorktree(
@@ -553,10 +560,12 @@ export class TaskQueue {
       worktreePath,
       ctx.commandRunner,
       ctx.pathResolver.environment,
-      getRuntimeConfigManager().getWorktreeFileSyncEntries()
+      getRuntimeConfigManager().getWorktreeFileSyncEntries(),
+      detected?.install
     );
     const syncWarning = describeFileSyncFailures(syncResult.failures);
     if (syncWarning) await this.writeSetupLines(session.id, worktreePath, ctx, [syncWarning]);
+    if (syncResult.setupLines?.length) await this.writeSetupLines(session.id, worktreePath, ctx, syncResult.setupLines);
     if (syncResult.nodeModulesCopySkipped && syncResult.installCommand) {
       await this.writeSetupLines(session.id, worktreePath, ctx, [describeSkippedNodeModulesCopy(syncResult.installCommand)]);
     }
@@ -572,30 +581,10 @@ export class TaskQueue {
       await this.installDependencies(session.id, syncResult.installCommand, worktreePath, ctx);
     }
 
-    // Run build script after session is visible in UI.
-    //
-    // Resolution chain (first match wins):
-    //   1. DB `project.build_script` — set explicitly by the user in Project Settings.
-    //   2. `detectProjectConfig(worktreePath)` → `setup` field — read from the
-    //      session's worktree path (not the project root) so that branch-local
-    //      config changes in pane.json / conductor.json are picked up immediately,
-    //      even before they are merged to main.
-    //   3. Skip — no build script runs.
-    //
-    // The `ctx` null-guard is required because `getProjectContextByProjectId` returns
-    // null when the project has no active runtime context (e.g. not yet initialised
-    // or running on a WSL path before the first session). Skipping config detection
-    // when ctx is absent is safe — the user can always set build_script explicitly.
+    // Project Settings wins over the worktree config's setup script; no config means no build script.
     let buildScript = targetProject.build_script;
-    if (!buildScript && ctx) {
-      const detected = await detectProjectConfig(
-        worktreePath || targetProject.path,
-        ctx.pathResolver.environment,
-        ctx.commandRunner
-      );
-      if (detected?.setup) {
-        buildScript = detected.setup;
-      }
+    if (!buildScript && detected?.setup) {
+      buildScript = detected.setup;
     }
 
     if (buildScript) {
