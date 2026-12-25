@@ -30,9 +30,11 @@ const SPARE = 40;
 const UNWRITABLE = /["\x00-\x1f\x7f-\x9f\u2028\u2029\ufffd]/;
 
 /**
- * Finds files and folders by name under one folder: what git lists there (gitignored files left out),
- * or a bounded walk outside git. Results are names that exist inside the folder; links out of it are
- * left out. One list per folder is shared, refreshed by an empty query (a menu opening).
+ * Finds files and folders by name or path under one folder: what git lists there (gitignored files
+ * left out), or a bounded walk outside git. A query's words each match somewhere along the path, so
+ * `api appsettings`, `api/appsettings` and `projA/dev` reach nested files (#2012). Results are names
+ * that exist inside the folder; links out of it are left out. One list per folder is shared,
+ * refreshed by an empty query (a menu opening).
  */
 export class FileSearch {
   private readonly lists = new Map<string, Listing>();
@@ -158,10 +160,12 @@ function topLevel(entries: readonly Entry[], limit: number): Entry[] {
 async function ranked(entries: readonly Entry[], query: string, limit: number, fuzzy: boolean, stale: () => boolean): Promise<Entry[] | undefined> {
   const wanted = query.replace(/^\.\//, '').replace(/\/+$/, '');
   if (!wanted) return topLevel(entries, limit);
+  // A query can name several parts of a path: its words, or its segments once a `/` is typed or a `\` became one.
+  const tokens = wanted.split(/[\s/]+/).filter(Boolean);
   const best: RankedSearchResult<Entry>[] = [];
   const pause = slices();
   for (const item of entries) {
-    const score = scoreEntry(item, wanted, fuzzy);
+    const score = scoreEntry(item, tokens, fuzzy);
     const worst = best.length === limit ? best[limit - 1] : undefined;
     if (score !== null && (!worst || score <= worst.score)) insertRankedSearchResult(best, { item, score, tieBreaker: item.lower }, limit);
     if (pause.due()) {
@@ -172,7 +176,22 @@ async function ranked(entries: readonly Entry[], query: string, limit: number, f
   return best.map(result => result.item);
 }
 
-function scoreEntry(item: Entry, query: string, fuzzy: boolean): number | null {
+/**
+ * Every token must match, and the scores add up: a token that only loosely matches, letters in
+ * order deep in the path, costs more than a name match, so the name's file ranks first (#2012).
+ */
+function scoreEntry(item: Entry, tokens: readonly string[], fuzzy: boolean): number | null {
+  let total = 0;
+  for (const token of tokens) {
+    const score = scoreToken(item, token, fuzzy);
+    if (score === null) return null;
+    total += score;
+  }
+  return total;
+}
+
+/** One token's best match: the name, then the whole path, then letters in order. */
+function scoreToken(item: Entry, query: string, fuzzy: boolean): number | null {
   const name = item.nameStart ? item.lower.slice(item.nameStart) : item.lower;
   const exact = scoreQueryMatch({ value: name, query, exactBase: 0, prefixBase: 100, boundaryBase: 300, includesBase: 500, boundaryMarkers: ['-', '_', '.', ' '] })
     ?? scoreQueryMatch({ value: item.lower, query, exactBase: 0, prefixBase: 900, boundaryBase: 1200, includesBase: 5000, boundaryMarkers: ['/'] });

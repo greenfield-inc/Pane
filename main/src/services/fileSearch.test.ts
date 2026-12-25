@@ -117,6 +117,52 @@ describe('a worktree', () => {
   });
 });
 
+describe('path-aware matching across nested folders (#2012)', () => {
+  beforeEach(async () => {
+    git('init', '-q');
+    for (const file of ['ProjectA.API/appsettings.json', 'ProjectA.API/appsettings.Development.json', 'ProjectA.API/Controllers/HomeController.cs', 'ProjectA.Web/appsettings.json', 'ProjectB.Core/Config.cs', 'README.md']) await write(file);
+  });
+
+  it('a bare filename reaches every nested sub-project folder', async () => {
+    expect(await find('appsettings')).toEqual(['ProjectA.API/appsettings.json', 'ProjectA.Web/appsettings.json', 'ProjectA.API/appsettings.Development.json']);
+  });
+
+  it('a part of the name reaches them too', async () => {
+    expect(await find('appset')).toEqual(['ProjectA.API/appsettings.json', 'ProjectA.Web/appsettings.json', 'ProjectA.API/appsettings.Development.json']);
+  });
+
+  it('a filename match ranks above letters of the query scattered through a path', async () => {
+    await write('deep/src/apples/tests.md');
+    expect(await find('appset')).toEqual(['ProjectA.API/appsettings.json', 'ProjectA.Web/appsettings.json', 'ProjectA.API/appsettings.Development.json', 'deep/src/apples/tests.md']);
+  });
+
+  it('words match one along the path and one in the name, ranked before loose ones', async () => {
+    const words = ['ProjectA.API/appsettings.json', 'ProjectA.API/appsettings.Development.json', 'ProjectA.Web/appsettings.json'];
+    expect(await find('api appsettings')).toEqual(words);
+    expect(await find('appsettings api')).toEqual(words);
+  });
+
+  it('a path typed with slashes or backslashes matches segment by segment', async () => {
+    const words = ['ProjectA.API/appsettings.json', 'ProjectA.API/appsettings.Development.json', 'ProjectA.Web/appsettings.json'];
+    expect(await find('api/appsettings')).toEqual(words);
+    expect(await find('api\\appsettings')).toEqual(words);
+    expect(await find('ProjectA.API\\appsettings')).toEqual(words);
+    expect(await find('projA/dev')).toEqual(['ProjectA.API/appsettings.Development.json']);
+  });
+
+  it('the Files tab search box, which holds only names that hold the text, matches words too', async () => {
+    expect(await find('api appsettings', { fuzzy: false })).toEqual(['ProjectA.API/appsettings.json', 'ProjectA.API/appsettings.Development.json']);
+    expect(await find('api/appsettings', { fuzzy: false })).toEqual(['ProjectA.API/appsettings.json', 'ProjectA.API/appsettings.Development.json']);
+  });
+
+  it('gitignored folders stay out of nested matches', async () => {
+    await write('.gitignore', 'node_modules/\n');
+    for (const file of ['node_modules/appsettings/main.js', 'Vendor/node_modules/appsettings.json']) await write(file);
+    expect(await find('appsettings')).toEqual(['ProjectA.API/appsettings.json', 'ProjectA.Web/appsettings.json', 'ProjectA.API/appsettings.Development.json']);
+    for (const query of ['node_modules', 'vendor node_modules', 'node_modules appsettings']) expect({ query, found: await find(query) }).toEqual({ query, found: [] });
+  });
+});
+
 describe('a folder outside git', () => {
   it('skips hidden names and follows no links', async () => {
     for (const file of ['plans/a.md', 'report.md', '.agent/state.json', 'plans/.hidden']) await write(file);
@@ -124,6 +170,12 @@ describe('a folder outside git', () => {
     expect(await find('', { walk: true })).toEqual(['plans/', 'report.md']);
     expect(await find('state', { walk: true })).toEqual([]);
     expect(await find('hidden', { walk: true })).toEqual([]);
+  });
+
+  it('matches words across nested folders outside git', async () => {
+    for (const file of ['plans/notes.md', 'shared/other.md', 'report.txt']) await write(file);
+    expect(await find('plans notes', { walk: true })).toEqual(['plans/notes.md']);
+    expect(await find('other plans', { walk: true })).toEqual([]);
   });
 
   it('lists a Session folder the same when a repository surrounds it', async () => {
