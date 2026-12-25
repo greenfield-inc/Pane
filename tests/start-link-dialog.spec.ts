@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
-import { boot } from './commandPaletteFixture';
+import { boot, openSearch } from './commandPaletteFixture';
 
 const LONG_PROMPT = [
   'Fix the flaky login test in tests/auth/login.spec.ts.',
@@ -52,6 +52,14 @@ async function answers(page: Page) {
     return mock.getInvokeCalls('pane:start-link-answer').map((call) => call.args[0]);
   });
 }
+
+test('the command palette opens the link builder with the prompt focused', async ({ page }) => {
+  await boot(page, { activePaneId: '' });
+  const search = await openSearch(page);
+  await search.fill('Open in Pane link');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Prompt' })).toBeFocused();
+});
 
 test('Cancel has focus and Enter answers Cancel; Start waits before it can be pressed', async ({ page }) => {
   await boot(page, { activePaneId: '' });
