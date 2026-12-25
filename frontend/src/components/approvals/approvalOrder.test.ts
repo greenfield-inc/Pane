@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { approvalListedAt, nextAfterAnswer, newestFirst, placeAnswered } from '../../../../shared/approvalOrder';
+import { approvalListedAt, approvalTime, nextAfterAnswer, newestFirst, placeAnswered } from '../../../../shared/approvalOrder';
 
 const item = (id: string, createdAt: number, extra: Partial<NotifyItem> = {}): NotifyItem => ({
   id, title: id, ui: 'options', source: { name: 'agent', agent: 'Claude' }, state: 'waiting', createdAt, ...extra,
@@ -28,6 +28,23 @@ describe('newest first (T-88)', () => {
     const forward = [item('b', 1_000), item('a', 1_000)].sort(newestFirst).map((entry) => entry.id);
     const backward = [item('a', 1_000), item('b', 1_000)].sort(newestFirst).map((entry) => entry.id);
     expect(forward).toEqual(backward);
+  });
+});
+
+describe('the time an approval shows', () => {
+  const time = (entry: NotifyItem) => approvalTime(entry, String);
+  const said = (at: number, by?: string) => ({ id: String(at), text: 'words', at, by });
+
+  it('is when it was asked, also after the person comments', () => {
+    expect(time(item('a', 1_000))).toBe('1000');
+    expect(time(item('a', 1_000, { talk: [said(2_000)] }))).toBe('1000');
+  });
+
+  it('is when the agent last updated it, in a new version or in words, whatever the person says after', () => {
+    const revision = { asked: '', whatChanged: ['reworded'], by: 'agent', at: 5_000 };
+    expect(time(item('a', 1_000, { revision, talk: [said(9_000)] }))).toBe('updated 5000');
+    expect(time(item('a', 1_000, { talk: [said(2_000), said(3_000, 'agent'), said(4_000)] }))).toBe('updated 3000');
+    expect(time(item('a', 1_000, { revision, talk: [said(6_000, 'agent')] }))).toBe('updated 6000');
   });
 });
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type R
 import { Bell, Check, Clock, ExternalLink, Info, Loader2, ShieldCheck, X } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyCommand, type NotifyItem, type NotifyRemindAfter } from '../../../../shared/types/notify';
 import { showActionError } from '../../stores/errorStore';
+import { approvalTime } from '../../../../shared/approvalOrder';
 import { boxText } from '../../../../shared/approvalReply';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
@@ -136,7 +137,7 @@ function Meta({ item }: { item: NotifyItem }) {
   const now = useNow();
   return (
     <span className="min-w-0 truncate">
-      · {askedBy(item)} · {relativeAge(item.createdAt, now)}
+      · {askedBy(item)} · {approvalTime(item, at => relativeAge(at, now))}
     </span>
   );
 }
@@ -327,8 +328,8 @@ function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark }
             · {machineMark}<span className="truncate">{item.machine}</span>
           </span>
         )}
-        {/* The same time as the item's row in the list: when it ended, else when it was asked. */}
-        <span className="ml-auto shrink-0">{relativeAge(item.resolvedAt ?? item.createdAt, now)}</span>
+        {/* The same time as the item's row in the list: when it ended, else when it was asked or updated. */}
+        <span className="ml-auto shrink-0">{item.resolvedAt === undefined ? approvalTime(item, at => relativeAge(at, now)) : relativeAge(item.resolvedAt, now)}</span>
       </div>
     );
   }
