@@ -18,12 +18,22 @@ export function decodeLogEntry(value: unknown): LogLine | null {
   return decodeOptionalBoundary(value, entrySchema) ?? null;
 }
 
-/** The lines with `entry` added, dropping the oldest by the computer's own limits. */
+/** The buffer each list came from, so that one more line doesn't read and measure all the others again. */
+const buffers = new WeakMap<readonly LogLine[], SessionLogBuffer>();
+
+/** The lines with `entry` added, dropping the oldest by the computer's own limits. `lines` stays as it is. */
 export function appendLog(lines: readonly LogLine[], entry: LogLine): LogLine[] {
-  const buffer = new SessionLogBuffer();
-  for (const line of lines) buffer.append(line);
+  let buffer = buffers.get(lines);
+  if (!buffer) {
+    buffer = new SessionLogBuffer();
+    for (const line of lines) buffer.append(line);
+  }
+  // The buffer moves on with the new list: the old one is read afresh if it is ever added to again.
+  buffers.delete(lines);
   buffer.append(entry);
-  return buffer.snapshot();
+  const next = buffer.snapshot();
+  buffers.set(next, buffer);
+  return next;
 }
 
 // CSI sequences (colours, cursor moves) and OSC titles, which a script's output carries for terminals.
