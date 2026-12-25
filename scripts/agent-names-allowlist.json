@@ -103,6 +103,10 @@
     "reason": "Deferred terminal launch and resume for one agent.",
     "count": 3
   },
+  "main/src/services/chatTabs/runtime.ts": {
+    "reason": "'codex' here is the name of a quota pool in codex-acp's limit error, not the agent.",
+    "count": 1
+  },
   "main/src/services/claudePrompts/claudePromptQuestion.ts": {
     "reason": "Deferred terminal status: wording for Claude Code's own terminal permission prompts.",
     "count": 2

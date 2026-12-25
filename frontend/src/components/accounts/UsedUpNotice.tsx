@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import { accountsToAsk, accountsToGoOn, accountUsage, newestStop } from '../../../../shared/accountLimits';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
-import { ACCOUNT_VENDOR_INFO, accountTitle, isOriginalAccount, type AgentAccount } from '../../../../shared/types/agentAccounts';
+import { ACCOUNT_VENDOR_INFO, ACCOUNT_VENDORS, accountTitle, isOriginalAccount, type AgentAccount } from '../../../../shared/types/agentAccounts';
 import { accountLabel, accountsAnswer, orShowFailure, useAccountsStore, useFreshStatuses } from '../../stores/accountsStore';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
@@ -59,8 +59,8 @@ export function UsedUpNotice({ suppressed }: { suppressed: boolean }) {
     const usage = accountUsage(statuses[choice.id], now);
     return `${usage ? `${usageText(usage, now, true)}. ` : ''}The chat goes on there, or in a new one that reads it first.${moreTabs('goes along', 'go along')}`;
   };
-  const other = ACCOUNT_VENDOR_INFO[vendor === 'claude' ? 'codex' : 'claude'];
-  const nothing = `Nothing else can go on now. ${profiles ? 'Send a message once this account works again.' : `To go on with ${other.tool}, turn on Profiles in Settings › Advanced.`}`;
+  const otherTools = ACCOUNT_VENDORS.filter(id => id !== vendor).map(id => ACCOUNT_VENDOR_INFO[id].tool).join(' or ');
+  const nothing = `Nothing else can go on now. ${profiles ? 'Send a message once this account works again.' : `To go on with ${otherTools}, turn on Profiles in Settings › Advanced.`}`;
   const goOn = (choice: AgentAccount) => {
     setMoving(true);
     // Going on with an account asks for it again: its own limit is news.

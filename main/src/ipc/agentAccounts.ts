@@ -50,8 +50,11 @@ function newAccountId(vendor: AccountVendor, name: string, config: AppConfig): A
   }
 }
 
+/** What going on after a limit asks before it moves a Session: a test answers in the tools' place. */
+const ACCOUNT_CHECKS = { status: readAccountStatus, accountsOf: tabAccounts };
+
 /** Settings › Accounts, the Session menu's Account, the sign-in dialog and the sign-in tab (docs/ACCOUNTS.md). The owner's only. */
-export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServices, commandRegistry: PaneCommandRegistry): void {
+export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServices, commandRegistry: PaneCommandRegistry, checks = ACCOUNT_CHECKS): void {
   const { configManager, sessionManager } = services;
   const changed = () => getPaneEventSink().send(ACCOUNTS_CHANGED_EVENT);
   const shown = (config: AppConfig) => JSON.stringify([config.agentAccounts, config.agentAccountDefaults, config.agentAccountOriginalNames]);
@@ -170,13 +173,13 @@ export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServ
     const known = listAccounts(configManager.getConfig()).find(({ id }) => id === account);
     if (!known || known.removed) throw new PaneError('ACCOUNT_REMOVED', 'That account was removed, so nothing was moved.', 'Choose another account.');
     const name = accountTitle(known.vendor, known.name);
-    const status = await readAccountStatus(account);
+    const status = await checks.status(account);
     if (status.state !== 'signed-in') throw new PaneError('ACCOUNT_SIGNED_OUT', `${name} ${status.state === 'signed-out' ? 'isn\'t signed in on this computer' : 'can\'t be used now'}, so nothing was moved.`, 'Sign in to it in Settings > Accounts, or choose another.');
     if (accountUsage(status, Date.now())?.state === 'blocked') throw new PaneError('ACCOUNT_USED_UP', `${name} is used up too, so nothing was moved.`, 'Choose another, or wait for the reset.');
     /** Where the vendor's terms allow no other account at a limit, a Session whose own is used up isn't given one on its way back from the other agent either. */
     const refuseAnotherAtLimit = async (sessionId: string) => {
-      const own = tabAccounts({ paneId: '', orchestrationSessionId: sessionId }).ids[known.vendor] ?? originalAccount(known.vendor);
-      if (ACCOUNT_VENDOR_INFO[known.vendor].anotherAtLimit || own === account || accountUsage(await readAccountStatus(own), Date.now())?.state !== 'blocked') return;
+      const own = checks.accountsOf({ paneId: '', orchestrationSessionId: sessionId }).ids[known.vendor] ?? originalAccount(known.vendor);
+      if (ACCOUNT_VENDOR_INFO[known.vendor].anotherAtLimit || own === account || accountUsage(await checks.status(own), Date.now())?.state !== 'blocked') return;
       throw new PaneError('ACCOUNT_LIMIT_TERMS', `This Session uses ${accountTitle(known.vendor, accountName(configManager.getConfig(), own))}, which is used up, and ${ACCOUNT_VENDOR_INFO[known.vendor].company}'s terms don't let another account take over, so it stays as it is.`, 'Choose another, or wait for the reset.');
     };
     const continued: ContinuedSession[] = [];

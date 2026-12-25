@@ -742,25 +742,28 @@ describe('OrchestrationSessionManager', () => {
           const record = saved(fixture, id)!;
           const panels = vi.spyOn(panelManager, 'getPanelsForSession');
           const real = panels.getMockImplementation();
-          const tab = (panel: string, type = 'chat') => ({ ...panelManager.getPanel(panelId)!, id: panel, type } as ToolPanel);
+          const tab = (panel: string, type: ToolPanel['type'] = 'chat'): ToolPanel => ({ ...panelManager.getPanel(panelId)!, id: panel, type });
           const lead = port.usageLimit.getMockImplementation()!;
           const holds = { at: AT, words: '', account: 'claude/main' as const, resetsAt: new Date(Date.now() + 3_600_000).toISOString() };
           // Its limit reset since, or it doesn't say when: that chat stopped for good some time ago.
           const reset = { ...holds, resetsAt: new Date(Date.now() - 1_000).toISOString() };
-          const limits: Record<string, ChatTabLimit> = { worker: holds, second: holds, archived: holds, busy: holds, reset, unsaid: { at: AT, words: '', account: 'claude/main' }, elsewhere: { ...holds, account: 'claude/work' } };
-          port.usageLimit.mockImplementation((panel: string) => limits[panel] ?? lead(panel));
+          const limits = new Map<string, ChatTabLimit>([
+            ['worker', holds], ['second', holds], ['archived', holds], ['busy', holds], ['reset', reset],
+            ['unsaid', { at: AT, words: '', account: 'claude/main' }], ['elsewhere', { ...holds, account: 'claude/work' }],
+          ]);
+          port.usageLimit.mockImplementation((panel: string) => limits.get(panel) ?? lead(panel));
           port.replying.mockImplementation((...[panel]: string[]) => panel === 'busy');
           const panes = vi.mocked(fixture.sessionManager.getSession);
           const realPanes = panes.getMockImplementation()!;
           panes.mockImplementation(pane => pane === 'feature' || pane === 'part' ? { ...realPanes(record.internalSessionId)!, archived: false } : pane === 'old' ? { ...realPanes(record.internalSessionId)!, archived: true } : realPanes(pane));
           fixture.store.write({ ...fixture.store.read(), sessions: fixture.store.read().sessions.map(session => session.id === id
             ? { ...session, associations: [{ paneId: 'feature', panelIds: [], attachedAt: AT }, { paneId: 'part', panelIds: ['theirs'], attachedAt: AT }, { paneId: 'old', panelIds: [], attachedAt: AT }] } : session) });
-          const tabs: Record<string, ToolPanel[]> = {
-            [record.internalSessionId]: [tab(panelId)],
-            feature: [...['worker', 'second', 'works on', 'busy', 'reset', 'unsaid', 'elsewhere'].map(panel => tab(panel)), tab('worker-terminal', 'terminal')],
-            part: [tab('worker')], old: [tab('archived')],
-          };
-          panels.mockImplementation(pane => tabs[pane] ?? []);
+          const tabs = new Map([
+            [record.internalSessionId, [tab(panelId)]],
+            ['feature', [...['worker', 'second', 'works on', 'busy', 'reset', 'unsaid', 'elsewhere'].map(panel => tab(panel)), tab('worker-terminal', 'terminal')]],
+            ['part', [tab('worker')]], ['old', [tab('archived')]],
+          ]);
+          panels.mockImplementation(pane => tabs.get(pane) ?? []);
           try {
             expect(await fixture.manager.stoppedAtLimit()).toMatchObject([{ sessionId: id, others: 2 }]);
             // One that can't go along keeps the next from nothing.
