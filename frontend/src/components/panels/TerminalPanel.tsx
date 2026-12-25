@@ -52,7 +52,7 @@ import { HostUploadList } from '../terminal/HostUploadList';
 import { TerminalDictationLine, TerminalDictationMic, usePanelDictation } from '../dictation/DictationMic';
 import { attachTerminalPaste, uploadToTerminal, useHostUploads } from '../../hooks/useHostUploads';
 import { usePanelStore } from '../../stores/panelStore';
-import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '../../stores/configStore';
+import { areKeyboardShortcutsEnabled, useConfigStore } from '../../stores/configStore';
 import { keepsFocusOnActivation } from './terminalActivationFocus';
 import type { InterceptorState, TerminalSuggestion } from '../../services/terminalInterceptor/types';
 import { markPaneTerminalShown, markPanelOutput, startSendPrompt } from '../../utils/journeyTimings';
@@ -2120,7 +2120,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     const focusAfterActivation = () => {
       if (!autoFocus || findBarHasFocus(panel.id)) return;
       const active = document.activeElement;
-      if (keepsFocusOnActivation(active, isProfilesEnabled(useConfigStore.getState().config), active !== focusWhenShownRef.current)) return;
+      if (keepsFocusOnActivation(active, active !== focusWhenShownRef.current)) return;
       xtermRef.current?.focus();
     };
 
