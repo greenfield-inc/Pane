@@ -83,7 +83,10 @@ export async function createRelayHost(deps: {
     call,
     disconnect: (ids) => {
       disconnectActiveRemoteHostClients(ids);
-      for (const id of ids) previews.revokeClient(id);
+      for (const id of ids) {
+        previews.revokeClient(id);
+        proxy?.disconnectClient(id);
+      }
     },
     sharerConfirmed: (id) => confirmedSharers.confirm(id),
     tailnetRelayKey: (machine, secret) => tailnetRelayKey(machine, secret, readTailscaleStatus),

@@ -9,7 +9,8 @@ import { createDefaultRemoteDaemonConfig } from '../../../../shared/types/remote
 import { hashRemoteDaemonToken } from '../auth';
 import { PaneCommandRegistry } from '../commandRegistry';
 import { PaneRemoteHttpApiServer } from '../httpApiServer';
-import { createPortTunnel, type PortTunnel } from './portTunnel';
+import { decodeListeningPortsSnapshot, MAX_LISTENING_PORTS } from '../../../../shared/types/listeningPorts';
+import { createPortTunnel, MAX_TUNNELLED_PORTS, type PortTunnel } from './portTunnel';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 
@@ -244,5 +245,42 @@ describe('port tunnel', () => {
       }).on('error', reject);
     });
     expect(body).toBe('host page');
+  });
+
+  it('ignores out-of-range or non-integer ports and caps simultaneously tunnelled ports at MAX_TUNNELLED_PORTS (F-11)', async () => {
+    const host = await startEchoHost();
+    const tunnel = track(createPortTunnel(host.openStream));
+
+    const invalid = await tunnel.sync([0, -5, 65_536, 3.14, Number.NaN, Number.POSITIVE_INFINITY]);
+    expect(invalid.size).toBe(0);
+
+    // Ask for more than MAX_TUNNELLED_PORTS valid ports; PortTunnel must cap at MAX_TUNNELLED_PORTS.
+    const manyPorts = Array.from({ length: MAX_TUNNELLED_PORTS + 10 }, (_, index) => 30_000 + index);
+    const bound = await tunnel.sync(manyPorts);
+    expect(bound.size).toBe(MAX_TUNNELLED_PORTS);
+    expect(host.requestedPorts).toEqual([]);
+
+    expect(decodeListeningPortsSnapshot({
+      host: 'devbox',
+      ports: [{ port: 0, pid: 1, process: 'node', group: 'other', kind: 'tcp' }],
+    })).toBeNull();
+    expect(decodeListeningPortsSnapshot({
+      host: 'devbox',
+      ports: [{ port: 65_536, pid: 1, process: 'node', group: 'other', kind: 'tcp' }],
+    })).toBeNull();
+    expect(decodeListeningPortsSnapshot({
+      host: 'devbox',
+      ports: [{ port: 8080.5, pid: 1, process: 'node', group: 'other', kind: 'tcp' }],
+    })).toBeNull();
+    expect(decodeListeningPortsSnapshot({
+      host: 'devbox',
+      ports: Array.from({ length: MAX_LISTENING_PORTS + 1 }, (_, index) => ({
+        port: 1000 + index,
+        pid: 1,
+        process: 'node',
+        group: 'other',
+        kind: 'tcp',
+      })),
+    })).toBeNull();
   });
 });

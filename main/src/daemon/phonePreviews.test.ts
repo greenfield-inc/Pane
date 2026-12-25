@@ -6,7 +6,7 @@ import type { AddressInfo } from 'net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PaneCommandRegistry } from './commandRegistry';
 import { PaneWorkspaceHostController } from './workspaceHost';
-import { PhonePreviewHost } from './phonePreviews';
+import { PhonePreviewHost, serveLockPath } from './phonePreviews';
 import { createFakeTailscale, TAILNET_B } from './__fixtures__/fakeTailscale';
 import { hashWorkspacePassword } from './workspacePassword';
 import type { WorkspaceAccessConfig } from '../../../shared/types/workspaceAccess';
@@ -284,9 +284,10 @@ describe('phone previews', () => {
     const { previews } = await startHost(tailscale);
     await previews.update(snapshot([port(5173)]));
     await previews.request(5173);
-    // Another Pane (this test process stands in for it) holds the machine-wide lock.
-    const lock = path.join(os.tmpdir(), 'pane-tailscale-serve.lock');
-    await fs.mkdir(lock);
+    // Another Pane (this test process stands in for it) holds the user-private Serve lock.
+    const lock = serveLockPath();
+    await fs.mkdir(path.dirname(lock), { recursive: true, mode: 0o700 });
+    await fs.mkdir(lock, { mode: 0o700 });
     await fs.writeFile(path.join(lock, 'pid'), String(process.pid));
     cleanups.push(() => fs.rm(lock, { recursive: true, force: true }));
     void previews.update(snapshot([port(5173), port(3000)]));
@@ -320,5 +321,11 @@ describe('phone previews', () => {
     expect(decorated.ports[0].phoneUrl).toBeUndefined();
     expect(decorated.phone).toEqual({ state: 'off', reason: expect.stringContaining('turned off') });
     expect(await serveTargets(tailscale)).toEqual({});
+  });
+
+  it('keeps the Tailscale Serve lock in a user-private cache directory instead of shared tmpdir (F-24)', () => {
+    const lock = serveLockPath();
+    expect(lock).toBe(path.join(os.homedir(), '.cache', 'pane', 'tailscale-serve.lock'));
+    expect(lock.startsWith(os.tmpdir())).toBe(false);
   });
 });

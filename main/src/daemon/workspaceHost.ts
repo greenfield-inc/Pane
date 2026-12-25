@@ -2,6 +2,7 @@ import type { ConfigManager } from '../services/configManager';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { PaneCommandRegistry } from './commandRegistry';
 import { PaneRemoteHttpApiServer } from './httpApiServer';
+import { registerActiveWorkspaceHttpApiServer, unregisterActiveWorkspaceHttpApiServer } from './remoteTransportController';
 import { runRemoteSetupCommand, type RemoteSetupCommandRunner } from './remote-setup-command';
 import { randomBytes } from 'crypto';
 import type { PaneEventSink } from '../core/eventSink';
@@ -199,6 +200,10 @@ export class PaneWorkspaceHostController {
     return this.server?.hasEventSubscriber(channel) ?? false;
   }
 
+  disconnectClients(clientIds?: string[]): number {
+    return this.server?.disconnectClients(clientIds) ?? 0;
+  }
+
   getStatus(): WorkspaceHostStatus {
     return this.status;
   }
@@ -335,9 +340,12 @@ export class PaneWorkspaceHostController {
         const target = `http://127.0.0.1:${port}/${this.pathSecret}`;
         const serve = await this.runServe(tailscale, ['--bg', `--https=${WORKSPACE_HTTPS_PORT}`, target]);
         if (!serve.ok) {
-          const output = `${serve.stderr}\n${serve.stdout}`;
-          const command = `${tailscale.displayCommand} serve --bg --https=${WORKSPACE_HTTPS_PORT} ${target}`;
-          this.setOff(`tailscale serve couldn't publish this Pane on port ${WORKSPACE_HTTPS_PORT}: ${firstLine(output)}`, serveFix(output, command));
+          // Serve again on the next check, even if another handler has taken this port by then.
+          this.servedPort = null;
+          const safeOutput = `${serve.stderr}\n${serve.stdout}`.replaceAll(this.pathSecret, '<path-secret>');
+          // Without the secret the command shows the same Tailscale error; Pane's next retry replaces what it serves.
+          const command = `${tailscale.displayCommand} serve --bg --https=${WORKSPACE_HTTPS_PORT} http://127.0.0.1:${port}`;
+          this.setOff(`tailscale serve couldn't publish this Pane on port ${WORKSPACE_HTTPS_PORT}: ${firstLine(safeOutput)}`, serveFix(safeOutput, command));
           return;
         }
         this.servedPort = port;
@@ -380,6 +388,7 @@ export class PaneWorkspaceHostController {
     });
     await server.start();
     this.server = server;
+    registerActiveWorkspaceHttpApiServer(server);
     const port = server.getAddress()?.port;
     if (!port) throw new Error('Workspace listener did not report a port');
     return port;
@@ -389,6 +398,7 @@ export class PaneWorkspaceHostController {
     const server = this.server;
     this.server = null;
     this.servedPort = null;
+    if (server) unregisterActiveWorkspaceHttpApiServer(server);
     await server?.stop();
   }
 

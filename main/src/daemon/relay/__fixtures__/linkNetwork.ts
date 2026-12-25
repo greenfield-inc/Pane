@@ -180,9 +180,9 @@ export function network(options: { signs?: boolean } = {}) {
     saw(id, JSON.stringify(answer));
     return answer;
   };
-  const postFrom = (id: string): PostToComputer => async (address, path, body, label) => {
+  const postFrom = (id: string): PostToComputer => async (address, path, body, label, computerId) => {
     saw(at(address).info.id, JSON.stringify(body));
-    const answer = await post(address, path, body, label);
+    const answer = await post(address, path, body, label, computerId);
     saw(id, JSON.stringify(answer));
     return answer;
   };

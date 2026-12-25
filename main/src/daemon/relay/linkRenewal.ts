@@ -1,6 +1,5 @@
-import { createHash, createPublicKey, createSign, randomBytes, timingSafeEqual, verify, X509Certificate, type KeyObject } from 'crypto';
+import { createHash, createPublicKey, createSign, randomBytes, timingSafeEqual, verify, type KeyObject } from 'crypto';
 import { isIPv6 } from 'net';
-import tls, { type PeerCertificate } from 'tls';
 import { relayKeyMatchesId } from '../../../../shared/remoteClient/relay';
 import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 
@@ -55,21 +54,6 @@ export function verifyRenewal(request: RenewalRequest, self: string): string | n
   } catch {
     return null;
   }
-}
-
-/**
- * A certificate check for a computer known only by its relay id: its key's fingerprint must be the one the
- * id names. Used to ask a computer with no saved route here whether it signs.
- */
-export function pinnedComputerId(computerId: string, label: string): (host: string, certificate: PeerCertificate) => Error | undefined {
-  return (host, certificate) => {
-    const identity = tls.checkServerIdentity(host, certificate);
-    if (identity) return identity;
-    const key = new X509Certificate(certificate.raw).publicKey.export({ format: 'der', type: 'spki' });
-    return relayKeyMatchesId({ id: computerId, fingerprint: createHash('sha256').update(key).digest('base64url') })
-      ? undefined
-      : new Error(`${label} presented a key its id does not name, so Pane did not connect.`);
-  };
 }
 
 /** How long a challenge may be answered. Both steps run back to back, so a minute covers a slow relay. */

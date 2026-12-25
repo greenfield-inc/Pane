@@ -17,9 +17,22 @@ import { getMobilePushSender, type MobilePushSender } from './mobilePushSender';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 
 let activeRemoteHttpApiServer: PaneRemoteHttpApiServer | null = null;
+const activeWorkspaceHttpApiServers = new Set<PaneRemoteHttpApiServer>();
+
+export function registerActiveWorkspaceHttpApiServer(server: PaneRemoteHttpApiServer): void {
+  activeWorkspaceHttpApiServers.add(server);
+}
+
+export function unregisterActiveWorkspaceHttpApiServer(server: PaneRemoteHttpApiServer): void {
+  activeWorkspaceHttpApiServers.delete(server);
+}
 
 export function disconnectActiveRemoteHostClients(clientIds?: string[]): number {
-  return activeRemoteHttpApiServer?.disconnectClients(clientIds) ?? 0;
+  let disconnected = activeRemoteHttpApiServer?.disconnectClients(clientIds) ?? 0;
+  for (const workspaceServer of activeWorkspaceHttpApiServers) {
+    disconnected += workspaceServer.disconnectClients(clientIds);
+  }
+  return disconnected;
 }
 
 interface RemoteTransportConfigProvider {
