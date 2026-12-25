@@ -129,7 +129,7 @@ runpane panels list --pane <pane-id> --json
 runpane panels output --panel <panel-id> --limit 200 --json
 printf 'Continue\n' | runpane panels input --panel <panel-id> --input-file - --yes --json
 runpane sessions list [--json] [--pane-dir <path>]
-runpane sessions create --from-json <path|-> [--json] [--pane-dir <path>]
+runpane sessions create --from-json <path|-> [--launch-command <name|command>] [--json] [--pane-dir <path>]
 runpane sessions get --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions update --session <id|name> --from-json <path|-> [--json] [--pane-dir <path>]
 runpane sessions pin --session <id|name> [--json] [--pane-dir <path>]
@@ -651,7 +651,7 @@ runpane inbox [--session <id|name>] [--json] [--pane-dir <path>]
 runpane inbox ack <item-id>... [--decision <D-n>] [--session <id|name>] [--json] [--pane-dir <path>]
 runpane inbox ack --all --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions list [--json] [--pane-dir <path>]
-runpane sessions create --from-json <path|-> [--json] [--pane-dir <path>]
+runpane sessions create --from-json <path|-> [--launch-command <name|command>] [--json] [--pane-dir <path>]
 runpane sessions get --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions update --session <id|name> --from-json <path|-> [--json] [--pane-dir <path>]
 runpane sessions set-agent --session <id|name> --agent <codex|claude|cursor|opencode|pi|agy> [--json] [--pane-dir <path>]
@@ -828,6 +828,7 @@ These flags are consumed by local daemon-control commands:
 --initial-input-file <path|-> (aliases: --prompt-file)
 --attach <file>
 --from-json <path|->
+--launch-command <name|command>
 --timeout-ms <milliseconds>
 --ready-timeout-ms <milliseconds>
 --concurrency <count>

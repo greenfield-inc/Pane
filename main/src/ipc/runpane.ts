@@ -299,7 +299,7 @@ import {
   type WorkspaceIdleCandidate,
   type WorkspaceIdleSchedule,
 } from '../services/workspaceIdleTracker';
-import { agentConfig, agentLabel, agentTerminalCommand, configuredAgent, configuredAgentSchema, isAgentSessionId, isConfiguredAgent, typesStartingMessage } from '../../../shared/agents';
+import { agentConfig, agentLabel, agentResumeIdPattern, agentTerminalCommand, configuredAgent, configuredAgentSchema, isAgentResumeId, isConfiguredAgent, typesStartingMessage } from '../../../shared/agents';
 import { paneScratchUsage } from '../services/paneScratch';
 import { archiveRetentionDays } from '../services/archiveExpiry';
 import { activeTodoService } from '../services/todos/todosFeature';
@@ -494,6 +494,8 @@ const orchestrationSessionCreateSchema = boundary.object({
   isPinned: boundary.optional(boundary.boolean),
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
+  /** `runpane sessions create --launch-command`: a saved launch option's exact name, else the command itself. */
+  launchOption: boundary.optional(boundary.string),
   agentProfile: orchestrationAgentProfileSchema,
   resume: boundary.optional(boundary.nonEmptyString),
   profile: boundary.optional(orchestrationTextSchema),
@@ -833,7 +835,7 @@ export function registerRunpaneHandlers(
   commandRegistry.register('runpane:sessions:create', async (request: PaneCommandValue, options?: PaneCommandValue): Promise<RunpaneSessionResult> => {
     return withRunpaneAction(services, 'sessions:create', {}, async () => {
       const manager = requireOrchestrationSessionManager(services);
-      const input = parseOrchestrationSessionCreateRequest(request);
+      const input = parseOrchestrationSessionCreateRequest(request, services.configManager.getConfig().customCommands);
       // A caller that can't show a chat asks for a terminal tab (D-203).
       const view = decodeOptionalBoundary(options, createSessionOptions)?.terminal === true
         ? await manager.create(input, undefined, { terminal: () => true })
@@ -5467,8 +5469,34 @@ function parseOrchestrationSessionSelector(value: PaneCommandValue): RunpaneSess
   return selector;
 }
 
-function parseOrchestrationSessionCreateRequest(value: PaneCommandValue): OrchestrationSessionCreateInput {
-  return decodeOrchestrationSessionPayload(value, orchestrationSessionCreateSchema, 'create');
+function parseOrchestrationSessionCreateRequest(value: PaneCommandValue, customCommands: AppConfig['customCommands']): OrchestrationSessionCreateInput {
+  const { launchOption, ...input } = decodeOrchestrationSessionPayload(value, orchestrationSessionCreateSchema, 'create');
+  return launchOption === undefined ? input : { ...input, ...resolveSessionLaunchOption(launchOption, input.launchCommand, customCommands) };
+}
+
+/**
+ * `--launch-command`: the saved launch option with exactly this name (case-sensitive), with its resume
+ * settings, else the value as the command. A JSON launchCommand is always a literal command. Errors never
+ * repeat the value or a saved command, since either can hold a key.
+ */
+function resolveSessionLaunchOption(
+  value: string,
+  literal: string | undefined,
+  customCommands: AppConfig['customCommands'],
+): Pick<OrchestrationSessionCreateInput, 'launchCommand' | 'customResume'> {
+  const next = 'Send one launch option name or command with --launch-command, or a literal command as launchCommand in the JSON, not both.';
+  if (!value.trim()) throw new PaneError('ERR_LAUNCH_OPTION_INVALID', 'The --launch-command value is blank. No Session was created.', next);
+  if (literal !== undefined) throw new PaneError('ERR_LAUNCH_OPTION_INVALID', 'The Session create request has both --launch-command and a JSON launchCommand. No Session was created.', next);
+  const matches = (customCommands ?? []).filter(option => option.name === value);
+  if (matches.length > 1) {
+    throw new PaneError(
+      'ERR_LAUNCH_OPTION_AMBIGUOUS',
+      `${matches.length} saved launch options on ${thisMachineName()} are named "${value}", so Pane can't tell which to use. No Session was created.`,
+      'Rename one with the pencil beside it in a worktree\'s Add Tool (+) menu, then run the create again.',
+    );
+  }
+  const [option] = matches;
+  return option ? { launchCommand: option.command, customResume: option.resume ?? null } : { launchCommand: value };
 }
 
 interface OrchestrationSessionUpdateRequest {
@@ -5756,9 +5784,9 @@ function parsePaneAdoptRequest(value: PaneCommandValue): RunpanePaneAdoptRequest
       const tool = parseRunpaneToolSpec(entry.tool, `Pane adopt item ${index}`);
       const resumeProvided = Object.prototype.hasOwnProperty.call(entry, 'resume');
       const resume = optionalString(entry.resume);
-      const resumeSession = 'agent' in tool && tool.agent ? agentConfig(tool.agent)?.terminal.session : undefined;
-      if (resumeProvided && resume === undefined && 'agent' in tool && tool.agent && resumeSession) {
-        throw new PaneError('ERR_RESUME_ID', `${configuredAgent(tool.agent).label} --resume must be a string matching ${resumeSession.idPattern}. Nothing was created.`, 'Pass the conversation id as text.');
+      const resumePattern = 'agent' in tool && tool.agent ? agentResumeIdPattern(tool.agent) : undefined;
+      if (resumeProvided && resume === undefined && 'agent' in tool && tool.agent && resumePattern) {
+        throw new PaneError('ERR_RESUME_ID', `${configuredAgent(tool.agent).label} --resume must be a string matching ${resumePattern}. Nothing was created.`, 'Pass the conversation id as text.');
       }
       const launch = optionalBoolean(entry.launch);
       if (tool.initialInput !== undefined && launch !== true) {
@@ -7612,7 +7640,8 @@ function parsePaneCreateItem(value: PaneCommandValue, index: number): RunpanePan
 function parseResumeId(value: PaneCommandValue | undefined, label: string): string | undefined {
   if (value === undefined || value === null) return undefined;
   const resume = optionalString(value)?.trim();
-  if (!resume) throw new Error(`${label} resume must be a non-empty native session id`);
+  if (!resume) throw new PaneError('ERR_RESUME_ID', `${label} resume must be a non-empty native session id. Nothing was created.`, 'Pass the id the agent shows for the conversation, or leave out --resume to start a new one.');
+  // The agent's own id shape is checked once the tool is resolved (assertResumableTool).
   return resume;
 }
 
@@ -7623,13 +7652,15 @@ function assertResumableTool(tool: RunpaneResolvedTool, resume: string | undefin
     throw new Error('--resume needs a built-in agent command; a wrapper command resumes its own way.');
   }
   const agent = tool.agent ?? resolveAgentTypeFromCommand(tool.command);
-  const session = agent ? agentConfig(agent)?.terminal.session : undefined;
-  if (!agent || !session) return;
+  const pattern = agentResumeIdPattern(agent);
+  if (!agent || !pattern) return;
   const label = configuredAgent(agent).label;
-  if (!isAgentSessionId(agent, resume)) {
-    throw new PaneError('ERR_RESUME_ID', `${label} --resume must be a session id matching ${session.idPattern}. Nothing was created.`, `Pass the id ${label} shows for the conversation, or leave out --resume to start a new one.`);
+  // The id goes onto the agent's launch command line, so only the shape the agent gives is let through.
+  if (!isAgentResumeId(agent, resume)) {
+    throw new PaneError('ERR_RESUME_ID', `${label} --resume must be a session id matching ${pattern}. Nothing was created.`, `Pass the id ${label} shows for the conversation, or leave out --resume to start a new one.`);
   }
-  if ((session.paneChoosesId || session.selectors !== undefined) && !takesSessionFlag(tool.command, agent)) {
+  const session = agentConfig(agent)?.terminal.session;
+  if (session && (session.paneChoosesId || session.selectors !== undefined) && !takesSessionFlag(tool.command, agent)) {
     throw new PaneError('ERR_RESUME_COMMAND', `--resume needs a plain ${label} command; this one picks its own conversation, runs a subcommand or uses shell syntax. Nothing was created.`, `Use \`--agent ${agent}\` without a custom command, or resume inside ${label} itself.`);
   }
 }

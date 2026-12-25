@@ -53,6 +53,7 @@ import { PaneError } from '../../../shared/paneError';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { TodoService } from '../services/todos/todoService';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
+import { thisMachineName } from '../services/approvals/approvalStore';
 import { TodoStore } from '../services/todos/todoStore';
 import { FakeHost } from '../services/todos/todoTestHost';
 import { agentTerminalCommand, configuredAgent } from '../../../shared/agents';
@@ -504,6 +505,69 @@ describe('runpane IPC handlers', () => {
       .rejects.toThrow('expected boolean');
   });
 
+  describe('Session create with a launch option (#1692)', () => {
+    const resume = { mode: 'custom-template' as const, initialTemplate: 'my-agent --id {{id}}', resumeTemplate: 'my-agent --resume {{id}}' };
+    function launchRegistry(customCommands: Array<{ name: string; command: string; resume?: typeof resume | null }>) {
+      const create = vi.fn(async (input: OrchestrationSessionCreateInput) => ({
+        session: { id: 'coordinator', name: input.name }, panel: { id: 'coordinator-panel' }, internalSession: { id: 'coordinator-owner' },
+      }));
+      // SAFETY: Session create only reaches the manager's create, stubbed here.
+      const services = createServices({ orchestrationSessionManager: { create } as never });
+      // SAFETY: Session create reads only customCommands from the config.
+      vi.mocked(services.configManager.getConfig).mockReturnValue({ customCommands } as never);
+      return { registry: createRegistry(services), create };
+    }
+
+    it('uses a saved option matched by its exact name, with its resume settings', async () => {
+      const { registry, create } = launchRegistry([
+        { name: 'build bot', command: 'other-agent' },
+        { name: 'Build bot', command: 'my-agent --fast', resume },
+      ]);
+      await registry.invoke('runpane:sessions:create', [{ name: 'Coordinator', launchOption: 'Build bot' }]);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ launchCommand: 'my-agent --fast', customResume: resume }));
+      expect(create.mock.calls[0]?.[0]).not.toHaveProperty('launchOption');
+    });
+
+    it('clears resume settings for a saved option that has none', async () => {
+      const { registry, create } = launchRegistry([{ name: 'Plain', command: 'plain-agent' }]);
+      await registry.invoke('runpane:sessions:create', [{ name: 'Coordinator', launchOption: 'Plain' }]);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ launchCommand: 'plain-agent', customResume: null }));
+    });
+
+    it('runs an unmatched value as the command itself', async () => {
+      const { registry, create } = launchRegistry([{ name: 'Build bot', command: 'my-agent' }]);
+      await registry.invoke('runpane:sessions:create', [{ name: 'Coordinator', launchOption: 'claude --model "opus"' }]);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ launchCommand: 'claude --model "opus"' }));
+      expect(create.mock.calls[0]?.[0]).not.toHaveProperty('customResume');
+    });
+
+    it('refuses a name two saved options share, without creating a Session', async () => {
+      const { registry, create } = launchRegistry([
+        { name: 'Twin', command: 'secret-one' },
+        { name: 'Twin', command: 'secret-two' },
+      ]);
+      const failure = registry.invoke('runpane:sessions:create', [{ name: 'Coordinator', launchOption: 'Twin' }]);
+      await expect(failure).rejects.toMatchObject({ code: 'ERR_LAUNCH_OPTION_AMBIGUOUS', message: expect.stringContaining(`on ${thisMachineName()} are named "Twin"`), next: expect.stringContaining('Rename') });
+      await expect(failure).rejects.not.toThrow(/secret-/);
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a blank option and an option sent with a JSON launchCommand', async () => {
+      const { registry, create } = launchRegistry([]);
+      await expect(registry.invoke('runpane:sessions:create', [{ name: 'Coordinator', launchOption: '  ' }]))
+        .rejects.toMatchObject({ code: 'ERR_LAUNCH_OPTION_INVALID' });
+      await expect(registry.invoke('runpane:sessions:create', [{ name: 'Coordinator', launchOption: 'x', launchCommand: 'y' }]))
+        .rejects.toMatchObject({ code: 'ERR_LAUNCH_OPTION_INVALID' });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('keeps a JSON launchCommand literal even when it matches a saved name', async () => {
+      const { registry, create } = launchRegistry([{ name: 'Build bot', command: 'my-agent' }]);
+      await registry.invoke('runpane:sessions:create', [{ name: 'Coordinator', launchCommand: 'Build bot' }]);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ launchCommand: 'Build bot' }));
+    });
+  });
+
   it('accepts OpenCode in RunPane Session create, update and set-agent', async () => {
     const view = { session: { id: 'coordinator', agent: 'opencode' }, panel: { id: 'coordinator-panel' }, internalSession: { id: 'coordinator-owner' } };
     const create = vi.fn(async () => view);
@@ -804,7 +868,7 @@ describe('runpane IPC handlers', () => {
       const worktreePath = path.join(path.dirname(repoPath), 'create-adopt-worktree');
       execFileSync('git', ['worktree', 'add', '-b', 'create-adopt', worktreePath], { cwd: repoPath, stdio: 'ignore' });
       const services = adoptionServices(repoPath, worktreePath);
-      const adoptedPanel = { ...terminalPanel, state: { ...terminalPanel.state, customState: { agentType: 'codex' as const, agentSessionId: 'thread-1' } } };
+      const adoptedPanel = { ...terminalPanel, state: { ...terminalPanel.state, customState: { agentType: 'codex' as const, agentSessionId: '019a0000-0000-7000-8000-000000000001' } } };
       vi.mocked(panelManager.createPanel).mockResolvedValue(adoptedPanel);
       vi.mocked(panelManager.getPanel).mockReturnValue(adoptedPanel);
       terminalPanelStore.getPanel.mockReturnValue(adoptedPanel);
@@ -812,16 +876,16 @@ describe('runpane IPC handlers', () => {
 
       const result = await createRegistry(services).invoke('runpane:panes:adopt', [{
         repo: { id: project.id },
-        panes: [{ path: worktreePath, name: 'Adopted', tool: { agent: 'codex' }, resume: 'thread-1', launch }],
+        panes: [{ path: worktreePath, name: 'Adopted', tool: { agent: 'codex' }, resume: '019a0000-0000-7000-8000-000000000001', launch }],
       }]);
 
       expect(result, JSON.stringify(result)).toMatchObject({ ok: true, items: [{ ok: true, sessionId: session.id }] });
       expect(panelManager.createPanel).toHaveBeenCalledTimes(1);
       expect(panelManager.createPanel).toHaveBeenCalledWith(expect.objectContaining({
-        initialState: expect.objectContaining({ agentType: 'codex', agentSessionId: 'thread-1', initialCommand: launch ? 'codex --yolo' : undefined, resumeDirectory: worktreePath }),
+        initialState: expect.objectContaining({ agentType: 'codex', agentSessionId: '019a0000-0000-7000-8000-000000000001', initialCommand: launch ? 'codex --yolo' : undefined, resumeDirectory: worktreePath }),
       }));
       if (!launch) {
-        expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, 'codex --yolo resume "thread-1"');
+        expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, "codex --yolo resume 019a0000-0000-7000-8000-000000000001");
       }
       expect(services.sessionManager.emitSessionCreated).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'stopped' }),
@@ -992,6 +1056,31 @@ describe('runpane IPC handlers', () => {
         expect(terminalPanelManager.initializeTerminal).not.toHaveBeenCalled();
       },
     );
+
+    // The id goes onto the agent's launch line, so anything outside its UUID shape is refused (#1124).
+    it.each([
+      ['claude', 'x$(Remove-Item -Recurse ~)'],
+      ['claude', '0b6f2a8e-3d6c-4f0a-9a43-6c2a3f0e9d11"; calc; "'],
+      ['codex', 'thread-1'],
+      ['codex', '`whoami`'],
+      ['codex', "it's"],
+    ] as const)('rejects a %s resume %j outside its id shape before dry-run output or mutation', async (agent, resume) => {
+      const { repoPath, worktreePath } = createAdoptWorktree(`invalid-${agent}-${resume.length}`);
+      const services = adoptionServices(repoPath, worktreePath);
+
+      const result = await createRegistry(services).invoke('runpane:panes:adopt', [{
+        repo: { id: project.id },
+        dryRun: true,
+        panes: [{ path: worktreePath, name: 'Invalid', tool: { agent }, resume }],
+      }]);
+
+      expect(result).toMatchObject({
+        ok: false,
+        items: [{ ok: false, error: { message: expect.stringMatching(/(Claude|Codex) --resume must be a session id matching \^\[0-9A-Fa-f\]\{8\}-/) } }],
+      });
+      expect(services.sessionManager.createSession).not.toHaveBeenCalled();
+      expect(panelManager.createPanel).not.toHaveBeenCalled();
+    });
 
     it.each([
       ['dry-run', true, 123],
@@ -1254,7 +1343,7 @@ describe('runpane IPC handlers', () => {
           path: worktreePath,
           name: 'Adopted',
           tool: { agent: 'codex', initialInput: 'Continue with step 2' },
-          resume: 'thread-1',
+          resume: '019a0000-0000-7000-8000-000000000001',
           launch: true,
         }],
       }]);
@@ -1266,7 +1355,7 @@ describe('runpane IPC handlers', () => {
         resumeDirectory: expect.any(String),
         initialInput: 'Continue with step 2',
         initialInputSubmitStrategy: 'codex-ctrl-enter',
-        agentSessionId: 'thread-1',
+        agentSessionId: '019a0000-0000-7000-8000-000000000001',
         hasClaudeSessionId: false,
       });
       expect(initialState).not.toHaveProperty('initialInputMode');
@@ -1501,6 +1590,8 @@ describe('runpane IPC handlers', () => {
     const daemon = (result as { daemon: { channels: string[]; features: string[] } }).daemon;
     // runpane handoff carries a session only to a Pane that says create honours resume.
     expect(daemon.features).toContain('resume-on-create');
+    // runpane sessions create --launch-command needs a Pane that resolves saved option names.
+    expect(daemon.features).toContain('session-launch-option');
     // #1828: runpane refuses --full-access, --mode, --model and --effort for a Pane without this.
     expect(daemon.features).toContain('chat-settings');
     expect(daemon.channels).toContain('runpane:doctor');
@@ -3225,16 +3316,39 @@ describe('runpane IPC handlers', () => {
     }));
   });
 
+  it.each([
+    ['claude', 'x$(Write-Output pwned)'],
+    ['codex', 'thread-1'],
+  ] as const)('refuses to open a %s tab resuming %j, which is not in its id shape', async (agent, resume) => {
+    await expect(createRegistry(createServices()).invoke('runpane:panels:create', [{
+      paneId: session.id, tool: { agent }, resume, noFocus: true,
+    }])).rejects.toMatchObject({ code: 'ERR_RESUME_ID', next: expect.stringContaining('leave out --resume') });
+    expect(panelManager.createPanel).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty resume id with a next step', async () => {
+    await expect(createRegistry(createServices()).invoke('runpane:panels:create', [{
+      paneId: session.id, tool: { agent: 'claude' }, resume: '  ', noFocus: true,
+    }])).rejects.toMatchObject({ code: 'ERR_RESUME_ID', next: expect.stringContaining('leave out --resume') });
+  });
+
+  it('refuses a Pane whose Codex resume id is not in its id shape', async () => {
+    await expect(createRegistry(createServices()).invoke('runpane:panes:create', [{
+      repo: { id: project.id }, panes: [{ name: 'handoff-feature', tool: { agent: 'codex' }, resume: '$(id)' }],
+    }])).rejects.toMatchObject({ code: 'ERR_RESUME_ID', message: expect.stringMatching(/Codex --resume must be a session id matching/) });
+    expect(panelManager.createPanel).not.toHaveBeenCalled();
+  });
+
   it('creates a Pane whose agent resumes a native session id', async () => {
-    const panel = { ...terminalPanel, state: { ...terminalPanel.state, customState: { agentType: 'codex' as const, agentSessionId: 'thread-7' } } };
+    const panel = { ...terminalPanel, state: { ...terminalPanel.state, customState: { agentType: 'codex' as const, agentSessionId: '019a0000-0000-7000-8000-000000000007' } } };
     vi.mocked(panelManager.createPanel).mockResolvedValue(panel);
     vi.mocked(panelManager.getPanel).mockReturnValue(panel);
     await createRegistry(createServices()).invoke('runpane:panes:create', [{
-      repo: { id: project.id }, panes: [{ name: 'handoff-feature', tool: { agent: 'codex' }, resume: 'thread-7' }],
+      repo: { id: project.id }, panes: [{ name: 'handoff-feature', tool: { agent: 'codex' }, resume: '019a0000-0000-7000-8000-000000000007' }],
     }]);
     expect(panelManager.createPanel).toHaveBeenCalledWith(expect.objectContaining({
       // The resumed conversation recorded another folder; the terminal pins it with --cd so Codex does not ask which to use.
-      initialState: expect.objectContaining({ agentType: 'codex', agentSessionId: 'thread-7', initialCommand: 'codex --yolo', resumeDirectory: expect.any(String) }),
+      initialState: expect.objectContaining({ agentType: 'codex', agentSessionId: '019a0000-0000-7000-8000-000000000007', initialCommand: 'codex --yolo', resumeDirectory: expect.any(String) }),
     }));
   });
 

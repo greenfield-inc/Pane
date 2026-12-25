@@ -378,8 +378,10 @@ export interface RunpaneRepoListResult {
  * `session-move-linked`: it takes those calls from a computer linked with full access too.
  * `chat-settings`: panels create applies a chat tab's `fullAccess`, `mode`, `model` and `effort`
  * before the first prompt; runpane refuses those flags for a Pane without it.
+ * `session-launch-option`: sessions create takes `launchOption`, a saved launch option's exact name or
+ * else the command itself (`runpane sessions create --launch-command`); an older Pane drops it.
  */
-export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings', 'file-versions', 'session-move-linked'] as const;
+export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings', 'file-versions', 'session-move-linked', 'session-launch-option'] as const;
 
 export interface RunpaneDoctorResult {
   ok: true;
