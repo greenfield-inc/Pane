@@ -3,16 +3,16 @@ import { cloneElement, createContext, createElement, isValidElement, use, useSta
 import { Dimensions, Platform, Pressable, Text as RNText, ScrollView, View, type ImageStyle, type ScrollViewProps, type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { Renderer } from 'react-native-marked';
 
-import type { RunpanePanelOpenRequest, RunpanePanelOpenResult } from '@shared/types/runpaneOrchestration';
+import { isHostLocalUrl } from '@shared/utils/browserUrl';
 
-import { useInvokeMutation, useReadOnlyHost } from '@/daemon';
 import { ApprovalMentions, type ApprovalMentionsValue } from '@/features/approvals/ApprovalMentions';
 import { qnSegments } from '@/features/approvals/sessionApprovals';
 import { shareText } from '@/features/share/share';
 import { useTheme } from '@/theme';
-import { SelectableText, showActionMenu, toastFailure, type MenuAction } from '@/ui';
+import { SelectableText, showActionMenu, type MenuAction } from '@/ui';
 
 import { LINK_ACTION_LABELS, linkActions, type LinkAction } from './linkActions';
+import { useOpenLink } from './LinkPane';
 import { openOutside } from './openOutside';
 
 const LINK_ACTION_ICONS = {
@@ -21,9 +21,6 @@ const LINK_ACTION_ICONS = {
   copy: { ios: 'doc.on.doc', android: 'content_copy' },
   share: { ios: 'square.and.arrow.up', android: 'share' },
 } as const satisfies Record<LinkAction, MenuAction['icon']>;
-
-/** The Pane whose tabs are on screen: Open in Pane opens a link there. */
-export const LinkPane = createContext<string | undefined>(undefined);
 
 /** The long press of the message a document is drawn in, when the message has one. */
 export const MessageLongPress = createContext<(() => void) | undefined>(undefined);
@@ -95,7 +92,7 @@ function toSelectable(node: ReactNode): ReactNode {
 }
 
 /**
- * Markdown whose text the person can select part of (`select`), with links that open in the phone's browser on a tap and offer the link menu on a long press.
+ * Markdown whose text the person can select part of (`select`), with links that open on a tap (a page on the computer in Pane, any other in the phone's browser) and offer the link menu on a long press.
  * In a Session, a "Q-n" in running text (plain, bold, italic, struck or a heading; never code or a
  * link's own text) opens that Session's open approval.
  */
@@ -106,7 +103,7 @@ class LinkMenuRenderer extends Renderer {
   /** Draws text as `SelectableText`: neither a message with its own long-press menu nor a file preview. */
   private readonly select: boolean;
 
-  constructor(private readonly onLongPress: (url: string) => void, private readonly renderCode?: CodeBlockRenderer, private readonly mentions?: MentionLinks, private readonly message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>, private readonly linked?: LinkedLook, selectable = true, private readonly windowTables = false) {
+  constructor(private readonly onLongPress: (url: string) => void, private readonly openHostPage: (url: string) => void, private readonly renderCode?: CodeBlockRenderer, private readonly mentions?: MentionLinks, private readonly message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>, private readonly linked?: LinkedLook, selectable = true, private readonly windowTables = false) {
     super({ selectable: !message });
     this.select = selectable && !message;
   }
@@ -202,7 +199,12 @@ class LinkMenuRenderer extends Renderer {
     if (this.linked && !WEB_LINK.test(href)) return super.text(children, { ...styles, ...this.linked.text });
     const node = this.drawn(super.link(children, href, styles, title));
     // A link's long press is the menu's: it never starts a text selection (`selectable: false` says so to Android's Text).
-    return isValidElement<TextProps>(node) ? cloneElement(node, { selectable: false, accessibilityHint: 'Long press for more options', onLongPress: () => this.onLongPress(href) }) : node;
+    return isValidElement<TextProps>(node) ? cloneElement(node, { selectable: false, accessibilityHint: 'Long press for more options', onLongPress: () => this.onLongPress(href), ...this.hostTap(href) }) : node;
+  }
+
+  /** In place of the library's tap, which hands the phone every link: its own localhost isn't the computer's. */
+  private hostTap(href: string): Pick<TextProps, 'onPress'> {
+    return isHostLocalUrl(href) ? { onPress: () => this.openHostPage(href) } : {};
   }
 
   override image(uri: string, alt?: string, style?: ImageStyle, title?: string): ReactNode {
@@ -210,14 +212,16 @@ class LinkMenuRenderer extends Renderer {
   }
 
   override linkImage(href: string, imageUrl: string, alt?: string, style?: ImageStyle, title?: string): ReactNode {
-    return this.linked ? this.link(alt || title || 'Picture', href, { ...this.linked.text, ...this.linked.link }) : super.linkImage(href, imageUrl, alt, style, title);
+    if (this.linked) return this.link(alt || title || 'Picture', href, { ...this.linked.text, ...this.linked.link });
+    const node = super.linkImage(href, imageUrl, alt, style, title);
+    return isValidElement<TextProps>(node) ? cloneElement(node, this.hostTap(href)) : node;
   }
 }
 
 /**
  * A `useMarkdown` renderer whose links offer Open in Pane, Open in browser, Copy link and Share
- * link on a long press, as the desktop's link popover does (Share is the phone's own). Open in Pane opens the link as a browser tab
- * beside the person's tab; the phone follows the host to it. `renderCode` draws its fenced code blocks.
+ * link on a long press, as the desktop's link popover does (Share is the phone's own). Open in Pane, and a tap on a page on
+ * the computer, open the link as a browser tab beside the person's tab (`useOpenLink`). `renderCode` draws its fenced code blocks.
  * Inside a Session's tabs (`ApprovalMentions`), a Q-n of an open approval of that Session opens it.
  * `message`: the accessibility actions of a message that opens its own menu on a long press. Its text is then not
  * selectable, which would take the press.
@@ -228,16 +232,12 @@ class LinkMenuRenderer extends Renderer {
  * columns sized to the box would wrap cells onto more lines and push rows out of sight.
  */
 export function useLinkRenderer(renderCode?: CodeBlockRenderer, { message, linked = false, selectable = true, windowTables = false }: { message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>; linked?: boolean; selectable?: boolean; windowTables?: boolean } = {}): Renderer {
-  const pane = use(LinkPane);
   const mentions = use(ApprovalMentions);
   const theme = useTheme();
-  // Opening a tab there would change it.
-  const paneId = useReadOnlyHost() ? undefined : pane;
-  // Only `mutate`, which keeps its identity: a new renderer draws a whole chat's text again.
-  const { mutate } = useInvokeMutation<[RunpanePanelOpenRequest], RunpanePanelOpenResult>('runpane:panels:open', { invalidates: ['panels:list'] });
+  const { paneId, openInPane } = useOpenLink();
   const run = (action: LinkAction, url: string) => {
-    if (action === 'pane' && paneId) {
-      mutate([{ paneId, url, placement: 'split', source: 'user' }], { onError: error => toastFailure('Couldn’t open the link in Pane', error) });
+    if (action === 'pane') {
+      openInPane(url);
     } else if (action === 'browser') {
       openOutside(url);
     } else if (action === 'copy') {
@@ -249,6 +249,6 @@ export function useLinkRenderer(renderCode?: CodeBlockRenderer, { message, linke
   const showMenu = (url: string) => {
     showActionMenu({ title: url, actions: linkActions(url, paneId).map(action => ({ label: LINK_ACTION_LABELS[action], icon: LINK_ACTION_ICONS[action], onPress: () => run(action, url) })) });
   };
-  return new LinkMenuRenderer(showMenu, renderCode, mentions ? { ...mentions, style: { color: theme.colors.accentText, textDecorationLine: 'underline' } } : undefined, message,
+  return new LinkMenuRenderer(showMenu, openInPane, renderCode, mentions ? { ...mentions, style: { color: theme.colors.accentText, textDecorationLine: 'underline' } } : undefined, message,
     linked ? { text: { color: theme.colors.text, fontSize: 16 * theme.uiScale, fontStyle: 'normal' }, link: { color: theme.colors.accentText } } : undefined, selectable, windowTables);
 }

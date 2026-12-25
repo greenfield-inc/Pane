@@ -8,7 +8,8 @@ export interface TerminalTouchSurfaceProps {
   /** Terminal rows on screen; the row height turns drag distance into lines. */
   rows: number;
   onScrollLines: (lines: number) => void;
-  onTap?: () => void;
+  /** Where the tap landed, in points from the terminal's top left. */
+  onTap: (x: number, y: number) => void;
   /** Another screen's grid, larger than the phone: drags move over it both ways, by pixels, instead. */
   onPan?: (dx: number, dy: number) => void;
   children: ReactNode;
@@ -74,9 +75,9 @@ export function TerminalTouchSurface({ rows, onScrollLines, onTap, onPan, childr
 
   const tap = Gesture.Tap()
     .onStart(() => cancelAnimation(momentum))
-    .onEnd(() => {
+    .onEnd(event => {
       scheduleOnRN(dismissKeyboard);
-      if (onTap) scheduleOnRN(onTap);
+      scheduleOnRN(onTap, event.x, event.y);
     });
 
   return (

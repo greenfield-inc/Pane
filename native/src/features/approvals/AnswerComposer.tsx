@@ -27,11 +27,12 @@ import { CLOSE_BOX, targetLabel, type AnswerTarget } from './answerInPlace';
 import { COMPOSER_MOTION_MS, KNOB_TARGET } from './FloatingRecording';
 import { useReplyUploads } from './ReplyUploads';
 import { useRecordingAnchor, useRecordingDock, useReplyVoice } from './ReplyVoice';
+import { useSendAnswer } from './useSendAnswer';
 
 /**
  * The composer of a Session's Approvals tab while it types an answer: the chat's box, with a chip that names the
  * question and a check in place of Send. The words are kept on the approval as they are typed, and
- * go when its card's Send is pressed. Mount it with a `key` of its target, so each box gets the keyboard.
+ * go when its card's Send is pressed. On a computer that takes comments it sends a comment itself. Mount it with a `key` of its target, so each box gets the keyboard.
  */
 export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; target: AnswerTarget; onDone: () => void }) {
   const theme = useTheme();
@@ -39,6 +40,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const { profile } = useDaemon();
   const reply = useApprovalReply(item);
   const text = boxText(reply.draft, target.box);
+  const { comment, busy } = useSendAnswer(item, reply);
   const voice = useReplyVoice(reply.card, target.box, target.at);
   const setAnchor = useRecordingAnchor(reply.card, target.box);
   const knob = useRef<View>(null);
@@ -72,6 +74,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const [attaching, setAttaching] = useState(false);
   const dictating = voice.phase !== 'idle';
   const closing = target.box === CLOSE_BOX;
+  const comments = item.takesComments === true && target.box === 'reply';
   const recording = voice.phase === 'listening';
   const ready = dictating || receipts.length > 0 || Boolean(text.trim());
   // Closing ends a recording and keeps its words, and a file on its way still lands on the card.
@@ -84,24 +87,31 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
     close();
   };
   // While it records, a tap on the floating round button in this box's corner is its Use.
-  useRecordingDock(reply.card, target.box, keep);
+  // A comment is read before it goes, so there the words only land in the box.
+  useRecordingDock(reply.card, target.box, comments ? () => voice.finish() : keep);
+  const say = () => {
+    comment();
+    onDone();
+  };
+  const canSay = !busy && Boolean(text.trim()) && uploads.copying.length === 0;
+  const placeholder = closing ? `Your message to ${item.source.agent}` : !comments ? 'Your answer' : item.ui === 'ask' ? 'Ask or comment' : 'Add a comment';
   const ripple = { color: chat.border, borderless: true, radius: 22 };
   return (
     // It fades in and slides away around its round button, which floats over it and stays put. The fade
     // moves nothing, so the button's spot measures true from the first frame.
     <Animated.View ref={box} entering={FadeIn.duration(COMPOSER_MOTION_MS)} exiting={FadeOutDown.duration(COMPOSER_MOTION_MS)} onLayout={measureKnob} testID="answer-composer" style={[styles.composer, { backgroundColor: chat.card, borderColor: chat.border }]}>
-      <View style={[styles.chip, { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
+      {comments ? null : <View style={[styles.chip, { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
         <Text testID="answer-target" variant="callout" tone="accent" numberOfLines={1} maxScale={1.5} style={styles.chipText}>{targetLabel(item, target.at, target.box)}</Text>
         <Pressable testID="answer-cancel" accessibilityRole="button" accessibilityLabel="Stop answering" hitSlop={{ top: 8, bottom: 8, right: 8 }} onPress={close} style={styles.chipClose}>
           <Icon ios="xmark" android="close" size={13} color={colors.accentText} />
         </Pressable>
-      </View>
+      </View>}
       <UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
       <TextInput
         {...autocorrect}
         testID="answer-input"
-        accessibilityLabel={closing ? 'Your message' : 'Your answer'}
-        placeholder={closing ? `Your message to ${item.source.agent}` : 'Your answer'}
+        accessibilityLabel={closing ? 'Your message' : comments ? 'Your comment' : 'Your answer'}
+        placeholder={placeholder}
         placeholderTextColor={chat.mutedForeground}
         selectionColor={colors.accent}
         value={dictating ? dictationPreview(text, voice.preview) : text}
@@ -114,6 +124,11 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
         style={[...composerInputStyle(theme.uiScale, text === '' && !dictating), { color: dictating ? chat.mutedForeground : chat.foreground }]}
       />
       <View style={styles.actions}>
+        {comments && !dictating ? (
+          <Pressable testID="answer-cancel" accessibilityRole="button" accessibilityLabel="Close" accessibilityHint="Keeps what you typed. Nothing is sent." onPress={close} android_ripple={ripple} style={({ pressed }) => [styles.target, { opacity: pressedOpacity(pressed) }]}>
+            <Icon ios="xmark" android="close" size={18} color={chat.foreground} />
+          </Pressable>
+        ) : null}
         {recording ? <View style={styles.time}><RecordingTime startedAt={voice.startedAt} /></View> : item.source.paneId ? (
           <Pressable testID="answer-attach" accessibilityRole="button" accessibilityLabel="Attach a file" disabled={dictating} onPress={() => (isDemoProfile(profile) ? explainDemoLimit('Sending files') : setAttaching(true))}
             android_ripple={ripple} style={({ pressed }) => [styles.target, { opacity: dictating ? 0.5 : pressedOpacity(pressed) }]}>
@@ -125,7 +140,12 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
           ? <DictationKeys testID="answer-dictation" onCancel={voice.cancel} onKeep={() => voice.finish()} />
           : <DictationMic testID="answer-mic" variant="chat" voice={voice} blocked={false} onSetup={() => sheets.openSetup()} onOptions={sheets.openOptions} timer="none" />}
         {/* While it records, the round button is the floating one (FloatingRecording), drawn over this slot. */}
-        {dictating ? <View ref={knob} onLayout={measureKnob} testID="answer-knob-slot" style={styles.target} /> : (
+        {dictating ? <View ref={knob} onLayout={measureKnob} testID="answer-knob-slot" style={styles.target} /> : comments ? (
+          <Pressable testID="answer-comment" accessibilityRole="button" accessibilityLabel="Comment" accessibilityHint={`${item.source.agent} replies and the approval stays`} accessibilityState={{ disabled: !canSay }} disabled={!canSay} onPress={say}
+            style={({ pressed }) => [styles.comment, { borderColor: chat.border, opacity: canSay ? pressedOpacity(pressed) : 0.5 }]}>
+            <Text variant="rowValue" maxScale={1.5} style={[styles.chipText, { color: chat.foreground }]}>Comment</Text>
+          </Pressable>
+        ) : (
           <Pressable ref={knob} onLayout={measureKnob} testID="answer-use" accessibilityRole="button" accessibilityLabel={closing ? 'Use this message' : 'Use this answer'} accessibilityHint="Keeps it on the approval. Nothing is sent yet." accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={keep}
             android_ripple={{ ...ripple, foreground: true }} style={({ pressed }) => [styles.target, { opacity: ready ? pressedOpacity(pressed) : 0.5 }]}>
             <View style={[styles.send, { backgroundColor: chat.primary }]}><Icon ios="checkmark" android="check" size={16} color={chat.onPrimary} /></View>
@@ -151,5 +171,6 @@ const styles = StyleSheet.create({
   spacer: { flex: 1 },
   time: { height: 44, justifyContent: 'center', paddingHorizontal: 10 },
   target: { width: KNOB_TARGET, height: KNOB_TARGET, alignItems: 'center', justifyContent: 'center' },
+  comment: { minHeight: 36, marginLeft: 4, paddingHorizontal: 16, borderRadius: 18, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   send: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
 });

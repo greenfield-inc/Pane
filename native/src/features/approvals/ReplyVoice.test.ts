@@ -522,9 +522,10 @@ it('sends a one-tap answer on the recording’s approval with its words, once th
   const sent: [string[], string][] = [];
   const row = react.create();
   const tap = (key: string) => react.render(row, () => usePicksWithWords(key, (picks, text) => void sent.push([picks, text])));
-  // Another approval's Approve goes at once, and the recording carries on.
+  // Another approval's Approve goes at once with what was typed there, and the recording carries on.
+  setBoxText('approval/host-1/q-other', 'reply', 'Is CI green?');
   tap('approval/host-1/q-other')(['Approve']);
-  expect(sent).toEqual([[['Approve'], '']]);
+  expect(sent).toEqual([[['Approve'], 'Is CI green?']]);
   expect(card.now.card.phase).toBe('listening');
   // This one's waits for the words, then sends them with its pick.
   tap(reply().card)(['Approve']);
