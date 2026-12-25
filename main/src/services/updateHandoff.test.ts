@@ -41,7 +41,22 @@ function runAsManagedCli(pathDirectory: string) {
 }
 
 const update = (...args: string[]) => main(['update', '--json', '--pane-dir', paneDir, ...args]);
-const printed = () => JSON.parse(output.join('\n'));
+const printed = () => {
+  // Background work shares this worker's console. Parse complete log entries as
+  // JSON documents instead of joining unrelated diagnostics into the CLI result.
+  const documents = output.flatMap((line): Record<string, unknown>[] => {
+    try {
+      const parsed: unknown = JSON.parse(line);
+      return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? [parsed as Record<string, unknown>]
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  expect(documents, `expected one JSON result in console output:\n${output.join('\n')}`).toHaveLength(1);
+  return documents[0]!;
+};
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pane-update-handoff-')));
@@ -109,7 +124,11 @@ describe('runpane update hands off to the in-app updater', () => {
 
   it('with --wait, returns only after Pane relaunches on the new version', async () => {
     inApp.mockImplementation(() => {
-      setTimeout(() => { runningVersion = '2.4.202'; }, 500);
+      setTimeout(() => {
+        runningVersion = '2.4.202';
+        // A completed archive in an earlier file can still log in this shared worker.
+        console.log('[ArchiveProgressManager] Emitting progress:', { tasks: 0, activeCount: 0, totalCount: 0 });
+      }, 500);
       return { state: 'installing', fromVersion: '2.4.201', version: '2.4.202' };
     });
     await startDesktop();

@@ -36,6 +36,7 @@ export class ArchiveProgressManager extends EventEmitter {
   private failures = new Map<string, string>();
   private durableTasks?: () => ArchiveProgressTask[];
   private lastEmitted?: string;
+  private removalTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   setDurableTasks(read: () => ArchiveProgressTask[]): void {
     this.durableTasks = read;
@@ -114,6 +115,10 @@ export class ArchiveProgressManager extends EventEmitter {
     const task = this.activeTasks.get(sessionId);
     if (!task) return;
 
+    const previousRemoval = this.removalTimers.get(sessionId);
+    if (previousRemoval) clearTimeout(previousRemoval);
+    this.removalTimers.delete(sessionId);
+
     // A failure is a result, not the end of the callback: artifact cleanup
     // still needs shutdown protection and must remain visible as active.
     if (this.executingTasks.has(sessionId) && (status === 'failed' || status === 'completed')) {
@@ -141,10 +146,12 @@ export class ArchiveProgressManager extends EventEmitter {
     
     // Remove completed/failed tasks after a delay to show completion
     if (status === 'completed' || status === 'failed') {
-      setTimeout(() => {
+      const removal = setTimeout(() => {
+        this.removalTimers.delete(sessionId);
         this.activeTasks.delete(sessionId);
         this.emitProgress();
       }, 3000); // Keep visible for 3 seconds
+      this.removalTimers.set(sessionId, removal);
     }
   }
 
@@ -211,6 +218,8 @@ export class ArchiveProgressManager extends EventEmitter {
   }
 
   clearAll(): void {
+    for (const removal of this.removalTimers.values()) clearTimeout(removal);
+    this.removalTimers.clear();
     this.activeTasks.clear();
     this.emitProgress();
   }

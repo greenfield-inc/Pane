@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ArchiveProgressManager } from '../archiveProgressManager';
 import type { ArchiveProgressTask } from '../../../../shared/types/archiveProgress';
 
@@ -24,5 +24,21 @@ describe('ArchiveProgressManager.getProgress', () => {
       durable('newer', '2026-01-01T00:00:03.000Z', 'completed'),
     ].reverse();
     expect(manager.getProgress().tasks.map(task => task.sessionId)).toEqual(['in-memory', 'newer', 'older']);
+  });
+
+  it('cancels a completed task\'s delayed removal when all tasks are cleared', () => {
+    vi.useFakeTimers();
+    try {
+      const manager = new ArchiveProgressManager();
+      manager.addTask('finished', 'finished', 'finished', 'Repository');
+      manager.updateTaskStatus('finished', 'completed');
+      expect(vi.getTimerCount()).toBe(1);
+
+      manager.clearAll();
+
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
