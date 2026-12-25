@@ -1781,7 +1781,8 @@ const CONTRACT_SECTION_11 = [
     "summary": "Adopt an existing externally managed git worktree as a Pane without changing the worktree.",
     "usage": [
       "runpane panes adopt --repo <selector> --path <dir> --name <name> --agent <codex|claude|cursor|opencode|pi|agy> [--resume <id>] [--folder <name>] [--launch [--prompt <text>|--prompt-file <path|->] [--wait-ready] [--ready-timeout-ms <ms>]] [--no-pinned] [--no-associate] [--dry-run] [--yes] [--json] [--pane-dir <path>]",
-      "runpane panes adopt --repo <selector> --path <dir> --name <name> --tool-command <command> [--agent <codex|claude|cursor|opencode|pi|agy>] [--folder <name>] [--launch [--prompt <text>|--prompt-file <path|->] [--wait-ready] [--ready-timeout-ms <ms>]] [--no-pinned] [--no-associate] [--dry-run] [--yes] [--json] [--pane-dir <path>]"
+      "runpane panes adopt --repo <selector> --path <dir> --name <name> --tool-command <command> [--agent <codex|claude|cursor|opencode|pi|agy>] [--folder <name>] [--launch [--prompt <text>|--prompt-file <path|->] [--wait-ready] [--ready-timeout-ms <ms>]] [--no-pinned] [--no-associate] [--dry-run] [--yes] [--json] [--pane-dir <path>]",
+      "runpane panes adopt --from-json <path|-> [--yes] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -1925,7 +1926,9 @@ const CONTRACT_SECTION_11 = [
     "summary": "Open a new agent or terminal tab inside an existing Pane, sharing its worktree. The default for review, QA, fixes and any other agent on work that already has a Pane.",
     "usage": [
       "runpane panels create --pane <pane-id> --agent <codex|claude|cursor|opencode|pi|agy> [--source user|agent] [--focus|--no-focus] [--wait-ready] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json] [--pane-dir <path>]",
-      "runpane panels create --pane <pane-id> --tool-command <command> [--agent <codex|claude|cursor|opencode|pi|agy>] [--title <title>] [--focus|--no-focus] [--wait-ready] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json] [--pane-dir <path>]"
+      "runpane panels create --pane <pane-id> --tool-command <command> [--agent <codex|claude|cursor|opencode|pi|agy>] [--title <title>] [--focus|--no-focus] [--wait-ready] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json] [--pane-dir <path>]",
+      "runpane panels create --pane <pane-id> --chat --agent <id> [--full-access] [--mode <mode>] [--model <model>] [--effort <level>] [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json] [--pane-dir <path>]",
+      "runpane panels create --pane <pane-id> --agent-farm <profile> [--arg key=value]... [--parent <token>] [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -4661,10 +4664,10 @@ const CONTRACT_SECTION_13 = {
       "  runpane secrets lease end --id <lease-id> --yes [--json]",
       "  runpane devices list [--json] [--pane-dir <path>]",
       "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]",
-      "  runpane devices screenshot [--json] [--pane-dir <path>]",
-      "  runpane devices act [--json] [--pane-dir <path>] -- <command>",
-      "  runpane devices run [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
-      "  runpane devices close [--json] [--pane-dir <path>]",
+      "  runpane devices screenshot [--platform <ios|android>] [--json] [--pane-dir <path>]",
+      "  runpane devices act [--platform <ios|android>] [--json] [--pane-dir <path>] -- <command>",
+      "  runpane devices run [--platform <ios|android>] [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
+      "  runpane devices close [--platform <ios|android>] [--json] [--pane-dir <path>]",
       "  runpane devices usage [--json] [--pane-dir <path>]",
       "  runpane devices free (--idle|--all) --yes [--json] [--pane-dir <path>]",
       "  runpane browser open --url <url> [--json] [--pane-dir <path>]",
@@ -4862,6 +4865,7 @@ const CONTRACT_SECTION_13 = {
     "doctor": [
       "Usage:",
       "  runpane doctor [--json] [--pane-dir <path>] [--pane-path <path>] [--format <format>] [--verbose]",
+      "  runpane doctor --fix [--json] [--pane-dir <path>]",
       "  runpane doctor --report [--title <text>] --body-file <path|-> [--yes] [--json]",
       "",
       "Checks wrapper/runtime details, release metadata, installed Pane detection, and Pane daemon reachability.",
@@ -4872,6 +4876,7 @@ const CONTRACT_SECTION_13 = {
       "  --pane-path <path>             Inspect a specific Pane executable",
       "  --format <format>              Release artifact format to inspect",
       "  --verbose                      Print extra diagnostics",
+      "  --fix                          Update stale npm installs of runpane to Pane's CLI version; never removes a file",
       "  --report                       Prepare a redacted, inspectable report",
       "  --body-file <path|->           Read report evidence from a file or stdin",
       "  --title <text>                 Report title",
@@ -5296,10 +5301,11 @@ const CONTRACT_SECTION_13 = {
       "Usage:",
       "  runpane panes adopt --repo <selector> --path <dir> --name <name> --agent <codex|claude|cursor|opencode|pi|agy> [options]",
       "  runpane panes adopt --repo <selector> --path <dir> --name <name> --tool-command <command> [--agent <codex|claude|cursor|opencode|pi|agy>] [options]",
+      "  runpane panes adopt --from-json <path|-> [--yes] [--json]",
       "",
       "Adopts an existing externally managed git worktree without creating, syncing, or deleting it. Archiving only removes its worktree with `panes archive --remove-worktree`. To start new work on a named branch, use `panes create --base <ref> --branch <name>` instead of `git worktree add` plus adopt.",
       "",
-      "Options: --resume <id> stages the agent resume command (built-in agents only); --launch runs the command immediately; --prompt <text> or --prompt-file <path|-> and --wait-ready require --launch; --folder <name> groups the pane; --no-pinned opts out of pinning; --no-associate skips automatic Session association; --dry-run previews.",
+      "Options: --resume <id> stages the agent resume command (built-in agents only); --launch runs the command immediately; --prompt <text> or --prompt-file <path|-> and --wait-ready require --launch; --folder <name> groups the pane; --no-pinned opts out of pinning; --no-associate skips automatic Session association; --dry-run previews; --from-json <path|-> reads a full request payload (repo and panes) instead of the per-pane flags.",
       "",
       "With --tool-command, --agent names the agent the command runs (a wrapper such as `agent-farm run`): Pane launches the command unchanged and treats the panel as that agent. Without --agent, Pane detects Claude Code, Codex and Cursor from the foreground process or the agent's screen, and --wait-ready waits for the detected agent's input box; a command that never shows a supported agent is not ready and nothing is typed into it."
     ],
@@ -5614,12 +5620,16 @@ const CONTRACT_SECTION_13 = {
       "  runpane panels create --pane <pane-id> --agent <codex|claude|cursor|opencode|pi|agy> [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json]",
       "  runpane panels create --pane <pane-id> --tool-command <command> [--agent <codex|claude|cursor|opencode|pi|agy>] [--title <title>] [--no-focus] [--wait-ready] [--expect-report|--no-expect-report] [--wait [--timeout <duration>]] --yes [--json]",
       "  runpane panels create --pane <pane-id> --chat --agent <id> [--full-access] [--mode <mode>] [--model <model>] [--effort <level>] [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json]",
+      "  runpane panels create --pane <pane-id> --agent-farm <profile> [--arg key=value ...] [--parent <token>] [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json]",
       "",
       "Options:",
       "  --pane <pane-id>              Existing Pane session to add the panel to.",
       "  --agent <codex|claude|cursor|opencode|pi|agy> Built-in agent command template, or with --tool-command the agent it runs.",
       "  --tool-command <command>      Custom terminal command to launch.",
       "  --chat                        Open --agent as a chat tab instead of a terminal; the host lists the agents it can run.",
+      "  --agent-farm <profile>        Open an Agent Farm profile as a chat tab.",
+      "  --arg <key=value>             With --agent-farm: a launch argument; repeatable.",
+      "  --parent <token>              With --agent-farm: the Agent Farm parent token from the starting agent's launch links; needs Profiles on.",
       "  --full-access                 With --chat: turn on the composer's Full access before the first prompt.",
       "  --mode <mode>                 With --chat: the composer's permission mode, by value or shown name.",
       "  --model <model>               With --chat: the composer's model, by value or shown name.",
@@ -6634,31 +6644,34 @@ const CONTRACT_SECTION_13 = {
     ],
     "devices screenshot": [
       "Usage:",
-      "  runpane devices screenshot [--json] [--pane-dir <path>]",
+      "  runpane devices screenshot [--platform <ios|android>] [--json] [--pane-dir <path>]",
       "",
       "Returns the PNG's path; MCP clients also get the image itself.",
       "",
       "Options:",
+      "  --platform <ios|android>       Which of this Pane's devices to use; defaults to the one opened last",
       "  --json                         Print machine-readable output",
       "  --pane-dir <path>              Connect to a specific Pane data directory"
     ],
     "devices act": [
       "Usage:",
-      "  runpane devices act [--json] [--pane-dir <path>] -- <command>",
+      "  runpane devices act [--platform <ios|android>] [--json] [--pane-dir <path>] -- <command>",
       "",
       "Passes the command to agent-device, pinned to the device this Pane holds. Start with `open <app id>`, then `snapshot -i` for @refs, then `press @eN --settle`. agent-device's own help: `help workflow`. Flags that pick another device, session or daemon (--session, --device, --udid, --serial, --platform) are refused.",
       "",
       "Options:",
+      "  --platform <ios|android>       Which of this Pane's devices to use; defaults to the one opened last",
       "  --json                         Print machine-readable output",
       "  --pane-dir <path>              Connect to a specific Pane data directory"
     ],
     "devices run": [
       "Usage:",
-      "  runpane devices run [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
+      "  runpane devices run [--platform <ios|android>] [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
       "",
       "On this machine it runs in the Pane's worktree. When the device runs on a linked Mac, Pane first syncs the worktree there (uncommitted changes included) and runs in Pane's checkout on the Mac. It waits up to --wait-ms (default 120000) and returns the exit code and log tail (the last 16 KB, starting with [earlier output cut] when output was dropped), or a jobId while it still runs. --background keeps a server such as Metro running until device_close. Pass an empty command to sync only.",
       "",
       "Options:",
+      "  --platform <ios|android>       Which of this Pane's devices to use; defaults to the one opened last",
       "  --background                   Keep the command running after the call returns (Metro); it stops at device_close",
       "  --wait-ms <milliseconds>       How long to wait for the command to exit (default 120000)",
       "  --json                         Print machine-readable output",
@@ -6666,11 +6679,12 @@ const CONTRACT_SECTION_13 = {
     ],
     "devices close": [
       "Usage:",
-      "  runpane devices close [--json] [--pane-dir <path>]",
+      "  runpane devices close [--platform <ios|android>] [--json] [--pane-dir <path>]",
       "",
       "Ends the lease so another Pane can use the device. If Pane booted it, it shuts down 10 minutes later unless a Pane opens it again; a device the person booted keeps running.",
       "",
       "Options:",
+      "  --platform <ios|android>       Which of this Pane's devices to use; defaults to the one opened last",
       "  --json                         Print machine-readable output",
       "  --pane-dir <path>              Connect to a specific Pane data directory"
     ],
@@ -6707,10 +6721,10 @@ const CONTRACT_SECTION_13 = {
       "Commands:",
       "  runpane devices list [--json] [--pane-dir <path>]",
       "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]",
-      "  runpane devices screenshot [--json] [--pane-dir <path>]",
-      "  runpane devices act [--json] [--pane-dir <path>] -- <command>",
-      "  runpane devices run [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
-      "  runpane devices close [--json] [--pane-dir <path>]",
+      "  runpane devices screenshot [--platform <ios|android>] [--json] [--pane-dir <path>]",
+      "  runpane devices act [--platform <ios|android>] [--json] [--pane-dir <path>] -- <command>",
+      "  runpane devices run [--platform <ios|android>] [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
+      "  runpane devices close [--platform <ios|android>] [--json] [--pane-dir <path>]",
       "  runpane devices usage [--json] [--pane-dir <path>]",
       "  runpane devices free (--idle|--all) --yes [--json] [--pane-dir <path>]"
     ],
@@ -7856,6 +7870,7 @@ const CONTRACT_SECTION_13 = {
     "doctor": [
       "Usage:",
       "  runpane doctor [--json] [--pane-dir <path>] [--pane-path <path>] [--format <format>] [--verbose]",
+      "  runpane doctor --fix [--json] [--pane-dir <path>]",
       "  runpane doctor --report [--title <text>] --body-file <path|-> [--yes] [--json]",
       "",
       "Checks wrapper/runtime details, release metadata, installed Pane detection, and Pane daemon reachability.",
@@ -7866,6 +7881,7 @@ const CONTRACT_SECTION_13 = {
       "  --pane-path <path>",
       "  --format <format>",
       "  --verbose",
+      "  --fix",
       "  --report",
       "  --body-file <path|->",
       "  --title <text>",
@@ -8281,10 +8297,11 @@ const CONTRACT_SECTION_13 = {
       "Usage:",
       "  runpane panes adopt --repo <selector> --path <dir> --name <name> --agent <codex|claude|cursor|opencode|pi|agy> [options]",
       "  runpane panes adopt --repo <selector> --path <dir> --name <name> --tool-command <command> [--agent <codex|claude|cursor|opencode|pi|agy>] [options]",
+      "  runpane panes adopt --from-json <path|-> [--yes] [--json]",
       "",
       "Adopts an existing externally managed git worktree without creating, syncing, or deleting it. Archiving only removes its worktree with `panes archive --remove-worktree`. To start new work on a named branch, use `panes create --base <ref> --branch <name>` instead of `git worktree add` plus adopt.",
       "",
-      "Options: --resume <id> stages the agent resume command (built-in agents only); --launch runs the command immediately; --prompt <text> or --prompt-file <path|-> and --wait-ready require --launch; --folder <name> groups the pane; --no-pinned opts out of pinning; --no-associate skips automatic Session association; --dry-run previews.",
+      "Options: --resume <id> stages the agent resume command (built-in agents only); --launch runs the command immediately; --prompt <text> or --prompt-file <path|-> and --wait-ready require --launch; --folder <name> groups the pane; --no-pinned opts out of pinning; --no-associate skips automatic Session association; --dry-run previews; --from-json <path|-> reads a full request payload (repo and panes) instead of the per-pane flags.",
       "",
       "With --tool-command, --agent names the agent the command runs (a wrapper such as `agent-farm run`): Pane launches the command unchanged and treats the panel as that agent. Without --agent, Pane detects Claude Code, Codex and Cursor from the foreground process or the agent's screen, and --wait-ready waits for the detected agent's input box; a command that never shows a supported agent is not ready and nothing is typed into it."
     ],
@@ -8581,12 +8598,16 @@ const CONTRACT_SECTION_13 = {
       "  python -m runpane panels create --pane <pane-id> --agent <codex|claude|cursor|opencode|pi|agy> [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json]",
       "  python -m runpane panels create --pane <pane-id> --tool-command <command> [--agent <codex|claude|cursor|opencode|pi|agy>] [--title <title>] [--no-focus] [--wait-ready] --yes [--json]",
       "  python -m runpane panels create --pane <pane-id> --chat --agent <id> [--full-access] [--mode <mode>] [--model <model>] [--effort <level>] [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json]",
+      "  python -m runpane panels create --pane <pane-id> --agent-farm <profile> [--arg key=value ...] [--parent <token>] [--title <title>] [--initial-input <text>] [--no-focus] [--wait-ready] --yes [--json]",
       "",
       "Options:",
       "  --pane <pane-id>              Existing Pane session to add the panel to.",
       "  --agent <codex|claude|cursor|opencode|pi|agy> Built-in agent command template, or with --tool-command the agent it runs.",
       "  --tool-command <command>      Custom terminal command to launch.",
       "  --chat                        Open --agent as a chat tab instead of a terminal; the host lists the agents it can run.",
+      "  --agent-farm <profile>        Open an Agent Farm profile as a chat tab.",
+      "  --arg <key=value>             With --agent-farm: a launch argument; repeatable.",
+      "  --parent <token>              With --agent-farm: the Agent Farm parent token from the starting agent's launch links; needs Profiles on.",
       "  --full-access                 With --chat: turn on the composer's Full access before the first prompt.",
       "  --mode <mode>                 With --chat: the composer's permission mode, by value or shown name.",
       "  --model <model>               With --chat: the composer's model, by value or shown name.",
@@ -9496,28 +9517,28 @@ const CONTRACT_SECTION_13 = {
     ],
     "devices screenshot": [
       "Usage:",
-      "  runpane devices screenshot [--json] [--pane-dir <path>]",
+      "  runpane devices screenshot [--platform <ios|android>] [--json] [--pane-dir <path>]",
       "",
       "`runpane devices screenshot` ships in the npm package and the Pane app, not in the Python package.",
       "Run it with Node instead: npx --yes runpane@latest devices screenshot"
     ],
     "devices act": [
       "Usage:",
-      "  runpane devices act [--json] [--pane-dir <path>] -- <command>",
+      "  runpane devices act [--platform <ios|android>] [--json] [--pane-dir <path>] -- <command>",
       "",
       "`runpane devices act` ships in the npm package and the Pane app, not in the Python package.",
       "Run it with Node instead: npx --yes runpane@latest devices act"
     ],
     "devices run": [
       "Usage:",
-      "  runpane devices run [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
+      "  runpane devices run [--platform <ios|android>] [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
       "",
       "`runpane devices run` ships in the npm package and the Pane app, not in the Python package.",
       "Run it with Node instead: npx --yes runpane@latest devices run"
     ],
     "devices close": [
       "Usage:",
-      "  runpane devices close [--json] [--pane-dir <path>]",
+      "  runpane devices close [--platform <ios|android>] [--json] [--pane-dir <path>]",
       "",
       "`runpane devices close` ships in the npm package and the Pane app, not in the Python package.",
       "Run it with Node instead: npx --yes runpane@latest devices close"
@@ -10482,6 +10503,7 @@ const CONTRACT_SECTION_14 = {
     "runpane panes cost --pane <pane-id> --json",
     "runpane panes create --repo active --name issue-252 --agent <agent> --prompt \"Kick off the discussion skill for issue 252\" --source agent --no-focus --wait-ready --yes --json",
     "runpane panes create --from-json panes.json --yes --json",
+    "runpane panes adopt --from-json panes.json --yes --json",
     "runpane panes archive --pane <pane-id> --source agent --yes --json",
     "runpane panes rename --pane <pane-id> --name issue-393 --yes --json",
     "runpane panels list --pane <pane-id> --json",
@@ -24176,6 +24198,11 @@ const CONTRACT_SECTION_17 = {
           "description": "Print extra diagnostics."
         },
         {
+          "name": "--fix",
+          "required": false,
+          "description": "Update stale npm installs of runpane to Pane's CLI version; never removes a file."
+        },
+        {
           "name": "--report",
           "required": false,
           "description": "Prepare a redacted, inspectable diagnostic report."
@@ -25358,6 +25385,12 @@ const CONTRACT_SECTION_17 = {
           "description": "Custom command to stage or launch instead of a built-in agent, such as a wrapper that runs one."
         },
         {
+          "name": "--from-json",
+          "value": "<path|->",
+          "required": false,
+          "description": "Read a full request payload (repo and panes) instead of the per-pane flags."
+        },
+        {
           "name": "--resume",
           "value": "<id>",
           "required": false,
@@ -25432,7 +25465,8 @@ const CONTRACT_SECTION_17 = {
       "examples": [
         "runpane panes adopt --repo active --path /path/to/worktree --name imported --agent codex --resume <id> --yes --json",
         "runpane panes adopt --repo active --path /path/to/worktree --name imported --tool-command \"agent-farm run greenfield/orchestrator\" --agent claude --launch --yes --json",
-        "runpane panes adopt --repo active --path /path/to/worktree --name imported --agent claude --launch --prompt-file prompt.md --wait-ready --yes --json"
+        "runpane panes adopt --repo active --path /path/to/worktree --name imported --agent claude --launch --prompt-file prompt.md --wait-ready --yes --json",
+        "runpane panes adopt --from-json panes.json --yes --json"
       ],
       "jsonSchemas": [
         "paneCreateResult"
@@ -25440,7 +25474,7 @@ const CONTRACT_SECTION_17 = {
       "notes": [
         "The resume command is staged without Enter unless --launch is passed.",
         "Archiving never deletes an adopted worktree unless `runpane panes archive --remove-worktree` is used.",
-        "One of --agent or --tool-command is required.",
+        "One of --agent or --tool-command is required unless --from-json is used.",
         "With --tool-command, --agent names the agent the command runs (a wrapper such as `agent-farm run`): Pane launches the command unchanged and treats the panel as that agent. Without --agent, Pane detects Claude Code, Codex and Cursor from the foreground process or the agent's screen, and --wait-ready waits for the detected agent's input box; a command that never shows a supported agent is not ready and nothing is typed into it.",
         "--resume needs a built-in agent command; a wrapper command resumes its own way.",
         "The adopted Pane reports `status: running` in `panes list` while its tool terminal is live.",
@@ -30024,6 +30058,12 @@ const CONTRACT_SECTION_17 = {
       "mutates": false,
       "arguments": [
         {
+          "name": "--platform",
+          "value": "<ios|android>",
+          "required": false,
+          "description": "Which of the Pane's devices to use; defaults to the one opened last."
+        },
+        {
           "name": "--json",
           "required": false,
           "description": "Print machine-readable output."
@@ -30052,6 +30092,12 @@ const CONTRACT_SECTION_17 = {
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
+        {
+          "name": "--platform",
+          "value": "<ios|android>",
+          "required": false,
+          "description": "Which of the Pane's devices to use; defaults to the one opened last."
+        },
         {
           "name": "-- <command>",
           "required": true,
@@ -30087,6 +30133,12 @@ const CONTRACT_SECTION_17 = {
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
+        {
+          "name": "--platform",
+          "value": "<ios|android>",
+          "required": false,
+          "description": "Which of the Pane's devices to use; defaults to the one opened last."
+        },
         {
           "name": "--background",
           "required": false,
@@ -30133,6 +30185,12 @@ const CONTRACT_SECTION_17 = {
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
+        {
+          "name": "--platform",
+          "value": "<ios|android>",
+          "required": false,
+          "description": "Which of the Pane's devices to use; defaults to the one opened last."
+        },
         {
           "name": "--json",
           "required": false,
