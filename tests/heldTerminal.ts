@@ -1,9 +1,18 @@
 import { expect, type Page } from '@playwright/test';
 
+/** How often a terminal logged `step` of its activation, for any terminal on the page. */
+function activationSteps(page: Page, step: string): Promise<number> {
+  return page.evaluate(text => {
+    // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+    const mock = (window as typeof window & { __paneTestElectronMock: { getConsoleLogCalls: () => unknown[] } }).__paneTestElectronMock;
+    return mock.getConsoleLogCalls().filter(call => JSON.stringify(call).includes(text)).length;
+  }, `[TerminalPanel] ${step}`);
+}
+
 /**
- * Keeps the next terminal loading, so a test can act while it is; the result lets it finish and waits
- * until it has. A terminal waits for the page's fonts before it draws and takes focus. Call it once the app
- * is ready and before the terminal opens.
+ * Keeps terminals loading, so a test can act while one is; the result lets them finish and waits until one
+ * has. A terminal waits for the page's fonts, then draws and takes focus, and 300 ms later logs its second
+ * refresh. Call it once the app is ready and before the terminal opens.
  */
 export async function holdTerminalLoading(page: Page): Promise<() => Promise<void>> {
   await page.evaluate(() => {
@@ -11,10 +20,10 @@ export async function holdTerminalLoading(page: Page): Promise<() => Promise<voi
     const released = new Promise<void>(resolve => { window.addEventListener('test:terminal-may-load', () => resolve(), { once: true }); });
     Object.defineProperty(document.fonts, 'ready', { configurable: true, get: () => released.then(() => ready) });
   });
+  const before = await activationSteps(page, 'Delayed activation refresh');
   return async () => {
-    const cover = page.getByTestId('terminal-activation-mask').filter({ visible: true });
-    await expect(cover).not.toHaveCount(0);
+    expect(await activationSteps(page, 'Delayed activation refresh'), 'the terminal is still loading').toBe(before);
     await page.evaluate(() => { window.dispatchEvent(new Event('test:terminal-may-load')); });
-    await expect(cover).toHaveCount(0);
+    await expect.poll(() => activationSteps(page, 'Delayed activation refresh'), { message: 'the terminal finishes loading' }).toBeGreaterThan(before);
   };
 }
