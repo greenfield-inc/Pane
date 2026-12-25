@@ -733,13 +733,18 @@ export class NotifyQueue extends EventEmitter {
   /** The inbox let go of a worker's question: the worker moved on, or its orchestrator dealt with it. */
   endWorkerQuestion(id: string, reason: string, keepReopened = false): void {
     for (const entry of [...this.entries.values()]) {
-      if (!isOpen(entry.item) || (entry.item.id !== id && entry.item.rewrittenFrom?.id !== id)) continue;
+      if (entry.item.id !== id && entry.item.rewrittenFrom?.id !== id) continue;
+      if (!isOpen(entry.item)) {
+        this.nameWaitingAnswer(entry);
+        continue;
+      }
       // The orchestrator acked the answer its relay got, but the worker took that reply as a question.
       if (keepReopened && (entry.item.reply?.state === 'question' || entry.item.revision !== undefined)) continue;
       // What the person picked, or typed with nobody having read it yet, is their answer: the worker still gets it.
       const { reply } = entry.item;
       const picked = entry.item.state === 'sent';
       if (picked || (reply && isUnread(reply))) {
+        entry.item.askedEarlier = true;
         // A D-n that came with the ack was for the orchestrator's own decision: this answer needs its own.
         entry.questionEnded = { reason, decision: entry.item.decision };
         entry.item.decision = undefined;
@@ -751,6 +756,15 @@ export class NotifyQueue extends EventEmitter {
       }
       this.closeOpen(entry, { by: 'pane', reason }, closedResult(`Closed: ${reason}.`));
     }
+  }
+
+  /** The question ended while its answer waits for a busy tab: the line names it in full, since the worker may use its Q-n again. */
+  private nameWaitingAnswer(entry: Entry): void {
+    const line = this.tabMessages.find(message => message.answer && message.itemId === entry.item.id);
+    if (!line) return;
+    entry.item.askedEarlier = true;
+    line.text = oneLine(answerLine(entry.item));
+    this.save(entry);
   }
 
   /** Ends the card of a question that ended earlier: words nobody read become the answer, and without any it closes. */

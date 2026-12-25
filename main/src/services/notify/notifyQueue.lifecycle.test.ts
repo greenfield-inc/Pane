@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_NOTIFY_SETTINGS, type NotifyCardsOnStatus, type NotifyItem, type NotifyQuestion, type NotifyResult, type NotifySource } from '../../../../shared/types/notify';
+import { DEFAULT_NOTIFY_SETTINGS, type NotifyAnswer, type NotifyCardsOnStatus, type NotifyItem, type NotifyQuestion, type NotifyResult, type NotifySource } from '../../../../shared/types/notify';
 import { receiptLine } from '../../../../shared/approvalReceipts';
 import { ApprovalStore } from '../approvals/approvalStore';
 import { cardsOnStatus, NotifyQueue, type NotifyQueueEnvironment } from './notifyQueue';
@@ -253,7 +253,7 @@ describe('NotifyQueue with its store', () => {
     expect(item(queue, 'in-1')?.state).toBe('sent');
     if (undone) queue.run({ type: 'undo', id: 'in-1' });
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(typed).toEqual(undone ? [] : [['w1', 'answer: Q-1 → us-east (by you)']]);
+    expect(typed).toEqual(undone ? [] : [['w1', 'answer: earlier question "Q-1: which region?" → us-east (by you)']]);
     expect(item(queue, 'in-1')).toMatchObject(undone ? { state: 'expired', closed: { by: 'pane', reason: 'the worker moved on' } } : { state: 'answered' });
   });
 
@@ -270,7 +270,7 @@ describe('NotifyQueue with its store', () => {
     queue.sweep();
     queue.flushTabMessages();
     await vi.advanceTimersByTimeAsync(1);
-    expect(typed.at(-1)).toEqual(['w1', 'answer: Q-1 → us-east (by you)']);
+    expect(typed.at(-1)).toEqual(['w1', 'answer: earlier question "Q-1: which region?" → us-east (by you)']);
   });
 
   it('an unread reply that becomes the answer as the orchestrator acknowledges the question still needs its own D-n', async () => {
@@ -301,7 +301,7 @@ describe('NotifyQueue with its store', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     queue.sweep();
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(typed).toEqual([['w1', 'answer: Q-1 → us-east, and keep a copy in eu-west (by you)']]);
+    expect(typed).toEqual([['w1', 'answer: earlier question "Q-1: which region?" → us-east, and keep a copy in eu-west (by you)']]);
     expect(receiptLine(item(queue, 'in-1')!)).toBe('Answered by you');
   });
 
@@ -317,7 +317,7 @@ describe('NotifyQueue with its store', () => {
     tabState = 'delivered';
     queue.sweep();
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(typed).toEqual([['w1', 'answer: Q-1 → us-east (by you)']]);
+    expect(typed).toEqual([['w1', 'answer: earlier question "Q-1: which region?" → us-east (by you)']]);
   });
 
   it('a reply being typed as the worker reports again is heard once and becomes the answer', async () => {
@@ -332,6 +332,62 @@ describe('NotifyQueue with its store', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(typed).toEqual([['w1', 'reply: Q-1 → "us-east" (by you)']]);
     expect(item(queue, 'in-1')).toMatchObject({ state: 'answered', answerSummary: 'us-east' });
+  });
+
+  describe('an answer that goes out after its worker asked something else under the same number', () => {
+    const asks = (queue: NotifyQueue, id: string, question: string) => queue.addWorkerQuestion({ id, question, source: worker, at: Date.now() });
+    const named = 'answer: earlier question "Q-7: keep the old logo?" → Yes (by you)';
+
+    it.each<[string, typeof tabState, NotifyAnswer, number]>([
+      ['a pick in its Undo time', 'delivered', { text: 'Yes' }, 0],
+      ['a typed reply the busy tab has not taken', 'busy', { picks: [], text: 'Yes' }, 1],
+      ['a pick already waiting for the busy tab', 'busy', { text: 'Yes' }, 3_000],
+    ])('names the question it belongs to: %s', async (_what, tab, answer, wait) => {
+      const queue = queueWith();
+      asks(queue, 'in-1', 'Q-7: keep the old logo?');
+      tabState = tab;
+      queue.run({ type: 'answer', id: 'in-1', answer });
+      await vi.advanceTimersByTimeAsync(wait);
+      queue.endWorkerQuestion('in-1', 'the worker moved on');
+      asks(queue, 'in-2', 'Q-7: keep the old name?');
+      await vi.advanceTimersByTimeAsync(3_000);
+      tabState = 'delivered';
+      queue.flushTabMessages();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(typed).toEqual([['w1', named]]);
+      expect(item(queue, 'in-2')?.state).toBe('waiting');
+
+      queue.run({ type: 'answer', id: 'in-2', answer: { text: 'No' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(typed.at(-1)).toEqual(['w1', 'answer: Q-7 → No (by you)']);
+    });
+
+    it.each([['in its Undo time', 0], ['waiting for the busy tab', 3_000]])('names it after a restart too: %s', async (_what, wait) => {
+      const before = queueWith();
+      asks(before, 'in-1', 'Q-7: keep the old logo?');
+      tabState = 'busy';
+      before.run({ type: 'answer', id: 'in-1', answer: { text: 'Yes' } });
+      await vi.advanceTimersByTimeAsync(wait);
+      before.endWorkerQuestion('in-1', 'the worker moved on');
+      before.dispose();
+      tabState = 'delivered';
+      queueWith();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(typed).toEqual([['w1', named]]);
+    });
+
+    it('leaves a card whose answer already arrived, or that has none, as it is', async () => {
+      const queue = queueWith();
+      asks(queue, 'in-1', 'Q-7: keep the old logo?');
+      asks(queue, 'in-2', 'Q-8: keep the old name?');
+      queue.run({ type: 'answer', id: 'in-1', answer: { text: 'Yes' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      queue.run({ type: 'close', id: 'in-2' });
+      await vi.advanceTimersByTimeAsync(1);
+      for (const id of ['in-1', 'in-2']) queue.endWorkerQuestion(id, 'the worker moved on');
+      expect(typed).toEqual([['w1', 'answer: Q-7 → Yes (by you)'], ['w1', 'closed: Q-8 (by you)']]);
+      expect(queue.snapshot().items.map(({ askedEarlier }) => askedEarlier)).toEqual([undefined, undefined]);
+    });
   });
 
   it('a card Pane withdraws stops waiting, says why, and stays closed after a restart', async () => {

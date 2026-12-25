@@ -313,6 +313,7 @@ const notifyItemSchema = boundary.object({
   rewrittenAs: boundary.optional(boundary.object({ id: boundary.string, title: boundary.string })),
   delivered: boundary.optional(boundary.object({ via: boundary.enumeration('call', 'tab'), at: boundary.number })),
   undelivered: boundary.optional(boundary.object({ reason: boundary.string, at: boundary.number })),
+  askedEarlier: boundary.optional(boundary.boolean),
   decision: boundary.optional(boundary.string),
   corrections: boundary.optional(boundary.array(boundary.object({ summary: boundary.string, by: actorSchema, at: boundary.number }))),
   reopened: boundary.optional(boundary.object({ by: actorSchema, device: boundary.optional(boundary.string), at: boundary.number, closedBy: actorSchema, closedReason: boundary.string })),

@@ -17,9 +17,13 @@ export function closedLine(refs: readonly string[], tail: string): string {
   return oneLine(`closed: ${refs.join(', ')} ${tail}`);
 }
 
-/** How a tab line names an approval: its Q-n, else its title in quotes (cut at 80 characters). */
-export function askerRef(item: Pick<NotifyItem, 'title'>): string {
-  return leadingQn(item.title) ?? `"${item.title.length > 80 ? `${item.title.slice(0, 79)}…` : item.title}"`;
+/**
+ * How a tab line names an approval: its Q-n, else its title in quotes (cut at 80 characters). A question
+ * that already ended is named in full: its asker may have used the Q-n again for another question.
+ */
+export function askerRef(item: Pick<NotifyItem, 'title' | 'askedEarlier'>): string {
+  const quoted = `"${item.title.length > 80 ? `${item.title.slice(0, 79)}…` : item.title}"`;
+  return item.askedEarlier ? `earlier question ${quoted}` : leadingQn(item.title) ?? quoted;
 }
 
 /** Without a Q-n, a line names the item's id too, so its reader can pass it to --took and --update. */
@@ -55,8 +59,8 @@ export interface PaneApprovalLine {
 }
 
 const KINDS = ['answer', 'reply', 'correction'] as const;
-const LINE = /^(answer|reply|correction): (Q-[0-9]+|"[^\n]*?") → [^\n]*\(by [^\n()]+\)$/u;
-const CLOSED = /^closed: ((?:Q-[0-9]+|"[^\n]*?")(?:, (?:Q-[0-9]+|"[^\n]*?"))*) \(by [^\n()]+\)/u;
+const LINE = /^(answer|reply|correction): (Q-[0-9]+|(?:earlier question )?"[^\n]*?") → [^\n]*\(by [^\n()]+\)$/u;
+const CLOSED = /^closed: ((?:Q-[0-9]+|(?:earlier question )?"[^\n]*?")(?:, (?:Q-[0-9]+|(?:earlier question )?"[^\n]*?"))*) \(by [^\n()]+\)/u;
 
 /** Only the shape: a line shaped like Pane's proves nothing by itself (the person can type one). */
 function lineKindOf(text: string): PaneApprovalLine | undefined {
@@ -85,7 +89,8 @@ export function paneApprovalLine(text: string, panelId: string, items: readonly 
   const parsed = lineKindOf(typed);
   if (!parsed) return undefined;
   const id = /\[id ([^\]\s]+)\] \(by [^\n()]+\)/u.exec(typed)?.[1];
-  const mine = items.filter(item => typesInto(item, panelId) && (!id || item.id === id));
+  // A line that went out before its question ended has the Q-n, so such a card is known by both.
+  const mine = items.filter(item => typesInto(item, panelId) && (!id || item.id === id)).flatMap(item => item.askedEarlier ? [item, { ...item, askedEarlier: undefined }] : [item]);
   const named = (ref: string) => mine.filter(item => askerRef(item) === ref);
   switch (parsed.kind) {
     case 'answer':
