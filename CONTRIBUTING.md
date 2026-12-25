@@ -176,8 +176,9 @@ pnpm test:ci:minimal
 dev dependency) on every project the root `tsconfig.check.json` lists, the renderer
 tests included, in about 3 seconds. `main` and `packages/runpane` are checked
 through their `tsconfig.check.json`, because TypeScript 7 has no
-`moduleResolution: node`; their own `typescript` 5.x still builds them, and
-editors use it. `pnpm typecheck:tsc` runs the previous checkers (TypeScript 7
+`moduleResolution: node`. `pnpm build:main` compiles with TypeScript 7 too
+(`main/tsconfig.build.json`); `typescript` 5.x still builds `packages/runpane`,
+and editors use it. `pnpm typecheck:tsc` runs the previous checkers (TypeScript 7
 through the `@typescript/native` alias, and 5.x for `main` and
 `packages/runpane`) when you want to compare. A new tsconfig joins the
 references in the root `tsconfig.check.json`. The repo root has no
