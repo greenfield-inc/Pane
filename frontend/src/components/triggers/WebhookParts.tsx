@@ -112,11 +112,12 @@ function AddressField({ at, action, autoFocus }: { at: WebhookAddress | null; ac
 }
 
 /** A saved webhook trigger's address, and a new one with a new secret. `status` is null until it is read. */
-export function SavedAddress({ place, id, from, status, secret, blocked, onSecret, onLink, onTurnOn, onError }: {
-  place: TriggerPlace; id: string; from: SessionWebhook['from']; status: SessionWebhookStatus | null; secret: string; blocked: boolean;
+export function SavedAddress({ place, id, from, on, status, secret, blocked, onSecret, onLink, onTurnOn, onError }: {
+  place: TriggerPlace; id: string; from: SessionWebhook['from']; on: boolean; status: SessionWebhookStatus | null; secret: string; blocked: boolean;
   onSecret: (secret: string) => void; onLink: (link: SessionWebhookLink) => void; onTurnOn: () => void; onError: (error: string | null) => void;
 }) {
-  const [asking, setAsking] = useState(false);
+  // A secret already typed is asked about still, as after Expand: Save would use it.
+  const [asking, setAsking] = useState(secret !== '');
   const [busy, setBusy] = useState(false);
   const renew = async () => {
     setBusy(true);
@@ -134,8 +135,8 @@ export function SavedAddress({ place, id, from, status, secret, blocked, onSecre
         <div className="needs-full-access flex flex-col gap-3">
           {from === 'signed' && <SenderSecret secret={secret} onSecret={onSecret} />}
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm text-text-secondary">
-            <p>{none ? 'It has no address on this computer yet.' : 'The old address stops working at once.'}</p>
-            {none ? <Button size="sm" variant="secondary" disabled={blocked} onClick={onTurnOn}>Create address</Button> : (
+            <p>{!none ? 'The old address stops working at once.' : on ? 'It has no address on this computer, so no call can come.' : 'It has no address on this computer. Turning it on makes one.'}</p>
+            {none ? <Button size="sm" variant="secondary" disabled={blocked} onClick={onTurnOn}>{on ? 'Create address' : 'Turn on'}</Button> : (
               <div className="flex items-center gap-2">
                 <Button size="sm" variant="secondary" autoFocus disabled={busy || secretTooShort(secret)} onClick={() => void renew()}>Make new</Button>
                 <Button size="sm" variant="ghost" onClick={() => { setAsking(false); onSecret(''); }}>Keep</Button>

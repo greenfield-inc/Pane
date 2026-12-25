@@ -24,7 +24,7 @@ const SAVE_DELAY_MS = 5_000;
 const READ_AGAIN_MS = 60_000;
 
 /** The Sessions a call can reach, as the Session manager keeps them. */
-export interface WebhookSessions {
+interface WebhookSessions {
   /** One trigger, with its Session; null for an archived or moving one. Called before a caller has signed anything, so it must cost little. */
   webhookTrigger(id: string): { sessionId: string; trigger: SessionTrigger } | null;
   /** The ids of every webhook trigger here, live or not: what may keep a secret. */
@@ -221,9 +221,7 @@ export class SessionWebhooks {
   /** A new address and secret for a trigger; the old ones stop at once. `typed`: the secret a sender made itself. */
   async renew(triggerId: string, webhook: SessionWebhook, typed?: string): Promise<SessionWebhookLink> {
     await this.ready();
-    const own = typed?.trim() || undefined;
-    const problem = own === undefined ? null : secretProblem(webhook.from, own);
-    if (problem) throw new PaneError('ERR_WEBHOOK_SECRET', `${problem} The secret was not saved.`, 'Show it in full at the sender and copy it again, or leave it empty and Pane makes one.');
+    const own = ownSecret(webhook, typed);
     const made = webhook.from === 'github' ? randomBytes(32).toString('hex') : `whsec_${randomBytes(32).toString('base64')}`;
     const link: Link = { from: webhook.from, address: randomBytes(32).toString('base64url'), secret: own ?? made };
     this.logOf(triggerId);
@@ -330,6 +328,14 @@ export class SessionWebhooks {
     fs.writeFileSync(temporary, `${JSON.stringify({ version: 1, triggers: Object.fromEntries(this.logs) })}\n`, { mode: 0o600 });
     fs.renameSync(temporary, this.deps.file);
   }
+}
+
+/** The secret a sender made itself, refused unless it is whole; undefined for none. */
+export function ownSecret(webhook: SessionWebhook, typed: string | undefined): string | undefined {
+  const own = typed?.trim() || undefined;
+  const problem = own === undefined ? null : secretProblem(webhook.from, own);
+  if (problem) throw new PaneError('ERR_WEBHOOK_SECRET', `${problem} The secret was not saved.`, 'Show it in full at the sender and copy it again, or leave it empty and Pane makes one.');
+  return own;
 }
 
 /** The line under Recent calls: which workflow and run, or that a call came. */

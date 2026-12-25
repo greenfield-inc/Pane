@@ -13,6 +13,9 @@ const BODY_MAX_PIECES = 10_000;
 /** What a body gets to start with; most of GitHub's fit in it. */
 const BODY_START_BYTES = 64 * 1024;
 
+/** A whole body's exact bytes, or why there is none. */
+type ReadBody = { bytes: Buffer } | { problem: string };
+
 export type WebhookReceiver = Pick<SessionWebhooks, 'has' | 'receive' | 'refuse'>;
 
 /**
@@ -49,13 +52,13 @@ export class WebhookRoute {
     // For a wrong address too, with the same limits, so nothing about the answer or its timing tells the two apart.
     const body = await this.readBody(request, address, real);
     let result = WEBHOOK_NOT_FOUND;
-    if (real && typeof body === 'string') this.receiver.refuse(address, body);
-    else if (real && typeof body !== 'string') result = await this.receiver.receive(address, request.headers, body);
+    if (real && 'problem' in body) this.receiver.refuse(address, body.problem);
+    else if (real && 'bytes' in body) result = await this.receiver.receive(address, request.headers, body.bytes);
     answer(request, response, result);
   }
 
-  /** The body's exact bytes, or why there is none. `keep` false throws them away. */
-  private readBody(request: IncomingMessage, address: string, keep: boolean): Promise<Buffer | string> {
+  /** `keep` false throws the bytes away. */
+  private readBody(request: IncomingMessage, address: string, keep: boolean): Promise<ReadBody> {
     return new Promise(resolve => {
       const reading = this.reading.get(address) ?? new Set();
       // The oldest makes room, so callers that never finish can't keep a real call out.
@@ -64,33 +67,34 @@ export class WebhookRoute {
       let body = Buffer.allocUnsafe(keep ? BODY_START_BYTES : 0);
       let bytes = 0;
       let pieces = 0;
-      const done = (result: Buffer | string) => {
+      const done = (result: ReadBody) => {
         // Once: a body that ended also closes, by when others may be read for this address.
-        if (!reading.delete(done)) return;
+        if (!reading.delete(cutOff)) return;
         clearTimeout(timer);
         request.off('data', onData);
         if (reading.size === 0) this.reading.delete(address);
         // Nothing else is read from a caller that was cut off.
-        if (typeof result === 'string') request.pause();
+        if ('problem' in result) request.pause();
         resolve(result);
       };
-      const timer = setTimeout(() => done('It took too long to arrive'), this.bodyTimeoutMs);
+      const cutOff = (problem: string) => done({ problem });
+      const timer = setTimeout(() => cutOff('It took too long to arrive'), this.bodyTimeoutMs);
       const onData = (chunk: Buffer) => {
         const start = bytes;
         bytes += chunk.length;
         pieces += 1;
-        if (bytes > WEBHOOK_BODY_MAX_BYTES) return done('Larger than 1 MB');
-        if (pieces > BODY_MAX_PIECES) return done('In too many pieces');
+        if (bytes > WEBHOOK_BODY_MAX_BYTES) return cutOff('Larger than 1 MB');
+        if (pieces > BODY_MAX_PIECES) return cutOff('In too many pieces');
         if (!keep) return;
         if (bytes > body.length) body = Buffer.concat([body], Math.min(WEBHOOK_BODY_MAX_BYTES, Math.max(bytes, 2 * body.length)));
         chunk.copy(body, start);
       };
-      reading.add(done);
+      reading.add(cutOff);
       this.reading.set(address, reading);
       request.on('data', onData);
-      request.once('end', () => done(body.subarray(0, bytes)));
-      request.once('error', () => done('It was cut off'));
-      request.once('close', () => done('It was cut off'));
+      request.once('end', () => done({ bytes: body.subarray(0, bytes) }));
+      request.once('error', () => cutOff('It was cut off'));
+      request.once('close', () => cutOff('It was cut off'));
     });
   }
 }

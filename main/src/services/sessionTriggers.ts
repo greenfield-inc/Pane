@@ -240,7 +240,9 @@ function sent(trigger: SessionTrigger, now: number, machine: string): SessionTri
 /** A webhook's run that went out while its trigger was paused or changed: it was sent after all, and what waits by now stays. */
 function sentMeanwhile(current: SessionTrigger, waiting: SessionTriggerWaiting, now: number, machine: string): SessionTrigger {
   const done = sent({ ...current, waiting, runs: current.runs.filter(run => run.at !== waiting.at) }, now, machine);
-  return { ...done, calledRunAt: new Date(now).toISOString(), ...(current.waiting && (done.enabled || current.waiting.manual) && { waiting: current.waiting }) };
+  const next = current.waiting && (done.enabled || current.waiting.manual) ? current.waiting : undefined;
+  const after = next?.after && new Date(Math.max(Date.parse(next.after), now + WEBHOOK_RUN_GAP_MS)).toISOString();
+  return { ...done, calledRunAt: new Date(now).toISOString(), ...(next && { waiting: { ...next, ...(after && { after }) } }) };
 }
 
 function sentRun(trigger: SessionTrigger, now: number, machine: string): SessionTrigger {

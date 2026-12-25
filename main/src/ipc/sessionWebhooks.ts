@@ -1,11 +1,11 @@
 import type { IpcMain } from 'electron';
-import { PaneError, paneErrorText } from '../../../shared/paneError';
+import { PaneError } from '../../../shared/paneError';
 import type { OrchestrationSessionSelector } from '../../../shared/types/orchestrationSession';
 import type { SessionTrigger } from '../../../shared/types/sessionTrigger';
 import type { SessionWebhook, SessionWebhookSaved } from '../../../shared/types/sessionWebhook';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
-import type { SessionWebhooks } from '../services/webhooks/sessionWebhooks';
+import { ownSecret, type SessionWebhooks } from '../services/webhooks/sessionWebhooks';
 import { decodeSelector, invokeSafely, saveTriggerSchema } from './orchestrationSessions';
 import type { AppServices } from './types';
 
@@ -33,9 +33,11 @@ export function registerSessionWebhookHandlers(ipcMain: Pick<IpcMain, 'handle'>,
     const { manager, webhooks } = parts();
     const selector = decodeSelector(value);
     const input = decodeBoundary(request, saveTriggerSchema);
-    const secret = decodeBoundary(typed, secretSchema)?.trim() || undefined;
     if (!input.webhook) throw new PaneError('ERR_TRIGGER_WEBHOOK', 'Say what the webhook trigger waits for. Nothing was saved.', 'Pick GitHub or another app.');
-    const wasOn = input.id !== undefined && (await manager.get(selector)).triggers?.find(item => item.id === input.id)?.enabled === true;
+    // Refused, where that can be told, before anything is saved: turning a stopped trigger on forgets why it had stopped.
+    const secret = ownSecret(input.webhook, decodeBoundary(typed, secretSchema));
+    const previous = input.id === undefined ? undefined : (await manager.get(selector)).triggers?.find(item => item.id === input.id);
+    if (previous && input.enabled && !secret) await webhooks.isReady(previous.id, input.webhook);
     const { trigger } = await manager.saveTrigger(selector, input, 'user', { window: true });
     const { webhook } = trigger;
     try {
@@ -45,7 +47,7 @@ export function registerSessionWebhookHandlers(ipcMain: Pick<IpcMain, 'handle'>,
     } catch (error) {
       // Its secret could not be kept: a new one is not left behind for the next try to add a second, and no other is left on without an address.
       if (!input.id) await manager.deleteTrigger(selector, trigger.id, 'user');
-      else if (trigger.enabled && !wasOn) await manager.saveTrigger(selector, { ...input, enabled: false }, 'user', { window: true });
+      else if (trigger.enabled && !previous?.enabled) await manager.saveTrigger(selector, { ...input, enabled: false }, 'user', { window: true });
       throw error;
     }
   }));

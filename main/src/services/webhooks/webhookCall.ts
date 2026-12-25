@@ -52,20 +52,21 @@ function standardKeys(secret: string): Buffer[] {
 }
 
 /**
- * Why a secret the person pasted can't be used. A sender's page may show dots in place of it; saved like that, the
- * key would be one that anyone can guess.
+ * Why a secret the person pasted can't be used. A sender's page may show dots, or a row of any one character, in
+ * place of it; saved like that, the key would be one that anyone can guess.
  */
 export function secretProblem(from: SessionWebhook['from'], secret: string): string | null {
   if (secret.length < WEBHOOK_SECRET_MIN_LENGTH) return `A webhook's secret needs at least ${WEBHOOK_SECRET_MIN_LENGTH} characters.`;
   const encoded = from === 'signed' ? STANDARD_SECRET.exec(secret)?.[1] : undefined;
-  const whole = /^[\x20-\x7e]+$/.test(secret) && new Set(secret).size >= 6
+  const key = encoded ?? secret;
+  const whole = /^[\x20-\x7e]+$/.test(secret) && new Set(key).size >= 6 && !/(.)\1{7}/.test(key)
     && (encoded === undefined || (BASE64.test(encoded) && Buffer.from(encoded, 'base64').length >= WEBHOOK_SECRET_MIN_LENGTH));
   return whole ? null : 'This is not a whole secret; part of it looks hidden.';
 }
 
 /** One header's value; '' when it is missing. Node joins a repeated one with commas, which then matches nothing. */
 function single(value: string | string[] | undefined): string {
-  return typeof value === 'string' ? value.trim() : '';
+  return Array.isArray(value) ? '' : (value ?? '').trim();
 }
 
 /** What a signed call says, against what the trigger waits for. Reads only the body and the headers that were signed. */
@@ -172,14 +173,14 @@ function ageProblem(at: number, now: number, maxAge: number, maxAhead = MAX_AHEA
 function fieldValue(call: JsonObject, path: string): string {
   let current: JsonValue | undefined = call;
   for (const key of path.split('.')) {
-    if (current === null || typeof current !== 'object' || !Object.hasOwn(current, key)) return '(not in the call)';
+    if (!(current instanceof Object) || !Object.hasOwn(current, key)) return '(not in the call)';
     // SAFETY: the check above found `key` on this object or list.
     current = (current as JsonObject)[key];
   }
-  if (typeof current === 'string') return outsideValue(current);
+  if (current instanceof Object) return '(more than one value)';
   // JSON.parse rounds a larger whole number, and a rounded id names something else.
-  if (typeof current === 'number' && Number.isInteger(current) && !Number.isSafeInteger(current)) return '(a number too large to read)';
-  return current !== null && typeof current === 'object' ? '(more than one value)' : String(current);
+  if (Number.isInteger(current) && !Number.isSafeInteger(current)) return '(a number too large to read)';
+  return outsideValue(String(current));
 }
 
 /**
@@ -187,7 +188,7 @@ function fieldValue(call: JsonObject, path: string): string {
  * tags, variation selectors, private use) go: they can carry words a person reading the chat would miss.
  */
 export function outsideValue(text: string): string {
-  const line = text.replace(/\s+/gu, ' ').replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\u115F\u1160\u17B4\u17B5\u3164\uFFA0\u034F\u180B-\u180F\u2800\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]/gu, '').trim();
+  const line = text.replace(/\s+/gu, ' ').replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\u115F\u1160\u3164\uFFA0\u2800]|\p{Variation_Selector}|\u034F|\u17B4|\u17B5/gu, '').trim();
   const characters = [...line];
   return characters.length <= WEBHOOK_VALUE_MAX_LENGTH ? line : `${characters.slice(0, WEBHOOK_VALUE_MAX_LENGTH - 1).join('')}…`;
 }

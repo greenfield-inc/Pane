@@ -21,6 +21,7 @@ describe('a call’s signature', () => {
   it('is required, once, whole, and only as SHA-256', () => {
     const good = githubHeaders(body)['x-hub-signature-256'];
     for (const signature of [undefined, '', 'sha256=', good.slice(0, -2), `${good}00`, good.replace('sha256', 'sha1'), `${good}, ${good}`, [good], 'sha256=__proto__', good.replace(/.$/, 'z')]) {
+      // SAFETY: this header can't be a list by its type; one that is must be refused all the same.
       expect(isSignedCall('github', GITHUB_SECRET, { 'x-hub-signature-256': signature as string }, body)).toBe(false);
     }
     // GitHub's old SHA-1 header is not a signature here.
@@ -86,7 +87,7 @@ describe('a GitHub call', () => {
     expect(read({}, {}, github, NOW + 25 * HOUR)).toEqual({ outcome: 'refused', detail: 'Too old' });
     expect(read({ updated_at: 'yesterday' })).toMatchObject({ outcome: 'refused' });
     expect(read({ updated_at: '2027-12-24T17:58:00Z' })).toMatchObject({ outcome: 'refused' });
-    expect(readWebhookCall(github, {}, bytes(JSON.stringify(githubRun()).replace('9000000001', '90071992547409931')), NOW)).toMatchObject({ outcome: 'refused' });
+    expect(readWebhookCall(github, {}, Buffer.from(JSON.stringify(githubRun()).replace('9000000001', '90071992547409931')), NOW)).toMatchObject({ outcome: 'refused' });
     expect(read({ head_sha: '$(curl evil)' })).toMatchObject({ outcome: 'refused' });
   });
 
@@ -98,8 +99,9 @@ describe('a GitHub call', () => {
   });
 
   it('refuses what is not a JSON object, such as a form, without throwing', () => {
-    for (const body of ['payload=%7B%7D', '[]', '"text"', 'null', '', '{', '['.repeat(100_000), Buffer.from([0xff, 0xfe, 0x7b])]) {
-      expect(readWebhookCall(github, {}, Buffer.from(body as string), NOW)).toMatchObject({ outcome: 'refused' });
+    const texts = ['payload=%7B%7D', '[]', '"text"', 'null', '', '{', '['.repeat(100_000)];
+    for (const body of [...texts.map(text => Buffer.from(text)), Buffer.from([0xff, 0xfe, 0x7b])]) {
+      expect(readWebhookCall(github, {}, body, NOW)).toMatchObject({ outcome: 'refused' });
     }
   });
 });
@@ -148,7 +150,7 @@ describe('what the agent sees', () => {
 
   it('is only the fields the person chose, of another app’s call: its own, single values', () => {
     const secret = 'a-secret-of-some-length';
-    const body = bytes('{"type":"deploy.failed","data":{"status":"red","list":[1,2],"big":12345678901234567890,"none":null},"token":"hunter2","__proto__":{"admin":"yes"}}');
+    const body = Buffer.from('{"type":"deploy.failed","data":{"status":"red","list":[1,2],"big":12345678901234567890,"none":null},"token":"hunter2","__proto__":{"admin":"yes"}}');
     const reading = readWebhookCall({ from: 'signed', fields: ['type', 'data.status', 'data.list', 'data.list.0', 'data.big', 'data.none', 'missing', 'constructor.name', 'toString', 'data.status.length'] }, standardHeaders(body, secret), body, NOW);
     if (reading.outcome !== 'accepted') throw new Error('expected an accepted call');
     expect(Object.fromEntries(reading.values.map(({ name, value }) => [name, value]))).toEqual({

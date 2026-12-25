@@ -139,7 +139,8 @@ describe('a webhook trigger', () => {
   });
 
   it('keeps a call that comes while its agent is found busy or is told to compact', async () => {
-    for (const [fields, answer] of [[{}, { state: 'busy' }], [{ compact: true }, { state: 'sent' }]] as Array<[Partial<SessionTrigger>, TriggerSend]>) {
+    const cases: Array<[Partial<SessionTrigger>, TriggerSend]> = [[{}, { state: 'busy' }], [{ compact: true }, { state: 'sent' }]];
+    for (const [fields, answer] of cases) {
       let settle: (send: TriggerSend) => void = () => undefined;
       const { session, sent, pass } = setupRunner([hook({ ...fields, waiting: { at: iso(at(15, 7, 29)), calls: [call('1')] } })], [new Promise<TriggerSend>(resolve => { settle = resolve; })]);
       const first = pass();
@@ -186,8 +187,11 @@ describe('a webhook trigger', () => {
       fixture.session.triggers = fixture.session.triggers.map(change);
       expect(fixture.session.triggers[0]).toMatchObject({ runs: [{ status: 'skipped' }] });
       expect(fixture.session.triggers[0].waiting).toBeUndefined();
+      // A call for what it waits for now: its run keeps the gap too.
+      if (fixture.session.triggers[0].enabled) fixture.session.triggers = fixture.session.triggers.map(item => withWebhookCall(item, call('2'), at(15, 7, 30)));
       settle({ state: 'sent' });
       await pass;
+      if (fixture.session.triggers[0].enabled) expect(fixture.session.triggers[0].waiting).toEqual({ at: iso(at(15, 7, 30)), after: iso(at(15, 7, 40)), calls: [call('2')] });
       expect(fixture.session.triggers[0]).toMatchObject({ calledRunAt: iso(at(15, 7, 30)), sentRuns: 1, runs: [{ at: iso(at(15, 7, 29)), status: 'ok' }] });
       expect(fixture.session.triggers[0].runs).toHaveLength(1);
     }

@@ -30,4 +30,4 @@ export function standardHeaders(body: Buffer, secret: string, id = 'msg_1', at =
   return { 'webhook-id': id, 'webhook-timestamp': time, 'webhook-signature': `v1,${createHmac('sha256', key).update(`${id}.${time}.`).update(body).digest('base64')}` };
 }
 
-export const bytes = (value: JsonObject | string) => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value));
+export const bytes = (value: JsonObject) => Buffer.from(JSON.stringify(value));

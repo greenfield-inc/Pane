@@ -1,6 +1,7 @@
 import { SessionTimers } from './sessionTimers';
 import { stoppedTrigger, takeDue } from './sessionTriggers';
 import { triggerUnseen } from '../../../shared/types/sessionTrigger';
+import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
 import type { SessionWebhook } from '../../../shared/types/sessionWebhook';
 
 const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
@@ -3718,7 +3719,7 @@ describe('OrchestrationSessionManager', () => {
     const { trigger } = await fixture.manager.saveTrigger(selector, { ...input, enabled: false, why: 'You asked me to watch CI.' }, 'agent');
     expect(trigger).toMatchObject({ enabled: false, webhook, setBy: { by: 'agent', why: 'You asked me to watch CI.' } });
     const { id } = trigger;
-    const save = (fields: object, source: 'agent' | 'user' = 'user') => fixture.manager.saveTrigger(selector, { ...input, id, ...fields }, source);
+    const save = (fields: Partial<SessionTriggerInput>, source: 'agent' | 'user' = 'user') => fixture.manager.saveTrigger(selector, { ...input, id, ...fields }, source);
 
     // Its own proposal can't be turned on by the agent, nor can a time trigger become a webhook one.
     for (const source of ['agent', 'user'] as const) await expect(save({}, source)).rejects.toMatchObject(refused);

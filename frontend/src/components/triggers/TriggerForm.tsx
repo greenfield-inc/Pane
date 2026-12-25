@@ -330,7 +330,7 @@ export function TriggerForm({ session, place, trigger, host, expanded, secret, o
             </p>
           )}
           {hasAddress && trigger?.webhook && (
-            <SavedAddress place={place} id={trigger.id} from={trigger.webhook.from} status={status} secret={secret} blocked={blocked} onSecret={next => onOnce({ secret: next })} onError={setError} onLink={link => showLink(link, trigger.enabled)} onTurnOn={() => void save(true)} />
+            <SavedAddress place={place} id={trigger.id} from={trigger.webhook.from} on={trigger.enabled} status={status} secret={secret} blocked={blocked} onSecret={next => onOnce({ secret: next })} onError={setError} onLink={link => showLink(link, trigger.enabled)} onTurnOn={() => void save(true)} />
           )}
 
           {canCompact && (

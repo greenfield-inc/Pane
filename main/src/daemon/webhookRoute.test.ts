@@ -31,7 +31,7 @@ function memorySecrets(): SecretValueBackend & { saved: Map<string, string> } {
   const saved = new Map<string, string>();
   return {
     saved,
-    storage: () => 'file' as ReturnType<SecretValueBackend['storage']>,
+    storage: () => ({ kind: 'file', encrypted: true }),
     read: async key => { const value = saved.get(key); if (value === undefined) throw new Error('missing'); return value; },
     write: async (key, value) => { saved.set(key, value); },
     remove: async key => { saved.delete(key); },
@@ -124,8 +124,8 @@ describe('an address that leaked', () => {
     ];
     for (const answer of answers) expect(answerOf(answer)).toEqual(NOT_FOUND);
     // The same headers too: nothing tells a real address from a made-up one.
-    const shape = ({ headers }: { headers: http.IncomingHttpHeaders }) => Object.keys(headers).sort();
-    expect(shape(answers[1])).toEqual(shape(answers[2]));
+    const headerNames = ({ headers }: { headers: http.IncomingHttpHeaders }) => Object.keys(headers).sort();
+    expect(headerNames(answers[1])).toEqual(headerNames(answers[2]));
     expect(answers[1].headers['access-control-allow-origin']).toBeUndefined();
     expect(at.trigger().waiting).toBeUndefined();
   });
@@ -369,7 +369,7 @@ describe('the secret', () => {
     expect(await webhooks.renew('t9', GITHUB, 'a-long-enough-secret')).toEqual({ address: null, unreachable: 'Off' });
     // Dots shown in place of a secret would be saved as a key that anyone can guess, or as none at all.
     const signed: SessionWebhook = { from: 'signed', fields: [] };
-    for (const hidden of ['•'.repeat(20), '*'.repeat(32), `whsec_${'•'.repeat(20)}`, 'whsec_MfKQ************', 'whsec_c2hvcnQ=', 'whsec_not base64 at all!!']) {
+    for (const hidden of ['•'.repeat(20), '*'.repeat(32), `whsec_${'•'.repeat(20)}`, `whsec_${'x'.repeat(32)}`, `v1,whsec_${'0'.repeat(32)}`, `sk_live_${'*'.repeat(24)}`, 'whsec_MfKQ************', 'whsec_c2hvcnQ=', 'whsec_not base64 at all!!']) {
       await expect(webhooks.renew('t9', signed, hidden)).rejects.toMatchObject({ code: 'ERR_WEBHOOK_SECRET', message: expect.not.stringContaining(hidden) });
     }
     expect(await webhooks.renew('t9', signed, 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw')).toEqual({ address: null, unreachable: 'Off' });

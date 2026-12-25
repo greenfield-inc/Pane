@@ -11790,7 +11790,7 @@ describe('runpane sessions add-trigger and stop-trigger', () => {
     // SAFETY: This command calls only the manager methods supplied here.
     const manager = { get: vi.fn(async () => record), todoSessionOfPanel: () => ({ sessionId: 's1' }), saveTrigger } as never;
     const registry = createRegistry(createServices({ orchestrationSessionManager: manager }));
-    const add = (fields: object) => registry.invoke('runpane:sessions:add-trigger', [{ sessionId: 's1', name: 'ci-on-main', github: 'octo-org/example-app', message: 'Find why CI failed.', ...fields }]);
+    const add = (fields: { callerPanelId?: string; cron?: string }) => registry.invoke('runpane:sessions:add-trigger', [{ sessionId: 's1', name: 'ci-on-main', github: 'octo-org/example-app', message: 'Find why CI failed.', ...fields }]);
 
     for (const caller of [{ callerPanelId: 'p1' }, {}]) {
       await expect(add(caller)).resolves.toMatchObject({ message: expect.stringContaining('off until the person turns it on') });

@@ -4659,10 +4659,10 @@ test('a webhook without an address here gets one as it is turned on, and Save ke
   const rows = page.getByRole('dialog', { name: 'Triggers' }).getByTestId('trigger-row');
   const form = page.getByRole('dialog', { name: 'Edit trigger' });
 
-  // As after a move here: the button turns it on, so what the next screen says to expect is so.
+  // As after a move here.
   await rows.nth(0).getByRole('button', { name: /^CI broke on main/ }).click();
-  await expect(form).toContainText('It has no address on this computer yet.');
-  await form.getByRole('button', { name: 'Create address' }).click();
+  await expect(form).toContainText('It has no address on this computer. Turning it on makes one.');
+  await form.getByRole('button', { name: 'Turn on' }).click();
   const github = page.getByRole('dialog', { name: 'Connect GitHub' });
   await expect(github.getByRole('textbox', { name: 'Secret' })).toBeVisible();
   await expect(github).not.toContainText('paused');
@@ -4678,11 +4678,15 @@ test('a webhook without an address here gets one as it is turned on, and Save ke
   await expect(sender).toContainText('This trigger is paused, so every call is refused until you turn it on.');
   await page.getByRole('button', { name: 'Done' }).click();
 
-  // Typed, then Save instead of Make new: the secret is not dropped.
+  // Typed, then Save instead of Make new: the secret is not dropped, and it stays in sight until then.
   await rows.nth(1).getByRole('button', { name: /^New order/ }).click();
   await form.getByRole('button', { name: 'New address and secret' }).click();
   await form.getByLabel('The sender’s secret').fill('a new made-up secret of the sender');
-  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await form.getByRole('button', { name: /^Expand/ }).click();
+  const expanded = page.getByRole('region', { name: 'Trigger, expanded' });
+  await expect(expanded.getByLabel('The sender’s secret')).toHaveValue('a new made-up secret of the sender');
+  await expect(expanded).toContainText('The old address stops working at once.');
+  await expanded.getByRole('button', { name: 'Save', exact: true }).click();
   expect((await triggerSaves(page)).at(-1)).toEqual(['save-webhook', expect.objectContaining({ id: 'w1', enabled: false }), 'a new made-up secret of the sender']);
 });
 
