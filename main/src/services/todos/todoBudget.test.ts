@@ -70,10 +70,10 @@ describe('to-dos size budget', () => {
       now += 61_000;
       const start = performance.now();
       await supervisor.supervisorPass();
-      console.log("ONE", (performance.now() - start).toFixed(2), db.prepare("select total_changes() n").get());
+      require("fs").appendFileSync(process.env.PROBE_FILE ?? "probe.txt", ` ${(performance.now() - start).toFixed(2)}/${JSON.stringify(db.prepare("select total_changes() n").get())}`);
       fastest = Math.min(fastest, performance.now() - start);
     }
-    console.log("PASS_MS", fastest);
+    require("fs").appendFileSync(process.env.PROBE_FILE ?? "probe.txt", ` fastest ${fastest.toFixed(2)}\n`);
     expect(fastest).toBeLessThan(20);
   });
 });

@@ -24,18 +24,18 @@ jobs:
       run: |
         bash probe/burn.sh
         for i in $(seq 1 25); do
-          pnpm --filter main exec vitest run src/services/todos/todoBudget.test.ts 2>&1 | grep -E "ONE|PASS_MS" | tr '\n' ' ' || true
-          echo
+          PROBE_FILE="$GITHUB_WORKSPACE/budget.txt" pnpm --filter main exec vitest run src/services/todos/todoBudget.test.ts > /dev/null 2>&1 || true
         done
+        cat budget.txt
 
   previews:
-    name: Previews (${{ matrix.code }})
+    name: Previews (${{ matrix.copy }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        code: [old, new]
+        copy: [1, 2, 3, 4]
     steps:
     - uses: actions/checkout@v7
     - uses: ./.github/actions/setup-pnpm
@@ -47,36 +47,10 @@ jobs:
         electron_dir="$(dirname "$(node -p "require('electron')")")"
         sudo chown root "${electron_dir}/chrome-sandbox"
         sudo chmod 4755 "${electron_dir}/chrome-sandbox"
-    - if: matrix.code == 'old'
-      run: cp probe/old/drawPage.ts main/src/services/filePreviews/drawPage.ts
     - run: pnpm build:main
-    - name: Draw pages on an idle, then a busy machine
+    - name: Draw a page after one that never finishes
       run: |
-        timeout 200 xvfb-run -a pnpm exec electron probe/previews.cjs 200 2>&1 | grep -E "PROBE|rror" | head
-        bash probe/burn.sh
-        timeout 400 xvfb-run -a pnpm exec electron probe/previews.cjs 400 2>&1 | grep -E "PROBE|rror" | head
-
-  focus:
-    name: Focus (${{ matrix.code }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        code: [old, new]
-    steps:
-    - uses: actions/checkout@v7
-    - uses: ./.github/actions/setup-pnpm
-    - run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/native' --filter '!@pane/glasses'
-    - uses: ./.github/actions/playwright-browsers
-    - if: matrix.code == 'old'
-      run: cp probe/old/terminalActivationFocus.ts probe/old/TerminalPanel.tsx frontend/src/components/panels/
-    - name: The two held-terminal tests, ten times each
-      run: |
-        pnpm exec playwright test --config=playwright.ci.minimal.config.ts tests/orchestration-sessions.spec.ts -g "still loading stays" --repeat-each=10 --retries=0 2>&1 | grep -vE "WebServer" | tail -40 || true
-        pnpm exec playwright test --config=playwright.ci.stabilizing.config.ts tests/tab-popover.spec.ts -g "still loading stays" --repeat-each=10 --retries=0 2>&1 | grep -vE "WebServer" | tail -40 || true
-    - name: The two tests that failed by chance, on a busy machine
-      run: |
-        bash probe/burn.sh
-        pnpm exec playwright test --config=playwright.ci.minimal.config.ts tests/orchestration-sessions.spec.ts -g "renamed from their right-click" --repeat-each=40 --retries=0 2>&1 | grep -vE "WebServer" | tail -12 || true
-        pnpm exec playwright test --config=playwright.ci.stabilizing.config.ts tests/tab-popover.spec.ts -g "custom profiles keep their names" --repeat-each=40 --retries=0 2>&1 | grep -vE "WebServer" | tail -12 || true
+        for n in 1 2 3; do
+          (timeout 660 xvfb-run -a pnpm exec electron probe/previews.cjs --user-data-dir="$RUNNER_TEMP/p$n" 120 2>&1 | grep -E "PROBE" | sed "s/^/$n /") &
+        done
+        wait

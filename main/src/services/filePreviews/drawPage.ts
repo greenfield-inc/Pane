@@ -91,13 +91,19 @@ async function capture(contents: WebContents, url: string, dark: boolean): Promi
    */
   const nextFrame = (accept: (pixels: Buffer) => boolean, later: (pixels: Buffer) => boolean = () => false) => new Promise<{ tile: NativeImage; pixels: Buffer }>((resolve) => {
     let timer: NodeJS.Timeout | undefined;
-    const look = (_event: Event, _dirty: Rectangle, frame: NativeImage) => {
+    const began = Date.now();
+    const look = (_event: Event, dirty: Rectangle, frame: NativeImage) => {
       const tile = frame.crop({ x: 0, y: 0, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT });
       const pixels = tile.toBitmap();
       if (!accept(pixels)) return;
       clearTimeout(timer);
       const finish = () => { contents.off('paint', look); resolve({ tile, pixels }); };
-      if (later(pixels)) timer = setTimeout(finish, COVER_LEFT_MS);
+      const left = later(pixels);
+      let share = 0;
+      for (let index = 0; index < pixels.length; index += 4) if (pixels[index] > 250 && pixels[index + 1] < 5 && pixels[index + 2] > 250) share += 1;
+      const last = pixels.length - 4;
+      if (left || timer) console.log('PROBE frame', JSON.stringify({ left, coverPercent: Math.round(share / pixels.length * 400), corner: [pixels[last + 2], pixels[last + 1], pixels[last]], dirty, ms: Date.now() - began }));
+      if (left) timer = setTimeout(finish, COVER_LEFT_MS);
       else finish();
     };
     contents.on('paint', look);
