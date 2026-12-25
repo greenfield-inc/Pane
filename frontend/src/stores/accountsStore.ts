@@ -67,8 +67,6 @@ let computer = 0;
 const askedAt = new Map<AccountId, number>();
 /** Just over the time main keeps an answer, so asking again gets a new one before the last is too old to show. */
 const ASK_AGAIN_MS = 5.5 * 60_000;
-/** Several chats stop within seconds of each other when an account runs out: one new answer does for all of them. */
-const SAME_STOP_MS = 30_000;
 
 export const useAccountsStore = create<AccountsState>((set, get) => ({
   accounts: [],
@@ -86,8 +84,12 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
     const stopped = await accountsAnswer(window.electronAPI?.accounts?.stopped?.()).catch((): StoppedSession[] => []);
     if (asked !== computer) return;
     set({ stopped });
-    // An answer from before the stop still says there is some left.
-    const old = new Set(stopped.filter(({ account, at }) => Date.parse(at) - (askedAt.get(account) ?? Infinity) > SAME_STOP_MS).map(({ account }) => account));
+    // An answer from before an account ran out still says there is some left. One new answer does for every chat that stopped with it.
+    const ranOut = new Map<AccountId, number>();
+    for (const { account, at, resetsAt } of stopped) {
+      if (resetsAt === undefined || Date.parse(resetsAt) > Date.now()) ranOut.set(account, Math.min(ranOut.get(account) ?? Infinity, Date.parse(at)));
+    }
+    const old = new Set([...ranOut].filter(([id, at]) => (askedAt.get(id) ?? Infinity) < at).map(([id]) => id));
     if (old.size > 0) void get().loadStatuses(account => old.has(account.id));
   },
   load: async () => {
