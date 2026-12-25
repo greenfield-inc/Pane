@@ -4,7 +4,10 @@ import { expect, it, vi } from 'vitest';
 
 import { miniReact, textOf } from '@/testing/miniReact';
 
+import type { LinkPlace } from './LinkPane';
+
 const opened = vi.hoisted(() => [] as string[]);
+const phone = vi.hoisted(() => ({ readOnly: false, did: [] as unknown[] }));
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({
   Dimensions: { get: () => ({ width: 390 }) }, Image: 'Image', Linking: { openURL: (url: string) => { opened.push(url); return Promise.resolve(); } }, Platform: { OS: 'ios', select: (by: { ios?: unknown }) => by.ios },
@@ -18,13 +21,21 @@ vi.mock('@jsamr/counter-style/presets/disc', () => ({}));
 vi.mock('react-native-marked', async () => ({ Renderer: (await vi.importActual<{ default: unknown }>('react-native-marked/src/lib/Renderer')).default }));
 vi.mock('expo-clipboard', () => ({}));
 vi.mock('expo-linking', () => ({}));
-vi.mock('@/daemon', () => ({ useInvokeMutation: () => ({}), useReadOnlyHost: () => false }));
+vi.mock('expo-router', () => ({ router: { push: (to: { params: unknown }) => phone.did.push(['go', to.params]) } }));
+vi.mock('@/daemon', () => ({
+  useDaemon: () => ({ profile: { label: 'Studio' } }), useReadOnlyHost: () => phone.readOnly,
+  useInvokeMutation: () => ({ mutate: ([request]: [{ paneId: string; url: string }], { onSuccess }: { onSuccess: (tab: object) => void }) => {
+    phone.did.push(['open', request.paneId, request.url]);
+    onSuccess({ paneId: request.paneId, panelId: 'tab-1' });
+  } }),
+}));
 vi.mock('@/features/approvals/ApprovalMentions', () => ({ ApprovalMentions: { value: null } }));
 vi.mock('@/features/share/share', () => ({}));
 vi.mock('@/theme', () => ({ useTheme: () => ({ uiScale: 1, colors: {} }) }));
-vi.mock('@/ui', () => ({ SelectableText: 'SelectableText' }));
+vi.mock('@/ui', () => ({ SelectableText: 'SelectableText', toastFailure: (_title: string, why: string) => phone.did.push(['why', why]) }));
 
 const { useLinkRenderer } = await import('./LinkMenu');
+const { LinkPane } = await import('./LinkPane');
 const { default: Parser } = await vi.importActual<{ default: new (options: object) => { parse(tokens: unknown): unknown[] } }>('react-native-marked/src/lib/Parser');
 // SAFETY: the library's own copy of its parser, which the app doesn't depend on itself.
 const { lexer } = createRequire(createRequire(import.meta.url).resolve('react-native-marked/package.json'))('marked') as { lexer(text: string): unknown };
@@ -76,4 +87,22 @@ it('leaves a Pane’s own Markdown as it was', () => {
   const found = elements(PAGE, false);
   expect(pictures(found)).toHaveLength(5);
   expect(press(found)).toContain('tel:1');
+});
+
+it('opens a page on the computer in the Pane its link sits in, or says why it can’t, and never hands it to the phone', () => {
+  const tap = (place: LinkPlace | undefined, readOnly = false) => {
+    Object.assign(phone, { readOnly, did: [] });
+    // SAFETY: miniReact reads a context's value off the context itself.
+    (LinkPane as unknown as { value: LinkPlace | undefined }).value = place;
+    expect(press(elements('[app](http://localhost:5173/a)', false))).toEqual([]);
+    expect(press(elements('[![shot](https://example.com/s.png)](http://127.0.0.1:3000/)', false))).toEqual([]);
+    return phone.did;
+  };
+  expect(tap({ paneId: 'p1', follows: true })).toEqual([['open', 'p1', 'http://localhost:5173/a'], ['open', 'p1', 'http://127.0.0.1:3000/']]);
+  // Off that Pane's screen the phone goes to the tab.
+  expect(tap({ paneId: 'p1' })).toContainEqual(['go', { paneId: 'p1', panelId: 'tab-1' }]);
+  const refused = (why: string) => [['why', expect.stringContaining(why)], ['why', expect.stringContaining(why)]];
+  expect(tap(undefined)).toEqual(refused('isn’t in one'));
+  expect(tap({ elsewhere: 'Mini' })).toEqual(refused('Connect this phone to Mini'));
+  expect(tap({ paneId: 'p1' }, true)).toEqual(refused('can only view Studio'));
 });

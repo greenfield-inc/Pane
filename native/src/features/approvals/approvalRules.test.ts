@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { activityLines, offlineWaiting, questionStep, rowAnswers, rowCommand, sentAnswers } from './approvalRules';
+import { activityLines, offlineWaiting, questionStep, rowAnswers, rowCommand, sentAnswers, submittedAsItStands } from './approvalRules';
 
 const item = (extra: Partial<NotifyItem> = {}): NotifyItem => ({
   id: 'q', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1_000, source: { name: 'worker', agent: 'Claude' }, choices: [{ label: 'Ship', recommended: true }, { label: 'Wait' }], ...extra,
@@ -34,6 +34,16 @@ describe('questionStep', () => {
     expect(questionStep(asked(true, true, true), 0)).toEqual({ kind: 'send' });
     expect(questionStep(asked(false), 0)).toEqual({ kind: 'send' });
   });
+});
+
+it('leaves a submission with its agent until there is something new to submit or the agent can’t answer', () => {
+  const words = { id: 't1', text: 'Is CI green?', at: 1, submitted: true as const, picks: ['Merge'], state: 'delivered' as const };
+  const submitted = item({ takesComments: true, talk: [words], reply: { id: 't1', text: words.text, at: 1, state: 'question', picks: ['Merge'] } });
+  expect(submittedAsItStands(submitted, ['Merge'], '')).toBe(true);
+  expect(submittedAsItStands(submitted, ['Wait'], '')).toBe(false);
+  expect(submittedAsItStands(submitted, ['Merge'], 'Also')).toBe(false);
+  expect(submittedAsItStands({ ...submitted, talk: [{ ...words, state: 'unread' }] }, ['Merge'], '')).toBe(false);
+  expect(submittedAsItStands({ ...submitted, readyAgain: 2 }, ['Merge'], '')).toBe(false);
 });
 
 describe('sentAnswers', () => {
@@ -68,8 +78,15 @@ describe('activityLines', () => {
       version: 2,
       context: 'New context',
       versions: [{ version: 1, title: 'Ship it?', context: 'First context', at: 1_000 }],
-      revision: { asked: 'Is staging up?', whatChanged: ['Staging is up', ''], by: 'worker', at: 5_000 },
-    }))).toEqual(['worker Asked: First context', 'you: Is staging up?', 'worker Updated: Staging is up']);
+      revision: { asked: 'Is staging up?', replied: 'staging up?', whatChanged: ['Staging is up', ''], by: 'worker', at: 5_000 },
+    }))).toEqual(['worker Asked: First context', 'you: staging up?', 'worker Updated: Staging is up']);
+    // Pane has no words of the person's: the asker's wording isn't theirs.
+    expect(said(item({ version: 2, revision: { asked: 'Is staging up?', whatChanged: ['Staging is up'], by: 'worker', at: 5_000 } }))).toEqual(['worker Updated: On your question, as the agent put it: Is staging up?\nStaging is up']);
+  });
+
+  it('drops the marks from an agent’s answer and none from the person’s words', () => {
+    const talk = [{ id: 'a', text: '**Why?**', at: 2_000 }, { id: 'b', text: '**Because** of `a_b`', by: 'worker', at: 3_000 }];
+    expect(said(item({ talk })).slice(1)).toEqual(['you: **Why?**', 'Claude Replied: Because of a_b']);
   });
 
   it('shows a reply still being read, then who answered', () => {

@@ -22,7 +22,8 @@ vi.mock('react-native-reanimated-table', () => ({ Cell: 'Cell', Table: 'Table', 
 vi.mock('@jsamr/react-native-li', () => ({ MarkedListItem: 'MarkedListItem', useMarkedList: () => ({}) }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: () => Promise.resolve() }));
 vi.mock('expo-linking', () => ({ openURL: () => Promise.resolve() }));
-vi.mock('@/daemon', () => ({ useInvokeMutation: () => ({ mutate: () => undefined }), useReadOnlyHost: () => false }));
+vi.mock('expo-router', () => ({ router: {} }));
+vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { label: 'Studio' } }), useInvokeMutation: () => ({ mutate: () => undefined }), useReadOnlyHost: () => false }));
 vi.mock('@/features/approvals/ApprovalMentions', () => ({ ApprovalMentions: {} }));
 vi.mock('@/features/share/share', () => ({ shareText: () => undefined }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ colors: { accentText: 'blue' } }) }));

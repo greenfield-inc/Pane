@@ -18,17 +18,25 @@ vi.mock('@/features/notify/hooks', () => ({
   useMachineNotifyCommand: (machine: { id: string } | null, taken: () => void) => ({ isPending: false, mutateAsync: ([command]: [unknown]) => { phone.by.push(String(machine?.id)); phone.sent.push(command); return phone.send(taken); } }),
   useUndoAnswer: (machine: { id: string } | null) => ({ isPending: false, mutateAsync: (id: string) => { phone.undone.push([machine?.id, id]); return phone.undo(); } }),
 }));
+const box = vi.hoisted(() => ({ picks: [] as string[], text: '' }));
+vi.mock('@/features/notify/replyDrafts', () => ({ carried: (_item: unknown, draft: unknown) => draft, draftOf: () => box, setBoxText: (_card: string, _box: string, text: string) => { box.text = text; } }));
 vi.mock('@/ui', () => ({ toastFailure: (what: string, _error: unknown, duration?: number) => { phone.failures.push(what); phone.stays.push(duration); } }));
 vi.mock('@/ui/toast', () => ({ showToast: (toast: Shown) => phone.shown.push(toast), dismissToast: (id: number) => void phone.dismissed.push(id) }));
 
+vi.mock('./commentsGoing', async importOriginal => {
+  const real = await importOriginal<typeof import('./commentsGoing')>();
+  return { ...real, useCommentGoing: real.commentGoing };
+});
+
 const { useSendAnswer } = await import('./useSendAnswer');
+const { useCommentsGoing } = await import('./commentsGoing');
 
 const item: NotifyItem = { id: 'q1', ui: 'approve', title: 'Run it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
 const clear = vi.fn();
 // SAFETY: sending reads the draft and clears it, nothing else.
 const reply = { read: () => ({ answer: { picks: ['Approve'] }, sent: { picks: ['Approve'], text: '' } }), clear } as unknown as ApprovalReply;
 
-beforeEach(() => { Object.assign(phone, { failures: [], dismissed: [], shown: [], undone: [], by: [], sent: [], stays: [], undo: () => Promise.resolve() }); clear.mockClear(); spoken.length = 0; seen.undo = false; seen.state = undefined; seen.on = undefined; });
+beforeEach(() => { Object.assign(phone, { failures: [], dismissed: [], shown: [], undone: [], by: [], sent: [], stays: [], undo: () => Promise.resolve() }); clear.mockClear(); useCommentsGoing.setState({}, true); spoken.length = 0; seen.undo = false; seen.state = undefined; seen.on = undefined; });
 afterEach(() => { useSendAnswer(item, reply).undo(); useSendAnswer({ ...item, id: 'q2' }, reply).undo(); vi.useRealTimers(); });
 
 it('does not say an answer failed when the connection dropped before the computer confirmed it', async () => {
@@ -135,4 +143,81 @@ it('closes “Couldn’t undo” by itself, unless the Undo may have arrived', a
   await vi.waitFor(() => expect(phone.stays).toEqual([6_000, undefined]));
   expect(phone.failures).toEqual(['Couldn’t undo', 'Couldn’t undo']);
   phone.undo = () => Promise.resolve();
+});
+
+/** What the card's box and picks hold now. */
+// SAFETY: sending reads the draft and clears it, nothing else.
+const drafted = { card: 'c', read: () => ({ sent: { ...box } }), clear } as unknown as ApprovalReply;
+const merge: NotifyItem = { ...item, ui: 'options', title: 'Merge it?', choices: [{ label: 'Merge' }, { label: 'Wait' }] };
+
+it('sends a merge picked with a question to its agent first, never as a yes', async () => {
+  phone.send = () => Promise.resolve();
+  Object.assign(box, { picks: ['Merge'], text: 'Is CI green?' });
+  useSendAnswer({ ...merge, takesComments: true }, drafted).send();
+  expect(phone.sent).toEqual([{ type: 'comment', id: 'q1', text: 'Is CI green?', picks: ['Merge'], submit: true, version: 1 }]);
+  await vi.waitFor(() => expect(phone.shown.map(toast => toast.message)).toEqual(['Submitted. Waiting on Claude; the card comes back when it replies']));
+  // The picks stay for when the card comes back.
+  expect(box).toEqual({ picks: ['Merge'], text: '' });
+  expect(clear).not.toHaveBeenCalled();
+});
+
+it('does not let one tap on a list or Take recommended answer over an open comment', () => {
+  phone.send = () => Promise.resolve();
+  useSendAnswer({ ...merge, takesComments: true, talk: [{ id: 't1', text: 'Is CI green?', at: 1 }] }, drafted).sendPicks(['Merge']);
+  expect(phone.sent).toEqual([expect.objectContaining({ type: 'comment', submit: true, picks: ['Merge'] })]);
+});
+
+it('sends a computer too old for comments one answer with both, as before', () => {
+  phone.send = () => Promise.resolve();
+  Object.assign(box, { picks: ['Merge'], text: 'Is CI green?' });
+  useSendAnswer(merge, drafted).send();
+  expect(phone.sent).toEqual([{ type: 'answer', id: 'q1', answer: { picks: ['Merge'], text: 'Is CI green?' }, version: 1 }]);
+});
+
+it('comments without submitting, shows it at once, and gives the words back if it is refused', async () => {
+  phone.send = () => Promise.reject(new Error('Offline'));
+  Object.assign(box, { picks: ['Merge'], text: 'Is CI green?' });
+  useSendAnswer({ ...merge, takesComments: true }, drafted).comment();
+  expect(phone.sent).toEqual([{ type: 'comment', id: 'q1', text: 'Is CI green?', version: 1 }]);
+  expect(box.text).toBe('');
+  expect(useCommentsGoing.getState().q1).toEqual({ text: 'Is CI green?', after: 0 });
+  await vi.waitFor(() => expect(useCommentsGoing.getState().q1).toBeUndefined());
+  expect(box).toEqual({ picks: ['Merge'], text: 'Is CI green?' });
+  expect(phone.failures).toEqual(['Your comment wasn’t sent']);
+});
+
+it('holds Submit and one-tap answers while a comment is on its way, until the card shows it', async () => {
+  phone.send = () => Promise.resolve();
+  const waiting = { ...merge, takesComments: true as const };
+  Object.assign(box, { picks: ['Merge'], text: 'Is CI green?' });
+  useSendAnswer(waiting, drafted).comment();
+  useSendAnswer(waiting, drafted).send();
+  useSendAnswer(waiting, drafted).sendPicks(['Merge']);
+  // Taken by the computer, on a list not read again yet.
+  await new Promise(resolve => setTimeout(resolve));
+  expect(useSendAnswer(waiting, drafted).busy).toBe(true);
+  useSendAnswer(waiting, drafted).send();
+  expect(phone.sent).toHaveLength(1);
+  const shown = { ...waiting, talk: [{ id: 't1', text: 'Is CI green?', at: 1 }] };
+  expect(useSendAnswer(shown, drafted).busy).toBe(false);
+  useSendAnswer(shown, drafted).send();
+  expect(phone.sent[1]).toMatchObject({ type: 'comment', submit: true, picks: ['Merge'] });
+});
+
+it('sends no plain yes after a submission the card does not show yet', async () => {
+  phone.send = () => Promise.resolve();
+  const waiting = { ...merge, takesComments: true as const };
+  Object.assign(box, { picks: ['Merge'], text: 'Is CI green?' });
+  useSendAnswer(waiting, drafted).send();
+  await vi.waitFor(() => expect(box.text).toBe(''));
+  useSendAnswer(waiting, drafted).send();
+  expect(phone.sent).toHaveLength(1);
+});
+
+it('gives a refused comment back with what was typed since', async () => {
+  phone.send = () => Promise.reject(new Error('Offline'));
+  Object.assign(box, { picks: [], text: 'Is CI green?' });
+  useSendAnswer({ ...merge, takesComments: true }, drafted).comment();
+  box.text = 'And on Windows?';
+  await vi.waitFor(() => expect(box.text).toBe('Is CI green?\nAnd on Windows?'));
 });
