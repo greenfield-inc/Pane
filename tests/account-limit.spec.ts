@@ -141,7 +141,8 @@ test('Sessions that stop at a usage limit wait for the person, then go on where 
       await expect.poll(() => transcript(page, session.panelId), { timeout: 60_000 }).toContain('You said: Your last turn stopped');
       const said = await transcript(page, session.panelId);
       expect(said).toContain('You said: the button is blue');
-      expect(said).toContain('Moved to Claude · work');
+      expect(said).toContain('Moved to another Claude account');
+      expect(said).not.toContain('Claude · work');
     }
     await page.getByTestId(`orchestration-session-${sessions[0].id}`).first().click();
     await shot('3-went-on');

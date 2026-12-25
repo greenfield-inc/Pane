@@ -671,6 +671,7 @@ export class ChatTabManager {
     const keep = !request.newConversation && !!before.acpSessionId;
     // Kept privately before the agent stops: a failed load falls back to it, and it is deleted after (review F-7).
     let fallback: string | undefined;
+    let notAsked: string | undefined;
     if (keep) {
       try { fallback = this.saveFallback(panelId); }
       catch (error) { console.warn(`[ChatTabs] ${panelId}'s conversation was not kept for a failed load on its new profile: ${reasonOf(error)}`); }
@@ -699,7 +700,10 @@ export class ChatTabManager {
       if (!keep) this.leaveConversation(panelId, tab);
       // A new conversation is given only the outgoing one's transcript, never this tab's own earlier one (review F-3).
       if (!keep && request.newConversation?.transcript) this.queueTranscript(panelId, request.newConversation.transcript, request.newConversation.reason);
-      if (request.message) this.send(panelId, { operationId: `${GO_ON}${Date.now()}`, text: request.message, now: true });
+      if (request.message) {
+        try { this.send(panelId, { operationId: `${GO_ON}${Date.now()}`, text: request.message, now: true }); }
+        catch (error) { notAsked = reasonOf(error); }
+      }
       this.publish(panelId);
       await releasing;
     } finally {
@@ -707,6 +711,11 @@ export class ChatTabManager {
     }
     console.log(`[ChatTabs] ${panelId} restarts on ${request.launch.kind === 'profile' ? request.launch.profile : 'its agent'}${keep ? ', keeping its conversation' : ', in a new conversation'}.`);
     await this.ensure(panelId);
+    // Said now: a start clears the notice.
+    if (notAsked) {
+      tab.notice = `The chat moved, but was not asked to go on (${notAsked}). Send a message to go on.`;
+      this.publish(panelId);
+    }
   }
 
   /**

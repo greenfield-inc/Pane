@@ -120,6 +120,8 @@ describe('the Sessions one notice speaks for', () => {
   it('are none once the limit has reset, and stay while the agent doesn\'t say when it does', () => {
     expect(ids([stop('one', 'claude/main', '2026-12-22T18:00:00Z', PASSED)])).toEqual([]);
     expect(ids([stop('one', 'claude/main', '2026-12-22T18:00:00Z', PASSED), stop('two', 'claude/main', '2026-12-22T17:00:00Z')])).toEqual(['two']);
+    // Not for good: the agent never says that such a limit has passed.
+    expect(ids([stop('one', 'claude/main', new Date(NOW - 23 * 3_600_000).toISOString()), stop('two', 'claude/main', new Date(NOW - 25 * 3_600_000).toISOString())])).toEqual(['one']);
   });
 });
 

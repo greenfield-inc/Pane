@@ -60,7 +60,11 @@ const mostLeftFirst = (statuses: AccountStatuses, now: number) => (left: AgentAc
   || (statuses[right.id]?.fiveHour?.leftPercent ?? 0) - (statuses[left.id]?.fiveHour?.leftPercent ?? 0)
   || Number(right.isDefault) - Number(left.isDefault);
 
-const hasReset = (session: StoppedSession, now: number): boolean => session.resetsAt !== undefined && Date.parse(session.resetsAt) <= now;
+/** A limit that came without a reset time counts as reset this long after the stop. */
+const UNDATED_LIMIT_MS = 24 * 60 * 60_000;
+
+const hasReset = (session: StoppedSession, now: number): boolean =>
+  (session.resetsAt === undefined ? Date.parse(session.at) + UNDATED_LIMIT_MS : Date.parse(session.resetsAt)) <= now;
 
 /**
  * The stopped Sessions one notice speaks for: those of the account that stopped last. A limit that has reset

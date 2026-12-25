@@ -525,6 +525,20 @@ test.describe('an account that runs out', () => {
     await expect(notice).toContainText('Shop launch stopped before it was finished.');
   });
 
+  // The Sessions can run on another computer, and its clock stamps their stops.
+  for (const [clock, minutesAgo] of [['ahead', -5], ['behind', 5]] as const) {
+    test(`takes Not now for the stop on screen when that computer's clock is ${clock}`, async ({ page }) => {
+      await open(page, [...ORIGINAL, WORK]);
+      await stopSessions(page, [{ ...stop('shop', 'Shop launch', minutesAgo), person: true }]);
+      const notice = page.getByTestId('used-up-notice');
+      await notice.getByRole('button', { name: 'Not now' }).click();
+      await expect(notice).toHaveCount(0);
+      // The person's next message stops a minute later.
+      await stopSessions(page, [{ ...stop('shop', 'Shop launch', minutesAgo - 1), person: true }]);
+      await expect(notice).toContainText('Shop launch stopped before it was finished.');
+    });
+  }
+
   test('says why a Session could not go on, and keeps the notice', async ({ page }) => {
     await open(page, [...ORIGINAL, WORK]);
     await stopSessions(page, [stop('shop', 'Shop launch', 1)]);

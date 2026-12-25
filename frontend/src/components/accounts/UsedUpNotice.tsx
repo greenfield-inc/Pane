@@ -80,7 +80,9 @@ export function UsedUpNotice({ suppressed }: { suppressed: boolean }) {
       if (failed.length > 0) throw new Error(failed.join('\n'));
     })().finally(() => { setMoving(false); void useAccountsStore.getState().loadStopped(); }));
   };
-  const dismiss = () => useAccountsStore.setState(state => ({ notNow: { ...state.notNow, [usedId]: new Date().toISOString() } }));
+  // The newest stop's own time, not this window's: another computer's clock may have stamped it.
+  const newest = group.reduce((latest, { at }) => at > latest ? at : latest, '');
+  const dismiss = () => useAccountsStore.setState(state => ({ notNow: { ...state.notNow, [usedId]: newest } }));
   const openAccounts = () => requestOpenSettings({ category: 'accounts' });
 
   return (

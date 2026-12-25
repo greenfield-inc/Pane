@@ -32,8 +32,7 @@ import { profilesEnabled } from './agentFarm/profilesFeature';
 import type { AgentFarmProfileList, SessionAgentProfile } from '../../../shared/types/agentFarmProfiles';
 import type { SessionAdoption } from './chatTabs/switchToChat';
 import type { ChatConversationExport, ChatDivider, ChatPanelState, ChatTabLaunch, ChatTabLimit, ChatTabRelaunch } from '../../../shared/types/chatTab';
-import { ACCOUNT_VENDOR_INFO, accountTitle, accountVendor, agentAccountVendor, originalAccount, type AccountId, type StoppedSession } from '../../../shared/types/agentAccounts';
-import { accountName } from './agentAccounts';
+import { ACCOUNT_VENDOR_INFO, accountVendor, agentAccountVendor, originalAccount, type AccountId, type StoppedSession } from '../../../shared/types/agentAccounts';
 import type { NotifySession } from '../../../shared/types/notify';
 
 /** What a Session needs from the host's chat tabs. */
@@ -1203,7 +1202,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       return;
     }
     if (!ACCOUNT_VENDOR_INFO[vendor].anotherAtLimit) throw new PaneError('ACCOUNT_LIMIT_TERMS', `${ACCOUNT_VENDOR_INFO[vendor].company}'s terms don't let another account take over at a usage limit, so ${current.name} stays as it is.`, 'Go on with the other agent, or wait for the reset.');
-    const divider = `Moved to ${accountTitle(vendor, accountName(this.configManager.getConfig(), account))}`;
+    // The Account menu says which one.
+    const divider = `Moved to another ${ACCOUNT_VENDOR_INFO[vendor].label} account`;
     await withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();

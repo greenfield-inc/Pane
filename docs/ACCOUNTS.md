@@ -103,7 +103,8 @@ no notice: the chat already says it.
   earlier one to read, and leaves a profile of your own behind. After a ChatGPT limit your other Claude accounts
   are listed after that one; the one you pick becomes the Session's.
 - **Another Claude account of yours**, the one with the most of its week left first. The Session's account
-  changes, its chat restarts there, and Claude is asked to go on from where it stopped. Recent versions of
+  changes, its chat restarts there, and Claude is asked to go on from where it stopped. The chat says "Moved to
+  another Claude account"; the Account menu says which. Recent versions of
   Claude don't continue a conversation that another account started; then a new one starts, given the earlier
   one to read. A server that is only busy changes nothing: the conversation stays, for you to send again.
   The Session's other chats that wait at that account's limit, such as its workers', go along the same way. One
@@ -126,7 +127,8 @@ it. The accounts have to be your own.
 **Not now** keeps the notice away from that account until a message you type yourself in a Session's lead chat stops at
 the limit again, or you go on with that account from another notice. It lasts while the window is open and shows the
 same computer.
-The notice also goes once the limit has reset, where the agent said when, and once the Session goes on.
+The notice also goes once the limit has reset, and once the Session goes on. Where the agent didn't say when the limit
+resets, it goes a day after the stop.
 
 The notice is about a Session's lead chat. A lead or a worker in a terminal, a chat outside a Session, and a
 worker's chat while its lead goes on or moves to the other agent stop as before, with the vendor's own words.

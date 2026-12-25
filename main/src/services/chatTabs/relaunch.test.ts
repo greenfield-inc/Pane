@@ -398,7 +398,7 @@ describe('a chat that stops at its account\'s usage limit', () => {
     expect(launched).toEqual(['claude/main']);
 
     state.id = 'claude/work';
-    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 work');
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
     await expect.poll(() => rows(manager.view('p1')).at(-1), { timeout: 15_000 }).toContain('agent: You said: Your last turn stopped');
     expect(launched).toEqual(['claude/main', 'claude/work']);
     expect(store.state('p1')).toMatchObject({ acpSessionId: conversation, launch: { kind: 'profile', profile: 'lab/one' } });
@@ -407,14 +407,14 @@ describe('a chat that stops at its account\'s usage limit', () => {
     expect(privateFiles(spool)).toEqual([]);
     const shown = rows(manager.view('p1'));
     expect(shown).toContain('you: remember QUINCE');
-    expect(shown.slice(-3)).toEqual(['--- Moved to Claude \u00b7 work ---', GO_ON, expect.stringContaining('agent: You said:')]);
+    expect(shown.slice(-3)).toEqual(['--- Moved to another Claude account ---', GO_ON, expect.stringContaining('agent: You said:')]);
   });
 
   it('starts a new conversation given the transcript when the other account can\'t open this one, and asks once', { timeout: 30_000 }, async () => {
     const { state, account } = onAccount('claude/main');
     const { manager, store } = await stopped({ account });
     state.id = 'claude/elsewhere';
-    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 elsewhere \u00b7 conversation kept');
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
     await expect.poll(() => transcriptSent(store), { timeout: 15_000 }).toBe(true);
     const shown = rows(manager.view('p1'));
     expect(shown[0]).toBe('--- Couldn\'t continue the conversation \u00b7 new conversation, given the transcript ---');
@@ -427,7 +427,7 @@ describe('a chat that stops at its account\'s usage limit', () => {
     const { manager, store, launched } = await stopped({ account, profilesOn: () => false });
     const old = store.state('p1')?.acpSessionId;
     Object.assign(state, { id: 'claude/work', refusesResumed: '1' });
-    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 work');
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
     await expect.poll(() => transcriptSent(store), { timeout: 20_000 }).toBe(true);
     await idle(manager);
     expect(store.state('p1')?.acpSessionId).not.toBe(old);
@@ -443,7 +443,7 @@ describe('a chat that stops at its account\'s usage limit', () => {
     const { manager, store } = await stopped({ account });
     store.commit('p1', { ...store.state('p1')!, sessionFolder: undefined });
     Object.assign(state, { id: 'claude/work', refusesResumed: '1' });
-    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 work');
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
     await expect.poll(() => transcriptSent(store), { timeout: 20_000 }).toBe(true);
     const handed = /saved in (\S+\.md)/.exec(rows(manager.view('p1')).join('\n'))?.[1];
     expect(readFileSync(handed ?? '', 'utf8')).toContain('remember QUINCE');
@@ -453,7 +453,7 @@ describe('a chat that stops at its account\'s usage limit', () => {
     manager.send('p1', { operationId: 'c', text: 'limit' });
     await expect.poll(() => manager.receipt('p1', 'c')?.state).toBe('failed');
     Object.assign(state, { id: 'claude/main', refusesResumed: undefined });
-    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 main');
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
     await expect.poll(() => rows(manager.view('p1')).at(-1), { timeout: 15_000 }).toContain('agent: You said: Your last turn stopped');
     expect(readFileSync(handed ?? '', 'utf8')).toContain('remember QUINCE');
   });
@@ -463,11 +463,26 @@ describe('a chat that stops at its account\'s usage limit', () => {
     const { manager, store, launched } = await stopped({ account });
     const conversation = store.state('p1')?.acpSessionId;
     Object.assign(state, { id: 'claude/work', refusesResumed: 'overloaded' });
-    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 work');
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
     await expect.poll(() => store.state('p1')?.receipts?.at(-1), { timeout: 15_000 }).toMatchObject({ operationId: expect.stringMatching(/^continue:/), state: 'failed' });
     await idle(manager);
     expect(store.state('p1')?.acpSessionId).toBe(conversation);
     expect(launched).toEqual(['claude/main', 'claude/work']);
+  });
+
+  it('still starts on the other account, and says so in the chat, when "go on" can\'t be saved', { timeout: 30_000 }, async () => {
+    const { state, account } = onAccount('claude/main');
+    const { manager, store, launched } = await stopped({ account });
+    const commit = store.commit.bind(store);
+    vi.spyOn(store, 'commit').mockImplementation((panelId, next) => {
+      if (next.queue?.some(item => item.operationId.startsWith('continue:'))) throw new Error('disk full');
+      commit(panelId, next);
+    });
+    state.id = 'claude/work';
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
+    await expect.poll(() => launched, { timeout: 15_000 }).toEqual(['claude/main', 'claude/work']);
+    await idle(manager);
+    expect(manager.view('p1').notice).toMatch(/was not asked to go on \(.*disk full.*\)/);
   });
 
   it('keeps the conversation when the other account turns out signed out, and goes on once it is signed in', { timeout: 30_000 }, async () => {
@@ -475,7 +490,7 @@ describe('a chat that stops at its account\'s usage limit', () => {
     const { manager, store } = await stopped({ account });
     const conversation = store.state('p1')?.acpSessionId;
     Object.assign(state, { id: 'claude/work', signedOut: true });
-    manager.continueOnAccount('p1', 'Moved to Claude \u00b7 work \u00b7 conversation kept');
+    manager.continueOnAccount('p1', 'Moved to another Claude account');
     await expect.poll(() => store.state('p1')?.problem?.code, { timeout: 15_000 }).toBe('signed-out');
     expect(store.state('p1')?.acpSessionId).toBe(conversation);
 

@@ -725,14 +725,14 @@ describe('OrchestrationSessionManager', () => {
           expect(port.relaunch).not.toHaveBeenCalled();
         }));
 
-        it('goes on with the account the person chose, and saves no choice for the default', async () => withStopped(async ({ fixture, port, id, panelId }) => {
+        it('goes on with the account the person chose without naming it, and saves no choice for the default', async () => withStopped(async ({ fixture, port, id, panelId }) => {
           await fixture.manager.continueAfterLimit(id, AT, 'claude/work');
-          expect(port.continueOnAccount).toHaveBeenCalledWith(panelId, 'Moved to Claude \u00b7 work');
+          expect(port.continueOnAccount).toHaveBeenCalledWith(panelId, 'Moved to another Claude account');
           // A lead that came from a terminal has no folder for its transcript until now.
           expect(port.setSessionFolder).toHaveBeenCalledWith(panelId, expect.stringContaining(id));
           expect(port.setSessionFolder.mock.invocationCallOrder[0]).toBeLessThan(port.continueOnAccount.mock.invocationCallOrder[0]);
           expect(saved(fixture, id)).toMatchObject({ agent: 'claude', accounts: { claude: 'claude/work' } });
-          expect(saved(fixture, id)?.activity.at(-1)).toMatchObject({ message: 'Moved to Claude \u00b7 work.' });
+          expect(saved(fixture, id)?.activity.at(-1)).toMatchObject({ message: 'Moved to another Claude account.' });
           Object.assign(fixture.configManager.getConfig(), { agentAccountDefaults: { claude: 'claude/work' } });
           await fixture.manager.continueAfterLimit(id, AT, 'claude/work');
           expect(saved(fixture, id)?.accounts).toEqual({});
@@ -769,7 +769,7 @@ describe('OrchestrationSessionManager', () => {
             // One that can't go along keeps the next from nothing.
             port.continueOnAccount.mockImplementation((panel: string) => { if (panel === 'worker') throw new Error('disk full'); });
             await fixture.manager.continueAfterLimit(id, AT, 'claude/work');
-            expect(port.continueOnAccount.mock.calls).toEqual([panelId, 'worker', 'second'].map(panel => [panel, 'Moved to Claude \u00b7 work']));
+            expect(port.continueOnAccount.mock.calls).toEqual([panelId, 'worker', 'second'].map(panel => [panel, 'Moved to another Claude account']));
             // Opened first, like the lead: a chat not opened since Pane started has nothing at hand for a new conversation to read.
             for (const panel of ['worker', 'second']) expect(port.ensure).toHaveBeenCalledWith(panel);
           } finally { if (real) panels.mockImplementation(real); else panels.mockRestore(); panes.mockImplementation(realPanes); }
