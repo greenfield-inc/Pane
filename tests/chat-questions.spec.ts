@@ -104,10 +104,3 @@ test('one question has no stepper', async ({ page }) => {
   await expect(card.getByRole('button', { name: 'Next' })).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Answer' })).toBeVisible();
 });
-
-if (shots) for (const theme of ['light', 'dark']) {
-  test(`screenshots: the first of two questions (${theme})`, async ({ page }) => {
-    await open(page, `questions=2&width=${width()}&theme=${theme}`);
-    await page.screenshot({ path: `${shots}/questions-step1-${theme}-${test.info().project.name}.png` });
-  });
-}

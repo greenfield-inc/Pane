@@ -91,14 +91,3 @@ test('a cleared conversation starts with its divider', async ({ page }) => {
   await open(page, 'cleared=1&width=640');
   await expect(page.getByRole('separator').filter({ hasText: /^Cleared · / })).toBeVisible();
 });
-
-if (shots) for (const theme of ['light', 'dark']) {
-  test(`screenshots: queue, Send now and the /clear divider (${theme})`, async ({ page }) => {
-    await open(page, `working=1&queue=2&cleared=1&width=${test.info().project.name === 'phone' ? 360 : 640}&theme=${theme}`);
-    await page.screenshot({ path: `${shots}/queue-${theme}-${test.info().project.name}.png` });
-    const input = page.getByRole('textbox', { name: 'Message Claude' });
-    await input.fill('/clear');
-    await input.press('Enter');
-    await page.screenshot({ path: `${shots}/clear-confirm-${theme}-${test.info().project.name}.png` });
-  });
-}

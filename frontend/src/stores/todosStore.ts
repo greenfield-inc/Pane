@@ -113,7 +113,7 @@ export function useTodosEnabled(): boolean {
 }
 
 /** What `useTodosEnabled` says, read once outside React. */
-export function todosEnabledNow(): boolean {
+function todosEnabledNow(): boolean {
   return isTodosEnabled(useConfigStore.getState().config);
 }
 
@@ -561,7 +561,7 @@ export async function switchTodosHost(): Promise<void> {
  * To-dos turned off (T-39): forgets every to-do read, here and from other machines, and drops the reads
  * still in flight (T-51), so none lands after. Nothing is deleted.
  */
-export function forgetTodos(): void {
+function forgetTodos(): void {
   remoteGeneration += 1;
   resetTodos();
   useTodosStore.setState(state => ({ desktop: null, remote: Object.fromEntries(Object.entries(state.remote).map(([id, machine]) => [id, { ...machine, snapshot: null }])) }));
