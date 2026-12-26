@@ -125,6 +125,8 @@ describe('session metadata through UI and CLI commands', () => {
     const result = Promise.race([pending, new Promise(resolve => setTimeout(() => resolve('still waiting'), 10))]);
     await vi.advanceTimersByTimeAsync(10);
     expect(await result).toMatchObject({ ok: true, archived: true, worktreeCleanup: 'not-applicable', safetyCheck: { performed: false } });
-    await vi.runAllTimersAsync();
+    // Not runAllTimersAsync: files share a worker, so a loop an earlier file left running lands on this
+    // fake clock and never runs out. afterEach drops whatever is left on it.
+    await pending;
   });
 });
