@@ -128,6 +128,11 @@ export async function evaluateInMain<Value, Arg = undefined>(app: ElectronApplic
   }
 }
 
+/** The preload's API is on the page. */
+async function bridgeReady(page: Page): Promise<void> {
+  await page.waitForFunction(() => !!window.electronAPI?.orchestrationSessions, undefined, { timeout: 30_000, polling: 250 });
+}
+
 export async function launchIsolated(pane: IsolatedPane, baseURL: string | undefined, extra: Record<string, string> = {}): Promise<{ app: ElectronApplication; page: Page }> {
   const env = { ...pane.env, VITE_PORT: new URL(baseURL ?? 'http://localhost:4521').port, ...extra };
   assertNotRealPane(env);
@@ -146,7 +151,7 @@ export async function launchIsolated(pane: IsolatedPane, baseURL: string | undef
   const isMain = (candidate: Page): boolean => /^https?:|^file:/.test(candidate.url()) && !candidate.url().includes('notify.html');
   await expect.poll(() => app.windows().some(isMain), { timeout: 30_000 }).toBe(true);
   const page = app.windows().find(isMain)!;
-  await page.waitForFunction(() => !!window.electronAPI?.orchestrationSessions, undefined, { timeout: 30_000, polling: 250 });
+  await bridgeReady(page);
   if (logFile) {
     page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') appendFileSync(logFile, `[renderer ${message.type()}] ${message.text()}\n`); });
     page.on('crash', () => appendFileSync(logFile, '[renderer] crashed\n'));
@@ -160,16 +165,28 @@ export async function launchIsolated(pane: IsolatedPane, baseURL: string | undef
   return { app, page };
 }
 
-/** First-run dialogs (onboarding's agent picker, the welcome) can open a few seconds in. */
+/** What App.tsx reads before it opens onboarding, the welcome and the Support Pane dialog. */
+const FIRST_RUN_PREFERENCES = ['onboarding_repo_setup', 'hide_welcome', 'onboarding_gh_prompt_shown'];
+
+/**
+ * Past the first-run dialogs and the keyboard shortcuts notice, which can open seconds after a launch.
+ * Marks them seen and loads the window again, so none can open later; a Pane already marked (a
+ * relaunch) only waits for its sidebar.
+ */
 export async function dismissDialogs(page: Page): Promise<void> {
-  const deadline = Date.now() + 8_000;
-  while (Date.now() < deadline) {
-    for (const name of ['No thanks', 'Get Started', 'Skip', 'Skip for now']) {
-      const button = page.getByRole('button', { name, exact: true });
-      if (await button.isVisible().catch(() => false)) await button.click().catch(() => undefined);
-    }
-    await page.waitForTimeout(250);
+  const marked = await page.evaluate(async keys => {
+    const { config, preferences } = window.electronAPI;
+    const values = await Promise.all(keys.map(key => preferences.get(key)));
+    if (values.every(value => value === 'true')) return true;
+    for (const key of keys) await preferences.set(key, 'true');
+    await config.update({ keymapNotice: 'seen' });
+    return false;
+  }, FIRST_RUN_PREFERENCES);
+  if (!marked) {
+    await page.reload();
+    await bridgeReady(page);
   }
+  await expect(page.locator('.pane-sidebar-slot')).toBeVisible({ timeout: 30_000 });
 }
 
 /** The isolated Pane's bundled `runpane`, as an agent in the given tab would run it. */

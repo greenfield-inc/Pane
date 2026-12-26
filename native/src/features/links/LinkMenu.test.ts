@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 
 import { expect, it, vi } from 'vitest';
 
+import { forgetScreen, rememberScreen } from '@/features/app/reopenScreen';
 import { miniReact, textOf } from '@/testing/miniReact';
 
 import type { LinkPlace } from './LinkPane';
@@ -21,7 +22,7 @@ vi.mock('@jsamr/counter-style/presets/disc', () => ({}));
 vi.mock('react-native-marked', async () => ({ Renderer: (await vi.importActual<{ default: unknown }>('react-native-marked/src/lib/Renderer')).default }));
 vi.mock('expo-clipboard', () => ({}));
 vi.mock('expo-linking', () => ({}));
-vi.mock('expo-router', () => ({ router: { push: (to: { params: unknown }) => phone.did.push(['go', to.params]) } }));
+vi.mock('expo-router', () => ({ router: { push: (to: { params: unknown }) => phone.did.push(['go', to.params]), dismissTo: (to: { params: unknown }) => phone.did.push(['back', to.params]) } }));
 vi.mock('@/daemon', () => ({
   useDaemon: () => ({ profile: { label: 'Studio' } }), useReadOnlyHost: () => phone.readOnly,
   useInvokeMutation: () => ({ mutate: ([request]: [{ paneId: string; url: string }], { onSuccess }: { onSuccess: (tab: object) => void }) => {
@@ -101,6 +102,10 @@ it('opens a page on the computer in the Pane its link sits in, or says why it ca
   expect(tap({ paneId: 'p1', follows: true })).toEqual([['open', 'p1', 'http://localhost:5173/a'], ['open', 'p1', 'http://127.0.0.1:3000/']]);
   // Off that Pane's screen the phone goes to the tab.
   expect(tap({ paneId: 'p1' })).toContainEqual(['go', { paneId: 'p1', panelId: 'tab-1' }]);
+  // Its chat is open under this screen: a second copy would overwrite its unsent text.
+  rememberScreen('host-1', { routes: [{ name: 'index' }, { name: 'pane/[paneId]/index', params: { paneId: 'p1' } }, { name: 'viewer' }] });
+  expect(tap({ paneId: 'p1' })).toContainEqual(['back', { paneId: 'p1', panelId: 'tab-1' }]);
+  forgetScreen();
   const refused = (why: string) => [['why', expect.stringContaining(why)], ['why', expect.stringContaining(why)]];
   expect(tap(undefined)).toEqual(refused('isn’t in one'));
   expect(tap({ elsewhere: 'Mini' })).toEqual(refused('Connect this phone to Mini'));

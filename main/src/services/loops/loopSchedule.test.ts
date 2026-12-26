@@ -22,6 +22,8 @@ describe('previewLoopSchedule', () => {
     expect(text('15 16 1 * *')).toBe('Monthly on day 1 at 4:15 PM');
     expect(text('0 * * * *')).toBe('Hourly, on the hour');
     expect(text('0 */6 * * *')).toBe('Every 6 hours');
+    expect(text('0 17,9 * * 1-5')).toBe('Every weekday (Monday to Friday) at 9:00 AM and 5:00 PM');
+    expect(text('30 8,12,18 * * *')).toBe('Daily at 8:30 AM, 12:30 PM and 6:30 PM');
     expect(text('0 9 1 * 1')).toBe('Cron 0 9 1 * 1');
   });
 

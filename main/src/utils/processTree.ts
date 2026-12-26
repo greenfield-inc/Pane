@@ -317,7 +317,7 @@ export interface ProcessTableRow {
  * on Windows each query starts a PowerShell process, which costs far more than
  * the read it serves. Best effort: an unreadable table yields an empty list.
  */
-export async function readProcessTable(): Promise<ProcessTableRow[]> {
+export async function readProcessTable(timeoutMs = SNAPSHOT_TIMEOUT_MS): Promise<ProcessTableRow[]> {
   let stdout: string;
   try {
     stdout = process.platform === 'win32'
@@ -326,9 +326,9 @@ export async function readProcessTable(): Promise<ProcessTableRow[]> {
         '-NonInteractive',
         '-Command',
         'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks })`t$(if ($_.ExecutablePath) { $_.ExecutablePath } else { $_.Name })" }',
-      ], { encoding: 'utf8', timeout: SNAPSHOT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true })).stdout
+      ], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, windowsHide: true })).stdout
       // `comm` goes last: on macOS it is the full executable path, which may contain spaces.
-      : (await execFileAsync('ps', ['-Ao', 'pid=,ppid=,uid=,comm='], { encoding: 'utf8', timeout: SNAPSHOT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 })).stdout;
+      : (await execFileAsync('ps', ['-Ao', 'pid=,ppid=,uid=,comm='], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 })).stdout;
   } catch (error) {
     console.warn('[ProcessTree] snapshot_failed:', error);
     return [];
@@ -387,40 +387,24 @@ function executableName(row: ProcessTableRow): string {
 }
 
 /**
- * The processes a Windows shell is running, from one process table: its
- * descendants without console hosts and without the shell's own second
- * process. Git Bash starts as `bash.exe` under `bash.exe`, so an idle Git
- * Bash always has that one child; it counts as the shell while nothing runs
- * under it. Throws when the shell is not in the table, so an unreadable table
- * is never read as "nothing is running".
+ * The programs a Windows shell is running, from one process table: the
+ * processes directly under it, without console hosts. What those started in
+ * turn is left out, since a helper can outlive its program. Git Bash starts as
+ * `bash.exe` under `bash.exe`, so that one child counts as the shell, and its
+ * own children as the programs. Throws when the shell is not in the table, so
+ * an unreadable table is never read as "nothing is running".
  */
 export function programsUnderShell(table: readonly ProcessTableRow[], shellPid: number): number[] {
   const shell = table.find(row => row.pid === shellPid);
   if (!shell) throw new Error(`Process ${shellPid} is not in the process table`);
-  const children = new Map<number, ProcessTableRow[]>();
-  for (const row of table) {
-    if (CONSOLE_HOSTS.has(executableName(row))) continue;
-    const siblings = children.get(row.parentPid);
-    if (siblings) siblings.push(row);
-    else children.set(row.parentPid, [row]);
-  }
-  const programs: number[] = [];
-  const seen = new Set<number>([shellPid]);
-  const queue = [shell];
-  for (let parent = queue.shift(); parent; parent = queue.shift()) {
-    for (const child of children.get(parent.pid) ?? []) {
-      if (seen.has(child.pid)) continue;
-      seen.add(child.pid);
-      programs.push(child.pid);
-      queue.push(child);
-    }
-  }
-  const own = children.get(shellPid) ?? [];
-  const onlyItsSecondProcess = programs.length === 1 && own.length === 1 && executableName(own[0]) === executableName(shell);
-  return onlyItsSecondProcess ? [] : programs;
+  const startedBy = (parentPid: number) => table.filter(row =>
+    row.parentPid === parentPid && row.pid !== parentPid && row.pid !== shellPid && !CONSOLE_HOSTS.has(executableName(row)));
+  const own = startedBy(shellPid);
+  const isItsSecondProcess = own.length === 1 && executableName(own[0]) === executableName(shell);
+  return (isItsSecondProcess ? startedBy(own[0].pid) : own).map(row => row.pid);
 }
 
 /** {@link programsUnderShell} for the shell with this pid, from a fresh process table. */
-export async function listProgramsUnderShell(shellPid: number): Promise<number[]> {
-  return programsUnderShell(await readProcessTable(), shellPid);
+export async function listProgramsUnderShell(shellPid: number, timeoutMs?: number): Promise<number[]> {
+  return programsUnderShell(await readProcessTable(timeoutMs), shellPid);
 }

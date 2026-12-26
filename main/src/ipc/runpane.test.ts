@@ -47,6 +47,7 @@ import { PathResolver } from '../utils/pathResolver';
 import { agentTranscripts } from '../services/agentTranscript';
 import { claudeProjectDirName } from '../services/agentTranscript/claude';
 import { watchAgainMessage } from '../services/autoContinue/wakeMessage';
+import { typeIntoLocalTab } from './notify';
 import { previewOrchestrationSessionArchive, registerRunpaneHandlers, submitOnlyToAgent, updateOrchestrationSession } from './runpane';
 import type { TaskQueue } from '../services/taskQueue';
 import { PaneError } from '../../../shared/paneError';
@@ -477,6 +478,22 @@ describe('runpane IPC handlers', () => {
     const registry = createRegistry(createServices({ orchestrationSessionManager: { create } as never }));
     await registry.invoke('runpane:sessions:create', [{ name: 'Coordinator' }]);
     expect(terminalPanelManager.initializeTerminal).toHaveBeenCalledWith(panel, '/sessions/coordinator');
+  });
+
+  it('records a Pane on another computer under the id runpane sends, and never guesses between two of one name', async () => {
+    const associateRemote = vi.fn(async (_selector: { sessionId?: string }, member: { machine: { id: string } }) => ({ id: 'coordinator', machine: member.machine }));
+    const computers = [{ id: 'ssh-studio', label: 'studio', routes: [] }, { id: 'relay-studio', label: 'studio', routes: [] }];
+    // SAFETY: This command reaches only the saved computers and these two Session methods.
+    const registry = createRegistry(createServices({
+      configManager: { getConfig: () => ({ remoteDaemon: { client: { computers } } }) } as never,
+      orchestrationSessionManager: { associateRemote, remoteMachineForwardsReports: () => true } as never,
+    }));
+    const join = (machine: string) => registry.invoke('runpane:sessions:associate-remote', [{ selector: { sessionId: 'coordinator' }, machine, paneId: 'pane-1', name: 'build' }]);
+    await expect(join('relay-studio')).resolves.toMatchObject({ machine: { id: 'relay-studio' } });
+    // An older runpane sends the name.
+    await expect(join('studio')).rejects.toMatchObject({ code: 'ERR_WORKSPACE_MACHINE_AMBIGUOUS', next: expect.stringContaining('Update runpane') });
+    await expect(join('mini')).rejects.toMatchObject({ code: 'ERR_MACHINE_NOT_SAVED' });
+    expect(associateRemote).toHaveBeenCalledOnce();
   });
 
   it('keeps a created Session and names the resume command when its agent cannot start', async () => {
@@ -3318,6 +3335,14 @@ describe('runpane IPC handlers', () => {
       await expect(created({ agent: 'opencode', fullAccess: true, model: 'opus-9', initialInput: 'Fix it' })).resolves.toMatchObject({
         ok: false, fullAccess: { requested: true, applied: false }, chat: { reason: expect.stringMatching(/offers no model "opus-9".*first prompt was not sent/) },
       });
+      // Claude's own settings forbid full access: it started, asking first (#1658).
+      view.mockReturnValue({ ...shown, agent: 'claude', status: 'working' });
+      await expect(created({ agent: 'claude', fullAccess: true, initialInput: 'Fix it' })).resolves.toMatchObject({
+        ok: true, fullAccess: { requested: true, applied: false }, chat: { mode: 'default', reason: expect.stringMatching(/does not allow full access.*The first prompt was sent\.$/) },
+      });
+      await expect(created({ agent: 'claude', fullAccess: true })).resolves.toMatchObject({
+        ok: true, fullAccess: { requested: true, applied: false }, chat: { reason: expect.not.stringContaining('first prompt') },
+      });
       // Refused before a tab exists: a profile sets its own, and Claude's full access is its mode.
       const before = vi.mocked(panelManager.createPanel).mock.calls.length;
       await expect(created({ profile: 'greenfield/implementer', fullAccess: true, initialInput: 'Fix it' })).rejects.toMatchObject({ code: 'ERR_RUNPANE_CHAT_SETTINGS_PROFILE' });
@@ -3980,10 +4005,10 @@ describe('runpane IPC handlers', () => {
     const registry = createRegistry();
 
     const refused = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'owed answer' }]);
-    expect(refused).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'composer-unknown' } });
+    expect(refused).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' } });
     // A bare Enter would pick Yes too.
     expect(await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: '' }])).toMatchObject({ ok: false, inputBytes: 0 });
-    expect(await registry.invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id }])).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'composer-unknown' } });
+    expect(await registry.invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id }])).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' } });
     expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
 
     vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(piComposer(''), 'idle', 'pi'));
@@ -4047,6 +4072,19 @@ describe('runpane IPC handlers', () => {
     it('is sent from the composer when an earlier try left it there', async () => {
       const written = tab(keys => claude(keys.length === 0 ? notice : ''));
       expect(await send()).toMatchObject({ ok: true });
+      expect(written).toEqual(['\r']);
+    });
+
+    it('is sent from the composer as an owed answer too, never typed twice', async () => {
+      const written = tab(keys => claude(keys.length === 0 ? notice : ''));
+      vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue('idle');
+      const foreground = vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(true);
+      vi.useFakeTimers();
+      const pending = typeIntoLocalTab(createRegistry(), terminalPanel.id, notice);
+      await vi.advanceTimersByTimeAsync(40_000);
+      foreground.mockRestore();
+
+      expect(await pending).toBe('delivered');
       expect(written).toEqual(['\r']);
     });
 
@@ -4365,7 +4403,7 @@ describe('runpane IPC handlers', () => {
     expect(result).toMatchObject({ ok: true, verifiedSubmitted: true });
   });
 
-  it('sends a plain submit when a quiet Claude screen shows no composer', async () => {
+  it('presses the key alone when a quiet Claude screen shows a question and no composer', async () => {
     vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue({
       ...terminalSnapshot('Do you want to proceed?\n ❯ 1. Yes\n   2. No\n', 'idle', 'claude'),
       isAlternateScreen: true,
@@ -4380,8 +4418,8 @@ describe('runpane IPC handlers', () => {
     }]);
 
     expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledTimes(1);
-    expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, '1\r');
-    expect(result).toMatchObject({ ok: true, verifiedSubmitted: false });
+    expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, '1');
+    expect(result).toMatchObject({ ok: false, inputBytes: 1, blocked: { kind: 'agent-prompt' } });
   });
 
   it('waits for the staged text itself, not an older draft, before pressing Enter on Claude', async () => {
@@ -4595,6 +4633,228 @@ describe('runpane IPC handlers', () => {
         kind: 'composer-unknown',
         suggestedCommand: `runpane panels screen --panel ${terminalPanel.id} --limit 80 --json`,
       },
+    });
+  });
+
+  describe('words sent while an agent asks a question', () => {
+    const rule = '─'.repeat(40);
+    const codexApproval = [
+      '• Running rm -rf build', '',
+      '  Would you like to run the following command?', '', '  $ rm -rf build', '',
+      '› 1. Yes, proceed (y)', "  2. Yes, and don't ask again for commands that start with `rm -rf` (p)", '  3. No, and tell Codex what to do differently (esc)', '',
+      '  Press enter to confirm or esc to cancel',
+    ].join('\n');
+    const claudeApproval = [rule, ' Bash command', '', '   rm -rf build', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'].join('\n');
+
+    // Captured live from Codex 0.160.1 on 2026-10-14, shortened.
+    const codexDaemonMenu = ['  Background server has incompatible feature settings', '  Restart may interrupt active or queued work.', '', '  1. Run without daemon this time', '  2. Restart with these settings', '› 3. Cancel'].join('\n');
+
+    it.each([
+      ['codex', 'approval', codexApproval], ['codex', 'start-up menu', codexDaemonMenu], ['claude', 'approval', claudeApproval],
+    ] as const)('types nothing into %s\'s %s, presses no Enter there, and says why', async (agent, _question, screen) => {
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(screen, 'active', agent));
+      const result = await createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'stop' }]);
+      const enter = await createRegistry().invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id }]);
+
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt', message: expect.stringContaining('typed nothing') } });
+      expect(enter).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt', message: expect.stringContaining('pressed nothing') } });
+    });
+
+    /** Submits `input`, and returns the result with everything Pane wrote to the tab. */
+    async function submitText(input: string, screen: (written: readonly string[]) => ReturnType<typeof terminalSnapshot>) {
+      vi.useFakeTimers();
+      const written: string[] = [];
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => { written.push(data); });
+      vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => written.length);
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => screen(written));
+      const pending = createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input }]);
+      await vi.runAllTimersAsync();
+      return { result: await pending, written };
+    }
+
+    it('sends a message past Codex\'s security banner, but none whose first digit would choose there', async () => {
+      const banner = (held: string) => ['  Set up security for Daybreak mode', '', '› 1. Set up security', '', '  Press a number to choose · esc to dismiss · type to continue', '', `› ${held}`, '', '  GPT-6-Astra medium · ~/repo'].join('\n');
+      const draw = (written: readonly string[]) => terminalSnapshot(banner(written.length === 1 ? 'fix the tests' : 'Ask Codex to do anything'), 'idle', 'codex');
+
+      const digit = await submitText('2 tests fail, fix them', draw);
+      expect(digit.written).toEqual([]);
+      expect(digit.result).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' } });
+      expect((await submitText('fix the tests', draw)).written).toEqual(['fix the tests', '\r']);
+    });
+
+    it('waits while Pane answers Claude\'s folder trust itself, then sends the message', async () => {
+      const trust = 'Accessing workspace:\n/pane/sessions/s1\n❯ No, exit\n  Yes, I trust this folder\nEnter to confirm · Esc to cancel';
+      const answers = vi.spyOn(terminalPanelManager, 'answersTrustPrompt').mockImplementation((_panelId, text) => text === trust);
+      let reads = 0;
+      const { written } = await submitText('Start the work', keys => {
+        reads += 1;
+        return terminalSnapshot(reads < 4 ? trust : `${rule}\n❯ ${keys.length === 1 ? 'Start the work' : ''}\n${rule}`, 'idle', 'claude');
+      });
+      answers.mockRestore();
+
+      expect(written).toEqual(['Start the work', '\r']);
+    });
+
+    it('presses Enter after a message that quotes a question itself', async () => {
+      const quote = 'Codex says "press enter to confirm or esc to cancel". What now?';
+      const { written } = await submitText(quote, keys => terminalSnapshot(`› ${keys.length === 1 ? quote : 'Ask Codex to do anything'}\n\n  gpt-5.6 high`, 'idle', 'codex'));
+
+      expect(written).toEqual([quote, '\r']);
+    });
+
+    it('types no file pointer into a question that opened while Pane wrote the file', async () => {
+      const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-question-pointer-'));
+      try {
+        execFileSync('git', ['init', '-q'], { cwd: worktree });
+        const base = createServices();
+        const registry = createRegistry(createServices({
+          // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+          sessionManager: { ...base.sessionManager, getSession: vi.fn(() => ({ ...session, worktreePath: worktree })) } as never,
+        }));
+        vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() =>
+          terminalSnapshot(fs.existsSync(path.join(worktree, '.pane', 'prompts')) ? codexApproval : '› Ask Codex to do anything\n', 'idle', 'codex'));
+        const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'Long brief\nwith lines', asFilePointer: true }]);
+
+        expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' } });
+      } finally {
+        fs.rmSync(worktree, { recursive: true, force: true });
+      }
+    });
+
+    it('types nothing into a question only the agent\'s window title or own report tells of', async () => {
+      const showsQuestion = vi.spyOn(terminalPanelManager, 'showsQuestion').mockReturnValue(true);
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot('› 1. Yes, proceed (y)\n  2. Yes, and don\'t ask ag', 'active', 'codex'));
+      const result = await createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'stop' }]);
+      showsQuestion.mockRestore();
+
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, blocked: { kind: 'agent-prompt' } });
+    });
+
+    /** Submits one character from the tab of another agent, to a Codex whose screen `draw` gives. */
+    async function sendFromAgent(draw: (written: readonly string[]) => string, request: { input: string; fromPane?: boolean }) {
+      vi.useFakeTimers();
+      const written: string[] = [];
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => { written.push(data); });
+      vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => written.length);
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(draw(written), 'active', 'codex'));
+      const db = new Database(':memory:');
+      const messages = new AgentMessageService(new AgentMessageStore(db), {
+        panel: panelId => ({ panelId, paneId: session.id, sessionId: null, name: panelId, orchestrator: false, agent: true }),
+        orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
+        isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+      });
+      const pending = createRegistry(createServices({ agentMessageService: messages }))
+        .invokeConnected('runpane:panels:submit', [{ panelId: terminalPanel.id, ...request }], new AbortController().signal, { panelId: 'agent-tab' });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+      db.close();
+      return { result, typed: written };
+    }
+
+    /** Sends one key to Codex's question, which then shows `after`, from the tab of another agent. */
+    const pressKey = (after: string, request: { fromPane?: boolean } = {}) =>
+      sendFromAgent(written => (written.length > 0 ? after : codexApproval), { input: '3', ...request });
+
+    it('says which agent sent one character to an agent that asks nothing on screen', async () => {
+      const { result, typed } = await sendFromAgent(written => `› ${written.length === 1 ? 'y' : 'Ask Codex to do anything'}\n\n  gpt-5.6 high`, { input: 'y' });
+
+      expect(typed[0]).toMatch(/^y\n\nReply with runpane reply M-1 "…": it reaches agent-tab/u);
+      expect(result).toMatchObject({ ok: true, messageId: 'M-1' });
+    });
+
+    it('types nothing for another agent\'s key when the question closes before it', async () => {
+      let reads = 0;
+      const { result, typed } = await sendFromAgent(() => {
+        reads += 1;
+        return reads === 1 ? codexApproval : '› Ask Codex to do anything\n\n  gpt-5.6 high';
+      }, { input: 'y' });
+
+      expect(typed).toEqual([]);
+      expect(result).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt', message: expect.stringContaining('typed nothing') } });
+      expect(result).not.toHaveProperty('messageId');
+    });
+
+    it('presses one key as the answer, also from another agent\'s tab, and no Enter that the next question could take', async () => {
+      const { result, typed } = await pressKey(codexApproval.replaceAll('rm -rf build', 'git push'));
+
+      expect(typed).toEqual(['3']);
+      expect(result).toMatchObject({ ok: true, inputBytes: 1 });
+    });
+
+    it.each([
+      ['the menu redraws a description and waits for Enter', codexApproval.replace('› 1.', '  1.').replace('  3.', '› 3.').replace('  Press enter', '  Codex stops here\n\n  Press enter'), true],
+      ['the menu ignores the key while a timer ticks', codexApproval.replace('• Running rm', '• Working (12s) rm'), true],
+      ['the question closes', '• Working (1s)\n\n› Ask Codex to do anything\n\n  gpt-5.6 high', false],
+    ])('says after a key whether a question is still open: %s', async (_name, after, open) => {
+      const { result, typed } = await pressKey(after);
+
+      expect(typed).toEqual(['3']);
+      expect(result).toMatchObject({ ok: true, delivery: open ? { state: 'unknown', message: expect.stringContaining('A question is still open') } : undefined });
+    });
+
+    it('confirms with Enter where the key moved the marker', async () => {
+      const { typed } = await pressKey(codexApproval.replace('› 1.', '  1.').replace('  3.', '› 3.'));
+
+      expect(typed).toEqual(['3', '\r']);
+    });
+
+    it('presses no Enter where the key moved nothing', async () => {
+      const { result, typed } = await pressKey(codexApproval);
+
+      expect(typed).toEqual(['3']);
+      expect(result).toMatchObject({ ok: false, inputBytes: 1, blocked: { kind: 'agent-prompt', message: expect.stringContaining('did not press Enter') } });
+    });
+
+    it('never answers the agent\'s question with a one-letter answer to an approval card', async () => {
+      const { result, typed } = await pressKey(codexApproval, { fromPane: true });
+
+      expect(typed).toEqual([]);
+      expect(result).toMatchObject({ ok: false, blocked: { kind: 'agent-prompt' } });
+    });
+
+    it('still types into a program that is no agent, whose question the words may answer', async () => {
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue({ ...terminalSnapshot('Overwrite settings? [yes/no] ', 'idle'), agentType: undefined, isCliPanel: false });
+      vi.mocked(panelManager.getPanel).mockReturnValue({ ...terminalPanel, state: { ...terminalPanel.state, customState: {} } });
+      await createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'yes' }]);
+
+      expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, 'yes\r');
+    });
+
+    it('presses no Enter when the question opens while the words are being typed', async () => {
+      vi.useFakeTimers();
+      let typed = false;
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation(() => { typed = true; });
+      vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => (typed ? 1 : 0));
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(typed ? codexApproval : '› Ask Codex to do anything\n', 'idle', 'codex'));
+      const pending = createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'also run the tests' }]);
+      await vi.runAllTimersAsync();
+
+      expect(await pending).toMatchObject({ ok: false, verifiedSubmitted: false, blocked: { kind: 'agent-prompt', message: expect.stringContaining('did not press Enter') } });
+      expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.calls).toEqual([[terminalPanel.id, 'also run the tests']]);
+    });
+
+    it.each(['submit', 'submit-composer'] as const)('suggests no key when the question opens after the Enter of panels %s', async (command) => {
+      const draft = '› also run the tests\n\n  gpt-5.6 high';
+      vi.useFakeTimers();
+      const written: string[] = [];
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => { written.push(data); });
+      vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => written.length);
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(
+        written.includes('\r') ? codexApproval : command === 'submit' && written.length === 0 ? '› Ask Codex to do anything\n\n  gpt-5.6 high' : draft, 'idle', 'codex'));
+      const request = command === 'submit' ? { panelId: terminalPanel.id, input: 'also run the tests' } : { panelId: terminalPanel.id };
+      const pending = createRegistry().invoke(`runpane:panels:${command}`, [request]);
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      const look = expect.stringContaining('runpane panels screen');
+      expect(written).toEqual(command === 'submit' ? ['also run the tests', '\r'] : ['\r']);
+      expect(result).toMatchObject({
+        ok: false, verifiedSubmitted: false, nextCommand: look,
+        blocked: { kind: 'agent-prompt', message: expect.stringContaining('after Pane pressed Enter'), suggestedCommand: look },
+      });
     });
   });
 
@@ -5208,6 +5468,35 @@ describe('runpane IPC handlers', () => {
       await expect(registry.invoke('runpane:panels:resume-many', [{}])).rejects.toThrow(/sessionId or allStopped/);
       await expect(registry.invoke('runpane:panels:resume-many', [{ sessionId: 'Release', allStopped: true }]))
         .rejects.toThrow(/sessionId or allStopped/);
+    });
+  });
+
+  describe('runpane:panels:resume of a chat tab with waitReady (#2050)', () => {
+    const chatPanel: ToolPanel = { ...terminalPanel, id: 'chat-1', type: 'chat', title: 'Claude', state: { isActive: false, customState: { agent: 'claude', launch: { kind: 'agent' }, cwd: session.worktreePath, status: 'idle' } } };
+    async function resumed(view: Partial<ReturnType<ReturnType<typeof getChatTabManager>['view']>>) {
+      vi.mocked(panelManager.getPanel).mockReturnValue(chatPanel);
+      const manager = getChatTabManager();
+      const running = vi.spyOn(manager, 'isRunning').mockReturnValue(true);
+      const shown = vi.spyOn(manager, 'view').mockReturnValue({ panelId: chatPanel.id, agent: 'claude', status: 'idle', permissions: [], questions: [], queue: [], messageCount: 0, ...view });
+      try {
+        return await createRegistry(createServices()).invoke('runpane:panels:resume', [{ panelId: chatPanel.id, waitReady: true, readyTimeoutMs: 60 }]);
+      } finally {
+        running.mockRestore();
+        shown.mockRestore();
+      }
+    }
+
+    it('says an idle chat is ready, so a pane://new link sends its prompt', async () => {
+      expect(await resumed({})).toMatchObject({ ok: true, action: 'already-running', readiness: { ok: true, state: { running: true, agentType: 'claude' } } });
+    });
+
+    it('says a chat in a turn is still working, which queues what it is sent', async () => {
+      expect(await resumed({ status: 'working' })).toMatchObject({ ok: false, readiness: { ok: false, reason: { code: 'agent-not-ready' }, state: { running: true, agentType: 'claude', activityStatus: 'active' } } });
+    });
+
+    it('says a chat that asks for permission is blocked', async () => {
+      const permissions = [{ id: 'ask-1', generation: 1, title: 'Run pnpm test', toolCall: null, options: [] }];
+      expect(await resumed({ status: 'blocked', permissions })).toMatchObject({ ok: false, readiness: { ok: false, blocked: { kind: 'agent-prompt', message: expect.stringContaining('Run pnpm test') } } });
     });
   });
 
@@ -6463,7 +6752,7 @@ describe('runpane IPC handlers', () => {
       toolType: 'none',
       startPinned: true,
       activateOnCreate: false,
-    }, { onSessionCreated: expect.any(Function) });
+    }, expect.objectContaining({ timeoutMs: 1234 }));
     expect(panelManager.createPanel).toHaveBeenCalledWith({
       sessionId: session.id,
       type: 'terminal',
@@ -6746,6 +7035,15 @@ describe('runpane IPC handlers', () => {
     failSetup(new Error('pnpm install failed'));
 
     await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('did not launch after setup'), expect.any(Error)));
+    vi.mocked(panelManager.getPanelsForSession).mockReturnValue([]);
+    await expect(createRegistry(services).invoke('runpane:panels:list', [{ paneId: session.id }])).resolves.toMatchObject({
+      agentTab: 'failed', agentTabReason: 'The agent was not started: pnpm install failed',
+    });
+    // Another agent's tab settles it, also after that tab is closed.
+    for (const tabs of [[terminalPanel], []]) {
+      vi.mocked(panelManager.getPanelsForSession).mockReturnValue(tabs);
+      await expect(createRegistry(services).invoke('runpane:panels:list', [{ paneId: session.id }])).resolves.not.toHaveProperty('agentTab');
+    }
     expect(panelManager.createPanel).not.toHaveBeenCalled();
     consoleError.mockRestore();
   });
@@ -6859,6 +7157,116 @@ describe('runpane IPC handlers', () => {
         },
       }],
     });
+  });
+
+  it.each([
+    { when: 'before the Pane exists', early: false },
+    { when: 'once the Pane exists', early: true },
+  ])('starts the agent of a Pane whose creation outlasts the wait $when, and says it is coming', async ({ early }) => {
+    vi.mocked(panelManager.createPanel).mockResolvedValue(terminalPanel);
+    vi.mocked(panelManager.getPanelsForSession).mockReturnValue([]);
+    let finish: () => void = () => {};
+    const services = createServices({
+      // SAFETY: This queue double implements the create and setup-queue methods the create handler uses.
+      taskQueue: {
+        ...idleSetupQueue(),
+        createSessionAndWait: vi.fn(async (...[, options]: Parameters<TaskQueue['createSessionAndWait']>) => {
+          if (early) options?.onSessionCreated?.(session.id);
+          options?.onTimeout?.(new Promise(resolve => {
+            finish = () => { if (!early) options?.onSessionCreated?.(session.id); resolve({ sessionId: session.id }); };
+          }));
+          throw new PaneError('ERR_PANE_CREATE_TIMEOUT', 'Timed out waiting for session creation job 8');
+        }),
+      } as never,
+    });
+    const registry = createRegistry(services);
+
+    const result = await registry.invoke('runpane:panes:create', [{
+      repo: { id: project.id }, timeoutMs: 5_000,
+      panes: [{ name: 'slow-checkout', tool: { command: 'codex', initialInput: 'Fix the bug' } }],
+    }]);
+    expect(result.items[0]).toMatchObject(early
+      ? { ok: true, paneId: session.id, agentTab: 'pending', setupPending: { message: 'The Pane is still being set up after the 5s create timeout. Its agent starts after setup.' } }
+      : { ok: false, agentTab: 'pending', error: { code: 'ERR_PANE_CREATE_TIMEOUT', message: expect.stringContaining('Do not create it again now.') } });
+    if (early) {
+      await expect(registry.invoke('runpane:panels:list', [{ paneId: session.id }])).resolves.toMatchObject({
+        agentTab: 'pending', agentTabReason: 'This Pane is still being set up. Its agent starts after setup.',
+      });
+    } else {
+      await expect(registry.invoke('runpane:panes:list')).resolves.toMatchObject({
+        lateCreations: [{ name: 'slow-checkout', repoId: project.id, state: 'pending' }],
+      });
+    }
+    expect(panelManager.createPanel).not.toHaveBeenCalled();
+
+    finish();
+    await expect(registry.invoke('runpane:panes:list')).resolves.not.toHaveProperty('lateCreations');
+
+    await vi.waitFor(() => expect(panelManager.createPanel).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: session.id, type: 'terminal', initialState: expect.objectContaining({ initialInput: 'Fix the bug' }),
+    })));
+    expect(panelManager.createPanel).toHaveBeenCalledOnce();
+    await expect(registry.invoke('runpane:panels:list', [{ paneId: session.id }])).resolves.not.toHaveProperty('agentTab');
+  });
+
+  it('says a timed-out creation goes on, then why it ended without a Pane, until it is tried again', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let appear: () => void = () => {};
+    let fail: (error: Error) => void = () => {};
+    const services = createServices({
+      // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
+      taskQueue: {
+        createSessionAndWait: vi.fn(async (...[, options]: Parameters<TaskQueue['createSessionAndWait']>) => {
+          options?.onTimeout?.(new Promise((_resolve, reject) => { fail = reject; appear = () => options?.onSessionCreated?.('session-of-the-second'); }));
+          throw new PaneError('ERR_PANE_CREATE_TIMEOUT', 'Timed out waiting for session creation job 8');
+        }),
+      } as never,
+    });
+    const registry = createRegistry(services);
+    const create = () => registry.invoke('runpane:panes:create', [{
+      repo: 'active',
+      panes: [{ name: 'queued-pane', tool: { agent: 'claude' } }],
+    }]);
+
+    const result = await create();
+
+    expect(result).toMatchObject({
+      ok: false,
+      items: [{
+        ok: false,
+        error: {
+          code: 'ERR_PANE_CREATE_TIMEOUT',
+          message: expect.stringMatching(/^Pane "queued-pane" is still being created after the 660s create timeout\. .*`lateCreations`.*Create it again only after `failed`/),
+        },
+      }],
+    });
+
+    // SAFETY: The registry result for panes:list is a RunpanePaneListResult.
+    const late = async () => (await registry.invoke('runpane:panes:list') as RunpanePaneListResult).lateCreations;
+    fail(new Error('git worktree add failed'));
+    await vi.waitFor(async () => expect(await late()).toEqual([{ name: 'queued-pane', repoId: project.id, state: 'failed', reason: 'git worktree add failed' }]));
+    await create();
+    const pending = { name: 'queued-pane', repoId: project.id, state: 'pending' };
+    expect(await late()).toEqual([pending]);
+
+    // A second Pane of that name that arrives says nothing about the first.
+    const failFirst = fail;
+    await create();
+    expect(await late()).toEqual([pending, pending]);
+    appear();
+    expect(await late()).toEqual([pending]);
+
+    vi.useFakeTimers();
+    try {
+      failFirst(new Error('git worktree add failed'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await late()).toEqual([{ ...pending, state: 'failed', reason: 'git worktree add failed' }]);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(await late()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+    consoleError.mockRestore();
   });
 
   it('pins created panes by default and honours an explicit pinned false', async () => {
@@ -7474,6 +7882,34 @@ describe('runpane IPC handlers', () => {
         },
       }],
     });
+  });
+
+  it('presses no Enter for a starting message when the agent asks a question by then', async () => {
+    vi.useFakeTimers();
+    const codexPanel = { ...terminalPanel, state: { isActive: false, customState: { agentType: 'codex' } } };
+    vi.mocked(panelManager.createPanel).mockResolvedValue(codexPanel);
+    vi.mocked(panelManager.getPanel).mockReturnValue(codexPanel);
+    vi.mocked(terminalPanelManager.getOutputGeneration).mockReturnValue(0);
+    vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(
+      terminalSnapshot('› /do TM-x\n\n  gpt-5.6 high\n  ? for shortcuts\n', 'idle', 'codex'),
+    );
+    const showsQuestion = vi.spyOn(terminalPanelManager, 'showsQuestion').mockReturnValue(true);
+
+    const resultPromise = createRegistry(createServices()).invoke('runpane:panes:create', [{
+      repo: { id: project.id },
+      waitReady: true,
+      readyTimeoutMs: 100,
+      panes: [{ name: 'issue-358', tool: { agent: 'codex', initialInput: '/do TM-x' } }],
+    }]);
+    await vi.runAllTimersAsync();
+    const result = await resultPromise;
+    showsQuestion.mockRestore();
+
+    expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.calls).toEqual([[codexPanel.id, '/do TM-x']]);
+    expect(result).toMatchObject({ ok: false, items: [{ ok: false, initialInput: {
+      submitted: false, verifiedSubmitted: false, staged: true, attempts: 0,
+      blocked: { kind: 'agent-prompt', message: expect.stringContaining('did not press Enter') },
+    } }] });
   });
 
   it('cancels retry when a staged frame transitions before confirmation', async () => {
@@ -8916,6 +9352,22 @@ describe('runpane IPC handlers', () => {
       expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
     });
 
+    it.each([
+      { left: 'work Pane stopped before typing', takesWork: true, startingMessage: {} },
+      { left: 'a starting message the tab still sends once its agent is ready', takesWork: false, startingMessage: { initialInput: 'Task A', initialInputSentAt: undefined } },
+    ])('after a restart, a report reserved for $left: takes new work $takesWork', async ({ takesWork, startingMessage }) => {
+      stored = { ...structuredClone(terminalPanel), state: { ...terminalPanel.state, customState: { ...terminalPanel.state.customState, ...startingMessage } } };
+      vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
+      const expectations = { [terminalPanel.id]: { since: '2026-01-02T00:00:00.000Z', pending: true } };
+      fs.writeFileSync(path.join(process.env.PANE_DIR!, 'expected-reports.json'), JSON.stringify({ version: 1, expectations }));
+
+      const sent = createRegistry(createServices({ workspaceJournal: new WorkspaceJournal() }))
+        .invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'Task B', expectReport: true }]);
+
+      if (takesWork) await expect(sent).resolves.toMatchObject({ ok: true, expectedReport: { since: expect.any(String) } });
+      else await expect(sent).rejects.toMatchObject({ code: 'ERR_RUNPANE_REPORT_OUTSTANDING' });
+    });
+
     it('frees a tab whose agent exited to the shell for new work, journalling the report it owed', async () => {
       stored = structuredClone(terminalPanel);
       vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
@@ -9428,7 +9880,7 @@ describe('runpane IPC handlers', () => {
       expect(sessionsDelete).not.toHaveBeenCalled();
 
       expect(await registry.invoke('runpane:panes:archive', [{ paneId: session.id, force: true }])).toMatchObject({ ok: true, archived: true, forced: true });
-      expect(sessionsDelete).toHaveBeenCalledWith(session.id);
+      expect(sessionsDelete).toHaveBeenCalledWith(session.id, { checked: true });
     });
 
     it('unlessInUse keeps a Pane with a terminal or chat tab in it, idle and forced, and counts one opened during the checks', async () => {
@@ -9603,7 +10055,7 @@ describe('runpane IPC handlers', () => {
         force: true,
       }]);
 
-      expect(sessionsDelete).toHaveBeenCalledWith(session.id);
+      expect(sessionsDelete).toHaveBeenCalledWith(session.id, { checked: true });
       expect(result).toMatchObject({
         ok: true,
         forced: true,
@@ -11211,6 +11663,20 @@ describe('runpane IPC handlers', () => {
       await registry.invoke('runpane:locks:acquire', [{ name: 'testing-account', ttlMs: 60_000, owner }]);
       await expect(registry.invoke('runpane:locks:release', [{ name: 'testing-account', owner }]))
         .resolves.toMatchObject({ ok: true, released: true, forced: false });
+    });
+
+    it('gives the lock to nobody whose command is gone', async () => {
+      const registry = createRegistry(createLockServices());
+      const holder = { name: 'testing-account', ttlMs: 60_000, owner: { label: 'first' } };
+      await registry.invoke('runpane:locks:acquire', [holder]);
+      const command = new AbortController();
+      const waiting = registry.invokeConnected('runpane:locks:acquire', [{ ...holder, waitMs: 60_000, owner: { label: 'stopped' } }], command.signal);
+      await new Promise(resolve => setImmediate(resolve));
+      command.abort();
+      await expect(waiting).resolves.toMatchObject({ ok: false, heldBy: { label: 'first' } });
+
+      await registry.invoke('runpane:locks:release', [holder]);
+      await expect(registry.invoke('runpane:locks:list')).resolves.toMatchObject({ locks: [] });
     });
 
     it('waits in the daemon and is granted the lock when the holder releases', async () => {

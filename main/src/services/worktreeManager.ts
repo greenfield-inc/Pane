@@ -344,7 +344,8 @@ export class WorktreeManager {
     return pathResolver.join(this.getProjectPaths(projectPath, worktreeFolder, pathResolver).baseDir, name);
   }
 
-  async createWorktree(projectPath: string, name: string, branch: string | undefined, baseBranch: string | undefined, worktreeFolder: string | undefined, pathResolver: PathResolver, commandRunner: CommandRunner): Promise<{ worktreePath: string; baseCommit: string; baseBranch: string }> {
+  /** With `detachedAt`, the worktree is on that commit and no branch. */
+  async createWorktree(projectPath: string, name: string, branch: string | undefined, baseBranch: string | undefined, worktreeFolder: string | undefined, pathResolver: PathResolver, commandRunner: CommandRunner, detachedAt?: string): Promise<{ worktreePath: string; baseCommit: string; baseBranch: string }> {
     return await withArchiveRepositoryLock(projectPath, commandRunner, () => withLock(`worktree-create-${projectPath}-${name}`, async () => {
 
       const worktreePath = this.getWorktreePath(projectPath, name, worktreeFolder, pathResolver);
@@ -428,7 +429,11 @@ export class WorktreeManager {
       let baseCommit: string;
       let actualBaseBranch: string;
 
-      if (branchExists) {
+      if (detachedAt) {
+        await commandRunner.execFile('git', ['worktree', 'add', '--detach', '--', worktreePath, detachedAt], projectPath, { timeout: 60000 });
+        baseCommit = detachedAt;
+        actualBaseBranch = baseBranch || 'HEAD';
+      } else if (branchExists) {
         // Use existing branch
         await this.checkOutWorktree(projectPath, worktreePath, branchName, undefined, pathResolver, commandRunner);
 

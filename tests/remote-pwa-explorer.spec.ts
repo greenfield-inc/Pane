@@ -51,6 +51,52 @@ test('an unsaved edit survives switching to another tab and back', async ({ page
   await expect(page.getByRole('button', { name: 'Save' })).toBeEnabled();
 });
 
+test('folders stay open, at the same place, after another tab or a file', async ({ page }) => {
+  const files = Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`docs/page-${String(index).padStart(2, '0')}.md`, 'text\n']));
+  const host = await openConnectedRemotePwa(page, { ports: PORTS, files });
+  const row = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  await row('docs').click();
+  await row('page-39.md').scrollIntoViewIfNeeded();
+  await expect(row('page-39.md')).toBeInViewport();
+
+  // Leaving for another tab; what changed meanwhile is read again.
+  await page.getByRole('tab', { name: 'shell' }).click();
+  await expect(row('page-39.md')).toHaveCount(0);
+  host.files['docs/page-40.md'] = 'text\n';
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  await expect(row('page-39.md')).toBeInViewport();
+  await expect(row('page-40.md')).toBeVisible();
+
+  // And back from one of its files.
+  await row('page-38.md').click();
+  await expect(page.getByRole('textbox', { name: 'page-38.md' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to files' }).click();
+  await expect(row('page-38.md')).toBeInViewport();
+
+  // A folder closed since is read when it opens again, also after another tab.
+  await row('docs').click();
+  await page.getByRole('tab', { name: 'shell' }).click();
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  host.files['docs/page-41.md'] = 'text\n';
+  await row('docs').click();
+  await expect(row('page-41.md')).toBeVisible();
+});
+
+test('refreshes after a folder that was open is deleted', async ({ page }) => {
+  const host = await openConnectedRemotePwa(page, { ports: PORTS, files: { 'docs/guide.md': 'text\n', 'readme.md': 'text\n' } });
+  const row = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  await row('docs').click();
+  await expect(row('guide.md')).toBeVisible();
+  delete host.files['docs/guide.md'];
+  host.files['notes.md'] = 'text\n';
+  await page.getByRole('button', { name: 'Refresh files' }).click();
+  await expect(row('notes.md')).toBeVisible();
+  await expect(row('docs')).toHaveCount(0);
+  await expect(page.getByText(/no such file/i)).toHaveCount(0);
+});
+
 test('a save still running when the tab is left lands before a newer one', async ({ page }) => {
   const host = await openConnectedRemotePwa(page, { ports: PORTS, files: { 'notes.txt': 'start\n' } });
   // Hold the first write on the wire, the way a slow connection does.

@@ -1,10 +1,11 @@
-import { exec, execFile, execFileSync } from 'child_process';
+import { exec } from 'child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandExecutor } from './commandExecutor';
+import { clearShellPathCache, warmShellPath } from './shellPath';
 import { windowsShellCommand } from './windowsProgram';
 
 describe('CommandExecutor.execFileAsync', () => {
@@ -40,6 +41,23 @@ describe('CommandExecutor.execFileAsync', () => {
       expect.objectContaining({ cwd: undefined, env: expect.objectContaining({ PANE_DIFF_TEST_ENV: 'value with space', WSLENV: expect.stringMatching(/(^|:)PANE_DIFF_TEST_ENV$/) }) }),
     );
   });
+});
+
+describe('CommandExecutor.execFileAsync while the shell PATH is being looked up', () => {
+  it('waits for that lookup instead of blocking on a second one', async () => {
+    clearShellPathCache();
+    const order: string[] = [];
+    const lookup = warmShellPath().then(() => { order.push('lookup done'); });
+    const running = new CommandExecutor(async () => {
+      order.push('command started');
+      return { stdout: '', stderr: '' };
+    }).execFileAsync('git', ['--version'], { silent: true });
+    // A blocking lookup would have ended, and the command begun, before the call returned.
+    expect(order).toEqual([]);
+
+    await Promise.all([lookup, running]);
+    expect(order).toEqual(['lookup done', 'command started']);
+  }, 20_000);
 });
 
 describe('CommandExecutor.execFileAsync timeout', () => {
@@ -103,22 +121,7 @@ describe.runIf(process.platform === 'win32')('CommandExecutor on Windows, with p
   }
 
   const planted = (project: string) => existsSync(join(project, 'PLANTED_RAN.txt'));
-  const whoami = () => execFileSync(join(system32, 'whoami.exe'), { encoding: 'utf8' }).trim();
   const executor = new CommandExecutor();
-
-  it('shows that Windows runs the planted programs when Node is asked for them by bare name', async () => {
-    const project = plantedProject();
-
-    const direct = await promisify(execFile)('robocopy', [], { cwd: project });
-    const viaShell = await promisify(exec)('pnpm --version', { cwd: project });
-    // With ComSpec missing the shell itself comes out of the project, and it does not take cmd's arguments.
-    withoutEnv('ComSpec');
-    const shell = promisify(exec)('git --version', { cwd: project });
-
-    expect(direct.stdout.trim()).toBe(whoami());
-    expect(viaShell.stdout).toContain('PLANTED-RAN');
-    await expect(shell).rejects.toThrow();
-  });
 
   it('starts the real git and robocopy for a program and its arguments', async () => {
     const project = plantedProject();

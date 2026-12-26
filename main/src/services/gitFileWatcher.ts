@@ -19,7 +19,7 @@ import type { Logger } from '../utils/logger';
 // subdirectories). Dirs that are SOMETIMES tracked (dist, build,
 // target, coverage) are intentionally excluded from this list so that
 // repos that commit build output still get accurate status refreshes.
-const IGNORED_DIRS = new Set<string>([
+export const IGNORED_DIRS: ReadonlySet<string> = new Set<string>([
   'node_modules',
   '.git', // narrow .git watcher is separate
   '.next',

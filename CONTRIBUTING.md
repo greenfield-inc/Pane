@@ -151,13 +151,14 @@ they do not launch Electron or use a Pane data directory. Install Chromium with
 Vitest runs on Node and the app runs on Electron, so switch between them:
 
 ```bash
-npm rebuild better-sqlite3-multiple-ciphers   # before main unit tests
+pnpm rebuild better-sqlite3-multiple-ciphers  # before main unit tests
 pnpm electron:rebuild                         # before running the app again
 ```
 
-`pnpm run setup` leaves the module built for Electron, so run the `npm rebuild`
-before your first main test run. `pnpm dev` rebuilds for Electron only on its
-first run or after `package.json` changes; it doesn't notice an `npm rebuild`, so
+`pnpm run setup` leaves the module built for Electron, so run the `pnpm rebuild`
+before your first main test run. It downloads a ready build; `npm rebuild`
+often compiles one from source instead. `pnpm dev` rebuilds for Electron only on its
+first run or after `package.json` changes; it doesn't notice a `pnpm rebuild`, so
 run `pnpm electron:rebuild` yourself before starting the app again. A batch of
 main tests failing with `NODE_MODULE_VERSION` means the module is built for the
 wrong runtime, not that your change broke something.
@@ -523,7 +524,7 @@ Thank you for contributing to Pane! 🎉
 `pnpm electron:rebuild` uses `--only better-sqlite3-multiple-ciphers` to avoid
 rebuilding unrelated transitive modules such as `msgpackr-extract`.
 `@lydell/node-pty` uses prebuilt N-API binaries and needs no Electron rebuild.
-The rebuild targets the host architecture. Use `npm rebuild
+The rebuild targets the host architecture. Use `pnpm rebuild
 better-sqlite3-multiple-ciphers` for Node tests, then `pnpm electron:rebuild`
 before running Electron again; only one ABI can be installed at a time.
 

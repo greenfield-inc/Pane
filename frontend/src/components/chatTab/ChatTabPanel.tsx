@@ -27,10 +27,11 @@ import { ChatComposerMenu } from './ChatComposerMenu';
 import { ChatReferencesContext, type ChatReferences } from './chatReferences';
 import { ComposerHighlight } from './ComposerHighlight';
 import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, DictationRecording, dictationPlaceholder, hasDictationWords, usePanelDictation, type PanelDictation } from '../dictation/DictationMic';
-import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
+import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from '../../../../shared/chatCommands';
 import { bulletKey, typeBulletEdit } from './composerBullets';
 import { useComposerMenu } from './useComposerMenu';
 import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../../shared/composerMentions';
+import { QueuedWordsError, takeOffQueue } from '../../../../shared/chatTabQueue';
 import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
@@ -777,10 +778,28 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     if (working) setConfirmClear(true);
     else clearConversation();
   };
-  const editQueued = async (operationId: string, text: string): Promise<boolean> => {
-    try { await client.editQueued(panelId, operationId, text); viewer.setError(undefined); return true; }
-    catch (error) { viewer.setError(ipcErrorMessage(error, 'Pane did not say why.')); return false; }
-  };
+  /** Messages on their way from the queue to the box: a second press on Edit would put the words in twice. */
+  const takenBack = useRef(new Set<string>());
+  /** The words of a message that may be nowhere else, until the person closes them. */
+  const [unsureWords, setUnsureWords] = useState<string>();
+  const editQueued = (operationId: string, text: string) => void act(async () => {
+    if (takenBack.current.has(operationId)) return;
+    takenBack.current.add(operationId);
+    try {
+      await takeOffQueue(client, panelId, { operationId, text });
+    } catch (error) {
+      takenBack.current.delete(operationId);
+      if (!(error instanceof QueuedWordsError)) throw error;
+      setUnsureWords(error.message);
+      return;
+    }
+    const { draft } = viewer.snapshot();
+    const next = draft.trim() ? `${draft}\n${text}` : text;
+    viewer.setDraft(next);
+    // The box on screen now: the person may have left the chat and come back while the computer answered.
+    (shownComposers.get(viewer) ?? runtime.thread.composer).setText(next);
+    document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${CSS.escape(panelId)}"]`)?.focus();
+  });
   function openPicker() {
     composerMenu.clearPicks();
     viewer.setDraft('');
@@ -870,6 +889,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       {view?.banner && <ChatSwitchBanner banner={view.banner} busy={busy || !connected || readOnly}
         onPickAnother={() => setPicking(true)} onDismiss={() => void act(() => client.dismissBanner(panelId))} />}
       {snapshot.error && <div role="alert" className="chat-alert">{snapshot.error}</div>}
+      {unsureWords && <div role="alert" className="chat-alert">{unsureWords} <button type="button" className="underline" onClick={() => setUnsureWords(undefined)}>Close</button></div>}
       {draftNote && <div role="alert" className="chat-alert" data-testid="chat-draft-note">{draftNote.note}</div>}
       {keptDraft.olderWaits && <div role="status" className="chat-alert chat-alert-calm" data-testid="chat-older-draft">Another unsent message is kept for this chat. It comes back here once you send this one.</div>}
       {picking && <ConversationPicker load={loadConversations} onResume={resumeConversation} onClose={() => setPicking(false)} />}
@@ -924,7 +944,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <button type="button" className="chat-button chat-button-outline" onClick={() => setConfirmClear(false)}>Cancel</button>
           <button type="button" className="chat-button chat-button-primary" disabled={disabled} onClick={clearConversation}>Clear</button>
         </dialog>}
-        <ChatQueue queue={view?.queue ?? []} working={working} steers={view?.sendNowSteers} disabled={disabled} skills={skills} agent={agentName} label={rendering.queued}
+        <ChatQueue queue={view?.queue ?? []} working={working} steers={view?.sendNowSteers} disabled={disabled} agent={agentName} label={rendering.queued}
           onRemove={operationId => void act(() => client.unqueue(panelId, operationId))}
           onSendNow={operationId => void act(() => client.sendNow(panelId, operationId))}
           onEdit={editQueued} />

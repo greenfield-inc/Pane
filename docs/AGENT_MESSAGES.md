@@ -22,7 +22,11 @@ of these hold:
   tab's id but runs nothing, so a message with that id comes from the other
   computer and arrives [as one from there does](#to-another-computer);
 - it isn't one of Pane's own lines. Owed answers and replies set
-  `fromPane` on the submit and go as typed.
+  `fromPane` on the submit and go as typed;
+- it isn't one key pressed in an open question. While the receiving terminal
+  agent's screen shows a question or menu, one character (`--text 2`) answers it
+  and goes as typed. At any other moment one character is a message like the
+  rest, so an agent's `y` never reads as the person's word.
 
 A replayed submit, one with the same `operationId` and the same request
 (text, `--as-file-pointer` and attachments) sent after a lost response, gets
@@ -79,11 +83,25 @@ Delivery reuses the path that owed answers take
 (`typeIntoLocalTab`):
 
 - Pane types the reply only at a live agent's prompt. In Windows, WSL, and PTY-host
-  terminals, Pane cannot verify the foreground agent and marks the typed delivery
-  undelivered. Use a chat tab for automatic delivery or read the reply with
-  `messages wait` or `messages show`. `runpane reply` then says the reply is
-  recorded and prints the `runpane panels submit --panel <id>` command that
-  types it into that tab, since the tab is still there.
+  terminals, Pane can't see which program has the terminal. There it types a
+  reply only to Claude and Codex, whose prompt it can read, once the agent's
+  input box is on screen and, where Pane can tell, the agent hasn't quit (in WSL
+  and Git Bash it can only check the input box). If no agent is ready, the reply
+  stays `queued` and Pane keeps trying for about 30 seconds, while replies to
+  other tabs go out. After that it is `undelivered`. If Pane typed it and
+  couldn't see the agent take it, the reply is `undelivered` too, and Pane
+  doesn't type it again.
+- Replies to other agents in those terminals (Cursor, Pi, OpenCode) are
+  `undelivered` at once. Pane can't read their prompt, so a reply could go out
+  together with your unsent text, or run in the shell after the agent quit.
+- Whoever sent an undelivered reply hears about it. `runpane reply` exits 1, says
+  why and what to do next. With `--json`, `ok` only means the reply was recorded:
+  read `delivery`; a warning also goes to stderr. When a `queued` reply ends
+  `undelivered` later, Pane tells the agent that wrote it once, as a reply from
+  Pane with the reason and what to do next: `reply: M-13 → "…" (from Pane) [M-14]`.
+  It is typed into the writer's tab, or read with `runpane next` where the
+  Session gets events. The person gets none for their own replies, and a notice
+  that can't be delivered makes no other.
 - Claude Code can still report that it is working at an empty prompt while
   `runpane watch` runs in the background. Pane types the reply at once when
   Claude's turn-end line shows the same shell count as the footer. Otherwise,
@@ -116,13 +134,10 @@ Delivery reuses the path that owed answers take
 - A reply to a Session that has moved to another computer is refused at once.
   `runpane reply` says which computer and prints the
   `runpane workspace <machine> agents send` command that reaches it there.
-- A queued reply that ends `undelivered` later is told once to the agent that
-  wrote it, as a reply from Pane with the reason:
-  `reply: M-13 → "Not delivered: …" (from Pane) [M-14]`. It is typed into the
-  writer's tab, or read with `runpane next` where the Session gets events. The
-  person gets none for their own replies, and a notice that can't be delivered
-  makes no other.
 - Queued replies are kept in the database, so they survive a restart of Pane.
+- A message Pane was still typing when it stopped is `undelivered` at the next
+  start (`Pane stopped while sending it, so it may or may not have arrived`).
+  Pane doesn't type it again: check the tab, then resend it if it isn't there.
 
 ## To another computer
 
@@ -283,7 +298,7 @@ this computer, and `--limit` caps the count (default 50).
 | `text` | The sender's text, without the reply line Pane added |
 | `state` | `sending` (being typed), `delivered`, `answered` (a message with a reply), `queued` (a reply or an event waiting for its tab), `undelivered` |
 | `deliveredVia` | `tab` for a reply typed into its tab; `null` until then, and for an event `runpane next` handed over. A waiting call only reads a reply, so it never sets this. |
-| `undeliveredReason` | Why it can't arrive: `its tab closed`, `it would not restart`, … |
+| `undeliveredReason` | Why it didn't arrive, or may not have: `its tab closed`, `it would not restart`, … |
 | `replies` | The ids of its replies, oldest first |
 | `createdAt`, `deliveredAt`, `answeredAt` | ISO 8601 times |
 

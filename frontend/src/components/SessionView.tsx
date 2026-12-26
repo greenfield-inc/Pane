@@ -2236,12 +2236,13 @@ export const SessionView = memo(() => {
         onClose={() => hook.setShowCommitMessageDialog(false)}
         dialogType={hook.dialogType}
         gitCommands={hook.gitCommands}
-        commitMessage={hook.commitMessage}
+        // The generated message is the merge's; it can be left over from another Pane.
+        commitMessage={hook.dialogType === 'commit' ? hook.failedCommit?.message : hook.commitMessage}
         shouldSquash={hook.shouldSquash}
         setShouldSquash={hook.setShouldSquash}
         onConfirm={(message) => {
           if (hook.dialogType === 'commit') {
-            hook.handleGitStageAndCommit(message);
+            void hook.handleGitStageAndCommit(message);
             hook.setShowCommitMessageDialog(false);
           } else {
             hook.performSquashWithCommitMessage(message);
@@ -2250,6 +2251,7 @@ export const SessionView = memo(() => {
         onMergeAndArchive={hook.performSquashWithCommitMessageAndArchive}
         isMerging={hook.isMerging}
         isMergingAndArchiving={hook.isMergingAndArchiving}
+        error={hook.dialogType === 'commit' ? hook.failedCommit?.error : undefined}
       />
 
       <GitErrorDialog

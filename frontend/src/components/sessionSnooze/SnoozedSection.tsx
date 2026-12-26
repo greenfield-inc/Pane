@@ -3,6 +3,7 @@ import { MessageSquare, Moon, Sun } from 'lucide-react';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
 import { sessionWhenExact, sessionWhenShort } from '../../../../shared/utils/sessionWhen';
 import { shownHostId, useConfigStore } from '../../stores/configStore';
+import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { cn } from '../../utils/cn';
 import { SessionName } from '../SessionName';
@@ -24,6 +25,7 @@ export function SnoozedSection({ sessions, profiles, onOpen, onContextMenu }: Sn
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const readOnly = useReadOnlyHost();
   // The host that runs these Sessions wakes them; a window showing another computer names it when it is late.
   const hostName = useConfigStore(state => {
     const id = shownHostId(state.config);
@@ -78,11 +80,12 @@ export function SnoozedSection({ sessions, profiles, onOpen, onContextMenu }: Sn
                       <MessageSquare className="h-3 w-3" aria-label="Sends a message when it wakes" />
                     </Tooltip>
                   )}
-                  {when}
+                  <span className={cn(!readOnly && 'group-hover/snoozed:invisible group-has-[[data-wake]:focus]/snoozed:invisible')}>{when}</span>
                 </span>
               </button>
               <button
                 type="button"
+                data-wake
                 aria-label={`Wake ${session.name} now`}
                 title="Wake now"
                 onClick={() => void wake(session)}

@@ -20,6 +20,7 @@ import { registerStartupNotice } from './ipc/startup-notice';
 import { hasHeadlessDaemonLaunchArg, hasRemoteSetupLaunchArg } from './utils/runtimeMode';
 import { getAppDirectory } from './utils/appDirectory';
 import { keepTestLaunchInactive, raiseWindow, showAtLaunch } from './utils/windowActivation';
+import { withTimeoutFallback } from './utils/withTimeout';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { boundary, decodeBoundary } from '../../shared/validation/boundaryDecoder';
@@ -55,7 +56,7 @@ if (process.platform === 'darwin') {
 function getStartupTerminalPowerMode(): 'performance' | 'batterySaver' {
   try {
     const rawConfig = decodeBoundary(JSON.parse(
-      readFileSync(join(getAppDirectory(), 'config.json'), 'utf-8'),
+      readFileSync(join(getAppDirectory(), 'config.json'), 'utf-8').replace(/^\uFEFF/u, ''),
     ), boundary.object({ terminalPowerMode: boundary.optional(boundary.string) }));
 
     return rawConfig.terminalPowerMode === 'batterySaver'
@@ -2166,7 +2167,6 @@ if (launchRemoteSetup) {
   sessionGroupSync?.stop();
   void machineMirror?.stop();
   profileSync()?.stop();
-  void machineConnections?.stop();
   analyticsManager?.stopHeartbeat();
   powerSaveManager?.dispose();
   powerSaveManager = null;
@@ -2179,6 +2179,14 @@ if (launchRemoteSetup) {
   }, 30_000);
 
   try {
+    // app.exit ends the page without its `beforeunload`, where it saves what it holds for a moment: the last words
+    // typed in a group, a split just made, approvals archived with Undo still showing. A page that hangs isn't waited for.
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await withTimeoutFallback(
+        mainWindow.webContents.executeJavaScript("void window.dispatchEvent(new Event('beforeunload'))").catch(() => undefined), 1_000, undefined,
+      );
+    }
+
     if (paneDaemonHost?.paneDaemonServer) {
       logToFile('Stopping local daemon server early');
       console.log('[Main] Stopping local daemon server early...');
@@ -2228,6 +2236,9 @@ if (launchRemoteSetup) {
     // jobs stop, the devices Pane booted shut down (here and on linked Macs), then the device helpers
     // stop; devices the person booted keep running.
     await disposeDevices().catch(error => console.error('[Main] Device helpers could not all stop; continuing shutdown:', error));
+
+    // Not sooner: closing an approval archived just now on another computer, and a device on a linked Mac, goes over these.
+    await machineConnections?.stop().catch(error => console.error('[Main] Connections to other computers could not all close; continuing shutdown:', error));
 
     // Kill all terminal panel PTY processes so Claude doesn't survive as an orphan
     logToFile('Destroying all terminal panel processes');

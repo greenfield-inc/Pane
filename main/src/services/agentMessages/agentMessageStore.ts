@@ -179,6 +179,11 @@ export class AgentMessageStore {
     return row === undefined ? undefined : toStored(decodeBoundary(row, rowSchema));
   }
 
+  /** Settles every message still being typed when Pane last stopped: nothing is typing it now. */
+  endInterrupted(reason: string): void {
+    this.db.prepare("UPDATE agent_messages SET state = 'undelivered', undelivered_reason = ? WHERE state = 'sending'").run(reason);
+  }
+
   markUndelivered(number: number, reason: string): void {
     this.db.prepare("UPDATE agent_messages SET state = 'undelivered', undelivered_reason = ? WHERE number = ?").run(reason, number);
   }

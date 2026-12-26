@@ -54,12 +54,14 @@ describe('orchestration-sessions:preview-schedule', () => {
       {} as AppServices,
       registry,
     );
-    vi.stubEnv('TZ', 'Asia/Tokyo');
+    // Not TZ: on Windows the process's clock stays in that zone after it is unset, for every later file.
+    const options = new Intl.DateTimeFormat().resolvedOptions();
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ ...options, timeZone: 'Asia/Tokyo' });
 
     const result = await registry.invokeRemote('orchestration-sessions:preview-schedule', ['0 9 * * *']);
 
     expect(result).toEqual({ success: true, data: expect.objectContaining({ ok: true, zone: 'Asia/Tokyo', stops: true }) });
-    vi.unstubAllEnvs();
+    zone.mockRestore();
   });
 });
 

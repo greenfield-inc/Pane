@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readSessionWhen, sessionWhenExact, sessionWhenPast, sessionWhenSuggestions } from '../../../../shared/utils/sessionWhen';
+import { readSessionWhen, sessionWhenExact, sessionWhenIn, sessionWhenPast, sessionWhenSuggestions } from '../../../../shared/utils/sessionWhen';
 
 const zone = 'America/Los_Angeles';
 /** Wednesday Dec 16 2026, 4:12 PM in Los Angeles (PST, UTC-8). */
@@ -102,6 +102,14 @@ describe('suggestions and the exact time beside them', () => {
 
   it('honours another morning time', () => {
     expect(readSessionWhen('tomorrow', { now: wednesday, zone, morningMinutes: 8 * 60 + 30 })[0].at).toBe(Date.parse('2026-12-17T16:30:00Z'));
+  });
+});
+
+describe('sessionWhenIn: how far off a trigger is, on its card', () => {
+  it('counts down to the time, then says how long ago it was', () => {
+    expect(sessionWhenIn(Date.parse('2026-12-17T00:57:00Z'), wednesday)).toBe('in 45 min');
+    expect(sessionWhenIn(Date.parse('2026-12-17T00:10:00Z'), wednesday)).toBe('2 min ago');
+    expect(sessionWhenIn(Date.parse('2026-12-14T00:12:00Z'), wednesday)).toBe('3 d ago');
   });
 });
 

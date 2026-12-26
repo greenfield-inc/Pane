@@ -468,6 +468,21 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(item(queue, 'in-1')?.state).toBe('waiting');
   });
 
+  it('an unread reply to a worker whose tab closed says it never arrived when the orchestrator clears the question', async () => {
+    const first = queueWith();
+    first.addWorkerQuestion({ id: 'in-1', question: 'Q-21: which region?', source: worker, at: Date.now() });
+    void first.ask({ relays: 'in-1', question: { ui: 'options', title: 'Q-21: which region?', choices: [{ label: 'eu-west' }, { label: 'us-east' }] }, source: orchestrator });
+    first.dispose();
+    // The relaying call ended with that Pane, so the reply waits for the orchestrator's busy tab.
+    const queue = queueWith();
+    gone.set('w1', ASKING_TAB_CLOSED);
+    tabs.set('orch', 'busy');
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'us-east' } });
+    await vi.advanceTimersByTimeAsync(1);
+    queue.endWorkerQuestion('in-1', 'its orchestrator dealt with it', true);
+    expect(item(queue, 'in-1')).toMatchObject({ state: 'answered', answerSummary: 'us-east', undelivered: { reason: 'its tab closed' } });
+  });
+
   it('a reply an older Pane delivered but nobody took becomes the answer on the next sweep, typed no second time', async () => {
     const first = queueWith();
     void first.ask({ question: q20, source: orchestrator, id: 'q20' });

@@ -224,6 +224,11 @@ export class RemoteRuntimeAdapter {
     return this.invoke<void>('panels:set-active', [sessionId, panelId]);
   }
 
+  /** Says the person opened or read a Pane here, or a Session by its own Pane. */
+  markViewed(sessionId: string): Promise<void> {
+    return this.invoke<void>('sessions:mark-viewed', [sessionId]);
+  }
+
   getPwaAffordances(): Promise<RemotePwaAffordances> {
     return this.invoke<RemotePwaAffordances>('remote:pwa-affordances');
   }
@@ -346,8 +351,9 @@ export class RemoteRuntimeAdapter {
     return this.invoke<void>('ports:phone-address', [port]);
   }
 
-  getListeningPorts(): Promise<ListeningPortsSnapshot> {
-    return this.invoke<ListeningPortsSnapshot>('ports:list');
+  /** `all`: a Ports list is on screen, so the host also finds out which ports outside Pane are web pages. */
+  getListeningPorts(ask?: 'all'): Promise<ListeningPortsSnapshot> {
+    return this.invoke<ListeningPortsSnapshot>('ports:list', ask ? [ask] : []);
   }
 
   /** A folder of the pane's worktree, folders first; '' is the worktree itself. */

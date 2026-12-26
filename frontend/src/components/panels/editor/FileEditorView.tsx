@@ -300,7 +300,7 @@ export function FileEditorView({
         ) : previewKind === 'unsupported' ? (
           <FilePreviewNotice sessionId={sessionId} filePath={selectedFile.path} message="Binary file — text editing is disabled." />
         ) : previewKind ? (
-          <DocumentFilePreview key={`${sessionId}:${selectedFile.path}:${initialState?.reopenedAt ?? ''}`} kind={previewKind} sessionId={sessionId} filePath={selectedFile.path} fileName={fileName} />
+          <DocumentFilePreview key={`${sessionId}:${selectedFile.path}:${initialState?.reopenedAt ?? ''}`} kind={previewKind} sessionId={sessionId} filePath={selectedFile.path} fileName={fileName} initialState={initialState} onStateChange={onStateChange} />
         ) : viewMode === 'preview' && isNotebookFile ? (
           <div className="h-full overflow-auto bg-bg-primary">
             <NotebookPreview content={fileContent} className="min-h-full" />

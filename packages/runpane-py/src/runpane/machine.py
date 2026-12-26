@@ -47,7 +47,7 @@ def run_machine_health(parsed: Any) -> int:
 
 def run_machine_cleanup(parsed: Any) -> int:
     kind = require_kind(parsed.kind)
-    if kind in FOREIGN_KINDS or not parsed.yes:
+    if kind in FOREIGN_KINDS or not parsed.yes or parsed.dry_run:
         inventory = invoke_daemon(INVENTORY_CHANNEL, [{"refresh": False}], pane_dir=parsed.pane_dir)
         if inventory is None:
             if parsed.json:

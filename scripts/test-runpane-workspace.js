@@ -92,15 +92,16 @@ function runpane(...args) {
 
 const posixOnly = { skip: process.platform === 'win32' && 'the fake tailscale is a shell script' };
 
-test('a machine resolves by full name, unique prefix, MagicDNS name, or Tailscale IP', posixOnly, () => {
+test('a machine resolves by full name, MagicDNS name, or Tailscale IP, and never by the start of its name', posixOnly, () => {
   for (const name of ['parsa-devbox', 'PARSA-DEVBOX', 'parsa-devbox.tail.invalid', '100.64.0.2']) {
     assert.match(runpane('workspace', name, 'read', 'C:\\x').output, /Could not reach Pane on parsa-devbox \(/, name);
   }
-  assert.match(runpane('workspace', 'build', 'read', '/x').output, /Could not reach Pane on build-server/);
+  const start = runpane('workspace', 'build', 'read', '/x');
+  assert.equal(start.status, 1);
+  assert.match(start.output, /called "build".*Nothing was sent\.\nNext: Use the full name: build-server\./);
 });
 
-test('an ambiguous or unknown name lists the tailnet\'s machines, other people\'s with their owner', posixOnly, () => {
-  assert.match(runpane('workspace', 'parsa', 'read', '/x').output, /matches several machines: parsas-macbook-pro, parsa-devbox, parsa-devbox-old/);
+test('an unknown name lists the tailnet\'s machines, other people\'s with their owner', posixOnly, () => {
   const unknown = runpane('workspace', 'nope', 'read', '/x');
   assert.equal(unknown.status, 1);
   assert.match(unknown.output, /No machine on your tailnet or saved in Pane is called "nope"/);
@@ -181,7 +182,7 @@ test('writing a Windows path from a Mac or Linux routes it instead of writing a 
 
 test('a missing file shaped like another machine\'s path names that machine and the command', posixOnly, () => {
   const hinted = runpane('panes', 'create', '--from-json', 'C:\\Users\\khaza\\plan.json', '--yes');
-  assert.match(hinted.output, /It looks like it is on parsa-devbox \(Windows, online\), parsa-devbox-old \(Windows, offline\)\. Read it with: runpane workspace parsa-devbox read 'C:\\Users\\khaza\\plan\.json'/);
+  assert.match(hinted.output, /It looks like it is on parsa-devbox \(Windows, online\), parsa-devbox-old \(Windows, offline\)\. Read it with: runpane workspace parsa-devbox\.tail\.invalid read 'C:\\Users\\khaza\\plan\.json'/);
   assert.notEqual(hinted.status, 0);
 });
 
@@ -273,14 +274,43 @@ const READ_ONLY_RESULTS = {
  * through NODE_EXTRA_CA_CERTS, as a CA-issued certificate would be), a route that accepts TCP and
  * never answers (Tailscale signed out on the computer), and this machine's Pane listing what
  * `computers(addresses)` returns. `tailnet` is a `tailscale status` to report, or none; `relay` is
- * this machine's phone access (`relay:status`), or none. `here` and `there` answer more channels on
- * this machine's Pane and on the computer's.
+ * this machine's phone access (`relay:status`), or none. `peers` are the tailnet machines whose Pane
+ * answers, by MagicDNS name (with a port for a second Pane there), each with its install id, or null for
+ * a Pane too old to give one; the others do not resolve. `closed` leaves this machine's Pane closed, with the computers in its config file, where a
+ * Pane older than computers has its `profiles` too. `tailscale` replaces the fake command's script.
+ * `here` and `there` answer more channels on this machine's Pane and on the computer's.
  */
-async function withComputer({ computers, tailnet = null, relay = null, here = () => undefined, there = () => undefined }, check) {
+async function withComputer({ computers, tailnet = null, relay = null, peers = {}, closed = false, tailscale, here = () => undefined, there = () => undefined }, check) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-computer-'));
+  const peerAnswers = path.join(home, 'peers.js');
+  fs.writeFileSync(peerAnswers, `
+const https = require('node:https');
+const { PassThrough, Writable } = require('node:stream');
+const realRequest = https.request;
+const peers = ${JSON.stringify(peers)};
+https.request = (url, options, callback) => {
+  const { hostname, host } = new URL(String(url));
+  const peer = host in peers ? host : hostname;
+  if (!(peer in peers)) return realRequest(url, options, callback);
+  let body = '';
+  return new Writable({
+    write(chunk, encoding, done) { body += chunk; done(); },
+    final(done) {
+      const { channel } = JSON.parse(body);
+      const result = channel === 'runpane:workspaces:describe' ? { machineName: hostname, visibility: 'owner', passwordProtected: false, machineId: peers[peer] ?? undefined }
+        : { os: 'Linux', shell: 'bash', cwd: '/', exitCode: 0, signal: null, timedOut: false, stdout: 'ran on the tailnet machine\\n', stderr: '' };
+      const response = new PassThrough();
+      response.statusCode = 200;
+      callback(response);
+      response.end(JSON.stringify({ ok: true, result }));
+      done();
+    },
+  });
+};
+`);
   // Signed out unless `tailnet` is given; this fake comes first, so a real Tailscale app is never asked.
   const status = tailnet ?? { BackendState: 'NeedsLogin' };
-  fs.writeFileSync(path.join(home, 'tailscale'), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(status)}\nEOF\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(home, 'tailscale'), tailscale ?? `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(status)}\nEOF\n`, { mode: 0o755 });
   const certificate = (name) => {
     const key = path.join(home, `${name}-key.pem`);
     const cert = path.join(home, `${name}-cert.pem`);
@@ -316,6 +346,8 @@ async function withComputer({ computers, tailnet = null, relay = null, here = ()
       if (channel === 'runpane:machine:info') {
         return reply(200, { ok: true, result: { hostname: 'travel-laptop', os: 'Linux', isWsl: false, shell: '/bin/bash', homeDir: '/home/ana', wslDistros: [] } });
       }
+      if (channel === 'runpane:workspaces:describe') return reply(200, { ok: true, result: { machineName: 'travel-laptop', visibility: 'owner', passwordProtected: false, machineId: 'install-7f3a2c' } });
+      if (channel === 'runpane:machine:exec') return reply(200, { ok: true, result: { os: 'Linux', shell: 'bash', cwd: '/', exitCode: 0, signal: null, timedOut: false, stdout: 'ran on the laptop\n', stderr: '' } });
       if (channel === 'runpane:machine:read') return reply(200, { ok: true, result: { path: '/home/ana/notes.md', encoding: 'utf8', content: 'from the laptop\n', bytes: 16 } });
       const result = there(channel, JSON.parse(body).args);
       if (result) return reply(200, { ok: true, result });
@@ -332,19 +364,21 @@ async function withComputer({ computers, tailnet = null, relay = null, here = ()
     keys: { laptop: laptop.fingerprint, other: other.fingerprint },
   };
   const listed = computers(addresses);
-  const pane = await fakeLocalPane(home, (channel, args) => {
-    if (channel === 'computers:list') return listed.computers ?? UNKNOWN_CHANNEL;
+  // With the byte order mark Windows PowerShell writes.
+  if (closed || listed.profiles) fs.writeFileSync(path.join(home, 'config.json'), `\uFEFF${JSON.stringify({ remoteDaemon: { client: listed } })}`);
+  const pane = closed ? { close: async () => {} } : await fakeLocalPane(home, (channel, args) => {
+    if (channel === 'computers:list') return listed.computers ?? listed.failure ?? UNKNOWN_CHANNEL;
     if (channel === 'relay:linked-computers') return listed.linkedComputers ?? UNKNOWN_CHANNEL;
     if (channel === 'relay:status') return relay ?? UNKNOWN_CHANNEL;
     return here(channel, args) ?? { enabled: false, state: 'off', reason: 'Tailscale is signed out' };
   });
   const run = (...args) => new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn(process.execPath, [cli, ...args], {
+    const child = spawn(process.execPath, ['--require', peerAnswers, cli, ...args], {
       cwd: home,
       env: {
         ...process.env, PATH: `${home}${path.delimiter}/usr/bin${path.delimiter}/bin`, PANE_DIR: home, RUNPANE_TELEMETRY_DISABLED: '1',
-        NODE_EXTRA_CA_CERTS: laptop.cert,
+        NODE_EXTRA_CA_CERTS: laptop.cert, WSL_DISTRO_NAME: '',
       },
     });
     let output = '';
@@ -413,9 +447,9 @@ test('two saved computers with one name are told apart by relay id, and an unkno
   await withComputer({ computers: () => ({ computers: [studio('k7xq2m4n8p3r5t6v'), studio('m2r9w4c6t8b1n3q5')] }) }, async (run) => {
     const read = await run('workspace', 'studio-mac', 'read', '~/notes.md');
     assert.notEqual(read.status, 0);
-    assert.match(read.output, /matches several machines: studio-mac \(relay-k7xq2m4n8p3r5t6v\), studio-mac \(relay-m2r9w4c6t8b1n3q5\)/);
+    assert.match(read.output, /matches several machines: relay-k7xq2m4n8p3r5t6v \(called studio-mac, OS unknown, offline\), relay-m2r9w4c6t8b1n3q5 \(called studio-mac, .*Next: Use the full name of the one you mean: relay-k7xq2m4n8p3r5t6v or relay-m2r9w4c6t8b1n3q5\./s);
     const unknown = await run('workspace', 'nope', 'read', '~/notes.md');
-    assert.match(unknown.output, /studio-mac \(OS unknown, offline\)/);
+    assert.match(unknown.output, /relay-k7xq2m4n8p3r5t6v \(called studio-mac, OS unknown, offline\)/);
   });
 });
 
@@ -484,29 +518,229 @@ test('a Tailscale route sends its password', posixOnly, async () => {
   });
 });
 
-test('a saved computer on the tailnet is one entry, found by its name, relay id, install id, or MagicDNS name', posixOnly, async () => {
-  const tailnet = {
-    BackendState: 'Running',
-    CertDomains: ['parsas-macbook-pro.tail.invalid'],
-    Self: peer('parsas-macbook-pro', 'macOS', true, '100.64.0.1'),
-    // MagicDNS names under .invalid never resolve, as when Tailscale is signed out on the laptop.
-    Peer: { a: peer('travel-laptop', 'linux', true, '100.64.0.2') },
-    User: { [owner]: { LoginName: 'parsa@github' } },
-  };
-  await withComputer({ tailnet, computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) }, async (run) => {
+/** This tailnet with one other machine of the owner's, called like the saved Travel Laptop. */
+const namesakeTailnet = (OS) => ({
+  BackendState: 'Running',
+  CertDomains: ['parsas-macbook-pro.tail.invalid'],
+  Self: peer('parsas-macbook-pro', 'macOS', true, '100.64.0.1'),
+  Peer: { a: peer('travel-laptop', OS, true, '100.64.0.2') },
+  User: { [owner]: { LoginName: 'parsa@github' } },
+});
+const ranOnLaptop = /^ran on the laptop\n\[(relay-k3x9linked0000aa|ssh-travel): Linux, bash, exit 0\]\n$/;
+const ranOnTailnet = /^ran on the tailnet machine\n\[(travel-laptop \(travel-laptop\.tail\.invalid\)|travel-laptop\.tail\.invalid): Linux, bash, exit 0\]\n$/;
+const sshTravel = (baseUrl, changes) => ({ id: 'ssh-travel', label: 'travel-laptop', routes: [{ id: 'ssh', kind: 'ssh', source: 'manual', baseUrl, token: 'link-token' }], ...changes });
+
+test('a saved computer with the install id of its namesake on the tailnet is one entry, found by any of its names', posixOnly, async () => {
+  const setup = { tailnet: namesakeTailnet('linux'), peers: { 'travel-laptop.tail.invalid': 'install-7f3a2c' }, computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) };
+  await withComputer(setup, async (run) => {
     for (const name of ['travel-laptop', 'k3x9linked0000aa', 'install-7f3a2c', 'travel-laptop.tail.invalid', '100.64.0.2']) {
-      const read = await run('workspace', name, 'read', '~/notes.md');
-      assert.equal(read.output, 'from the laptop\n', name);
+      assert.match((await run('workspace', name, 'exec', '--', 'make')).output, ranOnTailnet, name);
     }
-    const list = await run('workspace', 'list', '--json');
-    assert.equal(list.status, 0, list.output);
-    const machines = JSON.parse(list.output).machines;
-    assert.deepEqual(machines.map((machine) => machine.name), ['travel-laptop']);
-    assert.deepEqual(machines[0].routes.map(({ kind, answered }) => ({ kind, answered })), [
-      { kind: 'tailscale', answered: false },
-      { kind: 'relay', answered: true },
-    ]);
-    assert.equal(machines[0].joined, true);
+    const machines = JSON.parse((await run('workspace', 'list', '--json')).output).machines;
+    assert.deepEqual(machines.map((machine) => machine.routes.map(({ kind }) => kind)), [['tailscale', 'relay']]);
+  });
+});
+
+test('a saved computer whose namesake on the tailnet does not answer may be another one, so only its id is certain', posixOnly, async () => {
+  // MagicDNS names under .invalid never resolve, as when Tailscale is signed out on the laptop.
+  await withComputer({ tailnet: namesakeTailnet('linux'), computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) }, async (run) => {
+    // As people type the name, with spaces or .local too.
+    for (const name of ['travel-laptop', 'Travel Laptop', 'travel-laptop.local']) assert.match((await run('workspace', name, 'exec', '--', 'make')).output, /matches several machines: .*Nothing was sent/, name);
+    for (const name of ['relay-k3x9linked0000aa', 'k3x9linked0000aa', 'install-7f3a2c']) assert.match((await run('workspace', name, 'exec', '--', 'make')).output, ranOnLaptop, name);
+    const machines = JSON.parse((await run('workspace', 'list', '--json')).output).machines;
+    assert.deepEqual(machines.map((machine) => machine.name).sort(), ['relay-k3x9linked0000aa', 'travel-laptop.tail.invalid']);
+  });
+});
+
+for (const [who, OS, saved] of [
+  ['Pane in WSL and its Windows computer', 'windows', ({ laptop, keys }) => travelLaptop([relayRoute(laptop, keys.laptop)])],
+  ['an SSH nickname and another computer', 'linux', ({ laptop }) => sshTravel(laptop)],
+]) {
+  test(`${who} with one name are never mixed up`, posixOnly, async () => {
+    await withComputer({ tailnet: namesakeTailnet(OS), peers: { 'travel-laptop.tail.invalid': 'install-other' }, computers: (addresses) => ({ computers: [saved(addresses)] }) }, async (run, requests) => {
+      const { id } = saved({ laptop: '', keys: {} });
+      const byName = await run('workspace', 'travel-laptop', 'exec', '--', 'rm', '-rf', 'build');
+      assert.equal(byName.status, 1, byName.output);
+      assert.match(byName.output, new RegExp(`matches several machines: .*${id} \\(called travel-laptop, `));
+      assert.match(byName.output, /travel-laptop\.tail\.invalid \(called travel-laptop, .*Nothing was sent/);
+      assert.ok(!requests.some(({ channel }) => channel === 'runpane:machine:exec'));
+      assert.match((await run('workspace', id, 'exec', '--', 'make')).output, ranOnLaptop);
+      assert.match((await run('workspace', 'travel-laptop.tail.invalid', 'exec', '--', 'make')).output, ranOnTailnet);
+    });
+  });
+}
+
+test('ids that differ only in case, dashes or .local each run on their own computer', posixOnly, async () => {
+  for (const [first, second] of [['ssh-Travel', 'ssh-travel'], ['ssh-my_box', 'ssh-my-box'], ['ssh-studio', 'ssh-studio.local']]) {
+    const computers = ({ laptop, silent }) => ({ computers: [sshTravel(silent, { id: first, label: 'first', os: 'Linux' }), sshTravel(laptop, { id: second, label: 'second', os: 'Linux' })] });
+    await withComputer({ computers }, async (run, requests) => {
+      assert.equal((await run('workspace', second, 'exec', '--', 'make')).output, `ran on the laptop\n[second (${second}): Linux, bash, exit 0]\n`);
+      requests.length = 0;
+      assert.match((await run('workspace', second.toUpperCase(), 'exec', '--', 'make')).output, /matches several machines: .*Nothing was sent/);
+      assert.deepEqual(requests, []);
+    });
+  }
+});
+
+test('a saved computer that is turned off, or that this runpane reads only in part, still has its name', posixOnly, async () => {
+  const setup = { tailnet: namesakeTailnet('linux'), peers: { 'travel-laptop.tail.invalid': 'install-other' } };
+  const run = async (saved, check) => withComputer({ ...setup, computers: ({ laptop }) => ({ computers: [saved(laptop)] }) }, async (runpane) => {
+    assert.match((await runpane('workspace', 'travel-laptop', 'exec', '--', 'make')).output, /matches several machines: .*Nothing was sent/);
+    await check(runpane);
+  });
+  await run((laptop) => sshTravel(laptop, { routes: [] }), async (runpane) => {
+    assert.match((await runpane('workspace', 'ssh-travel', 'exec', '--', 'make')).output, /ssh-travel has no saved route/);
+    assert.match((await runpane('workspace', 'list')).output, /^ssh-travel \(called travel-laptop, OS unknown, offline\).*: not reachable: Pane on this computer has no working route saved for it$/m);
+  });
+  // A system and a kind of route this runpane does not know.
+  await run((laptop) => { const { routes } = sshTravel(laptop); return sshTravel(laptop, { os: 'Plan9', routes: [{ kind: 'carrier-pigeon' }, ...routes] }); }, async (runpane) => {
+    assert.match((await runpane('workspace', 'ssh-travel', 'exec', '--', 'make')).output, ranOnLaptop);
+  });
+  // Without a name to compare, no bare name is certain, nor is a saved label.
+  await withComputer({ ...setup, computers: ({ laptop }) => ({ computers: [{ id: 'new-kind' }, sshTravel(laptop, { id: 'ssh-studio', label: 'studio.lab', os: 'Linux' })] }) }, async (runpane, requests) => {
+    for (const name of ['travel-laptop', 'studio.lab']) assert.match((await runpane('workspace', name, 'exec', '--', 'make')).output, /\(this runpane cannot read one of them\).*Nothing was sent/, name);
+    assert.deepEqual(requests, []);
+    assert.equal((await runpane('workspace', 'ssh-studio', 'exec', '--', 'make')).output, 'ran on the laptop\n[studio-lab (ssh-studio): Linux, bash, exit 0]\n');
+  });
+});
+
+test('a saved computer never reaches another one that took its Tailscale name', posixOnly, async () => {
+  const setup = { tailnet: namesakeTailnet('linux') };
+  const computers = ({ laptop, keys }) => ({ computers: [travelLaptop([
+    { id: 'tailscale', kind: 'tailscale', source: 'found', baseUrl: 'https://travel-laptop.tail.invalid:8443', token: '', tailnetMachine: 'travel-laptop', tailnetDomain: 'tail.invalid' },
+    relayRoute(laptop, keys.laptop),
+  ])] });
+  // The other one gives its own install id, or none because its Pane is older than those.
+  for (const id of ['install-new', null]) await withComputer({ ...setup, peers: { 'travel-laptop.tail.invalid': id }, computers }, async (run) => {
+    for (const saved of ['relay-k3x9linked0000aa', 'install-7f3a2c']) assert.match((await run('workspace', saved, 'exec', '--', 'make')).output, ranOnLaptop, `${saved}, ${id}`);
+    assert.match((await run('workspace', 'travel-laptop.tail.invalid', 'exec', '--', 'make')).output, ranOnTailnet);
+    assert.match((await run('workspace', 'travel-laptop', 'exec', '--', 'make')).output, /matches several machines: .*Nothing was sent/);
+  });
+  // The computer that was saved: still one entry, reached over Tailscale first.
+  await withComputer({ ...setup, peers: { 'travel-laptop.tail.invalid': 'install-7f3a2c' }, computers }, async (run) => {
+    assert.match((await run('workspace', 'travel-laptop', 'exec', '--', 'make')).output, ranOnTailnet);
+  });
+  // A second Pane on that machine, on its own port, beside one with another id.
+  const second = (addresses) => { const [saved] = computers(addresses).computers; saved.routes[0].baseUrl = 'https://travel-laptop.tail.invalid:8543'; return { computers: [saved] }; };
+  await withComputer({ ...setup, peers: { 'travel-laptop.tail.invalid': 'install-new', 'travel-laptop.tail.invalid:8543': 'install-7f3a2c' }, computers: second }, async (run) => {
+    assert.match((await run('workspace', 'install-7f3a2c', 'exec', '--', 'make')).output, ranOnTailnet);
+  });
+});
+
+test('while Tailscale does not answer, only a name no other computer can have is used', posixOnly, async () => {
+  const ranOnNamedLaptop = /^ran on the laptop\n\[travel-laptop \(relay-k3x9linked0000aa\): Linux, bash, exit 0\]\n$/;
+  const computers = ({ laptop, keys }) => ({ computers: [travelLaptop([
+    { id: 'tailscale', kind: 'tailscale', source: 'found', baseUrl: 'https://travel-laptop.tail.invalid:8443', token: '', tailnetMachine: 'travel-laptop', tailnetDomain: 'tail.invalid' },
+    relayRoute(laptop, keys.laptop),
+  ])] });
+  for (const [tailscale, why] of [['#!/bin/sh\nsleep 5\n', /Tailscale did not answer within 3 seconds/], ['#!/bin/sh\necho starting\n', /Tailscale status could not be read/]]) {
+    // Another computer has the saved one's Tailscale name now.
+    await withComputer({ tailscale, peers: { 'travel-laptop.tail.invalid': 'install-new' }, computers }, async (run, requests) => {
+      for (const args of [['travel-laptop', 'exec', '--', 'make'], ['other.tail.invalid', 'exec', '--', 'make'], ['read', 'C:\\notes.md']]) {
+        const { status, output } = await run('workspace', ...args);
+        assert.equal(status, 1, output);
+        assert.match(output, why);
+        assert.match(output, /Nothing was sent/);
+      }
+      assert.deepEqual(requests, []);
+      for (const id of ['relay-k3x9linked0000aa', 'install-7f3a2c', 'k3x9linked0000aa']) assert.match((await run('workspace', id, 'exec', '--', 'make')).output, ranOnNamedLaptop, id);
+      assert.match((await run('workspace', 'list')).output, /Computers on your tailnet are missing here: /);
+    });
+  }
+  // A command that only fails, as without Tailscale's service, reaches no tailnet: the bare name works.
+  await withComputer({ tailscale: '#!/bin/sh\nexit 1\n', computers }, async (run) => {
+    assert.match((await run('workspace', 'travel-laptop', 'exec', '--', 'make')).output, ranOnNamedLaptop);
+  });
+});
+
+test('a Pane older than computers keeps names working, unless it saved a computer it cannot list', posixOnly, async () => {
+  const relayProfile = { id: 'relay', label: 'studio', relay: { computerId: 'studio', fingerprint: 'key' } };
+  const sshProfile = { id: 'ssh', label: 'travel-laptop', baseUrl: 'http://127.0.0.1:1' };
+  for (const [saved, expected] of [
+    [{}, ranOnTailnet],
+    [{ profiles: [relayProfile], linkedComputers: [] }, ranOnTailnet],
+    [{ profiles: [sshProfile] }, /\(it is too old to say; update Pane here\).*Nothing was sent/],
+    [{ profiles: [relayProfile, sshProfile], linkedComputers: [] }, /\(it is too old to say; update Pane here\).*Nothing was sent/],
+  ]) {
+    await withComputer({ tailnet: namesakeTailnet('linux'), peers: { 'travel-laptop.tail.invalid': 'install-other' }, computers: () => saved }, async (run) => {
+      assert.match((await run('workspace', 'travel-laptop', 'exec', '--', 'make')).output, expected, JSON.stringify(saved));
+      assert.match((await run('workspace', 'travel-laptop.tail.invalid', 'exec', '--', 'make')).output, ranOnTailnet, JSON.stringify(saved));
+    });
+  }
+});
+
+test('without Tailscale, a name this computer shares points only to the computer runpane can reach', () => {
+  const { resolveMachine } = require(path.join(__dirname, '..', 'packages', 'runpane', 'dist', 'workspace.js'));
+  const machine = (changes) => ({ dnsName: '', os: 'Linux', online: true, ips: [], self: false, owner: 'you', mine: true, ...changes });
+  const machines = [machine({ name: 'box', id: 'this computer', self: true }), machine({ name: 'ssh-box', sharedName: 'box', id: 'ssh-box' })];
+  assert.throws(() => resolveMachine('box', machines), { code: 'ERR_WORKSPACE_MACHINE_AMBIGUOUS', next: 'Use the full name of the one you mean: ssh-box.' });
+});
+
+test('with Pane closed here, the computers in its config file still count', posixOnly, async () => {
+  const setup = { closed: true, tailnet: namesakeTailnet('linux'), peers: { 'travel-laptop.tail.invalid': 'install-other' } };
+  await withComputer({ ...setup, computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) }, async (run) => {
+    assert.match((await run('workspace', 'travel-laptop', 'exec', '--', 'make')).output, /matches several machines: .*Nothing was sent/);
+    assert.match((await run('workspace', 'relay-k3x9linked0000aa', 'exec', '--', 'make')).output, ranOnLaptop);
+  });
+  // Turned off in Pane: listed, and nothing goes there.
+  await withComputer({ ...setup, computers: ({ laptop, keys }) => ({ computers: [travelLaptop([{ ...relayRoute(laptop, keys.laptop), token: '' }])] }) }, async (run, requests) => {
+    assert.match((await run('workspace', 'relay-k3x9linked0000aa', 'exec', '--', 'make')).output, /relay-k3x9linked0000aa has no saved route/);
+    assert.deepEqual(requests, []);
+  });
+  // Pane keeps the SSH tunnel, so its port may be another program's now: nothing, and no token, goes there.
+  await withComputer({ ...setup, computers: ({ laptop }) => ({ computers: [sshTravel(laptop)] }) }, async (run, requests) => {
+    assert.match((await run('workspace', 'travel-laptop', 'exec', '--', 'make')).output, /matches several machines: .*Nothing was sent/);
+    assert.match((await run('workspace', 'ssh-travel', 'exec', '--', 'make')).output, /keeps the SSH connection to ssh-travel, and it is closed\. Nothing was changed\.\nNext: Open Pane on this computer/);
+    assert.deepEqual(requests, []);
+  });
+  await withComputer({ ...setup, computers: () => ({ profiles: [{ id: 'old', label: 'travel-laptop' }] }) }, async (run) => {
+    assert.match((await run('workspace', 'travel-laptop', 'exec', '--', 'make')).output, /did not say which computers are saved in it \(it is closed\).*Nothing was sent/);
+  });
+});
+
+test('a saved name with dots is one name, and a tunnel\'s address on this computer is none', posixOnly, async () => {
+  for (const label of ['travel.example.com', 'me@10.0.0.5']) {
+    await withComputer({ computers: ({ laptop }) => ({ computers: [sshTravel(laptop, { label })] }) }, async (run) => {
+      assert.match((await run('workspace', label, 'exec', '--', 'make')).output, /^ran on the laptop\n/, label);
+      for (const other of [label.split('.')[0], 'localhost']) assert.match((await run('workspace', other, 'exec', '--', 'make')).output, /is called .*Nothing was sent/, other);
+    });
+  }
+});
+
+test('two saved computers on one tailnet machine each answer to their own id, and follow-ups use it', posixOnly, async () => {
+  const onTailnet = (id, baseUrl) => ({ ...sshTravel(baseUrl, { id, os: 'Linux' }), routes: [{
+    id: 'tailscale', kind: 'tailscale', source: 'manual', baseUrl, token: 'link-token', tailnetMachine: 'travel-laptop', tailnetDomain: 'tail.invalid',
+  }] });
+  await withComputer({ tailnet: namesakeTailnet('linux'), computers: ({ laptop, silent }) => ({ computers: [onTailnet('first', laptop), onTailnet('second', silent)] }) }, async (run) => {
+    assert.match((await run('workspace', 'travel-laptop', 'exec', '--', 'make')).output, /matches several machines: first \(called travel-laptop, .*second \(called travel-laptop, /);
+    assert.equal((await run('workspace', 'first', 'exec', '--', 'make')).output, 'ran on the laptop\n[first: Linux, bash, exit 0]\n');
+  });
+});
+
+test('naming one computer asks no other who it is', posixOnly, async () => {
+  const setup = { tailnet: namesakeTailnet('linux'), peers: { 'parsas-macbook-pro.tail.invalid': 'install-here', 'travel-laptop.tail.invalid': 'install-other' } };
+  await withComputer({ ...setup, computers: ({ laptop }) => ({ computers: [sshTravel(laptop, { os: 'Linux' })] }) }, async (run, requests) => {
+    assert.match((await run('workspace', 'parsas-macbook-pro', 'exec', '--', 'make')).output, /^ran on the tailnet machine\n/);
+    assert.deepEqual(requests, []);
+  });
+});
+
+test('from WSL, Tailscale\'s own machine is the Windows computer, which is another one', { skip: process.platform === 'win32' && 'WSL runs Linux' }, () => {
+  const { runsHere } = require(path.join(__dirname, '..', 'packages', 'runpane', 'dist', 'workspace.js'));
+  assert.equal(runsHere({ self: true, os: 'Windows' }), false);
+  assert.equal(runsHere({ self: true, os: process.platform === 'darwin' ? 'macOS' : 'Linux' }), true);
+});
+
+test('when Pane does not say which computers are saved, only a full Tailscale name is certain', posixOnly, async () => {
+  const failure = { error: { code: 'ERR_DATABASE', message: 'the database is busy' } };
+  await withComputer({ tailnet: namesakeTailnet('linux'), peers: { 'travel-laptop.tail.invalid': 'install-other' }, computers: () => ({ failure }) }, async (run) => {
+    const byName = await run('workspace', 'travel-laptop', 'exec', '--', 'make');
+    assert.equal(byName.status, 1, byName.output);
+    assert.match(byName.output, /did not say which computers are saved in it \(the database is busy\).*Nothing was sent/);
+    assert.match((await run('workspace', 'travel-laptop.tail.invalid', 'exec', '--', 'make')).output, ranOnTailnet);
+    // A path from another system could be on a saved computer too.
+    assert.match((await run('workspace', 'read', 'C:\\notes.md')).output, /did not say which computers are saved in it .*Nothing was sent/);
+    assert.match((await run('workspace', 'list')).output, /Computers saved in Pane are missing here/);
   });
 });
 

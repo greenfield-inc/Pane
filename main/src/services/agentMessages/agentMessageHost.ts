@@ -2,6 +2,7 @@ import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/
 import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import { typeIntoLocalTab } from '../../ipc/notify';
 import type { AppServices } from '../../ipc/types';
+import { hasReadableComposer } from '../agents/agentScreenSignature';
 import { getChatTabManager } from '../chatTabs';
 import { panelManager } from '../panelManager';
 import { terminalPanelManager } from '../terminalPanelManager';
@@ -73,7 +74,16 @@ export function createAgentMessageHost(services: AppServices, commandRegistry: P
       return result?.action === 'resumed' || result?.action === 'already-running';
     },
 
-    typeIntoTab: (panelId, text) => typeIntoLocalTab(commandRegistry, panelId, text),
+    async typeIntoTab(panelId, text, wanted) {
+      const typed = await typeIntoLocalTab(commandRegistry, panelId, text);
+      if (typed !== 'unsupported') return typed;
+      // Windows, WSL and the PTY host can't say what runs in a tab. A reply goes there only to an agent whose prompt Pane can read, while its
+      // input box shows: with any other, it could run in the shell after the agent quit, or go out with the person's unsent text.
+      const agentType = terminalPanelManager.getTerminalSnapshot(panelId)?.agentType;
+      if (agentType !== undefined && !hasReadableComposer(agentType)) return 'unsupported';
+      if (agentType === undefined || !await terminalPanelManager.seemsAtAgentPrompt(panelId)) return 'not-ready';
+      return typeIntoLocalTab(commandRegistry, panelId, text, { wanted, foregroundUnread: true });
+    },
 
     nameOf: move => movedToName(move, normalizeRemoteDaemonConfig(services.configManager.getConfig().remoteDaemon).client.computers, readTailscaleStatus),
 

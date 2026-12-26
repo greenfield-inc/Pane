@@ -71,8 +71,10 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   const [fileSession, setFileSession] = useState<{ panelId: string; partition: string | null } | null>(null);
   // A menu of the bar is open.
   const [menuOpen, setMenuOpen] = useState(false);
-  // The active tab shows the ports: the list when no page is open, and the Pane a page runs in.
-  const { snapshot: ports, refresh: refreshPorts } = useListeningPorts({ onScreen: isActive });
+  // The bar shows the list of every port.
+  const [portsListed, setPortsListed] = useState(false);
+  // The active tab shows the ports: the list when no page is open or from the bar, and the Pane a page runs in.
+  const { snapshot: ports, refresh: refreshPorts } = useListeningPorts({ onScreen: isActive, listed: isActive && (!currentUrlFromPanelState || portsListed) });
   // Null until the config loads: until then this desktop may be remote.
   const remoteMode = useConfigStore((state) => (state.config ? state.config.remoteDaemon?.client.mode === 'remote' : null));
   const isRemoteMode = remoteMode === true;
@@ -779,6 +781,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
           where: viewingRemoteHost ? ports?.host ?? 'the host' : 'this computer',
           onOpen: openPort,
           refresh: refreshPorts,
+          onListed: setPortsListed,
         }}
         devTools={{ open: devToolsOpen, onToggle: () => { void handleToggleDevTools(); } }}
         zoom={zoom}

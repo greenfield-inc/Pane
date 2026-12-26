@@ -24,6 +24,15 @@ describe('AddressAsker', () => {
     expect(sent).toEqual([5173, 3000]);
   });
 
+  it('asks again when a page that had its address needs one again', async () => {
+    const { asker, sent } = setup([]);
+    asker.ask(5173);
+    asker.settled();
+    asker.ask(5173);
+    await settle();
+    expect(sent).toEqual([5173, 5173]);
+  });
+
   it('reports a failed ask instead of waiting forever, and does not send it again on its own', async () => {
     const offline = new Error('The action was not sent while the workspace is disconnected or restoring.');
     const { asker, sent, failures } = setup([() => Promise.reject(offline)]);

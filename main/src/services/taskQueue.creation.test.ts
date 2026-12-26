@@ -414,7 +414,7 @@ describe('pane creation name reuse', () => {
     expect((await pending).sessionId).toBe(reportedId);
   });
 
-  it('keeps waiting for a checkout that takes minutes, so its caller can start the agent', async () => {
+  it('waits for a checkout that takes minutes, when its caller sets no timeout', async () => {
     let checkedOut: () => void = () => {};
     const resolved = { worktreePath: '/tmp/slow', baseCommit: undefined, baseBranch: 'main' };
     vi.spyOn(WorktreeManager.prototype, 'resolveWorkingDirectory')
@@ -434,6 +434,29 @@ describe('pane creation name reuse', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('hands over a creation that outlasts the wait, and still says which Pane it made', async () => {
+    withoutCheckout();
+    const createSession = queueOptions.sessionManager.createSession.bind(queueOptions.sessionManager);
+    let release: () => void = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    Object.assign(queueOptions.sessionManager, {
+      createSession: async (...args: Parameters<typeof createSession>) => { await held; return createSession(...args); },
+    });
+    const created: string[] = [];
+    let creation: Promise<{ sessionId: string }> | undefined;
+
+    await expect(queue.createSessionAndWait({
+      projectId: project.id, worktreeTemplate: 'Feature', prompt: '', toolType: 'none', baseBranch: 'main',
+    }, { timeoutMs: 20, onSessionCreated: id => created.push(id), onTimeout: late => { creation = late; } }))
+      .rejects.toMatchObject({ code: 'ERR_PANE_CREATE_TIMEOUT' });
+    expect(created).toEqual([]);
+
+    release();
+    const { sessionId } = await creation!;
+    expect(created).toEqual([sessionId]);
+    expect(database.getSession(sessionId)?.name).toBe('Feature');
   });
 
   it('tells a whenSessionCreated listener about the Pane before its setup finishes', async () => {

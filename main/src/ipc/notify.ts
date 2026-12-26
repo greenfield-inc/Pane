@@ -343,6 +343,7 @@ const notifyItemSchema = boundary.object({
   rewrittenAs: boundary.optional(boundary.object({ id: boundary.string, title: boundary.string })),
   delivered: boundary.optional(boundary.object({ via: boundary.enumeration('call', 'tab'), at: boundary.number })),
   undelivered: boundary.optional(boundary.object({ reason: boundary.string, at: boundary.number })),
+  askedEarlier: boundary.optional(boundary.boolean),
   decision: boundary.optional(boundary.string),
   corrections: boundary.optional(boundary.array(boundary.object({ summary: boundary.string, by: actorSchema, at: boundary.number }))),
   reopened: boundary.optional(boundary.object({ by: actorSchema, device: boundary.optional(boundary.string), at: boundary.number, closedBy: actorSchema, closedReason: boundary.string })),
@@ -448,6 +449,8 @@ function askerPaneGone(database: NotifyServices['databaseService'], item: Notify
 /** How long a chat agent that can't take a message has to say so. */
 const CHAT_START_MS = 1_500;
 const CHAT_POLL_MS = 100;
+/** How long an agent has to show it is working on text Pane typed without seeing what runs in the tab. */
+const TURN_START_MS = 10_000;
 
 /**
  * Types replies, owed answers, to-do messages and Session updates only at a live agent's prompt.
@@ -455,38 +458,67 @@ const CHAT_POLL_MS = 100;
  * ends. `busy` means try again later. Pane checks `wanted` again right before the send
  * and before each Enter (submitOnlyToAgent). With it, a chat send the agent
  * refuses at once is `busy` too.
+ *
+ * `foregroundUnread` also types where Pane can't see what runs in the tab; only a caller that checked the tab
+ * some other way passes it. There, text the agent wasn't seen to take is `unconfirmed`, and must not be typed
+ * again: it may be in a shell, or already taken.
  */
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted }: { wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options?: { wanted?: () => boolean }): Promise<TabTypeOutcome>;
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options: { wanted: () => boolean; foregroundUnread: true }): Promise<TabTypeOutcome | 'unconfirmed'>;
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted, foregroundUnread = false }: { wanted?: () => boolean; foregroundUnread?: boolean } = {}): Promise<TabTypeOutcome | 'unconfirmed'> {
   const panel = panelManager.getPanel(panelId);
   // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
   if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
+  let alreadyWorking = false;
   if (panel.type === 'chat') {
     if (getChatTabManager().isRemovedAutopilotTab(panelId)) return 'gone';
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
   } else {
     // The status is free to read; the process group costs a `ps`, so only an idle tab pays for it.
     const reported = terminalPanelManager.getAgentStatus(panelId);
-    const status = reported === 'working' && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : reported;
+    alreadyWorking = reported === 'working';
+    const status = alreadyWorking && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : reported;
     if (status !== 'idle') return 'busy';
     const agentInForeground = await terminalPanelManager.readForegroundAgent(panelId);
-    // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it never types (F-7).
-    if (agentInForeground === undefined) return 'unsupported';
-    if (!tabTakesText(status, agentInForeground)) return 'busy';
+    // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it types no answer or reply (F-7).
+    if (agentInForeground === undefined && !foregroundUnread) return 'unsupported';
+    if (!tabTakesText(status, agentInForeground ?? true)) return 'busy';
     // The Session waker checks its own staged text. Other messages need an empty prompt.
-    if (reported === 'working' && !wanted && composerFor(panelId, undefined) !== 'empty') return 'busy';
+    if (alreadyWorking && !wanted && composerFor(panelId, undefined) !== 'empty') return 'busy';
   }
   try {
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true, ...(panel.type === 'chat' && { operationId: paneSendId(randomUUID()) }) }]);
     if (wanted?.() === false) return 'busy';
-    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, wanted)),
-      boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string) }));
+    // Text an earlier try left in the input box, as when a question opened, is sent from there and never typed twice.
+    const left = !wanted && panel.type !== 'chat' && composerFor(panelId, text) === 'holds';
+    // A long text shows there only as the agent's paste marker, which can be an earlier try or the person's own paste: it is theirs to send.
+    if (!wanted && !left && panel.type !== 'chat' && composerFor(panelId, text, true) === 'holds') return 'busy';
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, left ? () => true : wanted)),
+      boundary.object({
+        ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string),
+        inputBytes: boundary.optional(boundary.number), verifiedSubmitted: boundary.optional(boundary.boolean),
+      }));
+    if (foregroundUnread && result?.inputBytes) {
+      // Without Enter, or with background work already showing, an agent seen working says nothing about this text.
+      const took = result.verifiedSubmitted || (result.ok !== false && !alreadyWorking && await startsTurn(panelId));
+      return took ? 'delivered' : 'unconfirmed';
+    }
     if (result?.ok === false) return 'busy';
     return wanted && panel.type === 'chat' && result?.operationId && await chatRefused(panelId, result.operationId) ? 'busy' : 'delivered';
   } catch (error) {
     // Not started yet, say: the next time it's at its prompt, or the next sweep, tries again.
     console.warn(`[Notify] Couldn't type into tab ${panelId} yet:`, error);
-    return 'busy';
+    return foregroundUnread ? 'unconfirmed' : 'busy';
   }
+}
+
+/** Whether the tab's agent is seen working within a few seconds, for text its prompt didn't show leaving: Cursor's prompt can't be read at all. */
+async function startsTurn(panelId: string): Promise<boolean> {
+  for (let waited = 0; waited < TURN_START_MS; waited += CHAT_POLL_MS) {
+    if (terminalPanelManager.isMidTurn(panelId)) return true;
+    await new Promise(resolve => setTimeout(resolve, CHAT_POLL_MS));
+  }
+  return false;
 }
 
 /** Whether the chat's agent failed or exited right after it was given this message. */
@@ -653,7 +685,9 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       if (cardKey && services.sessionEvents?.recordCardLine(panelId, cardKey, text)) return 'delivered';
       // A Session member on another machine: that machine's Pane runs the same checks before it types.
       const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
-      return member && memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : typeHere(panelId, text);
+      if (!member) return typeHere(panelId, text);
+      // Pane is still starting: the machine connections come after Notify, and the next sweep tries again.
+      return memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : 'busy';
     },
     takesEvents: (panelId) => services.sessionEvents?.takesTab(panelId) === true,
     answerCollected: (versionKey) => { services.sessionEvents?.dropAnswer(versionKey); },
@@ -901,7 +935,7 @@ const AGENT_STATES = {
 } satisfies Record<WorkerState, NotifyAgentState | undefined>;
 
 /** What typing an owed answer into a tab came to. */
-type TabTypeOutcome = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
+export type TabTypeOutcome = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
 const tabTypeOutcomeSchema = boundary.enumeration('delivered', 'busy', 'gone', 'unsupported');
 
 /**

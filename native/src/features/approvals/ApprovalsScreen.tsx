@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { canClose } from '@shared/approvalReceipts';
 
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
-import { feedsAnswered, type WaitingRow } from '@/features/allMachines/allMachinesList';
+import { checkingWaiting, feedsAnswered, missedWaiting, type WaitingRow } from '@/features/allMachines/allMachinesList';
 import { offlineAlert, openRecentRow, openWaitingRow, waitingRowText } from '@/features/allMachines/AllMachinesRows';
 import { noteScroll, takeScroll } from '@/features/app/keptScroll';
 import { ActivityRow, CardSkeleton, HistoryLine } from '@/features/home/BoardRows';
@@ -25,7 +25,7 @@ import { Button, GroupedRow, Segments, SkeletonSwap, Text } from '@/ui';
 
 import { DoneRow, PermissionRow, WaitingApprovalRow, WithAgentRow } from './ApprovalListRow';
 import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
-import { offlineWaiting } from './approvalRules';
+import { nothingWaitingWords, offlineWaiting, unreadWaiting } from './approvalRules';
 import { groupApprovals } from './approvals';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalTabs } from './approvalWalk';
@@ -48,7 +48,7 @@ export function ApprovalsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const sidebar = useSidebarInset();
-  const { here, all, feeds, chipMachines, current, notice, retry, refetch } = useHomeFeeds({ active: useIsFocused() });
+  const { here, all, feeds, chipMachines, notice, retry, refetch, showAll } = useHomeFeeds({ active: useIsFocused() });
   const { archiving, board, held } = useBoard(feeds);
   const actions = usePaneActions();
   const sort = useApprovalSort(state => state.sort);
@@ -72,8 +72,23 @@ export function ApprovalsScreen() {
   const inTerminal = terminalWaiting(board, held);
   const loading = !feedsAnswered(feeds).approvals;
 
+  // Every machine that can't be reached says so, with or without something known to wait there. The bar above already names the one the phone is on.
+  const away = feeds.filter(feed => feed.offlineSince !== undefined);
+  const offline = away
+    .map(({ key, name }) => ({ key, name, waiting: board.offline.find(machine => machine.key === key)?.waiting ?? 0 }))
+    .filter(({ key, waiting }) => waiting > 0 || !notice || key !== currentKey);
+  const unread = feeds.filter(feed => feed.offlineSince === undefined && missedWaiting(feed));
+  const answered = feeds.filter(feed => !away.includes(feed) && !unread.includes(feed));
+  const nothing = {
+    machines: feeds.length,
+    silent: away.length + unread.length,
+    checking: answered.some(feed => checkingWaiting(feed, now)),
+    watched: answered.filter(feed => machineOf(feed.key)?.readOnly).map(feed => feed.name),
+    only: showAll && !all ? feeds[0]?.name : undefined,
+  };
+
   // What can push every row down.
-  const above = JSON.stringify([Boolean(notice), board.offline.map(({ key, waiting }) => [key, waiting]), [...archiving.failed.keys()]]);
+  const above = JSON.stringify([Boolean(notice), offline.map(({ key, waiting }) => [key, waiting]), unread.map(({ key }) => key), [...archiving.failed.keys()]]);
 
   const shared = (row: WaitingRow, index: number, rows: readonly WaitingRow[]) => ({
     now,
@@ -116,7 +131,12 @@ export function ApprovalsScreen() {
   const parts: Record<Tab, ReactNode> = {
     waiting: (
       <View testID="approvals-section">
-        {board.offline.length > 0 ? <View style={styles.offline}>{board.offline.map(machine => <OfflineNote key={machine.key} testID={`approvals-offline-${machine.key}`} {...offlineWaiting(machine)} />)}</View> : null}
+        {offline.length + unread.length > 0 ? (
+          <View style={styles.offline}>
+            {offline.map(machine => <OfflineNote key={machine.key} testID={`approvals-offline-${machine.key}`} {...offlineWaiting(machine)} />)}
+            {unread.map(({ key, name }) => <OfflineNote key={key} testID={`approvals-unread-${key}`} {...unreadWaiting(name)} />)}
+          </View>
+        ) : null}
         {groups.map((group, index) => (
           <View key={group.key} testID={`approval-group-${group.key}`}>
             {group.label ? <GroupHeader label={group.label} count={group.entries.length} machine={group.machineKey ? machineOf(group.machineKey) : undefined} /> : index === 0 ? <View style={styles.gap} /> : null}
@@ -144,9 +164,8 @@ export function ApprovalsScreen() {
         {nothingWaiting ? (
           <Empty
             testID="approvals-empty"
-            icon={{ ios: 'checkmark', android: 'check' }}
-            title={!all && current?.readOnly ? 'Nothing to show' : 'All caught up'}
-            message={!all && current?.readOnly ? `This phone only watches ${current.name}, so its questions and permission requests stay there. Agents waiting in their terminal show here.` : 'Nothing is waiting on you. Agents keep working, and new questions show up here.'}
+            icon={nothing.silent > 0 || nothing.checking ? { ios: 'desktopcomputer', android: 'desktop_windows' } : { ios: 'checkmark', android: 'check' }}
+            {...nothingWaitingWords(nothing)}
             action={<Button testID="approvals-home" pill variant="secondary" title="Back to Sessions" onPress={() => router.dismissTo('/')} />}
           />
         ) : null}

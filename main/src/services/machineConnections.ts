@@ -19,6 +19,7 @@ import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
 import { agentReportFields } from './workspaceJournalSchema';
 import type { RemoteMachineAccess } from './orchestrationSessionManager';
 import { readingMachines } from '../daemon/readingMachines';
+import { withTimeoutFallback } from '../utils/withTimeout';
 import { STALE_STREAM_TIMEOUT_MS } from '../../../shared/remoteClient/recoveryCycle';
 import {
   LOCAL_MACHINE_ID,
@@ -55,6 +56,9 @@ const SIDE_CHECK_BACKOFF_MAX_MS = 60 * 60 * 1000;
  * closed, so that silence says nothing about the machine.
  */
 const LAST_HEARD_COUNTS_WITHIN_MS = STALE_STREAM_TIMEOUT_MS + 18_000;
+
+/** How long `stop` waits for commands still on their way to other computers. */
+const FINISH_SENDING_MS = 2_000;
 
 type RemoteClientOptions = NonNullable<ConstructorParameters<typeof RemotePaneClient>[1]>;
 export type MachineClient = Pick<RemotePaneClient, 'connect' | 'disconnect' | 'retryNow' | 'invoke' | 'suspend' | 'resume' | 'openPortStream' | 'openScreenStream' | 'measureLatency' | 'lastHeardAt' | 'profile'>;
@@ -137,7 +141,7 @@ const commandSchemas = {
   notify: boundary.object({ command: boundary.jsonObject }),
   'answer-permission': boundary.object({ requestId: boundary.nonEmptyString, response: boundary.jsonObject }),
   pin: boundary.object({ target: itemSchema, pinned: boundary.boolean }),
-  archive: boundary.object({ target: itemSchema }),
+  archive: boundary.object({ target: itemSchema, checked: boundary.optional(boundary.boolean) }),
   pause: boundary.object({ target: itemSchema }),
   resume: boundary.object({ target: itemSchema }),
   rename: boundary.object({ target: itemSchema, name: boundary.nonEmptyString }),
@@ -175,6 +179,7 @@ export class MachineConnections {
   private readonly listeners = new Set<(event: MachineConnectionsEvent) => void>();
   /** The chats a window shows from another machine (T-116 PR 6), keyed `machine\0panel`: only these chats' events are passed on. */
   private readonly followedChats = new Map<string, Set<FollowedChatListener>>();
+  private readonly sending = new Set<Promise<unknown>>();
   private readonly createClient: CreateMachineClient;
   private readonly onConfigUpdated = () => this.refresh();
   private stopRetryOnArrival: (() => void) | null = null;
@@ -195,6 +200,8 @@ export class MachineConnections {
     this.deps.configManager.off('config-updated', this.onConfigUpdated);
     this.stopRetryOnArrival?.();
     this.stopRetryOnArrival = null;
+    // Closing a connection cuts off what is on its way, such as an approval closed as Pane quits.
+    if (this.sending.size > 0) await withTimeoutFallback(Promise.allSettled(this.sending), FINISH_SENDING_MS, undefined);
     const machines = [...this.machines.values()];
     this.machines.clear();
     await Promise.all(machines.map(machine => this.close(machine)));
@@ -426,7 +433,13 @@ export class MachineConnections {
         `${machine.profile.label} is not connected, so the action was not sent. Nothing was changed.`,
         `Use Retry on ${machine.profile.label}, then try again once it is back.`);
     }
-    return machine.client.invoke(channel, args);
+    const answer = machine.client.invoke(channel, args);
+    if (options.write) {
+      const done = () => { this.sending.delete(answer); };
+      this.sending.add(answer);
+      void answer.then(done, done);
+    }
+    return answer;
   }
 
   /** One connection per saved computer; a changed route or credential reconnects. */
@@ -692,9 +705,9 @@ function toInvocation(command: PaneCommandValue): Invocation {
           : { channel: `runpane:sessions:${type}`, args: [{ sessionId: target.id }] };
       }
       case 'archive': {
-        const { target } = decodeBoundary(command, commandSchemas.archive);
+        const { target, checked } = decodeBoundary(command, commandSchemas.archive);
         return target.kind === 'pane'
-          ? { channel: 'sessions:delete', args: [target.id] }
+          ? { channel: 'sessions:delete', args: checked ? [target.id, { checked }] : [target.id] }
           : { channel: 'orchestration-sessions:update', args: [{ sessionId: target.id }, { archived: true }] };
       }
       case 'rename': {

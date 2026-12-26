@@ -177,6 +177,17 @@ def _plural(count: int) -> str:
     return "" if count == 1 else "s"
 
 
+GROUPS_OFF_NOTE = "Pane does not show it yet, because Session Groups is off. Turn it on in Settings › Advanced › Experimental › Session Groups."
+
+
+def _groups_shown(parsed: Any) -> bool:
+    """Whether the Session Groups switch is on. The group is made either way, so a Pane that can't say adds nothing."""
+    try:
+        return _call(parsed, "session-groups:enabled", []) is not False
+    except Exception:
+        return True
+
+
 def run_groups(parsed: Any) -> int:
     verb = parsed.command.split(" ")[1]
     if verb == "list":
@@ -203,7 +214,8 @@ def run_groups(parsed: Any) -> int:
         return _output(parsed, {"group": group, "sessions": [{"id": row["id"], "name": row["name"]} for row in members]}, lines)
     if verb == "create":
         group = _call(parsed, "session-groups:create", [_group_input(parsed)])
-        return _output(parsed, {"group": group, "message": f"Made Session Group {group['name']}."}, [f"Made Session Group {group['name']} ({group['id']})."])
+        hidden = "" if _groups_shown(parsed) else f" {GROUPS_OFF_NOTE}"
+        return _output(parsed, {"group": group, "message": f"Made Session Group {group['name']}.{hidden}"}, [f"Made Session Group {group['name']} ({group['id']}).{hidden}"])
     if verb == "edit":
         name = _words(parsed, 1, "<group>")[0]
         group = _call(parsed, "session-groups:update", [{"group": name}, _group_input(parsed)])

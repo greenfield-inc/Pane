@@ -83,7 +83,7 @@ for (const workspace of workspaces) {
     '--filter', workspace, 'exec', 'vitest', 'run', '--changed', base, '--passWithNoTests',
   ], { quiet: true }));
   if (!result.ok && /NODE_MODULE_VERSION/.test(result.output)) {
-    console.log('better-sqlite3 is built for Electron. Run `npm rebuild better-sqlite3-multiple-ciphers`, then `pnpm electron:rebuild` before starting the app again.\n');
+    console.log('better-sqlite3 is built for Electron. Run `pnpm rebuild better-sqlite3-multiple-ciphers`, then `pnpm electron:rebuild` before starting the app again.\n');
   }
   results.push(result);
 }

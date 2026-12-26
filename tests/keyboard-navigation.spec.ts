@@ -38,23 +38,26 @@ const layout = {
   },
 };
 
+type ShownTabs = Pick<(typeof layout)['root']['children'][number], 'panelIds' | 'activePanelId'>;
 type MockOptions = NonNullable<Parameters<typeof installElectronApiMock>[1]>;
 
-async function openFixture(page: Page, { approvals = false, initialConfig }: { approvals?: boolean; initialConfig?: MockOptions['initialConfig'] } = {}): Promise<void> {
+async function openFixture(page: Page, { approvals = false, initialConfig, mock }: { approvals?: boolean; initialConfig?: MockOptions['initialConfig']; mock?: MockOptions } = {}): Promise<void> {
   const options: MockOptions = {
     initialProjects: [project], initialSessions: sessions, initialPanels: panels, initialLayout: layout,
     activeProjectId: project.id,
   };
   if (approvals) options.notifySnapshot = notifyFixture();
   if (initialConfig) options.initialConfig = initialConfig;
+  Object.assign(options, mock);
   await installElectronApiMock(page, options);
   await page.addInitScript(() => localStorage.setItem('pane-detail-panel-visible', 'true'));
   await gotoApp(page);
   await page.getByRole('button', { name: 'Expand project Nav fixture', exact: true }).click();
   await page.getByRole('button', { name: 'auth-refactor', exact: true }).click();
   await expect(page.locator('[data-panel-group-id="g-right"]')).toBeVisible();
-  // A terminal that finishes opening focuses itself; let both settle first.
-  await expect(page.locator('[data-panel-group-id] .xterm-helper-textarea')).toHaveCount(2);
+  // A terminal that finishes opening focuses itself; let them all settle first.
+  const inSplits = (options.initialPanels ?? []).filter(({ id }) => id !== 'dock');
+  await expect(page.locator('[data-panel-group-id] .xterm-helper-textarea')).toHaveCount(inSplits.length);
   await expect(page.getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
 }
 
@@ -313,6 +316,16 @@ async function pressApprovalsKey(page: Page): Promise<void> {
   });
 }
 
+/** Something asks for this tab of the Pane, as opening a link to it does. */
+async function bringForward(page: Page, panelId: string): Promise<void> {
+  await page.evaluate(async id => {
+    const modulePath = ['/src/stores', 'panelStore.ts'].join('/');
+    // SAFETY: Vite serves this known application module, whose exported store shape is declared here for the browser callback.
+    const { usePanelStore } = await import(modulePath) as { usePanelStore: { getState(): { requestActivation(request: { sessionId: string; panelId: string }): void } } };
+    usePanelStore.getState().requestActivation({ sessionId: 'nav-a', panelId: id });
+  }, panelId);
+}
+
 test('the Approvals key goes to Approvals and returns to the same split and tab', async ({ page }) => {
   await openFixture(page, { approvals: true });
   await page.keyboard.press('ControlOrMeta+0');
@@ -328,6 +341,71 @@ test('the Approvals key goes to Approvals and returns to the same split and tab'
   await expect(page.getByRole('button', { name: 'auth-refactor', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect.poll(() => focusPlace(page)).toMatchObject({ group: 'g-right' });
   await expect(page.locator('[data-panel-group-id="g-right"]').getByRole('tab', { name: 'Beta', exact: true })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('going back from an approval of the Pane you were in shows the tab you had in front, not the agent that asked', async ({ page }) => {
+  const [asked] = notifyFixture().items;
+  await openFixture(page, {
+    approvals: true,
+    mock: {
+      // Gamma is in front; Alpha, behind it, asks.
+      initialPanels: [terminal('dock', 'Terminal', 0), terminal('alpha', 'Alpha', 1), terminal('beta', 'Beta', 2), terminal('gamma', 'Gamma', 3, true)],
+      initialLayout: { ...layout, root: { ...layout.root, children: [{ type: 'group', id: 'g-left', panelIds: ['alpha', 'gamma'], activePanelId: 'gamma' }, layout.root.children[1]] } },
+      notifySnapshot: { ...notifyFixture(), items: [{ ...asked, source: { paneId: 'nav-a', panelId: 'alpha', name: 'auth-refactor', agent: 'Claude' } }] },
+    },
+  });
+  const left = page.locator('[data-panel-group-id="g-left"]');
+  const terminalIn = (split: string) => page.locator(`[data-panel-group-id="${split}"] [role="tabpanel"]:not([aria-hidden="true"]) .xterm-helper-textarea`);
+  const question = page.getByRole('heading', { name: 'Which session store should the refactor use?' });
+  await expect(left.getByRole('tab', { name: 'Gamma', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+  // You only read the question, from the other split.
+  await terminalIn('g-right').focus();
+  await pressApprovalsKey(page);
+  await expect(question).toBeVisible();
+  await pressApprovalsKey(page);
+  await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+  await expect.poll(() => focusPlace(page)).toMatchObject({ group: 'g-right' });
+  await expect(left.getByRole('tab', { name: 'Gamma', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+  // The agent that asked comes to the front while you are in Approvals.
+  await terminalIn('g-left').focus();
+  await pressApprovalsKey(page);
+  await bringForward(page, 'alpha');
+  await pressApprovalsKey(page);
+  await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+  await expect(left.getByRole('tab', { name: 'Gamma', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => focusPlace(page)).toMatchObject({ group: 'g-left' });
+});
+
+test('going back from Approvals leaves a tab alone that was moved to another split meanwhile', async ({ page }) => {
+  const [asked] = notifyFixture().items;
+  const splits = (left: ShownTabs, right: ShownTabs): typeof layout => ({ ...layout, root: { ...layout.root, children: [{ type: 'group', id: 'g-left', ...left }, { type: 'group', id: 'g-right', ...right }] } });
+  await openFixture(page, {
+    approvals: true,
+    mock: {
+      initialPanels: [terminal('dock', 'Terminal', 0), terminal('alpha', 'Alpha', 1), terminal('beta', 'Beta', 2), terminal('gamma', 'Gamma', 3, true)],
+      initialLayout: splits({ panelIds: ['alpha', 'gamma'], activePanelId: 'gamma' }, { panelIds: ['beta'], activePanelId: 'beta' }),
+      notifySnapshot: { ...notifyFixture(), items: [{ ...asked, source: { paneId: 'nav-a', panelId: 'alpha', name: 'auth-refactor', agent: 'Claude' } }] },
+    },
+  });
+  await pressApprovalsKey(page);
+  await bringForward(page, 'alpha');
+  // Gamma goes to the right split, as dropping its tab there does.
+  await page.evaluate(async moved => {
+    const modulePath = ['/src/stores', 'panelStore.ts'].join('/');
+    // SAFETY: Vite serves this known application module, whose exported store shape is declared here for the browser callback.
+    const { usePanelStore } = await import(modulePath) as { usePanelStore: { getState(): { setLayout(sessionId: string, next: typeof layout): void } } };
+    usePanelStore.getState().setLayout('nav-a', moved);
+  }, splits({ panelIds: ['alpha'], activePanelId: 'alpha' }, { panelIds: ['beta', 'gamma'], activePanelId: 'gamma' }));
+  await pressApprovalsKey(page);
+  await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+
+  // The right split shows Beta again, and nothing puts Gamma over it.
+  const beta = page.locator('[data-panel-group-id="g-right"]').getByRole('tab', { name: 'Beta', exact: true });
+  await expect(beta).toHaveAttribute('aria-selected', 'true');
+  await page.waitForTimeout(500);
+  await expect(beta).toHaveAttribute('aria-selected', 'true');
 });
 
 test('Esc leaves Approvals for where you were, but not while an answer is being typed', async ({ page }) => {

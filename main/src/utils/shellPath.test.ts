@@ -19,6 +19,7 @@ describe.skipIf(process.platform === 'win32')('shellPath', () => {
   beforeAll(() => {
     fs.writeFileSync(fakeShell, [
       '#!/bin/sh',
+      'if [ -n "$ASK_IN_PROFILE" ]; then read -r answer; fi',
       `if [ -n "$FAIL_FIRST_PROBE" ] && [ ! -f '${runLog}' ]; then echo "$*" >> '${runLog}'; exit 1; fi`,
       `echo "$*" >> '${runLog}'`,
       'echo "/opt/fake-shell/bin:/usr/bin"',
@@ -35,6 +36,17 @@ describe.skipIf(process.platform === 'win32')('shellPath', () => {
     clearShellPathCache();
     fs.rmSync(runLog, { force: true });
     delete process.env.FAIL_FIRST_PROBE;
+    delete process.env.ASK_IN_PROFILE;
+  });
+
+  it('gives a profile that asks a question no input to wait for, since commands wait for this lookup', async () => {
+    vi.stubEnv('ASK_IN_PROFILE', '1');
+
+    await warmShellPath();
+
+    // A shell still waiting for an answer is stopped at its time limit, before it logs its run.
+    expect(shellRuns()).toBe(1);
+    expect(getShellPath().split(':').slice(0, 2)).toEqual(['/opt/fake-shell/bin', '/usr/bin']);
   });
 
   it('serves getShellPath from the warmed cache without running the shell again', async () => {

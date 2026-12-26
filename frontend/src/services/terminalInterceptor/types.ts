@@ -45,6 +45,7 @@ export type PasteMode = SettingsPreferenceValues['atTerminalPasteMode'];
 /** State specific to the @ terminal handler */
 export interface AtTerminalHandlerState {
   terminals: TerminalSuggestion[];
+  /** -1 until a key chooses: Enter then belongs to the command, not to the picker. */
   selectedIndex: number;
   lineCountPresetIndex: number; // index into LINE_COUNT_PRESETS (default 2 = 500)
   lineCount: number; // resolved value (500, or -1 for all)

@@ -1,11 +1,11 @@
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { canClose, canOverride, canReopen } from '@shared/approvalReceipts';
 import type { NotifyItem } from '@shared/types/notify';
 
+import { openOnce } from '@/features/app/openOnce';
 import { useNotifyCommand } from '@/features/notify/hooks';
 import { accepted, QuestionForm, type QuestionAction } from '@/features/notify/QuestionForm';
 import { Notice } from '@/features/panes/PaneKit';
@@ -96,8 +96,8 @@ export function ApprovalActions({ item, style }: { item: NotifyItem; style?: Sty
 }
 
 function openConnected(target: ConnectedTarget) {
-  if (target.kind === 'session') router.push({ pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } });
-  else router.push({ pathname: '/pane/[paneId]', params: { paneId: target.paneId } });
+  if (target.kind === 'session') openOnce({ pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } });
+  else openOnce({ pathname: '/pane/[paneId]', params: { paneId: target.paneId } });
 }
 
 const CONNECTED_ICON = {

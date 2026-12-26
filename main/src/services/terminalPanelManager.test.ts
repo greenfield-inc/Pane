@@ -76,6 +76,7 @@ type TerminalUnderTest = {
   agentSessionAnsiTail?: string;
   loggedSessionIdReadInFlight?: boolean;
   launchId?: string;
+  launchCommandWrittenAt?: number;
   agentProbe?: unknown;
   bracketedPasteMode?: boolean;
   heldInput?: string[];
@@ -111,6 +112,8 @@ type ResizeAccess = {
 };
 
 type InitialInputAccess = {
+  /** Asks the system for the foreground program: a test with a made-up shell answers it. */
+  isShellBackAtPrompt: () => Promise<boolean>;
   terminals: Map<string, TerminalUnderTest>;
   sendInitialInputOnce(panelId: string): void;
   deliverPendingInitialInput(panelId: string): void;
@@ -1373,6 +1376,7 @@ describe('TerminalPanelManager hidden output delivery', () => {
   it('delivers pending ready initial input with the panel submit strategy', async () => {
     vi.useFakeTimers();
     const manager = testAccess<InitialInputAccess>(new TerminalPanelManager());
+    manager.isShellBackAtPrompt = async () => false;
     const terminal = createTerminal({ agentType: 'codex', screenEmulator: inProcessEmulatorHost().createEmulator(40, 5) });
     manager.terminals.set(terminal.panelId, terminal);
     manager.registerAgentStatusPanel(terminal);
@@ -1398,8 +1402,7 @@ describe('TerminalPanelManager hidden output delivery', () => {
       },
     });
 
-    // An empty screen is no evidence of an input box; Codex shows its idle one as a title without a spinner.
-    terminal.screenEmulator?.write('\x1b]2;repo\x07');
+    terminal.screenEmulator?.write('\x1b]2;repo\x07› \x1b[2mAsk Codex to do anything\x1b[0m');
     await Promise.all([terminal.screenEmulator?.refresh(), vi.advanceTimersByTimeAsync(100)]);
     echoStagedWrites(terminal);
     manager.deliverPendingInitialInput(terminal.panelId);
@@ -2854,6 +2857,48 @@ type AgentStatusAccess = {
   destroyTerminal(panelId: string, options?: { saveState?: boolean }): Promise<void> | void;
 };
 
+describe('TerminalPanelManager sign-in links', () => {
+  const printed = (scrollbackBuffer: string) => {
+    const manager = testAccess<AgentStatusAccess & Pick<TerminalPanelManager, 'printedSignInLinkTo'>>(new TerminalPanelManager());
+    const terminal = createTerminal();
+    terminal.scrollbackBuffer = scrollbackBuffer;
+    manager.terminals.set(terminal.panelId, terminal);
+    return (port: number, sessionId = terminal.sessionId) => manager.printedSignInLinkTo(sessionId, port);
+  };
+
+  it("finds the port a sign-in's answer comes back to, in this Pane's terminals only", () => {
+    // What gcloud prints, coloured and wrapped by the terminal inside the port.
+    const waits = printed('Your browser has been opened to visit:\r\n\r\n    \x1b[36mhttps://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A80\r\n85%2F&scope=openid\x1b[0m\r\n');
+    expect(waits(8085)).toBe(true);
+    expect(waits(80)).toBe(false);
+    expect(waits(8086)).toBe(false);
+    expect(waits(8085, 'another-pane')).toBe(false);
+  });
+
+  it('reads a link that is not encoded, and one to 127.0.0.1', () => {
+    expect(printed('https://login.example.com/authorize?redirect_uri=http://localhost:1455/auth/callback')(1455)).toBe(true);
+    expect(printed('https://login.example.com/authorize?redirect_uri=http%3a%2f%2f127.0.0.1%3a41234')(41234)).toBe(true);
+  });
+
+  it("takes no dev server's own address for a sign-in", () => {
+    expect(printed('  Local:   http://localhost:5173/\r\n')(5173)).toBe(false);
+  });
+
+  it('forgets a link that much output has followed, such as one a dev server logged', () => {
+    const link = 'GET https://login.example.com/authorize?redirect_uri=http://localhost:3000/callback\r\n';
+    expect(printed(link)(3000)).toBe(true);
+    expect(printed(`${link}${'compiled /page in 120 ms\r\n'.repeat(1_000)}`)(3000)).toBe(false);
+  });
+
+  it('reads a link a full-screen program shows', () => {
+    const manager = testAccess<AgentStatusAccess & Pick<TerminalPanelManager, 'printedSignInLinkTo'>>(new TerminalPanelManager());
+    const terminal = createTerminal();
+    terminal.alternateScreenBuffer = '\x1b[2J\x1b[HOpen https://login.example.com/authorize?redirect_uri=http://localhost:1455/auth';
+    manager.terminals.set(terminal.panelId, terminal);
+    expect(manager.printedSignInLinkTo(terminal.sessionId, 1455)).toBe(true);
+  });
+});
+
 describe('TerminalPanelManager latest output', () => {
   it('counts a terminal closing as output, so port reads notice its server is gone', async () => {
     // The fake shell pid may be a real process here: destroy must not read the process table or track it.
@@ -2903,6 +2948,7 @@ describe('TerminalPanelManager agent status poll', () => {
   it('holds typed initial input on the trust prompt and sends it once the agent is ready', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const manager = testAccess<AgentStatusAccess & InitialInputAccess>(new TerminalPanelManager());
+    manager.isShellBackAtPrompt = async () => false;
     const screenEmulator = inProcessEmulatorHost().createEmulator(60, 10);
     const terminal = createTerminal({ agentType: 'claude', screenEmulator });
     manager.terminals.set(terminal.panelId, terminal);
@@ -2944,6 +2990,7 @@ describe('TerminalPanelManager held starting message', () => {
   it('types nothing while the screen only reads idle, and sends once pi shows its input box', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const manager = testAccess<AgentStatusAccess & InitialInputAccess>(new TerminalPanelManager());
+    manager.isShellBackAtPrompt = async () => false;
     const screenEmulator = inProcessEmulatorHost().createEmulator(80, 12);
     const terminal = createTerminal({ agentType: 'pi', screenEmulator });
     manager.terminals.set(terminal.panelId, terminal);
@@ -2978,6 +3025,169 @@ describe('TerminalPanelManager held starting message', () => {
 
     manager.destroyTerminal(terminal.panelId);
     vi.useRealTimers();
+  });
+});
+
+describe('TerminalPanelManager question on screen', () => {
+  it('tells a question whose footer a narrow tab cuts off by the agent\'s window title', async () => {
+    const manager = new TerminalPanelManager();
+    const screenEmulator = inProcessEmulatorHost().createEmulator(30, 6);
+    const terminal = createTerminal({ agentType: 'codex', screenEmulator });
+    testAccess<AgentStatusAccess>(manager).terminals.set(terminal.panelId, terminal);
+    screenEmulator.write('\x1b]2;[ ! ] Action Required | repo\x07› 1. Yes, proceed (y)\r\n  2. Yes, and don\'t ask ag');
+    await screenEmulator.refresh();
+    expect(manager.showsQuestion(terminal.panelId)).toBe(true);
+
+    screenEmulator.write('\x1b]2;repo\x07');
+    await screenEmulator.refresh();
+    expect(manager.showsQuestion(terminal.panelId)).toBe(false);
+    expect(manager.showsQuestion('no-such-panel')).toBe(false);
+
+    testAccess<AgentStatusAccess>(manager).terminals.delete(terminal.panelId);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('presses no Enter when a question opens while the starting message is typed, and says so', async () => {
+    const manager = testAccess<AgentStatusAccess & {
+      stageAndSubmitInitialInput(terminal: TerminalUnderTest, input: string, submitStrategy: 'codex-ctrl-enter'): Promise<void>;
+    }>(new TerminalPanelManager());
+    const screenEmulator = inProcessEmulatorHost().createEmulator(80, 12);
+    const terminal = createTerminal({ agentType: 'codex', screenEmulator });
+    manager.terminals.set(terminal.panelId, terminal);
+    const customState: TerminalPanelState = { initialInput: 'fix the build' };
+    vi.mocked(panelManager.getPanel).mockReturnValue({
+      id: terminal.panelId, sessionId: terminal.sessionId, type: 'terminal', title: 'Codex', state: { isActive: true, customState },
+      metadata: { createdAt: '2026-01-01T00:00:00.000Z', lastActiveAt: '2026-01-01T00:01:00.000Z', position: 0 },
+    });
+    screenEmulator.write('› 1. Yes, proceed (y)\r\n  2. No (esc)\r\n\r\n  Press enter to confirm or esc to cancel');
+    await screenEmulator.refresh();
+    echoStagedWrites(terminal);
+
+    await manager.stageAndSubmitInitialInput(terminal, 'fix the build', 'codex-ctrl-enter');
+
+    expect(terminal.pty.write.mock.calls).toEqual([['fix the build']]);
+    expect(customState.initialInputError).toContain('did not press Enter');
+    manager.terminals.delete(terminal.panelId);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+});
+
+describe('TerminalPanelManager starting message after the agent exited', () => {
+  type ExitAccess = AgentStatusAccess & InitialInputAccess & {
+    isOwnShellInForeground: () => Promise<boolean>;
+    listShellPrograms: (shellPid: number) => Promise<number[]>;
+  };
+
+  async function codexAtShell(screen: string, programs: number[], shellProcessName?: string, initialInput = 'fix the build\nrm -rf dist') {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const manager = testAccess<ExitAccess>(new TerminalPanelManager());
+    const screenEmulator = inProcessEmulatorHost().createEmulator(80, 12);
+    const terminal = createTerminal({ agentType: 'codex', screenEmulator, launchCommandWrittenAt: Date.now(), shellProcessName });
+    terminal.pty.pid = process.pid;
+    manager.isOwnShellInForeground = async () => programs.length === 0;
+    manager.listShellPrograms = async () => programs;
+    manager.terminals.set(terminal.panelId, terminal);
+    manager.registerAgentStatusPanel(terminal);
+    const customState: TerminalPanelState = { isCliReady: true, initialInput };
+    vi.mocked(panelManager.getPanel).mockReturnValue({
+      id: terminal.panelId, sessionId: terminal.sessionId, type: 'terminal', title: 'Codex', state: { isActive: true, customState },
+      metadata: { createdAt: '2026-01-01T00:00:00.000Z', lastActiveAt: '2026-01-01T00:01:00.000Z', position: 0 },
+    });
+    screenEmulator.write(screen);
+    await screenEmulator.refresh();
+    echoStagedWrites(terminal);
+    manager.deliverPendingInitialInput(terminal.panelId);
+    vi.setSystemTime(Date.now() + 11_000);
+    for (let poll = 0; poll < 3; poll += 1) {
+      manager.pollAgentStatus();
+      await flushPromises();
+      vi.setSystemTime(Date.now() + 2_000);
+    }
+    const writes = [...terminal.pty.write.mock.calls];
+    manager.terminals.delete(terminal.panelId);
+    disposeFlowControlRecord(terminal.flowControl);
+    vi.useRealTimers();
+    return { writes, customState };
+  }
+
+  const prompt = '› \x1b[2mAsk Codex to do anything\x1b[0m\r\n';
+
+  it('never types it at the shell prompt, and says that it was not sent', async () => {
+    // The shell sets a window title of its own, and Codex's last frame is still on screen.
+    const { writes, customState } = await codexAtShell(`\x1b]2;~/repo\x07${prompt}Update ran successfully! Please restart Codex.\r\n~/repo $ `, []);
+
+    expect(writes).toEqual([]);
+    expect(customState.initialInputError).toContain('Codex exited before it took the starting message');
+  });
+
+  it('does not take a window title or an answered menu for Codex\'s input box', async () => {
+    const { writes } = await codexAtShell('\x1b]2;~/repo\x07› 1. Update now\r\n  2. Skip\r\nUpdate ran successfully! Please restart Codex.\r\n~/repo $ ', [4343]);
+
+    expect(writes).toEqual([]);
+  });
+
+  it.each(['~/repo\r\n❯ ', 'dev@pc:~/repo$ ', 'PS C:\\repo> ', 'dev@pc ~/repo % ', '➜  repo git:(main) ✗ ', 'repo · main ❯ ', 'repo · main $ ', 'dev · ~/repo > ', 'dev · ~/repo # '])('never types it at the prompt %j where Pane can\'t tell that Codex exited', async (shell) => {
+    const { writes, customState } = await codexAtShell(`${prompt}\r\n  gpt-5.1-codex · 45%\r\n${shell}`, [4343]);
+
+    expect(writes).toEqual([]);
+    expect(customState.initialInputError).toBeUndefined();
+  });
+
+  it.each(['gpt-5.1-codex · ~/src/C#', 'GPT-6-Astra medium · ~/src/C#', 'gpt-5.1-codex · ~/a$', 'gpt-5.5 default · ~/50 %'])('types it above the Codex footer %s', async (footer) => {
+    const { writes } = await codexAtShell(`${prompt}\r\n  ${footer}`, [4343]);
+
+    expect(writes[0]).toEqual(['fix the build\nrm -rf dist']);
+  });
+
+  it.each([
+    ['2 tests fail, fix them', []],
+    ['fix the 2 tests', [['fix the 2 tests']]],
+  ])('holds a message whose first digit would choose in Codex\'s security banner: %s', async (message, typed) => {
+    const banner = `  Set up security for Daybreak mode\r\n\r\n› 1. Set up security\r\n\r\n  Press a number to choose · esc to dismiss · type to continue\r\n\r\n${prompt}\r\n  gpt-5.1-codex · ~/repo`;
+    const { writes } = await codexAtShell(banner, [4343], undefined, message);
+
+    expect(writes.slice(0, 1)).toEqual(typed);
+  });
+
+  it('never types it at a shell prompt below the last status Codex reported', async () => {
+    const { writes } = await codexAtShell(`\x1b]7501;state=done:app=codex\x07${prompt}\r\n~/repo $ `, [4343]);
+
+    expect(writes).toEqual([]);
+  });
+
+  it.runIf(process.platform === 'win32').each([
+    ['starts Codex again at the shell\'s prompt', 'PS C:\\repo> ', true],
+    ['starts Codex again at a prompt with a dot in it', 'dev · ~/repo > ', true],
+    ['leaves a shell alone that still loads its profile', 'Loading personal profile...', false],
+  ])('%s on panels resume', async (_name, screen, restarts) => {
+    const manager = new TerminalPanelManager();
+    const access = testAccess<ExitAccess>(manager);
+    const screenEmulator = inProcessEmulatorHost().createEmulator(80, 12);
+    const terminal = createTerminal({ agentType: 'codex', screenEmulator, launchCommandWrittenAt: Date.now() - 5_000 });
+    terminal.pty.pid = process.pid;
+    access.terminals.set(terminal.panelId, terminal);
+    access.listShellPrograms = async () => [];
+    const relaunch = vi.spyOn(manager, 'relaunchInShell').mockResolvedValue();
+    screenEmulator.write(screen);
+    await screenEmulator.refresh();
+
+    expect(await manager.relaunchIfExited(terminal.panelId)).toBe(restarts);
+    expect(relaunch).toHaveBeenCalledTimes(restarts ? 1 : 0);
+    access.terminals.delete(terminal.panelId);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it.runIf(process.platform === 'win32')('never says that Codex exited in Git Bash, where a running agent isn\'t found under the shell', async () => {
+    const { writes, customState } = await codexAtShell(`${prompt}\r\n  gpt-5.1-codex · 45%`, [], 'bash');
+
+    expect(writes[0]).toEqual(['fix the build\nrm -rf dist']);
+    expect(customState.initialInputError).toBeUndefined();
+  });
+
+  it('sends it while Codex runs and shows its input box', async () => {
+    const { writes } = await codexAtShell(`\x1b]2;repo\x07${prompt}`, [4343]);
+
+    expect(writes[0]).toEqual(['fix the build\nrm -rf dist']);
   });
 });
 
@@ -3144,6 +3354,177 @@ describe('TerminalPanelManager wrapper agent detection', () => {
     expect(terminal.agentType).toBe('claude');
     expect(panel.state.customState).toMatchObject({ agentType: 'claude', agentDetection: 'screen', launchMode: 'wrapped' });
     manager.destroyTerminal(terminal.panelId);
+  });
+
+  describe('an agent the person typed into a plain shell', () => {
+    const typed: TerminalPanelState = {
+      cwd: '/repo', agentType: 'claude', agentDetection: 'process', isCliPanel: true, isCliReady: true, launchMode: 'wrapped', agentSessionId: 'conversation-1',
+    };
+
+    /** A quiet tab whose shell runs `programs`; the shell is this test's own process, which is alive. */
+    function attachTyped(customState: TerminalPanelState, programs: number[], shellProcessName = 'zsh') {
+      // Its own id: an earlier test's late save must not land in this tab.
+      const panel = { ...wrapperPanel(customState), id: 'typed-panel' };
+      vi.mocked(panelManager.getPanel).mockImplementation(id => (id === panel.id ? panel : undefined));
+      const readForegroundGroup = async () => programs[0] ?? process.pid;
+      const manager = testAccess<DetectionAccess & { listShellPrograms(pid: number): Promise<number[]> }>(
+        new TerminalPanelManager(undefined, undefined, readForegroundGroup));
+      manager.listShellPrograms = vi.fn(async () => [...programs]);
+      const screenEmulator = inProcessEmulatorHost().createEmulator(60, 10);
+      const terminal = createTerminal({ panelId: panel.id, screenEmulator, shellProcessName, agentType: 'claude', lastOutputAt: new Date(Date.now() - 60_000) });
+      terminal.pty.process = programs.length > 0 ? 'claude' : 'zsh';
+      terminal.pty.pid = process.pid;
+      manager.terminals.set(terminal.panelId, terminal);
+      manager.registerAgentStatusPanel(terminal);
+      const end = () => {
+        // destroyTerminal ends the shell's process, which here is this test.
+        terminal.pty.pid = 4242;
+        manager.destroyTerminal(terminal.panelId);
+      };
+      return { panel, manager, terminal, screenEmulator, end };
+    }
+
+    it('is forgotten once it exits, so the tab is a plain shell again', async () => {
+      const { panel, manager, terminal, end } = attachTyped(typed, []);
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(terminal.agentType).toBeUndefined());
+
+      expect(panel.state.customState).toMatchObject({ cwd: '/repo' });
+      for (const key of ['agentType', 'agentDetection', 'isCliPanel', 'launchMode', 'agentSessionId']) {
+        expect(panel.state.customState).toHaveProperty(key, undefined);
+      }
+      expect(panelManager.updatePanel).toHaveBeenCalledWith(panel.id, { state: panel.state });
+      end();
+    });
+
+    it('is kept while it runs, and for good in a tab Pane launched it in', async () => {
+      const running = attachTyped(typed, [77]);
+      running.manager.pollAgentStatus();
+      await flushPromises();
+      expect(running.terminal.agentType).toBe('claude');
+      running.end();
+
+      const launched = attachTyped({ ...typed, initialCommand: 'agent-farm run' }, []);
+      launched.manager.pollAgentStatus();
+      await flushPromises();
+      expect(launched.terminal.agentType).toBe('claude');
+      expect(launched.panel.state.customState).toMatchObject({ agentType: 'claude' });
+      launched.end();
+    });
+
+    it.runIf(process.platform === 'win32')('is kept in Git Bash, where a running agent isn\'t found under the shell', async () => {
+      const { manager, terminal, end } = attachTyped(typed, [], 'bash');
+      manager.pollAgentStatus();
+      await flushPromises();
+      expect(manager.listShellPrograms).not.toHaveBeenCalled();
+      expect(terminal.agentType).toBe('claude');
+      end();
+    });
+
+    it.runIf(process.platform === 'win32')('is kept when one process list comes back empty while it runs', async () => {
+      const { manager, terminal, end } = attachTyped(typed, [77]);
+      manager.listShellPrograms = vi.fn(async (): Promise<number[]> => [77]).mockResolvedValueOnce([]);
+      manager.pollAgentStatus();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(manager.listShellPrograms).toHaveBeenCalledTimes(2);
+      expect(terminal.agentType).toBe('claude');
+      end();
+    });
+
+    it.runIf(process.platform === 'win32')('is kept when the process list can\'t be read, and forgotten once it can', async () => {
+      const { manager, terminal, end } = attachTyped(typed, []);
+      manager.listShellPrograms = vi.fn(async (): Promise<number[]> => []).mockRejectedValueOnce(new Error('no process list'));
+      manager.pollAgentStatus();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(terminal.agentType).toBe('claude');
+
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(terminal.agentType).toBeUndefined());
+      now.mockRestore();
+      end();
+    });
+
+    it.runIf(process.platform === 'win32')('is looked for less and less often while nothing changes, as each look reads the process table', async () => {
+      const now = vi.spyOn(Date, 'now');
+      let time = Date.now();
+      const looksInTwoMinutes = async ({ manager }: ReturnType<typeof attachTyped>, eachSecond?: (second: number) => void) => {
+        vi.mocked(manager.listShellPrograms).mockClear();
+        for (let second = 0; second < 120; second++) {
+          now.mockReturnValue(time += 1_000);
+          eachSecond?.(second);
+          manager.pollAgentStatus();
+          await flushPromises();
+        }
+        return vi.mocked(manager.listShellPrograms).mock.calls.length;
+      };
+      try {
+        // It runs and prints every 8 seconds.
+        const running = attachTyped(typed, [77]);
+        expect(await looksInTwoMinutes(running, second => { if (second % 8 === 0) running.terminal.lastOutputAt = new Date(time); })).toBeLessThanOrEqual(5);
+        expect(running.terminal.agentType).toBe('claude');
+        running.end();
+
+        // It exited, and the idle shell shows a frame that isn't the one it left.
+        const left = attachTyped(typed, []);
+        left.manager.pollAgentStatus();
+        await vi.waitFor(() => expect(left.terminal.agentType).toBeUndefined());
+        left.screenEmulator.write(`An older screen\r\n${rule}\r\n❯ \r\n${rule}`);
+        await left.screenEmulator.refresh();
+        expect(await looksInTwoMinutes(left)).toBeLessThanOrEqual(5);
+        expect(left.terminal.agentType).toBeUndefined();
+        left.end();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it('is not found in the frame it left on screen, also under another program, and is found when it starts again', async () => {
+      const programs: number[] = [];
+      const { manager, terminal, screenEmulator, end } = attachTyped(typed, programs);
+      screenEmulator.write(`All done.\r\n${rule}\r\n❯ \r\n${rule}\r\n`);
+      await screenEmulator.refresh();
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(terminal.agentType).toBeUndefined());
+
+      const now = vi.spyOn(Date, 'now');
+      try {
+        let time = Date.now();
+        const pollFourTimes = async () => {
+          for (let poll = 1; poll <= 4; poll++) {
+            now.mockReturnValue(time += 10_000);
+            manager.pollAgentStatus();
+            await flushPromises();
+          }
+        };
+        await pollFourTimes();
+        expect(terminal.agentType).toBeUndefined();
+
+        // A narrower window wraps that frame while a dev server runs.
+        programs.push(77);
+        terminal.pty.process = 'node';
+        screenEmulator.resize(24, 14);
+        await screenEmulator.refresh();
+        await pollFourTimes();
+        expect(terminal.agentType).toBeUndefined();
+
+        // The server prints below the old frame until its top rows are gone.
+        for (const line of ['ready', 'GET /', 'GET /a', 'GET /b', 'GET /c', 'GET /d', 'GET /e']) {
+          screenEmulator.write(`${line}\r\n`);
+          await screenEmulator.refresh();
+          await pollFourTimes();
+          expect(terminal.agentType).toBeUndefined();
+        }
+
+        screenEmulator.write(`Welcome back\r\n${rule}\r\n❯ \r\n${rule}`);
+        await screenEmulator.refresh();
+        await pollFourTimes();
+        expect(terminal.agentType).toBe('claude');
+      } finally {
+        now.mockRestore();
+      }
+      end();
+    });
   });
 
   it('restarts the screen count when a frame does not match', async () => {
