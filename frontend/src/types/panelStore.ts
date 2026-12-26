@@ -10,8 +10,10 @@ export interface PanelStore {
   agentStatusSession: Record<string, string>; // panelId -> sessionId (so status rolls up without panels loaded)
   agentStatusReason: Record<string, string | null>; // panelId -> rule id behind the last status event
   agentStatusSnapshotVersion: number; // Snapshots and terminal endings silently rebaseline notification subscribers
+  lastFinish: { panelId: string } | null; // The last tab whose agent worked and went idle: a new object each time
   lastActivityAt: Record<string, string>;     // panelId -> last PTY output timestamp
   unviewedCompletedActivity: Record<string, string>; // sessionId -> completion timestamp
+  finishedWhileBusy: Record<string, string>; // panelId -> sessionId: an agent finished while another tab kept its Pane busy
 
   // Layout state for split tab groups
   layouts: Record<string, SessionPanelLayout>;   // sessionId -> layout tree
@@ -34,6 +36,8 @@ export interface PanelStore {
   forgetPanel: (panelId: string) => void;
   /** Drop every per-panel status entry belonging to a deleted or archived session. */
   forgetSession: (sessionId: string) => void;
+  /** This tab's agent finished; its Pane counts as done once every tab in it has settled. */
+  noteFinished: (panelId: string, sessionId: string) => void;
   markUnviewedCompletedActivity: (sessionId: string, completedAt?: string) => void;
   clearUnviewedCompletedActivity: (sessionId: string) => void;
 

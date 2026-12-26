@@ -720,7 +720,8 @@ How Pane knows a turn ended with text:
   the clock: a turn still working never counts, and an empty turn never takes
   the next turn's reply. If the transcript lands a moment after the turn ends,
   Pane reads it again for a few seconds, and a reply counts only once a second
-  read agrees. With no transcript, the turn doesn't bold the Session. Pane saves
+  read agrees. With no transcript, or with two Codex tabs in one folder whose
+  chats Pane can't tell apart, the turn doesn't bold the Session. Pane saves
   where it stopped reading with the Session, for each of the last 8 transcript
   files, so a restart, or going back to an earlier conversation after `/clear`,
   picks up there. A transcript made since Pane started and not read before (a
@@ -852,9 +853,11 @@ same width, or an empty one ("Nothing open here", with **+** and ✕), so the
 chat never moves on a switch. Closing a split yourself closes it everywhere;
 tiled Sessions keep their own.
 The panel button at the top right (or **Toggle Right Panel**) opens the right
-sidebar, which starts closed. Its tabs are **Overview**, which it opens on,
-**Files** and **Changes**; drag its edge to resize it. A `pane://open?session=`
-link opens the Session with the sidebar on Overview. A layout saved when
+sidebar. Its tabs are **Overview**, which it first opens on, **Files** and
+**Changes**; drag its edge to resize it. The sidebar, its tab and the terminal
+at the bottom stay as you left them in every Session and after a restart, as in
+a Pane; a tiled Session keeps its own, and starts with both closed. A
+`pane://open?session=` link opens the Session with the sidebar on Overview. A layout saved when
 Overview was a tab in the split opens without it: a split that held nothing
 else closes, and every other tab stays where it was.
 
@@ -964,6 +967,30 @@ only, checks `archivePaneIds` again (one that became unsafe stays open),
 archives `forcePaneIds` as chosen, and returns the same `archivedPaneIds`,
 `keptPanes` and `failedPanes` for the toast and Undo.
 
+`sessions:delete`, which archives one Pane, checks first for work Restore can't
+bring back though the files look clean: changes in a git submodule,
+or commits in one that Pane can't find on a remote (its history goes with the worktree), a rebase in progress,
+an edit to a file git was told to skip, or another git worktree inside it with any of these, with commits that are on no branch or with uncommitted changes. It then archives nothing and answers with the
+code `ERR_ARCHIVE_WOULD_LOSE_WORK` and the reason, also when git can't answer. The
+desktop and the phone show the reason and offer **Archive anyway**, which sends the
+call again with `{ checked: true }`. `runpane panes archive` refuses such a Pane
+without `--force`.
+
+Deleting an archived Pane for good leaves a folder at its path alone: archiving removed
+the Pane's own, so that one is newer. Deleting a project keeps such a folder too, and
+names it.
+
+Archiving also keeps what the worktree had checked out, as one git reference in the
+repository: `refs/pane/archived/<pane id>/heads/<branch>`, or `.../detached` for
+commits on no branch. Restore puts the Pane back on that branch, which need not have
+the worktree's name, and brings the branch back at its last commit when it was deleted
+since. The reference goes once the restored worktree has those commits; until then
+Restore says which commit it keeps, and archiving that Pane again asks first while no
+branch, remote branch or tag has the commit. Deleting the Pane for good removes it too. For a
+Pane archived before Pane kept this, Restore uses the branch named like the worktree.
+When there is none, it makes one and says that the Pane's commits may be on another
+branch.
+
 List results retain archived records, in the saved order; active navigation
 filters them. An archived Session keeps its place, so Undo or Restore puts it
 back where it was.
@@ -1011,6 +1038,11 @@ pass:
   A missing one offers **Clone**, to the same place under your home folder;
 - no branch there has commits this machine doesn't have, and none is checked
   out in another folder there;
+- no Pane has work a move can't carry: changes in a git submodule or commits in one
+  that are on no remote, an edit to a file git was told to skip (`skip-worktree` or
+  `assume-unchanged`), a merge, rebase, cherry-pick or revert in progress, or work of
+  that kind, uncommitted changes or commits on no branch in a git worktree inside it. Pane
+  checks this again once the tabs have stopped;
 - each agent the tabs use is installed there, with a warning naming both
   versions when it is older there. Agent Farm profiles must be installed there
   (a different version warns), and **Trust** runs `agent-farm workspace trust`
@@ -1023,8 +1055,9 @@ only waiting in `runpane watch` counts as idle and stops at once. The dialog
 lists the agents still working; **Stop now** interrupts them, and they pick up
 the interrupted turn on the other machine. A stopped tab shows "Moving to
 <machine>" and refuses input, including messages and Notify answers, until the
-move is done. Run scripts stop too. **Cancel move** restarts everything here,
-unchanged.
+move is done. A tab or Pane opened in the Session while others finish their
+turns stops and moves too. Run scripts stop too. **Cancel move** restarts
+everything here, unchanged.
 
 Pane then packs, sends and rebuilds the Session:
 
@@ -1036,7 +1069,11 @@ Pane then packs, sends and rebuilds the Session:
   copied; setup rebuilds them there, and the done screen lists what stayed
   behind on this machine;
 - conversations (Claude, Codex and Cursor tabs, and chat tabs) are copied byte
-  for byte into that machine's agent stores, never edited. A copy there that was
+  for byte into that machine's agent stores, never edited. A Codex chat on a profile
+  keeps its conversation in that profile's own folder, whose name differs on each
+  machine: Pane finds it there, and puts it in the right one when the chat starts.
+  The check before the move names a tab on a profile whose conversation it can't
+  find, such as a Codex profile in a terminal. A copy there that was
   continued after an earlier move is never overwritten: the move stops instead;
 - the Session folder is copied with its text files rewritten for that machine's
   paths. `moved.json` in the folder records the path map, for anything that
@@ -1087,9 +1124,35 @@ behind move into the repository's `.git/pane-moved/<pane id>/` first, so
 with their work and those files while the archive lasts. Restore only when the other machine no longer runs it. Moving the
 Session back later replaces that archived copy, but only once the move back
 succeeds: until then its tabs, history and terminal output wait out of sight,
-and a failed move back leaves the archive as it was. If a Pane's ignored files
-can't be set aside, that Pane stays here, paused, with its worktree, and the
-summary says which files wait where.
+and a failed move back leaves the archive as it was. The ignored files go back
+into the worktree before its setup runs. If setup writes over one of them, or a
+file with that name now came with the branch, the kept copies stay in
+`.git/pane-moved/<pane id>/` and the done screen names that folder. A later move
+never deletes kept files: a set that is still there is renamed to
+`<pane id>.earlier-<time>`.
+
+Before it archives a Pane, Pane compares its worktree with what the move packed.
+The Pane stays here with its worktree, and the done screen says why, when:
+
+- files in it changed after the pack (an edit you saved while the other machine
+  was setting up), or Pane couldn't check;
+- a tab was opened in it after the pack;
+- archiving it would lose work that `sessions:delete` checks for (above), such as
+  commits on no branch in a git worktree inside it;
+- its ignored files can't be set aside. The done screen says which files wait where.
+
+The compare is the last step before the archive. An edit saved after it, in the
+moments the archive takes to remove the folder, isn't seen, so don't edit files in
+a Pane that is moving. A worktree you adopted is never removed, so it keeps its
+ignored files and isn't compared.
+
+If Pane quits before the Panes are archived, it archives the rest at its next start.
+There is no done screen then, so the Session's activity says what stayed and why.
+
+If Pane here quits before the other machine starts the tabs, the move didn't
+happen: at its next start Pane lets the stopped tabs go (each starts when you open
+it) and asks the other machine to remove what it set up. While that machine can't be
+reached, Pane asks again at each start and each time you check a move of that Session.
 
 If anything fails before the other machine starts the tabs, it removes
 everything it set up, this machine restarts the tabs and removes the snapshot
@@ -1171,9 +1234,9 @@ machines**). The dialog opens on **Once**:
   2:00 PM · in 2 d").
 - **Repeats:** the message, then **Repeat** (hourly, daily, every weekday,
   weekly on chosen days, monthly) and **At**, with the next two runs under them.
-  Pane shows schedules in words; there is no cron in the app. A trigger set on
-  the command line with a cron the menu can't show keeps its schedule, shown in
-  words, until you pick another.
+  Pane shows these in words. A trigger set on the command line with a cron the
+  menu can't show keeps its schedule until you pick another, shown in words
+  ("Daily at 9:00 AM and 5:00 PM") or, when it has none, as its cron.
 
 The message box is the chat's own: `@` for files and Sessions, `/` and `$` for
 skills and commands, so "Run /weekly-report for @docs/plan.md" every Monday
@@ -1212,6 +1275,15 @@ window closed, and they move with the Session:
   and the older one is skipped.
 - **The agent is stopped or the Session is paused:** Pane starts it, sends the
   message, and pauses a paused Session again afterwards.
+- **The agent runs in a terminal on Windows or in WSL, or with the isolated PTY
+  host on:** Pane can't see as much of what runs in the terminal there, so it
+  sends the run once the agent's input box is on screen and the agent hasn't quit
+  (in WSL and Git Bash Pane can only check the input box). It waits up to 30
+  seconds for that; if no agent gets ready, the run fails and Pane types nothing.
+  If Pane can't see the agent take the message, the run fails and says so, and
+  Pane doesn't type it again by itself. In WSL and Git Bash a scheduled message
+  can reach the shell after you quit the agent, so pause the Session's triggers
+  first.
 - **The Session is snoozed:** the run goes out and the Session stays snoozed.
 - **The Session is archived:** its triggers are paused. Undo on the desktop,
   right after the archive, resumes them; a repeating run that was waiting for
@@ -1269,8 +1341,9 @@ name.
 
 Click a tile to show only its Sessions, in this window; **New** then starts a
 Session in that group. An amber dot means something in the group waits on you.
-Drag a Session onto a tile to move it there (onto **All** to take it out); a
-Session is in at most one group. Drag tiles to reorder them. In All machines
+Drag a Session onto a tile to move it there (onto **All** to take it out), or
+choose **Move to group** in the Session's menu; a Session is in at most one
+group. Drag tiles to reorder them. In All machines
 the tiles gather the Sessions of every machine.
 
 Click the chosen tile again, or any tile's •••, for the group's page: its
@@ -1291,7 +1364,8 @@ writes them into the Session's `AGENTS.md` (the `pane-session-group` block).
 Its workers get what it passes on. Groups sync to your other computers and the
 phone.
 
-On the phone the tiles sit above Home's list. Tap one to filter, and tap it
+On the phone the tiles sit above Home's list, and above the sidebar's on an
+unfolded iPhone Duo turned to its wide side. Tap one to filter, and tap it
 again (or the group's name at the top) for its page, which is read-only: edit
 groups on a computer. **New Session** on the page, or on Home while a tile is
 chosen, starts one in that group. Hold a Session and drag it onto a tile to
@@ -1509,7 +1583,7 @@ associated Pane when all of these hold:
 - **No agent in it is mid-turn.** A Pane with a working agent is kept as
   `agent-busy`; archiving would stop it. A Pane with a tab holding text typed
   but not sent, or an editor with unsaved edits, is kept as `unsent-input`;
-  archiving would lose it. `runpane panes archive --pane <id>` checks the same.
+  archiving would lose it. `runpane panes archive --pane <id> --yes` checks the same.
 - **Its worktree holds no unsaved work.** It has no uncommitted or untracked
   changes, and every commit is on its upstream after a fresh `git fetch`, or,
   without an upstream, on a remote-tracking branch or the base branch. A
@@ -1722,7 +1796,7 @@ phone, and `panels:list` leaves chat tabs out.
 
 `orchestration-sessions:create` takes `model` and `effort` for an agent on its
 own: the Session's chat sets them before its first message, as
-`runpane panels create --chat --model --effort` does. Create refuses them with
+`runpane panels create --pane <id> --chat --agent <agent> --model <model> --effort <level> --yes` does. Create refuses them with
 a profile (`ERR_SESSION_CHOICES`; pick a variant, `plugin/profile:variant`,
 instead), including one the launch command or the computer's default launch
 command names, and for a Session that would start in a terminal. The Session
@@ -2045,9 +2119,11 @@ runpane lock release --name testing-account --json
 - **Acquire.** Succeeds when the lock is free, expired, or already held by the
   same owner, which renews the TTL (`renewed: true`). Otherwise it returns
   `ok: false` with `heldBy` and `expiresAt` and exits 1. With `--wait` the call
-  blocks in the daemon, which grants the lock to the oldest waiter as soon as it
-  is released or expires; the CLI chains daemon calls of up to 120 seconds for
-  longer waits.
+  blocks in the daemon, which grants the lock to whoever has waited longest as
+  soon as it is released or expires. The CLI chains daemon calls of up to 120
+  seconds for longer waits, and a wait keeps its place when its next call comes
+  within 30 seconds; after a longer stop it starts again at the back. If Pane
+  restarts, the command fails, and a new one starts at the back.
 - **Release.** Only the owner can release a lock. `--force` releases another
   owner's lock, for example a stuck worker's; add `--session <id|name>` to
   name a Session-scoped lock from outside that Session.
@@ -2062,8 +2138,10 @@ runpane lock release --name testing-account --json
   and `sessions overview` includes `locks`: those scoped to the Session plus
   those its Panes hold.
 
-If a worker interrupts a waiting `lock acquire`, the daemon may still grant it
-the lock for up to two minutes; release it, or let the TTL expire.
+If a worker interrupts a waiting `lock acquire`, its wait ends, and its place is
+kept for 30 seconds in case it asks again. A wait on another machine
+(`runpane workspace <machine> lock acquire`) can't tell: that daemon may still
+grant it the lock for up to two minutes; release it, or let the TTL expire.
 
 ## Orchestrator guide
 
@@ -2196,7 +2274,8 @@ keeps its panel and conversation: `runpane panels pause --panel <panel-id>
 --yes`, `runpane panes pause --pane <pane-id> --yes`, or `runpane sessions
 pause --session <session-id>` for the terminal tabs of the Session's chat and
 every Pane in it. Pause leaves a chat tab running: the result counts it in
-`chatTabsNotPaused` and says so, and `panels pause` refuses one. Auto-pause
+`chatTabsNotPaused` and says so, and `panels pause` refuses one. **Pause
+Session** in the Session's menu is off while the Session has only chat tabs. Auto-pause
 (Settings > Pause) does stop the agent of a chat tab idle for
 `chatIdleReleaseMinutes` (30 by default), outside the Pane on screen and never
 while it works, holds a queued message or waits on the person. Opening the tab
@@ -2693,7 +2772,9 @@ default), a Session has one voice to the person: its orchestrator.
 - **Closing with the Session.** Closing or archiving a Session closes the
   waiting items connected to it, workers' and orchestrators' alike, within 5 s
   ("closed: Session closed", "closed: Session archived"). A worker's newer report
-  closes its older question ("closed: the worker moved on").
+  closes its older question ("closed: the worker moved on"), unless the person
+  just picked a button or typed a reply it hasn't read yet: that is the answer
+  and is still typed.
 
 See [PANE_NOTIFY.md](PANE_NOTIFY.md) for the Approvals screen itself.
 
@@ -2750,6 +2831,10 @@ Every Pane has the same dock: its first plain shell, titled **Terminal**, where
 the setup progress notices appear. It is not a tool or agent tab. `runpane panels
 list` marks it `dock: true`, and `runpane panes list` reports a Pane `running`
 only while one of its tool or agent terminals is live, not for the dock alone.
+An agent you start by typing its command in the dock stays there: Pane shows its
+state and counts it as running, and the dock is a plain shell again when it exits.
+In WSL and in Git Bash, Pane can't tell when it exits, so there the agent counts as
+running until that shell starts again.
 
 ## Plans, pages, and split view
 

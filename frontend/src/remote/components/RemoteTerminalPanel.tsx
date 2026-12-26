@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { pausedMarkOf, type ToolPanel } from '../../../../shared/types/panels';
 import type {
@@ -7,11 +8,13 @@ import type {
 } from '../../../../shared/types/remoteDaemon';
 import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { useRemoteTerminal } from '../hooks/useRemoteTerminal';
+import { useRemoteSessionStore } from '../stores/remoteSessionStore';
 import { RemotePausedTerminal } from './RemotePausedTerminal';
 import { TerminalSizeOwnerLine } from '../../components/terminal/TerminalSizeOwnerLine';
 import { RemoteTerminalInputBar } from './RemoteTerminalInputBar';
 import { TerminalSkeleton } from '../../components/panels/TerminalSkeleton';
 import { LoadingStatus, useSkeletonHold } from '../../components/ui/Skeleton';
+import { isTypingTarget } from '../../utils/typingTarget';
 import { RemoteTerminalScrollJoystick } from './RemoteTerminalScrollJoystick';
 
 interface RemoteTerminalPanelProps {
@@ -45,6 +48,8 @@ function NativeRemoteTerminalPanel({
   shortcutsLoading = false,
   onRefreshShortcuts,
 }: RemoteTerminalPanelProps) {
+  // As this tab opened: signing out clears the store's a moment before the tab closes, after its text was deleted.
+  const [computer] = useState(() => useRemoteSessionStore.getState().hostId ?? '');
   const {
     containerRef,
     loading,
@@ -92,6 +97,8 @@ function NativeRemoteTerminalPanel({
         shortcutsLoading={shortcutsLoading}
         voiceTranscription={voiceTranscription}
         disabled={connectionStatus !== 'connected'}
+        computer={computer}
+        panelId={panel.id}
         onOpenShortcuts={onRefreshShortcuts}
         onResetTerminal={resetTerminal}
         onTranscribeAudio={(request) => adapter.transcribeVoice(request)}
@@ -100,7 +107,8 @@ function NativeRemoteTerminalPanel({
         onFinalizeStreamingAudio={(request) => adapter.finalizeStreamingVoice(request)}
         onSendInput={async (data) => {
           await sendInput(data);
-          window.requestAnimationFrame(focusTerminal);
+          // Never out of a box the person is typing in: the rest would go straight to the agent.
+          window.requestAnimationFrame(() => { if (!isTypingTarget(document.activeElement)) focusTerminal(); });
         }}
       />}
     </div>

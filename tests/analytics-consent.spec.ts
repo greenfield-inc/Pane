@@ -162,6 +162,8 @@ test('bundled analytics preserves identity and opt-out without remote code, conf
   const identified = parseCapturedEvents(requests).find((event) => event.event === '$identify');
   expect(identified?.properties?.distinct_id).toBe(identity.distinctId);
   expect(identified?.$set).toMatchObject({ install_id: identity.installId });
+  // PostHog adds the page's own address to every event; Pane takes it out again.
+  expect(JSON.stringify(parseCapturedEvents(requests))).not.toContain(new URL(baseURL).host);
   expect(flagOrConfigRequests(requests)).toEqual([]);
   expect(remoteScripts).toEqual([]);
 
@@ -200,6 +202,47 @@ test('bundled analytics preserves identity and opt-out without remote code, conf
   });
   expect(flagOrConfigRequests(requests)).toEqual([]);
   expect(remoteScripts).toEqual([]);
+});
+
+test('a click on a link is counted without the link\'s address', async ({ page }) => {
+  const links = [
+    'https://github.com/secret-company/secret-repo/pull/12',
+    'https://example.test/reset?key=secret-key#part',
+    'file:///Users/ada/secret-repo/src/billing.ts',
+    'src/secret-repo/billing.ts',
+    'C:\\Users\\Ada\\secret-repo\\',
+  ];
+  const requests: CapturedPostHogRequest[] = [];
+  await page.route(`${POSTHOG_HOST}/**`, async (route) => {
+    requests.push({ url: route.request().url(), body: route.request().postDataBuffer() ?? Buffer.alloc(0) });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await installElectronApiMock(page, {
+    analyticsConsentShown: true,
+    initialConfig: { analytics: { enabled: true, posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST } },
+  });
+  await gotoApp(page);
+  await expect.poll(() => parseCapturedEvents(requests).map((event) => event.event)).toContain('$pageview');
+
+  await page.evaluate((hrefs) => {
+    for (const href of hrefs) {
+      const link = document.createElement('a');
+      link.setAttribute('href', href);
+      // PostHog listens on the document first; the app must not open the link.
+      link.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); });
+      document.body.append(link);
+      link.click();
+      link.remove();
+    }
+  }, links);
+
+  const clicks = () => parseCapturedEvents(requests).filter((event) => event.event === '$autocapture');
+  await expect.poll(() => clicks().length).toBe(links.length);
+  for (const click of clicks()) {
+    expect(click.properties).toMatchObject({ $event_type: 'click', $elements_chain: expect.stringMatching(/^a:nth-child="\d+"nth-of-type="1";body:/) });
+  }
+  const sent = JSON.stringify(parseCapturedEvents(requests));
+  for (const part of ['secret-', 'github.com', 'example.test', 'file:']) expect(sent).not.toContain(part);
 });
 
 for (const [name, analyticsConsentShown] of [
@@ -261,6 +304,33 @@ for (const [name, analyticsConsentShown] of [
   expect(requests.map((request) => request.url)).toEqual([]);
 });
 
+test('nothing is sent while the shell is asked about DO_NOT_TRACK, and onboarding does not wait for it', async ({ page }) => {
+  const requests: CapturedPostHogRequest[] = [];
+  await page.route(`${POSTHOG_HOST}/**`, async (route) => {
+    requests.push({ url: route.request().url(), body: route.request().postDataBuffer() ?? Buffer.alloc(0) });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  const analytics = { posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST };
+  await installElectronApiMock(page, {
+    analyticsConsentShown: false,
+    initialPreferences: { analytics_default_applied: 'false', onboarding_repo_setup: 'false' },
+    initialConfig: { analytics: { ...analytics, enabled: false, disabledByEnvironment: 'asking' } },
+    mainAnalyticsEvents: [{ eventName: 'app_opened', properties: { is_first_launch: true } }],
+  });
+
+  await gotoApp(page);
+  await expect(page.getByRole('dialog', { name: /Which agent do you use|Open your project/ })).toBeVisible();
+  expect(requests).toEqual([]);
+
+  // The shell exports nothing: main sends the config again, and what onboarding captured meanwhile goes out.
+  await page.evaluate((allowed) => {
+    // SAFETY: installElectronApiMock installs __paneTestElectronMock before navigation.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { emitConfigUpdated(updates: JsonObject): void } };
+    mockWindow.__paneTestElectronMock.emitConfigUpdated({ analytics: allowed });
+  }, { ...analytics, enabled: true });
+  await expect.poll(() => parseCapturedEvents(requests).map((event) => event.event)).toContain('onboarding_started');
+});
+
 test('DO_NOT_TRACK in the environment sends nothing and locks the Settings switch off', async ({ page }) => {
   const requests: string[] = [];
   await page.route(`${POSTHOG_HOST}/**`, async (route) => {
@@ -272,7 +342,7 @@ test('DO_NOT_TRACK in the environment sends nothing and locks the Settings switc
     analyticsConsentShown: false,
     initialPreferences: { analytics_default_applied: 'false' },
     initialConfig: {
-      analytics: { enabled: false, disabledByEnvironment: true, posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST },
+      analytics: { enabled: false, disabledByEnvironment: 'opted-out', posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST },
     },
     mainAnalyticsEvents: [{ eventName: 'app_opened', properties: { is_first_launch: true } }],
   });

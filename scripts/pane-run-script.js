@@ -387,12 +387,12 @@ async function main() {
 
     // Rebuild native modules for Electron (critical for better-sqlite3, node-pty, etc.)
     console.log('\n🔧 Rebuilding native modules for Electron...');
-    execCommand('npx @electron/rebuild -f -w better-sqlite3-multiple-ciphers', projectRoot);
+    execCommand('pnpm electron:rebuild', projectRoot);
     markNativeRebuildComplete(projectRoot);
   } else if (needsNativeRebuild(projectRoot)) {
     // Dependencies are installed but native modules need rebuild
     console.log('\n🔧 Native modules need rebuilding for Electron...');
-    execCommand('npx @electron/rebuild -f -w better-sqlite3-multiple-ciphers', projectRoot);
+    execCommand('pnpm electron:rebuild', projectRoot);
     markNativeRebuildComplete(projectRoot);
   } else {
     console.log('\n✅ Dependencies and native modules up to date');
