@@ -261,8 +261,6 @@ export interface NotifyQueueEnvironment {
    * to-do link. They stay saved as they were. Absent: To-dos is on (tests).
    */
   todosOff?: () => boolean;
-  /** Settings › Advanced › Experimental › Approval comments. Absent: on (tests). */
-  commentsOn?: () => boolean;
   /** The person used this computer in the last 2 minutes, with its screen unlocked (D-144). Absent: yes. */
   inUse?: () => boolean;
   /** Where "Show cards on" leaves this machine. Absent: whichever computer is in use. */
@@ -2010,7 +2008,7 @@ export class NotifyQueue extends EventEmitter {
 
   private localItems(): NotifyItem[] {
     const enabled = this.env.settings().enabled;
-    const items = [...this.entries.values()].map(entry => withTalkState(entry, this.env.commentsOn?.() ?? true)).filter(item => enabled || !isOpen(item));
+    const items = [...this.entries.values()].map(withTalkState).filter(item => enabled || !isOpen(item));
     if (!this.env.todosOff?.()) return items;
     return items.filter(item => !isTodosOwnCard(item)).map(item => item.todo ? { ...item, todo: undefined } : item);
   }
@@ -3028,14 +3026,10 @@ export class NotifyQueue extends EventEmitter {
   }
 }
 
-/**
- * The item with what only this machine can say about its talk now. With comments turned off, a card whose
- * comment waits on its agent still takes them until it is answered: a plain Send would drop unread words.
- */
-function withTalkState({ item, talkStatus }: Entry, commentsOn: boolean): NotifyItem {
+/** The item with what only this machine can say about its talk now. */
+function withTalkState({ item, talkStatus }: Entry): NotifyItem {
   if (!canTakeComments(item)) return item;
-  const open = openWords(item).length > 0;
-  return { ...item, ...((commentsOn || open) && { takesComments: true }), ...(talkStatus && open && { talkStatus }) };
+  return { ...item, takesComments: true, ...(talkStatus && openWords(item).length > 0 && { talkStatus }) };
 }
 
 /** The person's typed words no reader has got yet. */

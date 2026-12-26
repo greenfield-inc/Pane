@@ -223,8 +223,6 @@ export interface AppConfig {
   sessionWorkersEnabled?: boolean;
   // Experimental: the same in the Sessions created before it was turned on (off by default). Counts only while sessionWorkersEnabled is on.
   sessionWorkersInExistingEnabled?: boolean;
-  // Experimental: comments on approvals (off by default). Off, a card has one reply box and one Send.
-  approvalCommentsEnabled?: boolean;
   // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
   remoteScreenEnabled?: boolean;
   // Experimental, Mac only: the person's own linked computers may do the same (off by default).
@@ -367,8 +365,6 @@ export interface UpdateConfigRequest {
   sessionWorkersEnabled?: boolean;
   // Experimental: the same in the Sessions created before it was turned on (off by default). Counts only while sessionWorkersEnabled is on.
   sessionWorkersInExistingEnabled?: boolean;
-  // Experimental: comments on approvals (off by default). Off, a card has one reply box and one Send.
-  approvalCommentsEnabled?: boolean;
   // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
   remoteScreenEnabled?: boolean;
   // Experimental, Mac only: the person's own linked computers may do the same (off by default).
