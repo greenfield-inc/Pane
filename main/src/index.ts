@@ -103,7 +103,8 @@ import type { ConfigManager } from './services/configManager';
 import {
   activePaneChords,
   appZoomForInput,
-  applyAppZoom,
+  type AppZoom,
+  zoomedUiScale,
   pageZoomForInput,
   areKeyboardShortcutsEnabled,
   createMenuKeyState,
@@ -418,6 +419,15 @@ function showPaneLinkError(detail: string): void {
   void (mainWindow && !mainWindow.isDestroyed() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
 }
 let powerSaveManager: PowerSaveManager | null = null;
+
+/** Zooms Pane's window by changing the saved UI scale, which every new window starts with. */
+function zoomApp(zoom: AppZoom): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  // From the window, not the setting: that changes only once it is saved, and a second press comes sooner.
+  const uiScale = zoomedUiScale(mainWindow.webContents.getZoomFactor(), zoom);
+  mainWindow.webContents.setZoomFactor(uiScale);
+  configManager.updateConfig({ uiScale }).catch(error => console.warn('[Zoom] The size was not saved; Pane opens at the last saved one:', error));
+}
 
 function sendMenuAction(action: AppMenuAction): void {
   if (!rendererReady || !mainWindow || mainWindow.isDestroyed()) {
@@ -990,7 +1000,7 @@ async function createWindow() {
         const zoom = appZoomForInput(input, configManager.getConfig());
         if (zoom && mainWindow && !mainWindow.isDestroyed()) {
           event.preventDefault();
-          applyAppZoom(mainWindow.webContents, zoom);
+          zoomApp(zoom);
         }
         return;
       }
@@ -1172,7 +1182,7 @@ async function createWindow() {
     const zoom = appZoomForInput(input, config);
     if (zoom && mainWindow) {
       event.preventDefault();
-      applyAppZoom(mainWindow.webContents, zoom);
+      zoomApp(zoom);
     }
   });
 
@@ -1800,7 +1810,7 @@ if (launchRemoteSetup) {
         isPackaged: app.isPackaged,
         onAction: sendMenuAction,
         onZoom: (zoom) => {
-          if (mainWindow && !mainWindow.isDestroyed()) applyAppZoom(mainWindow.webContents, zoom);
+          zoomApp(zoom);
         },
         onQuitAndStopAgents: quitWithoutAsking,
         paneChords: activePaneChords(config),
