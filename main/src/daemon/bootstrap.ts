@@ -312,11 +312,14 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   if (activeProject) {
     const context = sessionManager.getProjectContextByProjectId(activeProject.id);
     if (context) {
-      await worktreeManager.initializeProject(activeProject.path, activeProject.worktree_folder || undefined, context.pathResolver, context.commandRunner);
+      // Not awaited: it runs git, and the window would wait for that and for the shell's PATH, seconds on a busy computer.
+      worktreeManager.initializeProject(activeProject.path, activeProject.worktree_folder || undefined, context.pathResolver, context.commandRunner)
+        .catch(error => console.error('[Main] Could not prepare the active repository\'s worktree folder:', error));
     }
   }
   // Repositories whose worktree folder predates this hide it from their own git status.
   for (const project of databaseService.getAllProjects()) {
+    if (project.id === activeProject?.id) continue; // Done above; twice at once could write its line twice.
     const context = sessionManager.getProjectContextByProjectId(project.id);
     if (context) void worktreeManager.excludeWorktreeFolder(project.path, project.worktree_folder || undefined, context.pathResolver, context.commandRunner);
   }

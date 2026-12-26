@@ -1873,8 +1873,9 @@ model only to a computer that answers `chatChoices`, checked again before each t
 as their last argument. The answer then leaves each Session's `activity` log and
 `profile` out, which are most of a record's size: on one machine with 123
 Sessions the list fell from 4.5 MB to 262 KB. The sidebar, the All machines feed,
-a host switch and the phone ask for it; `get` and `overview` still carry the
-full record. A host older than this ignores the argument and sends full records.
+a host switch, the phone's web page, the phone app and its widgets ask for it;
+`get` and `overview` still carry the full record. A host older than this ignores
+the argument and sends full records.
 Desktop requests to another machine also ask for gzip, and the host compresses
 answers of 1 KB or more.
 
