@@ -29,8 +29,8 @@ entries and new Sessions open their orchestrator in a terminal. Open chat tabs k
   `--agent-farm <profile> --arg key=value` does. The name is typed, not picked:
   `agent-farm profiles list` prints no machine-readable list. An unknown profile
   shows Agent Farm's error in the dialog and opens nothing.
-- **runpane**: `runpane panels create --pane <id> --chat --agent <id>`, or
-  `--agent-farm <profile> [--arg key=value …]` for an Agent Farm profile.
+- **runpane**: `runpane panels create --pane <id> --chat --agent <id> --yes`, or
+  `--agent-farm <profile> [--arg key=value …] --yes` for an Agent Farm profile.
   With `--chat`, `--agent` takes any agent id; the host refuses one it cannot
   run. `--initial-input` is the first prompt, sent once.
   `--full-access` turns on the composer's Full access for the new tab, and
@@ -38,7 +38,10 @@ entries and new Sessions open their orchestrator in a terminal. Open chat tabs k
   and effort (a choice's value or its shown name), all before the first prompt is
   sent. The JSON says what happened: `fullAccess: {requested, applied}` and
   `chat` with the settings the composer now shows. A setting the agent can't
-  take stops the tab with the prompt unsent (`ok: false`, `chat.reason`), and
+  take stops the tab with the prompt unsent (`ok: false`, `chat.reason`). Full
+  access that the agent doesn't allow on this computer doesn't stop it: the chat
+  runs without it and the prompt is sent (`ok: true`, `applied: false`, and
+  `chat.reason` says so), and
   an Agent Farm profile, which sets its own, is refused before a tab exists.
   So is a Pane older than the flags (the CLI checks its `chat-settings`
   feature first, so nothing is created or sent), and so are the flags on a
@@ -209,7 +212,7 @@ on desktop, the web app and the phone, and a pick goes into the text.
 | --- | --- | --- |
 | `@` | files and folders of the tab's folder; with nothing typed, the files this Pane changed, then top-level folders and files | `@path`, or `@"path"` when it has a space; a folder ends with `/` |
 | `$` | the agent's skills | `$name` |
-| `/` first in the message | the agent's commands and skills, plus Pane's own **/clear** and **/resume** | `/name` for a command, `$name` for a skill |
+| `/` first in the message | the agent's commands and skills, plus Pane's own **/clear** and, except on the phone, **/resume** | `/name` for a command, `$name` for a skill |
 | `/` later in the message | skills whose name it begins | `$name` |
 
 - **Keys**: the first row is chosen. ↑ and ↓ wrap, Enter or Tab picks, Escape closes
@@ -250,7 +253,8 @@ the queue, since they were written for the current conversation (remove them or
 let them send first). Pane lists up to the newest 2,000 conversations of a
 folder; past that the picker says older ones aren't shown. A conversation running
 outside Pane (a plain shell `claude`) can't be detected and is listed like any
-other. The picker works in the desktop chat tab and the remote web app.
+other. The picker works in the desktop chat tab and the remote web app. The phone
+has no picker: `/resume` there isn't sent to the agent, and a line says where to use it.
 
 ## Where the agent runs, and sign-in
 
@@ -332,6 +336,11 @@ how each agent gets it:
   allow-always, and marks the step "Approved by Pane" (the mark lasts while
   the tab runs; a reopened conversation's history comes from the agent and has
   none). Switching it takes effect at once.
+
+Claude's settings can forbid its mode (`permissions.disableBypassPermissionsMode`).
+A chat saved with full access then starts in the mode Claude's own settings give
+it, and the tab says which. `runpane panels create --full-access` reports
+`fullAccess.applied: false` with the reason.
 
 Full access can't change during a turn. While Pane's Full access is on, the
 composer marks it in amber like a mode that never asks.
@@ -531,7 +540,9 @@ composer marks it in amber like a mode that never asks.
   or dialog keeps its own meaning.
 - **Queue and Send now** (D-211): a message sent while the agent works (Enter)
   waits in the queue, listed in the order it will be sent. Each queued message
-  can be edited (its images are kept), removed, or sent now. **Send now**, or
+  can be edited, removed, or sent now. Edit takes it off the queue and puts its
+  words in the message box; one with images has no Edit, since the box can't get
+  those back. **Send now**, or
   Cmd/Ctrl+Enter in the composer, puts the message first and gives it to the
   agent at once. Claude and Codex take it inside the running turn (ACP's
   `_session/steering`), where it shows as part of that turn; the turn, its
@@ -541,12 +552,16 @@ composer marks it in amber like a mode that never asks.
   steer the agent refuses leaves the message queued with a notice. An agent
   without steering, and a turn Claude started on its own, are stopped first and
   the message is sent next. The view's `sendNowSteers` says which applies, and
-  Send now's tooltip says it (`chat-tab:send` with `now`, `chat-tab:send-now`,
-  `chat-tab:edit-queued`). Only Stop stops a steered turn.
-- **/clear** (or **Clear** above the thread) ends the agent and starts a fresh
+  Send now's tooltip says it (`chat-tab:send` with `now`, `chat-tab:send-now`).
+  `chat-tab:edit-queued` stays for apps from before Edit used the message box.
+  Only Stop stops a steered turn. The phone app offers Send now, edit and remove
+  on each queued message, and a line above the queue says when Send now would
+  stop the turn.
+- **/clear** (or, on desktop and in the web app, **Clear** above the thread) ends the agent and starts a fresh
   conversation in the same tab, with the same agent, launch and settings
   (`chat-tab:clear`). It asks first while a turn runs; a turn cut off this way is
-  marked failed. Queued messages are kept and go to the new conversation, which
+  marked failed. The phone also asks while background tasks run, because it doesn't
+  list them (the desktop does, in its status bar). Queued messages are kept and go to the new conversation, which
   starts with a "Cleared · 2:04 PM" divider. A stopped tab refuses it.
 - **Context and background work**: the view carries the adapter's last
   `usage_update` (`context: { used, size }`, from any agent that sends it) and the
@@ -639,15 +654,16 @@ mode, or an Agent Farm profile and its args), its working folder and the ACP
 session ID. It saves no env and no secret: env is rebuilt at every start, and an
 Agent Farm profile is printed again.
 
-After Pane restarts, a chat tab starts again when you open it (or on
-`runpane panels resume` / `resume-many`), loads its conversation (the adapter
-replays the history) and shows it. A turn that was running when Pane closed is
+After Pane restarts, a chat tab starts again when you open it (or with
+`runpane panels resume --panel <id>`; `--session <id|name>` or `--all-stopped`
+resumes many), loads its conversation (the adapter replays the history) and
+shows it. A turn that was running when Pane closed is
 marked *Stopped when Pane closed*; a message sent then continues the same
 conversation. If the agent exits, the tab shows why with **Restart**, which
 loads the same conversation. An agent saves a conversation with its first
 message, so a tab that never had one starts a new conversation instead.
 
-**An unsent message is kept** (desktop): its text, picked @Sessions and
+**An unsent message is kept** (desktop and web app): its text, picked @Sessions and
 attachments come back in the same chat after Pane quits, updates, reloads or
 crashes. Nothing is sent for you.
 
@@ -659,6 +675,15 @@ crashes. Nothing is sent for you.
   close the chat tab or you delete its archived Pane. Archiving keeps it. If
   Pane closes during a send, it asks the host whether the message arrived; when
   it can't find out, the text comes back with a note to check the conversation.
+- The web app keeps it in the browser you typed it in. Removing the computer
+  there, or **Disconnect**, deletes every unsent message to it, since the browser
+  may be shared. That covers its other tabs of the web app: one still open keeps
+  what it shows, and saves nothing more until it is loaded again. Text in a
+  terminal's box is kept and deleted the same way, and so is unsaved text in the
+  Files tab when you disconnect or remove the computer. After **Disconnect**, the
+  page you pressed it on still has the files open in it, so connecting again there
+  goes on with them. A tab closed while the web app isn't open leaves its text
+  until the 90 days are over.
 - Each chat on each machine has its own. A Session moved to another machine
   leaves its unsent message behind.
 - Messages are saved as one ordered list: the one in the box, then those
@@ -743,7 +768,7 @@ A profile's harness must be an agent Pane runs through a bundled adapter
 (Claude or Codex).
 
 A linked agent (an entry in a profile's *Launch links*) starts the same way, by
-its name, with `panels create --agent-farm <name> --parent <token>`, the parent
+its name, with `panels create --pane <id> --agent-farm <name> --parent <token> --yes`, the parent
 token its parent's links print; Agent Farm checks the link and records the
 parent, and refuses a name the parent doesn't list. With Profiles on, a terminal
 launch command copied from those links (`<PANE_DIR>/bin/agent-farm run <name>
@@ -869,7 +894,7 @@ and to check that Pane before trying again. If you leave Profiles, or open it
 again from elsewhere, before the host makes the tab, the tab is added but Pane
 doesn't move you to it. The tab resumes like any
 Agent Farm tab (`--resume <id>`). An orchestrator opens its own linked agents
-with `runpane panels create --tool-command "<its link's command>"`, which
+with `runpane panels create --pane <id> --tool-command "<its link's command>" --yes`, which
 carries `--parent` and, from Agent Farm 0.3.1, `--snapshot` (the Session's frozen plugins;
 see [SESSIONS.md](SESSIONS.md#switch-and-reload-profile-profiles-on)). Files preview first (Markdown with its
 front-matter as a metadata header, YAML as key/value) and **Edit** opens the

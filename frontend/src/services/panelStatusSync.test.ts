@@ -18,7 +18,7 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
 beforeEach(() => {
   useAttentionInboxStore.setState({ marks: {} });
-  usePanelStore.setState({ panels: {}, activityStatus: {}, agentStatus: {}, agentStatusSession: {}, unviewedCompletedActivity: {}, agentStatusSnapshotVersion: 0 });
+  usePanelStore.setState({ panels: {}, activityStatus: {}, agentStatus: {}, agentStatusSession: {}, unviewedCompletedActivity: {}, finishedWhileBusy: {}, agentStatusSnapshotVersion: 0, lastFinish: null });
   useSessionStore.setState({ activeSessionId: 'foreground' });
   replies = [];
   vi.stubGlobal('window', { electronAPI: {
@@ -137,8 +137,78 @@ describe('panel status synchronization', () => {
     replies[0](snapshot('idle'));
     await flush();
     status(event('working'));
-    status(event('idle'));
+    status({ ...event('idle'), workedVisibly: true });
     expect(usePanelStore.getState().hasUnviewedCompletedActivity('s')).toBe(true);
+    expect(usePanelStore.getState().lastFinish).toEqual({ panelId: 'p' });
+  });
+
+  it('says nothing finished when no agent was seen working: a new terminal, a plain command, a redraw (#1028)', async () => {
+    replies[0](snapshot('idle'));
+    await flush();
+    for (const workedVisibly of [false, undefined]) {
+      status(event('working'));
+      status({ ...event('idle'), workedVisibly });
+    }
+    expect(usePanelStore.getState().getPanelAgentState('p')).toBe('idle');
+    expect(usePanelStore.getState().hasUnviewedCompletedActivity('s')).toBe(false);
+    expect(usePanelStore.getState().lastFinish).toBeNull();
+  });
+
+  describe('an agent that finishes while another tab keeps its Pane busy', () => {
+    const shell = (state: PanelAgentStatusEvent['state'], reason: string | null = null) => status({ panelId: 'shell', sessionId: 's', state, reason, workedVisibly: state === 'idle' ? false : undefined });
+    const done = () => usePanelStore.getState().hasUnviewedCompletedActivity('s');
+    beforeEach(async () => {
+      replies[0](snapshot('idle'));
+      await flush();
+      status(event('working'));
+      shell('working');
+      status({ ...event('idle'), workedVisibly: true });
+      expect(done()).toBe(false);
+    });
+
+    it('marks the Pane done once that tab settles', () => {
+      shell('idle');
+      expect(done()).toBe(true);
+    });
+
+    it.each(['ends', 'is closed'])('marks the Pane done once that tab %s', how => {
+      if (how === 'ends') shell('idle', 'exit');
+      else deleted({ panelId: 'shell', sessionId: 's' });
+      expect(done()).toBe(true);
+    });
+
+    it('marks the Pane done when that tab settled during a lost connection', async () => {
+      resync();
+      replies[1](snapshot('idle'));
+      await flush();
+      expect(done()).toBe(true);
+    });
+
+    it('marks nothing when the agent works again, and nothing for a Pane opened meanwhile', () => {
+      status(event('working'));
+      status({ ...event('idle'), workedVisibly: false });
+      shell('idle');
+      expect(done()).toBe(false);
+
+      status(event('working'));
+      shell('working');
+      status({ ...event('idle'), workedVisibly: true });
+      usePanelStore.getState().clearUnviewedCompletedActivity('s');
+      shell('idle');
+      expect(done()).toBe(false);
+    });
+
+    it('marks nothing for a finish the person watched', () => {
+      shell('idle');
+      usePanelStore.getState().clearUnviewedCompletedActivity('s');
+      useSessionStore.setState({ activeSessionId: 's' });
+      status(event('working'));
+      shell('working');
+      status({ ...event('idle'), workedVisibly: true });
+      useSessionStore.setState({ activeSessionId: 'foreground' });
+      shell('idle');
+      expect(done()).toBe(false);
+    });
   });
 
   it("marks a program's own done report unseen even when the tab already read idle", async () => {

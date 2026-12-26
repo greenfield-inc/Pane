@@ -510,6 +510,22 @@ describe('chat tab viewer reopen', () => {
     closeScrolled();
     expect(ids(scrolled)).toEqual([]);
   });
+
+  it('keeps the messages of a reader further up than those, also once it is read again', async () => {
+    const fake = host(1000);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    const close = viewer.subscribe(() => undefined);
+    await settle();
+    await viewer.loadEarlier();
+    viewer.readingUp = true;
+    close();
+    expect(ids(viewer).at(0)).toBe('m700');
+    const again = viewer.subscribe(() => undefined);
+    await settle();
+    expect(ids(viewer).at(0)).toBe('m700');
+    expect(ids(viewer).at(-1)).toBe('m999');
+    again();
+  });
 });
 
 describe('a Session shown by the sidebar cursor (T-87)', () => {

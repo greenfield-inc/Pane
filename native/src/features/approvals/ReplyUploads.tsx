@@ -25,13 +25,12 @@ const Context = createContext<ReplyUploads | null>(null);
  * that stops waiting (answered elsewhere, withdrawn) stops its files.
  */
 export function ReplyUploadsProvider({ children }: { children: ReactNode }) {
-  // Every file here is attached with a target of its own.
-  const uploads = useUploads('', () => undefined);
+  const uploads = useUploads();
   const { profile } = useDaemon();
   const itemOf = useItemOfCard();
   const items = useNotifyShared().data?.items;
   const stopClosed = useEffectEvent(() => {
-    for (const { id, target } of uploads.receipts) if (items && target && !cardIsOpen(profile.id, target.card, items)) uploads.cancel(id);
+    for (const { id, target } of uploads.receipts) if (items && !cardIsOpen(profile.id, target.card, items)) uploads.cancel(id);
   });
   useEffect(() => stopClosed(), [items, uploads.receipts]);
   const [pickedFor, setPickedFor] = useState<string | null>(null);
@@ -43,7 +42,7 @@ export function useReplyUploads(card: string, paneId: string | undefined) {
   const shared = use(Context);
   if (!shared) throw new Error('An approval needs ReplyUploadsProvider above it.');
   const { uploads, itemOf, pickedFor, setPickedFor } = shared;
-  const receipts = uploads.receipts.filter(receipt => receipt.target?.card === card);
+  const receipts = uploads.receipts.filter(receipt => receipt.target.card === card);
   return {
     receipts,
     /** The names of the files still on their way: Send waits for them. */

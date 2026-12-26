@@ -11,7 +11,7 @@ import type { AnalyticsManager } from './analyticsManager';
 import type { PaneEventArgument } from '../core/eventSink';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { assertHostBrowserFileNavigation } from './browserPanelFiles';
-import { OrchestrationSessionStore } from './orchestrationSessionStore';
+import { savedSessions } from './orchestrationSessionStore';
 import { sessionWorkspacePath } from './sessionWorkspace';
 import { getAppDirectory } from '../utils/appDirectory';
 import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
@@ -29,10 +29,10 @@ function logsPanelState(panel: ToolPanel): LogsPanelState {
 }
 
 class PanelManager {
-  private readonly deletedListeners = new Set<(panelId: string) => void>();
+  private readonly deletedListeners = new Set<(panelId: string, panel?: ToolPanel) => void>();
 
-  /** Hears a tab closing for good (not a move to another Pane). */
-  onPanelDeleted(listener: (panelId: string) => void): () => void {
+  /** Hears a tab closing for good (not a move to another Pane), with the tab as it was when its Pane is still there. */
+  onPanelDeleted(listener: (panelId: string, panel?: ToolPanel) => void): () => void {
     this.deletedListeners.add(listener);
     return () => { this.deletedListeners.delete(listener); };
   }
@@ -42,11 +42,11 @@ class PanelManager {
    * calls it; so do paths that delete a Pane's rows wholesale (permanent deletion, a Pane moved
    * to another machine), since the per-tab close never runs for them.
    */
-  announcePanelsDeleted(panelIds: Iterable<string>): void {
+  announcePanelsDeleted(panelIds: Iterable<string>, panel?: ToolPanel): void {
     for (const panelId of panelIds) {
       for (const listener of this.deletedListeners) {
         try {
-          listener(panelId);
+          listener(panelId, panel);
         } catch (err) {
           console.error(`[PanelManager] deletion listener failed for ${panelId}`, err);
         }
@@ -156,7 +156,7 @@ class PanelManager {
         const terminalState = customState as TerminalPanelState;
         if (!terminalState.orchestrationSessionId && !terminalState.sessionFolder) {
           try {
-            const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
+            const sessions = savedSessions();
             const session = sessions.find(item => item.associations.some(association => association.paneId === request.sessionId));
             const folder = session && sessionWorkspacePath(session.id);
             if (folder && fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
@@ -177,7 +177,7 @@ class PanelManager {
       const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot'>;
       if ((request.type === 'terminal' || request.type === 'chat') && profilesOn() && tabState.agentFarmSnapshot === undefined) {
         try {
-          const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
+          const sessions = savedSessions();
           const snapshot = sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath);
           if (snapshot) tabState.agentFarmSnapshot = snapshot;
         } catch (error) {
@@ -348,7 +348,7 @@ class PanelManager {
 
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: panel.sessionId });
-      this.announcePanelsDeleted([panelId]);
+      this.announcePanelsDeleted([panelId], panel);
 
       // Track panel closure
       if (this.analyticsManager) {

@@ -136,9 +136,9 @@ Otherwise PASS.
 FAIL, #1789, `manager.ts` before the fix: with Profiles turned off, the
 failed-load fallback still wrote a divider naming a profile.
 
-PASS, #1695, `terminalActivationFocus.ts`: the modal check runs only with
-Profiles on. Off, activation focus is as on `main`, and
-`terminalActivationFocus.test.ts` covers the off case.
+PASS, #1695, `terminalActivationFocus.ts` as it was then: the modal check ran
+only with Profiles on. Off, activation focus was as on `main`, and a test
+covered the off case.
 
 ## 5. Docs, skills, comments and copy that no longer match
 

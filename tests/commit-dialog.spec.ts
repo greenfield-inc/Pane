@@ -63,25 +63,123 @@ async function capture(page: Page, testInfo: TestInfo, name: string): Promise<vo
   await testInfo.attach(name, { path, contentType: 'image/png' });
 }
 
-test('main repository commit dialog submits title and description with Ctrl+Enter', async ({ page }, testInfo) => {
-  const mainSession = createSession({
-    id: 'commit-dialog-main',
-    name: 'Commit dialog fixture (Main)',
-    worktreePath: project.path,
-    isMainRepo: true,
-  });
+const mainSession = createSession({
+  id: 'commit-dialog-main',
+  name: 'Commit dialog fixture (Main)',
+  worktreePath: project.path,
+  isMainRepo: true,
+});
 
+async function openMainCommitDialog(page: Page, mockOptions: Pick<ElectronApiMockOptions, 'gitCommitResults'> = {}) {
   await installElectronApiMock(page, {
+    ...mockOptions,
     initialProjects: [project],
     initialSessions: [mainSession],
     activeProjectId: project.id,
   });
   await gotoApp(page);
+  await openMain(page);
+  await inspector(page).getByRole('button', { name: 'Commit 1 file', exact: true }).click();
+  return page.getByRole('dialog');
+}
+
+test('a commit that fails brings its message back with the reason, and a click beside the dialog does not close it', async ({ page }, testInfo) => {
+  const dialog = await openMainCommitDialog(page, { gitCommitResults: [{ success: false, error: 'pre-commit hook failed: 2 lint errors' }] });
+  await dialog.getByLabel('Title').fill('Refine commit workflow');
+  await dialog.getByLabel('Description (optional)').fill('Keep the words.');
+  await page.mouse.click(5, 400);
+  await expect(dialog.getByLabel('Title')).toHaveValue('Refine commit workflow');
+
+  await dialog.getByRole('button', { name: 'Commit', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('pre-commit hook failed: 2 lint errors');
+  await expect(dialog.getByLabel('Title')).toHaveValue('Refine commit workflow');
+  await expect(dialog.getByLabel('Description (optional)')).toHaveValue('Keep the words.');
+  await capture(page, testInfo, '00-commit-failed-keeps-its-message.png');
+
+  await dialog.getByRole('button', { name: 'Commit', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+const HOOK_FAILED = 'pre-commit hook failed: 2 lint errors';
+const pane = createSession({ gitStatus: { ...gitStatus, ahead: 1, totalCommits: 1 } });
+const otherPane = createSession({ id: 'commit-dialog-other', name: 'Other changes', worktreePath: `${project.path}/commit-dialog-other` });
+const inspector = (page: Page) => page.locator('.pane-detail-panel-vertical');
+const openPane = (page: Page, { name }: { name: string }) => page.getByRole('button', { name, exact: true }).click();
+async function openMain(page: Page) {
   await page.getByRole('button', { name: `Project actions for ${project.name}`, exact: true }).click();
   await page.getByText('Open session on main', { exact: true }).click();
-  await page.locator('.pane-detail-panel-vertical').getByRole('button', { name: 'Commit 1 file', exact: true }).click();
+}
+async function startWithPanes(page: Page) {
+  await installElectronApiMock(page, {
+    initialProjects: [project],
+    initialSessions: [mainSession, pane, otherPane],
+    initialUiState: { expandedProjects: [project.id] },
+    activeProjectId: project.id,
+  });
+  await gotoApp(page);
+}
+/** Makes this Git call answer only when the returned function is called. */
+async function hold(page: Page, call: 'gitStageAndCommit' | 'hasChangesToRebase', answer: { success: boolean; data?: boolean; error?: string }) {
+  await page.evaluate(([name, response]) => {
+    const held = new Promise(resolve => { Object.assign(window, { answerGit: () => resolve(response) }); });
+    Object.assign(window.electronAPI.sessions, { [name]: () => held });
+  }, [call, answer] as const);
+  // SAFETY: the page defined answerGit just above.
+  return () => page.evaluate(() => (window as typeof window & { answerGit(): void }).answerGit());
+}
 
-  const dialog = page.getByRole('dialog');
+for (const [place, comeBack] of [['the main checkout', openMain], ['a Pane', (page: Page) => openPane(page, pane)]] as const) {
+  test(`a commit in ${place} that fails while another Pane is open says so there, and keeps its message with the reason`, async ({ page }) => {
+    await startWithPanes(page);
+    await comeBack(page);
+    const fail = await hold(page, 'gitStageAndCommit', { success: false, error: HOOK_FAILED });
+    const commit = inspector(page).getByRole('button', { name: 'Commit 1 file', exact: true });
+    const dialog = page.getByRole('dialog');
+    await commit.click();
+    await dialog.getByLabel('Title').fill('Refine commit workflow');
+    await dialog.getByRole('button', { name: 'Commit', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
+    await openPane(page, otherPane);
+    await expect(page.getByRole('button', { name: otherPane.name, exact: true })).toHaveAttribute('aria-current', 'page');
+    await fail();
+    await expect(commit).toBeEnabled();
+    await expect(page.getByText(HOOK_FAILED)).toHaveCount(0);
+
+    await comeBack(page);
+    await expect(inspector(page).getByText(HOOK_FAILED)).toBeVisible();
+    // Another Git error doesn't take the reason's place.
+    await page.evaluate(() => { Object.assign(window.electronAPI.sessions, { gitPull: async () => ({ success: false, error: 'No tracking information' }) }); });
+    await inspector(page).getByRole('button', { name: 'Pull', exact: true }).click();
+    await expect(inspector(page).getByText('No tracking information')).toBeVisible();
+    await commit.click();
+    await expect(dialog.getByRole('alert')).toHaveText(HOOK_FAILED);
+    await expect(dialog.getByLabel('Title')).toHaveValue('Refine commit workflow');
+
+    // The next visit doesn't say it again, as the work may be committed by then. Commit still has it.
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await openPane(page, otherPane);
+    await expect(page.getByRole('button', { name: otherPane.name, exact: true })).toHaveAttribute('aria-current', 'page');
+    await comeBack(page);
+    await commit.click();
+    await expect(dialog.getByRole('alert')).toHaveText(HOOK_FAILED);
+    await expect(inspector(page).getByText(HOOK_FAILED)).toHaveCount(0);
+  });
+}
+
+test('Merge doesn\'t open over the Pane you switch to while it checks the first one', async ({ page }) => {
+  await startWithPanes(page);
+  await openPane(page, pane);
+  const upToDate = await hold(page, 'hasChangesToRebase', { success: true, data: false });
+  await inspector(page).getByRole('button', { name: 'Merge to main', exact: true }).click();
+  await openPane(page, otherPane);
+  await upToDate();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('main repository commit dialog submits title and description with Ctrl+Enter', async ({ page }, testInfo) => {
+  const dialog = await openMainCommitDialog(page);
   const title = dialog.getByLabel('Title');
   const description = dialog.getByLabel('Description (optional)');
   await expect(title).toBeVisible();

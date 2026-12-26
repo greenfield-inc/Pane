@@ -17,6 +17,13 @@ describe('where New starts', () => {
     expect(startMachine([here, last], { last: 'last', here: false })).toBe('last');
     expect(startMachine([here, last], { last: null, here: false })).toBe('here');
   });
+  it('goes back to the machine the message in New was for, also while that is offline', () => {
+    const off = machine('off', { state: 'dimmed', status: 'Offline' });
+    expect(startMachine([here, last, off], { draft: 'off', last: 'last', here: false })).toBe('off');
+    expect(startMachine([here, last], { draft: 'gone', last: 'last', here: false })).toBe('last');
+    expect(startMachine([here, last, off], { named: 'last', draft: 'off', last: null, here: false })).toBe('last');
+    expect(startMachine([here, last], { draft: 'last', last: null, here: true })).toBe('here');
+  });
   it('stays on this machine for a repository or a Session of its own', () => {
     expect(startMachine([here, last], { last: 'last', here: true })).toBe('here');
   });

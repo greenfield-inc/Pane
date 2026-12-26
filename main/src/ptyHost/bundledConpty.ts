@@ -122,6 +122,11 @@ export function withoutConsoleQueryAnswers(input: string): string {
 
 const BUNDLED_CONPTY_FILES = [path.join('conpty', 'conpty.dll'), path.join('conpty', 'OpenConsole.exe')];
 
+/** The entry (`lib/index.js`) of node-pty's package for this machine; its `package.json` is not exported. */
+export function platformPackageEntry(): string {
+  return createRequire(createRequire(__filename).resolve('@lydell/node-pty')).resolve(`@lydell/node-pty-${process.platform}-${process.arch}`);
+}
+
 /**
  * The folder node-pty loads its native module from on this machine, in the
  * order node-pty itself looks, or undefined when it cannot be found. Inside a
@@ -129,11 +134,7 @@ const BUNDLED_CONPTY_FILES = [path.join('conpty', 'conpty.dll'), path.join('conp
  */
 function nativeModuleDirectory(): string | undefined {
   try {
-    const fromHere = createRequire(__filename);
-    // The platform package's entry is `lib/index.js`; its `package.json` is not exported.
-    const platformEntry = createRequire(fromHere.resolve('@lydell/node-pty'))
-      .resolve(`@lydell/node-pty-${process.platform}-${process.arch}`);
-    const root = path.dirname(path.dirname(platformEntry)).replace(/([\\/])app\.asar([\\/])/u, '$1app.asar.unpacked$2');
+    const root = path.dirname(path.dirname(platformPackageEntry())).replace(/([\\/])app\.asar([\\/])/u, '$1app.asar.unpacked$2');
     return [path.join('build', 'Release'), path.join('build', 'Debug'), path.join('prebuilds', `${process.platform}-${process.arch}`)]
       .map(directory => path.join(root, directory))
       .find(directory => fs.existsSync(path.join(directory, 'conpty.node')));

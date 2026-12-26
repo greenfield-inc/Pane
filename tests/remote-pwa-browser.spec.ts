@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openConnectedRemotePwa, setRemoteHostPorts } from './remotePwaMock';
+import { emitRemoteHostEvent, openConnectedRemotePwa, setRemoteHostPorts } from './remotePwaMock';
 
 // A phone browser tab frames a host dev server through the phone address the
 // host's Ports list gives it, and reads it back as the host's own address.
@@ -105,4 +105,20 @@ test('a phone lists a port started while it looked away, on switching to a brows
   setRemoteHostPorts(page, { host: 'MacBook Pro', ports: [port(5173), port(5180), port(5181)] });
   await page.getByRole('button', { name: 'Ports' }).click();
   await expect(page.getByTitle('Open localhost:5181')).toBeVisible();
+});
+
+test('a phone can open a server that starts while its Ports list is on screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const port = (number: number) => ({ port: number, pid: number, process: 'node', group: 'other' as const, kind: 'web' as const, phoneUrl: PHONE_URL });
+  await openConnectedRemotePwa(page, {
+    browserPanels: [{ title: 'Browser', url: '' }],
+    activePanelIndex: 2,
+    ports: { host: 'MacBook Pro', ports: [port(5173)] },
+  });
+  await expect(page.getByTitle('Open localhost:5173')).toBeVisible();
+
+  // The host announces the new port unchecked, and checks it when the list asks.
+  setRemoteHostPorts(page, { host: 'MacBook Pro', ports: [port(5173), port(5180)] });
+  await emitRemoteHostEvent(page, 'ports:changed', { host: 'MacBook Pro', ports: [port(5173), { port: 5180, pid: 5180, process: 'node', group: 'other', kind: 'tcp', unasked: true }] });
+  await expect(page.getByTitle('Open localhost:5180')).toBeVisible();
 });

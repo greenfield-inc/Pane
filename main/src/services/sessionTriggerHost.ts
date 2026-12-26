@@ -1,7 +1,8 @@
 import type { PaneCommandRegistry } from '../daemon/commandRegistry';
-import { chatRefused, typeIntoLocalTab } from '../ipc/notify';
+import { chatRefused, typeIntoLocalTab, type TabTypeOutcome } from '../ipc/notify';
 import { chatPausedMarkOf, pausedMarkOf, type TerminalPausedMark } from '../../../shared/types/panels';
 import { reasonOf } from '../../../shared/paneError';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { AgentMessageHost } from './agentMessages/agentMessageService';
 import { getChatTabManager } from './chatTabs';
 import type { OrchestrationSessionManager } from './orchestrationSessionManager';
@@ -11,6 +12,8 @@ import { terminalPanelManager } from './terminalPanelManager';
 
 /** How long after a run went out its agent may still read as idle. */
 const SETTLE_MS = 10_000;
+
+const waitedSchema = boundary.object({ ok: boundary.boolean });
 
 /** Binds triggers to the running Pane: they reach a Session's agent the way Send later does. */
 export function createTriggerHost(
@@ -28,13 +31,23 @@ export function createTriggerHost(
     return panelId ? panelManager.getPanel(panelId) : undefined;
   };
 
+  /**
+   * Windows, WSL and the PTY host can't say what runs in a tab. A run goes there, as Loops did, once the agent is
+   * ready at its own input box, waiting up to 30 seconds for it. A wait, not a resume: it leaves a tab the person
+   * pauses meanwhile paused.
+   */
+  const readyInTab = async (panelId: string): Promise<boolean> => {
+    const { ok } = decodeBoundary(await commandRegistry.invoke('runpane:panels:wait', [{ panelId, condition: 'ready' }]), waitedSchema);
+    return ok && terminalPanelManager.seemsAtAgentPrompt(panelId);
+  };
+
   return {
     machine,
     log,
     triggers: () => sessions.triggers(),
     advance: (sessionId, triggerId, change, sent) => sessions.advanceTrigger(sessionId, triggerId, change, sent),
 
-    async send(sessionId, text, sendId): Promise<TriggerSend> {
+    async send(sessionId, text, sendId, wanted): Promise<TriggerSend> {
       const panel = agentPanel(sessionId);
       if (!panel) return { state: 'failed', reason: 'This Session has no agent tab.' };
       if (sessions.isMoving(sessionId)) return { state: 'busy' };
@@ -59,11 +72,17 @@ export function createTriggerHost(
           ? { state: 'failed', reason: chats.receipt(panel.id, sendId)?.error ?? 'The agent refused the message.' }
           : { state: 'sent' };
       }
-      // `wanted` keeps it out of a composer that holds the person's own unsent text.
-      const typed = await typeIntoLocalTab(commandRegistry, panel.id, text, { wanted: () => true });
+      // `wanted` also keeps it out of a Claude or Codex composer that holds the person's own unsent text.
+      let typed: TabTypeOutcome | 'unconfirmed' = await typeIntoLocalTab(commandRegistry, panel.id, text, { wanted });
+      if (typed === 'unsupported') {
+        if (await readyInTab(panel.id)) typed = await typeIntoLocalTab(commandRegistry, panel.id, text, { wanted, foregroundUnread: true });
+        // The agent began a turn or asked something while Pane waited for its prompt.
+        else if (terminalPanelManager.getAgentStatus(panel.id) !== 'idle') return { state: 'busy' };
+      }
       if (typed === 'delivered') return { state: 'sent' };
+      if (typed === 'unconfirmed') return { state: 'failed', reason: 'Pane could not see the agent take this message, so it will not type it again by itself. Open the Session. If the agent did not get the message, clear what is left of it, then send it again.' };
       if (typed === 'gone') return { state: 'failed', reason: 'This Session has no agent tab.' };
-      if (typed === 'unsupported') return { state: 'failed', reason: 'Pane can\'t see whether an agent is at its prompt in this terminal, so it typed nothing.' };
+      if (typed === 'unsupported') return { state: 'failed', reason: 'Pane saw no agent ready at its prompt in this terminal, so it typed nothing. Open the Session. Start its agent again if it quit, or clear the text in its prompt. Then send the message again.' };
       return { state: 'busy' };
     },
 

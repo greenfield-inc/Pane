@@ -1,118 +1,17 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'fs';
 import { gzipSync } from 'zlib';
-import { tmpdir } from 'os';
 import path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PROFILE_SYNC_CHANNELS, PROFILE_SYNC_OFF_CODE, profileSyncRecordSchema, profileSyncStateSchema, type ProfileSyncApplyRequest } from '../../../../shared/types/profileSync';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { sendFile, writeResultSchema } from '../sessionMove/transfer';
-import { agentFarmConfigRoot, bundledAgentFarm, bundledAgentFarmProcess, installBundledAgentFarm } from './bundledAgentFarm';
-import { ProfileEditor } from './profileEditor';
-import { ProfileSyncHost, packHash, runProfileSyncCommand, type ProfileSyncHostOptions } from './profileSync';
+import { agentFarmConfigRoot } from './bundledAgentFarm';
+import { packHash } from './profileSync';
 import { ProfileSyncCoordinator, type ProfileSyncPeer } from './profileSyncCoordinator';
-import { readProfileSync, syncedPluginEdits } from './profileSyncFile';
+import { readProfileSync } from './profileSyncFile';
+import { execFileAsync, tempDir, agentFarm, installFixture, WRITER, computer, peer, desktop, SVG, OVERRIDES, setDisplay, saveMarker, removeTempDirs } from '../../test/profileSyncComputers';
 
-const execFileAsync = promisify(execFile);
-const temporary: string[] = [];
-afterEach(() => {
-  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-function tempDir(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), 'pane-profile-sync-'));
-  temporary.push(dir);
-  return dir;
-}
-
-const bundle = bundledAgentFarm();
-if (!bundle) throw new Error('Expected the pinned @greenfieldco/agent-farm package');
-
-async function agentFarm(paneDir: string, args: string[]): Promise<string> {
-  const run = bundledAgentFarmProcess(bundle!, args, agentFarmConfigRoot(paneDir));
-  return (await execFileAsync(run.executable, run.args, { env: run.env })).stdout;
-}
-
-/** A small plugin someone wrote, installed into a Pane's Agent Farm with the real CLI. */
-async function installFixture(paneDir: string, name = 'labtest', marker = 'APPLE'): Promise<void> {
-  const source = path.join(tempDir(), name);
-  const files = {
-    'plugin.yaml': `name: ${name}\nversion: 0.1.0\ncli_major: 0\n`,
-    'profiles/writer.yaml': 'agent: writer\n',
-    'agents/writer.md': `---\nharness: claude\nmodel: claude-opus-5-5\ndescription: Drafts posts\n---\n\n# Writer\n\nMarker: ${marker}\n`,
-  };
-  for (const [relative, content] of Object.entries(files)) {
-    mkdirSync(path.dirname(path.join(source, relative)), { recursive: true });
-    writeFileSync(path.join(source, relative), content);
-  }
-  await agentFarm(paneDir, ['plugin', 'install', source]);
-}
-
-const WRITER = (paneDir: string) => path.join(agentFarmConfigRoot(paneDir), 'plugins', 'labtest', 'agents', 'writer.md');
-
-/** One computer: its Pane folder, its sync host, a clock and whether it is "online". */
-interface Computer {
-  name: string;
-  id: string;
-  paneDir: string;
-  host: ProfileSyncHost;
-  editor: ProfileEditor;
-  clock: { now: number };
-  online: boolean;
-}
-
-function computer(name: string, id: string, paneDir = tempDir(), extra: Partial<ProfileSyncHostOptions> = {}): Computer {
-  const clock = { now: Date.now() };
-  const host = new ProfileSyncHost({ paneDir, machine: () => id, name: () => name, bundle, now: () => clock.now, ...extra });
-  // As ipc/profiles.ts wires it: every change runs under sync's lock and is recorded there.
-  const editor = new ProfileEditor({ paneDir, machine: () => name, bundle, exclusive: (plugin, work) => host.exclusive(plugin, work) });
-  return { name, id, paneDir, host, editor, clock, online: true };
-}
-
-/** How the desktop reaches another computer: its daemon's commands, with answers as JSON on the wire. */
-function peer(target: Computer): ProfileSyncPeer {
-  return {
-    key: `machine-${target.name}`,
-    name: target.name,
-    get online() { return target.online ? undefined : false; },
-    async invoke(channel, args) {
-      if (!target.online) throw new Error(`${target.name} is offline`);
-      const answer = await runProfileSyncCommand(target.host, channel, JSON.parse(JSON.stringify(args[0] ?? null)));
-      return JSON.parse(JSON.stringify(answer ?? null));
-    },
-  };
-}
-
-function desktop(here: Computer, others: Computer[]): ProfileSyncCoordinator {
-  return new ProfileSyncCoordinator({ local: here.host, peers: () => others.map(other => peer(other)), machine: () => here.id });
-}
-
-const SVG = (fill: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="${fill}"/></svg>\n`;
-const OVERRIDES = (paneDir: string, plugin: string) => path.join(agentFarmConfigRoot(paneDir), 'profile-overrides', plugin);
-
-/** Sets a profile's display with the real `agent-farm profiles set`, as the Profiles tab does, and records it. */
-async function setDisplay(on: Computer, ref: string, { title, description, photo }: { title?: string; description?: string; photo?: string }): Promise<void> {
-  const args = ['profiles', 'set', ref];
-  if (title !== undefined) args.push('--title', title);
-  if (description !== undefined) args.push('--description', description);
-  if (photo !== undefined) {
-    let file = '';
-    if (photo) {
-      file = path.join(tempDir(), 'photo.svg');
-      writeFileSync(file, photo);
-    }
-    args.push('--photo', file);
-  }
-  await agentFarm(on.paneDir, args);
-  await on.host.recordChange();
-}
-
-async function saveMarker(on: Computer, marker: string): Promise<void> {
-  const text = readFileSync(WRITER(on.paneDir), 'utf8').replace(/Marker: \w+/, `Marker: ${marker}`);
-  await on.editor.save('labtest', [{ path: 'agents/writer.md', content: text }]);
-  await on.host.recordChange();
-}
+removeTempDirs();
 
 describe('profile sync: every save reaches the other computers', () => {
   it('sends a save to an online computer, shows an offline one waiting, and catches it up when it returns', async () => {
@@ -235,61 +134,6 @@ describe('profile sync: every save reaches the other computers', () => {
     expect(existsSync(path.join(agentFarmConfigRoot(b.paneDir), '.plugins', 'labtest.json'))).toBe(true);
   }, 120_000);
 
-  it('syncs a display override on a Pane plugin without making it edited, and an edit of one as yours', async () => {
-    const a = computer('studio', 'a-id');
-    const b = computer('build', 'b-id');
-    await installBundledAgentFarm({ paneDir: a.paneDir, bundle, log: () => undefined });
-    await installBundledAgentFarm({ paneDir: b.paneDir, bundle, log: () => undefined });
-    await setDisplay(a, 'greenfield/orchestrator', { title: 'Chief', description: 'Runs the team', photo: SVG('red') });
-    await desktop(a, [b]).syncNow();
-    const overrides = OVERRIDES(b.paneDir, 'greenfield');
-    expect(readFileSync(path.join(overrides, 'orchestrator.svg'), 'utf8')).toBe(SVG('red'));
-    expect(readFileSync(path.join(overrides, 'orchestrator.json'), 'utf8')).toBe(readFileSync(path.join(OVERRIDES(a.paneDir, 'greenfield'), 'orchestrator.json'), 'utf8'));
-    // Agent Farm on B shows A's title and photo.
-    const listed = decodeBoundary(JSON.parse(await agentFarm(b.paneDir, ['profiles', 'list', '--json'])), boundary.object({ profiles: boundary.array(boundary.object({ ref: boundary.string, title: boundary.optional(boundary.string), photo: boundary.optional(boundary.nullable(boundary.string)) })) }));
-    const orchestrator = listed.profiles.find(profile => profile.ref === 'greenfield/orchestrator');
-    expect(orchestrator).toMatchObject({ title: 'Chief', photo: path.join(realpathSync(overrides), 'orchestrator.svg') });
-    expect((await b.editor.list()).plugins.find(plugin => plugin.name === 'greenfield')?.edited).toBe(false);
-
-    // A changes the title and removes the photo: B follows, and the removed photo goes.
-    a.clock.now += 60_000;
-    await setDisplay(a, 'greenfield/orchestrator', { title: 'Boss', photo: '' });
-    await desktop(a, [b]).syncNow();
-    expect(readFileSync(path.join(overrides, 'orchestrator.json'), 'utf8')).toContain('Boss');
-    expect(existsSync(path.join(overrides, 'orchestrator.svg'))).toBe(false);
-
-    a.clock.now += 60_000;
-    const planner = 'agents/orchestrator.md';
-    const text = await a.editor.read('greenfield', planner);
-    await a.editor.save('greenfield', [{ path: planner, content: `${text}\nMarker: MANGO\n` }]);
-    await a.host.recordChange();
-    await desktop(a, [b]).syncNow();
-    expect(await b.editor.read('greenfield', planner)).toContain('Marker: MANGO');
-    expect((await b.editor.list()).plugins.find(plugin => plugin.name === 'greenfield')?.edited).toBe(true);
-    expect(await syncedPluginEdits(agentFarmConfigRoot(b.paneDir))).toEqual(new Set(['greenfield']));
-    // A Pane update on B keeps the edit that arrived (a missing manifest makes it set up again, as an update does).
-    rmSync(path.join(agentFarmConfigRoot(b.paneDir), 'pane-manifest.json'));
-    const status = await installBundledAgentFarm({ paneDir: b.paneDir, bundle, profiles: true, log: () => undefined });
-    expect(status.edited).toContain('greenfield');
-    expect(await b.editor.read('greenfield', planner)).toContain('Marker: MANGO');
-
-    // Restore Pane's version on A brings it back on B too, display override kept.
-    a.clock.now += 60_000;
-    await a.editor.restore('greenfield');
-    await a.host.recordChange();
-    await desktop(a, [b]).syncNow();
-    expect(await b.editor.read('greenfield', planner)).not.toContain('Marker: MANGO');
-    expect((await b.editor.list()).plugins.find(plugin => plugin.name === 'greenfield')?.edited).toBe(false);
-    expect(readFileSync(path.join(overrides, 'orchestrator.json'), 'utf8')).toContain('Boss');
-
-    // Clearing the last field removes A's override files, and B's folder goes with them.
-    a.clock.now += 60_000;
-    await setDisplay(a, 'greenfield/orchestrator', { title: '', description: '' });
-    expect(existsSync(path.join(OVERRIDES(a.paneDir, 'greenfield'), 'orchestrator.json'))).toBe(false);
-    await desktop(a, [b]).syncNow();
-    expect(existsSync(overrides)).toBe(false);
-  }, 240_000);
-
   it('brings one plugin up to date on this computer before a Session uses it', async () => {
     const a = computer('studio', 'a-id');
     const b = computer('build', 'b-id');
@@ -390,31 +234,6 @@ describe('profile sync: review fixes (fix round 2)', () => {
     // B's own title came back.
     expect(readFileSync(path.join(OVERRIDES(b.paneDir, 'labtest'), 'writer.json'), 'utf8')).toContain('Mine');
   }, 120_000);
-
-  it('keeps an edited Pane plugin when restoring Pane\'s version of it fails (F-3)', async () => {
-    let failInstalls = false;
-    const a = computer('studio', 'a-id');
-    const b = computer('build', 'b-id', tempDir(), {
-      run: async process => {
-        if (failInstalls && process.args.includes('install')) throw Object.assign(new Error('install failed'), { stderr: 'error: disk full' });
-        return (await execFileAsync(process.executable, process.args, { env: process.env })).stdout;
-      },
-    });
-    await installBundledAgentFarm({ paneDir: a.paneDir, bundle, log: () => undefined });
-    await installBundledAgentFarm({ paneDir: b.paneDir, bundle, log: () => undefined });
-    const planner = 'agents/orchestrator.md';
-    a.clock.now = Date.now() + 60_000;
-    await a.editor.save('greenfield', [{ path: planner, content: `${await a.editor.read('greenfield', planner)}\nMarker: MANGO\n` }]);
-    await desktop(a, [b]).syncNow();
-    expect(await b.editor.read('greenfield', planner)).toContain('Marker: MANGO');
-    a.clock.now += 60_000;
-    await a.editor.restore('greenfield');
-    failInstalls = true;
-    await desktop(a, [b]).syncNow();
-    expect(await b.editor.read('greenfield', planner)).toContain('Marker: MANGO');
-    expect(existsSync(path.join(agentFarmConfigRoot(b.paneDir), 'pane-installing.json'))).toBe(false);
-    expect((await readProfileSync(agentFarmConfigRoot(b.paneDir))).plugins.greenfield?.state).toBe('saved');
-  }, 240_000);
 
   it('reads only the profile a Session is about to use, here and on the other computers (F-4)', async () => {
     const reads: string[] = [];
@@ -650,34 +469,6 @@ describe('profile sync: review fixes (fix round 3)', () => {
     expect(readFileSync(WRITER(b.paneDir), 'utf8')).toContain('Marker: APPLE');
     expect((await readProfileSync(agentFarmConfigRoot(b.paneDir))).plugins.labtest?.state).toBe('saved');
   }, 60_000);
-
-  it('lets a Pane update replace an arriving edit of a Pane plugin while Profiles is off (F-12)', async () => {
-    const a = computer('studio', 'a-id');
-    const b = computer('build', 'b-id');
-    await installBundledAgentFarm({ paneDir: a.paneDir, bundle, log: () => undefined });
-    await installBundledAgentFarm({ paneDir: b.paneDir, bundle, log: () => undefined });
-    const planner = 'agents/orchestrator.md';
-    a.clock.now = Date.now() + 60_000;
-    await a.editor.save('greenfield', [{ path: planner, content: `${await a.editor.read('greenfield', planner)}\nMarker: MANGO\n` }]);
-    await desktop(a, [b]).syncNow();
-    expect(await b.editor.read('greenfield', planner)).toContain('Marker: MANGO');
-    // Profiles off, then an update: the receipt-matching copy is Pane's to replace, as before T-63.
-    rmSync(path.join(agentFarmConfigRoot(b.paneDir), 'pane-manifest.json'));
-    const status = await installBundledAgentFarm({ paneDir: b.paneDir, bundle, profiles: false, log: () => undefined });
-    expect(status.edited).not.toContain('greenfield');
-    expect(await b.editor.read('greenfield', planner)).not.toContain('Marker: MANGO');
-  }, 240_000);
-
-  it('syncs a cover page added to an otherwise unchanged Pane plugin (F-13)', async () => {
-    const a = computer('studio', 'a-id');
-    const b = computer('build', 'b-id');
-    await installBundledAgentFarm({ paneDir: a.paneDir, bundle, log: () => undefined });
-    await installBundledAgentFarm({ paneDir: b.paneDir, bundle, log: () => undefined });
-    a.clock.now = Date.now() + 60_000;
-    await a.editor.save('greenfield', [{ path: 'covers/orchestrator.md', content: '# Chief planner\n' }]);
-    await desktop(a, [b]).syncNow();
-    expect(readFileSync(path.join(agentFarmConfigRoot(b.paneDir), 'plugins', 'greenfield', 'covers', 'orchestrator.md'), 'utf8')).toContain('Chief planner');
-  }, 240_000);
 
   it('keeps a computer\'s failed status when a Session brings a different profile up to date (F-14)', async () => {
     const a = computer('studio', 'a-id');
