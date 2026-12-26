@@ -27,7 +27,6 @@ const BROWSER_SPECS = [
   'approval-tab-link.spec.ts',
   'approvals-system.spec.ts',
   'archive-cleanup.spec.ts',
-  'browser-ports.spec.ts',
   'browser-saved-logins.spec.ts',
   'changes-list-perf.spec.ts',
   'changes-list.spec.ts',
@@ -123,6 +122,7 @@ const BROWSER_SPECS = [
 // `/src/` requests, which only Vite's dev server serves. The chat composer specs (CHAT_PROJECTS) do too.
 const SOURCE_SPECS = [
   'adaptive-panel-layout.spec.ts',
+  'browser-ports.spec.ts',
   'device-tab.spec.ts',
   'dictation.spec.ts',
   'file-preview-lifecycle.spec.ts',
