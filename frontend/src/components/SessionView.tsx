@@ -88,6 +88,8 @@ import { LivePreviewPrompt } from './LivePreviewPrompt';
 import { ApprovalsView } from './approvals/ApprovalsView';
 import { TodosView } from './todos/TodosView';
 import { ProfilesView } from './profiles/ProfilesView';
+import { CloudPage } from './paneCloud/CloudPage';
+import { leaveCloud, useCloudHere } from './paneCloud/cloudNavigation';
 import { leaveProfiles } from './profiles/profilesNavigation';
 import { CUSTOM_COMMAND_KEYS, type CustomCommandId } from '../../../shared/constants/keyboardShortcuts';
 import { useRegionActions } from '../hooks/useRegionNavigation';
@@ -142,6 +144,11 @@ export const SessionView = memo(() => {
   useEffect(() => {
     if (config && !profilesOn && activeView === 'profiles') leaveProfiles();
   }, [activeView, config, profilesOn]);
+  // An organization's page goes with Pane Cloud's switch.
+  const cloudOn = useCloudHere();
+  useEffect(() => {
+    if (!cloudOn && activeView === 'cloud') leaveCloud();
+  }, [activeView, cloudOn]);
   useEffect(() => {
     if (config && !todosOn && activeView === 'todos') leaveTodos();
   }, [activeView, config, todosOn]);
@@ -1970,6 +1977,10 @@ export const SessionView = memo(() => {
 
   if (activeView === 'profiles' && profilesOn) {
     return <ProfilesView />;
+  }
+
+  if (activeView === 'cloud' && cloudOn) {
+    return <CloudPage />;
   }
 
   if (activeView === 'resources') {

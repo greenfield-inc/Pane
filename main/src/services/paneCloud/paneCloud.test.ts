@@ -637,6 +637,23 @@ describe('deleting what was saved', () => {
   }, 12_000);
 });
 
+it('takes no endless answer about who is signed in', async () => {
+  const account = JSON.stringify({ login: 'maya-example', organizations: [{ name: 'acme' }] });
+  let padding = 0;
+  const server = createServer((_request, response) => { response.end(account + ' '.repeat(padding)); });
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  // SAFETY: a server listening on a port, not a pipe, has an AddressInfo.
+  const registry = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  padding = 9 * 1024 * 1024;
+  const cloud = setup({ registry }).start();
+  await cloud.readAccount();
+  expect(cloud.state().signedIn).toBeUndefined();
+  padding = 0;
+  await cloud.readAccount();
+  expect(cloud.state().signedIn?.login).toBe('maya-example');
+  server.close();
+});
+
 describe('the switch and the sender', () => {
   it('leaves no trace while off, and takes its file away when turned off', async () => {
     const { world, start, signIn, file, runs } = setup({ on: false });

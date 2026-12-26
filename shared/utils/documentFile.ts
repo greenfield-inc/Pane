@@ -54,6 +54,13 @@ function extensionOf(filePath: string): string {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
+const IMAGE_TYPES = new Map([['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp'], ['svg', 'image/svg+xml']]);
+
+/** The MIME type of an image every screen can show, by its extension. */
+export function imageType(filePath: string): string | undefined {
+  return IMAGE_TYPES.get(extensionOf(filePath));
+}
+
 export function isPdfFile(filePath: string): boolean {
   return extensionOf(filePath) === 'pdf';
 }

@@ -2,7 +2,7 @@ import type { DeviceInput } from '../../shared/types/devices';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
 import { MOVED_LOOPS_SEEN_EVENT, type MovedLoopsNotice } from '../../shared/types/loop';
 import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
-import type { PaneCloudAsk, PaneCloudChange } from '../../shared/types/paneCloud';
+import type { PaneCloudAsk, PaneCloudChange, SavedFileRequest, SavedMessagesRequest, SavedSearchRequest, SavedSessionRequest, SavedSessionsRequest } from '../../shared/types/paneCloud';
 import type { SessionGroupInput } from '../../shared/types/sessionGroups';
 import type { AccountId, AccountVendor } from '../../shared/types/agentAccounts';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
@@ -627,6 +627,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     signIn: (): Promise<IPCResponse> => invokeIpc('pane-cloud:sign-in'),
     signOut: (): Promise<IPCResponse> => invokeIpc('pane-cloud:sign-out'),
     deleteSaved: (sessions: string[], organization: string): Promise<IPCResponse> => invokeIpc('pane-cloud:delete-saved', { sessions, organization }),
+    sessions: (request: SavedSessionsRequest): Promise<IPCResponse> => invokeIpc('pane-cloud:sessions', request),
+    search: (request: SavedSearchRequest): Promise<IPCResponse> => invokeIpc('pane-cloud:search', request),
+    session: (request: SavedSessionRequest): Promise<IPCResponse> => invokeIpc('pane-cloud:session', request),
+    messages: (request: SavedMessagesRequest): Promise<IPCResponse> => invokeIpc('pane-cloud:messages', request),
+    file: (request: SavedFileRequest): Promise<IPCResponse> => invokeIpc('pane-cloud:file', request),
   },
 
   // Claude and ChatGPT accounts: names, defaults and what each vendor's tool says; never a login.

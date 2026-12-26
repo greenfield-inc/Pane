@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { APPROVAL_PAGE_HOST_CHANNEL, APPROVAL_PAGE_PARTITION, isImageDataUrl, type ApprovalPageMessage, type PageImageSource } from '../../../../shared/types/approvalPage';
+import { APPROVAL_PAGE_HOST_CHANNEL, APPROVAL_PAGE_HOVER_CHANNEL, APPROVAL_PAGE_PARTITION, isImageDataUrl, type ApprovalPageMessage, type PageLinkHover, type PageImageSource } from '../../../../shared/types/approvalPage';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { SUMMARY_FRAME_SANDBOX, withSummaryPolicy, withoutSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
@@ -40,6 +40,8 @@ const messageSchema = boundary.union(
   boundary.object({ kind: boundary.literal('open-link'), url: boundary.string, swap: boundary.boolean }),
   boundary.object({ kind: boundary.literal('open-page'), href: boundary.string }),
 );
+
+const hoverSchema = boundary.nullable(boundary.object({ url: boundary.string, x: boundary.number, y: boundary.number }));
 
 /** How an approval's page runs here, for the line above it: walled off on the desktop, scripts off in the web app. */
 export function pageSafetyWords(): string {
@@ -99,14 +101,15 @@ export function ApprovalPageFrame({ item, html, title, tabKey, tabLabel, source,
   const layer = useContext(PageTrailContext);
   const onMessage = (message: ApprovalPageMessage) => handlePageMessage({ item, tabKey, source, linked, layer }, message);
   return walledOffHere()
-    ? <WalledOffPage html={html} hash={linked?.hash ?? ''} title={title} testId={testId} onMessage={onMessage} />
+    ? <WalledOffPage html={withoutSummaryPolicy(html)} hash={linked?.hash ?? ''} title={title} testId={testId} onMessage={onMessage} />
     : <ScriptlessPage html={html} title={title} testId={testId} onMessage={onMessage} />;
 }
 
 interface ShownPageProps { html: string; title: string; testId: string; onMessage: (message: ApprovalPageMessage) => void }
 
 /** The desktop: the page at its own pane-page:// address, scripts on, in its own session. */
-function WalledOffPage({ html, hash, title, testId, onMessage }: ShownPageProps & { hash: string }) {
+function WalledOffPage({ html, hash, title, testId, onMessage, onLinkHover }: ShownPageProps & { hash: string; onLinkHover?: (hover: PageLinkHover) => void }) {
+  const box = useRef<HTMLDivElement>(null);
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     const pages = window.electronAPI?.approvalPages;
@@ -114,7 +117,7 @@ function WalledOffPage({ html, hash, title, testId, onMessage }: ShownPageProps 
     let live = true;
     let registered: string | null = null;
     setUrl(null);
-    void pages.register(withoutSummaryPolicy(html)).then((address) => {
+    void pages.register(html).then((address) => {
       registered = address;
       if (live) setUrl(address);
       else void pages.release(address);
@@ -125,15 +128,28 @@ function WalledOffPage({ html, hash, title, testId, onMessage }: ShownPageProps 
     };
   }, [html]);
   const onGuestMessage = (channel: string, args: unknown[]) => {
+    if (channel === APPROVAL_PAGE_HOVER_CHANNEL) {
+      const hover = decodeOptionalBoundary(args[0], hoverSchema);
+      const { left, top } = box.current?.getBoundingClientRect() ?? { left: 0, top: 0 };
+      onLinkHover?.(hover ? { url: hover.url, x: left + hover.x, y: top + hover.y } : null);
+    }
     if (channel !== APPROVAL_PAGE_HOST_CHANNEL) return;
     const message = decodeOptionalBoundary(args[0], messageSchema);
     if (message) onMessage(message);
   };
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col" data-testid={testId} data-page="walled-off">
+    <div ref={box} className="flex min-h-0 w-full flex-1 flex-col" data-testid={testId} data-page="walled-off">
       {url && <WebPage key={url} src={`${url}${hash}`} title={title} partition={APPROVAL_PAGE_PARTITION} onGuestMessage={onGuestMessage} />}
     </div>
   );
+}
+
+/**
+ * A page someone else saved (Pane Cloud), walled off like an approval's and with scripts off too: the policy
+ * the page starts with allows none. It is drawn in its own process, so one that never finishes drawing leaves Pane usable.
+ */
+export function SavedPage({ html, ...props }: ShownPageProps & { onLinkHover: (hover: PageLinkHover) => void }) {
+  return <WalledOffPage html={withSummaryPolicy(html)} hash="" {...props} />;
 }
 
 /** The web app: the page with scripts off, same-origin so Pane's find and its clicks reach it. */

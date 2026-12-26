@@ -78,7 +78,10 @@ import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../..
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
 import type { LoopSchedulePreview, MovedLoopsNotice } from '../../../shared/types/loop';
 import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
-import type { PaneCloudAsk, PaneCloudChange, PaneCloudState } from '../../../shared/types/paneCloud';
+import type {
+  PaneCloudAsk, PaneCloudChange, PaneCloudState, SavedFileContent, SavedFileRequest, SavedMessages, SavedMessagesRequest, SavedSearch, SavedSearchRequest,
+  SavedSessionDetail, SavedSessionRequest, SavedSessions, SavedSessionsRequest,
+} from '../../../shared/types/paneCloud';
 import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
 import type { AccountId, AccountSignIn, AccountVendor, AgentAccount, AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
@@ -395,6 +398,12 @@ interface ElectronAPI {
     signIn: () => Promise<IPCResponse<PaneCloudState>>;
     signOut: () => Promise<IPCResponse<PaneCloudState>>;
     deleteSaved: (sessions: string[], organization: string) => Promise<IPCResponse<string[]>>;
+    /** Reading what an organization saved, through this computer's sign-in. */
+    sessions: (request: SavedSessionsRequest) => Promise<IPCResponse<SavedSessions>>;
+    search: (request: SavedSearchRequest) => Promise<IPCResponse<SavedSearch>>;
+    session: (request: SavedSessionRequest) => Promise<IPCResponse<SavedSessionDetail>>;
+    messages: (request: SavedMessagesRequest) => Promise<IPCResponse<SavedMessages>>;
+    file: (request: SavedFileRequest) => Promise<IPCResponse<SavedFileContent>>;
   };
 
   // Claude and ChatGPT accounts: names, defaults and what each vendor's tool says; never a login.

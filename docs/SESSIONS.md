@@ -1436,6 +1436,21 @@ isn't included, such as an agent Pane can't read, a conversation held back, tabs
 closed before Pane Cloud was on, or what runs on another computer: only what runs on the Session's own computer is saved. Sessions in WSL
 aren't saved.
 
+**Reading what was saved.** Each organization you belong to has a row under
+Approvals. Its page lists the saved Sessions, newest first, with who, when and which
+computer. One search covers conversations and files: every word has to match, and the
+matching line shows under the name. A Session opens read only, at the match when you
+searched, with its agents to pick from and its files. You can delete a Session of
+yours there, for everyone. Pane reads with this computer's sign-in and keeps nothing
+it read. Only the owner can read, in Pane's own window, as for the changes above; the
+rows are hidden while the window shows another computer. What others wrote is shown
+as text: pictures it names on the web aren't loaded, text too heavy to format stays
+plain, and nothing in it becomes one of Pane's or an agent's message cards. A saved
+HTML or SVG file is walled off as an approval's page is, in a process of its own, with
+its scripts off too. A link in it shows its address, and opens only when the click ends
+on the link it began on.
+Pane takes at most 8 MiB and 30 seconds for one answer.
+
 Pane keeps what it needs in `<PANE_DIR>/pane-cloud.json` and tells Agent Farm what
 to send in `<PANE_DIR>/agent-farm/session-history.json`. If the first can't be read,
 or is gone though it was there, it saves nothing and the cloud says why.

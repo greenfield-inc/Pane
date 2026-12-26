@@ -2,11 +2,15 @@ import type { IpcMain } from 'electron';
 import { ownersWindowCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
-import { organizationSchema, paneCloudAskSchema, paneCloudChangeSchema, PANE_CLOUD_CHANGED_EVENT, PANE_CLOUD_CHANNELS, type PaneCloudState } from '../../../shared/types/paneCloud';
+import {
+  organizationSchema, paneCloudAskSchema, paneCloudChangeSchema, savedFileRequest, savedMessagesRequest, savedSearchRequest, savedSessionRequest, savedSessionsRequest,
+  PANE_CLOUD_CHANGED_EVENT, PANE_CLOUD_CHANNELS,
+} from '../../../shared/types/paneCloud';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { getPaneEventSink } from '../core/runtime';
 import { startPaneCloud } from '../services/paneCloud/host';
 import { PaneCloudAskError } from '../services/paneCloud/paneCloud';
+import { SavedSessionReader } from '../services/paneCloud/savedSessions';
 
 const deleteSchema = boundary.object({ sessions: boundary.array(boundary.nonEmptyString), organization: organizationSchema });
 
@@ -15,11 +19,11 @@ export function registerPaneCloudHandlers(ipcMain: IpcMain, services: AppService
   const cloud = startPaneCloud(services);
   if (!cloud) return;
   cloud.on('changed', () => getPaneEventSink().send(PANE_CLOUD_CHANGED_EVENT));
-  /** Starting to save, signing in or out and deleting are the owner's, in Pane's window. */
+  /** Starting to save, signing in or out, deleting and reading what was saved are the owner's, in Pane's window. */
   const owners = () => {
-    if (!ownersWindowCaller()) throw new PaneError('ERR_PANE_CLOUD_OWNER', 'Only this computer’s owner can change Pane Cloud, in Pane’s own window. Nothing was changed.', 'Ask them to do it in Pane.');
+    if (!ownersWindowCaller()) throw new PaneError('ERR_PANE_CLOUD_OWNER', 'Only this computer’s owner can use Pane Cloud, in Pane’s own window. Nothing was read or changed.', 'Ask them to do it in Pane.');
   };
-  const register = (channel: string, handler: (...args: PaneCommandValue[]) => PaneCloudState | string[] | Promise<PaneCloudState | string[]>) => {
+  const register = (channel: string, handler: (...args: PaneCommandValue[]) => object | Promise<object>) => {
     commandRegistry.register(channel, async (...args: PaneCommandValue[]) => {
       try {
         return { success: true, data: await handler(...args) };
@@ -42,4 +46,15 @@ export function registerPaneCloudHandlers(ipcMain: IpcMain, services: AppService
     const { sessions, organization } = decodeBoundary(value, deleteSchema);
     return cloud.deleteSaved(sessions, organization);
   });
+  // Everyone an organization lets in signs in on their own computer: this one's sign-in reads for nobody else.
+  const saved = new SavedSessionReader(cloud);
+  const registerRead = (channel: string, read: (request: PaneCommandValue) => Promise<object>) => register(channel, request => {
+    owners();
+    return read(request);
+  });
+  registerRead(PANE_CLOUD_CHANNELS.sessions, request => saved.sessions(decodeBoundary(request, savedSessionsRequest)));
+  registerRead(PANE_CLOUD_CHANNELS.search, request => saved.search(decodeBoundary(request, savedSearchRequest)));
+  registerRead(PANE_CLOUD_CHANNELS.session, request => saved.session(decodeBoundary(request, savedSessionRequest)));
+  registerRead(PANE_CLOUD_CHANNELS.messages, request => saved.messages(decodeBoundary(request, savedMessagesRequest)));
+  registerRead(PANE_CLOUD_CHANNELS.file, request => saved.file(decodeBoundary(request, savedFileRequest)));
 }

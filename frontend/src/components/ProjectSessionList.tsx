@@ -37,6 +37,7 @@ import { useSshHostsStore } from '../stores/sshHostsStore';
 import { useApprovalsNav } from './approvals/useApprovalsNav';
 import { toggleApprovals } from './approvals/approvalsNavigation';
 import { TodosNavRow } from './todos/TodosNavRow';
+import { CloudNavRows } from './paneCloud/CloudNavRows';
 import { ProfilesNavRow } from './profiles/ProfilesNavRow';
 import { SidebarSectionHeader } from './SidebarSectionHeader';
 import { SIDEBAR_NAV_ROW, SIDEBAR_ROW } from './sidebarRow';
@@ -450,6 +451,7 @@ export function ProjectSessionList({
         ) : null}
 
         <ApprovalsNavRow />
+        <CloudNavRows />
         <TodosNavRow />
         <ProfilesNavRow />
 
