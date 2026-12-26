@@ -31,6 +31,10 @@ export function keyboardFollow(list: () => FollowedList | null) {
   return {
     /** Whether the person has the conversation where they want it: scrolled up, or under their finger. */
     held: () => dragging || scrolledUp,
+    /** The conversation opened where the person had left it scrolled up. */
+    openedUp: () => {
+      scrolledUp = true;
+    },
     /** The conversation grew. */
     grew: catchUp,
     /** The conversation moved to `y`. A reply running ahead never moves it up, so only a person does. */

@@ -307,7 +307,8 @@ describe('chat tab manager', () => {
     const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event) });
     store.add('p1', newTab(directory));
     await manager.ensure('p1');
-    // Starting the agent reads as working, then idle.
+    // Starting the agent reads as working, then idle, and is no finished turn (#1028).
+    expect(statuses.map(event => [event.state, event.workedVisibly])).toEqual([['working', undefined], ['idle', false]]);
     statuses.length = 0;
     const ended = () => statuses.filter(event => event.turnEndedWithText !== undefined);
     manager.send('p1', { operationId: 'op-1', text: 'slow' });
@@ -317,10 +318,15 @@ describe('chat tab manager', () => {
     expect(ended()[0]).toMatchObject({ turnEndedWithText: true, turnCutOff: true });
     manager.send('p1', { operationId: 'op-2', text: 'hello' });
     await expect.poll(() => ended().length).toBe(2);
-    expect(ended()[1]).toMatchObject({ turnEndedWithText: true, turnCutOff: false, turnText: 'You said: hello' });
+    expect(ended()[1]).toMatchObject({ turnEndedWithText: true, turnCutOff: false, turnText: 'You said: hello', workedVisibly: true });
     manager.send('p1', { operationId: 'op-3', text: 'crash' });
     await expect.poll(() => manager.receipt('p1', 'op-3')?.state).toBe('failed');
     expect(ended().slice(2).filter(event => event.turnEndedWithText && !event.turnCutOff)).toEqual([]);
+    // Started again, the agent goes idle without finishing the turn it died in.
+    statuses.length = 0;
+    await manager.ensure('p1');
+    await expect.poll(() => statuses.at(-1)?.state).toBe('idle');
+    expect(statuses.filter(event => event.workedVisibly)).toEqual([]);
   });
 
   it('passes a picked Session reference to the agent alongside the visible message', async () => {
@@ -499,6 +505,41 @@ describe('chat tab manager', () => {
     expect(replyText(manager.view('p1'))).toBe('Permission: allow');
     expect(manager.view('p1').permissions).toEqual([]);
     expect(manager.composerSettings('p1')).toMatchObject({ fullAccess: true, mode: 'default', model: 'default' });
+  });
+
+  it('starts without full access where the agent\'s settings forbid it, says so, and still sends the opening message (#1658)', async () => {
+    const { manager, store, directory, launcher } = harness(undefined, { SCRIPTED_AGENT_NO_BYPASS: '1' });
+    const resolve = launcher.resolve;
+    // A tab saved before full access was its own field.
+    launcher.resolve = async (...args) => ({ ...await resolve(...args), mode: 'bypassPermissions' });
+    store.add('p1', { ...newTab(directory), launch: { kind: 'agent', mode: 'bypassPermissions' } });
+    await manager.ensure('p1');
+    expect(manager.view('p1')).toMatchObject({ status: 'idle', notice: expect.stringMatching(/doesn't allow full access on this computer, so this chat started in its "[^"]+" mode\.$/) });
+    expect(manager.composerSettings('p1')).toMatchObject({ fullAccess: false, mode: 'default' });
+
+    store.add('p2', { ...newTab(directory), launch: { kind: 'agent', fullAccess: true }, initialInput: 'permission' });
+    await manager.ensure('p2');
+    // The agent asks the person, as it does without full access.
+    await expect.poll(() => manager.view('p2').permissions.length).toBe(1);
+
+    // Nobody typed the opening message, so the end of its turn leaves the notice up; the next one ends it.
+    store.add('p3', { ...newTab(directory), launch: { kind: 'agent', fullAccess: true }, initialInput: 'hello' });
+    await manager.ensure('p3');
+    await expect.poll(() => store.state('p3')?.receipts?.[0]?.state).toBe('completed');
+    expect(manager.view('p3').notice).toContain('doesn\'t allow full access');
+    manager.send('p3', { operationId: 'typed', text: 'thanks' });
+    await expect.poll(() => store.state('p3')?.receipts?.at(-1)).toMatchObject({ operationId: 'typed', state: 'completed' });
+    expect(manager.view('p3').notice).toBeUndefined();
+  });
+
+  it('stays stopped when the agent refuses any other mode, which may be the stricter one (#1658)', async () => {
+    const { manager, store, directory, launcher } = harness(undefined, { SCRIPTED_AGENT_REFUSE_MODES: '1' });
+    const resolve = launcher.resolve;
+    launcher.resolve = async (...args) => ({ ...await resolve(...args), mode: 'plan' });
+    store.add('p1', { ...newTab(directory), launch: { kind: 'agent', mode: 'plan' }, initialInput: 'hello' });
+    await expect(manager.ensure('p1')).rejects.toMatchObject({ code: 'CHAT_MODE_UNAVAILABLE' });
+    expect(manager.view('p1', 0, false).status).toBe('stopped');
+    expect(store.state('p1')?.initialInputSentAt).toBeUndefined();
   });
 
   it('sets the settings a tab was created with before its opening message, by value or shown name (#1828)', async () => {
@@ -1046,6 +1087,21 @@ describe('chat tab manager', () => {
     manager.sendNow('p1', 'op-2');
     await expect.poll(() => manager.receipt('p1', 'op-1')?.state, { timeout: 8000 }).toBe('completed');
     expect(replyText(manager.view('p1')).match(/Heard: urgent/g)).toHaveLength(1);
+  });
+
+  it('a message Send now is delivering can be neither taken back nor changed', { timeout: 30_000 }, async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'op-1', text: 'turn 3' });
+    await expect.poll(() => manager.view('p1').status).toBe('working');
+    // It stays in the queue until the agent answers, which already has it by then.
+    manager.send('p1', { operationId: 'op-2', text: 'urgent', now: true });
+    expect(manager.view('p1').queue.map(item => item.operationId)).toEqual(['op-2']);
+    expect(() => manager.unqueue('p1', 'op-2')).toThrow('it is being sent to the agent now');
+    expect(() => manager.editQueued('p1', 'op-2', 'changed')).toThrow('it is being sent to the agent now');
+    await expect.poll(() => manager.receipt('p1', 'op-2')?.state, { timeout: 8000 }).toBe('completed');
+    expect(userTexts(manager.view('p1'))).toEqual(['turn 3', 'urgent']);
   });
 
   it('Send now sends the message as its own turn when the running one had just ended in the agent', { timeout: 30_000 }, async () => {

@@ -11,7 +11,7 @@ import { RUNPANE_CONTRACT } from './generated/contract';
 import { paneListResultSchema, repoListResultSchema } from './localControl';
 import { quote } from './handoff';
 import { windowsBatchCommand } from './secrets';
-import { requireTailnet, resolveMachine, workspaceTarget } from './workspace';
+import { findMachine, runsHere, workspaceTarget } from './workspace';
 
 /**
  * `runpane ask` runs one read-only agent turn headless and prints its answer; `runpane models`
@@ -168,9 +168,8 @@ const machineInfoSchema = boundary.object({ shell: boundary.string, os: boundary
 async function placeFor(machineName: string | undefined, paneDir: string | undefined, environment: Place['environment'] = 'native'): Promise<Place> {
   const here: Place = { machine: thisMachineName(), environment };
   if (!machineName) return here;
-  const tailnet = await requireTailnet(paneDir);
-  const machine = resolveMachine(machineName, [tailnet.self, ...tailnet.machines]);
-  if (machine.self) return here;
+  const machine = await findMachine(machineName, paneDir);
+  if (runsHere(machine)) return here;
   const remote = workspaceTarget(machine);
   const probe = decodeBoundary(await invokeRemoteDaemon(remote, 'runpane:machine:info', [], machineInfoSchema, 20_000), machineInfoSchema);
   return { machine: machine.name, environment, remote, shell: probe.shell, windows: probe.os === 'Windows' };
@@ -435,7 +434,7 @@ async function listAt(place: Place, agents: readonly RunpaneAgent[]): Promise<Mo
 }
 
 const savedEntry = boundary.object({ tailnetMachine: boundary.optional(boundary.string), label: boundary.string });
-const savedComputer = boundary.object({ label: boundary.string, routes: boundary.array(boundary.object({ tailnetMachine: boundary.optional(boundary.string) })) });
+const savedComputer = boundary.object({ id: boundary.string, label: boundary.string, routes: boundary.array(boundary.object({ tailnetMachine: boundary.optional(boundary.string) })) });
 const savedProfilesSchema = boundary.object({
   remoteDaemon: boundary.optional(boundary.object({ client: boundary.object({
     // Pane before computers saved one entry per route in `profiles`.
@@ -444,13 +443,13 @@ const savedProfilesSchema = boundary.object({
   }) })),
 });
 
-/** Machines saved in this machine's Pane (All machines). */
-function savedMachineNames(paneDir?: string): string[] {
+/** Machines saved in this machine's Pane (All machines), each with the id only it has. */
+function savedMachines(paneDir?: string): Array<{ id: string; name: string }> {
   try {
-    const config = decodeBoundary(JSON.parse(fs.readFileSync(path.join(resolvePaneDirectory(paneDir), 'config.json'), 'utf8')), savedProfilesSchema);
+    const config = decodeBoundary(JSON.parse(fs.readFileSync(path.join(resolvePaneDirectory(paneDir), 'config.json'), 'utf8').replace(/^\uFEFF/u, '')), savedProfilesSchema);
     const client = config.remoteDaemon?.client;
-    if (client?.computers) return client.computers.map(computer => computer.routes.find(route => route.tailnetMachine)?.tailnetMachine ?? computer.label);
-    return (client?.profiles ?? []).map(profile => profile.tailnetMachine ?? profile.label);
+    if (client?.computers) return client.computers.map(({ id, label, routes }) => ({ id, name: routes.find(route => route.tailnetMachine)?.tailnetMachine ?? label }));
+    return (client?.profiles ?? []).map(({ tailnetMachine, label }) => ({ id: tailnetMachine ?? label, name: tailnetMachine ?? label }));
   } catch {
     return [];
   }
@@ -467,14 +466,15 @@ async function placesOn(machineName: string | undefined, paneDir?: string): Prom
 
 export async function runModels(parsed: ParsedArgs): Promise<number> {
   const agents = parsed.agent ? [parsed.agent] : AGENTS;
-  const machines: Array<string | undefined> = parsed.all ? [undefined, ...savedMachineNames(parsed.paneDir)] : [parsed.handoffMachine];
+  const named = parsed.handoffMachine ? { id: parsed.handoffMachine, name: parsed.handoffMachine } : undefined;
+  const machines = parsed.all ? [undefined, ...savedMachines(parsed.paneDir)] : [named];
   const perMachine = await Promise.all(machines.map(async (machine): Promise<ModelRow[]> => {
     try {
-      const places = await placesOn(machine, parsed.paneDir);
+      const places = await placesOn(machine?.id, parsed.paneDir);
       return (await Promise.all(places.map(place => listAt(place, agents)))).flat();
     } catch (error) {
       const readOnly = error instanceof PaneDaemonClientError && error.code === READ_ONLY_ACCESS_CODE;
-      return [{ machine: machine ?? thisMachineName(), environment: 'native', note: readOnly ? 'read only' : 'unreachable' }];
+      return [{ machine: machine?.name ?? thisMachineName(), environment: 'native', note: readOnly ? 'read only' : 'unreachable' }];
     }
   }));
   const search = parsed.query?.toLowerCase();

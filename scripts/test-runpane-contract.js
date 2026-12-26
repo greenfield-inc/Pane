@@ -3806,9 +3806,13 @@ async function checkDeliveryParity() {
   const originalInvokeDaemon = daemonClient.invokeDaemon;
   const originalConsoleLog = console.log;
   const originalWrite = output.write;
+  const askingResult = {
+    ...submitResult, ok: false, inputBytes: 0, verifiedSubmitted: false, delivery: undefined,
+    blocked: { kind: 'agent-prompt', message: 'Codex is asking a question.' }, nextCommand: 'runpane panels screen --panel panel-2',
+  };
   daemonClient.invokeDaemon = async (channel, args) => {
     calls.push({ channel, request: args[0] });
-    if (channel === 'runpane:panels:submit') return submitResult;
+    if (channel === 'runpane:panels:submit') return args[0].panelId === 'panel-2' ? { ...askingResult, panelId: 'panel-2' } : submitResult;
     if (channel === 'runpane:panels:submit-composer') return composerResult;
     if (channel === 'runpane:panels:screen') return screenResult;
     return createResult;
@@ -3824,6 +3828,7 @@ async function checkDeliveryParity() {
     await runAgentsSend(parseRunpaneArgs(['agents', 'send', '--panel', 'panel-1', '--text', 'Also run the linter', '--yes', '--json']));
     await runAgentsSend(parseRunpaneArgs(['agents', 'send', '--panel', 'panel-1', '--text', 'Also run the linter', '--yes']));
     await localControl.runPanesCreate(parseRunpaneArgs(['panes', 'create', '--repo', 'active', '--name', 'task', '--agent', 'claude', '--prompt', 'Start task', '--yes']));
+    await runAgentsSend(parseRunpaneArgs(['agents', 'send', '--panel', 'panel-2', '--text', 'stop', '--yes', '--json']));
   } finally {
     daemonClient.invokeDaemon = originalInvokeDaemon;
     console.log = originalConsoleLog;
@@ -3837,6 +3842,7 @@ async function checkDeliveryParity() {
   assert.strictEqual(printed[2].composer.ghostText, 'merge it');
   assert.deepStrictEqual(printed[3].delivery, queued);
   assert.strictEqual(printed[3].delivered, true);
+  assert.match(printed.at(-1).next, /^Nothing was typed\./);
   assert.ok(stdout.includes('Delivery: queued (transcript) — The agent sees this only after its current turn ends. Do not resend.'), stdout.join('\n'));
   assert.ok(stdout.includes('Delivered to panel-1 (queued, from the transcript).'), stdout.join('\n'));
   assert.ok(stdout.includes('  Delivery: taken (argv)'), stdout.join('\n'));
@@ -4034,6 +4040,28 @@ print(json.dumps(errors))
     exitCodes.push(await localControl.runPanelsLastMessage(parseRunpaneArgs(['panels', 'last-message', '--panel', 'panel-2', '--limit', '500'])));
     exitCodes.push(await runAgentsStatus(parseRunpaneArgs(['agents', 'status', '--panel', 'panel-1', '--json'])));
     exitCodes.push(await runAgentsStatus(parseRunpaneArgs(['agents', 'status', '--panel', 'panel-1'])));
+    // A Pane whose agent has no tab: only its dock is there, which is never taken for the agent.
+    const dock = { id: 'panel-3', panelId: 'panel-3', paneId: 'session-3', type: 'terminal', title: 'Terminal', active: true, dock: true };
+    for (const [late, code, next] of [
+      [{ agentTab: 'pending', agentTabReason: 'Setup is still running.' }, 'ERR_AGENT_TAB_PENDING', /Do not start another agent/],
+      [{ agentTab: 'failed', agentTabReason: 'The agent was not started: pnpm install failed' }, 'ERR_AGENT_TAB_MISSING', /^Start an agent in it/],
+      [{}, 'ERR_AGENT_TAB_MISSING', /may still wait for setup/],
+    ]) {
+      const listed = { ok: true, paneId: 'session-3', panels: [dock], ...late };
+      assertMatchesJsonSchema(listed, schemas.panelListResult, `panels list ${late.agentTab}`);
+      const answer = daemonClient.invokeDaemon;
+      daemonClient.invokeDaemon = async (_channel, _args, schema) => decodeBoundary(listed, schema);
+      try {
+        await assert.rejects(runAgentsStatus(parseRunpaneArgs(['agents', 'status', '--pane', 'session-3'])), (error) => {
+          assert.strictEqual(error.code, code);
+          assert.match(error.next, next);
+          if (late.agentTabReason) assert.ok(error.message.includes(late.agentTabReason), error.message);
+          return true;
+        });
+      } finally {
+        daemonClient.invokeDaemon = answer;
+      }
+    }
   } finally {
     daemonClient.invokeDaemon = originalInvokeDaemon;
     console.log = originalConsoleLog;
@@ -5698,6 +5726,7 @@ async function checkMessagesParity() {
     { ok: true, message: 'M-12', outcome: 'reply', reply },
     { ok: false, message: 'M-12', outcome: 'timeout', next: 'Wait again.' },
     { ok: true, reply, delivery: 'delivered' },
+    { ok: true, reply: { ...queued, state: 'undelivered', undeliveredReason: 'its tab closed' }, delivery: 'undelivered', next: 'Pass it on another way.' },
   ];
   const argvs = [
     ['reply', 'M-12', 'Yes,', 'until', 'Friday.'],
@@ -5707,6 +5736,7 @@ async function checkMessagesParity() {
     ['messages', 'show', '12'],
     ['messages', 'wait', 'M-12', '--timeout', '30m'],
     ['messages', 'wait', 'M-12', '--timeout', '0'],
+    ['reply', 'M-12', 'Yes, until Friday.', '--json'],
     ['reply', 'M-12', 'Yes, until Friday.', '--json'],
   ];
   const invalidArgvs = [
@@ -5722,17 +5752,20 @@ async function checkMessagesParity() {
   ];
   const originalInvokeDaemon = daemonClient.invokeDaemon;
   const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
   const originalPanel = process.env.PANE_PANEL_ID;
   const calls = [];
   const codes = [];
   const errors = [];
   const lines = [];
+  const warnings = [];
   process.env.PANE_PANEL_ID = 'panel-caller';
   daemonClient.invokeDaemon = async (channel, args, schema) => {
     calls.push({ channel, args });
     return decodeBoundary(scripted[calls.length - 1], schema);
   };
   console.log = (line) => { lines.push(line); };
+  console.error = (line) => { warnings.push(line); };
   try {
     for (const argv of argvs) codes.push(await runMessages(parseRunpaneArgs(argv)));
     for (const argv of invalidArgvs) {
@@ -5746,6 +5779,7 @@ async function checkMessagesParity() {
   } finally {
     daemonClient.invokeDaemon = originalInvokeDaemon;
     console.log = originalConsoleLog;
+    console.error = originalConsoleError;
   }
   const nodeParseErrors = parseErrors.map((argv) => {
     try {
@@ -5755,7 +5789,8 @@ async function checkMessagesParity() {
       return error.message;
     }
   });
-  assert.deepStrictEqual(codes, [0, 0, 0, 0, 0, 0, 124, 0]);
+  assert.deepStrictEqual(codes, [0, 0, 0, 0, 0, 0, 124, 0, 1]);
+  assert.deepStrictEqual(warnings, ['Warning: M-13, the reply to M-12, did not reach the "Omni Chat" Session orchestrator: its tab closed.']);
   assert.deepStrictEqual(calls.slice(0, 7), [
     { channel: 'runpane:reply', args: [{ message: 'M-12', text: 'Yes, until Friday.', callerPanelId: 'panel-caller' }] },
     { channel: 'runpane:reply', args: [{ message: 'M-12', text: 'Yes, until Friday.', callerPanelId: 'panel-caller' }] },
@@ -5794,7 +5829,8 @@ codes = []
 errors = []
 parse_errors = []
 stdout = io.StringIO()
-with contextlib.redirect_stdout(stdout):
+stderr = io.StringIO()
+with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
     for argv in data["argvs"]:
         parsed = parse_args(argv)
         codes.append(COMMAND_HANDLERS[parsed.command](parsed, {}))
@@ -5811,7 +5847,7 @@ for argv in data["parseErrors"]:
         parse_errors.append(None)
     except Exception as error:
         parse_errors.append(str(error))
-sys.stdout.buffer.write(json.dumps({"calls": calls, "codes": codes, "errors": errors, "parseErrors": parse_errors, "stdout": stdout.getvalue()}).encode("utf-8"))
+sys.stdout.buffer.write(json.dumps({"calls": calls, "codes": codes, "errors": errors, "parseErrors": parse_errors, "stdout": stdout.getvalue(), "stderr": stderr.getvalue()}).encode("utf-8"))
 `, JSON.stringify({ scripted, argvs, invalidArgvs, parseErrors })));
   if (originalPanel === undefined) delete process.env.PANE_PANEL_ID;
   else process.env.PANE_PANEL_ID = originalPanel;
@@ -5820,6 +5856,7 @@ sys.stdout.buffer.write(json.dumps({"calls": calls, "codes": codes, "errors": er
   assert.deepStrictEqual(python.errors, errors);
   assert.deepStrictEqual(python.parseErrors.map((message) => message !== null), nodeParseErrors.map((message) => message !== null));
   assert.strictEqual(python.stdout, lines.map((line) => `${line}\n`).join(''));
+  assert.strictEqual(python.stderr, warnings.map((line) => `${line}\n`).join(''));
 }
 
 /** `runpane todos`: both CLIs send the same daemon requests, print the same bytes, and refuse the same mistakes. */
@@ -6454,6 +6491,7 @@ async function checkMachineParity() {
     ['machine', 'cleanup', '--kind', 'foreign-pane-data'],
     ['machine', 'cleanup', '--kind', 'foreign-pane-data', '--yes', '--json'],
     ['machine', 'cleanup', '--kind', 'bogus', '--yes'],
+    ['machine', 'cleanup', '--kind', 'update-snapshot', '--dry-run', '--yes'],
   ];
 
   const originalInvokeDaemon = daemonClient.invokeDaemon;
@@ -6515,7 +6553,9 @@ print(json.dumps(results))
     stdout: scenarios[index].includes('--json') && result.stdout.length > 0 ? JSON.parse(result.stdout.join('\n')) : result.stdout,
   }));
   assert.deepStrictEqual(comparable(python), comparable(node));
-  const [health, healthJson, dryRun, dryRunJson, cleanup, cleanupJson, refused, refusedYes, unknown] = comparable(node);
+  const [health, healthJson, dryRun, dryRunJson, cleanup, cleanupJson, refused, refusedYes, unknown, rehearsed] = comparable(node);
+  // --dry-run wins over --yes: it lists, and never asks Pane to delete.
+  assert.deepStrictEqual(rehearsed, dryRun);
 
   assert.deepStrictEqual(health.calls, [
     { channel: 'resource-monitor:machine-health', args: [] },
@@ -6819,6 +6859,12 @@ function compareAgentContextParity() {
     assert.strictEqual(text.stdout, '');
     assertIncludes(text.stderr, 'Unknown runpane command: sesions lst.');
     assertIncludes(text.stderr, 'Closest commands: sessions list');
+
+    // A wrong word after a command group is named, with that group's own commands.
+    const wrongWord = spawnContext(runtime, ['sessions', 'nope']);
+    assert.notStrictEqual(wrongWord.status, 0);
+    assertIncludes(wrongWord.stderr, 'Unknown sessions command: nope');
+    assertIncludes(wrongWord.stderr, 'runpane sessions <list|create|');
   }
 }
 
@@ -6897,6 +6943,72 @@ function checkDoctorReportSafety() {
     nextCommands: [],
   };
   const doctor = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'doctor.js'));
+  // Windows writes a path with backslashes, and JSON doubles them; a report from WSL or Git Bash holds the same folder another way (#590).
+  const windowsReport = JSON.stringify({
+    paneDir: 'C:\\Users\\Ann Lee\\.pane',
+    installed: 'c:/users/ann lee/AppData/Local/Programs/Pane/Pane.exe',
+    fromWsl: '/mnt/c/Users/Bob/.pane',
+    fromGitBash: '/c/Users/Bob/repos',
+    note: 'Pane is in C:\\Users\\Bob, not elsewhere',
+    apiToken: 'windows-secret',
+    download: 'https://runpane.com/api/download?platform=win32&version=2.4.99&code=url-secret',
+    otherLink: 'https://x.example/cb?source=own-secret&version=2, https://runpane.com/api/downloads?channel=own-secret',
+    twoLinks: 'https://runpane.com/api/download?channel=stable,https://x.example/cb?source=own-secret',
+    fallback: 'https://github.com/greenfield-inc/Pane/releases',
+    namesake: 'C:\\Users\\Ann Leeson\\x',
+    lastOfAText: '/mnt/c/Users/Bob Ray',
+    apostrophe: "/c/Users/O'Brien/x",
+    otherLetters: '/home/josé/.pane',
+    mac: '/Users/bob/Library',
+    wslShare: '\\\\wsl$\\Ubuntu\\home\\bob\\repo',
+    page: 'https://example.com/home/page and https://example.com/c/Users/list',
+    error: 'GET https://x.example/d failed: token=text-secret',
+    ownFromWsl: 'cwd: /mnt/c/Users/Ann Lee',
+    ownFromGitBash: 'in /c/Users/Ann Lee, then',
+    transcript: 'C:\\Users\\Ann Lee\\.claude\\projects\\C--Users-Ann-Lee-repos-app\\x.jsonl',
+    transcriptFromWsl: '/home/bob/.claude/projects/-mnt-c-Users-Ann-Lee-repos-app/x.jsonl',
+  }, null, 2);
+  const redactedByNpm = doctor.redactDoctorReport(windowsReport, 'C:\\Users\\Ann Lee');
+  assert.deepStrictEqual(JSON.parse(redactedByNpm.text), {
+    paneDir: '~\\.pane',
+    installed: '~/AppData/Local/Programs/Pane/Pane.exe',
+    fromWsl: '~/.pane',
+    fromGitBash: '~/repos',
+    note: 'Pane is in ~, not elsewhere',
+    apiToken: '[REDACTED]',
+    download: 'https://runpane.com/api/download?platform=win32&version=2.4.99&code=[REDACTED]',
+    otherLink: 'https://x.example/cb?source=[REDACTED]&version=[REDACTED] https://runpane.com/api/downloads?channel=[REDACTED]',
+    twoLinks: 'https://runpane.com/api/download?channel=stable,https://x.example/cb?source=[REDACTED]',
+    fallback: 'https://github.com/greenfield-inc/Pane/releases',
+    namesake: '~\\x',
+    lastOfAText: '~',
+    apostrophe: '~/x',
+    otherLetters: '~/.pane',
+    mac: '~/Library',
+    wslShare: '~\\repo',
+    page: 'https://example.com/home/page and https://example.com/c/Users/list',
+    error: 'GET https://x.example/d failed: token=[REDACTED]',
+    ownFromWsl: 'cwd: ~',
+    ownFromGitBash: 'in ~, then',
+    transcript: '~\\.claude\\projects\\~-repos-app\\x.jsonl',
+    transcriptFromWsl: '~/.claude/projects/~-repos-app/x.jsonl',
+  });
+  const macReport = '/Users/ann/.claude/projects/-Users-ann-repos-app/x.jsonl, not -Users-annabel-repos';
+  const redactedMac = doctor.redactDoctorReport(macReport, '/Users/ann');
+  assert.strictEqual(redactedMac.text, '~/.claude/projects/~-repos-app/x.jsonl, not -Users-annabel-repos');
+  // A home folder of one name is no dashed name: that would be a flag.
+  const rootReport = 'tool --root /root/app';
+  const redactedRoot = doctor.redactDoctorReport(rootReport, '/root');
+  assert.strictEqual(redactedRoot.text, 'tool --root ~/app');
+  assert.deepStrictEqual(JSON.parse(runPythonSnippet(`
+import json
+import sys
+from runpane.doctor import redact_doctor_report
+
+redacted = [redact_doctor_report(report, home) for report, home in json.loads(sys.stdin.read())]
+print(json.dumps([{"text": text, "count": count} for text, count in redacted]))
+`, JSON.stringify([[windowsReport, 'C:\\Users\\Ann Lee'], [macReport, '/Users/ann'], [rootReport, '/root']]))), [redactedByNpm, redactedMac, redactedRoot], 'npm and pip must redact the same');
+
   const requestedTitle = 'watch failed GITHUB_TOKEN=title-secret';
   const parsed = { bodyFile: evidencePath, title: requestedTitle };
   const first = doctor.prepareDoctorFailureReport(parsed, fakeDoctor);
@@ -6914,6 +7026,8 @@ function checkDoctorReportSafety() {
     assert.ok(contents.includes('daemon unreachable'));
     assert.ok(contents.includes('~/.pane'));
     assert.ok(!contents.includes(os.homedir()));
+    // On Windows the JSON holds the home folder with doubled backslashes.
+    assert.ok(!contents.includes(JSON.stringify(os.homedir()).slice(1, -1)));
     assert.ok(!contents.includes('do-not-leak'));
     assert.ok(!contents.includes('also-secret'));
     assert.ok(!contents.includes('sk-prefixed-secret'));

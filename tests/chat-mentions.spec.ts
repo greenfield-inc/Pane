@@ -193,35 +193,6 @@ test('the highlight stays on its text while it wraps and scrolls', async ({ page
   expect(sizes.top[0]).toBeGreaterThan(0);
 });
 
-if (shots) for (const theme of ['light', 'dark']) for (const width of [900, 360]) {
-  test(`screenshots ${theme} ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width: Math.max(width, 360), height: 720 });
-    const shot = async (name: string, query: string, type?: string, after?: (input: ReturnType<Page['getByRole']>) => Promise<void>) => {
-      const input = await open(page, `conversation=1&theme=${theme}&${query}`.replace('width=640', ''));
-      await page.goto(`/chat-tab-composer.html?mentions=all&skills=1&conversation=1&width=${width}&theme=${theme}&${query}`);
-      await expect(input).toBeVisible();
-      if (type) { await input.pressSequentially(type); await page.waitForTimeout(400); }
-      await after?.(input);
-      await page.waitForTimeout(150);
-      await page.screenshot({ path: `${shots}/${name}-${theme}-${width}.png` });
-    };
-    await shot('files', '', 'Why does @comp');
-    await shot('empty-at', '', '@');
-    await shot('skills', '', 'Fix the wrap, then $s');
-    await shot('slash-skill', '', 'Fix the wrap, then /si');
-    await shot('slash-path', '', 'Look in /usr/local/bin');
-    await shot('slash-first', '', '/');
-    await shot('session', 'placeholder=session', '@');
-    await shot('placeholder', '');
-    await shot('placeholder-session', 'placeholder=session');
-    await shot('picked', '', 'Why does @comp', async input => { await input.press('Enter'); await input.pressSequentially('wrap under 360px?'); });
-    await shot('searching', 'files=hang', '@');
-    await shot('no-match', '', '@zzz');
-    await shot('error', 'files=fail', '@');
-    await shot('sent', `sent=${encodeURIComponent('Why does @frontend/src/components/chatTab/ChatComposerControls.tsx wrap? Fix it, then $simplify.')}`);
-  });
-}
-
 test('@ picks a Session on another machine and sends its reference only on submission', async ({ page }, info) => {
   const input = await open(page, 'sessions=1');
   await input.pressSequentially('@');

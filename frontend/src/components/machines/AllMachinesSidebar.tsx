@@ -1,7 +1,9 @@
 import { SessionApprovalsCount, SessionRowCounts } from '../approvals/ApprovalsCount';
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, Sun, X } from 'lucide-react';
 import { TriggerMark, TriggerMenuItem } from '../triggers/TriggerMark';
+import { runPauseAction } from '../../utils/pause';
 import { sessionTimerCall } from '../triggers/triggerView';
 import { useSnoozeBox } from '../sessionSnooze/SnoozeBox';
 import { PausedGlyph } from '../ui/AgentStatusDot';
@@ -24,6 +26,7 @@ import { PermissionDialog } from '../PermissionDialog';
 import { SessionSwitchMenuItem, SessionSwitchToChatDialog, useSessionSwitchPreview } from '../SessionSwitchToChat';
 import { MoveSessionToHostDialog, type MoveSessionTarget } from '../MoveSessionToHostDialog';
 import { useMoveToHostBlockedReason } from '../../hooks/useMoveToHostBlockedReason';
+import { useOnlyChatTabs } from '../../hooks/useOnlyChatTabs';
 import type { SessionChatSwitchPreview } from '../../../../shared/types/chatTab';
 import { MachineMark, MachineRowMark, machineMarkTitle, type MarkOutage } from './MachineMark';
 import { machineBarStyle } from './machineBar';
@@ -51,7 +54,9 @@ import { confirmMachineArchive } from '../archiveConfirm';
 import { ReadOnlyPill } from './ReadOnlyPill';
 import { foldAwayRows, savedOrderAfterMove, type AllMachinesPane, type AllMachinesSession, type MachineRef, type OutagePhase } from '../../utils/allMachinesTree';
 import { EmptyGroupNote } from '../sessionGroups/EmptyGroupNote';
-import { useChosenGroupId, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
+import { MoveToGroupItem, MoveToGroupList } from '../sessionGroups/MoveToGroup';
+import { groupMachineSessions } from '../sessionGroups/groupMachineSessions';
+import { useChosenGroupId, useOffersGroups, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
 import { startMachineSessionDrag, type MachineSessionRef } from '../../utils/sessionDrag';
 import { useRowSelection } from '../../hooks/useRowSelection';
 import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../../hooks/useRowReorder';
@@ -140,7 +145,7 @@ interface RowMenu {
 const showProfileError = (error: string | null) => { if (error) useErrorStore.getState().showError({ title: 'Profile not changed', error }); };
 
 /** Pin, rename, permission, profile, move and archive for a row, run on the row's own machine without switching. */
-function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }: {
+function RowActionsMenu({ menu, onClose: closeMenu, onRename, onMove, onReviewPermission }: {
   menu: RowMenu | null;
   onClose: () => void;
   onRename: (menu: RowMenu) => void;
@@ -156,6 +161,11 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
   const pinned = pane ? Boolean(pane.pane.isFavorite) : Boolean(session?.session.isPinned);
   const paused = Boolean(pane ? pane.pane.paused : session?.session.paused);
   const noun = pane ? 'Pane' : 'Session';
+  const offersGroups = useOffersGroups();
+  /** Move to group's list shows in place of the menu's items. */
+  const [choosingGroup, setChoosingGroup] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const onClose = () => { setChoosingGroup(false); closeMenu(); };
   const act = (run: () => Promise<void>) => { onClose(); void run(); };
   const permission = pane?.permission ?? null;
   // A Session's own machine says whether any of its terminal agent tabs can switch to chat, and if not, why.
@@ -164,6 +174,8 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
   // Only the machine this window is on says which accounts it has and is signed in to.
   const hereSession = useOrchestrationSessionStore(state => onThisMachine ? state.sessions.find(candidate => candidate.id === session?.session.id) : undefined);
   const switchMenu = useSessionSwitchPreview(onThisMachine ? { kind: 'here' } : { kind: 'machine', machineId }, session?.session.id ?? null, onThisMachine ? 'this machine' : menu?.machine.name || 'that machine');
+  // Read from this window's host only, so another machine's Session keeps Pause on.
+  const onlyChatTabs = useOnlyChatTabs(onThisMachine ? session?.session : undefined);
   const [switching, setSwitching] = useState<{ machineId: string; sessionName: string; preview: SessionChatSwitchPreview } | null>(null);
   // Where focus was when the menu opened, so Turn on chat tabs, which only closes it, can hand focus back.
   const opener = useRef<HTMLElement | null>(null);
@@ -180,8 +192,16 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
   const profileSession = profiles && session && session.session.id !== LEGACY_ORCHESTRATION_SESSION_ID ? listedSession ?? session.session : undefined;
   const moveBlockedReason = useMoveToHostBlockedReason(menu ? { id: machineId, name: menu.machine.name } : undefined);
   return (<>
-    <TerminalPopover visible={menu !== null} x={menu?.x ?? 0} y={menu?.y ?? 0} onClose={onClose} className={cn(profileSession && 'w-60')}>
-      <div role="menu" aria-label={`${noun} actions`}>
+    <TerminalPopover key={choosingGroup ? 'groups' : 'actions'} visible={menu !== null} x={menu?.x ?? 0} y={menu?.y ?? 0} onClose={onClose} className={cn(profileSession && 'w-60')}>
+      <div ref={menuRef} role="menu" aria-label={choosingGroup ? 'Groups' : `${noun} actions`}>
+        {session && choosingGroup ? <MoveToGroupList groupId={(listedSession ?? session.session).groupId} onBack={() => {
+          flushSync(() => setChoosingGroup(false));
+          menuRef.current?.querySelector<HTMLElement>('[data-move-to-group]')?.focus();
+        }} onPick={groupId => act(async () => {
+          opener.current?.focus();
+          const error = await groupMachineSessions([{ machineId, sessionId: session.session.id, name: session.session.name }], groupId);
+          if (error) useErrorStore.getState().showError({ title: 'Session not moved', error });
+        })} /> : <>
         {permission && (
           <>
             <PopoverButton role="menuitem" onClick={() => { if (menu) onReviewPermission(menu); onClose(); }}>
@@ -196,8 +216,14 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         <PopoverButton role="menuitem" onClick={() => act(() => runOnMachine(machineId, { type: 'pin', target: ref, pinned: !pinned }, `Could not pin or unpin the ${noun}`))}>
           <span className="flex items-center gap-2"><Pin className="h-4 w-4 rotate-45" />{pinned ? 'Unpin' : 'Pin'}</span>
         </PopoverButton>
-        <PopoverButton role="menuitem" onClick={() => act(() => runOnMachine(machineId, { type: paused ? 'resume' : 'pause', target: ref }, `Could not ${paused ? 'resume' : 'pause'} the ${noun}`))}>
-          <span className="flex items-center gap-2">{paused ? <Play className="h-4 w-4 fill-current" /> : <Pause className="h-4 w-4" />}{paused ? 'Resume' : 'Pause'}{pane ? '' : ' Session'}</span>
+        <PopoverButton role="menuitem" aria-disabled={onlyChatTabs} title={onlyChatTabs ? 'Pause leaves chat tabs running' : undefined} className={cn(onlyChatTabs && 'cursor-not-allowed')} onClick={() => {
+          if (onlyChatTabs) return;
+          opener.current?.focus();
+          act(() => onThisMachine
+            ? runPauseAction(ref, !paused)
+            : runOnMachine(machineId, { type: paused ? 'resume' : 'pause', target: ref }, `Could not ${paused ? 'resume' : 'pause'} the ${noun}`));
+        }}>
+          <span className={cn('flex items-center gap-2', onlyChatTabs && 'opacity-50')}>{paused ? <Play className="h-4 w-4 fill-current" /> : <Pause className="h-4 w-4" />}{paused ? 'Resume' : 'Pause'}{pane ? '' : ' Session'}{onlyChatTabs && <span className="ml-auto text-[11px] text-text-tertiary">only chat tabs</span>}</span>
         </PopoverButton>
         {session && (session.session.snooze ? (
           <PopoverButton role="menuitem" onClick={() => act(async () => { const failure = await sessionTimerCall({ machineId, sessionId: session.session.id }, { action: 'wake', request: {} }); if (failure) showActionError('Could not wake the Session', failure); })}>
@@ -212,6 +238,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         <PopoverButton role="menuitem" onClick={() => { if (menu) onRename(menu); onClose(); }}>
           <span className="flex items-center gap-2"><Pencil className="h-4 w-4" />Rename {noun}…</span>
         </PopoverButton>
+        {session && offersGroups && <MoveToGroupItem onOpen={() => setChoosingGroup(true)} />}
         {profileSession && (
           <SessionProfileMenuItems
             session={profileSession}
@@ -246,12 +273,13 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         <div className="pane-glass-divider my-1 border-t border-border-primary" />
         <PopoverButton role="menuitem" variant="danger" onClick={() => {
           if (!menu) return;
-          const archive = () => runOnMachine(machineId, { type: 'archive', target: ref }, `Could not archive the ${noun}`);
+          const archive = (checked: boolean) => commandOnMachine(machineId, { type: 'archive', target: ref, ...(checked && { checked }) });
           confirmMachineArchive(pane ? { kind: 'pane', pane: pane.pane } : { kind: 'session', session: session?.session ?? { name: '' } }, menu.machine.name, archive, opener.current);
           onClose();
         }}>
           <span className="flex items-center gap-2"><Archive className="h-4 w-4" />Archive</span>
         </PopoverButton>
+        </>}
       </div>
     </TerminalPopover>
     {profileElements}

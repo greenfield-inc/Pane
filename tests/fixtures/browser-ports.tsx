@@ -30,6 +30,8 @@ function answeredByTest<T>() {
 
 export interface PortsTest {
   answerPortsList(snapshot: ListeningPortsSnapshot): void;
+  /** What each `ports:list` asked for, in order: `all` has other programs' ports checked, `read` only lists them. */
+  portsAsks: string[];
   answerConnectionState(mode: 'local' | 'remote'): void;
   /** Delivers a `ports:changed` event. */
   emitPorts(snapshot: ListeningPortsSnapshot): void;
@@ -94,6 +96,7 @@ let localOpenHeld = false;
 
 const portsTest: PortsTest = {
   answerPortsList: portLists.answer,
+  portsAsks: [],
   answerConnectionState: mode => connectionStates.answer({
     mode, status: mode === 'remote' ? 'connected' : 'local', activeProfileId: null, activeProfileLabel: null,
     activeBaseUrl: null, lastError: null, lastSeenAt: null,
@@ -136,7 +139,10 @@ Object.assign(window, {
       return { success: true };
     },
     invoke: (channel: string, ...args: unknown[]) => {
-      if (channel === 'ports:list') return portLists.request();
+      if (channel === 'ports:list') {
+        portsTest.portsAsks.push(args[0] === 'all' ? 'all' : 'read');
+        return portLists.request();
+      }
       if (channel === 'browser-panel:open-devtools-inline') {
         portsTest.devToolsOpenedFor.push(Number(args[0]));
         if (portsTest.devToolsRejection !== null) return Promise.reject(new Error(portsTest.devToolsRejection));

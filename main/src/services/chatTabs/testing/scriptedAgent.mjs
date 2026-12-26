@@ -38,6 +38,8 @@
 // SCRIPTED_AGENT_OWN_TURN_AFTER_LOAD=1 runs a silent turn of its own shortly after each load.
 // SCRIPTED_AGENT_SKILLS=1 lists the skills simplify and audit, and answers every prompt with the parts it was sent.
 // SCRIPTED_AGENT_NO_STEERING=1 does not offer steering; SCRIPTED_AGENT_STEER_FAILS=1 answers each steer `failed` (as codex-acp can); SCRIPTED_AGENT_SIGNED_OUT=1 refuses every session with ACP authRequired; SCRIPTED_AGENT_LIST_FAILS=1 refuses session/list.
+// SCRIPTED_AGENT_NO_BYPASS=1 refuses the bypassPermissions mode, as Claude does with permissions.disableBypassPermissionsMode.
+// SCRIPTED_AGENT_REFUSE_MODES=1 refuses every mode the same way.
 // SCRIPTED_AGENT_REPLY_MS=<ms> waits that long before each "You said" reply, so a test can act while the turn runs.
 // SCRIPTED_AGENT_SLOW_CLOSE_MS=<ms> answers session/close only after that long (a slow shutdown).
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
@@ -122,6 +124,9 @@ const app = agent()
     return { configOptions: configOptions(session) };
   })
   .onRequest(methods.agent.session.setMode, async ({ params, client }) => {
+    if (process.env.SCRIPTED_AGENT_REFUSE_MODES === '1' || (process.env.SCRIPTED_AGENT_NO_BYPASS === '1' && params.modeId === 'bypassPermissions')) {
+      throw RequestError.invalidParams(undefined, `Mode ${params.modeId} is not available in this session.`);
+    }
     const session = sessions.get(params.sessionId);
     session.config.mode = params.modeId;
     persist(params.sessionId);

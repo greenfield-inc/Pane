@@ -7,6 +7,7 @@ import { BrowserLayer } from './components/panels/browser/BrowserLayer';
 import { SmallScreens } from './components/panels/computer/SmallScreens';
 import { askAgentAbout, isHealthCard } from './components/machineHealth/healthCardActions';
 import { RemoteConnectionBanner } from './components/RemoteConnectionBanner';
+import { SettingsFileBanner } from './components/SettingsFileBanner';
 import { AddDeviceHost } from './components/addDevice/AddDeviceDialog';
 import { StartLinkHost } from './components/startLink/StartLinkDialog';
 import { ConnectionChecklist } from './components/ConnectionChecklist';
@@ -87,6 +88,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { AccountSignInDialog } from './components/AccountSignInDialog';
 import { SessionArchiveConfirmDialog } from './components/SessionArchiveConfirmDialog';
 import { ArchiveConfirmDialog } from './components/ArchiveConfirmDialog';
+import { PauseConfirmDialog } from './components/PauseConfirmDialog';
 import { Settings } from './components/Settings';
 import { CreateSessionDialog } from './components/CreateSessionDialog';
 import { AddProjectDialog } from './components/AddProjectDialog';
@@ -514,7 +516,8 @@ function App() {
   // doesn't store analytics off. A stored false stays off: a fresh install's
   // default is true, and builds before 2026-08-31 stored false by default.
   useEffect(() => {
-    if (!appConfig || hasCheckedAnalyticsDefault || analyticsCheckStarted.current) return;
+    // Main sends the config again once the environment has said whether anything may be sent.
+    if (!appConfig || appConfig.analytics?.disabledByEnvironment === 'asking' || hasCheckedAnalyticsDefault || analyticsCheckStarted.current) return;
     analyticsCheckStarted.current = true;
     let cancelled = false;
 
@@ -689,9 +692,11 @@ function App() {
     window.electronAPI.window?.reportVisibility?.(windowVisible);
   }, [windowVisible]);
 
-  // Check if onboarding should be shown after analytics defaults are resolved.
+  // Check if onboarding should be shown after analytics defaults are resolved. A slow login shell holds
+  // only analytics back: what onboarding captures stays queued until the shell has answered.
+  const environmentAsking = appConfig?.analytics?.disabledByEnvironment === 'asking';
   useEffect(() => {
-    if (hasCheckedOnboarding || onboardingCheckStarted.current || !hasCheckedAnalyticsDefault) return;
+    if (hasCheckedOnboarding || onboardingCheckStarted.current || (!hasCheckedAnalyticsDefault && !environmentAsking)) return;
     onboardingCheckStarted.current = true;
     let cancelled = false;
 
@@ -724,7 +729,7 @@ function App() {
       cancelled = true;
       onboardingCheckStarted.current = false;
     };
-  }, [hasCheckedOnboarding, hasCheckedAnalyticsDefault]);
+  }, [hasCheckedOnboarding, hasCheckedAnalyticsDefault, environmentAsking]);
 
   useEffect(() => {
     // Show the welcome screen intelligently based on user state, once, on this window's own first
@@ -1076,6 +1081,7 @@ function App() {
           {/* Settings draws its own title-bar spacer, which the window controls overlap. */}
           <TailnetHttpsBanner />
         </div>
+        <SettingsFileBanner />
         <RemoteConnectionBanner onSettings={() => openSettings({ category: 'remote-access' })} />
         <AddDeviceHost />
         <StartLinkHost />
@@ -1217,6 +1223,7 @@ function App() {
         <AccountSignInDialog />
         <ControllerLayer />
         <ArchiveConfirmDialog />
+        <PauseConfirmDialog />
         {showCreateSessionDialog && activeProject && (
           <CreateSessionDialog
             isOpen={showCreateSessionDialog}

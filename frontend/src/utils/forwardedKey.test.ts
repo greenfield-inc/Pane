@@ -87,11 +87,6 @@ describe('a key the main process forwards to a terminal', () => {
     expect(press(keydown(forwardedKeydownInit(CTRL_W)))).toBeUndefined();
   });
 
-  it('without the key code, as it was forwarded before, xterm could not encode it', () => {
-    const press = open(false);
-    expect(press(keydown({ ...CTRL_W, keyCode: 0 }))).toBeUndefined();
-  });
-
   it('gives a letter or digit key its key code and leaves other keys at 0', () => {
     expect(forwardedKeydownInit(CTRL_W)).toMatchObject({ keyCode: 87, which: 87, bubbles: true, cancelable: true });
     expect(forwardedKeydownInit({ ...CTRL_W, key: '1', code: 'Digit1' }).keyCode).toBe(49);

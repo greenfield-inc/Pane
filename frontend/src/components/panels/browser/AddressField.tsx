@@ -18,6 +18,8 @@ export interface PagePorts {
   where: string;
   onOpen(port: number): void;
   refresh(): void;
+  /** The list of every port came on screen or left it. */
+  onListed(open: boolean): void;
 }
 
 interface AddressFieldProps {
@@ -42,6 +44,11 @@ const LIST_MIN_WIDTH = 300;
 export function PortsStep({ ports, address }: { ports: PagePorts; address: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { (ref.current?.querySelector('button') ?? ref.current)?.focus(); }, []);
+  const { onListed } = ports;
+  useEffect(() => {
+    onListed(true);
+    return () => onListed(false);
+  }, [onListed]);
   return (
     <div ref={ref} tabIndex={-1} aria-label={`Listening ports on ${ports.where}`} role="group" className="focus:outline-none">
       <PortsList snapshot={ports.snapshot} currentPort={loopbackPortOf(address)} canOpen={ports.canOpen} onOpen={ports.onOpen} />

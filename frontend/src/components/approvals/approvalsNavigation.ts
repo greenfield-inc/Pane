@@ -1,8 +1,10 @@
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
+import { usePanelStore } from '../../stores/panelStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { holdFocusOn } from '../../services/regionFocus';
 import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
+import { findGroup } from '../../utils/panelLayout';
 import { isTypingTarget } from '../../utils/typingTarget';
 import { OPEN_MENU_OR_DIALOG } from './approvalDom';
 
@@ -28,6 +30,8 @@ interface ReturnPlace {
   groupId: string | null;
   /** Its active tab's panel element id, so the same tab's content is found again. */
   tabPanelId: string | null;
+  /** The tab in front of each split: an approval of the same Pane or Session brings its agent's tab to the front. */
+  fronts: FrontTab[];
   /** The region that had focus when it was not a split (the sidebar, the right panel, the terminal). */
   region: string | null;
   /** What held focus inside: a terminal, a text field, a browser page, or something else. */
@@ -37,6 +41,42 @@ interface ReturnPlace {
   page: { x: number; y: number } | null;
   /** The sidebar row the cursor was on (its `data-sidebar-key`), found again after a re-render. */
   sidebarKey: string | null;
+}
+
+interface FrontTab {
+  groupId: string;
+  sessionId: string;
+  panelId: string;
+}
+
+/** The tab in front of a split now, and the Pane or Session workspace that shows it. */
+function frontTabOf(groupId: string | null | undefined): FrontTab | null {
+  if (!groupId) return null;
+  for (const [sessionId, layout] of Object.entries(usePanelStore.getState().layouts)) {
+    const panelId = findGroup(layout.root, groupId)?.activePanelId;
+    if (panelId) return { groupId, sessionId, panelId };
+  }
+  return null;
+}
+
+/**
+ * Brings the tabs you left back to the front, where an approval's own tab took their place or is about to.
+ * Says whether they all are. A Pane or Session takes one request at a time, once its layout has loaded, so
+ * this is called again until then. A tab or split closed since, or a tab moved to another split, has nothing to come back to.
+ */
+function bringBack(fronts: readonly FrontTab[]): boolean {
+  const asked = new Set<string>();
+  for (const { groupId, sessionId, panelId } of fronts) {
+    const store = usePanelStore.getState();
+    const request = store.activationRequests[sessionId];
+    const layout = store.layouts[sessionId];
+    const split = layout ? findGroup(layout.root, groupId) : null;
+    if (!split?.panelIds.includes(panelId) || !store.panels[sessionId]?.some(panel => panel.id === panelId)) continue;
+    if (split.activePanelId === panelId && !request) continue;
+    if (!asked.has(sessionId) && !fronts.some(front => front.panelId === request?.panelId)) store.requestActivation({ sessionId, panelId });
+    asked.add(sessionId);
+  }
+  return asked.size === 0;
 }
 
 let pendingReturn: ReturnPlace | null = null;
@@ -125,6 +165,7 @@ function captureReturnPlace(): CapturedReturn {
   const place: ReturnPlace = {
     groupId: group?.getAttribute('data-panel-group-id') ?? null,
     tabPanelId: tabPanel?.id ?? null,
+    fronts: Array.from(document.querySelectorAll('[data-focus-region="main"] [data-panel-group-id]')).flatMap(split => frontTabOf(split.getAttribute('data-panel-group-id')) ?? []),
     region: group ? 'main' : region,
     focusKind: focusKindOf(active),
     scroll,
@@ -139,6 +180,8 @@ function captureReturnPlace(): CapturedReturn {
 }
 
 const RESTORE_WINDOW_MS = 4000;
+/** How long focus waits for the tabs you left to be in front again. */
+const TAB_WAIT_MS = 1000;
 
 function focusPlace(container: HTMLElement, kind: ReturnPlace['focusKind']): void {
   const selector = kind === 'terminal' ? '.xterm-helper-textarea'
@@ -150,9 +193,10 @@ function focusPlace(container: HTMLElement, kind: ReturnPlace['focusKind']): voi
   target.focus({ preventScroll: true });
 }
 
-/** Puts focus and scroll back once the view you left has rendered again. */
+/** Puts the tabs in front, then focus and scroll, back once the view you left has rendered again. */
 function restoreReturnPlace(place: ReturnPlace): void {
   const started = Date.now();
+  let tabsBack = bringBack(place.fronts);
   let focused = false;
   const pendingScroll = [...place.scroll];
   let pageDone = place.page === null;
@@ -161,7 +205,9 @@ function restoreReturnPlace(place: ReturnPlace): void {
       ? document.querySelector<HTMLElement>(`[data-panel-group-id="${CSS.escape(place.groupId)}"]`)
       : null;
     const tabPanel = place.tabPanelId ? document.getElementById(place.tabPanelId) : null;
-    if (!focused) {
+    tabsBack ||= bringBack(place.fronts);
+    const inFront = tabsBack && (!place.tabPanelId || (tabPanel !== null && tabPanel.getAttribute('aria-hidden') !== 'true'));
+    if (!focused && (inFront || Date.now() - started > TAB_WAIT_MS)) {
       if (group) {
         focusPlace(tabPanel ?? group, place.focusKind);
         focused = true;
@@ -201,7 +247,7 @@ function restoreReturnPlace(place: ReturnPlace): void {
           .catch(() => undefined);
       }
     }
-    const done = focused && pendingScroll.length === 0 && pageDone;
+    const done = tabsBack && focused && pendingScroll.length === 0 && pageDone;
     if (!done && Date.now() - started < RESTORE_WINDOW_MS) setTimeout(step, 50);
   };
   requestAnimationFrame(() => requestAnimationFrame(step));
@@ -246,6 +292,7 @@ export async function leaveApprovalsFor({ restorePlace = true }: { restorePlace?
     selected.push(useOrchestrationSessionStore.getState().select({ sessionId }).catch(() => undefined));
   }
   if (place && restorePlace) restoreReturnPlace(place);
+  else if (place) bringBack(place.fronts);
   await Promise.all(selected);
 }
 

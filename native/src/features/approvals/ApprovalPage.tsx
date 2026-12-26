@@ -1,5 +1,4 @@
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
 import { useEffect, useImperativeHandle, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -7,6 +6,7 @@ import { approvalTime } from '@shared/approvalOrder';
 import { notifyAnswerCommand, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
+import { openOnce } from '@/features/app/openOnce';
 import { ACTIVATE_GUARD_MS } from '@/features/controller/FocusScope';
 import { useControllerActions } from '@/features/controller/useControllerActions';
 import { useClock } from '@/features/home/HomeNotes';
@@ -238,8 +238,8 @@ function ApprovalHead({ item, machine, now, part }: { item: NotifyItem; machine:
   const where = `${machine} · ${approvalTime(item, at => rowTime(at, now))}`;
   const origin = `${from} · ${where}`;
   const openOrigin = target && (() => {
-    if (target.kind === 'session') router.push({ pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } });
-    else router.push({ pathname: '/pane/[paneId]', params: { paneId: target.paneId } });
+    if (target.kind === 'session') openOnce({ pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } });
+    else openOnce({ pathname: '/pane/[paneId]', params: { paneId: target.paneId } });
   });
   return (
     <View style={styles.head}>

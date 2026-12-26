@@ -153,7 +153,7 @@ export function BrowserBar({ address, placeholder, addressInvalid, onNavigate, o
             </div>
             {(ports && hasPage || devTools) && <Divider />}
             {ports && hasPage && (
-              <MenuRow icon={Plug} label="Ports" title={`Listening ports on ${ports.where}`} end={<ChevronRight className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />} onClick={() => { ports.refresh(); setShowPorts(true); }} />
+              <MenuRow icon={Plug} label="Ports" title={`Listening ports on ${ports.where}`} end={<ChevronRight className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />} onClick={() => setShowPorts(true)} />
             )}
             {devTools && (
               <MenuRow icon={Code} label="Developer tools" checked={devTools.open} disabled={!hasPage} end={devTools.open && <Check className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />} onClick={() => { close(); devTools.onToggle(); }} />

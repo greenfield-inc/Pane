@@ -34,9 +34,9 @@ export interface ApprovalReply {
   /** What Send sends now, and how to clear what was sent once it is accepted. */
   read: () => { command: NotifyAnswerCommand | NotifyCommentCommand | null; sent: ApprovalDraft };
   /** Clears what `read` gave to send. A card that comes back with an answer to words keeps its picks. */
-  clearAfter: (command: NotifyAnswerCommand | NotifyCommentCommand, sent: ApprovalDraft) => void;
-  /** Whether the draft was still what was sent, and so is gone. */
-  clear: (sent: ApprovalDraft) => boolean;
+  clearAfter: (command: NotifyAnswerCommand | NotifyCommentCommand, sent: ApprovalDraft, text?: string) => void;
+  /** Whether the draft was still what was sent, and so is gone. `text` is the reply as it went, when files were added to it. */
+  clear: (sent: ApprovalDraft, text?: string) => boolean;
 }
 
 /** The person's unsent reply to a card, the same on every screen that shows it. */
@@ -75,7 +75,7 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
       if (command.text) noteSaid(item);
       if (approvalDraft(card).text === sent.text) setBoxText(card, 'reply', '');
     },
-    clear: (sent) => clearSentDraft(card, sent),
+    clear: (sent, text) => clearSentDraft(card, sent, text),
   };
 }
 

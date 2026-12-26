@@ -27,6 +27,9 @@ describe('phone chat rows', () => {
     expect(folded1).toMatchObject({ open: false, running: false });
     const opened = chatRows(turns, { open: new Set([turns[0].id]) });
     expect(opened.map(row => row.kind)).toEqual(['user', 'fold', 'steps', 'steps', 'text']);
+    // A step opens on its own, by its row.
+    const step = opened[3].key;
+    expect(chatRows(turns, { open: new Set([turns[0].id, step]) }).filter(row => row.kind === 'steps' && row.open).map(row => row.key)).toEqual([step]);
     // D-182: a finished response copies as the agent's text only, not its activity lines.
     const copy = opened.at(-1);
     expect(copy?.kind === 'text' && copy.copy).toBe('Three rebased cleanly.');

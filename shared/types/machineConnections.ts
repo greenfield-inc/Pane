@@ -166,7 +166,8 @@ export type MachineCommand =
   | { type: 'notify'; command: NotifyRemoteCommand }
   | { type: 'answer-permission'; requestId: string; response: PanePermissionResponse }
   | { type: 'pin'; target: MachineItemRef; pinned: boolean }
-  | { type: 'archive'; target: MachineItemRef }
+  /** `checked`: the person read what archiving this Pane would delete for good (`ARCHIVE_WOULD_LOSE_WORK`). */
+  | { type: 'archive'; target: MachineItemRef; checked?: boolean }
   /** Pause stops every tab of the Pane, or the Session's chat and Panes; resume restarts them. */
   | { type: 'pause' | 'resume'; target: MachineItemRef }
   | { type: 'rename'; target: MachineItemRef; name: string }

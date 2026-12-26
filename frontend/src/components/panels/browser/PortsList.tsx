@@ -103,7 +103,7 @@ const PortRow: React.FC<{ port: ListeningPort; isCurrent: boolean; canOpen: bool
   if (!opens) {
     const title = isWeb ? undefined : port.unprobed
       ? `${port.port} was not checked for HTTP: Settings › General › Ports keeps Pane from connecting to it`
-      : `${port.port} does not answer HTTP`;
+      : port.unasked ? `${port.port} is not checked for HTTP yet` : `${port.port} does not answer HTTP`;
     return <div className={rowClass} title={title}>{content}</div>;
   }
   return (

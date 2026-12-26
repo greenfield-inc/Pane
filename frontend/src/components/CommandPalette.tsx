@@ -32,10 +32,11 @@ import { formatKeyDisplay } from '../utils/hotkeyUtils';
 import { formatTimeAgo } from '../../../shared/utils/timestampUtils';
 import { API } from '../utils/api';
 import { cn } from '../utils/cn';
+import { isImeComposing } from '../utils/ime';
 import { MachineRowMark, machineMarkTitle } from './machines/MachineMark';
 import { useAllMachinesTree } from '../hooks/useAllMachinesTree';
 import { isAllMachinesOn, useAllMachinesStore } from '../stores/allMachinesStore';
-import { openOnMachine, runOnMachine } from '../utils/machineRowActions';
+import { commandOnMachine, openOnMachine, runOnMachine } from '../utils/machineRowActions';
 import { confirmMachineArchive } from './archiveConfirm';
 import type { MachineRef } from '../utils/allMachinesTree';
 import {
@@ -145,7 +146,7 @@ function machineActionsFor(item: SearchItem, machine: MachineRef): LauncherActio
           id: 'pin', label: item.pane.isFavorite ? 'Unpin' : 'Pin', icon: item.pane.isFavorite ? PinOff : Pin,
           run: () => void runOnMachine(machine.id, { type: 'pin', target, pinned: !item.pane.isFavorite }, 'Could not pin or unpin the Pane'),
         },
-        { id: 'archive', label: 'Archive', icon: Archive, run: () => confirmMachineArchive({ kind: 'pane', pane: item.pane }, machine.name, () => runOnMachine(machine.id, { type: 'archive', target }, 'Could not archive the Pane')) },
+        { id: 'archive', label: 'Archive', icon: Archive, run: () => confirmMachineArchive({ kind: 'pane', pane: item.pane }, machine.name, checked => commandOnMachine(machine.id, { type: 'archive', target, ...(checked && { checked }) })) },
       ];
     }
     case 'session': {
@@ -156,7 +157,7 @@ function machineActionsFor(item: SearchItem, machine: MachineRef): LauncherActio
           id: 'pin', label: item.session.isPinned ? 'Unpin' : 'Pin', icon: item.session.isPinned ? PinOff : Pin,
           run: () => void runOnMachine(machine.id, { type: 'pin', target, pinned: !item.session.isPinned }, 'Could not pin or unpin the Session'),
         },
-        { id: 'archive', label: 'Archive', icon: Archive, run: () => confirmMachineArchive({ kind: 'session', session: item.session }, machine.name, () => runOnMachine(machine.id, { type: 'archive', target }, 'Could not archive the Session')) },
+        { id: 'archive', label: 'Archive', icon: Archive, run: () => confirmMachineArchive({ kind: 'session', session: item.session }, machine.name, () => commandOnMachine(machine.id, { type: 'archive', target })) },
       ];
     }
     case 'project':
@@ -473,6 +474,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e)) return;
     const count = selectable.length;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (count === 0) return;

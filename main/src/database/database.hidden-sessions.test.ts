@@ -173,3 +173,23 @@ describe('archived session ids', () => {
     db.close();
   });
 });
+
+describe('Panes that share a folder', () => {
+  it('lists open and archived ones, with a closing time never before the archiving', () => {
+    const { db, tempDir } = createTestDatabase();
+    for (const [id, folder] of [['open', 'shared'], ['archived', 'shared'], ['elsewhere', 'other']]) {
+      db.createSession({ id, name: id, initial_prompt: '', worktree_name: id, worktree_path: path.join(tempDir, folder), project_id: null, tool_type: 'none' });
+    }
+    const before = Date.now();
+    db.archiveSession('archived');
+
+    const panes = db.getPanesInWorktree(path.join(tempDir, 'shared'));
+    expect(panes.map(pane => pane.id).sort()).toEqual(['archived', 'open']);
+    expect(panes.find(pane => pane.id === 'open')?.closedMs).toBeNull();
+    const closedMs = panes.find(pane => pane.id === 'archived')?.closedMs ?? 0;
+    expect(closedMs).toBeGreaterThanOrEqual(before);
+    expect(closedMs).toBeLessThan(before + 60_000);
+
+    db.close();
+  });
+});

@@ -1111,6 +1111,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       },
       run: (machineId: string, command: MachineCommand) => {
         machineRuns.push({ machineId, command: clone(command) });
+        // A file for a machine's Pane goes there in pieces, as one for this computer does.
+        if (command.type === 'upload') return invoke(command.channel, ...command.args).then((data) => ({ machineId, data }));
         const answer = mockOptions.machineRunAnswers?.[machineId]?.[command.type];
         return Promise.resolve({ machineId, data: clone(answer ?? { success: true }) });
       },
@@ -2166,7 +2168,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         gitStageAndCommit: (sessionId: string, message: string) => {
           gitStageAndCommitCalls.push({ sessionId, message });
-          return success();
+          return gitCommitResults.shift() ?? success();
         },
       }),
       remoteDaemon: namespace({
@@ -2539,6 +2541,11 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           syncRemoteDaemonConfig();
           emit('relay:paired', { clientId, label });
         },
+        /** The config changed outside this window; main announces it. */
+        emitConfigUpdated(updates: JsonObject) {
+          Object.assign(configState, updates);
+          emit('config:updated', clone(configState));
+        },
         /** Another computer or a phone changed this computer's devices; main announces the new config. */
         emitHostClientsChanged(clients: RemoteDaemonClientRecord[]) {
           remoteDaemonConfig.host.clients = clone(clients);
@@ -2724,8 +2731,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         emitPanelActivation(request: JsonObject) {
           emit('panel:activeChanged', clone(request));
         },
-        emitPanelAgentStatus(panelId: string, sessionId: string, state: string, reason?: string) {
-          emit('panel:agent-status', { panelId, sessionId, state, reason });
+        emitPanelAgentStatus(panelId: string, sessionId: string, state: string, reason?: string, workedVisibly?: boolean) {
+          emit('panel:agent-status', { panelId, sessionId, state, reason, workedVisibly });
         },
         emitPanelDeleted(panelId: string, sessionId: string) {
           emit('panel:deleted', { panelId, sessionId });

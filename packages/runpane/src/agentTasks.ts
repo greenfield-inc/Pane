@@ -222,6 +222,8 @@ export async function runAgentsSend(parsed: ParsedArgs): Promise<number> {
     warnings: noSender ? [...sent.warnings ?? [], noSender] : sent.warnings,
     next: delivered
       ? `Check on it with \`runpane agents status ${statusTarget}\`.`
+      : sent.blocked && sent.inputBytes === 0
+        ? `Nothing was typed. Look at the tab with \`runpane agents status --panel ${panelId}\`, then send it again.`
       : sent.nextCommand
         ? `The message is still in the composer. Run \`${sent.nextCommand}\`, then \`runpane agents status --panel ${panelId}\` to verify delivery.`
         : `The message may still be in the composer. Run \`runpane agents status --panel ${panelId}\` to see the screen.`,
@@ -249,7 +251,10 @@ async function identifyRecipient(parsed: ParsedArgs): Promise<{ paneId: string; 
   }
 }
 
-/** A panel id as given, or the agent panel of a Pane (its CLI agent tab, else its first tab). */
+/**
+ * A panel id as given, or the agent panel of a Pane: its agent tab, else its first terminal or chat tab.
+ * Never its terminal dock, where a message would be typed at a shell prompt, unless an agent runs there.
+ */
 async function resolveAgentPanel(parsed: ParsedArgs): Promise<{ paneId: string; panelId: string }> {
   if ((parsed.paneId ? 1 : 0) + (parsed.panelId ? 1 : 0) !== 1) {
     throw new Error(`runpane ${parsed.command} needs exactly one of --pane or --panel.`);
@@ -259,10 +264,18 @@ async function resolveAgentPanel(parsed: ParsedArgs): Promise<{ paneId: string; 
     return { paneId: screen.paneId ?? '', panelId: parsed.panelId };
   }
   const paneId = parsed.paneId ?? '';
-  const { panels } = await invokeDaemon('runpane:panels:list', [{ paneId }], panelListResultSchema, { paneDir: parsed.paneDir });
-  const panel = panels.find((candidate) => candidate.isCliPanel || candidate.agentType) ?? panels[0];
-  if (!panel) throw new Error(`Pane ${paneId} has no panels. Start an agent in it with \`runpane agents start --pane ${paneId} --agent <agent> --prompt <task> --yes\`.`);
-  return { paneId, panelId: panel.panelId };
+  const { panels, agentTab, agentTabReason } = await invokeDaemon('runpane:panels:list', [{ paneId }], panelListResultSchema, { paneDir: parsed.paneDir });
+  const tabs = panels.filter((candidate) => !candidate.dock && (candidate.type === 'terminal' || candidate.type === 'chat'));
+  const isAgent = (candidate: (typeof panels)[number]) => Boolean(candidate.isCliPanel || candidate.agentType);
+  const panel = tabs.find(isAgent) ?? panels.find(isAgent) ?? (agentTab ? undefined : tabs[0]);
+  if (panel) return { paneId, panelId: panel.panelId };
+  if (agentTab === 'pending') {
+    throw new RunpaneError('ERR_AGENT_TAB_PENDING', `The agent of Pane ${paneId} has not started yet. ${agentTabReason ?? 'Its tab opens after setup.'}`,
+      `Run \`runpane agents status --pane ${paneId}\` again later. Do not start another agent for this work.`);
+  }
+  throw new RunpaneError('ERR_AGENT_TAB_MISSING', `Pane ${paneId} has no agent tab.${agentTabReason ? ` ${agentTabReason}` : ''}`,
+    // An app from before `agentTab` leaves it out while the agent still waits for setup.
+    `${agentTab ? '' : 'If the Pane was only just created, its agent may still wait for setup: run this again in a few minutes first. '}Start an agent in it with \`runpane agents start --pane ${paneId} --agent <agent> --prompt <task> --yes\`.`);
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- This output serializer receives results already decoded by the named daemon response schemas.

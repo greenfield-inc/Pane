@@ -1705,7 +1705,7 @@ export class RemotePaneClientController extends EventEmitter {
     }
     let result: JsonValue | ListeningPortsSnapshot | undefined;
     if (channel === PORTS_LIST_CHANNEL) {
-      result = await this.listTunnelledPorts(client);
+      result = await this.listTunnelledPorts(client, args);
     } else {
       try {
         result = await client.invoke(channel, args);
@@ -2426,12 +2426,12 @@ export class RemotePaneClientController extends EventEmitter {
    * marked `unsupportedHost`, so its tabs load as before. When a current host fails to read its
    * ports, tabs keep the last list, or an empty one until a retry succeeds; the tunnel is untouched.
    */
-  private async listTunnelledPorts(client: RemotePaneClient): Promise<JsonValue | ListeningPortsSnapshot | undefined> {
+  private async listTunnelledPorts(client: RemotePaneClient, args: Parameters<RemotePaneClient['invoke']>[1] = []): Promise<JsonValue | ListeningPortsSnapshot | undefined> {
     // A read-only host lists no ports and forwards none.
     if (this.state.access === 'read') return { host: client.profile.label, ports: [] };
     let listed: JsonValue | undefined;
     try {
-      listed = await client.invoke(PORTS_LIST_CHANNEL, []);
+      listed = await client.invoke(PORTS_LIST_CHANNEL, args);
     } catch (error) {
       if (error instanceof Error && error.message.includes(UNKNOWN_COMMAND_MESSAGE)) {
         const unsupported: ListeningPortsSnapshot = { host: client.profile.label, ports: [], unsupportedHost: true };

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { closedAny, forgetScreen, overlayOnTop, rememberScreen, screenCount, screenUnderSheet, takeScreensToReopen, topScreen } from './reopenScreen';
+import { closedAny, forgetScreen, nearestIs, openOverScreens, overlayOnTop, rememberScreen, screenCount, screenUnderSheet, takeScreensToReopen, topScreen } from './reopenScreen';
 
 // The root state the navigation container reports: Expo Router's root route holds the stack.
 const root = (...routes: { name: string; key?: string; params?: Record<string, string> }[]) => ({
@@ -147,5 +147,40 @@ describe('a sheet or modal on top of the stack', () => {
     expect(overlayOnTop(root(home, pane, { name: 'menu' }))).toBe(true);
     expect(overlayOnTop(root(home, pane))).toBe(false);
     expect(overlayOnTop(undefined)).toBe(false);
+  });
+});
+
+describe('an alert tapped while screens are open', () => {
+  const link = { name: 'open' };
+  const session = { name: 'session/[sessionId]', params: { sessionId: 's1' } };
+  const alertFor = (sessionId: string) => ({ pathname: '/session/[sessionId]', params: { sessionId, panelId: 'chat' } });
+
+  it('opens over them, so Back returns to them', () => {
+    expect(openOverScreens(root(home, session, link), alertFor('s2'))).toBe('over');
+    expect(openOverScreens(root(home, link), alertFor('s2'))).toBe('over');
+  });
+
+  it('goes back to the one it is about when that is open, so a chat never shows twice', () => {
+    expect(openOverScreens(root(home, pane, session, link), alertFor('s1'))).toBe('there');
+    expect(openOverScreens(root(home, session, pane, link), alertFor('s1'))).toBe('there');
+    // Under another Session the router can't go back to it.
+    expect(openOverScreens(root(home, session, { ...session, params: { sessionId: 's2' } }, link), alertFor('s1'))).toBeNull();
+  });
+
+  it('starts from Home with a sheet or an alert still opening over them, with many screens, and in an app a link has just started', () => {
+    for (const sheet of ['new', 'share', 'snooze', 'open']) expect(openOverScreens(root(home, session, { name: sheet }, link), alertFor('s2')), sheet).toBeNull();
+    expect(openOverScreens(root(home, pane, session, pane, session, link), alertFor('s2'))).toBeNull();
+    expect(openOverScreens(root(link), alertFor('s2'))).toBeNull();
+  });
+});
+
+describe('going to a Session from a screen over others', () => {
+  const session = { name: 'session/[sessionId]', params: { sessionId: 's1' } };
+  const to = (sessionId: string) => ({ pathname: '/session/[sessionId]', params: { sessionId, panelId: 'chat' } });
+
+  it('tells whether the nearest one open is it, another, or none', () => {
+    expect(nearestIs(root(home, session, { name: 'viewer' }), to('s1'))).toBe(true);
+    expect(nearestIs(root(home, session, { name: 'viewer' }), to('s2'))).toBe(false);
+    expect(nearestIs(root(home, { name: 'viewer' }), to('s1'))).toBeUndefined();
   });
 });

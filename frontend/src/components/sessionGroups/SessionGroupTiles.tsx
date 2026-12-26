@@ -58,7 +58,8 @@ export function SessionGroupTiles() {
     if (movedGroup) {
       if (movedGroup === target || target === ALL) return;
       const ids = groups.map(group => group.id).filter(id => id !== movedGroup);
-      ids.splice(ids.indexOf(target), 0, movedGroup);
+      // It takes the target's place: after it when dragged right, before it when dragged left.
+      ids.splice(groups.findIndex(group => group.id === target), 0, movedGroup);
       void reorder(ids).catch(fail('The tile order was not saved.'));
       return;
     }
