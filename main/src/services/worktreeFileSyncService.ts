@@ -53,13 +53,25 @@ const packageJsonSchema = boundary.object({
  */
 const STORE_LINKING_INSTALLS: ReadonlySet<string> = new Set(['pnpm']);
 
+interface StoreLinkingInstall {
+  /** The command that checks the store-linking program can run where the project runs. */
+  checkCommand: string;
+  /** The launcher and program to name when that check fails. */
+  displayName: string;
+}
+
 /** The store-linking program an install line invokes, including through corepack. */
-function storeLinkingInstallProgram(installCommand: string): string | null {
+function storeLinkingInstallProgram(installCommand: string): StoreLinkingInstall | null {
   const programName = (word: string | undefined) => word?.toLowerCase().replace(/\.(cmd|exe)$/, '');
   const words = installCommand.trim().split(/\s+/);
   const first = programName(words[0]);
-  const program = first === 'corepack' ? programName(words[1]) : first;
-  return program !== undefined && STORE_LINKING_INSTALLS.has(program) ? program : null;
+  const throughCorepack = first === 'corepack';
+  const program = throughCorepack ? programName(words[1]) : first;
+  if (program === undefined || !STORE_LINKING_INSTALLS.has(program)) return null;
+  return {
+    checkCommand: throughCorepack ? `corepack ${program} --version` : `${program} --version`,
+    displayName: throughCorepack ? `corepack ${program}` : program,
+  };
 }
 
 /** What one sync has learned about the machine and project, asked at most once each. */
@@ -429,18 +441,18 @@ function importerPath(keyLine: string): string {
  */
 async function installLinksNodeModules(run: SyncRun): Promise<boolean> {
   if (run.environment === 'macos' || run.installCommand === null) return false;
-  const program = storeLinkingInstallProgram(run.installCommand);
-  if (program === null) return false;
+  const install = storeLinkingInstallProgram(run.installCommand);
+  if (install === null) return false;
   try {
     // A fixed string with no path in it. It goes through the shell so that Windows can run a
     // pnpm.cmd; the executor finds it on the PATH, never in the main checkout (windowsProgram.ts).
-    await run.commandRunner.execAsync(`${program} --version`, run.mainRepoPath, {
+    await run.commandRunner.execAsync(install.checkCommand, run.mainRepoPath, {
       silent: true,
       timeout: PROGRAM_CHECK_TIMEOUT_MS,
     });
     return true;
   } catch {
-    run.installProgramNotRun = program;
+    run.installProgramNotRun = install.displayName;
     return false;
   }
 }

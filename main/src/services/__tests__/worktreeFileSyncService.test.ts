@@ -932,6 +932,7 @@ describe('worktreeFileSyncService', () => {
     packageJson?: string;
     installCommand?: string | false;
     pnpmRuns?: boolean;
+    corepackPnpmRuns?: boolean;
     /** Workspace folders the root pnpm-lock.yaml lists as importers, besides the root. */
     importers?: string[];
     cpAcceptsReflink?: boolean;
@@ -1016,6 +1017,10 @@ describe('worktreeFileSyncService', () => {
         if (fixture.pnpmRuns === false) throw new Error('pnpm: command not found');
         return { stdout: '10.19.0\n', stderr: '' };
       }
+      if (cmd === 'corepack pnpm --version') {
+        if (fixture.corepackPnpmRuns === false) throw new Error('corepack: command not found');
+        return { stdout: '10.19.0\n', stderr: '' };
+      }
       if (cmd === 'mktemp -d') return { stdout: '/tmp/tmp.cpCheck\n', stderr: '' };
       if (cmd.includes('"/tmp/tmp.cpCheck')) {
         if (cmd.includes('--reflink=auto') && fixture.cpAcceptsReflink === false) throw new Error("cp: unrecognized option '--reflink=auto'");
@@ -1098,7 +1103,10 @@ describe('worktreeFileSyncService', () => {
       expect(run.copied).toEqual(['.env']);
     });
 
-    it.each(['pnpm install --frozen-lockfile', 'corepack pnpm install'])('treats %s as a store-linking install', async (installCommand) => {
+    it.each([
+      ['pnpm install --frozen-lockfile', 'pnpm --version'],
+      ['corepack pnpm install', 'corepack pnpm --version'],
+    ])('treats %s as a store-linking install', async (installCommand, versionCheck) => {
       const run = await syncProject(environment, {
         files: ['package-lock.json', '.env'],
         dirs: ['node_modules'],
@@ -1108,7 +1116,35 @@ describe('worktreeFileSyncService', () => {
       expect(run.result.installCommand).toBe(installCommand);
       expect(run.result.nodeModulesCopySkipped).toBe(true);
       expect(run.copied).toEqual(['.env']);
-      expect(run.commands).toContain('pnpm --version');
+      expect(run.commands).toContain(versionCheck);
+    });
+
+    it('probes corepack pnpm itself when the install runs through corepack', async () => {
+      const run = await syncProject(environment, {
+        files: ['package-lock.json', '.env'],
+        dirs: ['node_modules'],
+        installCommand: 'corepack pnpm install',
+        pnpmRuns: false,
+      });
+
+      expect(run.result.nodeModulesCopySkipped).toBe(true);
+      expect(run.result.installProgramNotRun).toBeNull();
+      expect(run.copied).toEqual(['.env']);
+      expect(run.commands).toContain('corepack pnpm --version');
+      expect(run.commands).not.toContain('pnpm --version');
+    });
+
+    it('names the corepack launcher when it cannot run pnpm', async () => {
+      const run = await syncProject(environment, {
+        files: ['package-lock.json', '.env'],
+        dirs: ['node_modules'],
+        installCommand: 'corepack pnpm install',
+        corepackPnpmRuns: false,
+      });
+
+      expect(run.result.nodeModulesCopySkipped).toBe(false);
+      expect(run.result.installProgramNotRun).toBe('corepack pnpm');
+      expect(run.copied).toEqual(['.env', 'node_modules']);
     });
 
     it('keeps the node_modules copy when the install override is false', async () => {
