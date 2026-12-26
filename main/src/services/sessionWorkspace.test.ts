@@ -372,7 +372,7 @@ describe('Session workspace instructions', () => {
     const agents = await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8');
     expect(agents).toContain('## Ask the person');
     expect(agents).toContain('Workers report blocked to you');
-    expect(agents).toContain('Post one card per item with runpane notify ... --json as a background command (Claude Code: Bash with run_in_background). Never use AskUserQuestion or the MCP notify tool here.');
+    expect(agents).toContain('Post one card per item with runpane notify ... --json as a background command. Never use AskUserQuestion or the MCP notify tool here.');
     expect(agents).toContain('runpane notify --relays <item>');
     expect(agents).toContain("Pane delivers the answer to the worker's tab");
     expect(agents).toContain('runpane inbox ack <item> --decision <D-n>');
