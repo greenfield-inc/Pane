@@ -21,16 +21,13 @@ import {
   allLeaves,
   containsLeaf,
   findLeaf,
-  findLeafInDirection,
   firstLeaf,
   insertLeafBeside,
-  leafRects,
   newLayoutId,
   normalizeTree,
   splitForEdge,
   updateSplitSizes,
 } from './layoutTree';
-import type { LayoutRect } from './layoutTree';
 
 export { dropZoneFor } from './layoutTree';
 export type { DropZone } from './layoutTree';
@@ -640,27 +637,4 @@ export function updateSizes(
   newSizes: number[],
 ): PanelLayoutNode {
   return updateSplitSizes<PanelGroupNode>(root, splitNodeId, newSizes);
-}
-
-// ---------------------------------------------------------------------------
-// Geometry (for directional focus)
-// ---------------------------------------------------------------------------
-
-export type GroupRect = LayoutRect;
-
-/** Assign each group a rect in unit space [0,1]x[0,1]. */
-export function groupRects(root: PanelLayoutNode): Map<string, GroupRect> {
-  return leafRects<PanelGroupNode>(root);
-}
-
-/**
- * Find the nearest group in a direction from the focused group.
- * Uses geometric overlap: pick the group across the focused edge with max perpendicular overlap.
- */
-export function findGroupInDirection(
-  root: PanelLayoutNode,
-  fromGroupId: string,
-  dir: 'left' | 'right' | 'up' | 'down',
-): string | null {
-  return findLeafInDirection<PanelGroupNode>(root, fromGroupId, dir);
 }

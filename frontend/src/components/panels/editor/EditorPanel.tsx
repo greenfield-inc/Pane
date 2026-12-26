@@ -3,7 +3,6 @@ import { FileEditor } from './FileEditor';
 import { ExplorerPanelState, ToolPanel } from '../../../../../shared/types/panels';
 import { panelApi } from '../../../services/panelApi';
 import { debounce } from '../../../utils/debounce';
-import { devLog } from '../../../utils/console';
 import { usePanelStore } from '../../../stores/panelStore';
 
 interface ExplorerPanelProps {
@@ -22,13 +21,6 @@ const ExplorerPanel: React.FC<ExplorerPanelProps> = ({
     [panel.state?.customState]
   );
   
-  devLog.debug('[ExplorerPanel] Rendering with state:', {
-    panelId: panel.id,
-    isActive,
-    explorerState,
-    panelState: panel.state
-  });
-  
   // Mark panel as viewed when it becomes active
   useEffect(() => {
     if (isActive && !panel.state?.hasBeenViewed) {
@@ -42,11 +34,6 @@ const ExplorerPanel: React.FC<ExplorerPanelProps> = ({
   }, [isActive, panel.id, panel.state]);
   
   const [debouncedUpdate] = useState(() => debounce((panelId: string, sessionId: string, newState: Partial<ExplorerPanelState>) => {
-    devLog.debug('[ExplorerPanel] Saving state to database:', {
-      panelId,
-      newState
-    });
-
     // Get the CURRENT panel state from the store (not stale closure!)
     const panels = usePanelStore.getState().getSessionPanels(sessionId);
     const currentPanel = panels.find(p => p.id === panelId);
@@ -69,12 +56,8 @@ const ExplorerPanel: React.FC<ExplorerPanelProps> = ({
       }
     };
 
-    devLog.debug('[ExplorerPanel] Full state being saved:', stateToSave);
-
     panelApi.updatePanel(panelId, {
       state: stateToSave
-    }).then(() => {
-      devLog.debug('[ExplorerPanel] State saved successfully');
     }).catch(err => {
       console.error('[ExplorerPanel] Failed to update explorer panel state:', err);
     });
@@ -83,20 +66,14 @@ const ExplorerPanel: React.FC<ExplorerPanelProps> = ({
   // Cleanup effect for debounced function - flush pending saves on unmount
   useEffect(() => {
     return () => {
-      if (debouncedUpdate.flush) {
-        devLog.debug('[ExplorerPanel] Flushing pending saves on unmount');
-        debouncedUpdate.flush(); // Save any pending changes before unmount
-      }
+      debouncedUpdate.flush(); // Save any pending changes before unmount
     };
   }, [debouncedUpdate]);
 
   // Also flush pending saves when switching sessions
   useEffect(() => {
     const handleSessionSwitch = () => {
-      if (debouncedUpdate.flush) {
-        devLog.debug('[ExplorerPanel] Flushing pending saves on session switch');
-        debouncedUpdate.flush(); // Save before switching sessions
-      }
+      debouncedUpdate.flush(); // Save before switching sessions
     };
 
     window.addEventListener('session-switched', handleSessionSwitch);
@@ -107,18 +84,14 @@ const ExplorerPanel: React.FC<ExplorerPanelProps> = ({
 
   // Flush pending saves when panel becomes inactive
   useEffect(() => {
-    if (!isActive && debouncedUpdate.flush) {
-      devLog.debug('[ExplorerPanel] Panel became inactive, flushing pending saves');
+    if (!isActive) {
       debouncedUpdate.flush(); // Save immediately when switching away
     }
   }, [debouncedUpdate, isActive]);
 
   // Save state changes to the panel
   const handleStateChange = useCallback((newState: Partial<ExplorerPanelState>) => {
-    devLog.debug('[ExplorerPanel] handleStateChange called with:', newState);
-
     // Call debounced update - it will fetch fresh state from the store
-    devLog.debug('[ExplorerPanel] Calling debounced update');
     debouncedUpdate(panel.id, panel.sessionId, newState);
   }, [debouncedUpdate, panel.id, panel.sessionId]);
   

@@ -1,15 +1,6 @@
 import { approvalStatus } from '@shared/approvalStatus';
 import { isSubmission } from '@shared/approvalTalk';
-import type { NotifyAnswer, NotifyItem, NotifySharedState, NotifyUi } from '@shared/types/notify';
-
-/** The desktop card's kind labels (frontend/src/components/notify/notifyFormat.ts). */
-export const NOTIFY_KIND_LABEL = {
-  options: 'Needs a choice',
-  approve: 'Needs approval',
-  ask: 'Needs an answer',
-  secret: 'Asking for a secret',
-  info: 'Update',
-} satisfies Record<NotifyUi, string>;
+import type { NotifyAnswer, NotifyItem, NotifySharedState } from '@shared/types/notify';
 
 /** Questions still waiting for an answer, oldest first. */
 export function waitingQuestions(state: NotifySharedState | undefined): NotifyItem[] {

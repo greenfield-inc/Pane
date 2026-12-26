@@ -353,26 +353,6 @@ export interface DiffPanelState {
   commitSha?: string;               // Specific commit being viewed
 }
 
-// Panel status type - mirrors session status but at panel level
-export type PanelStatus = 'idle' | 'running' | 'waiting' | 'stopped' | 'completed_unviewed' | 'error' | 'interrupted';
-
-// Base interface for AI panel states (Claude, Codex, etc.)
-export interface BaseAIPanelState {
-  // Common state for all AI tools
-  isInitialized?: boolean;       // Whether AI process has been started
-  lastPrompt?: string;           // Last user prompt
-  model?: string;                // Model being used
-  lastActivityTime?: string;     // For "idle since" indicators
-  lastInput?: string;            // Last input sent to the AI
-
-  // Panel-level status tracking (independent per panel)
-  panelStatus?: PanelStatus;     // Current panel execution status
-  hasUnviewedContent?: boolean;  // Whether panel has content not yet viewed
-
-  // Generic agent session ID for resume functionality (used by all AI agents)
-  agentSessionId?: string;        // The AI agent's session ID for resuming conversations
-}
-
 export interface ExplorerPanelState {
   filePath?: string;              // Currently open file
   content?: string;               // File content (for unsaved changes)
@@ -546,11 +526,6 @@ export interface CreatePanelRequest {
   metadata?: Partial<ToolPanelMetadata>; // Optional metadata overrides
   activate?: boolean;            // Defaults to true; false creates the panel in the background.
   announceActivation?: boolean;  // Host-initiated: also ask clients on this Pane to show it (panel:activeChanged).
-}
-
-export interface UpdatePanelRequest {
-  panelId: string;
-  updates: Partial<ToolPanel>;
 }
 
 // Type for resumable sessions after graceful shutdown
