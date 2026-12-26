@@ -146,7 +146,6 @@ export type SettingsSettingId =
   | 'session-groups'
   | 'session-workers'
   | 'session-workers-existing'
-  | 'approval-comments'
   | 'remote-screen'
   | 'remote-screen-computers'
   | 'auto-continue'

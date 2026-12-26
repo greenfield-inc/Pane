@@ -687,10 +687,7 @@ surface: the round sends anything typed as a reply too,
 except on a permission prompt, whose note stays a note. On a card that takes
 comments, words are never the answer by themselves: see below.
 
-**Comment, or submit and move on.** Settings › Advanced › Experimental › Approval
-comments (`approvalCommentsEnabled`) turns this on. It is off by default and follows
-the person to their other computers. Off, a card has the one reply box and Send above; one
-whose comment still waits on its agent takes comments until that is answered. On a card its agent can answer in words, the
+**Comment, or submit and move on.** On a card its agent can answer in words, the
 column has **Add a comment** under the last options, which opens a box with
 **Comment** (or ↩), and **Submit** (or ⌘↩) in the bar at the bottom. Submit
 always takes what is typed along, so Comment is never needed first; with words
