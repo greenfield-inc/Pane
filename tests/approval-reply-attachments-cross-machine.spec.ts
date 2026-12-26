@@ -1,13 +1,13 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { dismissDialogs, isolatedPane, launchIsolated, runpane, type IsolatedPane } from './isolatedPane';
 
 /**
- * An approval asked on machine A takes a reply's files on machine B, a second isolated Pane connected
- * to A over loopback: the pasted image is copied to the asking Pane on A, and the agent on A receives
- * its path there.
+ * An approval asked on machine A takes files on machine B, a second isolated Pane connected to A over
+ * loopback, with a comment and with words submitted beside a pick: the pasted image is copied to the
+ * asking Pane on A, and the agent on A receives its path there.
  */
 
 const SHOTS = process.env.PANE_REPLY_ATTACH_SHOTS;
@@ -34,11 +34,35 @@ function connectionCode(a: IsolatedPane): string {
   return `pane-remote://${Buffer.from(JSON.stringify(decoded)).toString('base64url')}`;
 }
 
+/** Types words and pastes an image into the comment box, and waits until the image is copied to A with no refusal. */
+async function writeWithImage(page: Page, words: string, name: string): Promise<void> {
+  const box = page.getByTestId('approval-reply-box');
+  await box.fill(words);
+  await expect(page.getByTestId('approval-attach')).toBeVisible();
+  await box.evaluate((element, image) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([Uint8Array.from(atob(image.bytes), c => c.charCodeAt(0))], image.name, { type: 'image/png' }));
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
+  }, { bytes: PNG.toString('base64'), name });
+  await expect(page.getByTestId('approval-attachment')).toHaveCount(1);
+  await expect(page.getByTestId('approval-attachment')).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
+  await expect(page.getByTestId('approval-attach-problems')).toHaveCount(0);
+}
+
+/** A's agent gets the words, then the file's path on A, and the file there holds the pasted bytes. */
+async function expectArrived(a: IsolatedPane, output: () => string, words: string, name: string): Promise<void> {
+  await expect.poll(output, { timeout: 30_000 }).toContain(words);
+  const sent = new RegExp(`/\\S+${name}\\.png`).exec(output().replace(/\\n/g, '\n'))?.[0];
+  expect(sent?.startsWith(a.root)).toBe(true);
+  expect(existsSync(sent ?? '')).toBe(true);
+  expect(readFileSync(sent ?? '').equals(PNG)).toBe(true);
+}
+
 /**
  * `merged`: B stays on its own machine and shows A's approval in its Approvals column, beside its own.
  * `switched`: B's window has switched to show machine A.
  */
-for (const view of ['merged', 'switched'] as const) test(`an image pasted into a reply on another machine reaches the asking agent as a path on its own machine (${view})`, async ({ baseURL }) => {
+for (const view of ['merged', 'switched'] as const) test(`an image pasted into a comment, and into words sent with a pick, on another machine reaches the asking agent as a path on its own machine (${view})`, async ({ baseURL }) => {
   test.setTimeout(6 * 60_000);
   const a = isolatedPane(`reply-attach-${view}-a`, { PANE_DISABLE_TAILSCALE: '1' });
   const b = isolatedPane(`reply-attach-${view}-b`, { PANE_DISABLE_TAILSCALE: '1' });
@@ -50,7 +74,7 @@ for (const view of ['merged', 'switched'] as const) test(`an image pasted into a
   const repo = path.join(a.root, 'repo');
   await repository(repo);
   const code = connectionCode(a);
-  let card: ChildProcess | undefined;
+  const calls: ChildProcess[] = [];
   const A = await launchIsolated(a, baseURL);
   try {
     await dismissDialogs(A.page);
@@ -60,12 +84,16 @@ for (const view of ['merged', 'switched'] as const) test(`an image pasted into a
     const created = JSON.parse(await runpane(a, ['panes', 'create', '--repo', 'repo', '--name', 'asker', '--agent', 'claude', '--tool-command', 'bash', '--no-focus', '--yes', '--json'])) as { items: Array<{ paneId: string; panelId: string }> };
     const pane = created.items[0];
 
-    // The agent on A asks, from its Pane's tab, and waits for the answer.
-    card = spawn(path.join(a.paneDir, 'bin', 'runpane'), ['notify', '--ui', 'ask', '--title', 'Q-1: Which example should the page use?', '--context', 'The page needs one example image.', '--json'],
-      { env: { ...a.env, PANE_SESSION_ID: pane.paneId, PANE_PANEL_ID: pane.panelId } });
-    let answer = '';
-    card.stdout?.on('data', (chunk: Buffer) => { answer += chunk.toString(); });
-    card.stderr?.on('data', (chunk: Buffer) => console.log(`[card] ${chunk}`));
+    /** The agent on A runs `runpane notify` from its Pane's tab, and waits; returns what the call has printed. */
+    const notify = (...args: string[]) => {
+      const call = spawn(path.join(a.paneDir, 'bin', 'runpane'), ['notify', ...args, '--json'], { env: { ...a.env, PANE_SESSION_ID: pane.paneId, PANE_PANEL_ID: pane.panelId } });
+      calls.push(call);
+      let printed = '';
+      call.stdout?.on('data', (chunk: Buffer) => { printed += chunk.toString(); });
+      call.stderr?.on('data', (chunk: Buffer) => console.log(`[card] ${chunk}`));
+      return () => printed;
+    };
+    const asked = notify('--ui', 'options', '--title', 'Q-1: Which example should the page use?', '--context', 'The page needs one example image.', '--choices', '[{"label":"A photo"},{"label":"A drawing"}]');
 
     const B = await launchIsolated(b, baseURL);
     try {
@@ -75,35 +103,30 @@ for (const view of ['merged', 'switched'] as const) test(`an image pasted into a
       await B.page.getByTestId('approvals-nav').click();
       await B.page.getByText('Q-1: Which example should the page use?').first().click({ timeout: 60_000 });
 
-      // The + shows, and a pasted image is copied to A with no refusal.
-      await expect(B.page.getByTestId('approval-attach')).toBeVisible();
-      const box = B.page.getByTestId('approval-reply-box');
-      await box.fill('A more normal example');
-      await box.evaluate((element, bytes) => {
-        const transfer = new DataTransfer();
-        transfer.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], 'example.png', { type: 'image/png' }));
-        element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
-      }, PNG.toString('base64'));
-      await expect(B.page.getByTestId('approval-attachment')).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
-      await expect(B.page.getByTestId('approval-attach-problems')).toHaveCount(0);
+      await writeWithImage(B.page, 'Is a normal example like this one fine?', 'comment');
       if (SHOTS) {
         // The sidebar lists this computer's real SSH hosts; the screenshot leaves them out.
         await B.page.evaluate(() => document.querySelectorAll('[data-testid^="ssh-host"], [aria-label="SSH hosts"]').forEach(node => node.remove()));
         await B.page.screenshot({ path: path.join(SHOTS, `b-reply-attached-${view}.png`) });
       }
-      await B.page.getByTestId('approval-send').click();
+      await B.page.getByTestId('approval-comment').click();
+      await expectArrived(a, asked, 'Is a normal example like this one fine?', 'comment');
+      expect(asked()).toMatch(/"comment":\s*true/);
+      await expect(B.page.getByTestId('approval-attachment')).toHaveCount(0);
 
-      // A's agent gets the words, then the file's path on A, and the file there holds the pasted bytes.
-      await expect.poll(() => answer, { timeout: 30_000 }).toContain('A more normal example');
-      const sent = /(\/\S+example\.png)/.exec(answer.replace(/\\n/g, '\n'))?.[1];
-      expect(sent?.startsWith(a.root)).toBe(true);
-      expect(existsSync(sent ?? '')).toBe(true);
-      expect(readFileSync(sent ?? '').equals(PNG)).toBe(true);
+      // The agent answers on the card, which stays with the person: they pick, and send words and an image along.
+      const answered = notify('--update', 'Q-1', '--what-changed', 'Yes, that one works.');
+      await expect(B.page.getByText('Yes, that one works.').first()).toBeVisible({ timeout: 30_000 });
+      await B.page.getByRole('radio', { name: /A drawing/ }).click();
+      await writeWithImage(B.page, 'Then draw it like this', 'submitted');
+      await B.page.getByTestId('approval-submit').click();
+      await expectArrived(a, answered, 'Then draw it like this', 'submitted');
+      expect(answered()).toMatch(/"picks":\s*\[\s*"A drawing"\s*\]/);
     } finally {
       await B.app.close();
     }
   } finally {
-    card?.kill();
+    calls.forEach(call => call.kill());
     await A.app.close();
   }
 });
