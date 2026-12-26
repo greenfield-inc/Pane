@@ -6,7 +6,7 @@ import { dismissDialogs, isolatedPane, launchIsolated } from './isolatedPane';
 
 /**
  * A page saved to Pane Cloud, in the real <webview> (tests/pane-cloud.spec.ts has the rest, with a stand-in):
- * its scripts don't run, its links are reported, and one that takes very long to draw leaves Pane's window drawing.
+ * its scripts don't run, it can't leave, its links are reported, and one that takes very long to draw leaves Pane's window drawing.
  */
 const layers = Array.from({ length: 7 }, (_, depth) => `<g id="a${depth + 1}">${`<use href="#a${depth}" x="1"/>`.repeat(10)}</g>`).join('');
 const SLOW = `<svg width="300" height="200"><defs><g id="a0"><rect width="9" height="9"/></g>${layers}</defs><use href="#a7"/></svg>`;
@@ -29,8 +29,11 @@ test('a saved page is walled off, scripts off, and drawn outside Pane’s window
       document.body.append(view);
     }, [withSummaryPolicy(html), APPROVAL_PAGE_PARTITION] as const);
 
-    await show('<h1>Saved</h1><a id="out" href="https://outside.example/">Out</a><script>document.querySelector("h1").textContent = "ran"</script>');
+    await show('<meta http-equiv="refresh" content="0;url=https://outside.example/"><h1>Saved</h1><a id="out" href="https://outside.example/">Out</a><script>document.querySelector("h1").textContent = "ran"</script>');
     await expect.poll(() => inApprovalPage<string>(app, 'document.querySelector("h1").textContent').catch(() => ''), { timeout: 30_000 }).toBe('Saved');
+    // It sends itself elsewhere, and stays.
+    await page.waitForTimeout(1000);
+    expect(await inApprovalPage<string>(app, 'location.protocol')).toBe('pane-page:');
     await clickInApprovalPage(app, '#out');
     // SAFETY: show() put it there.
     await expect.poll(() => page.evaluate(() => (window as Window & { heard?: unknown[] }).heard)).toEqual(expect.arrayContaining([

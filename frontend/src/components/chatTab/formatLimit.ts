@@ -52,6 +52,8 @@ function formattingWork(text: string): number {
     for (const line of lines) {
       const start = LINE_START.exec(line)?.[0] ?? '';
       if (start.length > DEEPEST && /\S/.test(start)) return Infinity;
+      // Each level after the first is a list in a list, whether markers or indentation opens it.
+      marks += Math.max(0, Math.floor(start.length / 2) - 1);
       if (line.length > LONGEST_RUN && line.split(/\s+/).some(run => run.length > LONGEST_RUN)) return Infinity;
     }
     for (const [mark] of lines.join('\n').matchAll(MARKS)) marks += COSTLY.test(mark) ? 2 : 1;

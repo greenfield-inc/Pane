@@ -10,6 +10,7 @@ describe('textsToLeavePlain', () => {
     ['code right under its sentence, holding a very long line', `Here:\n\`\`\`\n${'x'.repeat(50_000)}\n\`\`\`\nDone.`],
     ['a 200-row table', `| Name | File | State | Who | Note |\n|-|-|-|-|-|\n${'| `a_b` | [x.ts](x.ts) | **ok** | me | fine |\n'.repeat(200)}`],
     ['a 300-item checklist', '- [x] **Fix** the `a_b` in [x.ts](x.ts)\n'.repeat(300)],
+    ['a nested checklist', '- [ ] **Fix**\n  - [x] the `a_b`\n    - in [x.ts](x.ts)\n'.repeat(100)],
     ['a deeply indented line', `# Hi\n\n- in a list\n\n  \`\`\`\n${' '.repeat(140)}x\n  \`\`\``],
     ['a long document with a comment', `<!-- Generated -->\n\n${'## Part\n\nA paragraph with a [link](https://a.example/), `code` and *stress*.\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n'.repeat(800)}`],
   ])('formats %s', (_name, text) => {
@@ -20,6 +21,9 @@ describe('textsToLeavePlain', () => {
     ['deep quotes', '>'.repeat(200)],
     ['deep lists on one line', '- '.repeat(200)],
     ['deep lists by indentation', Array.from({ length: 120 }, (_, depth) => `${'  '.repeat(depth)}- a`).join('\n')],
+    ['many lines of lists in lists', `${'- '.repeat(49)}x\n`.repeat(990)],
+    ['many lines of numbered lists in lists', `${'1. '.repeat(33)}x\n`.repeat(990)],
+    ['many lists in lists by indentation', Array.from({ length: 48 }, (_, depth) => `${'  '.repeat(depth)}- a\n`).join('').repeat(20)],
     ['many marks in one block', '*a_'.repeat(5000)],
     ['many links in one block', '[a](https://a.example/) '.repeat(4000)],
     ['one endless list', '- a\n\n'.repeat(5000)],
