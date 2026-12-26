@@ -1,6 +1,3 @@
-/* Import markdown styles - must come first */
-/* Removed conflicting markdown.css - using markdown-preview.css instead */
-
 /* Import design tokens - must come before Tailwind */
 @import './styles/tokens.css';
 
@@ -876,14 +873,6 @@ html[data-dock-crossfade]::view-transition-new(root) {
   scrollbar-width: none;
 }
 
-/* A horizontal strip with a hidden scrollbar: its trailing edge fades, so an item cut by the
-   edge reads as "more to scroll". The end padding is as wide as the fade, so an item that fits
-   ends before it. */
-.scroll-fade-x {
-  mask-image: linear-gradient(to right, #000 calc(100% - var(--space-4)), transparent);
-  padding-inline-end: var(--space-4);
-}
-
 .scrollbar-thumb-border-secondary {
   scrollbar-color: transparent transparent;
 }
@@ -1147,22 +1136,11 @@ html.window-hidden .skeleton-fade-out {
   .skeleton-fade-out {
     animation: none;
   }
-
-  /* The typing indicator keeps its colour cycle and loses the scale pulse. */
-  .animate-typing-dot {
-    animation: typing-dots-color 1.5s ease-in-out infinite;
-  }
 }
 
 @keyframes pane-status-breathe {
   0%, 100% { opacity: 0.45; transform: scale(1); }
   50% { opacity: 0.1; transform: scale(1); }
-}
-
-@keyframes typing-dots-color {
-  0%, 20% { color: rgb(96 165 250); }
-  50% { color: rgb(167 139 250); }
-  100% { color: rgb(96 165 250); }
 }
 
 /* Custom animations for the working indicator */
@@ -1177,25 +1155,6 @@ html.window-hidden .skeleton-fade-out {
 
 .animate-slide-progress {
   animation: slide-progress 2s ease-in-out infinite;
-}
-
-@keyframes typing-dots {
-  0%, 20% {
-    color: rgb(96 165 250); /* blue-400 */
-    transform: scale(1);
-  }
-  50% {
-    color: rgb(167 139 250); /* violet-400 */
-    transform: scale(1.2);
-  }
-  100% {
-    color: rgb(96 165 250); /* blue-400 */
-    transform: scale(1);
-  }
-}
-
-.animate-typing-dot {
-  animation: typing-dots 1.5s ease-in-out infinite;
 }
 
 @keyframes sidebar-active-label-breathe {
@@ -1243,15 +1202,6 @@ html.window-hidden .skeleton-fade-out {
   caret-animation: manual;
 }
 
-.pane-onboarding-auth-terminal .xterm {
-  background-color: var(--color-terminal-bg) !important;
-}
-
-.pane-onboarding-auth-terminal .xterm-viewport,
-.pane-onboarding-auth-terminal .xterm-screen {
-  background-color: var(--color-terminal-bg) !important;
-}
-
 .xterm-viewport {
   background-color: transparent !important;
 }
@@ -1292,141 +1242,47 @@ html.window-hidden .skeleton-fade-out {
   image-rendering: crisp-edges;
 }
 
-/* Custom animations for UX improvements */
-@keyframes slideDown {
-  0% {
-    opacity: 0;
-    transform: translateY(-10px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.animate-slideDown {
-  animation: slideDown 0.3s ease-out;
-}
-
-/* Terminal command bar styles */
-.command-bar-focus {
-  box-shadow: 
-    0 0 0 2px rgba(59, 130, 246, 0.5),
-    0 0 20px rgba(59, 130, 246, 0.3),
-    inset 0 0 20px rgba(59, 130, 246, 0.1);
-}
-
-.command-bar-focus-green {
-  box-shadow: 
-    0 0 0 2px rgba(34, 197, 94, 0.5),
-    0 0 20px rgba(34, 197, 94, 0.3),
-    inset 0 0 20px rgba(34, 197, 94, 0.1);
-}
-
-/* Pill toggle animations */
-@keyframes pillActivate {
-  0% {
-    transform: scale(0.95);
-  }
-  50% {
-    transform: scale(1.05);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-.pill-activate {
-  animation: pillActivate 0.2s ease-out;
-}
-
-/* Rich Output thinking content styling */
-.thinking-content p {
-  @apply mb-1.5 text-sm;
-  color: inherit;
-}
-
-.thinking-content p:last-child {
-  @apply mb-0;
-}
-
-.thinking-content ul,
-.thinking-content ol {
-  @apply mb-1.5 text-sm;
-  color: inherit;
-}
-
-.thinking-content li {
-  @apply mb-0.5;
-}
-
-.thinking-content code {
-  @apply text-xs;
-  opacity: 0.85;
-}
-
-.thinking-content pre {
-  @apply text-xs mb-1.5;
-  opacity: 0.85;
-}
-
-.thinking-content blockquote {
-  color: inherit;
-  border-color: rgb(var(--color-interactive-rgb) / 0.2);
-  @apply pl-3 py-1;
-}
-
 /* Markdown list styling fixes */
-.markdown-preview ol,
-.rich-output-markdown ol {
+.markdown-preview ol {
   list-style-type: decimal;
   list-style-position: outside;
 }
 
-.markdown-preview ul,
-.rich-output-markdown ul {
+.markdown-preview ul {
   list-style-type: disc;
   list-style-position: outside;
 }
 
-.markdown-preview ol ol,
-.rich-output-markdown ol ol {
+.markdown-preview ol ol {
   list-style-type: lower-alpha;
 }
 
-.markdown-preview ul ul,
-.rich-output-markdown ul ul {
+.markdown-preview ul ul {
   list-style-type: circle;
 }
 
-.markdown-preview li > p,
-.rich-output-markdown li > p {
+.markdown-preview li > p {
   display: inline;
   margin-bottom: 0;
 }
 
-.markdown-preview li > p:only-child,
-.rich-output-markdown li > p:only-child {
+.markdown-preview li > p:only-child {
   display: block;
   margin-bottom: 0.5rem;
 }
 
 /* Keep list items as block-level but allow inline content flow */
-.markdown-preview li,
-.rich-output-markdown li {
+.markdown-preview li {
   display: list-item;
 }
 
 /* Ensure strong/bold text flows inline */
-.markdown-preview li strong,
-.rich-output-markdown li strong {
+.markdown-preview li strong {
   display: inline;
 }
 
 .markdown-preview li > ol,
-.markdown-preview li > ul,
-.rich-output-markdown li > ol,
-.rich-output-markdown li > ul {
+.markdown-preview li > ul {
   display: block;
   margin-top: 0.5rem;
 }
@@ -1435,10 +1291,6 @@ html.window-hidden .skeleton-fade-out {
 .text-interactive {
   color: var(--color-interactive-text);
   transition: color 150ms ease-in-out;
-}
-
-.text-interactive-hover:hover {
-  color: var(--color-interactive-hover);
 }
 
 /* High-contrast interactive text for dark backgrounds */
@@ -1462,37 +1314,6 @@ html.window-hidden .skeleton-fade-out {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
   border-radius: 2px;
-}
-
-/* Prompt navigation highlight effect */
-@keyframes highlightPrompt {
-  0% {
-    background-color: var(--color-interactive);
-    opacity: 0.3;
-  }
-  50% {
-    background-color: var(--color-interactive);
-    opacity: 0.5;
-  }
-  100% {
-    background-color: transparent;
-    opacity: 1;
-  }
-}
-
-.highlight-prompt {
-  animation: highlightPrompt 2s ease-out;
-  position: relative;
-}
-
-.highlight-prompt::before {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  border: 2px solid var(--color-interactive);
-  border-radius: 8px;
-  pointer-events: none;
-  animation: highlightPrompt 2s ease-out;
 }
 
 /* Monaco Editor CSS Variable Overrides */
@@ -1772,17 +1593,6 @@ html.window-hidden .skeleton-fade-out {
 
 .pane-press:active:not(:disabled):not([aria-disabled='true']) {
   transform: none;
-}
-
-/* An answered Notify card collapses and the cards below slide
-   up, so the list doesn't jump under the pointer. A blurred window and reduced
-   motion still close it instantly. */
-.pane-notify-collapse {
-  transition: grid-template-rows var(--duration-reveal) var(--ease-out-strong), opacity var(--duration-reveal) var(--ease-out-strong) !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pane-notify-collapse { transition: none !important; }
 }
 
 .animate-dropdown-enter,

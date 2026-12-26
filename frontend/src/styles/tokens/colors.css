@@ -8,30 +8,17 @@
   /* A loading screen's bones, drawn on the device's black screen. */
   --color-device-bone: rgb(255 255 255 / 0.14);
   /* Primitive Colors - Based on Tailwind's Default Palette */
-  --gray-50: rgb(249 250 251);
-  --gray-100: rgb(243 244 246);
-  --gray-200: rgb(229 231 235);
-  --gray-300: rgb(209 213 219);
-  --gray-400: rgb(156 163 175);
   --gray-500: rgb(107 114 128);
   --gray-600: rgb(75 85 99);
   --gray-700: rgb(55 65 81);
   --gray-800: rgb(31 41 55);
   --gray-900: rgb(17 24 39);
 
-  --blue-50: rgb(239 246 255);
   --blue-100: rgb(219 234 254);
   --blue-200: rgb(191 219 254);
-  --blue-300: rgb(147 197 253);
-  --blue-400: rgb(96 165 250);
   --blue-500: rgb(59 130 246);
   --blue-600: rgb(37 99 235);
   --blue-700: rgb(29 78 216);
-
-  --green-500: rgb(34 197 94);
-  --amber-500: rgb(245 158 11);
-  --red-500: rgb(239 68 68);
-  --red-600: rgb(220 38 38);
 
   /* Brand colors */
   --discord-primary: #5865F2;
@@ -55,7 +42,6 @@
   --gh-light-300: rgb(178 186 194);  /* Muted border */
 
   /* Dusk primitives — cool navy-gray ramp */
-  --dusk-950: #0b1120;
   --dusk-900: #111827;
   --dusk-850: #1e293b;
   --dusk-800: #1f2937;
@@ -64,7 +50,6 @@
   --dusk-500: #6b7280;
   --dusk-400: #9ca3af;
   --dusk-300: #d1d5db;
-  --dusk-200: #e5e7eb;
   --dusk-100: #f3f4f6;
 
   /* Forge primitives — IntelliJ New UI gray ramp */
@@ -75,52 +60,19 @@
   --forge-gray5: #4E5157;
   --forge-gray6: #5A5D63;
   --forge-gray7: #6F737A;
-  --forge-gray8: #868A91;
   --forge-gray9: #9DA0A8;
-  --forge-gray10: #B4B8BF;
   --forge-gray11: #CED0D6;
   --forge-gray12: #DFE1E5;
 
   /* Forge blue accent ramp */
-  --forge-blue1: #25324D;
-  --forge-blue2: #2E436E;
   --forge-blue6: #3574F0;
   --forge-blue7: #467FF2;
   --forge-blue8: #548AF7;
   --forge-blue9: #6B9BFA;
   --forge-blue10: #83ACFC;
 
-  /* Ember primitives — warm graphite and copper */
-  --ember-950: #120e0c;
-  --ember-900: #1a1411;
-  --ember-850: #221a17;
-  --ember-800: #2b211d;
-  --ember-700: #382b26;
-  --ember-600: #4a3932;
-  --ember-500: #6b5448;
-  --ember-400: #9d8273;
-  --ember-300: #ccb8ac;
-  --ember-200: #e7dad2;
-  --ember-100: #f7efea;
-  --ember-accent-500: #d97757;
-  --ember-accent-400: #e7926f;
-  --ember-accent-300: #f2ab86;
-
   /* Aurora primitives — midnight teal and ice */
-  --aurora-950: #061218;
-  --aurora-900: #0a1a22;
-  --aurora-850: #0d2530;
-  --aurora-800: #123240;
-  --aurora-700: #194759;
-  --aurora-600: #215f74;
-  --aurora-500: #2c8398;
-  --aurora-400: #53b6c9;
-  --aurora-300: #8bd8e4;
-  --aurora-200: #bfeef4;
-  --aurora-100: #e9fbfd;
-  --aurora-accent-500: #38bdf8;
   --aurora-accent-400: #67e8f9;
-  --aurora-accent-300: #a5f3fc;
 
   /* Night Owl primitives — warm rose-tinted ramp (3/4/5 intentionally skipped, matching Forge blue ramp) */
   --owl-950: #0a0607;
@@ -136,13 +88,10 @@
   --owl-100: #e8cdd0;
 
   /* Night Owl rose accent ramp (3/4/5 intentionally skipped) */
-  --owl-rose1: #2a0f14;
-  --owl-rose2: #3d1520;
   --owl-rose6: #c45c5c;
   --owl-rose7: #cf6d6d;
   --owl-rose8: #d88080;
   --owl-rose9: #e09494;
-  --owl-rose10: #e8abab;
 
   /* Terracotta primitives — warm dusty earth-tone ramp */
   --terra-950: #0c0806;
@@ -162,7 +111,6 @@
   --terra-accent7: #cc7d5e;
   --terra-accent8: #d68e6e;
   --terra-accent9: #dea080;
-  --terra-accent10: #e6b498;
 
   /* Synthwave primitives — synthwave ramp */
   --syn-100: #f1eafc;
@@ -437,7 +385,6 @@
   --okabe-green-lift: #31b588;
   --okabe-blue-lift: #2a81c3;
   --okabe-sky-lift: #88d5ff;
-  --okabe-orange-bright: #f2b93f;
   --okabe-sky-bright: #b3e2fb;
   --okabe-green-bright: #5ad4a8;
   --okabe-yellow-bright: #f6ed7e;
