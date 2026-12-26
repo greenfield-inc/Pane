@@ -20,7 +20,6 @@ export interface NoteContext {
   notesEnabled?: boolean;
 }
 export interface NoteExportResult { agent: string; path: string; error?: string }
-export interface NoteSaveResult { note: Note; exports: NoteExportResult[] }
 export interface NoteMutation {
   action: 'create' | 'save' | 'move' | 'remove' | 'retry';
   scope?: NoteScope; note?: Note; title?: string; id?: string; revision?: number;

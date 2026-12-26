@@ -4,16 +4,12 @@ import type { ColorValue, ViewProps } from 'react-native';
 
 interface PaneGlassNativeModule {
   available: boolean;
-  liquid: boolean;
 }
 
 const native = requireOptionalNativeModule<PaneGlassNativeModule>('PaneGlass');
 
 /** True in iOS builds that include the module (not Android, Expo Go, or runtime 1.x builds before it). */
 export const glassAvailable = native?.available ?? false;
-
-/** True where the system has Liquid Glass (iOS 26 and later); older iOS gets a system blur. */
-export const liquidGlass = native?.liquid ?? false;
 
 export interface NativeGlassProps extends ViewProps {
   /** `clear` is more see-through; only Liquid Glass tells them apart. Default `regular`. */

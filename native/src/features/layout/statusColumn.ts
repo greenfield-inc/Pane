@@ -137,9 +137,3 @@ export function placeStripMenu(windowHeight: number, source: StripSource, height
 
 /** A strip menu row's least height: the system menu's 44pt row. */
 export const STRIP_MENU_ROW = 44;
-
-/** A badge shows at most two digits. */
-export function badgeCount(count: number): string | undefined {
-  if (count <= 0) return undefined;
-  return count > 99 ? '99+' : String(count);
-}

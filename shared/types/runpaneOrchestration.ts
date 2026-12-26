@@ -503,10 +503,6 @@ export type RunpaneRepoSettingField = keyof RunpaneRepoSettingsUpdate;
 /** The settings stored as one nullable text column each. */
 export type RunpaneRepoTextSettingField = Exclude<RunpaneRepoSettingField, 'envVars'>;
 
-export interface RunpaneRepoGetRequest {
-  repo?: RunpaneRepoSelector;
-}
-
 export interface RunpaneRepoGetResult {
   ok: true;
   repo: RunpaneRepoSummary;
@@ -1758,11 +1754,6 @@ export interface RunpaneInboxItem {
   toldAt?: string;
 }
 
-export interface RunpaneInboxListRequest {
-  /** Session id or exact name. */
-  session: string;
-}
-
 /** An answer to one of the Session's workers, kept 7 days so its D-n can be recorded. */
 export interface RunpaneInboxAnswer {
   id: string;
@@ -1789,16 +1780,6 @@ export interface RunpaneInboxListResult {
   items: RunpaneInboxItem[];
   /** Absent from an older Pane. */
   answers?: RunpaneInboxAnswer[];
-}
-
-export interface RunpaneInboxAckRequest {
-  /** Records this D-n on each item (`--decision`). */
-  decision?: string;
-  /** Item ids to clear. */
-  ids?: string[];
-  /** Session id or exact name; with `all`, clears every item of that Session. */
-  session?: string;
-  all?: boolean;
 }
 
 export interface RunpaneInboxAckResult {

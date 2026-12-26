@@ -303,6 +303,3 @@ export interface MachineHealthCard {
   /** The prompt "Ask an agent" sends to Pane Chat. */
   agentPrompt: string;
 }
-
-/** Sent to this machine's screens to open a view: Resources (on a machine) or Pane Chat. */
-export const MACHINE_HEALTH_NAVIGATE_EVENT = 'resource-monitor:navigate';
