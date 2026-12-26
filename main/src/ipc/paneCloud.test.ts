@@ -45,7 +45,7 @@ it('changes, signs in or out and deletes for the owner’s own window alone', as
   }
 });
 
-it('reads saved Sessions for this computer’s own window alone, never for an agent, a phone, a teammate or another computer', async () => {
+it('reads saved Sessions for the owner’s own window alone, never for an agent, a phone or a teammate', async () => {
   const registry = setup();
   const ids = { organization: 'acme', session: 'pay' };
   const requests = [
@@ -53,8 +53,9 @@ it('reads saved Sessions for this computer’s own window alone, never for an ag
     [PANE_CLOUD_CHANNELS.messages, { ...ids, conversation: 'lead', from: 0, limit: 10 }], [PANE_CLOUD_CHANNELS.file, { ...ids, file: { id: 'plan', path: 'plan.md', size: 1 } }],
   ] as const;
   for (const [channel, ...args] of requests) {
-    const others = [registry.invokeConnected(channel, args, signal, agent), registry.invokeConnected(channel, args, signal), registry.invokeRemote(channel, args), registry.invokeRemote(channel, args, { owner: 'own' })];
-    for (const answer of others) expect(await answer).toMatchObject({ success: false, code: 'ERR_PANE_CLOUD_LOCAL_ONLY' });
+    const others = [registry.invokeConnected(channel, args, signal, agent), registry.invokeConnected(channel, args, signal), registry.invokeRemote(channel, args), 
+      registry.invokeRemote(channel, args, { teammate: 'omar@example.com' }), registry.invokeRemote(channel, args, { owner: 'own', caller: agent })];
+    for (const answer of others) expect(await answer).toMatchObject({ success: false, code: 'ERR_PANE_CLOUD_OWNER' });
     // The switch is off here, so the window's own request gets that far and no further.
     expect(await registry.invoke(channel, args)).toMatchObject({ success: false, code: 'ERR_PANE_CLOUD_OFF' });
   }

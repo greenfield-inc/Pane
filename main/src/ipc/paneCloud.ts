@@ -1,5 +1,5 @@
 import type { IpcMain } from 'electron';
-import { isRemotePaneCommand, ownersWindowCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { ownersWindowCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import {
@@ -19,9 +19,9 @@ export function registerPaneCloudHandlers(ipcMain: IpcMain, services: AppService
   const cloud = startPaneCloud(services);
   if (!cloud) return;
   cloud.on('changed', () => getPaneEventSink().send(PANE_CLOUD_CHANGED_EVENT));
-  /** Starting to save, signing in or out and deleting are the owner's, in Pane's window. */
+  /** Starting to save, signing in or out, deleting and reading what was saved are the owner's, in Pane's window. */
   const owners = () => {
-    if (!ownersWindowCaller()) throw new PaneError('ERR_PANE_CLOUD_OWNER', 'Only this computer’s owner can change Pane Cloud, in Pane’s own window. Nothing was changed.', 'Ask them to do it in Pane.');
+    if (!ownersWindowCaller()) throw new PaneError('ERR_PANE_CLOUD_OWNER', 'Only this computer’s owner can use Pane Cloud, in Pane’s own window. Nothing was read or changed.', 'Ask them to do it in Pane.');
   };
   const register = (channel: string, handler: (...args: PaneCommandValue[]) => object | Promise<object>) => {
     commandRegistry.register(channel, async (...args: PaneCommandValue[]) => {
@@ -49,7 +49,7 @@ export function registerPaneCloudHandlers(ipcMain: IpcMain, services: AppService
   // Everyone an organization lets in signs in on their own computer: this one's sign-in reads for nobody else.
   const saved = new SavedSessionReader(cloud);
   const registerRead = (channel: string, read: (request: PaneCommandValue) => Promise<object>) => register(channel, request => {
-    if (isRemotePaneCommand() || !ownersWindowCaller()) throw new PaneError('ERR_PANE_CLOUD_LOCAL_ONLY', 'Saved Sessions can be read only in Pane’s own window, on the computer that is signed in.', 'Open the organization’s page in Pane there.');
+    owners();
     return read(request);
   });
   registerRead(PANE_CLOUD_CHANNELS.sessions, request => saved.sessions(decodeBoundary(request, savedSessionsRequest)));

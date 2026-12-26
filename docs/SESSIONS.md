@@ -1426,8 +1426,8 @@ computer. One search covers conversations and files: every word has to match, an
 matching line shows under the name. A Session opens read only, at the match when you
 searched, with its agents to pick from and its files. You can delete a Session of
 yours there, for everyone. Pane reads with this computer's sign-in and keeps nothing
-it read. It answers only Pane's own window on this computer (`ERR_PANE_CLOUD_LOCAL_ONLY`),
-so the rows are hidden while you look at another computer. What others wrote is shown
+it read. Only the owner can read, in Pane's own window, as for the changes above; the
+rows are hidden while the window shows another computer. What others wrote is shown
 as text: pictures it names on the web aren't loaded, and a saved HTML file opens
 with its scripts and network off.
 
