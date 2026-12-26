@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronRight, Globe, Plug } from 'lucide-react';
 import type { ListeningPortsSnapshot } from '../../../../../shared/types/listeningPorts';
@@ -43,17 +43,40 @@ interface AddressFieldProps {
 /** Below this the list takes the bar's width instead of the field's. */
 const LIST_MIN_WIDTH = 300;
 
+/** How long a list stays as it is before a press on it counts: past its fade in, and a double click's second press. */
+const SETTLE_MS = 250;
+
+/**
+ * Handlers for a list whose rows replace the page: only a press that starts on it once it has settled
+ * counts. `layout` changes whenever its rows appear, move or go.
+ */
+function useMeantPress(layout: string) {
+  const changedAt = useRef(0);
+  const meant = useRef(false);
+  useLayoutEffect(() => { changedAt.current = performance.now(); }, [layout]);
+  return {
+    onPointerDownCapture: () => { meant.current = performance.now() - changedAt.current >= SETTLE_MS; },
+    // A key's click has no detail.
+    onClickCapture: (event: MouseEvent) => { if (event.detail > 0 && !meant.current) event.stopPropagation(); },
+    // Enter still held from the step before.
+    onKeyDownCapture: (event: KeyboardEvent) => { if (event.repeat && event.key === 'Enter') event.preventDefault(); },
+  };
+}
+
+const rowsOf = (ports?: PagePorts) => ports?.snapshot?.ports.map(port => `${port.port}${port.kind}`).join() ?? '';
+
 /** The Ports list one step into a menu: it takes the focus of the row that opened it. */
 export function PortsStep({ ports, address }: { ports: PagePorts; address: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { (ref.current?.querySelector('button') ?? ref.current)?.focus(); }, []);
   const { onListed } = ports;
+  const meantPress = useMeantPress(rowsOf(ports));
   useEffect(() => {
     onListed(true);
     return () => onListed(false);
   }, [onListed]);
   return (
-    <div ref={ref} tabIndex={-1} aria-label={`Listening ports on ${ports.where}`} role="group" className="focus:outline-none">
+    <div ref={ref} {...meantPress} tabIndex={-1} aria-label={`Listening ports on ${ports.where}`} role="group" className="focus:outline-none">
       <PortsList snapshot={ports.snapshot} currentPort={loopbackPortOf(address)} canOpen={ports.canOpen} onOpen={ports.onOpen} />
     </div>
   );
@@ -77,6 +100,7 @@ export function AddressField({ shown, address, placeholder, invalid, onNavigate,
   // A tab with no page lists the ports in its page area.
   const listOpen = editing && ports !== undefined && address !== '';
   const list = useGlassExit(listOpen, listRef);
+  const meantPress = useMeantPress(`${listOpen} ${Object.values(place).join()} ${rowsOf(ports)}`);
   if (editing && !shown) setEditing(false);
   const resting = !editing && address !== '';
 
@@ -248,6 +272,7 @@ export function AddressField({ shown, address, placeholder, invalid, onNavigate,
       {list.shown && ports && createPortal(
         <div
           ref={listRef}
+          {...meantPress}
           data-state={list.closing ? 'closed' : 'open'}
           aria-hidden={list.closing || undefined}
           inert={list.closing}

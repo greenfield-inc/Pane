@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { evaluateInMain, isolatedPane, launchIsolated, runpane, type IsolatedPane } from './isolatedPane';
 
 // An agent driving a browser tab in a split never takes the person's typing: whatever the agent
@@ -449,6 +450,32 @@ test('an agent driving a browser tab beside the person never takes their typing 
     });
     await page.waitForTimeout(500);
     await expect.soft(list).toHaveCount(0);
+
+    // J10: a file replaced by an address where nothing listens comes back with Back, and with "Go back to".
+    const closed = await serve();
+    await new Promise(resolve => closed.server.close(resolve));
+    const doc = path.join(repo, 'plan.html');
+    writeFileSync(doc, '<!doctype html><title>Plan</title>The plan');
+    const docUrl = pathToFileURL(doc).href;
+    const tabPage = page.locator(`[data-browser-page="${second.tab}"]`);
+    const goBackTo = tabPage.getByRole('button', { name: 'Go back to plan.html' });
+    const shownDoc = async () => (await browser(pane, agent, 'evaluate', [...shown, '--expression', 'document.body.innerText'])).value;
+    const goTo = async (url: string) => { await address.click(); await address.fill(url); await page.keyboard.press('Enter'); };
+    await goTo(docUrl);
+    await expect.poll(shownDoc).toBe('The plan');
+    // The tab saves the pages it reaches 2 s later; each step runs past that.
+    await page.waitForTimeout(3_000);
+    for (const back of [tabPage.getByTitle('Back', { exact: true }), goBackTo]) {
+      await goTo(`${closed.origin}/`);
+      await expect(goBackTo).toBeVisible();
+      await page.waitForTimeout(3_000);
+      await shot(page, 'j10-failed-load');
+      await back.click();
+      await page.waitForTimeout(3_000);
+      await expect.soft(address).toHaveValue(docUrl);
+      expect.soft(await shownDoc()).toBe('The plan');
+      await expect.soft(goBackTo).toHaveCount(0);
+    }
   } finally {
     for (const child of waiting) child.kill();
     await app.close().catch(() => undefined);

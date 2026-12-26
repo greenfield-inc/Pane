@@ -62,6 +62,8 @@ export interface PortsTest {
   viewedLive: number;
   /** Files the editor was asked to open. */
   openedInEditor: string[];
+  /** The page addresses the tab saved, in order. */
+  savedPages: string[];
   /** Main's answer when a page took focus: false when an agent's click moved it there. */
   pageKeepsFocus: boolean;
   /** Shows the tab, or hides it as BrowserLayer does when another tab is in front. */
@@ -123,6 +125,7 @@ const portsTest: PortsTest = {
   sentToHost: [],
   viewedLive: 0,
   openedInEditor: [],
+  savedPages: [],
   pageKeepsFocus: true,
   showTab: shown => render(shown),
   listensTo: (webview, type) => (webviewListeners.get(webview)?.get(type) ?? 0) > 0,
@@ -135,6 +138,12 @@ const hostView: BrowserTabView = { version: 1, url, title: 'Shop', loading: fals
 
 Object.assign(window, {
   portsTest,
+  electron: {
+    invoke: async (channel: string, _panelId: string, update: { state: { customState: { currentUrl: string } } }) => {
+      if (channel === 'panels:update') portsTest.savedPages.push(update.state.customState.currentUrl);
+      return { success: true };
+    },
+  },
   electronAPI: {
     openExternal: async (target: string) => {
       portsTest.openedExternally.push(target);

@@ -4,6 +4,8 @@ import type { ToolPanel, BrowserPanelState } from '../../../../../shared/types/p
 import { panelApi } from '../../../services/panelApi';
 import { usePanelStore } from '../../../stores/panelStore';
 import { useResizable } from '../../../hooks/useResizable';
+import type { ListeningPortsSnapshot } from '../../../../../shared/types/listeningPorts';
+import { restingAddress } from './restingAddress';
 import { normalizeUrl, WEBVIEW_ALLOW_POPUPS, webviewPartition } from './browserUrl';
 import { BROWSER_NAVIGATE_EVENT, browserPageFor, browserPagePhase, browserPageReducer, isSavedUrlRequest, navigateRequestAction, saveAnswered, worktreeFileOf, type BrowserNavigateRequest, type PendingSaves } from './browserNavigation';
 import { useSessionStore } from '../../../stores/sessionStore';
@@ -61,6 +63,9 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   // A host's file page is copied over the relay first, so a click can take seconds; further clicks wait for it.
   const [openingExternally, setOpeningExternally] = useState(false);
   const [urlError, setUrlError] = useState('');
+  // The last page that loaded, while the tab shows one that didn't.
+  const [goBackTo, setGoBackTo] = useState<string | null>(null);
+  const lastLoadedRef = useRef<string | null>(null);
   const [refusals, setRefusals] = useState<FileRefusal[]>([]);
   const [notices, setNotices] = useState<ShownTabNotice[]>([]);
   // Pages whose sign-in line the person dismissed or used: a repeat refusal stays quiet until the page loads again.
@@ -479,7 +484,20 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     return () => observer.disconnect();
   }, [devToolsOpen, menuOpen]);
 
-  const openPort = (port: number) => navigateTo(`http://localhost:${port}`);
+  // The list may be a minute old: a port that has stopped since must not replace the page.
+  const openPort = async (port: number) => {
+    const before = [sourceUrlRef.current, lastNavigationUrlRef.current].join();
+    const now: ListeningPortsSnapshot | null = await window.electronAPI.invoke('ports:list').catch(() => null);
+    // The tab went elsewhere meanwhile.
+    if ([sourceUrlRef.current, lastNavigationUrlRef.current].join() !== before) return;
+    if (!now || now.unsupportedHost || now.ports.some(listed => listed.port === port)) navigateTo(`http://localhost:${port}`);
+    else setUrlError(`Nothing is listening on port ${port} any more.`);
+  };
+  const goBack = (loaded: string) => {
+    // The tab isn't showing that page now, so this is a new load even when its src still names it.
+    lastNavigationUrlRef.current = undefined;
+    navigateTo(loaded);
+  };
 
   // The address this computer opens the page at, so it works pasted into a browser here.
   const copyText = () => webviewRef.current?.getURL() || (target.kind === 'load' ? target.url : url);
@@ -549,6 +567,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       pendingLoadRef.current = null;
       if (currentUrl && currentUrl !== 'about:blank') {
         lastNavigationUrlRef.current = currentUrl;
+        lastLoadedRef.current = currentUrl;
         setShownUrl(currentUrl);
         setAddress(currentUrl);
         // A remote desktop's copy keeps its navigations (links, redirects to its own sign-in page) to
@@ -564,6 +583,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     // A new document drops the previous page's load errors.
     const onDidNavigateDocument = () => {
       setUrlError('');
+      setGoBackTo(null);
       setRefusals([]);
       // A sign-in line belongs to the page it offers; a new page starts without it.
       signInsHandledRef.current.clear();
@@ -573,8 +593,16 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     const onDidFailLoad = (event: Electron.DidFailLoadEvent) => {
       if (!event.isMainFrame || event.errorCode === -3) return;
       // A failed load sends no did-navigate, but the tab now shows its address.
-      setShownUrl(toHostUrlRef.current(webview.getURL()));
+      const failed = toHostUrlRef.current(webview.getURL());
+      setShownUrl(failed);
       setIsLoading(false);
+      const loaded = lastLoadedRef.current;
+      if (loaded && loaded !== failed) {
+        setGoBackTo(loaded);
+        // A restart must not bring the dead page back. A remote desktop's own navigations are never saved.
+        if (remoteModeRef.current) clearTimeout(persistTimeoutRef.current);
+        else persistState(loaded);
+      }
       setUrlError(`Unable to load this page: ${event.errorDescription}`);
     };
     const onDidStopLoading = () => {
@@ -796,6 +824,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       {urlError && (
         <div className="text-xs text-red-500 px-2 py-1 bg-bg-primary border-b border-border-primary">
           {urlError}
+          {goBackTo && <button type="button" className="ml-1.5 font-medium text-interactive hover:underline" onClick={() => goBack(goBackTo)}>Go back to {Object.values(restingAddress(goBackTo)).join('')}</button>}
         </div>
       )}
       {refusals.length > 0 && <RefusedFilesNotice refusals={refusals} onDismiss={() => setRefusals([])} />}
