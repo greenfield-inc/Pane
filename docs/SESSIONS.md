@@ -149,9 +149,9 @@ logo for the agent on its own and for older Sessions; another agent's initial).
 A profile's SVG photo replaces the initials: yours, set in the Profiles tab
 (kept by Agent Farm in `<PANE_DIR>/agent-farm/profile-overrides/`), else the
 one its plugin ships. A Session with Panes shows its expand chevron in the avatar's place on hover or
-keyboard focus. The approvals count (or Pane count) keeps one column on the right,
-even when empty, with the changed-profile dot in its own place just before it; while
-the Session works, a grey spinner sits to their left. In All machines, Session and Pane rows
+keyboard focus. The approvals count (or Pane count) sits on the right, in one
+column from row to row, with the changed-profile dot just before it; while
+the Session works, a grey spinner sits to their left. A mark that shows nothing takes no space. In All machines, Session and Pane rows
 have no bar of their machine's colour: each ends with the machine's mark, and
 the row's actions take the mark's place on hover.
 With Profiles off, New, the `+` and the rows are as described below.

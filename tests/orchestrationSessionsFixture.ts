@@ -626,15 +626,21 @@ export async function sessionRowParts(row: Locator): Promise<Record<string, Json
   });
 }
 
-/** Where each Session row's changed-profile dot and count sit: their centres, measured from the first row's left edge. */
-export async function rowMarkColumns(rows: Locator): Promise<{ dots: number[]; counts: number[] }> {
+/** Where each Session row's changed-profile dot (beside a count, or on a row without one) and count sit: their centres, measured from the first row's left edge. */
+export async function rowMarkColumns(rows: Locator): Promise<{ dots: number[]; dotsAlone: number[]; counts: number[] }> {
   return rows.evaluateAll(elements => {
     const left = elements[0].getBoundingClientRect().x;
-    const centres = (selector: string) => elements.flatMap(row => [...row.querySelectorAll(selector)]).map(mark => {
+    const centres = (selector: string, within = elements) => within.flatMap(row => [...row.querySelectorAll(selector)]).map(mark => {
       const { x, width } = mark.getBoundingClientRect();
       return Math.round((x + width / 2 - left) * 10) / 10;
     });
-    return { dots: centres('[data-testid="session-profile-changed"]'), counts: centres('[data-testid="session-approvals-slot"] > *') };
+    const count = '[data-testid="session-approvals-slot"] > *';
+    const dot = '[data-testid="session-profile-changed"]';
+    return {
+      dots: centres(dot, elements.filter(row => row.querySelector(count))),
+      dotsAlone: centres(dot, elements.filter(row => !row.querySelector(count))),
+      counts: centres(count),
+    };
   });
 }
 
