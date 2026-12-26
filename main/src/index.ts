@@ -201,6 +201,7 @@ import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_N
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
 import { hardenWebviewPreferences } from './services/webviewPreferences';
+import { keepOwnPage, OWN_WINDOW_PREFERENCES, withoutQueryOrHash } from './services/ownWindow';
 import { approvalPagePreferences, confineApprovalPage, isApprovalPageWebview } from './services/approvalPageRules';
 import { approvalPageSession, registerApprovalPageIpc } from './services/approvalPageSession';
 import { closeInlineDevTools, openInlineDevTools, resizeInlineDevTools } from './services/browser/browserPanelHost';
@@ -523,8 +524,6 @@ async function markAgentsInterrupted(): Promise<Map<string, string[]>> {
   return interrupted;
 }
 
-const withoutQueryOrHash = (url: string): string => url.split(/[?#]/u)[0];
-
 /** "Quit and stop agents" from the sidebar. A page a link opened in Pane's window, or a frame in it, can't end agents. */
 function quitFromSidebar(event: Electron.IpcMainInvokeEvent): void {
   const frame = event.senderFrame;
@@ -773,6 +772,7 @@ async function createWindow() {
     show: false,
     backgroundColor: launchIntro.backgroundColor ?? appearanceOptions.backgroundColor,
     webPreferences: {
+      ...OWN_WINDOW_PREFERENCES,
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -807,6 +807,7 @@ async function createWindow() {
   const win = new BrowserWindow(mainWindowOptions);
   const launchInBackground = startsInBackground(getAppDirectory());
   mainWindow = win;
+  keepOwnPage(win.webContents, openExternalUrl);
   win.webContents.once('did-navigate', (_event, url) => { paneDocument = withoutQueryOrHash(url); });
   resumeHostingPages();
   ensureNativeThemeForwarding(() => mainWindow);
@@ -1213,17 +1214,6 @@ async function createWindow() {
   // Always apply the configured scale. Chromium can retain a zoom level for
   // this origin across windows, including when the configured scale is 1x.
   mainWindow.webContents.setZoomFactor(configManager.getConfig().uiScale ?? 1);
-
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('about:')) {
-      return { action: 'deny' };
-    }
-
-    void openExternalUrl(url).catch((error) => {
-      console.error('Failed to open external URL from window.open:', error);
-    });
-    return { action: 'deny' };
-  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;

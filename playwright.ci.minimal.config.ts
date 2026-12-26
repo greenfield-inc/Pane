@@ -60,6 +60,7 @@ const BROWSER_SPECS = [
   'main-repo-push.spec.ts',
   'mermaid-preview.spec.ts',
   'mission-control.spec.ts',
+  'notebook-preview.spec.ts',
   'motion-remote.spec.ts',
   'motion.spec.ts',
   'narrow-widths.spec.ts',
