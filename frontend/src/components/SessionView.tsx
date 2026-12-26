@@ -54,7 +54,8 @@ import {
   addPanelToGroup,
   applyPanelReplacements,
   placeCreatedPanel,
-  showPanelInSplit,
+  showPageBeside,
+  showWaitingPages,
   findGroup,
   primaryGroup,
   allGroups,
@@ -398,12 +399,12 @@ export const SessionView = memo(() => {
           fallbackActiveId,
         );
         // Agent pages this desktop has never placed (opened while it showed
-        // something else) go beside the primary group, inactive. Tabs already
-        // in its remembered layout keep their place.
+        // something else) go beside the primary group; those the agent asked
+        // to show come forward there.
         const { layout: reconciledLayout } = reconcileLayout(base, liveIdsNow, splitIdsNow);
-        const layout = fallbackActiveId
+        const layout = showWaitingPages(fallbackActiveId
           ? activatePanelInLayout(reconciledLayout, fallbackActiveId)
-          : reconciledLayout;
+          : reconciledLayout, nowPanels.filter(p => liveIdsNow.includes(p.id)));
         const focusedGroupId = layout.focusedGroupId && findGroup(layout.root, layout.focusedGroupId)
           ? layout.focusedGroupId
           : primaryGroup(layout.root).id;
@@ -544,13 +545,13 @@ export const SessionView = memo(() => {
       return;
     }
     if (isInspectorPanelType(panel.type)) return;
+    if (activationRequest.placement === 'split') {
+      applyLayout(sid, showPageBeside(current, panel));
+      return;
+    }
     const focusedGid = store.focusedGroupIds[sid];
     const group = (focusedGid && findGroup(current.root, focusedGid)) || primaryGroup(current.root);
-    // A split request also moves a tab out of the primary group.
-    const root = activationRequest.placement === 'split'
-      ? showPanelInSplit(current.root, panel.id)
-      : addPanelToGroup(current.root, group.id, panel.id);
-    applyLayout(sid, activatePanelInLayout({ ...current, root }, panel.id));
+    applyLayout(sid, activatePanelInLayout({ ...current, root: addPanelToGroup(current.root, group.id, panel.id) }, panel.id));
   }, [activationRequest, panelLoadReady, applyLayout]);
 
   // Get panels for current session with memoization

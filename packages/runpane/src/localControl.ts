@@ -3657,7 +3657,7 @@ export async function runPanelsOpen(parsed: ParsedArgs): Promise<number> {
     printJson(result);
   } else {
     const target = result.url ?? result.filePath ?? result.title;
-    console.log(`${result.reused ? 'Reused' : 'Opened'} ${result.type} panel ${result.panelId} in pane ${result.paneId} (${result.placement}): ${target}`);
+    console.log(`${result.reused ? 'Reused' : 'Opened'} ${result.type} panel ${result.panelId} in pane ${result.paneId} (${result.placement}, ${parsed.noFocus ? 'not selected' : 'selected'}; Pane can't tell whether it is on screen): ${target}`);
   }
 
   return 0;

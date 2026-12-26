@@ -2312,21 +2312,23 @@ test('dragging a Session tab to the stage edge opens a split beside the conversa
   await expect(groupStrips.nth(1).getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true');
 });
 
-/** As the host does when an agent opens a page: the tab is created, then brought forward. */
-async function openAgentPage(page: Page, sessionKey: string, id: string, title: string): Promise<void> {
-  await page.evaluate(({ sessionKey, id, title }) => {
+let agentPagesShown = 0;
+/** As the host does when an agent opens a page (or opens it again): the tab is saved, then brought forward unless it asked for `--no-focus`. */
+async function openAgentPage(page: Page, sessionKey: string, id: string, title: string, { placement = 'split', again = false, focus = true }: { placement?: 'split' | 'tab'; again?: boolean; focus?: boolean } = {}): Promise<void> {
+  const shownAt = focus && placement === 'split' ? new Date(Date.UTC(2026, 0, 1) + ++agentPagesShown).toISOString() : undefined;
+  await page.evaluate(({ sessionKey, id, title, placement, again, focus, shownAt }) => {
     // SAFETY: installElectronApiMock adds these controls before the app loads.
-    const mockWindow = window as typeof window & { __paneTestElectronMock: { emitPanelCreated: (panel: ToolPanel) => void; emitPanelActivation: (request: PanelActivationRequest) => void } };
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { emitPanelCreated: (panel: ToolPanel) => void; emitPanelUpdated: (panel: ToolPanel) => void; emitPanelActivation: (request: PanelActivationRequest) => void } };
     const mock = mockWindow.__paneTestElectronMock;
     const now = new Date(0).toISOString();
     const sessionId = `__orchestration_session_${sessionKey}terminal__`;
-    mock.emitPanelCreated({
+    (again ? mock.emitPanelUpdated : mock.emitPanelCreated)({
       id, sessionId, type: 'browser', title,
-      state: { isActive: true, hasBeenViewed: false, customState: { currentUrl: 'about:blank' } },
-      metadata: { createdAt: now, lastActiveAt: now, position: 5, openPlacement: 'split' },
+      state: { isActive: focus, hasBeenViewed: false, customState: { currentUrl: 'about:blank' } },
+      metadata: { createdAt: now, lastActiveAt: now, position: 5, openPlacement: placement, shownAt },
     });
-    mock.emitPanelActivation({ sessionId, panelId: id, placement: 'split' });
-  }, { sessionKey, id, title });
+    if (focus) mock.emitPanelActivation({ sessionId, panelId: id, placement });
+  }, { sessionKey, id, title, placement, again, focus, shownAt });
 }
 
 test('a split open in one Session holds in another, empty, so the chat stays put until the person closes it', async ({ page }, testInfo) => {
@@ -3439,6 +3441,61 @@ test('a page an agent opens while you are in another Session lands beside the co
   expect(await tabNames(groupStrips.nth(1))).toEqual(['report.html']);
   // The conversation keeps the focus this desktop remembered.
   await expect.poll(() => rememberedFocusedGroup(page, '__orchestration_session_awayterminal__')).toEqual(['__orchestration_panel_away_claude']);
+});
+
+test('a page an agent opens or reopens while you are away is the selected tab on the right when you return, and the keys stay in the chat', async ({ page }) => {
+  await installSessionsFixture(page, [
+    sessionFixture('away', 'Away demo', '', '', '2026-09-16T12:00:00.000Z'),
+    sessionFixture('elsewhere', 'Elsewhere', '', '', '2026-09-16T12:01:00.000Z'),
+  ], [], { rememberPaneLayouts: true, initialConfig: { todosEnabled: false } });
+  await gotoApp(page);
+  const strips = page.locator('.panel-group-tab-bar');
+  const right = strips.nth(1);
+  const selected = (name: string) => expect(right.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
+  const visit = async (key: string, heading: string) => {
+    await page.getByTestId(`orchestration-session-${key}`).click();
+    await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeAttached();
+  };
+  const awayWhile = async (open: () => Promise<void>) => {
+    await visit('elsewhere', 'Elsewhere');
+    await open();
+    await visit('away', 'Away demo');
+  };
+  await visit('away', 'Away demo');
+  const chat = page.locator('[data-panel-group-id] .xterm-helper-textarea').first();
+  await openAgentPage(page, 'away', 'plan-page', 'plan.html');
+  await selected('plan.html');
+
+  // A new page is in front of the one that was there.
+  await awayWhile(() => openAgentPage(page, 'away', 'report-page', 'report.html'));
+  await selected('report.html');
+  await expect(chat).toBeFocused();
+  // One that was behind comes forward when it is opened again.
+  await awayWhile(() => openAgentPage(page, 'away', 'plan-page', 'plan.html', { again: true }));
+  await selected('plan.html');
+  // With --no-focus it waits behind.
+  await awayWhile(() => openAgentPage(page, 'away', 'quiet-page', 'quiet.html', { focus: false }));
+  await selected('plan.html');
+  // What the person selects since then stays selected.
+  await right.getByRole('tab', { name: 'report.html' }).click();
+  await selected('report.html');
+  await awayWhile(async () => {});
+  await selected('report.html');
+  // The side the person closed opens again for a page that is already a tab there.
+  await page.getByRole('button', { name: 'Close split', exact: true }).click();
+  await expect(strips).toHaveCount(0);
+  await awayWhile(() => openAgentPage(page, 'away', 'plan-page', 'plan.html', { again: true }));
+  await selected('plan.html');
+  await expect(chat).toBeFocused();
+  // So does a page the person dragged into the chat's group: it leaves it only once an agent opens it again.
+  const chatStage = await layoutBox(page.locator('[data-panel-group-id]').first());
+  await dragTab(page, right.getByRole('tab', { name: 'plan.html' }), [{ x: chatStage.x + chatStage.width / 2, y: chatStage.y + chatStage.height / 2 }]);
+  await expect.poll(() => tabNames(strips.nth(0))).toContain('plan.html');
+  await awayWhile(async () => {});
+  await expect.poll(() => tabNames(strips.nth(0))).toContain('plan.html');
+  await awayWhile(() => openAgentPage(page, 'away', 'plan-page', 'plan.html', { again: true }));
+  await selected('plan.html');
+  await expect.poll(async () => (await tabNames(strips.nth(0))).length).toBe(1);
 });
 
 test('reopening a page that sits beside the Session conversation moves it into the split', async ({ page }) => {

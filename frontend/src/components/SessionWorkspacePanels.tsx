@@ -61,7 +61,9 @@ import {
   reconcile,
   removePanelFromLayout,
   restorePanelToLayout,
+  showPageBeside,
   showPanelInSplit,
+  showWaitingPages,
   splitGroup,
   subsetInsertIndex,
   updateSizes,
@@ -442,12 +444,12 @@ export function SessionWorkspacePanels({
       const stage = live
         .filter(panel => isStagePanel(panel, agentPanelIdsRef.current, storedIds));
       // Agent pages this desktop has never placed (opened while it showed
-      // something else) go beside the conversation, inactive. Tabs already in
-      // its remembered layout keep their place.
+      // something else) go beside the conversation, inactive; the effect below
+      // brings forward those the agent asked to show.
       const splitIds = new Set<string>();
       for (const panel of stage) if (panel.metadata?.openPlacement === 'split' || panel.type === 'computer') splitIds.add(panel.id);
       // A layout saved when the Overview was a tab here drops it, and its split with it when it was alone.
-      const reconciled = reconcile(withTodos, [agentPanelId, ...(todosId ? [todosId] : []), ...stage.map(panel => panel.id)], splitIds).layout;
+      const reconciled = reconcile(withTodos, [agentPanelId, ...(todosId ? [todosId] : []), ...stage.map(panel => panel.id)], splitIds, agentPanelId).layout;
       // With Profiles on, a Session whose agent changed (Switch profile to the other agent, T-63) opens on its
       // new agent's tab, not on whatever took the old agent's place. Off, the layout is main's.
       const agentNew = isProfilesEnabled(useConfigStore.getState().config) && stored?.version === 1 && !layoutPanelIds(base).has(agentPanelId);
@@ -486,7 +488,7 @@ export function SessionWorkspacePanels({
       const focused = findGroup(current.root, current.focusedGroupId ?? '') ?? primaryGroup(current.root);
       // Agents open pages and files beside the conversation by default.
       // Another client's new tab never moves this one; activation requests do.
-      const root = placeCreatedPanel(current.root, focused.id, panel);
+      const root = placeCreatedPanel(current.root, focused.id, panel, agentPanelId);
       if (root !== current.root) applyLayout({ ...current, root });
     });
     const updated = events.onPanelUpdated(panel => {
@@ -512,6 +514,21 @@ export function SessionWorkspacePanels({
       activation();
     };
   }, [sessionId, agentPanelId, todosId, freshLayout, applyLayout, commitLayout, holdsSplit, retry]);
+
+  // Puts an agent's page on the right side and opens that side, which `applyLayout` does only for a new or focused tab.
+  const showPages = useCallback((next: SessionPanelLayout) => {
+    if (holdsSplit && rightSplit(next) && useHeldSplitStore.getState().open === false) useHeldSplitStore.getState().setOpen(true);
+    commitLayout(next);
+  }, [holdsSplit, commitLayout]);
+  // Pages agents opened while this desktop showed something else, once the person is here rather than passing by.
+  useLayoutEffect(() => {
+    const store = usePanelStore.getState();
+    const current = store.layouts[sessionId];
+    if (!loaded || show.peeking || !current) return;
+    const placed = layoutPanelIds(current);
+    const next = showWaitingPages(current, (store.panels[sessionId] ?? []).filter(panel => placed.has(panel.id)), agentPanelId);
+    if (next !== current) showPages(next);
+  }, [loaded, show.peeking, sessionId, agentPanelId, showPages]);
 
   const activationRequest = usePanelStore(state => state.activationRequests[sessionId]);
   const dockId = terminal?.id;
@@ -542,13 +559,13 @@ export function SessionWorkspacePanels({
     // A plain shell beside the dock's gets a tab when asked for; it shows nowhere until then.
     const shell = panel.type === 'terminal' && !agentPanelIdsRef.current.has(panel.id);
     if (panel.id !== agentPanelId && !shell && !isStagePanel(panel, agentPanelIdsRef.current, layoutPanelIds(current))) return;
+    if (activationRequest.placement === 'split') {
+      showPages(showPageBeside(current, panel, agentPanelId));
+      return;
+    }
     const focused = findGroup(current.root, current.focusedGroupId ?? '') ?? primaryGroup(current.root);
-    // A split request also moves a tab out of the conversation's group.
-    const root = activationRequest.placement === 'split'
-      ? showPanelInSplit(current.root, panel.id)
-      : addPanelToGroup(current.root, focused.id, panel.id);
-    applyLayout(activatePanelInLayout({ ...current, root }, panel.id));
-  }, [activationRequest, loaded, sessionId, agentPanelId, dockId, todosId, applyLayout, openSidebar, showStage]);
+    applyLayout(activatePanelInLayout({ ...current, root: addPanelToGroup(current.root, focused.id, panel.id) }, panel.id));
+  }, [activationRequest, loaded, sessionId, agentPanelId, dockId, todosId, applyLayout, showPages, openSidebar, showStage]);
 
   // A computer's tab made a small picture leaves its split; clicked, it goes back where it was.
   const returning = useComputerScreens(state => state.returning);
@@ -618,7 +635,7 @@ export function SessionWorkspacePanels({
         const side = !existing && groupId && groupId !== primaryGroup(current.root).id && findGroup(current.root, groupId);
         const root = existing ? current.root
           : side ? movePanel(addPanelToGroup(current.root, side.id, panel.id), panel.id, { groupId: side.id, index: side.panelIds.length })
-          : showPanelInSplit(current.root, panel.id);
+          : showPanelInSplit(current.root, panel.id, agentPanelId);
         const shown = activatePanelInLayout({ ...current, root }, panel.id);
         applyLayout(shown);
         commitLayout({ ...shown, focusedGroupId: current.focusedGroupId });
