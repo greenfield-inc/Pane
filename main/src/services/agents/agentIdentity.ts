@@ -1,7 +1,9 @@
 import { TerminalPanelState } from '../../../../shared/types/panels';
 import type { PaneCommandValue } from '../../daemon/commandRegistry';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
-import { CONFIGURED_AGENT_IDS, configuredAgent } from '../../../../shared/agents';
+import { CONFIGURED_AGENT_IDS, configuredAgent, isConfiguredAgent } from '../../../../shared/agents';
+import { customResumeAgentType, type CustomCommandResume } from '../../../../shared/types/customCommandResume';
+import type { PaneChatAgent } from '../../../../shared/types/paneChat';
 
 export type CliAgentType = NonNullable<TerminalPanelState['agentType']>;
 
@@ -302,6 +304,16 @@ export function isCliAgentType(value: PaneCommandValue): value is CliAgentType {
   } catch {
     return false;
   }
+}
+
+/**
+ * The agent a saved Session launch command runs, as New Session's default scoping reads it
+ * (#2023): the command word's agent, or the one its resume template names for a wrapper. A
+ * wrapper nothing names (an Agent Farm profile) belongs to no one agent, so undefined.
+ */
+export function sessionCommandAgent(command: string, resume?: CustomCommandResume | null): PaneChatAgent | undefined {
+  const agent = customResumeAgentType(resume) ?? resolveAgentTypeFromCommand(command);
+  return isConfiguredAgent(agent) ? agent : undefined;
 }
 
 /**

@@ -1496,7 +1496,7 @@ test('Session launch settings preserve custom arguments, profile, and agent acro
   await installSessionsFixture(page, [], [], {
     defaultOrchestratorAgent: 'codex',
     initialConfig: {
-      defaultSessionCommand: 'codex --model default-model',
+      defaultSessionCommands: { codex: 'codex --model default-model' },
       defaultSessionProfile: 'Discuss the goal before delegating.',
       defaultSessionInstructionMode: 'minimal',
       customCommands: [{ name: 'Agent Farm', command: savedCommand }],
@@ -1563,7 +1563,7 @@ test('Session launch settings preserve custom arguments, profile, and agent acro
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByRole('button', { name: 'Back', exact: true }).click();
 });
 
-test('new Sessions remember the last launch arguments and allow clearing them', async ({ page }) => {
+test('a typed launch command stays with the Session that was created with it, not the app default (#2023)', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 1000 });
   await installSessionsFixture(page, []);
   await gotoApp(page);
@@ -1578,20 +1578,24 @@ test('new Sessions remember the last launch arguments and allow clearing them', 
   await dialog.getByLabel('Custom command and arguments').fill(command);
   await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
   await expect(dialog).not.toBeVisible();
+  // A reopened New Session shows the saved default again, never the last typed command, and
+  // cancelling a draft leaves the saved default alone too.
   await open();
-  await expect(dialog.getByLabel('Custom command and arguments')).toHaveValue(command);
+  await expect(dialog.getByLabel('Custom command and arguments')).toHaveValue('');
   await dialog.getByLabel('Custom command and arguments').fill('discard this draft');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await open();
-  await expect(dialog.getByLabel('Custom command and arguments')).toHaveValue(command);
-  await dialog.getByLabel('Launch command', { exact: true }).selectOption('builtin');
+  await expect(dialog.getByLabel('Custom command and arguments')).toHaveValue('');
+  // The command typed for the create is the Session's, and the Session keeps it.
+  await dialog.getByLabel('Custom command and arguments').fill(command);
   await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  await open();
-  await expect(dialog.getByLabel('Custom command and arguments')).toHaveValue('');
+  await page.getByTestId('orchestration-session-created-session-1').click();
+  await page.getByRole('button', { name: 'Session settings', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Session settings', exact: true }).getByLabel('Custom command and arguments')).toHaveValue(command);
 });
 
-test('custom Session resume settings persist, seed the next Session, and can be disabled', async ({ page }) => {
+test('custom Session resume settings stay with the Session they were typed for, and can be disabled', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 1000 });
   await installSessionsFixture(page, []);
   await gotoApp(page);
@@ -1607,9 +1611,12 @@ test('custom Session resume settings persist, seed the next Session, and can be 
   await create.getByLabel('Resume template', { exact: true }).fill('{command} -- --resume {sessionId}');
   await create.getByRole('button', { name: 'Create Session', exact: true }).click();
   await expect(create).toBeHidden();
+  // A reopened New Session shows the saved default: the typed command and template were for
+  // the created Session alone (#2023).
   await page.getByTestId('new-orchestration-session').click();
   await create.getByText('Launch command and behavior', { exact: true }).click();
-  await expect(create.getByLabel('Resume template', { exact: true })).toHaveValue('{command} -- --resume {sessionId}');
+  await expect(create.getByLabel('Custom command and arguments')).toHaveValue('');
+  await expect(create.getByLabel('Enable custom command resume')).not.toBeChecked();
   await create.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.reload();
   await page.getByTestId('orchestration-session-created-session-1').click();

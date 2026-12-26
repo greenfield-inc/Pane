@@ -716,15 +716,18 @@ export class OrchestrationSessionManager extends EventEmitter {
         const commandAgent = launchAgent(command, resume);
         return !explicitAgent || commandAgent === undefined || commandAgent === explicitAgent;
       };
-      const defaultCommand = config.defaultSessionCommand ?? '';
-      const launchCommand = sourceState?.agentType ? sourceState.initialCommand!
-        : input.launchCommand ?? (fits(defaultCommand) ? defaultCommand : '');
       const customResume = sourcePanel ? sourceState?.customResume
         : input.customResume !== undefined ? input.customResume
           // A resumed native conversation is the agent's own; no custom resume command applies.
           : input.resume ? null
           : fits('', config.defaultSessionResume) ? config.defaultSessionResume : null;
       const defaultAgent = normalizePaneChatAgent(config.defaultOrchestratorAgent);
+      // The saved default for the agent this Session runs (#2023): the agent's own, else a legacy
+      // global command kept for wrappers no agent can be named for. `fits` still gates it.
+      const defaultCommand = config.defaultSessionCommands?.[explicitAgent ?? defaultAgent]
+        ?? config.defaultSessionCommand ?? '';
+      const launchCommand = sourceState?.agentType ? sourceState.initialCommand!
+        : input.launchCommand ?? (fits(defaultCommand) ? defaultCommand : '');
       const agent = explicitAgent ?? launchAgent(launchCommand.trim() || agentTerminalCommand(defaultAgent), customResume)
         ?? defaultAgent;
       const explicitProfile = input.agentProfile ? await this.explicitAgentProfile(input, !!sourcePanel, terminal) : undefined;

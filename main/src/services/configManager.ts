@@ -3,7 +3,7 @@ import { validateCustomCommandResume } from '../../../shared/types/customCommand
 import { EventEmitter } from 'events';
 import type { AppConfig } from '../types/config';
 import type { AnalyticsIdentity, SettingsFileProblem } from '../../../shared/types/config';
-import { DEFAULT_PANE_CHAT_AGENT, normalizePaneChatAgent } from '../../../shared/types/paneChat';
+import { DEFAULT_PANE_CHAT_AGENT, normalizePaneChatAgent, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../shared/types/appearance';
 import { DEFAULT_AUTO_PAUSE_HOURS, DEFAULT_CHAT_RELEASE_MINUTES } from '../../../shared/types/autoPause';
 import { DEFAULT_BACKGROUND_ACTIVITY } from '../../../shared/types/backgroundActivity';
@@ -25,6 +25,7 @@ import { CustomThemeManager } from './customThemeManager';
 import { CUSTOM_THEME_FILE } from '../../../shared/types/customTheme';
 import { clearShellPathCache } from '../utils/shellPath';
 import { restampCardsOn, restampExperimentalSwitches, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
+import { sessionCommandAgent } from './agents/agentIdentity';
 import {
   boundary,
   decodeBoundary,
@@ -65,6 +66,67 @@ const machineMarksSchema = boundary.record(boundary.object({
   letters: boundary.optional(boundary.string),
   color: boundary.optional(boundary.enumeration(...MACHINE_COLOR_NAMES)),
 }));
+
+const sessionCommandsSchema = boundary.record(boundary.string);
+
+/**
+ * The per-agent Session launch commands a config holds (#2023): malformed hand-edited entries
+ * dropped, and a legacy global command read into the agent it runs, so Settings and New Session
+ * offer it to that agent alone. A command no agent can be named for (an Agent Farm profile) stays
+ * a global default, applied as before when it fits. Returns whether the saved form changed.
+ */
+function normalizeSessionCommands(config: AppConfig): boolean {
+  const saved = config.defaultSessionCommands;
+  const commands: Partial<Record<PaneChatAgent, string>> = {};
+  let changed = false;
+  if (saved !== undefined) {
+    const decoded = decodeOptionalBoundary(saved, sessionCommandsSchema);
+    if (decoded === undefined) {
+      console.warn('[ConfigManager] defaultSessionCommands: ignored a malformed value in config.json. Per-agent launch commands are saved from Settings › AI & Agents › Session defaults.');
+      changed = true;
+    } else {
+      Object.assign(commands, decoded);
+    }
+  }
+  const legacyValue = config.defaultSessionCommand;
+  const legacy = decodeOptionalBoundary(legacyValue, boundary.string);
+  if (legacyValue !== undefined && legacy === undefined) {
+    console.warn('[ConfigManager] defaultSessionCommand: ignored a malformed value in config.json. The Session launch command is saved from Settings › AI & Agents › Session defaults.');
+    delete config.defaultSessionCommand;
+    changed = true;
+  }
+  const legacyAgent = legacy !== undefined ? sessionCommandAgent(legacy, config.defaultSessionResume) : undefined;
+  if (legacyAgent) {
+    if (commands[legacyAgent] === undefined) commands[legacyAgent] = legacy;
+    delete config.defaultSessionCommand;
+    changed = true;
+  }
+  if (Object.keys(commands).length > 0) config.defaultSessionCommands = commands;
+  else delete config.defaultSessionCommands;
+  return changed;
+}
+
+/**
+ * An update still naming a legacy global Session command saves it for the agent the command
+ * runs, into the per-agent defaults (#2023). A command no agent can be named for stays global.
+ */
+function legacySessionCommandUpdate(updates: Partial<AppConfig>, current: AppConfig): Partial<AppConfig> {
+  if (updates.defaultSessionCommand === undefined) return updates;
+  const legacy = decodeOptionalBoundary(updates.defaultSessionCommand, boundary.string);
+  if (legacy === undefined) {
+    const withoutMalformed = { ...updates };
+    delete withoutMalformed.defaultSessionCommand;
+    return withoutMalformed;
+  }
+  // An explicit null clears the saved resume; only an omitted key falls back to the current one.
+  const resume = 'defaultSessionResume' in updates ? updates.defaultSessionResume : current.defaultSessionResume;
+  const agent = sessionCommandAgent(legacy, resume);
+  if (!agent) return updates;
+  const commands = { ...current.defaultSessionCommands, ...updates.defaultSessionCommands, [agent]: legacy };
+  const translated: Partial<AppConfig> = { ...updates, defaultSessionCommands: commands };
+  delete translated.defaultSessionCommand;
+  return translated;
+}
 
 /** customLinks as Settings › Links can show them: hand-edited entries missing a field are dropped and logged. */
 function decodeCustomLinks(saved: CustomLink[]): CustomLink[] {
@@ -438,6 +500,7 @@ export class ConfigManager extends EventEmitter {
     };
 
     let shouldPersistMigration = normalizedAppearance.migrated;
+    if (normalizeSessionCommands(this.config)) shouldPersistMigration = true;
     // While Pane runs, a file that lost the marker (an old copy put back) doesn't turn Profiles on again.
     if ((startup ? loadedConfig : this.config).profilesTurnedOnOnce !== true) {
       Object.assign(this.config, PROFILES_TURNED_ON);
@@ -761,7 +824,7 @@ export class ConfigManager extends EventEmitter {
    * `known` is still removed.
    */
   private applyUpdates(known: AppConfig, current: AppConfig, rawUpdates: Partial<AppConfig>): AppConfig {
-    const updates = pickChanged(known, rawUpdates);
+    const updates = pickChanged(known, legacySessionCommandUpdate(rawUpdates, current));
     const analytics = updates.analytics !== undefined
       ? { ...defaultAnalyticsConfig(), ...current.analytics, ...updates.analytics }
       : current.analytics;

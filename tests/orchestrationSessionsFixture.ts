@@ -346,9 +346,9 @@ export async function installSessionsFixture(
       },
       create: async (input: { name: string; goal?: string; context?: string; agent?: SessionRecord['agent']; agentProfile?: string; launchCommand?: string; profile?: string; instructionMode?: SessionInstructionMode; customResume?: CustomCommandResume | null; runtime?: 'windows' | 'wsl'; wslDistribution?: string; isPinned?: boolean }) => {
         createInputs.push(clone(input));
-        // As main does: a field the caller leaves out takes the app's Session default.
+        // As main does: a field the caller leaves out takes the app's Session default, the agent's own first.
         const config = (await window.electronAPI.config.get()).data;
-        const launchCommand = input.launchCommand ?? config?.defaultSessionCommand ?? '';
+        const launchCommand = input.launchCommand ?? config?.defaultSessionCommands?.[input.agent ?? 'claude'] ?? config?.defaultSessionCommand ?? '';
         const profile = input.profile ?? config?.defaultSessionProfile;
         const customResume = input.customResume !== undefined ? input.customResume : config?.defaultSessionResume ?? undefined;
         const id = `created-session-${nextId++}`;
