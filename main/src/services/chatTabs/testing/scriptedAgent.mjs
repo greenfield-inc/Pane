@@ -43,7 +43,7 @@
 // SCRIPTED_AGENT_SLOW_CLOSE_MS=<ms> answers session/close only after that long (a slow shutdown).
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -51,6 +51,7 @@ import { spawn } from 'node:child_process';
 const store = process.env.SCRIPTED_AGENT_STORE ?? path.join(process.cwd(), '.scripted-agent');
 mkdirSync(store, { recursive: true });
 const file = id => path.join(store, `${id}.json`);
+const journal = id => path.join(store, `${id}.updates.jsonl`);
 const sessions = new Map();
 const SKILLS = process.env.SCRIPTED_AGENT_SKILLS === '1';
 /** Background tasks still running, by id: the session they belong to. Never persisted, as a real adapter's are not. */
@@ -73,7 +74,24 @@ async function ownTurn(session, send) {
   if (announced) await send({ sessionUpdate: 'async_task_state_update', asyncTaskId, state: session.ownTurnStopped ? 'stopped' : 'completed' });
 }
 
-function persist(id) { writeFileSync(file(id), JSON.stringify(sessions.get(id))); }
+/** Saves a session's settings, with any history a test seeded in the file. What the session says goes to its journal. */
+function persist(id) {
+  const { cwd, config, meta, updates } = sessions.get(id);
+  writeFileSync(file(id), JSON.stringify({ cwd, config, meta, updates }));
+}
+/**
+ * Saves one update before the client hears of it, so a new process replays all of it. Appended, never a rewrite of
+ * the whole file: ext4 flushes a rewritten file when it closes and the next rewrite waits for that flush, so a reply
+ * of 50 chunks slept on the disk 50 times, and a slow disk ran tests past their 3 s wait.
+ */
+function record(id, update) { appendFileSync(journal(id), `${JSON.stringify(update)}\n`); }
+/** A saved session and its whole history. A line another process is still writing has no newline yet, and is left out. */
+function read(id) {
+  const session = JSON.parse(readFileSync(file(id), 'utf8'));
+  const recorded = existsSync(journal(id)) ? readFileSync(journal(id), 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line)) : [];
+  return { session, history: [...session.updates, ...recorded] };
+}
+function savedAt(id) { return statSync(existsSync(journal(id)) ? journal(id) : file(id)).mtime.toISOString(); }
 function configOptions(session) {
   return [
     { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: session.config.model, options: [{ value: 'default', name: 'Default' }, { value: 'fast', name: 'Fast' }] },
@@ -100,9 +118,9 @@ const app = agent()
     // A live adapter that never answers the load.
     if (process.env.SCRIPTED_AGENT_HANG_LOAD === '1') return new Promise(() => {});
     if (!existsSync(file(params.sessionId))) throw RequestError.resourceNotFound(params.sessionId);
-    const session = JSON.parse(readFileSync(file(params.sessionId), 'utf8'));
+    const { session, history } = read(params.sessionId);
     sessions.set(params.sessionId, session);
-    for (const update of session.updates) await client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
+    for (const update of history) await client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
     await commands(client, params.sessionId);
     if (process.env.SCRIPTED_AGENT_OWN_TURN_AFTER_LOAD === '1') {
       // A silent turn of its own, soon after the load: sends nothing until stopped.
@@ -138,10 +156,10 @@ const app = agent()
     if (process.env.SCRIPTED_AGENT_LIST_FAILS === '1') throw RequestError.internalError(undefined, 'not signed in');
     const all = readdirSync(store).filter(name => name.endsWith('.json')).flatMap(name => {
       const sessionId = name.slice(0, -'.json'.length);
-      const saved = JSON.parse(readFileSync(file(sessionId), 'utf8'));
-      if (process.env.SCRIPTED_AGENT_LIST_IGNORES_CWD !== '1' && params.cwd && saved.cwd !== params.cwd) return [];
-      const first = saved.updates.find(update => update.sessionUpdate === 'user_message_chunk' && update.content?.type === 'text');
-      return [{ sessionId, cwd: saved.cwd, title: first?.content.text.slice(0, 80) ?? null, updatedAt: statSync(file(sessionId)).mtime.toISOString() }];
+      const { session, history } = read(sessionId);
+      if (process.env.SCRIPTED_AGENT_LIST_IGNORES_CWD !== '1' && params.cwd && session.cwd !== params.cwd) return [];
+      const first = history.find(update => update.sessionUpdate === 'user_message_chunk' && update.content?.type === 'text');
+      return [{ sessionId, cwd: session.cwd, title: first?.content.text.slice(0, 80) ?? null, updatedAt: savedAt(sessionId) }];
     }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const start = Number(params.cursor ?? 0);
     const page = all.slice(start, start + 2);
@@ -179,14 +197,13 @@ async function prompt({ params, client }) {
     const session = sessions.get(id);
     session.cancelled = false;
     const text = params.prompt.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
-    const send = async update => { session.updates.push(update); persist(id); await client.notify(methods.client.session.update, { sessionId: id, update }); };
+    const send = async update => { record(id, update); await client.notify(methods.client.session.update, { sessionId: id, update }); };
     // Each reply carries its own message id, as claude-agent-acp's live and replayed updates do.
     const say = async reply => { const messageId = randomUUID(); for (const chunk of reply.match(/[\s\S]{1,12}/g) ?? []) await send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: chunk } }); };
     const texts = params.prompt.flatMap(part => part.type === 'text' ? [part.text] : []);
     // As claude-agent-acp: no echo of a prompt, and the saved history of a run skill holds only its own part.
     if (SKILLS) {
-      session.updates.push({ sessionUpdate: 'user_message_chunk', messageId: randomUUID(), content: { type: 'text', text: texts.at(-1) } });
-      persist(id);
+      record(id, { sessionUpdate: 'user_message_chunk', messageId: randomUUID(), content: { type: 'text', text: texts.at(-1) } });
       await say(`Parts: ${JSON.stringify(params.prompt.map(part => part.type === 'text' ? part.text : part.type))}`);
       return { stopReason: 'end_turn' };
     }
