@@ -87,6 +87,8 @@
       "project": ["src/**/*.ts!", "build-mcp-bridge.js!"],
       "ignoreBinaries": [
         "plutil",
+        "fish",
+        "pwsh",
         "fc-list",
         "system_profiler",
         "xclip",

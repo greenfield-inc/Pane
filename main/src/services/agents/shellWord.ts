@@ -1,3 +1,5 @@
+import { PaneError } from '../../../../shared/paneError';
+
 /**
  * Quote a value as one literal word for the shell that will read it.
  *
@@ -23,6 +25,39 @@ export function quoteShellWord(value: string, shellType: string | undefined): st
     return `'${value.replace(/[\\']/g, character => `\\${character}`)}'`;
   }
   return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Quote a value as one literal argument the shell hands to a native program, such as an agent's
+ * CLI. Like quoteShellWord, but also undefined for PowerShell when the value holds `"`: Windows
+ * PowerShell (and pwsh before 7.3) drops embedded double quotes when it builds a native command line.
+ */
+export function quoteNativeArgument(value: string, shellType: string | undefined): string | undefined {
+  const shell = shellName(shellType);
+  if ((shell === 'powershell' || shell === 'pwsh') && value.includes('"')) return undefined;
+  return quoteShellWord(value, shellType);
+}
+
+/** A word every supported shell (POSIX shells, fish, PowerShell, cmd) hands on unchanged without quotes. */
+const LITERAL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * A conversation id (or Claude transcript path) as one literal argument on the agent's launch line,
+ * for the terminal's own shell. Both the resume path and the `--session-id` path use it, so they
+ * can't drift: an id of letters, digits, `.`, `_` and `-` (every UUID) stays bare, and any other id
+ * is quoted with quoteNativeArgument. PowerShell expands `$(...)` inside double quotes and drops `"`
+ * on its way to a native program, and cmd has no quoting that keeps `%`, `!` or `"` literal. An id
+ * the shell would rewrite could open a different conversation or run code, so it is refused instead.
+ */
+export function agentIdWord(value: string, shellType: string | undefined, panelId?: string): string {
+  if (LITERAL_ID.test(value)) return value;
+  const word = quoteNativeArgument(value, shellType);
+  if (word !== undefined) return word;
+  throw new PaneError(
+    'ERR_RESUME_ID_UNQUOTABLE',
+    `${panelId ? `Panel ${panelId}` : 'The tab'} could not open its conversation: ${shellType ?? 'this shell'} can't pass the saved id ${JSON.stringify(value)} to the agent as one literal argument. No command was sent.`,
+    'Pick a POSIX shell such as Git Bash under Settings > Terminal > Default shell and reopen the tab, or start a new conversation in it.',
+  );
 }
 
 /** Whether the shell reads POSIX quoting: true for bash, zsh, sh and an unknown or missing shell. */
