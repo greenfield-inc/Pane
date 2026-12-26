@@ -1350,10 +1350,12 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       const { handle } = await startTerminal(panel);
       handle.emit('$ ');
       await vi.advanceTimersByTimeAsync(500);
-      const launch = handle.written.find(line => line.startsWith('codex --yolo'));
+      // The built-in Pane Chat is a Session, so its Codex reads the whole AGENTS.md.
+      const command = 'codex -c project_doc_max_bytes=2147483647 --yolo';
+      const launch = handle.written.find(line => line.startsWith(command));
       expect(launch).toBeDefined();
       if (delivered) expect(launch).toContain(PANE_CHAT_MIGRATE_OFFER_OPENING);
-      else expect(launch).toBe(['codex --yolo', ''].join(String.fromCharCode(13)));
+      else expect(launch).toBe([command, ''].join(String.fromCharCode(13)));
     } finally {
       vi.useRealTimers();
     }

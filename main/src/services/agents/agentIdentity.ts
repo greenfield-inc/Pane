@@ -429,6 +429,14 @@ export function codexResumeBase(command: string): string | undefined {
   return command;
 }
 
+/** Where `agent`'s executable ends in a command that runs it, past any `VAR=value`, `env` or wrapper; undefined when it can't be told. */
+export function agentExecutableEnd(command: string, agent: CliAgentType, platform: NodeJS.Platform): number | undefined {
+  const spans: Array<{ start: number; end: number }> = [];
+  const tokens = tokenizeShellCommand(command, platform, spans);
+  const at = tokens?.findIndex(token => !ENVIRONMENT_ASSIGNMENT.test(token) && AGENT_EXECUTABLES[normalizeProcessName(token)] === agent) ?? -1;
+  return at < 0 ? undefined : spans[at].end;
+}
+
 /** Remove the positional launch prompt without rewriting shell arguments. */
 export function claudeResumeBase(command: string): string {
   const spans: Array<{ start: number; end: number }> = [];

@@ -2,7 +2,9 @@ import { getRunpaneShimState, withRunpaneBinOnPath, withRunpaneOnPath } from './
 import { sessionRuntimePath, sessionWSLContext } from './sessionRuntime';
 import { escapeForBash, windowsPathToWSLMount } from '../utils/wslUtils';
 import { validateCustomCommandResume, customResumeAgentType, effectiveCustomResume, reportedSessionIdLinePattern, AGENT_FARM_HOST_ENV } from '../../../shared/types/customCommandResume';
-import { prepareSessionWorkspace, sessionGitCeiling } from './sessionWorkspace';
+import { prepareSessionWorkspace, sessionGitCeiling, sessionWorkspacePath } from './sessionWorkspace';
+import { withWholeSessionInstructions } from './agents/codexInstructionLimit';
+import { agentFarmLaunchHarness } from './chatTabs/launch';
 import { readSessionForLaunch } from './orchestrationSessionStore';
 import { terminalSnapshot, withSnapshotEnv } from './agentFarm/sessionSnapshot';
 import { profilesOn } from './agentFarm/profilesFeature';
@@ -806,6 +808,18 @@ export class TerminalPanelManager extends EventEmitter {
     }
     // Only a tab that holds a live token gets the flag: a relaunch in a shell spawned without one stays on stdio.
     if (direct) resolution.commandToRun = withPaneMcpConfig(panelId, state.agentType, resolution.commandToRun, shellType);
+    // Every tab of a Session starts in its folder, and only the Session's own agent has orchestrationSessionId.
+    const inSession = state.orchestrationSessionId || isOrchestrationInternalSessionId(panelManager.getPanel(panelId)?.sessionId ?? '');
+    if (inSession && !state.sshHost) {
+      resolution.commandToRun = withWholeSessionInstructions({
+        saved: initialCommand,
+        command: resolution.commandToRun,
+        // Agent Farm resumes the agent its record names, whatever the tab last saved.
+        agent: (effectiveCustomResume({ initialCommand, customResume: state.customResume }) && agentFarmLaunchHarness(state.agentSessionId)) || state.agentType,
+        platform: isWSL ? 'linux' : process.platform,
+        folder: state.orchestrationSessionId ? sessionWorkspacePath(state.orchestrationSessionId) : state.cwd,
+      });
+    }
     return resolution;
   }
 

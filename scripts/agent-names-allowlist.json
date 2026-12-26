@@ -91,6 +91,10 @@
     "reason": "Deferred terminal status detection: reads each agent's terminal screen.",
     "count": 17
   },
+  "main/src/services/agents/codexInstructionLimit.ts": {
+    "reason": "Deferred terminal launch and resume: Codex's own AGENTS.md size limit, raised for Sessions.",
+    "count": 1
+  },
   "main/src/services/agents/opencodeLaunch.ts": {
     "reason": "Deferred terminal launch and resume for one agent.",
     "count": 3

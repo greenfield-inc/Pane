@@ -136,6 +136,30 @@ describe('a plain profile tab with Profiles off', () => {
   });
 });
 
+describe('a Codex chat in a Session', () => {
+  const limitOf = async (sessionId: string, launch: ChatPanelState['launch'], extra: Partial<ChatPanelState> = {}) => {
+    // Node itself stands in for the installed Codex: it answers --version with a high enough version.
+    const codex = new AgentChatLauncher({
+      secrets: { apiKey: () => undefined }, context: { unsupportedHost: () => undefined, projectEnv: async () => ({ env: {}, warnings: [] }) },
+      findExecutable: () => process.execPath, profilesOn: () => true,
+      profiles: { resolve: async () => ({ command: { executable: 'codex', args: [], cwd: bin, env: { CODEX_CONFIG: '{"model":"m"}' } } }) },
+    });
+    const resolved = await codex.resolve({ ...panel, sessionId }, { agent: 'codex', launch, cwd: bin, status: 'starting', ...extra });
+    return JSON.parse(resolved.command.env.CODEX_CONFIG ?? '{}');
+  };
+
+  it('reads the Session\'s whole AGENTS.md, for its own agent and for a tab beside it', async () => {
+    expect(await limitOf('__orchestration_session_1__', { kind: 'agent' })).toEqual({ project_doc_max_bytes: 2147483647 });
+    expect(await limitOf('__orchestration_session_1__', { kind: 'profile', profile: 'pane/codex' })).toEqual({ model: 'm', project_doc_max_bytes: 2147483647 });
+    expect(await limitOf('__orchestration_session_1__', { kind: 'profile', profile: 'pane/codex' }, { orchestrationSessionId: 's' })).toEqual({ model: 'm', project_doc_max_bytes: 2147483647 });
+  });
+
+  it('keeps Codex\'s own limit in an ordinary Pane', async () => {
+    expect(await limitOf('s-1', { kind: 'agent' })).toEqual({});
+    expect(await limitOf('s-1', { kind: 'profile', profile: 'pane/codex' })).toEqual({ model: 'm' });
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('a chat on a Codex profile whose conversation came with a moved Session', () => {
   it('starts with the conversation in the folder that profile reads', async () => {
     const home = mkdtempSync(path.join(tmpdir(), 'pane-chat-codex-'));
