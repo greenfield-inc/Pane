@@ -5297,6 +5297,32 @@ describe('runpane IPC handlers', () => {
       expect(result.items).toHaveLength(2);
     });
 
+    it('checks live chat tabs for a missing agent and only reports the orphan as resumed', async () => {
+      const chat = (id: string): ToolPanel => ({
+        ...terminalPanel, id, type: 'chat', title: 'Claude',
+        state: { isActive: false, customState: { agent: 'claude', launch: { kind: 'agent' }, cwd: session.worktreePath, status: 'idle' } },
+      });
+      const healthy = chat('chat-healthy');
+      const orphan = chat('chat-orphan');
+      const chatPanels = [healthy, orphan];
+      vi.mocked(panelManager.getPanelsForSession).mockImplementation(id => id === session.id ? chatPanels : []);
+      vi.mocked(panelManager.getPanel).mockImplementation(id => chatPanels.find(panel => panel.id === id));
+      const manager = getChatTabManager();
+      const running = vi.spyOn(manager, 'isRunning').mockReturnValue(true);
+      const view = vi.spyOn(manager, 'view').mockImplementation(panelId => ({ panelId, agent: 'claude', status: 'idle', permissions: [], questions: [], queue: [], messageCount: 0 }));
+      const gone = vi.spyOn(manager, 'restartIfAgentGone').mockImplementation(async panelId => panelId === orphan.id);
+      const ensure = vi.spyOn(manager, 'ensure').mockResolvedValue(undefined);
+      try {
+        const result = await createRegistry(bulkServices()).invoke('runpane:panels:resume-many', [{ allStopped: true }]);
+
+        expect(gone.mock.calls.map(([panelId]) => panelId).sort()).toEqual([healthy.id, orphan.id].sort());
+        expect(result).toMatchObject({ ok: true, resumed: 1, alreadyRunning: 1, failed: 0 });
+        expect(result.items).toEqual([expect.objectContaining({ panelId: orphan.id, action: 'resumed' })]);
+      } finally {
+        for (const spy of [running, view, gone, ensure]) spy.mockRestore();
+      }
+    });
+
     it('limits --session to the Session\'s associated Panes', async () => {
       const registry = createRegistry(bulkServices());
 
@@ -5475,6 +5501,44 @@ describe('runpane IPC handlers', () => {
         ensure.mockRestore();
         restart.mockRestore();
       }
+    });
+  });
+
+  describe('runpane:panels:resume of a chat tab whose adapter lost its agent (#1948)', () => {
+    const liveChat: ToolPanel = {
+      ...terminalPanel, id: 'chat-live', type: 'chat', title: 'Claude',
+      state: { isActive: false, customState: { agent: 'claude', launch: { kind: 'agent' }, cwd: session.worktreePath, status: 'idle' } },
+    };
+
+    async function resume(agentGone: boolean) {
+      vi.mocked(panelManager.getPanel).mockImplementation((panelId: string) => (panelId === liveChat.id ? liveChat : undefined));
+      const manager = getChatTabManager();
+      const spies = [
+        vi.spyOn(manager, 'isRunning').mockReturnValue(true),
+        vi.spyOn(manager, 'view').mockImplementation(panelId => ({ panelId, agent: 'claude', status: 'idle', permissions: [], questions: [], queue: [], messageCount: 0 })),
+      ];
+      const gone = vi.spyOn(manager, 'restartIfAgentGone').mockResolvedValue(agentGone);
+      const ensure = vi.spyOn(manager, 'ensure').mockResolvedValue(undefined);
+      try {
+        const result = await createRegistry(createServices()).invoke('runpane:panels:resume', [{ panelId: liveChat.id }]);
+        return { result, gone: gone.mock.calls.length, ensure: ensure.mock.calls.length };
+      } finally {
+        for (const spy of [...spies, gone, ensure]) spy.mockRestore();
+      }
+    }
+
+    it('checks the agent is really alive, and resumes the tab instead of answering already-running', async () => {
+      const { result, gone, ensure } = await resume(true);
+      expect(gone).toBe(1);
+      // The restart already started it: no second start.
+      expect(ensure).toBe(0);
+      expect(result).toMatchObject({ ok: true, panelId: liveChat.id, action: 'resumed', message: expect.stringContaining('agent process had exited') });
+    });
+
+    it('still answers already-running when the agent is alive', async () => {
+      const { result, ensure } = await resume(false);
+      expect(result).toMatchObject({ ok: true, action: 'already-running' });
+      expect(ensure).toBe(0);
     });
   });
 

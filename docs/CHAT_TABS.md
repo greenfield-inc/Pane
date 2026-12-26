@@ -659,8 +659,11 @@ After Pane restarts, a chat tab starts again when you open it (or on
 replays the history) and shows it. A turn that was running when Pane closed is
 marked *Stopped when Pane closed*; a message sent then continues the same
 conversation. If the agent exits, the tab shows why with **Restart**, which
-loads the same conversation. An agent saves a conversation with its first
-message, so a tab that never had one starts a new conversation instead.
+loads the same conversation. This includes an agent process that dies while its
+adapter stays up: a failed turn or `runpane panels resume` notices the missing
+child instead of waiting on the adapter forever. An agent saves a conversation
+with its first message, so a tab that never had one starts a new conversation
+instead.
 
 **An unsent message is kept** (desktop and web app): its text, picked @Sessions and
 attachments come back in the same chat after Pane quits, updates, reloads or
@@ -712,8 +715,10 @@ sessions resume`, `runpane panes resume`) starts the chat again.
   capability and sets `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` and
   `CODEX_ACP_PROMPT_SUGGESTIONS=false` for that process. An already running
   agent keeps its launch settings until it restarts.
-- No process polling: Pane learns about the adapter's exit from its own events,
-  and stops the adapter's whole process group when the tab closes.
+- No background process polling: Pane learns about the adapter's exit from its
+  own events, and stops the adapter's whole process group when the tab closes.
+  A turn or a resume checks the adapter's children once to catch an agent that
+  died while its adapter stayed up.
 - No cap stops a conversation: the newest messages stay in memory (up to 1,000
   or 24 MiB per tab) and older ones go to a per-tab file under `chat-tabs/` in
   Pane's data folder, rebuilt at every start. Viewers keep a window of at most

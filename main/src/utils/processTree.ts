@@ -420,6 +420,20 @@ export function programsUnderShell(table: readonly ProcessTableRow[], shellPid: 
   return onlyItsSecondProcess ? [] : programs;
 }
 
+/**
+ * The programs a process started, from one process table: its direct children, without console hosts
+ * (Windows gives every console program started without a window a `conhost.exe` under it, so a chat
+ * tab's adapter always has one) and without a process older than the parent, which only reuses an
+ * earlier parent's pid (Windows). Undefined when the parent is not in the table, so an unreadable
+ * table is never read as "no children".
+ */
+export function childPrograms(table: readonly ProcessTableRow[], parentPid: number): number[] | undefined {
+  const parent = table.find(row => row.pid === parentPid);
+  if (!parent) return undefined;
+  return table.filter(row => row.parentPid === parentPid && row.pid !== parentPid && !CONSOLE_HOSTS.has(executableName(row))
+    && !(parent.born !== undefined && row.born !== undefined && parent.born > row.born)).map(row => row.pid);
+}
+
 /** {@link programsUnderShell} for the shell with this pid, from a fresh process table. */
 export async function listProgramsUnderShell(shellPid: number): Promise<number[]> {
   return programsUnderShell(await readProcessTable(), shellPid);

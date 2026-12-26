@@ -1,9 +1,10 @@
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
-import { ChatTabRuntime, isAuthRequired } from './runtime';
+import { AgentProcess } from './agentProcess';
+import { ChatTabRuntime, isAuthRequired, type ChatTabRuntimeOptions } from './runtime';
 
 const AGENT = path.join(__dirname, 'testing', 'scriptedAgent.mjs');
 const cleanup: Array<() => Promise<void> | void> = [];
@@ -15,10 +16,11 @@ function scratch(): string {
   return directory;
 }
 
-async function start(store: string, env: NodeJS.ProcessEnv = {}, onState = () => {}) {
+async function start(store: string, env: NodeJS.ProcessEnv = {}, onState = () => {}, options: Partial<ChatTabRuntimeOptions> = {}) {
   const updates: SessionUpdate[] = [];
   const exits: string[] = [];
   const runtime = new ChatTabRuntime({
+    ...options,
     command: { executable: process.execPath, args: [AGENT], cwd: store, env: { ...process.env, SCRIPTED_AGENT_STORE: store, ...env } },
     generation: 1,
     onUpdate: update => { updates.push(update); },
@@ -233,5 +235,35 @@ describe('chat tab runtime against a scripted ACP agent', () => {
     await session.runtime.create({ cwd: other, mcpServers: [] });
     const listed = await session.runtime.list(store);
     expect(listed.sessions.map(entry => entry.sessionId)).toEqual([localId]);
+  });
+
+  describe('agent child liveness (#1948)', () => {
+    it('does not let an empty first snapshot hide a later child', async () => {
+      const store = scratch();
+      const children = vi.spyOn(AgentProcess.prototype, 'children')
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([4242])
+        .mockResolvedValueOnce([]);
+      cleanup.push(() => children.mockRestore());
+      const { runtime } = await start(store, {}, () => {}, { agentAsChild: true });
+      await runtime.create({ cwd: store, mcpServers: [] });
+      await expect.poll(() => children.mock.calls.length).toBeGreaterThanOrEqual(1);
+
+      // The empty baseline is not final: a later read sees the child, and the one after its death is orphaned.
+      expect(await runtime.agentGone()).toBe(false);
+      expect(await runtime.agentGone()).toBe(true);
+    });
+
+    it('never treats an adapter that never starts a child as orphaned', async () => {
+      const store = scratch();
+      const children = vi.spyOn(AgentProcess.prototype, 'children').mockResolvedValue([]);
+      cleanup.push(() => children.mockRestore());
+      const { runtime } = await start(store, {}, () => {}, { agentAsChild: true });
+      await runtime.create({ cwd: store, mcpServers: [] });
+      await expect.poll(() => children.mock.calls.length).toBeGreaterThanOrEqual(1);
+
+      expect(await runtime.agentGone()).toBe(false);
+      expect(await runtime.agentGone()).toBe(false);
+    });
   });
 });

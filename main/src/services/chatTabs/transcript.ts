@@ -26,7 +26,8 @@ export interface ChatTranscriptOptions {
 }
 
 /** Marks the end of a live turn, for the folded turn line (duration and how it ended). */
-export interface TurnMarker { type: 'pane_turn'; stopReason: string; startedAt: string; endedAt: string }
+/** `error`: what the agent said when the turn failed, shown on the turn's stopped line. */
+export interface TurnMarker { type: 'pane_turn'; stopReason: string; startedAt: string; endedAt: string; error?: string }
 
 /** A live turn's end: the time row to show, and the same row to save when a replay can put it back. */
 /**
@@ -139,7 +140,7 @@ export class ChatTranscript {
     const text = this.turnEndingText();
     if (!marker) return { text };
     const event = this.commit({ type: 'replace', message: { id: `turn:${++this.sequence}`, role: 'assistant', parts: [{ type: 'content', content: { ...marker } }] } });
-    return { event, saved: after ? { after, stopReason: marker.stopReason, startedAt: marker.startedAt, endedAt: marker.endedAt } : undefined, text };
+    return { event, saved: after ? { after, stopReason: marker.stopReason, startedAt: marker.startedAt, endedAt: marker.endedAt, ...(marker.error && { error: marker.error }) } : undefined, text };
   }
 
   /**
@@ -365,7 +366,7 @@ export class ChatTranscript {
     this.restore = undefined;
     this.restoreDividers = [];
     if (turn) {
-      const marker: TurnMarker = { type: 'pane_turn', stopReason: turn.stopReason, startedAt: turn.startedAt, endedAt: turn.endedAt };
+      const marker: TurnMarker = { type: 'pane_turn', stopReason: turn.stopReason, startedAt: turn.startedAt, endedAt: turn.endedAt, ...(turn.error && { error: turn.error }) };
       this.commit({ type: 'replace', message: { id: `turn:${turn.after}`, role: 'assistant', parts: [{ type: 'content', content: { ...marker } }] } });
     }
     for (const divider of dividers) this.commitDivider(divider);
