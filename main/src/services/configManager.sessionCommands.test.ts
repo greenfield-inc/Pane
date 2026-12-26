@@ -88,4 +88,20 @@ describe('ConfigManager per-agent Session launch commands (#2023)', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('defaultSessionCommands: ignored a malformed value'));
     warn.mockRestore();
   });
+
+  it('loads a non-string legacy Session command without throwing or blocking saves', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await fs.writeFile(configPath, JSON.stringify({ defaultSessionCommand: 123 }));
+    const manager = new ConfigManager();
+    await expect(manager.initialize()).resolves.toBeUndefined();
+    expect(manager.getConfig().defaultSessionCommand).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('defaultSessionCommand: ignored a malformed value'));
+
+    const saved = await manager.updateConfig({ defaultModel: 'opus' });
+    expect(saved.defaultModel).toBe('opus');
+    const onDisk = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    expect(onDisk.defaultSessionCommand).toBeUndefined();
+    expect(onDisk.defaultModel).toBe('opus');
+    warn.mockRestore();
+  });
 });
