@@ -1,7 +1,7 @@
 /**
  * How an agent asks the person inside Pane: the one source (D-342.1, D-347). Pane's generated
- * pane-orchestrator skill, the bundled pane-orchestration skill, each Session's AGENTS.md, the
- * `pane` home skill and the bundled orchestrate-sessions skill all carry this text or point to it,
+ * pane-orchestrator skill, the bundled pane-orchestration skill and the `pane` home skill carry this
+ * text; each Session's AGENTS.md and the bundled orchestrate-sessions skill point to it,
  * and approvalsRules.test.ts fails when one of them drifts. Agent Farm points to the pane skill.
  */
 

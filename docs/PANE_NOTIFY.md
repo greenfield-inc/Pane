@@ -176,7 +176,7 @@ approvals rules ("Phone text") and the `notify` tool's notes carry this, with
 a good and a bad headline.
 
 **Which card.** Pane's approvals text (`main/src/services/approvalsRules.ts`,
-"Asking the person in Pane") is the one rule every Pane text carries: Claude's
+"Asking the person in Pane") is the one rule every Pane text carries or points to: Claude's
 own card (AskUserQuestion) only for a quick question that answers the person's
 latest message in the chat they are typing in and only steers that turn;
 everything else, including any worker's question in a Session, is an approval

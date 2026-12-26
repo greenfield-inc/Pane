@@ -61,6 +61,14 @@ describe('which terminal launches a chat tab can run', () => {
       expect(chatLaunchForTerminal('agent-farm run greenfield/planner --snapshot /s/d1', 'claude')).toEqual({ unsupported: '--snapshot' });
     });
 
+    // The short links print this command once, with NAME for the agent's name; an older Agent Farm prints it whole per link.
+    it.each(['greenfield/planner', 'greenfield/planner:codex'])('runs the links\' one shared command with %s in place of NAME', name => {
+      readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: true }));
+      const shared = `${shim()} run NAME --config-root ${root()} --snapshot '/Users/me/.pane/sessions/s1/.agent-farm/snapshots/d1' --parent greenfield/orchestrator:claude@af-1`;
+      expect(chatLaunchFromCommand(`${shared.replace('NAME', name)} --arg parent=/w/status.json`, 'claude'))
+        .toEqual({ kind: 'profile', profile: name, args: { parent: '/w/status.json' }, parent: 'greenfield/orchestrator:claude@af-1', snapshot: '/Users/me/.pane/sessions/s1/.agent-farm/snapshots/d1' });
+    });
+
     it('keeps the terminal with Profiles off, as on main', () => {
       expect(chatLaunchFromCommand(`${shim()} run greenfield/planner`, 'claude')).toBeUndefined();
       expect(chatLaunchFromCommand('agent-farm run greenfield/planner --parent greenfield/orchestrator@af-1', 'claude')).toBeUndefined();

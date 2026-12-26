@@ -595,7 +595,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     try {
       const off = await written();
       for (const text of [off.session, ...off.guides]) expect(text).not.toMatch(mentions);
-      expect(off.session).toContain('with your watch armed, is fine');
+      expect(off.session).toContain('with workers running and your watch armed');
 
       on = true;
       const chat = await written();
@@ -604,7 +604,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
         expect(text).not.toContain('pane:auto-continue');
       }
       expect(chat.session).toContain("Don't run runpane watch for this Session");
-      expect(chat.session).not.toContain('with your watch armed');
+      expect(chat.session).not.toContain('your watch armed');
       for (const mode of ['minimal', 'custom'] as const) {
         const text = await instructions(mode);
         expect(text).toContain("Don't run runpane watch for this Session");
