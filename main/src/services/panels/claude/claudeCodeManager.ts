@@ -775,6 +775,8 @@ export class ClaudeCodeManager extends EventEmitter {
         this.logger?.verbose(`[Claude Code] Windows detected, running through Node.js`);
 
         // For tools installed via npm, the command might be a symlink or stub; find the real script.
+        // Node runs it from the start, not as a retry: a stub can spawn and then exit 1, because it
+        // finds its target from the folder it runs in.
         let scriptPath = command;
         try {
           const foundScript = findCliNodeScript(command);
