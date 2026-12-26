@@ -8,13 +8,10 @@ const twMerge = extendTailwindMerge({
         {
           text: [
             'button',
-            'body',
-            'body-sm',
             'heading-1',
             'heading-2',
             'heading-3',
             'label',
-            'caption',
           ],
         },
       ],
