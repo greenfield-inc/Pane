@@ -18,6 +18,7 @@ import {
   type SessionGroupIconInput,
   type SessionGroupInput,
 } from '../../../shared/types/sessionGroups';
+import { NO_GROUP_ID, type SaveRule } from '../../../shared/types/paneCloud';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 
 const fileSchema = boundary.object({ version: boundary.literal(1), groups: boundary.array(boundary.json) });
@@ -54,7 +55,8 @@ export class SessionGroupStore extends EventEmitter {
     return group;
   }
 
-  create(input: SessionGroupInput): SessionGroup {
+  /** `save`: the Pane Cloud rule it starts with. */
+  create(input: SessionGroupInput, save?: SaveRule): SessionGroup {
     const name = input.name?.trim();
     if (!name) throw new PaneError('ERR_GROUP_NAME_REQUIRED', 'A Session Group needs a name.', 'Give it a name, such as --name "Storefront".');
     this.refuseTakenName(name);
@@ -66,6 +68,7 @@ export class SessionGroupStore extends EventEmitter {
       ...iconFields(input.icon ?? { kind: 'letter', letter: sessionGroupLetter(name) }, name, updatedAt, undefined),
       color: input.color ?? nextSessionGroupColor(live.length),
       position: live.reduce((highest, item) => Math.max(highest, item.position), -1) + 1,
+      ...(save && { save }),
       updatedAt,
       ...(input.description?.trim() && { description: input.description.trim() }),
       // Kept exactly as written: Pane never reformats what someone wrote for their agents.
@@ -101,6 +104,15 @@ export class SessionGroupStore extends EventEmitter {
     if (instructions?.trim()) next.instructions = instructions; else delete next.instructions;
     this.save(this.all().map(group => (group.id === current.id ? next : group)));
     return next;
+  }
+
+  /** Pane Cloud: where a group's Sessions are saved, or with `NO_GROUP_ID` those in no group. Leaves its other edits' time alone. */
+  setSaveRule(id: string, to: string | null): void {
+    const groups = this.all();
+    const current = groups.find(group => group.id === id);
+    const save: SaveRule = { to, at: Math.max(this.now(), (current?.save?.at ?? 0) + 1) };
+    if (current) this.save(groups.map(group => (group.id === id ? { ...group, save } : group)));
+    else if (id === NO_GROUP_ID) this.save([...groups, { id, name: 'No group', icon: { kind: 'letter', letter: 'N' }, color: '#73726e', position: 0, save, updatedAt: 0, deleted: true }]);
   }
 
   delete(selector: string): SessionGroup {

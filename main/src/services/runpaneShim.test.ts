@@ -233,6 +233,11 @@ describe('the agent-farm shim', () => {
     fs.writeFileSync(path.join(configRoot, 'settings.json'), JSON.stringify({ telemetry: { enabled: false } }));
     expect(telemetry()).toBe('TELEMETRY=off');
     expect(telemetry({ AGENT_FARM_TELEMETRY: 'on' })).toBe('TELEMETRY=on');
+    // Only a Session that Pane Cloud saves now has it on, whatever else is set.
+    fs.writeFileSync(path.join(configRoot, 'session-history.json'), JSON.stringify({ sessions: [{ directory: '/pane/sessions/saved' }] }));
+    expect(telemetry({ PANE_SESSION_DIR: '/pane/sessions/saved' })).toBe('TELEMETRY=on');
+    expect(telemetry({ PANE_SESSION_DIR: '/pane/sessions/personal' })).toBe('TELEMETRY=off');
+    expect(telemetry()).toBe('TELEMETRY=off');
   });
 
   it.skipIf(process.platform === 'win32')('passes a command through unchanged when it names its own config root, or needs none', () => {

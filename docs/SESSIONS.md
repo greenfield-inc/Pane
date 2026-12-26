@@ -1366,6 +1366,47 @@ runpane groups delete Storefront
 Agents regroup Sessions only when the person asks. Groups are for Sessions
 only, not Panes or projects.
 
+### Pane Cloud (experimental)
+
+Pane Cloud saves Sessions to an organization, where everyone in it can read
+them: the conversations, the workers' too, the files in the Session's folder and
+Agent Farm's records of each launch. It is off. The switch, in **Settings ›
+Advanced**, shows only when Pane's Agent Farm can send Sessions
+(`agent-farm history`). With it off, Pane writes no file, runs nothing and says
+nothing about it.
+
+**Sign in** under **Settings › Privacy › Pane Cloud**: enter the service's
+address, then the code Pane shows on GitHub. Sign-in is per computer.
+
+**Rules.** Each group's page says **Not saved** or **Saved to Acme**; click it to
+change it. A group's rule wins for the whole Session, whatever projects it
+touches. Sessions in no group follow the default in Settings, which starts as
+**Not saved**, and a new group starts with it. Rules sync to your other computers
+with the groups; a computer saves its Sessions once it is signed in and has the
+switch on.
+
+**Pane says so first.** Setting a rule that saves, or moving a Session so that it
+starts being saved, asks you first and lists the Sessions. All of a Session is
+saved, its past included. The host refuses such a change from anywhere that can't
+ask, such as `runpane groups add` or a phone (`ERR_PANE_CLOUD_ASK`). Moving a
+Session out stops saving at once; what was saved stays, and Pane offers to delete
+it for everyone.
+
+**Never saved.** A project's settings have **Never save to Pane Cloud**. A Session
+with a Pane in that project, now or before, isn't saved whatever its group says.
+The setting belongs to one computer. For a Pane on another computer, Pane asks
+that computer first and saves nothing until it answered.
+
+**The cloud** after a Session's name says what happens to it: saved, saving,
+waiting (with the reason) or left out. Point at it for the words. It names what
+isn't included, such as an agent Pane can't read, or what runs on another
+computer: only what runs on the Session's own computer is saved. Sessions in WSL
+aren't saved.
+
+Pane keeps what it needs in `<PANE_DIR>/pane-cloud.json` and tells Agent Farm what
+to send in `<PANE_DIR>/agent-farm/session-history.json`. If it can't read the
+first, it saves nothing and the cloud says why.
+
 ## Bring your existing sessions into Pane
 
 On a new install, Pane's first-run screen asks two things before anything

@@ -14,7 +14,9 @@ import { useMachineStates } from '../../hooks/useMachineStates';
 import { useConfigStore } from '../../stores/configStore';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
-import { chosenGroupIdNow } from '../../stores/sessionGroupsStore';
+import { chosenGroupIdNow, useChosenGroupId, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
+import { organizationLabel } from '../../../../shared/types/paneCloud';
+import { useSavedTo } from '../../stores/paneCloudStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useErrorStore } from '../../stores/errorStore';
 import type { AppConfig } from '../../../../shared/types/config';
@@ -202,6 +204,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const fileRef = useRef<HTMLInputElement>(null);
   const config = useConfigStore(state => state.config);
   const updateConfig = useConfigStore(state => state.updateConfig);
+  const savedTo = useSavedTo(useSessionGroupsStore(state => state.groups), useChosenGroupId());
   const [mode, setMode] = useState<CreateNewMode>(() => initialMode ?? rememberedMode());
   const [screen, setScreen] = useState<'main' | 'options'>('main');
   const [busy, setBusy] = useState(false);
@@ -639,6 +642,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         {account && <NewSessionAccountField account={account} disabled={busy} onOpenChange={setAccountOpen} />}
         <span className="ml-auto whitespace-nowrap">{moreOptions}</span>
       </div>
+      {savedTo && machine?.current && <p data-testid="create-new-saved-to" className="px-1 text-xs text-text-tertiary">This Session will be saved to {organizationLabel(savedTo)}. Everyone there can read it.</p>}
       {settings.startPinned && <p className="px-1 text-xs text-text-tertiary">Starts pinned. Change it in More options.</p>}
       {error ? <p role="alert" className="px-1 text-sm text-status-error">{error}</p>
         : createBlocked && <p role="status" data-testid="create-new-blocked" className="px-1 text-sm text-text-secondary">{createBlocked}</p>}

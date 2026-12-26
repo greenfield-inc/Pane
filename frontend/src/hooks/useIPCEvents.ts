@@ -1,3 +1,4 @@
+import { usePaneCloudStore } from '../stores/paneCloudStore';
 import { useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { useEffect, useState } from 'react';
 import { useSessionStore } from '../stores/sessionStore';
@@ -515,6 +516,12 @@ export function useIPCEvents() {
       void useSessionGroupsStore.getState().load();
     });
     if (unsubscribeSessionGroups) unsubscribeFunctions.push(unsubscribeSessionGroups);
+
+    void usePaneCloudStore.getState().load();
+    const unsubscribePaneCloud = window.electronAPI.events.onPaneCloudChanged?.(() => {
+      void usePaneCloudStore.getState().load();
+    });
+    if (unsubscribePaneCloud) unsubscribeFunctions.push(unsubscribePaneCloud);
 
     // Every project create, CLI rename or delete (dialogs, onboarding, runpane CLI, MCP) reaches the project-changed listeners.
     const unsubscribeProjectListChanged = window.electronAPI.events.onProjectListChanged?.(() => {

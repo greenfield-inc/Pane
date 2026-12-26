@@ -40,6 +40,7 @@ import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestr
 import { CommandRunner } from '../utils/commandRunner';
 import { PathResolver } from '../utils/pathResolver';
 import { agentFarmLauncherPath } from '../services/runpaneShim';
+import { paneCloud } from '../services/paneCloud/host';
 import { plainProfileAgent, profileEntryName } from '../../../shared/agentProfiles';
 
 /** Any agent id; the launcher refuses one this host cannot run, with the agents it can. */
@@ -95,6 +96,7 @@ const agentFarmProfiles = new AgentFarmProfiles({
     if (!entry) throw new PaneError('CHAT_ADAPTER_MISSING', 'This Pane build is missing its bundled chat adapter.', 'Reinstall Pane from runpane.com. Terminal agent tabs are not affected.');
     return adapterFileForPlainNode(entry, path.join(getAppDirectory(), 'agent-adapters'));
   },
+  launched: (panel, launch) => paneCloud()?.noteLaunch(panel, launch),
   checkCli: (agent, context) => checkAgentCli(agent, printedCli(agent, context.env, findExecutableInPath), context),
   // The Session text names the profile by Agent Farm's title and its ref (T-83 P3); a failed read names the ref alone.
   sessionProfile: async (folder, profile, instructions) => {

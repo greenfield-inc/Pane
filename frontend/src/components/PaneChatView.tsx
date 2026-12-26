@@ -58,6 +58,8 @@ import { useCursorFollowEnabled } from '../services/sessionCursor';
 import { useRemoteSessionView } from '../stores/remoteSessionView';
 import { RemoteSessionTileBody } from './RemoteSessionView';
 import { SessionShowContext, type SessionShow } from '../contexts/SessionShowContext';
+import { CloudTitle } from './paneCloud/CloudMark';
+import type { PaneCloudMark } from '../../../shared/types/paneCloud';
 import { QuietSkeletons } from './ui/Skeleton';
 import { tileOpenOptions } from '../utils/tileOpenOptions';
 import {
@@ -874,8 +876,9 @@ interface SessionTileChrome {
  * A tile's title row, and the handle it is dragged by: the same gesture as a
  * tab, one level up.
  */
-function SessionTileHeader({ name, chrome, error, actions }: {
+function SessionTileHeader({ name, cloud, chrome, error, actions }: {
   name: string;
+  cloud?: PaneCloudMark;
   chrome: SessionTileChrome;
   error?: string | null;
   actions?: React.ReactNode;
@@ -903,6 +906,7 @@ function SessionTileHeader({ name, chrome, error, actions }: {
         <div className="min-w-0">
           <h1 className="truncate text-sm font-semibold text-text-primary">{name}</h1>
         </div>
+        {cloud && <CloudTitle cloud={cloud} />}
         {error && <span role="alert" className="truncate text-xs text-status-error">{error}</span>}
       </div>
       <div className="flex flex-shrink-0 items-center gap-1">
@@ -1004,7 +1008,7 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
   return (
     <div data-session-content-id={view.session.id} className="pane-chat-shell flex-1 flex min-h-0 flex-col overflow-hidden bg-bg-primary">
       <LiveRegion>{statusAnnouncement}</LiveRegion>
-      <SessionTileHeader name={view.session.name} chrome={chrome} error={error} />
+      <SessionTileHeader name={view.session.name} cloud={view.session.cloud} chrome={chrome} error={error} />
       <TodoBreadcrumb session={view.session} />
       {showSettings && <SessionSettingsDialog record={newestFullRecord(view.session, overview?.session)} onClose={() => setShowSettings(false)} onSave={saveOverview} />}
       <div className="flex min-h-0 flex-1 overflow-hidden">

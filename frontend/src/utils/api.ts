@@ -1,4 +1,5 @@
 // Utility for making API calls using Electron IPC
+import type { PaneCloudAsk } from '../../../shared/types/paneCloud';
 import type { Session } from '../types/session';
 import type { CreateSessionRequest } from '../../../shared/types/session';
 import { startOwnPaneCreation } from './ownPaneCreations';
@@ -21,6 +22,8 @@ export interface IPCResponse<T = any> {
   details?: string;
   command?: string;
   code?: string;
+  /** Refused until the person is asked: it would start saving Sessions to Pane Cloud. */
+  ask?: PaneCloudAsk;
 }
 
 // Type for Git error response

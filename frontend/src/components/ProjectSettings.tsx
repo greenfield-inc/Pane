@@ -12,6 +12,7 @@ import { FieldWithTooltip } from './ui/FieldWithTooltip';
 import { Card } from './ui/Card';
 import { Skeleton, SkeletonSwap, TextBone, LoadingStatus } from './ui/Skeleton';
 import { Toggle } from './ui/Toggle';
+import { NeverSaveToggle } from './paneCloud/NeverSaveToggle';
 import { useConfigStore } from '../stores/configStore';
 import { BUILT_IN_IDES, nextDefaultIdeCommand } from '../../../shared/utils/ideCommands';
 import { ProjectEnvVarsSection } from './ProjectEnvVarsSection';
@@ -570,6 +571,8 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
             </FieldWithTooltip>
 
           </div>
+
+          <NeverSaveToggle projectId={project.id} />
 
           {loadedEnvRows !== null && (
             <ProjectEnvVarsSection rows={envRows} onChange={setEnvRows} defaultProject={secretProjectFor(project.name)} />

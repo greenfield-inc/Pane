@@ -58,6 +58,8 @@ export interface AgentFarmOptions {
    * includes), where the agent reads them again when it reloads a conversation (T-63).
    */
   sessionProfile: (sessionFolder: string, profile: string, instructions: string) => Promise<void>;
+  /** Told the launch ID Agent Farm gave a chat's start, which nothing else records. */
+  launched?: (panelId: string, launchId: string) => void;
   /** Pane's MCP token for a tab (paneMcpEndpoint.ts); tests pass their own. */
   grantPaneMcp?: typeof grantPaneMcp;
 }
@@ -137,6 +139,8 @@ export class AgentFarmProfiles implements ChatProfileResolver {
       throw new PaneError('CHAT_PROFILE_AGENT_CHANGED', `The profile ${state.launch.profile} now runs ${printed.harness}, but this tab was started for ${state.agent}.`, 'Open a new chat tab for the profile.');
     }
     const launch = printed.launch;
+    const launchId = launch.command.env.AGENT_FARM_PARENT?.split('@').at(-1);
+    if (launchId) this.options.launched?.(panel.id, launchId);
     // Profiles off: the launch runs as Agent Farm printed it, as before T-63 (no PROFILE.md, no plain permissions).
     if (!on) return launch;
     if (plainProfileAgent(state.launch.profile)) plainPermissions(launch, printed.harness, state.launch.fullAccess === true);

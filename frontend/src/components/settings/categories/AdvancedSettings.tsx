@@ -10,6 +10,7 @@ import type { SettingsPersistence } from '../useSettingsPersistence';
 import { hasSessionsToMove } from '../../../utils/sessionsToMove';
 import { autoContinueEnabled } from '../../../../../shared/autoContinue';
 import { isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isSessionGroupsEnabled } from '../../../stores/configStore';
+import { usePaneCloudStore } from '../../../stores/paneCloudStore';
 import type { Journey, JourneyTimingSummary } from '../../../../../shared/types/journeyTimings';
 import type { IPCResponse } from '../../../utils/api';
 
@@ -30,6 +31,7 @@ interface AdvancedSettingsProps {
 
 export function AdvancedSettings({ persistence, platform, onDirtyChange }: AdvancedSettingsProps) {
   const config = persistence.config!;
+  const cloudAvailable = usePaneCloudStore(state => state.cloud?.available === true);
   const persistedPaths = config.additionalPaths ?? [];
   const persistedPathsKey = JSON.stringify(persistedPaths);
   const [pathsText, setPathsText] = useState(persistedPaths.join('\n'));
@@ -179,7 +181,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone, Use this Mac from your other computers' : ''} and Attention inbox, which stay as set on each computer.`}>
+      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${cloudAvailable ? ', Pane Cloud' : ''}${platform === 'darwin' ? ', Use this Mac from your phone, Use this Mac from your other computers' : ''} and Attention inbox, which stay as set on each computer.`}>
         <SettingRow
           settingId="mission-control"
           label="Mission Control"
@@ -216,6 +218,16 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             onSave={(value) => persistence.saveConfig('session-groups', { sessionGroupsEnabled: value })}
           />
         </SettingRow>
+        {cloudAvailable && (
+          <SettingRow
+            settingId="pane-cloud"
+            label="Pane Cloud"
+            description="Save Sessions to your organization, where everyone in it can read them. Nothing is saved until you sign in under Privacy and choose what to save. Turning it off stops saving from this computer; what was saved stays."
+            saveState={persistence.saveStates['pane-cloud']}
+          >
+            <ImmediateToggle label="Pane Cloud" value={config.paneCloudEnabled === true} onSave={(value) => persistence.saveConfig('pane-cloud', { paneCloudEnabled: value })} />
+          </SettingRow>
+        )}
         <SettingRow
           settingId="session-workers"
           label="Sessions: Branches and Workers"

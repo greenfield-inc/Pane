@@ -3,6 +3,7 @@ import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '..
 import { useAccountsRefresh } from '../stores/accountsStore';
 import { SessionAccountChips, useSessionAccountChips } from './SessionAccountMenu';
 import { useNavigationStore } from '../stores/navigationStore';
+import { CloudTitle } from './paneCloud/CloudMark';
 import { useSessionStore } from '../stores/sessionStore';
 import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
 import { isAllMachinesOn, useAllMachinesStore } from '../stores/allMachinesStore';
@@ -294,6 +295,7 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
               </span>
             )}
             {machineName && <span className="flex-shrink-0 text-text-tertiary" data-testid="window-title-bar-machine">on {machineName}</span>}
+            {activeView === 'pane-chat' && shownSession?.cloud && <CloudTitle cloud={shownSession.cloud} />}
           </div>
           {(pills.length > 0 || accountChips.length > 0) && (
             // Anchored past the end of the title rather than laid out after it, so a

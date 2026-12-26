@@ -1,0 +1,91 @@
+import { useRef, useState } from 'react';
+import { organizationLabel } from '../../../../shared/types/paneCloud';
+import { cloudAnswer, usePaneCloudStore, type PaneCloudQuestion } from '../../stores/paneCloudStore';
+import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
+import { commandOnMachine } from '../../utils/machineRowActions';
+import { Button } from '../ui/Button';
+import { Modal } from '../ui/Modal';
+
+/** What Pane says before Sessions start being saved, and offers once they stop. One at a time, for every way that happens. */
+export function PaneCloudDialog() {
+  const question = usePaneCloudStore(state => state.question);
+  if (!question) return null;
+  return question.kind === 'save' ? <SaveQuestion question={question} /> : <StoppedNote question={question} />;
+}
+
+type Of<Kind> = Extract<PaneCloudQuestion, { kind: Kind }>;
+const TEXT = 'mt-2 text-[14px] leading-relaxed text-text-secondary';
+
+function Names({ names }: { names: string[] }) {
+  if (names.length < 2) return null;
+  return (
+    <ul aria-label="Sessions" className="mt-3 max-h-48 overflow-y-auto rounded-md border border-border-primary px-3 py-2 text-[14px] leading-relaxed text-text-primary">
+      {names.map((name, index) => <li key={index} className="truncate">{name}</li>)}
+    </ul>
+  );
+}
+
+const which = (names: string[]) => names.length === 1 ? `“${names[0]}”` : `${names.length} Sessions`;
+
+function SaveQuestion({ question: { ask, what, answer } }: { question: Of<'save'> }) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  const to = organizationLabel(ask.organization);
+  const names = ask.sessions;
+  const group = what.is === 'rule' ? what.group : null;
+  const title = what.is === 'rule' ? `Save ${group ? `${group}’s Sessions` : 'Sessions in no group'} to ${to}?` : `Save ${which(names)} to ${to}?`;
+  return (
+    <Modal isOpen onClose={() => answer(false)} className="max-w-[460px] p-6" showCloseButton={false} ariaLabel={title} initialFocusRef={cancel}>
+      <h2 aria-hidden="true" className="text-[16px] font-semibold text-text-primary">{title}</h2>
+      <p className={TEXT}>
+        Everyone in {to} will be able to read {names.length === 1 ? 'it' : 'them'}: the conversations, the workers’ too, and the files.
+        {names.length > 0 && ' Everything said before is included.'}
+      </p>
+      {names.length === 1 && what.is === 'rule' && <p className={TEXT}>This starts with “{names[0]}”.</p>}
+      {names.length > 1 && <p className={TEXT}>These start being saved now:</p>}
+      <Names names={names} />
+      {what.is === 'rule' && <p className={TEXT}>It also counts for Sessions you start {group ? 'here' : 'in no group'} later, archived ones you restore, and your other computers with Pane Cloud on.</p>}
+      {what.is === 'delete-group' && <p className={TEXT}>Without {what.group} they are in no group, and those are saved to {to}.</p>}
+      <div className="mt-5 flex justify-end gap-2">
+        <Button ref={cancel} type="button" variant="ghost" onClick={() => answer(false)}>Cancel</Button>
+        <Button type="button" onClick={() => answer(true)}>{what.is === 'move' ? 'Move and save' : what.is === 'delete-group' ? 'Delete group and save' : `Save to ${to}`}</Button>
+      </div>
+    </Modal>
+  );
+}
+
+function StoppedNote({ question: { sessions } }: { question: Of<'stopped'> }) {
+  const keep = useRef<HTMLButtonElement>(null);
+  const [left, setLeft] = useState(sessions);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const to = [...new Set(sessions.map(session => organizationLabel(session.organization)))].join(' and ');
+  const names = left.map(session => session.name);
+  const title = `${which(names)} ${names.length === 1 ? 'is' : 'are'} no longer saved to ${to}`;
+  const close = () => usePaneCloudStore.setState({ question: null });
+  const deleteSaved = async () => {
+    setBusy(true);
+    setError(null);
+    const results = await Promise.allSettled(left.map(async ({ id, machineId, organization }) => {
+      if (machineId) return commandOnMachine(machineId, { type: 'delete-saved', sessionId: id, organization });
+      const failed = await cloudAnswer(window.electronAPI?.paneCloud?.deleteSaved([id], organization));
+      if (failed.length > 0) throw new Error('The service did not answer.');
+    }));
+    const failure = results.find(result => result.status === 'rejected');
+    if (!failure) { close(); return; }
+    setLeft(left.filter((_, index) => results[index].status === 'rejected'));
+    setError(`Not deleted: ${ipcErrorMessage(failure.reason, 'Pane did not say why.')}`);
+    setBusy(false);
+  };
+  return (
+    <Modal isOpen onClose={close} className="max-w-[460px] p-6" showCloseButton={false} ariaLabel={title} initialFocusRef={keep}>
+      <h2 aria-hidden="true" className="text-[16px] font-semibold text-text-primary">{title}</h2>
+      <p className={TEXT}>What was saved until now stays there, and everyone in {to} can still read it. You can delete it for everyone.</p>
+      <Names names={names} />
+      {error && <p role="alert" className="mt-2 text-[14px] text-status-error">{error}</p>}
+      <div className="mt-5 flex justify-end gap-2">
+        <Button type="button" variant="danger" loading={busy} loadingText="Deleting…" onClick={() => void deleteSaved()}>Delete what was saved</Button>
+        <Button ref={keep} type="button" variant="secondary" disabled={busy} onClick={close}>Keep it</Button>
+      </div>
+    </Modal>
+  );
+}

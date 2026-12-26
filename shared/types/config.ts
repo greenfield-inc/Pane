@@ -204,6 +204,10 @@ export interface AppConfig {
   notesEnabled?: boolean;
   // Experimental: Session Groups' tiles, pages and drag (off by default, D-673). Stored groups stay when it is off.
   sessionGroupsEnabled?: boolean;
+  // Experimental: save Sessions to an organization (off by default). Only for this computer, since it publishes what is on it.
+  paneCloudEnabled?: boolean;
+  // The service Pane Cloud signs in to; empty until someone enters one.
+  paneCloudService?: string;
   // Experimental: Sessions run their workers with Pane's own commands (off by default, D-807).
   sessionWorkersEnabled?: boolean;
   // Experimental: the same in the Sessions created before it was turned on (off by default). Counts only while sessionWorkersEnabled is on.
@@ -346,6 +350,8 @@ export interface UpdateConfigRequest {
   notesEnabled?: boolean;
   // Experimental: Session Groups' tiles, pages and drag (off by default, D-673). Stored groups stay when it is off.
   sessionGroupsEnabled?: boolean;
+  paneCloudEnabled?: boolean;
+  paneCloudService?: string;
   // Experimental: Sessions run their workers with Pane's own commands (off by default, D-807).
   sessionWorkersEnabled?: boolean;
   // Experimental: the same in the Sessions created before it was turned on (off by default). Counts only while sessionWorkersEnabled is on.

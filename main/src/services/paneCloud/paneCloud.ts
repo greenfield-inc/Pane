@@ -1,0 +1,495 @@
+import { EventEmitter } from 'events';
+import { spawn, type ChildProcess } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import { PaneError, reasonOf } from '../../../../shared/paneError';
+import { NO_GROUP_ID, organizationLabel, type PaneCloudAsk, type PaneCloudChange, type PaneCloudMark, type PaneCloudState, type SaveRule } from '../../../../shared/types/paneCloud';
+import type { SessionGroup } from '../../../../shared/types/sessionGroups';
+import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
+import { agentFarmConfigRoot, type AgentFarmProcess } from '../agentFarm/bundledAgentFarm';
+import type { SessionGroupStore } from '../sessionGroups';
+import {
+  cloudId, decide, emptyMemory, historyEntry, isNever, markOf, memorySchema, remember,
+  type CloudMemory, type CloudSession, type CloudTab, type Decision, type HistoryEntry, type Sent,
+} from './cloudSessions';
+import { HistorySender } from './historySender';
+import { Transcripts } from './transcripts';
+
+/** Conversations go out every 5 seconds, so what Pane tells Agent Farm is looked at as often. */
+const LOOK_MS = 5_000;
+const REMOTE_LOOK_MS = 30_000;
+/** Agent Farm looks at an ended Session for a minute more, for its last words. */
+const AFTER_END_MS = 70_000;
+const SIGN_IN_LIMIT_MS = 16 * 60_000;
+
+export interface PaneCloudDeps {
+  directory: string;
+  /** The experimental switch. */
+  on(): boolean;
+  /** This computer's Agent Farm knows `history`. */
+  available(): boolean;
+  serviceAddress(): string;
+  agentFarm(args: string[]): AgentFarmProcess | undefined;
+  groups: Pick<SessionGroupStore, 'all' | 'get' | 'setSaveRule' | 'on' | 'off'>;
+  sessions(): CloudSession[];
+  tabs(sessions: readonly CloudSession[]): CloudTab[];
+  project(id: number): { id: number; path: string; name: string } | undefined;
+  /** Whether a Pane on another computer is in a project that is never saved there; undefined while that computer can't be asked. */
+  remoteNever(sessionId: string, paneId: string): Promise<boolean | undefined>;
+  /** Whether an agent still runs in this tab. */
+  running(panelId: string): Promise<boolean>;
+  computer: string;
+}
+
+const signInFile = boundary.object({ registry: boundary.nonEmptyString, token: boundary.nonEmptyString });
+const accountSchema = boundary.object({ login: boundary.string, organizations: boundary.array(boundary.object({ name: boundary.string })) });
+const listedFile = boundary.object({ sessions: boundary.array(boundary.object({ id: boundary.string, organization: boundary.string })) });
+
+/** Pane says so first: `ask` is what the person has to be told. */
+export class PaneCloudAskError extends PaneError {
+  constructor(readonly ask: PaneCloudAsk) {
+    super('ERR_PANE_CLOUD_ASK', `This would save ${ask.sessions.length === 1 ? `“${ask.sessions[0]}”` : `${ask.sessions.length || 'new'} Sessions`} to Pane Cloud, past included, where everyone in ${organizationLabel(ask.organization)} can read it. Nothing was changed.`, 'The person makes this change in Pane on a computer, which asks them first.');
+  }
+}
+
+/**
+ * Pane Cloud on this computer (docs/SESSIONS.md, "Pane Cloud"). It owns `session-history.json`, which
+ * tells Agent Farm what to send, and `pane-cloud.json`, what Pane remembers. Emits `changed` with the
+ * ids of the Sessions whose mark changed.
+ */
+export class PaneCloud extends EventEmitter {
+  private memory: CloudMemory = emptyMemory();
+  /** `pane-cloud.json` can't be read or written: nothing is saved, since a project marked "never" may be in it. */
+  private broken: string | undefined;
+  /** By id at the service. */
+  private readonly sent = new Map<string, Sent>();
+  private readonly marks = new Map<string, PaneCloudMark>();
+  /** The Sessions in the file, by their id at the service, with the organization each goes to. */
+  private listed = new Map<string, string>();
+  private written: string | undefined;
+  private trouble: string | undefined;
+  private account: { login: string; organizations: string[] } | undefined;
+  private signingIn: PaneCloudState['signIn'];
+  private signInProcess: ChildProcess | undefined;
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private remoteLookedAt = 0;
+  private looking = false;
+  private readonly sender: HistorySender;
+  private readonly transcripts = new Transcripts();
+  private readonly now = () => { this.apply(); };
+
+  constructor(private readonly deps: PaneCloudDeps) {
+    super();
+    this.sender = new HistorySender(() => deps.agentFarm(['history', 'send', '--follow']), sent => {
+      if (this.listed.get(sent.session) !== sent.organization) return;
+      this.sent.set(sent.session, sent);
+      this.apply();
+    }, reason => { this.trouble = reason; this.updateMarks(); });
+    this.readMemory();
+    // Sessions archived while they were still being sent are known only by the last file.
+    try {
+      const last = decodeOptionalBoundary(JSON.parse(fs.readFileSync(this.historyFile, 'utf8')), listedFile);
+      this.listed = new Map((last?.sessions ?? []).map(item => [item.id, item.organization]));
+    } catch { /* nothing was being saved */ }
+  }
+
+  private get active(): boolean { return this.deps.on() && this.deps.available(); }
+  private get historyFile(): string { return path.join(agentFarmConfigRoot(this.deps.directory), 'session-history.json'); }
+  private get memoryFile(): string { return path.join(this.deps.directory, 'pane-cloud.json'); }
+
+  /** Starts or stops with the switch. Called at start and whenever settings change. */
+  sync(): void {
+    if (this.active === (this.timer !== undefined)) {
+      // Off, a file a crash left behind goes too.
+      if (!this.active) this.clear();
+      return;
+    }
+    if (this.active) {
+      this.deps.groups.on('changed', this.now);
+      this.timer = setInterval(() => { void this.look(); }, LOOK_MS);
+      this.apply();
+      void this.look();
+      void this.readAccount();
+    } else {
+      this.stop();
+      this.clear();
+      this.updateMarks();
+    }
+    this.emit('changed', []);
+  }
+
+  stop(): void {
+    this.deps.groups.off('changed', this.now);
+    clearInterval(this.timer);
+    this.timer = undefined;
+    this.cancelSignIn();
+    this.sender.stop();
+  }
+
+  private clear(): void {
+    fs.rmSync(this.historyFile, { force: true });
+    this.listed.clear();
+    this.sent.clear();
+    this.written = undefined;
+  }
+
+  markOf(sessionId: string): PaneCloudMark | undefined { return this.marks.get(sessionId); }
+
+  /** For a Session on another computer with a Pane here, whatever the switch here says. */
+  neverSaves(project: { id: number; path: string } | undefined): boolean {
+    return this.broken !== undefined || (project !== undefined && isNever(this.memory, project));
+  }
+
+  state(): PaneCloudState {
+    const on = this.active;
+    return {
+      on,
+      available: this.deps.available(),
+      ...(on && this.account && this.signIn && { signedIn: this.account }),
+      ...(on && this.signingIn && { signIn: this.signingIn }),
+      noGroup: this.deps.groups.all().find(group => group.id === NO_GROUP_ID)?.save?.to ?? null,
+      neverProjects: this.memory.neverProjects.map(project => project.id),
+    };
+  }
+
+  /** The rule a new group starts with; none while Pane Cloud is off. */
+  ruleForNewGroup(): SaveRule | undefined {
+    return this.active ? { to: this.state().noGroup, at: Date.now() } : undefined;
+  }
+
+  /** Returns the ids of the Sessions it stopped saving. */
+  change(change: PaneCloudChange, confirmed: boolean): string[] {
+    if (!this.active) throw new PaneError('ERR_PANE_CLOUD_OFF', 'Pane Cloud is off on this computer. Nothing was changed.', 'Turn it on in Settings › Advanced › Experimental.');
+    if (this.broken) throw new PaneError('ERR_PANE_CLOUD_MEMORY', `${this.broken}. Nothing was changed.`, `Fix or remove ${this.memoryFile}, then restart Pane.`);
+    const before = this.deps.sessions().map(session => session.id).filter(id => this.listed.has(cloudId(id)));
+    if (change.kind === 'rule') {
+      const id = change.group === null ? NO_GROUP_ID : this.deps.groups.get(change.group).id;
+      const save = { to: change.to, at: Date.now() };
+      const groups = this.deps.groups.all();
+      const current = groups.find(group => group.id === id)?.save?.to ?? null;
+      const next = groups.some(group => group.id === id) ? groups.map(group => group.id === id ? { ...group, save } : group) : [...groups, { id, save, deleted: true as const }];
+      this.refuseUnasked(confirmed, { groups: next });
+      // Its Sessions may be on the person's other computers, so a rule that saves always asks.
+      if (!confirmed && change.to && change.to !== current) throw new PaneCloudAskError({ organization: change.to, sessions: [] });
+      this.deps.groups.setSaveRule(id, change.to);
+    } else {
+      const project = this.deps.project(change.projectId);
+      if (!project) throw new PaneError('ERR_PROJECT_NOT_FOUND', 'That project is no longer in Pane. Nothing was changed.', 'Open Pane’s projects and pick one.');
+      const others = this.memory.neverProjects.filter(item => item.id !== project.id && item.path !== project.path);
+      const memory = { ...this.memory, neverProjects: change.never ? [...others, project] : others };
+      this.refuseUnasked(confirmed, { memory });
+      this.saveMemory(memory);
+      this.apply();
+    }
+    this.emit('changed', []);
+    return before.filter(id => !this.listed.has(cloudId(id)));
+  }
+
+  /** Refuses to put these Sessions in another group when that starts saving any and nobody was asked. */
+  refuseUnaskedMove(sessionIds: readonly string[], groupId: string | null, confirmed: boolean): void {
+    if (!this.active) return;
+    this.refuseUnasked(confirmed, { sessions: this.deps.sessions().map(session => sessionIds.includes(session.id) ? { ...session, groupId: groupId ?? undefined } : session) });
+  }
+
+  /** The Sessions in `groupId` go to no group with it. */
+  refuseUnaskedDelete(groupId: string, confirmed: boolean): void {
+    this.refuseUnaskedMove(this.deps.sessions().filter(session => session.groupId === groupId).map(session => session.id), null, confirmed);
+  }
+
+  /**
+   * The one check behind "Pane says so first": every way to start saving a Session (the app, a phone,
+   * runpane, another computer's window) passes here, and only the app's dialog confirms.
+   */
+  private refuseUnasked(confirmed: boolean, after: { groups?: ReadonlyArray<Pick<SessionGroup, 'id' | 'deleted' | 'save'>>; memory?: CloudMemory; sessions?: CloudSession[] }): void {
+    if (confirmed) return;
+    const before = new Map(this.deps.sessions().map(session => [session.id, session]));
+    const starting = (after.sessions ?? [...before.values()]).flatMap(session => {
+      const to = session.archived ? undefined : willSave(decide(session, after.groups ?? this.deps.groups.all(), after.memory ?? this.memory));
+      const was = before.get(session.id);
+      return to && to !== (was && willSave(decide(was, this.deps.groups.all(), this.memory))) ? [{ name: session.name, to }] : [];
+    });
+    if (starting.length > 0) throw new PaneCloudAskError({ organization: starting[0].to, sessions: starting.map(session => session.name) });
+  }
+
+  /** Decides again and tells Agent Farm at once. Runs on every change that can start or stop saving. */
+  apply(): void {
+    if (!this.timer) return;
+    try {
+      const sessions = this.deps.sessions();
+      this.rememberTabs(sessions);
+      const entries = this.entries(sessions);
+      this.writeHistory(entries);
+      if (entries.length > 0) this.sender.start(); else this.sender.stop();
+      void this.askAgain(entries);
+      if (this.transcripts.waiting()) void this.look();
+    } catch (error) {
+      // Agent Farm would go on with the last file, which may hold a Session that was just moved out.
+      console.error('[Pane Cloud] Saving stopped:', reasonOf(error));
+      this.sender.stop();
+      this.trouble = `Pane couldn’t decide what to save (${reasonOf(error)})`;
+    }
+    this.updateMarks();
+  }
+
+  private rememberTabs(sessions: readonly CloudSession[]): void {
+    if (this.broken) return;
+    const tabs = this.deps.tabs(sessions);
+    const next: CloudMemory['sessions'] = {};
+    for (const session of sessions) {
+      const known = remember(this.memory.sessions[session.id], session, tabs);
+      if (!session.archived) delete known.endedAt;
+      next[session.id] = known;
+    }
+    this.openTabs = tabs;
+    const memory = { ...this.memory, sessions: next };
+    if (JSON.stringify(memory) !== JSON.stringify(this.memory)) this.saveMemory(memory);
+  }
+  private openTabs: CloudTab[] = [];
+
+  private decision(session: CloudSession): Decision { return decide(session, this.deps.groups.all(), this.memory); }
+
+  private entries(sessions: readonly CloudSession[]): HistoryEntry[] {
+    if (this.broken) return [];
+    return sessions.flatMap(session => {
+      const { save } = this.decision(session);
+      if (!save) return [];
+      const known = this.memory.sessions[session.id];
+      // An archived Session is sent to its end only if it was being sent.
+      if (session.archived && (this.listed.get(cloudId(session.id)) !== save || this.finished(session.id))) return [];
+      const own = new Set(known?.agents.map(agent => agent.panelId));
+      const openElsewhere = new Set(this.openTabs.filter(tab => !own.has(tab.panelId)).flatMap(tab => [tab.launch, tab.conversation].filter(id => id !== undefined)));
+      const entry = historyEntry(session, save, known, { computer: this.deps.computer, openElsewhere, transcriptOf: id => this.transcripts.find(id) });
+      // Listed once its conversations were looked for, so the first "saved" is about all of them.
+      if (this.listed.get(entry.id) !== save && this.transcripts.unfound(known?.agents.flatMap(agent => agent.conversations) ?? []) === 'soon') return [];
+      return [entry];
+    }).sort((first, second) => Number(first.ended_at !== null) - Number(second.ended_at !== null) || second.started_at.localeCompare(first.started_at));
+  }
+
+  private finished(sessionId: string): boolean {
+    const ended = this.memory.sessions[sessionId]?.endedAt;
+    return ended !== undefined && this.sent.get(cloudId(sessionId))?.state === 'saved' && Date.now() - Date.parse(ended) > AFTER_END_MS;
+  }
+
+  private writeHistory(entries: HistoryEntry[]): void {
+    this.listed = new Map(entries.map(entry => [entry.id, entry.organization]));
+    for (const [id, sent] of this.sent) if (this.listed.get(id) !== sent.organization) this.sent.delete(id);
+    const text = `${JSON.stringify({ sessions: entries }, null, 2)}\n`;
+    if (text === this.written) return;
+    this.written = undefined;
+    writeWhole(this.historyFile, text);
+    this.written = text;
+  }
+
+  private updateMarks(): void {
+    const changed: string[] = [];
+    const next = new Map<string, PaneCloudMark>();
+    if (this.timer) {
+      const problem = this.broken ?? (this.signIn ? this.trouble : 'this computer isn’t signed in to Pane Cloud. Sign in under Settings › Privacy');
+      for (const session of this.deps.sessions()) {
+        if (session.archived && !this.listed.has(cloudId(session.id))) continue;
+        const known = this.memory.sessions[session.id];
+        const unfound = (known?.agents ?? []).filter(agent => agent.readable).map(agent => ({ name: agent.name, state: this.transcripts.unfound(agent.conversations) }));
+        const sent = unfound.some(agent => agent.state === 'soon') ? undefined : this.sent.get(cloudId(session.id));
+        const mark = markOf(this.decision(session), known, sent, problem, unfound.flatMap(agent => agent.state === 'missing' ? [`${agent.name} (no conversation found yet)`] : []));
+        if (mark) next.set(session.id, mark);
+      }
+    }
+    for (const id of new Set([...this.marks.keys(), ...next.keys()])) if (JSON.stringify(this.marks.get(id)) !== JSON.stringify(next.get(id))) changed.push(id);
+    this.marks.clear();
+    for (const [id, mark] of next) this.marks.set(id, mark);
+    if (changed.length > 0) this.emit('changed', changed);
+  }
+
+  /** What takes time: transcripts not found yet, Panes on other computers, agents of an archived Session. */
+  private async look(): Promise<void> {
+    if (this.looking) return;
+    this.looking = true;
+    try {
+      this.apply();
+      await this.transcripts.look();
+      const sessions = this.deps.sessions();
+      if (Date.now() - this.remoteLookedAt >= REMOTE_LOOK_MS || sessions.some(session => { const decision = this.decision(session); return decision.save === null && 'held' in decision; })) {
+        this.remoteLookedAt = Date.now();
+        await Promise.all(sessions.filter(session => !session.archived).flatMap(session => session.panes.filter(pane => pane.computer).map(async pane => {
+          const never = await this.deps.remoteNever(session.id, pane.paneId);
+          const known = this.memory.sessions[session.id];
+          if (never !== undefined && known && known.remote[pane.paneId] !== never) this.noteSession(session.id, { ...known, remote: { ...known.remote, [pane.paneId]: never } });
+        })));
+      }
+      for (const session of sessions) {
+        const known = this.memory.sessions[session.id];
+        if (!session.archived || !known || known.endedAt || !this.listed.has(cloudId(session.id))) continue;
+        const running = await Promise.all(known.agents.map(agent => this.deps.running(agent.panelId)));
+        if (!running.includes(true)) this.noteSession(session.id, { ...known, endedAt: new Date().toISOString() });
+      }
+      this.apply();
+    } catch (error) {
+      console.warn('[Pane Cloud] Pane could not look at its Sessions:', reasonOf(error));
+    } finally {
+      this.looking = false;
+    }
+  }
+
+  private noteSession(id: string, known: CloudMemory['sessions'][string]): void {
+    this.saveMemory({ ...this.memory, sessions: { ...this.memory.sessions, [id]: known } });
+  }
+
+  /** Agent Farm's launch of a chat tab, which only its start names. */
+  noteLaunch(panelId: string, launch: string): void { this.transcripts.noteLaunch(panelId, launch); }
+  launchOf(panelId: string): string | undefined { return this.transcripts.launchOf(panelId); }
+
+  private readMemory(): void {
+    let text: string;
+    try { text = fs.readFileSync(this.memoryFile, 'utf8'); }
+    catch (error) {
+      if (decodeOptionalBoundary(error, boundary.object({ code: boundary.string }))?.code !== 'ENOENT') this.broken = `Pane can’t read ${this.memoryFile}`;
+      return;
+    }
+    let value: unknown;
+    try { value = JSON.parse(text); } catch { /* broken below */ }
+    const memory = decodeOptionalBoundary(value, memorySchema);
+    if (memory) this.memory = memory; else this.broken = `Pane can’t read ${this.memoryFile}`;
+  }
+
+  private saveMemory(memory: CloudMemory): void {
+    writeWhole(this.memoryFile, `${JSON.stringify(memory, null, 2)}\n`);
+    this.memory = memory;
+  }
+
+  private get signIn(): { registry: string; token: string } | undefined {
+    try { return decodeOptionalBoundary(JSON.parse(fs.readFileSync(path.join(agentFarmConfigRoot(this.deps.directory), 'history-sign-in.json'), 'utf8')), signInFile); }
+    catch { return undefined; }
+  }
+
+  private async ask(method: string, route: string): Promise<{ status: number; value: JsonValue | undefined }> {
+    const signIn = this.signIn;
+    if (!signIn) throw new PaneError('ERR_PANE_CLOUD_SIGNED_OUT', 'This computer isn’t signed in to Pane Cloud. Nothing was changed.', 'Sign in under Settings › Privacy.');
+    const response = await fetch(`${signIn.registry}/v1/${route}`, { method, redirect: 'error', signal: AbortSignal.timeout(20_000), headers: { authorization: `Bearer ${signIn.token}` } });
+    const text = await response.text();
+    let value: JsonValue | undefined;
+    try { value = decodeOptionalBoundary(JSON.parse(text), boundary.json); } catch { /* no body */ }
+    return { status: response.status, value };
+  }
+
+  /** Who is signed in and their organizations, from the service. */
+  async readAccount(): Promise<void> {
+    if (!this.active || !this.signIn) { this.setAccount(undefined); return; }
+    try {
+      const { status, value } = await this.ask('GET', 'me');
+      const account = decodeOptionalBoundary(value, accountSchema);
+      if (status === 200 && account) this.setAccount({ login: account.login, organizations: account.organizations.map(item => item.name) });
+      else if (status === 401) this.setAccount(undefined);
+    } catch (error) {
+      console.warn('[Pane Cloud] The service did not answer:', reasonOf(error));
+    }
+  }
+
+  private setAccount(account: PaneCloud['account']): void {
+    if (JSON.stringify(account) === JSON.stringify(this.account)) return;
+    this.account = account;
+    this.emit('changed', []);
+  }
+
+  startSignIn(): PaneCloudState {
+    if (!this.active) throw new PaneError('ERR_PANE_CLOUD_OFF', 'Pane Cloud is off on this computer.', 'Turn it on in Settings › Advanced › Experimental.');
+    const address = this.deps.serviceAddress().trim();
+    if (!address) throw new PaneError('ERR_PANE_CLOUD_ADDRESS', 'Pane Cloud has no service address yet.', 'Enter the address your organization gave you, then sign in.');
+    this.cancelSignIn();
+    const command = this.deps.agentFarm(['history', 'sign-in', '--service', address]);
+    if (!command) throw new PaneError('AGENT_FARM_MISSING', 'This Pane build does not include Agent Farm.', 'Reinstall Pane from runpane.com.');
+    const child = spawn(command.executable, command.args, { env: command.env, cwd: command.cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    this.signInProcess = child;
+    this.signingIn = { starting: true };
+    let output = '';
+    const limit = setTimeout(() => child.kill(), SIGN_IN_LIMIT_MS);
+    const show = (signIn: PaneCloudState['signIn']) => { this.signingIn = signIn; this.emit('changed', []); };
+    child.stdout?.resume();
+    child.stderr?.setEncoding('utf8').on('data', (text: string) => {
+      output = (output + text).slice(-4_000);
+      const code = /open (https?:\/\/\S+) and enter ([A-Z0-9-]{4,20})(?=\s)/.exec(output);
+      if (this.signInProcess === child && code && !(this.signingIn && 'code' in this.signingIn)) show({ url: code[1], code: code[2] });
+    });
+    const ended = (error: string | undefined) => {
+      clearTimeout(limit);
+      if (this.signInProcess !== child) return;
+      this.signInProcess = undefined;
+      show(error === undefined ? undefined : { error });
+      if (error === undefined) void this.readAccount().then(() => this.apply());
+    };
+    child.once('error', error => ended(error.message));
+    child.once('exit', code => ended(code === 0 ? undefined : output.trim().split('\n').at(-1)?.replace(/^error:\s*/i, '') || 'The sign-in ended before it was finished'));
+    this.emit('changed', []);
+    return this.state();
+  }
+
+  private cancelSignIn(): void {
+    const child = this.signInProcess;
+    this.signInProcess = undefined;
+    this.signingIn = undefined;
+    child?.kill();
+  }
+
+  /** Signs out, or gives up a sign-in that is waiting. */
+  async signOut(): Promise<PaneCloudState> {
+    this.cancelSignIn();
+    const command = this.signIn && this.deps.agentFarm(['history', 'sign-out']);
+    if (command) {
+      await new Promise<void>((resolve, reject) => {
+        spawn(command.executable, command.args, { env: command.env, cwd: command.cwd, stdio: 'ignore', windowsHide: true }).once('error', reject).once('exit', () => resolve());
+      });
+      this.setAccount(undefined);
+      this.sent.clear();
+    }
+    this.apply();
+    this.emit('changed', []);
+    return this.state();
+  }
+
+  /** Deletes what `organization` has of Sessions that aren't saved to it any more. Resolves to the ids that could not be deleted. */
+  async deleteSaved(sessionIds: readonly string[], organization: string): Promise<string[]> {
+    if (sessionIds.some(id => this.listed.get(cloudId(id)) === organization)) throw new PaneError('ERR_PANE_CLOUD_STILL_SAVED', `A Session is still being saved to ${organization}. Nothing was deleted.`, 'Move it out first.');
+    // Agent Farm cuts off a request on its way within a quarter of a second of the change.
+    await new Promise(resolve => { setTimeout(resolve, 1_000); });
+    const failed: string[] = [];
+    for (const id of sessionIds) {
+      const { status } = await this.ask('DELETE', `organizations/${organization}/sessions/${cloudId(id)}`).catch(() => ({ status: 0 }));
+      if (status === 404) continue;
+      if (status === 410 || (status >= 200 && status < 300)) this.saveMemory({ ...this.memory, deleted: [...new Set([...this.memory.deleted, `${organization}/${cloudId(id)}`])] });
+      else failed.push(id);
+    }
+    return failed;
+  }
+
+  private asking = false;
+  /** A Session deleted at the service from here and saved again since: Agent Farm has to be asked, or the service refuses it. */
+  private async askAgain(entries: readonly HistoryEntry[]): Promise<void> {
+    const again = entries.find(entry => this.memory.deleted.includes(`${entry.organization}/${entry.id}`));
+    if (!again || this.asking || !this.signIn) return;
+    const command = this.deps.agentFarm(['history', 'again', again.id]);
+    if (!command) return;
+    this.asking = true;
+    try {
+      const code = await new Promise<number | null>((resolve, reject) => {
+        spawn(command.executable, command.args, { env: command.env, cwd: command.cwd, stdio: 'ignore', windowsHide: true }).once('error', reject).once('exit', resolve);
+      });
+      if (code === 0) this.saveMemory({ ...this.memory, deleted: this.memory.deleted.filter(item => item !== `${again.organization}/${again.id}`) });
+    } catch (error) {
+      console.warn('[Pane Cloud] Agent Farm could not be asked to save a Session again:', reasonOf(error));
+    } finally {
+      this.asking = false;
+    }
+  }
+}
+
+/** Where a Session goes, one that waits for another computer's answer included. */
+function willSave(decision: Decision): string | undefined {
+  return decision.save ?? ('held' in decision && decision.held ? decision.organization : undefined);
+}
+
+/** Written beside it, then renamed, so nobody reads half a file. */
+function writeWhole(file: string, text: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, text, { mode: 0o600 });
+  fs.renameSync(temporary, file);
+}

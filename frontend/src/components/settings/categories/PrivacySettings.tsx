@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { requestOpenSettings } from '../../../utils/openSettings';
 import { SettingsSection } from '../../ui/SettingsSection';
 import { BrowserDataSetting } from './BrowserDataSetting';
+import { PaneCloudSettings } from './PaneCloudSettings';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
@@ -87,6 +88,7 @@ export function PrivacySettings({ persistence }: { persistence: SettingsPersiste
           <ImmediateToggle label="Allow product analytics" value={analytics.enabled === true} onSave={saveAnalytics} disabled={analytics.disabledByEnvironment === true} />
         </SettingRow>
       </SettingsSection>
+      <PaneCloudSettings persistence={persistence} />
       <SettingsSection title="Browser">
         <BrowserDataSetting />
         <p className="text-sm text-text-secondary">

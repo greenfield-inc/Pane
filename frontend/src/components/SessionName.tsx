@@ -1,10 +1,11 @@
-import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionRecord, OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
+import { WithCloudMark } from './paneCloud/CloudMark';
 import { cn } from '../utils/cn';
 import { sessionIsUnread } from '../../../shared/sessionUnread';
 
 interface SessionNameProps {
   name: string;
-  session: Pick<OrchestrationSessionRecord, 'readState'>;
+  session: Pick<OrchestrationSessionRecord, 'readState'> & Pick<OrchestrationSessionSummary, 'cloud'>;
   className?: string;
 }
 
@@ -15,11 +16,11 @@ interface SessionNameProps {
 export function SessionName({ name, session, className }: SessionNameProps) {
   const unread = sessionIsUnread(session);
   return (
-    <span
+    <WithCloudMark cloud={session.cloud}><span
       data-unread={unread || undefined}
       className={cn('min-w-0 flex-1 truncate text-text-primary', unread && 'font-semibold', className)}
     >
       {name}
-    </span>
+    </span></WithCloudMark>
   );
 }
