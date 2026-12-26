@@ -1,12 +1,12 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { router } from 'expo-router';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { offlineAlert } from '@/features/allMachines/AllMachinesRows';
 import { useTodosRead } from '@/features/approvals/useSessionTodoScope';
-import { Empty } from '@/features/home/HomeNotes';
+import { Empty, useClock } from '@/features/home/HomeNotes';
 import { useBoard } from '@/features/home/useBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
 import { useHomeView } from '@/features/home/homeView';
@@ -20,9 +20,13 @@ import { useSidebarSections } from '@/features/panes/sidebarSections';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { ScreenButton } from '@/features/remoteScreen/ScreenButton';
 import { DragGhost, DragToGroup, type Reorder } from '@/features/sessionGroups/DragToGroup';
+import { GroupTiles } from '@/features/sessionGroups/GroupTiles';
+import { useAssignGroup, useChosenGroup, useSessionGroups, useSnooze } from '@/features/sessionGroups/hooks';
+import { groupCounts, listedRows, snoozedRows } from '@/features/sessionGroups/sessionGroups';
+import { SnoozedSection } from '@/features/sessionGroups/SnoozeParts';
 import { useReadAhead } from '@/features/sessions/useReadAhead';
 import { useTheme, withAlpha } from '@/theme';
-import { Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
+import { Icon, pressedOpacity, Text, toastFailure, useKeyboardHeight } from '@/ui';
 
 import { duoExit, useDuo } from './duoStore';
 import { sideShown, stay, toggleSide } from './duoSteps';
@@ -33,7 +37,8 @@ type Item = { kind: 'head'; key: string; section: Section; title: string; count:
 
 /**
  * The sidebar of the unfolded iPhone Duo on its side: the desktop's Session rows at phone size,
- * Pinned above the rest, under a bar with the sidebar button, the computer menu and Approvals;
+ * Pinned above the rest, under a bar with the sidebar button, the computer menu and Approvals, and
+ * Home's Session Group tiles, which do here what they do there;
  * Settings, Search and New Session at its foot, which rides up with the keyboard.
  * A tap on a section's header collapses it, remembered on this device (`panes/sidebarSections`).
  */
@@ -46,7 +51,18 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   const { rows: sessions, waiting } = homeSessions(feeds, archiving.hidden, { machineKey: here.profile.id, read: useTodosRead() });
   const query = useHomeView(state => state.query);
   const setQuery = useHomeView(state => state.setQuery);
-  const rows = filterSessions(sessions, 'all', query);
+  const { groups } = useSessionGroups();
+  const chosenGroup = useChosenGroup();
+  const group = chosenGroup?.id ?? null;
+  const assignGroup = useAssignGroup();
+  const { wake } = useSnooze();
+  const [snoozedOpen, setSnoozedOpen] = useState(true);
+  const now = useClock();
+  const found = filterSessions(sessions, 'all', query);
+  // With tiles, snoozed Sessions wait in Snoozed as on Home; without any, they stay in their sections.
+  const grouped = groups.length > 0;
+  const rows = grouped ? listedRows(found, group) : found;
+  const snoozed = grouped ? snoozedRows(found, group) : [];
   useReadAhead(rows);
   const actions = usePaneActions();
   const open = useOpenFromHome();
@@ -65,6 +81,8 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   }, [shown]);
   const foot = useAnimatedStyle(() => ({ transform: [{ translateY: -keyboard.value }] }));
   const currentKey = here.profile.id;
+  // While the sidebar shows over the chat, the one it covers has no tiles: a drop would land on theirs.
+  const covered = useDuo(state => !peek && state.peek);
   const scope = peek ? 'duo-peek' : 'duo-sidebar';
   const reorderOf = useReorderRows(scope);
 
@@ -120,21 +138,33 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
           {waiting > 0 ? <Count value={waiting} /> : null}
         </Pressable>
       </View>
+      {covered ? null : <GroupTiles groups={groups} counts={groupCounts(sessions)} />}
       <LegendList
         testID="duo-sessions"
         data={items}
         keyExtractor={item => item.key}
         getItemType={item => item.kind}
         estimatedItemSize={46}
-        extraData={openId}
+        extraData={`${openId}:${grouped}`}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentContainerStyle={styles.list}
         ListEmptyComponent={noMatches ? <Empty testID="sessions-no-results" title="No matches" message="Try a Session’s name or words from its chat." /> : null}
+        ListFooterComponent={(
+          <SnoozedSection
+            sessions={snoozed.map(row => row.session)}
+            open={snoozedOpen}
+            onToggle={() => setSnoozedOpen(!snoozedOpen)}
+            onOpen={sessionId => { const row = snoozed.find(item => item.session.id === sessionId); if (row) openRow(row); }}
+            onWake={snoozed.every(row => row.machineKey === currentKey) ? sessionId => void wake(sessionId).catch((error: unknown) => toastFailure('Couldn’t wake the Session', error)) : undefined}
+            now={now}
+          />
+        )}
         renderItem={({ item }) => (item.kind === 'head'
           ? <SectionHead item={item} />
           : <SidebarSession row={item.row} machine={chipMachines.find(machine => machine.key === item.row.machineKey)} selected={item.row.machineKey === currentKey && item.row.session.id === openId} onPress={() => openRow(item.row)}
-              reorder={item.row.machineKey === currentKey && !item.row.stale ? reorderOf(rows, item.row) : undefined} />)}
+              reorder={item.row.machineKey === currentKey && !item.row.stale ? reorderOf(rows, item.row) : undefined}
+              onDrop={grouped && item.row.machineKey === currentKey && !item.row.stale ? target => void assignGroup(item.row.session.id, target).catch((error: unknown) => toastFailure('Couldn’t move the Session', error)) : undefined} />)}
       />
       <Animated.View style={[styles.foot, { backgroundColor: colors.sidebar }, foot]}>
         <Round testID="duo-settings" label="Settings" ios="gearshape" android="settings" bordered onPress={() => go(() => router.push('/settings'))} />
@@ -144,17 +174,17 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
             onFocus={() => setSearching(true)} onBlur={() => setSearching(false)}
             returnKeyType="search" clearButtonMode="while-editing" style={[styles.searchInput, { color: colors.text }]} />
         </View>
-        <Round testID="home-new" label="New Session" ios="square.and.pencil" android="edit_square" filled onPress={() => go(() => router.push({ pathname: '/new', params: { kind: 'session' } }))} />
+        <Round testID="home-new" label="New Session" ios="square.and.pencil" android="edit_square" filled onPress={() => go(() => router.push({ pathname: '/new', params: { kind: 'session', groupId: group ?? undefined } }))} />
       </Animated.View>
       <DragGhost scope={scope} />
     </View>
   );
 }
 
-/** A sidebar row; on the machine the phone is on, hold and drag it up or down its section to reorder it. */
-function SidebarSession({ reorder, ...props }: Parameters<typeof SideRow>[0] & { reorder?: Reorder }) {
+/** A sidebar row; on the machine the phone is on, hold and drag it up or down its section to reorder it, or onto a group tile to move it there. */
+function SidebarSession({ reorder, onDrop, ...props }: Parameters<typeof SideRow>[0] & { reorder?: Reorder; onDrop?: (groupId: string | null) => void }) {
   const row = <SideRow {...props} />;
-  return <DragToGroup name={props.row.session.name} enabled={reorder !== undefined} reorder={reorder} lifted={row}>{row}</DragToGroup>;
+  return <DragToGroup name={props.row.session.name} enabled={reorder !== undefined} onDrop={onDrop} reorder={reorder} lifted={row}>{row}</DragToGroup>;
 }
 
 /**
