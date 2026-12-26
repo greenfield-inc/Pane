@@ -459,7 +459,9 @@ test('an agent driving a browser tab beside the person never takes their typing 
     const docUrl = pathToFileURL(doc).href;
     const tabPage = page.locator(`[data-browser-page="${second.tab}"]`);
     const goBackTo = tabPage.getByRole('button', { name: 'Go back to plan.html' });
-    const shownDoc = async () => (await browser(pane, agent, 'evaluate', [...shown, '--expression', 'document.body.innerText'])).value;
+    // Agents can't read a file page, so main does.
+    const shownDoc = () => evaluateInMain(app, ({ webContents }, url) => webContents.getAllWebContents()
+      .find(contents => contents.getType() === 'webview' && contents.getURL() === url)?.executeJavaScript('document.body.innerText'), docUrl);
     const goTo = async (url: string) => { await address.click(); await address.fill(url); await page.keyboard.press('Enter'); };
     await goTo(docUrl);
     await expect.poll(shownDoc).toBe('The plan');
