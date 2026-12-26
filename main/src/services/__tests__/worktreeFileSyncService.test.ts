@@ -929,7 +929,10 @@ describe('worktreeFileSyncService', () => {
     files: string[];
     /** Repo-relative directories that exist in the main checkout. */
     dirs: string[];
+    packageJson?: string;
+    installCommand?: string | false;
     pnpmRuns?: boolean;
+    corepackPnpmRuns?: boolean;
     /** Workspace folders the root pnpm-lock.yaml lists as importers, besides the root. */
     importers?: string[];
     cpAcceptsReflink?: boolean;
@@ -972,6 +975,7 @@ describe('worktreeFileSyncService', () => {
       ...importerKeys.flatMap((key) => ['', key, '    dependencies:', '      react:', '        version: 19.0.0']),
       '', 'packages:', '', '  react@19.0.0:', '    resolution: {integrity: sha512-x}', '', '  tools/site:', '    resolution: {integrity: sha512-y}', '',
     ].join('\n');
+    const sourceFiles = [...fixture.files, ...(fixture.packageJson === undefined ? [] : ['package.json'])];
     if (environment === 'windows') {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-file-sync-'));
       tempRoots.push(root);
@@ -980,12 +984,13 @@ describe('worktreeFileSyncService', () => {
       fs.mkdirSync(repo);
       fs.mkdirSync(worktree);
       for (const dir of fixture.dirs) fs.mkdirSync(path.join(repo, dir), { recursive: true });
-      for (const file of fixture.files) {
+      for (const file of sourceFiles) {
         fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
-        fs.writeFileSync(path.join(repo, file), file === 'pnpm-lock.yaml' ? pnpmLock : '');
+        const content = file === 'pnpm-lock.yaml' ? pnpmLock : file === 'package.json' ? fixture.packageJson ?? '' : '';
+        fs.writeFileSync(path.join(repo, file), content);
       }
     }
-    const files = new Set(fixture.files.map((file) => join(repo, file)));
+    const files = new Set(sourceFiles.map((file) => join(repo, file)));
     const present = new Set([...files, ...fixture.dirs.map((dir) => join(repo, dir))]);
     const copyCommands: string[] = [];
     const commands: string[] = [];
@@ -1003,12 +1008,17 @@ describe('worktreeFileSyncService', () => {
         throw new Error('not a file');
       }
       if (cmd.startsWith('ls -d -- ')) return { stdout: quotedPaths(cmd).filter((tested) => present.has(tested)).join('\n'), stderr: '' };
+      if (cmd === `cat -- "${join(repo, 'package.json')}"`) return { stdout: fixture.packageJson ?? '', stderr: '' };
       if (cmd.startsWith('awk ')) {
         if (!cmd.endsWith(` "${join(repo, 'pnpm-lock.yaml')}"`) || cmd.includes('$')) throw new Error('unexpected awk command');
         return { stdout: ['  .:', ...importerKeys].join('\n') + '\n', stderr: '' };
       }
       if (cmd === 'pnpm --version') {
         if (fixture.pnpmRuns === false) throw new Error('pnpm: command not found');
+        return { stdout: '10.19.0\n', stderr: '' };
+      }
+      if (cmd === 'corepack pnpm --version') {
+        if (fixture.corepackPnpmRuns === false) throw new Error('corepack: command not found');
         return { stdout: '10.19.0\n', stderr: '' };
       }
       if (cmd === 'mktemp -d') return { stdout: '/tmp/tmp.cpCheck\n', stderr: '' };
@@ -1024,7 +1034,7 @@ describe('worktreeFileSyncService', () => {
     });
 
     const runner = commandRunnerWith(execAsync);
-    const result = await worktreeFileSyncService.syncWorktree(repo, worktree, runner, environment, entries);
+    const result = await worktreeFileSyncService.syncWorktree(repo, worktree, runner, environment, entries, fixture.installCommand);
 
     const copiedByCommand = copyCommands.map((cmd) => {
       const source = quotedPaths(cmd)[0] ?? '';
@@ -1051,15 +1061,116 @@ describe('worktreeFileSyncService', () => {
       expect(run.copied).toEqual(['.env']);
     });
 
-    it('lets pnpm win over other lockfiles and still skips', async () => {
+    it.each([
+      ['pnpm@10.0.0', 'pnpm install'],
+      ['npm@10.8.0', 'npm install'],
+      ['yarn@4.5.0+sha256.0123456789abcdef', 'yarn install'],
+      ['bun@1.2.0', 'bun install'],
+    ])('uses packageManager %s before a stale npm lockfile', async (packageManager, installCommand) => {
+      const run = await syncProject(environment, {
+        files: ['package-lock.json', '.env'],
+        dirs: ['node_modules'],
+        packageJson: JSON.stringify({ packageManager }),
+      });
+
+      expect(run.result.installCommand).toBe(installCommand);
+      expect(run.result.nodeModulesCopySkipped).toBe(installCommand === 'pnpm install');
+      expect(run.copied).toEqual(installCommand === 'pnpm install' ? ['.env'] : ['.env', 'node_modules']);
+    });
+
+    it('falls back to lockfiles for an unrecognized packageManager', async () => {
+      const run = await syncProject(environment, {
+        files: ['package-lock.json', '.env'],
+        dirs: ['node_modules'],
+        packageJson: JSON.stringify({ packageManager: 'deno@2.0.0' }),
+      });
+
+      expect(run.result.installCommand).toBe('npm install');
+      expect(run.copied).toEqual(['.env', 'node_modules']);
+    });
+
+    it('lets pnpm win over other lockfiles, reports the choice, and still skips', async () => {
       const run = await syncProject(environment, {
         files: ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', '.env'],
         dirs: ['node_modules'],
       });
 
       expect(run.result.installCommand).toBe('pnpm install');
+      expect(run.result.setupLines).toEqual([
+        'Multiple root lockfiles found; using pnpm-lock.yaml. Also present: package-lock.json, yarn.lock, bun.lock.',
+      ]);
       expect(run.result.nodeModulesCopySkipped).toBe(true);
       expect(run.copied).toEqual(['.env']);
+    });
+
+    it.each([
+      ['pnpm install --frozen-lockfile', 'pnpm --version'],
+      ['corepack pnpm install', 'corepack pnpm --version'],
+    ])('treats %s as a store-linking install', async (installCommand, versionCheck) => {
+      const run = await syncProject(environment, {
+        files: ['package-lock.json', '.env'],
+        dirs: ['node_modules'],
+        installCommand,
+      });
+
+      expect(run.result.installCommand).toBe(installCommand);
+      expect(run.result.nodeModulesCopySkipped).toBe(true);
+      expect(run.copied).toEqual(['.env']);
+      expect(run.commands).toContain(versionCheck);
+    });
+
+    it('probes corepack pnpm itself when the install runs through corepack', async () => {
+      const run = await syncProject(environment, {
+        files: ['package-lock.json', '.env'],
+        dirs: ['node_modules'],
+        installCommand: 'corepack pnpm install',
+        pnpmRuns: false,
+      });
+
+      expect(run.result.nodeModulesCopySkipped).toBe(true);
+      expect(run.result.installProgramNotRun).toBeNull();
+      expect(run.copied).toEqual(['.env']);
+      expect(run.commands).toContain('corepack pnpm --version');
+      expect(run.commands).not.toContain('pnpm --version');
+    });
+
+    it('names the corepack launcher when it cannot run pnpm', async () => {
+      const run = await syncProject(environment, {
+        files: ['package-lock.json', '.env'],
+        dirs: ['node_modules'],
+        installCommand: 'corepack pnpm install',
+        corepackPnpmRuns: false,
+      });
+
+      expect(run.result.nodeModulesCopySkipped).toBe(false);
+      expect(run.result.installProgramNotRun).toBe('corepack pnpm');
+      expect(run.copied).toEqual(['.env', 'node_modules']);
+    });
+
+    it('matches a differently cased install program only on Windows', async () => {
+      const run = await syncProject(environment, {
+        files: ['.env'],
+        dirs: ['node_modules'],
+        installCommand: 'PNPM install',
+      });
+
+      expect(run.result.nodeModulesCopySkipped).toBe(environment === 'windows');
+      expect(run.result.installProgramNotRun).toBeNull();
+      expect(run.copied).toEqual(environment === 'windows' ? ['.env'] : ['.env', 'node_modules']);
+      expect(run.commands.includes('pnpm --version')).toBe(environment === 'windows');
+    });
+
+    it('keeps the node_modules copy when the install override is false', async () => {
+      const run = await syncProject(environment, {
+        files: ['package-lock.json', '.env'],
+        dirs: ['node_modules'],
+        installCommand: false,
+      });
+
+      expect(run.result.installCommand).toBeNull();
+      expect(run.result.nodeModulesCopySkipped).toBe(false);
+      expect(run.copied).toEqual(['.env', 'node_modules']);
+      expect(run.commands).not.toContain('pnpm --version');
     });
 
     it.each([

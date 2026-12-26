@@ -15,6 +15,8 @@ export interface WorktreeFileSyncFailure {
 
 export interface WorktreeFileSyncResult {
   installCommand: string | null;
+  /** Informational lines for the setup terminal, such as which of several lockfiles won. */
+  setupLines?: string[];
   failures: WorktreeFileSyncFailure[];
   /** A node_modules folder in the main checkout was left out because the install links it from the store. */
   nodeModulesCopySkipped: boolean;
@@ -39,13 +41,45 @@ const LOCK_FILES: ReadonlyArray<{ file: string; command: string }> = [
   { file: 'bun.lock', command: 'bun install' },
 ];
 
+const packageJsonSchema = boundary.object({
+  packageManager: boundary.optional(boundary.string),
+});
+
 /**
- * Installs that link node_modules from a shared store, mapped to the program
- * that must be runnable. For these a copied folder is wasted work: the install
- * keeps the copies (nothing shared) or, on Windows, pnpm refuses to run over a
- * folder that came from another checkout.
+ * Installs led by these programs link node_modules from a shared store. For
+ * these a copied folder is wasted work: the install keeps the copies (nothing
+ * shared) or, on Windows, pnpm refuses to run over a folder that came from
+ * another checkout.
  */
-const STORE_LINKING_INSTALLS: ReadonlyMap<string, string> = new Map([['pnpm install', 'pnpm']]);
+const STORE_LINKING_INSTALLS: ReadonlySet<string> = new Set(['pnpm']);
+
+interface StoreLinkingInstall {
+  /** The command that checks the store-linking program can run where the project runs. */
+  checkCommand: string;
+  /** The launcher and program to name when that check fails. */
+  displayName: string;
+}
+
+/**
+ * The store-linking program an install line invokes, including through corepack.
+ * Windows program names are case-insensitive and may carry .cmd/.exe; on the
+ * other platforms the exact lowercase name must be typed.
+ */
+function storeLinkingInstallProgram(installCommand: string, environment: ProjectEnvironment): StoreLinkingInstall | null {
+  const programName = (word: string | undefined) => {
+    if (word === undefined) return undefined;
+    return environment === 'windows' ? word.toLowerCase().replace(/\.(cmd|exe)$/, '') : word;
+  };
+  const words = installCommand.trim().split(/\s+/);
+  const first = programName(words[0]);
+  const throughCorepack = first === 'corepack';
+  const program = throughCorepack ? programName(words[1]) : first;
+  if (program === undefined || !STORE_LINKING_INSTALLS.has(program)) return null;
+  return {
+    checkCommand: throughCorepack ? `corepack ${program} --version` : `${program} --version`,
+    displayName: throughCorepack ? `corepack ${program}` : program,
+  };
+}
 
 /** What one sync has learned about the machine and project, asked at most once each. */
 interface SyncRun {
@@ -413,18 +447,18 @@ function importerPath(keyLine: string): string {
  */
 async function installLinksNodeModules(run: SyncRun): Promise<boolean> {
   if (run.environment === 'macos' || run.installCommand === null) return false;
-  const program = STORE_LINKING_INSTALLS.get(run.installCommand);
-  if (program === undefined) return false;
+  const install = storeLinkingInstallProgram(run.installCommand, run.environment);
+  if (install === null) return false;
   try {
     // A fixed string with no path in it. It goes through the shell so that Windows can run a
     // pnpm.cmd; the executor finds it on the PATH, never in the main checkout (windowsProgram.ts).
-    await run.commandRunner.execAsync(`${program} --version`, run.mainRepoPath, {
+    await run.commandRunner.execAsync(install.checkCommand, run.mainRepoPath, {
       silent: true,
       timeout: PROGRAM_CHECK_TIMEOUT_MS,
     });
     return true;
   } catch {
-    run.installProgramNotRun = program;
+    run.installProgramNotRun = install.displayName;
     return false;
   }
 }
@@ -737,27 +771,55 @@ async function copyRecursiveMatches(
   return failures;
 }
 
-/**
- * Checks root-level lock files in priority order and returns the corresponding
- * install command for the first match.
- *
- * Uses `existsAt` (which handles WSL and native Windows transparently) to
- * check each lock file.
- */
-async function detectInstallCommand(
+/** A root package.json's declared package manager wins over lockfile detection. */
+async function packageManagerInstallCommand(
   mainRepoPath: string,
   commandRunner: CommandRunner,
   environment: ProjectEnvironment,
 ): Promise<string | null> {
-  for (const { file, command } of LOCK_FILES) {
-    const lockPath = envJoin(environment, mainRepoPath, file);
-    const exists = await existsAt(lockPath, commandRunner, environment, mainRepoPath);
-    if (exists) {
-      return command;
-    }
+  const packageJsonPath = envJoin(environment, mainRepoPath, 'package.json');
+  if (!(await existsAt(packageJsonPath, commandRunner, environment, mainRepoPath))) return null;
+  try {
+    const content = environment === 'windows'
+      ? await fs.promises.readFile(packageJsonPath, 'utf8')
+      : (await runFile({ commandRunner }, 'cat', ['--', packageJsonPath], mainRepoPath, { silent: true })).stdout;
+    const json = decodeBoundary(JSON.parse(content), packageJsonSchema);
+    // Corepack may append `+sha...` integrity metadata; only the leading manager selects the install.
+    const manager = /^(pnpm|npm|yarn|bun)(?:@|$)/.exec(json.packageManager?.trim() ?? '')?.[1];
+    return manager ? `${manager} install` : null;
+  } catch (err) {
+    console.warn('[WorktreeFileSync] Could not read packageManager from package.json; falling back to lockfiles:', err);
+    return null;
   }
+}
 
-  return null;
+interface DetectedInstallCommand {
+  command: string | null;
+  setupLines: string[];
+}
+
+/** Resolves the declared package manager first, then root lockfiles in priority order. */
+async function detectInstallCommand(
+  mainRepoPath: string,
+  commandRunner: CommandRunner,
+  environment: ProjectEnvironment,
+): Promise<DetectedInstallCommand> {
+  const declared = await packageManagerInstallCommand(mainRepoPath, commandRunner, environment);
+  if (declared !== null) return { command: declared, setupLines: [] };
+
+  const present: Array<{ file: string; command: string }> = [];
+  for (const lockFile of LOCK_FILES) {
+    const lockPath = envJoin(environment, mainRepoPath, lockFile.file);
+    if (await existsAt(lockPath, commandRunner, environment, mainRepoPath)) present.push(lockFile);
+  }
+  const selected = present[0];
+  if (!selected) return { command: null, setupLines: [] };
+  if (present.length === 1) return { command: selected.command, setupLines: [] };
+
+  const others = present.slice(1).map(({ file }) => file).join(', ');
+  const line = `Multiple root lockfiles found; using ${selected.file}. Also present: ${others}.`;
+  console.warn(`[WorktreeFileSync] ${line}`);
+  return { command: selected.command, setupLines: [line] };
 }
 
 /**
@@ -775,7 +837,9 @@ export const worktreeFileSyncService = {
    * `mainRepoPath` into `worktreePath`, and returns the install command.
    *
    * node_modules is left out when that install links it from a store (pnpm on
-   * Windows, Linux and WSL): the caller must run the returned install.
+   * Windows, Linux and WSL): the caller must run the returned install. An
+   * `installCommandOverride` replaces automatic detection; false disables the
+   * install but leaves the configured file copies unchanged.
    *
    * Small/critical entries (.env*, config dirs) are always copied before
    * heavyweight directories like node_modules, regardless of the order in the
@@ -791,12 +855,20 @@ export const worktreeFileSyncService = {
     commandRunner: CommandRunner,
     environment: ProjectEnvironment,
     entries: WorktreeFileSyncEntry[],
+    installCommandOverride?: string | false,
   ): Promise<WorktreeFileSyncResult> {
     const failures: WorktreeFileSyncFailure[] = [];
+    let setupLines: string[] = [];
     const run: SyncRun = { mainRepoPath, commandRunner, environment, installCommand: null, nodeModulesCopySkipped: false, installProgramNotRun: null };
     try {
       // The install is picked first because it decides whether node_modules is copied.
-      run.installCommand = await detectInstallCommand(mainRepoPath, commandRunner, environment);
+      if (installCommandOverride === undefined) {
+        const detected = await detectInstallCommand(mainRepoPath, commandRunner, environment);
+        run.installCommand = detected.command;
+        setupLines = detected.setupLines;
+      } else {
+        run.installCommand = installCommandOverride === false ? null : installCommandOverride;
+      }
       const enabledEntries = entries.filter((e) => e.enabled && e.path.trim().length > 0);
       const orderedEntries = [
         ...enabledEntries.filter((e) => !isHeavyweightEntry(e)),
@@ -821,11 +893,11 @@ export const worktreeFileSyncService = {
         }
       }
 
-      return { installCommand: run.installCommand, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped, installProgramNotRun: run.installProgramNotRun };
+      return { installCommand: run.installCommand, setupLines, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped, installProgramNotRun: run.installProgramNotRun };
     } catch (err) {
       console.error('[WorktreeFileSync] syncWorktree failed:', err);
       failures.push({ path: 'worktree files', reason: err instanceof Error ? failureReason(err) : String(err) });
-      return { installCommand: run.installCommand, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped, installProgramNotRun: run.installProgramNotRun };
+      return { installCommand: run.installCommand, setupLines, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped, installProgramNotRun: run.installProgramNotRun };
     }
   },
 };
