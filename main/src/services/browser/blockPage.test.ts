@@ -6,7 +6,7 @@ import { showsBlockPage, watchForBlockPage } from './blockPage';
 const BLOCK_PAGE = 'Access Denied\n\nAccess Denied\n \nYou don\'t have permission to access "http://shop.example/" on this server.\nReference #18.1a2b3c4d.1700000000.abcdef0\nhttps://errors.edgesuite.net/18.1a2b3c4d.1700000000.abcdef0\n';
 
 async function load(status: number, text: string) {
-  const page = Object.assign(new EventEmitter(), { executeJavaScriptInIsolatedWorld: async () => text });
+  const page = Object.assign(new EventEmitter(), { id: 1, executeJavaScriptInIsolatedWorld: async () => text });
   const onBlocked = vi.fn();
   watchForBlockPage(page, onBlocked);
   page.emit('did-navigate', {}, 'https://shop.example/', status);

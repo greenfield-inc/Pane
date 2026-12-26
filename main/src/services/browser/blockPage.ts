@@ -2,10 +2,10 @@ import type { WebContents } from 'electron';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { PANE_WORLD_ID } from './pageScript';
 
-type WatchedPage = Pick<WebContents, 'on' | 'executeJavaScriptInIsolatedWorld'>;
+type WatchedPage = Pick<WebContents, 'id' | 'on' | 'executeJavaScriptInIsolatedWorld'>;
 
 /** Pages whose document came back refused (403 or 429), each with whether it is a known block page. */
-const readings = new WeakMap<object, Promise<boolean>>();
+const readings = new WeakMap<Pick<WebContents, 'id'>, Promise<boolean>>();
 
 /** Akamai's block page: titled "Access Denied", with a reference number and its errors.edgesuite.net address. */
 function isBlockPage(text: string | undefined): boolean {
@@ -29,6 +29,6 @@ export function watchForBlockPage(page: WatchedPage, onBlocked: () => void): voi
 }
 
 /** Whether the page shows a block page now. */
-export async function showsBlockPage(page: object): Promise<boolean> {
+export async function showsBlockPage(page: Pick<WebContents, 'id'>): Promise<boolean> {
   return await readings.get(page) ?? false;
 }

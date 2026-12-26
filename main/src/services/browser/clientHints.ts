@@ -8,7 +8,7 @@ const engineSchema = boundary.object({
   platform: boundary.string,
 });
 
-type ClientHints = Record<'sec-ch-ua' | 'sec-ch-ua-mobile' | 'sec-ch-ua-platform', string>;
+interface ClientHints { 'sec-ch-ua': string; 'sec-ch-ua-mobile': string; 'sec-ch-ua-platform': string }
 
 const quoted = (text: string) => `"${text.replace(/["\\]/g, '\\$&')}"`;
 
@@ -29,7 +29,7 @@ function trustworthy(url: string): boolean {
 }
 
 /** A page load's headers with the hints it lacks, or without any where Chromium sends none (a redirect keeps them). */
-export function withClientHints(url: string, headers: Record<string, string>, hints: ClientHints): Record<string, string> {
+export function withClientHints(url: string, headers: Record<string, string>, hints: ClientHints) {
   if (trustworthy(url)) {
     const sent = new Set(Object.keys(headers).map(name => name.toLowerCase()));
     return { ...headers, ...Object.fromEntries(Object.entries(hints).filter(([name]) => !sent.has(name))) };
@@ -54,11 +54,13 @@ async function readEngineHints(): Promise<ClientHints> {
  * This adds them to page and frame loads. Electron keeps one onBeforeSendHeaders listener per session.
  */
 export function sendClientHints(browserSession: Session): void {
-  const reading = readEngineHints().catch((cause: unknown) => {
-    console.warn('[browser] Could not read the engine\'s client hints, so page loads go without them:', cause);
-    return undefined;
-  });
+  let reading: Promise<ClientHints | undefined> | undefined;
   browserSession.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'], types: ['mainFrame', 'subFrame'] }, ({ url, requestHeaders }, answer) => {
+    // Read once, for the first page load, so starting Pane doesn't wait on a page.
+    reading ??= readEngineHints().catch((cause: unknown) => {
+      console.warn('[browser] Could not read the engine\'s client hints, so page loads go without them:', cause);
+      return undefined;
+    });
     void reading.then(hints => answer(hints ? { requestHeaders: withClientHints(url, requestHeaders, hints) } : {}));
   });
 }
