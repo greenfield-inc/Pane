@@ -411,6 +411,14 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const authors = useMemo(() => photo ? replyAuthors(turns, trusted) : undefined, [photo, trusted, turns]);
   // Only the turns on screen render (T-87 Phase 2); every turn while find is open, since it searches the page.
   const listRef = useRef<HTMLDivElement>(null);
+  const [, setListVersion] = useState(0);
+  const attachList = useCallback((element: HTMLDivElement | null) => {
+    if (listRef.current === element) return;
+    listRef.current = element;
+    // The transcript can arrive behind a held skeleton. Its release mounts the list without rendering
+    // this panel, so ask useTurnWindow to commit again and restore the live end (or remembered place).
+    if (element) setListVersion(version => version + 1);
+  }, []);
   const findOpen = useFindBarOpen(panelId);
   const turnWindow = useTurnWindow({ chatId: panelId, turns, viewportRef, listRef, all: findOpen, follows: !snapshot.hasNewer && !paged });
   const waiting = useMemo(() => waitingToolIds(view?.permissions, view?.questions), [view?.permissions, view?.questions]);
@@ -908,7 +916,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           {!snapshot.transcript && !view?.problem && (view?.status === 'starting' || !view) && <p role="status" className="chat-notice">Starting {agentName}…</p>}
           <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !!view && view.status !== 'starting' && !notRunning} skeleton={<TurnsSkeleton />}>
             <ChatBlocksContext.Provider value={blocks}><ChatReferencesContext.Provider value={references}><AgentMessagesContext.Provider value={agentMessages}>
-              {turns.length > 0 && <div ref={listRef} className="chat-turns">
+              {turns.length > 0 && <div ref={attachList} className="chat-turns">
                 {turnWindow.before > 0 && <div key="before" aria-hidden style={{ height: turnWindow.before }} />}
                 {turns.slice(turnWindow.range.start, turnWindow.range.end).map((turn, offset) => {
                   const index = turnWindow.range.start + offset;

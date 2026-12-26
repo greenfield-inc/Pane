@@ -736,8 +736,6 @@ for (const scheme of ['light', 'dark'] as const) test(`To keeps Claude and Codex
 });
 
 test('a pinned profile leads the profiles, after Claude and Codex, under one Profiles heading (round 6)', async ({ page }) => {
-  const duplicateKeys: string[] = [];
-  page.on('console', message => { if (message.text().includes('two children with the same key')) duplicateKeys.push(message.text()); });
   await page.setViewportSize(ROUND6_VIEWPORT);
   await openApp(page, { initialConfig: { pinnedProfiles: ['greenfield/seo'] } });
   await page.getByTestId('new-orchestration-session').click();
@@ -751,9 +749,9 @@ test('a pinned profile leads the profiles, after Claude and Codex, under one Pro
   await expect(page.getByTestId('to-choice-profile:greenfield/seo')).toHaveAttribute('aria-selected', 'true');
   const keys = await toList(page).getByRole('option').evaluateAll(options => options.map(option => option.getAttribute('data-testid')));
   expect(keys.slice(0, 3)).toEqual(['to-choice-agent:claude', 'to-choice-agent:codex', 'to-choice-profile:greenfield/seo']);
+  expect(keys, 'each choice is listed once').toEqual([...new Set(keys)]);
   await expect(toList(page).getByText('Profiles', { exact: true })).toHaveCount(1);
   await expectListFloatsOverDialog(page);
-  expect(duplicateKeys).toEqual([]);
 });
 
 // Round 6 (the person's pick, option 1): New is a page in the main area, not a dialog.

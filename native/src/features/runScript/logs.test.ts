@@ -20,6 +20,13 @@ describe('appendLog', () => {
     expect(next.at(-1)?.message).toBe('new');
   });
 
+  it('leaves the list it adds to as it was, so adding to it twice gives two lists', () => {
+    const first = appendLog([], entry('first'));
+    expect(appendLog(first, entry('one way')).map(line => line.message)).toEqual(['first', 'one way']);
+    expect(appendLog(first, entry('another')).map(line => line.message)).toEqual(['first', 'another']);
+    expect(first.map(line => line.message)).toEqual(['first']);
+  });
+
   it('keeps no more than the computer’s 1 MiB of output, however long the lines', () => {
     const long = 'x'.repeat(100 * 1024);
     let lines: ReturnType<typeof appendLog> = [];

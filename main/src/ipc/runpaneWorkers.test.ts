@@ -138,6 +138,15 @@ describe('runpane start', () => {
     expect(branch.calls[0]).toMatchObject(['panes:create', { panes: [{ branch: 'search', existingBranch: true }] }]);
   });
 
+  it('says to look, not to start again, while a slow creation goes on', async () => {
+    const late = { ok: false, agentTab: 'pending', error: { code: 'ERR_PANE_CREATE_TIMEOUT', message: 'Do not create it again now.' } };
+    const slow = setup({ answers: { 'panes:create': say({ items: [late] }) } });
+    await expect(startWorker(slow.host, repo, request())).rejects.toMatchObject({ code: 'ERR_WORKER_NOT_STARTED', next: expect.stringMatching(/^Look for it with `runpane panes list --json`.*Do not start it again unless/) });
+
+    const failed = setup({ answers: { 'panes:create': say({ items: [{ ok: false, error: { code: 'ERR_RUNPANE_PANE_CREATE_FAILED', message: 'No Pane was created.' } }] }) } });
+    await expect(startWorker(failed.host, repo, request())).rejects.toMatchObject({ next: 'Fix what it says, then start the worker again.' });
+  });
+
   it('makes nothing for a launch command that does not exist', async () => {
     const { host, called } = setup({});
     await expect(startWorker(host, repo, request({ command: 'no-such-agent-xyz --fast' }))).rejects.toMatchObject({ code: 'ERR_WORKER_LAUNCH', message: expect.stringContaining('no-such-agent-xyz was not found') });
