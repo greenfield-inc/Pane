@@ -291,8 +291,9 @@ describe('LeaderboardService', () => {
     const shell = path.join(paneDir, 'sh');
     const started = path.join(paneDir, 'started');
     const release = path.join(paneDir, 'release');
-    await fs.writeFile(shell, `#!/bin/sh\ntouch '${started}'\nwhile ! test -e '${release}'; do sleep 0.01; done\necho 1\n`, { mode: 0o755 });
+    await fs.writeFile(shell, `#!/bin/sh\ntouch '${started}'\nwhile ! test -e '${release}'; do sleep 0.01; done\nexport DO_NOT_TRACK=1\neval "$4"\n`, { mode: 0o755 });
     vi.stubEnv('DO_NOT_TRACK', '');
+    vi.stubEnv('RUNPANE_TELEMETRY_DISABLED', '');
     vi.stubEnv('SHELL', shell);
     ShellDetector.getDefaultShell(undefined, true);
     try {

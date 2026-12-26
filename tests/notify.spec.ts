@@ -510,9 +510,10 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
   });
 
   /** The fixture's three waiting cards, with Most recent: q-options (2m), q-approve (6m), q-ask (11m). */
-  async function bootWaiting(page: Page) {
+  async function bootWaiting(page: Page, first: Partial<NotifyItem> = {}) {
     const snapshot = notifyFixture();
     snapshot.items = snapshot.items.filter(item => item.state === 'waiting');
+    Object.assign(snapshot.items[0], first);
     snapshot.queue = snapshot.items.map(item => item.id);
     await page.addInitScript(() => localStorage.setItem('pane-approvals-sort', 'recent'));
     await boot(page, snapshot);
@@ -703,6 +704,28 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await emit(page, snapshot);
     await expect(column.getByTestId('approval-title')).toHaveText(options.title);
     await expect(column.getByTestId('approval-sent-before')).toHaveCount(0);
+    // With the answer still picked, to change rather than to give again.
+    await expect(column.getByRole('radio', { name: /Keep Redis/ })).toBeChecked();
+  });
+
+  test('Undo on a typed answer brings back its words and the path of the file sent with it', async ({ page }) => {
+    // A question an agent asks in its chat, whose typed reply is the answer.
+    const snapshot = await bootWaiting(page, { replyIsAnswer: true });
+    const [question, ...others] = snapshot.items;
+    const column = page.getByTestId('approval-column');
+    const box = column.getByRole('textbox', { name: 'Reply' });
+    await box.fill('Use this one');
+    await column.getByTestId('approval-composer').locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('shot') });
+    await expect(column.getByRole('button', { name: 'Remove shot.png' })).toBeVisible();
+    await expect(column.getByTestId('approval-send')).toBeEnabled();
+    await column.getByTestId('approval-send').click();
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    await emit(page, { ...snapshot, items: [{ ...question, state: 'sent', answerSummary: 'Use this one' }, ...others], queue: others.map(item => item.id) });
+
+    await column.getByTestId('approval-sent-undo').click();
+    await emit(page, snapshot);
+    await expect(column.getByTestId('approval-title')).toHaveText(question.title);
+    await expect(box).toHaveValue(/^Use this one\n\S+\/shot\.png$/);
   });
 
   test('review S-2: a Send that returns late moves on through the list as it is then', async ({ page }) => {

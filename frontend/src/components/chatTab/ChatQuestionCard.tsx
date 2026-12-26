@@ -8,6 +8,9 @@ import { isImeComposing } from '../../utils/ime';
 /** Typing in a box keeps its keys: digits are text there, and Enter is the box's own. */
 const typing = (target: EventTarget) => target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'number') || target instanceof HTMLTextAreaElement;
 
+/** Each question's answers so far, by question ID: the card goes away with every look at another tab. */
+const begun = new Map<string, { values: Record<string, JsonValue>; index: number }>();
+
 /**
  * An agent's question (ACP form elicitation), such as Claude's AskUserQuestion,
  * docked above the composer. The first answer from any surface wins. A form that asks
@@ -17,8 +20,9 @@ const typing = (target: EventTarget) => target instanceof HTMLInputElement && (t
 export function ChatQuestionCard({ question, disabled, onAnswer }: { question: ChatTabQuestion; disabled: boolean; onAnswer: (answer: ChatTabAnswer) => void }) {
   const fields = questionFields(question.schema);
   const steps = questionSteps(fields);
-  const [values, setValues] = useState<Record<string, JsonValue>>({});
-  const [index, setIndex] = useState(0);
+  const [values, setValues] = useState(() => begun.get(question.id)?.values ?? {});
+  const [index, setIndex] = useState(() => begun.get(question.id)?.index ?? 0);
+  useEffect(() => { begun.set(question.id, { values, index }); }, [question.id, values, index]);
   const set = (key: string, value: JsonValue) => setValues(current => ({ ...current, [key]: value }));
   const unshown = unshownRequiredFields(question.schema);
   const stepped = steps.length > 1 && !unshown.length;

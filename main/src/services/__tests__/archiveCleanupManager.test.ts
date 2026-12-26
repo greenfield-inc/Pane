@@ -100,6 +100,20 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     expect(mutations.sort()).toEqual(['add', 'list']);
   });
 
+  it('leaves the other worktrees on an unplugged drive working', async () => {
+    const f = fixture();
+    const drive = path.dirname(f.source);
+    git(f.repo, 'worktree', 'add', '-q', '-b', 'other', path.join(drive, 'other'));
+    renameSync(drive, `${drive}.away`);
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    f.manager.enqueue(job, async () => {});
+    await settled(f, 'completed');
+    renameSync(`${drive}.away`, drive);
+    expect(git(path.join(drive, 'other'), 'branch', '--show-current')).toBe('other');
+    expect(git(f.repo, 'worktree', 'list', '--porcelain')).not.toContain('refs/heads/feature');
+  });
+
   it('fails closed after restart when an old intent has no process capture', async () => {
     const f = fixture();
     const job = await f.manager.prepare(f.session, true, false);

@@ -81,6 +81,8 @@ export class ChatTabViewer {
   /** When the window prime() last painted was read (performance.now()); a fresh one moves the attach's read after the paint. */
   private primedAt = 0;
   private keepOnClose = true;
+  /** Whether the reader is further up than its newest messages: closed, the chat then keeps those it shows too. */
+  readingUp = false;
   /** Told when the draft or its pending send changed, for a surface that saves drafts (the desktop). */
   onDraftChange?: () => void;
   /**
@@ -163,6 +165,9 @@ export class ChatTabViewer {
   /** Whether this chat keeps its newest messages once closed (counted among the five). Another machine's shown chat doesn't. */
   setKeepOnClose(keep: boolean): void { this.keepOnClose = keep; }
 
+  /** What a closed chat keeps of its conversation. */
+  private kept(transcript: ChatTabTranscript): ChatTabTranscript { return this.readingUp ? transcript : newest(transcript); }
+
   setDraft(draft: string): void { this.publish({ draft }); this.onDraftChange?.(); }
   dismissPromptSuggestion(): void { this.publish({ suggestionDismissed: true }); }
   setPendingDelivery(pendingDelivery?: ChatTabSend): void { this.publish({ pendingDelivery }); this.onDraftChange?.(); }
@@ -235,7 +240,7 @@ export class ChatTabViewer {
         this.state = {
           ...this.state,
           view: withoutSuggestion(this.state.view),
-          transcript: transcript && !this.state.hasNewer ? newest(transcript) : undefined,
+          transcript: transcript && !this.state.hasNewer ? this.kept(transcript) : undefined,
           hasNewer: false,
         };
         this.pending = [];
@@ -403,7 +408,7 @@ export class ChatTabViewer {
       if (keepLiveView && view.status === 'starting' && live.status !== 'starting') this.resyncNeeded = true;
       // Closed before this read landed: it keeps what a close keeps, withholds suggestions, and counts toward the five.
       const closed = this.listeners.size === 0;
-      if (closed && transcript) transcript = this.keepOnClose ? newest(transcript) : undefined;
+      if (closed && transcript) transcript = this.keepOnClose ? this.kept(transcript) : undefined;
       const nextView = stripTranscript(keepLiveView ? live : view, !closed);
       this.publish({ view: nextView, transcript, hasNewer: false, error: gap ? this.state.error : this.state.pendingDelivery ? this.state.error : undefined });
       if (closed && transcript) keepClosed(this);

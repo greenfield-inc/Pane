@@ -1,5 +1,6 @@
 import { create as createStore } from 'zustand';
 import { API } from '../utils/api';
+import { showActionError } from '../stores/errorStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
@@ -110,10 +111,13 @@ function leaveIfOpen(sessionId: string): boolean {
 /** Restores the Panes a Session archive took along. Throws naming the ones that could not be restored. */
 export async function restoreArchivedPanes(paneIds: string[]): Promise<void> {
   const failures: string[] = [];
+  const notes: string[] = [];
   for (const paneId of paneIds) {
     const response = await API.sessions.restore(paneId);
     if (!response.success) failures.push(response.error ?? paneId);
+    else if (response.data?.note) notes.push(response.data.note);
   }
+  if (notes.length > 0) showActionError('The Panes are back, but check their branches', notes.join(' '));
   if (failures.length > 0) {
     throw new Error(`The Session is back, but ${failures.length === 1 ? 'a Pane' : `${failures.length} Panes`} could not be restored: ${failures.join('; ')}. Restore them from the repository's Archived list.`);
   }

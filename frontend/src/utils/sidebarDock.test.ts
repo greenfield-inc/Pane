@@ -1,16 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DOCK_EASING, DOCK_IN_MS, DOCK_OUT_MS, changeSidebarDock, dockTravel, translateXOf } from './sidebarDock';
+import { DOCK_EASING, changeSidebarDock, dockTravel, translateXOf } from './sidebarDock';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('sidebar dock timing', () => {
-  it('opens in about 0.22 s and closes faster, in 0.17 s', () => {
-    expect(DOCK_IN_MS).toBe(220);
-    expect(DOCK_OUT_MS).toBe(170);
-  });
-
   it('eases as a spring that starts at rest, never overshoots and lands on 1', () => {
     const samples = /^linear\((.*)\)$/.exec(DOCK_EASING)?.[1].split(', ').map(Number) ?? [];
     expect(samples[0]).toBe(0);

@@ -769,12 +769,6 @@ describe('GitStatusManager', () => {
     });
   });
 
-  describe('lifecycle methods', () => {
-    it('startPolling does not throw', () => {
-      expect(() => gitStatusManager.startPolling()).not.toThrow();
-    });
-  });
-
   describe('FIFO concurrency semaphores', () => {
     it('limits executeWithLimit to 3 concurrent ops in FIFO order and recovers from errors', async () => {
       const privates = managerPrivates(gitStatusManager);

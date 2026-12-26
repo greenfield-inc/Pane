@@ -128,8 +128,11 @@ export async function runMessages(parsed: ParsedArgs): Promise<number> {
     case 'reply': {
       const ref = messageRefFrom(parsed);
       const result = await invokeDaemon('runpane:reply', [{ message: ref, text: replyText(parsed, ref), ...callerFields() }], replyResultSchema, { paneDir: parsed.paneDir });
-      if (parsed.json) printJson(result);
-      else {
+      if (parsed.json) {
+        printJson(result);
+        // `ok` only says the reply was recorded.
+        if (result.delivery === 'undelivered') console.error(`Warning: ${result.reply.ref}, the reply to ${ref}, did not reach ${result.reply.receiver.name}: ${result.reply.undeliveredReason ?? 'it could not be delivered'}.`);
+      } else {
         const where = result.delivery === 'delivered' ? 'Delivered' : result.delivery === 'queued' ? 'Queued' : 'Could not deliver';
         console.log(`${where} ${result.reply.ref}, the reply to ${ref}, to ${result.reply.receiver.name}.`);
         if (result.next) console.log(`Next: ${result.next}`);

@@ -1,0 +1,10 @@
+// The build config for `pnpm build:main`: TypeScript 7 (@typescript/native)
+// emits dist. tsconfig.check.json holds the options it needs in place of
+// tsconfig.json's, which TypeScript 5 still reads for `pnpm --filter main dev`.
+{
+  "extends": "./tsconfig.check.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "./dist"
+  }
+}

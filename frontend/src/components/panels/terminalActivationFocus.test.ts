@@ -11,24 +11,19 @@ function focused({ sidebarCursor = false, inDialog = false, inRightPanel = false
 }
 
 describe('terminal activation focus', () => {
-  it('takes focus from an open dialog with Profiles off, as main does (T-63, F-3)', () => {
-    expect(keepsFocusOnActivation(focused({ inDialog: true }), false, true)).toBe(false);
-  });
-
-  it('leaves an open dialog focused with Profiles on', () => {
-    expect(keepsFocusOnActivation(focused({ inDialog: true }), true, true)).toBe(true);
+  it('leaves an open dialog focused, whenever focus moved there', () => {
+    expect(keepsFocusOnActivation(focused({ inDialog: true }), true)).toBe(true);
+    expect(keepsFocusOnActivation(focused({ inDialog: true }), false)).toBe(true);
   });
 
   it('never takes the sidebar cursor, and takes anything else', () => {
-    for (const profilesOn of [false, true]) {
-      expect(keepsFocusOnActivation(focused({ sidebarCursor: true }), profilesOn, true)).toBe(true);
-      expect(keepsFocusOnActivation(focused({}), profilesOn, true)).toBe(false);
-      expect(keepsFocusOnActivation(null, profilesOn, true)).toBe(false);
-    }
+    expect(keepsFocusOnActivation(focused({ sidebarCursor: true }), true)).toBe(true);
+    expect(keepsFocusOnActivation(focused({}), true)).toBe(false);
+    expect(keepsFocusOnActivation(null, true)).toBe(false);
   });
 
   it('leaves focus in the right sidebar only when it moved there after the terminal was shown', () => {
-    expect(keepsFocusOnActivation(focused({ inRightPanel: true }), false, true)).toBe(true);
-    expect(keepsFocusOnActivation(focused({ inRightPanel: true }), false, false)).toBe(false);
+    expect(keepsFocusOnActivation(focused({ inRightPanel: true }), true)).toBe(true);
+    expect(keepsFocusOnActivation(focused({ inRightPanel: true }), false)).toBe(false);
   });
 });
