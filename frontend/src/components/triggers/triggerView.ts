@@ -29,18 +29,29 @@ export const useTriggerSheet = create<{ request: TriggerSheetRequest | null; ope
   close: () => set({ request: null }),
 }));
 
-/** New Trigger's unsent message for each Session. It is also the `draftOwner` of the references picked in it. */
-const drafts = new Map<string, { prompt: string }>();
-const draftKey = (place: TriggerPlace) => `${place.machineId ?? windowMachineId()}:${place.sessionId}`;
-
-export function newTriggerDraft(place: TriggerPlace): { prompt: string } {
-  const kept = drafts.get(draftKey(place)) ?? { prompt: '' };
-  drafts.set(draftKey(place), kept);
-  return kept;
+/** A trigger form's unsaved message. It is also the `draftOwner` of the references picked in it. */
+interface TriggerDraft {
+  prompt: string;
+  /** The trigger's own message when the edit began; '' for a new one. */
+  saved: string;
 }
 
-export function forgetNewTriggerDraft(place: TriggerPlace): void {
-  drafts.delete(draftKey(place));
+/** One for each trigger being edited, and each Session's New Trigger. */
+const drafts = new Map<string, TriggerDraft>();
+const draftKey = (place: TriggerPlace, trigger: SessionTrigger | undefined) => `${place.machineId ?? windowMachineId()}:${place.sessionId}:${trigger?.id ?? ''}`;
+
+export function triggerDraft(place: TriggerPlace, trigger?: SessionTrigger): TriggerDraft {
+  const key = draftKey(place, trigger);
+  const saved = trigger?.prompt ?? '';
+  const kept = drafts.get(key);
+  // A message saved elsewhere since then is never hidden behind an old edit.
+  const draft = kept?.saved === saved ? kept : { prompt: saved, saved };
+  drafts.set(key, draft);
+  return draft;
+}
+
+export function forgetTriggerDraft(place: TriggerPlace, trigger?: SessionTrigger): void {
+  drafts.delete(draftKey(place, trigger));
 }
 
 const isHere = (place: TriggerPlace) => !place.machineId || place.machineId === LOCAL_MACHINE_ID;

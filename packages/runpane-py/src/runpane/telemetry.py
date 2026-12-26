@@ -279,7 +279,8 @@ def get_or_create_wrapper_install_id() -> str:
 
 def _read_config(config_path: str) -> tuple:
     try:
-        with open(config_path, "r", encoding="utf-8") as source:
+        # utf-8-sig: Windows PowerShell saves UTF-8 with a byte order mark, which json refuses.
+        with open(config_path, "r", encoding="utf-8-sig") as source:
             parsed = json.load(source)
         return ("ok", parsed if isinstance(parsed, dict) else None)
     except FileNotFoundError:
@@ -325,7 +326,8 @@ def _app_directory() -> str:
 
 def _telemetry_disabled() -> bool:
     return (
-        os.environ.get("DO_NOT_TRACK") == "1"
+        # Any value but 0 and false says no, as in the Pane app.
+        os.environ.get("DO_NOT_TRACK", "").strip().lower() not in ("", "0", "false")
         or bool(os.environ.get("RUNPANE_TELEMETRY_DISABLED"))
         or any(os.environ.get(key) for key in CI_ENVIRONMENT_KEYS)
     )

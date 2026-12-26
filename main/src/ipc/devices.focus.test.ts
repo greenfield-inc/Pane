@@ -7,6 +7,7 @@ import type { CreatePanelRequest, ToolPanel } from '../../../shared/types/panels
 import { PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { DeviceService, type DeviceCaller } from '../services/devices/deviceService';
 import { panelManager } from '../services/panelManager';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { AppServices } from './types';
 import { registerDeviceHandlers } from './devices';
 
@@ -118,5 +119,26 @@ describe('devices open: selecting the device tab', () => {
     expect(failure).toBeInstanceOf(PaneError);
     expect(failure).toMatchObject({ code: 'ERR_DEVICE_INVALID_REQUEST' });
     expect(created).toEqual([]);
+  });
+});
+
+describe('a screenshot path typed into an agent tab', () => {
+  it('waits while the agent asks a question', async () => {
+    const registry = setup();
+    await open(registry, { platform: 'android' });
+    panels.set('agent-tab', {
+      id: 'agent-tab', sessionId: 'pane-a', type: 'terminal', title: 'Codex',
+      state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 1 },
+    });
+    const write = vi.spyOn(terminalPanelManager, 'writeToTerminal').mockImplementation(() => undefined);
+    const asks = vi.spyOn(terminalPanelManager, 'showsQuestion').mockReturnValue(true);
+    const stage = () => registry.invoke('devices:stage', ['device-1', 'agent-tab', '/shots/1.png']);
+
+    expect(await stage()).toMatchObject({ success: false, error: expect.stringContaining('asking a question') });
+    expect(write).not.toHaveBeenCalled();
+
+    asks.mockReturnValue(false);
+    expect(await stage()).toMatchObject({ success: true });
+    expect(write).toHaveBeenCalledTimes(1);
   });
 });

@@ -18,7 +18,6 @@ import { detectProjectConfig } from '../services/projectConfigDetector';
 import { ensureProjectAgentContext } from '../services/agentContextManager';
 import { syncPaneHomeSkill } from '../services/paneHomeSkill';
 import type { ConfigManager } from '../services/configManager';
-import type { CommandRunner } from '../utils/commandRunner';
 import type { Project } from '../database/models';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { createRequire } from 'node:module';
@@ -41,12 +40,6 @@ const projectScriptRuntime: ProjectScriptRuntime = {
     await logsManager.stopScript(panelId);
   },
 };
-
-/** Whether `folder` is there with uncommitted or untracked files. One git can't read counts too. */
-async function mayHaveChanges(commandRunner: CommandRunner, folder: string, pathResolver: PathResolver): Promise<boolean> {
-  if (!existsSync(pathResolver.toFileSystem(folder))) return false;
-  return commandRunner.execFile('git', ['status', '--porcelain'], folder, { silent: true }).then(({ stdout }) => stdout.trim() !== '', () => true);
-}
 
 // Helper function to stop a running project script
 async function stopProjectScriptInternal(projectId?: number): Promise<{ success: boolean; error?: string }> {
@@ -475,6 +468,7 @@ export function registerProjectHandlers(
       let worktreeCleanupCount = 0;
       const keptFolders: Array<{ path: string; reason: string }> = [];
       const ctx = sessionManager.getProjectContextByProjectId(projectIdNum);
+      const openPaths = new Set(allProjectSessions.filter(session => !session.archived).map(session => session.worktree_path));
       if (ctx) {
         for (const session of allProjectSessions) {
           // Skip sessions that are main repo or don't have worktrees
@@ -484,11 +478,12 @@ export function registerProjectHandlers(
 
           const worktreePath = worktreeManager.getWorktreePath(project.path, session.worktree_name, project.worktree_folder || undefined, ctx.pathResolver);
           const savedPath = session.worktree_path || worktreePath;
+          if (session.archived && openPaths.has(savedPath)) continue;
           // The project's worktree folder was changed since: whatever has this name in the new one is not this Pane's.
-          // An archived Pane's worktree went when it was archived: a folder with changes there now is one the cleanup
-          // left, or one somebody else made.
+          // An archived Pane's worktree went when it was archived: a folder there now is one the cleanup left, or a
+          // newer one somebody made in the same place.
           const keepBecause = savedPath !== worktreePath ? 'it is not in the worktree folder set for the project now'
-            : session.archived && await mayHaveChanges(ctx.commandRunner, worktreePath, ctx.pathResolver) ? 'its Pane was archived earlier and it may have uncommitted changes'
+            : session.archived ? 'its Pane was archived earlier, so it may be a newer worktree in the same place'
               : null;
           if (keepBecause) {
             if (existsSync(ctx.pathResolver.toFileSystem(savedPath))) keptFolders.push({ path: savedPath, reason: keepBecause });

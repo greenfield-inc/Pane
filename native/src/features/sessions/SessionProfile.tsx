@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { agentLabel } from '@shared/agents';
 import { arrangeComposerControls, triggerLabels } from '@shared/chatComposerControls';
 import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
-import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary } from '@shared/types/orchestrationSession';
 import type { ToolPanel } from '@shared/types/panels';
 
 import { useDaemon, useInvokeQuery, useReadOnlyHost } from '@/daemon';
@@ -31,7 +31,7 @@ const never = () => () => undefined;
  * pictures can be 1 MB: they are read once the chat on screen has its messages, and not again on each
  * return to the app or reconnect, which the chat needs the connection for. `chat` is the chat on screen.
  */
-export function useSessionFace(session: OrchestrationSessionRecord | undefined, opened: boolean, chat: ToolPanel | undefined): SessionFace | undefined {
+export function useSessionFace(session: OrchestrationSessionSummary | undefined, opened: boolean, chat: ToolPanel | undefined): SessionFace | undefined {
   const { client, profile } = useDaemon();
   const readOnly = useReadOnlyHost();
   const viewer = session && chat?.type === 'chat' ? chatTabViewerFor(profile.id, chat.id, client).viewer : undefined;
@@ -99,7 +99,7 @@ const CARD_MARGIN = 12;
 
 interface AboutProps {
   face: SessionFace;
-  session: OrchestrationSessionRecord;
+  session: OrchestrationSessionSummary;
   /** The Session's chat, for its model. */
   chat: ToolPanel | undefined;
 }

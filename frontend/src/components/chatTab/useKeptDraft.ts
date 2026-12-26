@@ -60,7 +60,7 @@ const NEVER = () => () => undefined;
 
 /**
  * The saved draft of the chat at `place`, going into the viewer's empty draft as the chat shows.
- * Without a place nothing is kept: a read-only view, the web client. Called before the panel's own
+ * Without a place nothing is kept: a read-only view. Called before the panel's own
  * effects, so the box starts with a draft that could be read at once.
  */
 export function useKeptDraft(viewer: ChatTabViewer, place: DraftPlace | undefined): KeptDraftState {
