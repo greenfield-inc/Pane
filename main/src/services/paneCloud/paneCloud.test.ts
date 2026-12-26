@@ -583,7 +583,7 @@ describe('a Pane that joins a Session', () => {
     cloud.apply();
     // The other tab of the Pane that joined stays out.
     expect(launches()).toEqual(['launch-chat']);
-    expect(cloud.markOf('moved')?.missing?.join()).toMatch(/^[^,]*neighbour \(its tab was open before[^,]*$/);
+    expect(cloud.markOf('moved')?.missing).toEqual(['tabs closed before Pane Cloud was on', 'neighbour (its tab was open before its Pane joined this Session)']);
   });
 });
 
