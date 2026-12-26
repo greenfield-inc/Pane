@@ -930,7 +930,7 @@ async function createWindow() {
       openExternal: url => wvContents.session === session.fromPartition(DOCS_BROWSER_PARTITION) ? mainWindow?.webContents.send('docs:open-link', url) : openOutside(url),
       openPaneLink,
       offerApp: ({ url, panelId }) => offerAppLink(url, panelId, sendTabNotice),
-      refuseSignIn: ({ url, site, panelId }) => { if (panelId) refuseSignIn(panelId, site, url); },
+      refuseSignIn: ({ url, site, panelId, blocked }) => { if (panelId) refuseSignIn(panelId, site, url, blocked && 'blocked'); },
       popupTab: popupTabFor,
     });
 
@@ -1768,9 +1768,12 @@ async function initializeServices() {
 }
 
 // Web pages (browser tabs, their hidden pages and sign-in popups, the docs viewer) see a plain Chrome,
-// in the app and in the headless daemon. Each uses its own session; Pane's window keeps the default one.
+// in the app and in the headless daemon. It is the app's own fallback because a popup's first request
+// ignores its session's user agent. Pane's window uses the default session, which keeps Electron's.
+const electronUserAgent = app.userAgentFallback;
+app.userAgentFallback = chromeUserAgent(electronUserAgent);
 app.on('session-created', created => {
-  if (created !== session.defaultSession) created.setUserAgent(chromeUserAgent(created.getUserAgent()));
+  if (created === session.defaultSession) created.setUserAgent(electronUserAgent);
 });
 
 if (launchRemoteSetup) {

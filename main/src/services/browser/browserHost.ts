@@ -10,6 +10,7 @@ import { getPaneWebviewContextMap } from '../../core/runtime';
 import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import type { BrowserHost } from '../../ipc/browser';
 import { registerPage } from './browserPanelHost';
+import { sendClientHints } from './clientHints';
 import os from 'os';
 import { mkdtemp, rm } from 'fs/promises';
 import { paneScratchDirectory } from '../paneScratch';
@@ -88,7 +89,10 @@ export function resumeHostingPages(): void {
 /** Browser tabs as this computer's main process has them: the panel store and the pages its window registered. */
 export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, commandRegistry: PaneCommandRegistry, sessions: Pick<NodeJS.EventEmitter, 'on'>): BrowserHost {
   popupHost = { getMainWindow, commandRegistry };
-  void app.whenReady().then(failPasskeyPrompts);
+  void app.whenReady().then(() => {
+    failPasskeyPrompts();
+    sendClientHints(session.fromPartition(SHARED_BROWSER_PARTITION));
+  });
   /** What setHeld last handed over, to tell the window again when main mounts a page itself. */
   let held: readonly string[] = [];
   let hadWindow = getMainWindow() !== null;
@@ -266,14 +270,14 @@ type SignInListener = (panelId: string, signIn: StoppedSignIn) => void;
 const signInListeners = new Set<SignInListener>();
 
 /**
- * A tab stopped a sign-in: the tab in this window says so, and so does every screen streaming it
- * (browser:view), each offering its own browser.
+ * A tab stopped a sign-in, or its site refused the page: the tab in this window says so, and so
+ * does every screen streaming it (browser:view), each offering its own browser.
  */
-export function refuseSignIn(panelId: string, site: string, url: string, passkey?: boolean): void {
+export function refuseSignIn(panelId: string, site: string, url: string, why?: 'passkey' | 'blocked'): void {
   // The line offers a web page in another browser; a tab on any other page stops without one.
   if (!/^https?:\/\//i.test(url)) return;
   const signIn: StoppedSignIn = { site, url };
-  if (passkey) signIn.passkey = true;
+  if (why) signIn[why] = true;
   const notice: BrowserTabNotice = { kind: 'sign-in', ...signIn };
   popupHost?.getMainWindow()?.webContents.send(BROWSER_TAB_NOTICE_CHANNEL, { panelId, notice });
   for (const listener of signInListeners) listener(panelId, signIn);
@@ -291,7 +295,7 @@ function failPasskeyPrompts(): void {
     const tabs = getPaneWebviewContextMap();
     const tab = tabs.get(sender.id) ?? (opener && tabs.get(opener.id));
     const url = (opener ?? sender).getURL();
-    if (tab) refuseSignIn(tab.panelId, hostOf(url), url, true);
+    if (tab) refuseSignIn(tab.panelId, hostOf(url), url, 'passkey');
   });
 }
 
@@ -383,7 +387,7 @@ function rememberUrl(page: WebContents, panelId: string): void {
  * no system browser, no app (zoommtg:, slack:), no pane:// link. Its sign-in popups and new-tab
  * links open as tabs beside it, which the screens watching it stream.
  */
-function routeHiddenPage(page: WebContents, overrides: { refuseSignIn?: (request: { url: string; site: string; panelId: string | undefined }) => void } = {}): void {
+function routeHiddenPage(page: WebContents, overrides: Partial<Pick<Parameters<typeof routeWebviewPopups>[1], 'refuseSignIn'>> = {}): void {
   routeWebviewPopups(page, {
     contextOf: id => getPaneWebviewContextMap().get(id),
     openBrowserTab: ({ url, sourceSessionId }) => {
@@ -394,7 +398,7 @@ function routeHiddenPage(page: WebContents, overrides: { refuseSignIn?: (request
     openExternal: url => console.warn(`[browser] A hidden page asked to open ${url} outside Pane; nobody is here to see it.`),
     openPaneLink: () => console.warn('[browser] Ignored a pane:// link from a hidden page'),
     offerApp: () => undefined,
-    refuseSignIn: overrides.refuseSignIn ?? (({ url, site, panelId }) => { if (panelId) refuseSignIn(panelId, site, url); }),
+    refuseSignIn: overrides.refuseSignIn ?? (({ url, site, panelId, blocked }) => { if (panelId) refuseSignIn(panelId, site, url, blocked && 'blocked'); }),
     popupTab: () => openPopupTab,
   });
 }
