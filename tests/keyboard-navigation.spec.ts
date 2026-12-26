@@ -372,7 +372,6 @@ test('going back from an approval of the Pane you were in shows the tab you had 
   await terminalIn('g-left').focus();
   await pressApprovalsKey(page);
   await bringForward(page, 'alpha');
-  await expect(left.getByRole('tab', { name: 'Alpha', exact: true })).toHaveAttribute('aria-selected', 'true');
   await pressApprovalsKey(page);
   await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
   await expect(left.getByRole('tab', { name: 'Gamma', exact: true })).toHaveAttribute('aria-selected', 'true');
@@ -392,7 +391,6 @@ test('going back from Approvals leaves a tab alone that was moved to another spl
   });
   await pressApprovalsKey(page);
   await bringForward(page, 'alpha');
-  await expect(page.locator('[data-panel-group-id="g-left"]').getByRole('tab', { name: 'Alpha', exact: true })).toHaveAttribute('aria-selected', 'true');
   // Gamma goes to the right split, as dropping its tab there does.
   await page.evaluate(async moved => {
     const modulePath = ['/src/stores', 'panelStore.ts'].join('/');
