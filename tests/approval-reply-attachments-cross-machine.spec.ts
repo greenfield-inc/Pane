@@ -52,7 +52,7 @@ async function writeWithImage(page: Page, words: string, name: string): Promise<
 /** A's agent gets the words, then the file's path on A, and the file there holds the pasted bytes. */
 async function expectArrived(a: IsolatedPane, output: () => string, words: string, name: string): Promise<void> {
   await expect.poll(output, { timeout: 30_000 }).toContain(words);
-  const sent = new RegExp(`/\\S+${name}\\.png`).exec(output().replace(/\\n/g, '\n'))?.[0];
+  const sent = new RegExp(`/\\S+/${name}`).exec(output().replace(/\\n/g, '\n'))?.[0];
   expect(sent?.startsWith(a.root)).toBe(true);
   expect(existsSync(sent ?? '')).toBe(true);
   expect(readFileSync(sent ?? '').equals(PNG)).toBe(true);
@@ -103,14 +103,14 @@ for (const view of ['merged', 'switched'] as const) test(`an image pasted into a
       await B.page.getByTestId('approvals-nav').click();
       await B.page.getByText('Q-1: Which example should the page use?').first().click({ timeout: 60_000 });
 
-      await writeWithImage(B.page, 'Is a normal example like this one fine?', 'comment');
+      await writeWithImage(B.page, 'Is a normal example like this one fine?', 'comment.png');
       if (SHOTS) {
         // The sidebar lists this computer's real SSH hosts; the screenshot leaves them out.
         await B.page.evaluate(() => document.querySelectorAll('[data-testid^="ssh-host"], [aria-label="SSH hosts"]').forEach(node => node.remove()));
         await B.page.screenshot({ path: path.join(SHOTS, `b-reply-attached-${view}.png`) });
       }
       await B.page.getByTestId('approval-comment').click();
-      await expectArrived(a, asked, 'Is a normal example like this one fine?', 'comment');
+      await expectArrived(a, asked, 'Is a normal example like this one fine?', 'comment.png');
       expect(asked()).toMatch(/"comment":\s*true/);
       await expect(B.page.getByTestId('approval-attachment')).toHaveCount(0);
 
@@ -118,9 +118,9 @@ for (const view of ['merged', 'switched'] as const) test(`an image pasted into a
       const answered = notify('--update', 'Q-1', '--what-changed', 'Yes, that one works.');
       await expect(B.page.getByText('Yes, that one works.').first()).toBeVisible({ timeout: 30_000 });
       await B.page.getByRole('radio', { name: /A drawing/ }).click();
-      await writeWithImage(B.page, 'Then draw it like this', 'submitted');
+      await writeWithImage(B.page, 'Then draw it like this', 'submitted.png');
       await B.page.getByTestId('approval-submit').click();
-      await expectArrived(a, answered, 'Then draw it like this', 'submitted');
+      await expectArrived(a, answered, 'Then draw it like this', 'submitted.png');
       expect(answered()).toMatch(/"picks":\s*\[\s*"A drawing"\s*\]/);
     } finally {
       await B.app.close();
