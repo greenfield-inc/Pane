@@ -1,11 +1,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { createServer, type Server } from 'http';
+import type { AddressInfo } from 'net';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mergeSessionGroups, type SessionGroup } from '../../../../shared/types/sessionGroups';
 import { SessionGroupStore } from '../sessionGroups';
 import type { CloudSession, CloudTab, HistoryEntry } from './cloudSessions';
-import { PaneCloud, type PaneCloudDeps } from './paneCloud';
+import type { PaneCloudChange } from '../../../../shared/types/paneCloud';
+import { PaneCloud, PaneCloudAskError, type PaneCloudDeps } from './paneCloud';
 
 const clinic = { id: 7, path: '/code/clinic', name: 'Clinic' };
 const shop = { id: 8, path: '/code/shop', name: 'Shop' };
@@ -23,13 +26,13 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-interface World { on: boolean; sessions: CloudSession[]; tabs: CloudTab[]; alive: boolean }
+interface World { on: boolean; address: string; sessions: CloudSession[]; tabs: CloudTab[]; alive: boolean }
 
-function setup(options: { on?: boolean; available?: boolean; remote?: () => Promise<boolean | undefined> } = {}) {
-  const world: World = { on: options.on ?? true, sessions: [], tabs: [], alive: false };
+function setup(options: { on?: boolean; available?: boolean; remote?: () => Promise<boolean | undefined>; registry?: string } = {}) {
+  const world: World = { on: options.on ?? true, address: 'http://127.0.0.1:1', sessions: [], tabs: [], alive: false };
   const groups = new SessionGroupStore(path.join(root, 'session-groups.json'));
   mkdirSync(path.join(root, 'agent-farm'), { recursive: true });
-  const signIn = () => writeFileSync(path.join(root, 'agent-farm', 'history-sign-in.json'), JSON.stringify({ registry: 'http://127.0.0.1:1', token: 'made-up' }));
+  const signIn = (token = 'made-up') => writeFileSync(path.join(root, 'agent-farm', 'history-sign-in.json'), JSON.stringify({ registry: options.registry ?? 'http://127.0.0.1:1', token }));
   // As the last run left it: signed in, and remembering nothing.
   if (options.on !== false) {
     signIn();
@@ -40,11 +43,12 @@ function setup(options: { on?: boolean; available?: boolean; remote?: () => Prom
   writeFileSync(program, `
     const fs = require('fs'), file = ${JSON.stringify(path.join(root, 'agent-farm', 'session-history.json'))};
     fs.appendFileSync(${JSON.stringify(path.join(root, 'runs'))}, process.argv.slice(2).join(' ') + ' ' + process.pid + '\\n');
+    if (process.argv[3] === 'sign-out') fs.rmSync(${JSON.stringify(path.join(root, 'agent-farm', 'history-sign-in.json'))});
     if (process.argv[3] !== 'send') process.exit(0);
     process.stdin.resume().once('end', () => process.exit());
     setInterval(() => { try { for (const s of JSON.parse(fs.readFileSync(file, 'utf8')).sessions) console.log(JSON.stringify({ session: s.id, organization: s.organization, state: 'saved' })); } catch {} }, 20);`);
   const deps: PaneCloudDeps = {
-    directory: root, on: () => world.on, available: () => options.available ?? true, serviceAddress: () => 'http://127.0.0.1:1',
+    directory: root, on: () => world.on, available: () => options.available ?? true, serviceAddress: () => world.address,
     agentFarm: args => ({ executable: process.execPath, args: [program, ...args], env: { PATH: process.env.PATH } }),
     groups, sessions: () => world.sessions, tabs: () => world.tabs,
     project: id => [clinic, shop].find(project => project.id === id),
@@ -57,6 +61,18 @@ function setup(options: { on?: boolean; available?: boolean; remote?: () => Prom
   return { world, groups, start, signIn, file, listed, ids: () => listed().map(entry => entry.id), runs: () => existsSync(path.join(root, 'runs')) ? readFileSync(path.join(root, 'runs'), 'utf8').trim().split('\n') : [] };
 }
 const until = async (check: () => boolean) => { await expect.poll(check, { timeout: 8_000, interval: 20 }).toBe(true); };
+
+/** Makes the change as the window does: says yes to each question as it was asked. */
+function agree(cloud: PaneCloud, change: PaneCloudChange): string[] {
+  const yes: PaneCloudAskError['ask'][] = [];
+  for (;;) {
+    try { return cloud.change(change, yes); } catch (error) {
+      if (!(error instanceof PaneCloudAskError)) throw error;
+      yes.push(error.ask);
+    }
+  }
+}
+const refusal = (change: () => object) => { try { change(); } catch (error) { return error; } return undefined; };
 
 describe('what is saved', () => {
   it('saves nothing until a rule says so', () => {
@@ -72,7 +88,7 @@ describe('what is saved', () => {
     const personal = groups.create({ name: 'Personal' });
     world.sessions = [session('work'), session('photos', { groupId: personal.id })];
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     expect(ids()).toEqual(['work']);
     expect(cloud.markOf('photos')).toBeUndefined();
   });
@@ -81,7 +97,7 @@ describe('what is saved', () => {
     const { world, groups, start, ids } = setup();
     const gone = groups.create({ name: 'Personal' });
     world.sessions = [session('a', { groupId: 'never-heard-of' }), session('b', { groupId: gone.id })];
-    start().change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(start(), { kind: 'rule', group: null, to: 'acme' });
     groups.delete(gone.id);
     expect(ids()).toEqual([]);
   });
@@ -89,7 +105,7 @@ describe('what is saved', () => {
   it('starts a new group with the default, and only while Pane Cloud is on', () => {
     const { world, start } = setup();
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     expect(cloud.ruleForNewGroup()?.to).toBe('acme');
     world.on = false;
     expect(cloud.ruleForNewGroup()).toBeUndefined();
@@ -100,7 +116,7 @@ describe('what is saved', () => {
     const store = groups.create({ name: 'Storefront' });
     world.sessions = [session('a', { groupId: store.id })];
     const cloud = start();
-    cloud.change({ kind: 'rule', group: store.id, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: store.id, to: 'acme' });
     expect(ids()).toEqual(['a']);
     world.sessions = [session('a')];
     cloud.apply();
@@ -111,8 +127,8 @@ describe('what is saved', () => {
     const { world, start, ids } = setup();
     world.sessions = [session('a', { panes: [{ paneId: 'a-own', panelIds: [] }, { paneId: 'p', panelIds: [], project: clinic }] })];
     const cloud = start();
-    cloud.change({ kind: 'project', projectId: clinic.id, never: true }, false);
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    cloud.change({ kind: 'project', projectId: clinic.id, never: true });
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     expect(ids()).toEqual([]);
     expect(cloud.markOf('a')).toMatchObject({ state: 'off', reason: expect.stringContaining('Clinic') });
     world.sessions = [session('a')];
@@ -127,7 +143,7 @@ describe('what is saved', () => {
     const { world, start, ids } = setup({ remote: async () => never });
     world.sessions = [session('a', { panes: [{ paneId: 'a-own', panelIds: [] }, { paneId: 'far', panelIds: [], computer: 'mini' }] })];
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     expect(ids()).toEqual([]);
     expect(cloud.markOf('a')).toMatchObject({ state: 'waiting', reason: expect.stringContaining('mini') });
     never = false;
@@ -139,8 +155,8 @@ describe('what is saved', () => {
     const { world, start, ids } = setup();
     world.sessions = [session('a')];
     const cloud = start();
-    cloud.change({ kind: 'project', projectId: clinic.id, never: true }, false);
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    cloud.change({ kind: 'project', projectId: clinic.id, never: true });
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     expect([ids(), cloud.state().stopped]).toEqual([['a'], []]);
     world.sessions = [session('a', { panes: [{ paneId: 'a-own', panelIds: [] }, { paneId: 'p', panelIds: [], project: clinic }] })];
     cloud.apply();
@@ -148,7 +164,7 @@ describe('what is saved', () => {
     cloud.stop();
     const again = start();
     expect(again.state().stopped).toHaveLength(1);
-    again.change({ kind: 'keep', sessions: ['a'] }, false);
+    again.change({ kind: 'keep', sessions: ['a'] });
     expect(again.state().stopped).toEqual([]);
   });
 
@@ -156,7 +172,7 @@ describe('what is saved', () => {
     const { world, start, ids } = setup({ remote: async () => true });
     world.sessions = [session('a', { panes: [{ paneId: 'a-own', panelIds: [] }, { paneId: 'far', panelIds: [], computer: 'mini' }] })];
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     await until(() => cloud.markOf('a')?.state === 'off');
     expect(ids()).toEqual([]);
   });
@@ -181,16 +197,16 @@ describe('says so first', () => {
     const personal = groups.create({ name: 'Personal' });
     world.sessions = [session('photos', { groupId: personal.id }), session('chart', { panes: [{ paneId: 'chart-own', panelIds: [] }, { paneId: 'p', panelIds: [], project: clinic }] })];
     const cloud = start();
-    cloud.change({ kind: 'project', projectId: clinic.id, never: true }, false);
+    cloud.change({ kind: 'project', projectId: clinic.id, never: true });
     // Asked even when no Session here starts: its Sessions may be on the person's other computers.
-    expect(() => cloud.change({ kind: 'rule', group: saving.id, to: 'acme' }, false)).toThrow(/Acme/);
-    cloud.change({ kind: 'rule', group: saving.id, to: 'acme' }, true);
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    expect(() => cloud.change({ kind: 'rule', group: saving.id, to: 'acme' })).toThrow(/Acme/);
+    agree(cloud, { kind: 'rule', group: saving.id, to: 'acme' });
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
 
-    expect(() => cloud.change({ kind: 'rule', group: personal.id, to: 'acme' }, false)).toThrow(/Session photos/);
-    expect(() => cloud.refuseUnaskedMove(['photos'], saving.id, false)).toThrow(/everyone in Acme/);
-    expect(() => cloud.refuseUnaskedDelete(personal.id, false)).toThrow(/Session photos/);
-    expect(() => cloud.change({ kind: 'project', projectId: clinic.id, never: false }, false)).toThrow(/Session chart/);
+    expect(() => cloud.change({ kind: 'rule', group: personal.id, to: 'acme' })).toThrow(/Session photos/);
+    expect(() => cloud.refuseUnaskedMove(['photos'], saving.id)).toThrow(/everyone in Acme/);
+    expect(() => cloud.refuseUnaskedDelete(personal.id)).toThrow(/Session photos/);
+    expect(() => cloud.change({ kind: 'project', projectId: clinic.id, never: false })).toThrow(/Session chart/);
     expect(ids()).toEqual([]);
     expect(cloud.state().neverProjects).toEqual([clinic.id]);
     expect(groups.get(personal.id).save?.to ?? null).toBeNull();
@@ -202,13 +218,13 @@ describe('says so first', () => {
     const two = groups.create({ name: 'Two' });
     world.sessions = [session('a', { groupId: one.id })];
     const cloud = start();
-    expect(() => cloud.refuseUnaskedMove(['a'], two.id, false)).not.toThrow();
-    cloud.change({ kind: 'rule', group: one.id, to: 'acme' }, true);
-    cloud.change({ kind: 'rule', group: two.id, to: 'acme' }, true);
-    expect(() => cloud.refuseUnaskedMove(['a'], two.id, false)).not.toThrow();
-    expect(() => cloud.refuseUnaskedMove(['a'], null, false)).not.toThrow();
-    cloud.change({ kind: 'rule', group: two.id, to: 'globex' }, true);
-    expect(() => cloud.refuseUnaskedMove(['a'], two.id, false)).toThrow(/Session a/);
+    expect(() => cloud.refuseUnaskedMove(['a'], two.id)).not.toThrow();
+    agree(cloud, { kind: 'rule', group: one.id, to: 'acme' });
+    agree(cloud, { kind: 'rule', group: two.id, to: 'acme' });
+    expect(() => cloud.refuseUnaskedMove(['a'], two.id)).not.toThrow();
+    expect(() => cloud.refuseUnaskedMove(['a'], null)).not.toThrow();
+    agree(cloud, { kind: 'rule', group: two.id, to: 'globex' });
+    expect(() => cloud.refuseUnaskedMove(['a'], two.id)).toThrow(/Session a/);
   });
 });
 
@@ -218,10 +234,10 @@ describe('the file for Agent Farm', () => {
     const id = '__orchestration_session_11111111-1111-4111-8111-111111111111__';
     world.sessions = [session(id)];
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     expect(ids()).toEqual(['orchestration_session_11111111-1111-4111-8111-111111111111']);
     await until(() => cloud.markOf(id)?.state === 'saved');
-    expect(cloud.change({ kind: 'rule', group: null, to: null }, false)).toEqual([id]);
+    expect(cloud.change({ kind: 'rule', group: null, to: null })).toEqual([id]);
   });
 
   it('names every launch and conversation a tab had, closed tabs included, and none that is open in another Session', async () => {
@@ -237,7 +253,7 @@ describe('the file for Agent Farm', () => {
       world.tabs = [tab('fixer', 'p'), tab('lead', 'a-own', { kind: 'orchestrator', launch: undefined, conversation: ids[0] })];
       const cloud = start();
       world.tabs = [tab('lead', 'a-own', { kind: 'orchestrator', launch: undefined, conversation: ids[1] })];
-      cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+      agree(cloud, { kind: 'rule', group: null, to: 'acme' });
       const transcripts = () => listed()[0].agents.flatMap(agent => agent.transcripts ?? []).map(file => path.basename(file, '.jsonl'));
       await until(() => transcripts().length === 2);
       expect(transcripts()).toEqual(ids);
@@ -258,7 +274,7 @@ describe('the file for Agent Farm', () => {
     world.sessions = [session('a', { panes: [{ paneId: 'a-own', panelIds: [] }, { paneId: 'p', panelIds: [] }] })];
     world.tabs = [tab('fixer', 'p')];
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     expect(JSON.stringify(listed())).toContain('launch-fixer');
     world.sessions = [session('a')];
     cloud.apply();
@@ -273,7 +289,7 @@ describe('the file for Agent Farm', () => {
     world.tabs = [tab('lead', 'old-own')];
     world.alive = true;
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     // One archived before anything was saved stays out.
     world.sessions = [{ ...world.sessions[0], archived: true }, world.sessions[1], session('ancient', { archived: true })];
     cloud.apply();
@@ -297,22 +313,121 @@ describe('the person’s yes', () => {
     // One that shows up while the dialog is open wasn't listed, so the yes isn't for it.
     world.sessions = [...world.sessions, session('late')];
     cloud.apply();
-    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['family', 'old'], yes: true }, true);
+    const listed = ['family', 'old', 'late'].map(id => ({ id, name: id === 'old' ? 'Session old (archived)' : `Session ${id}` }));
+    expect(refusal(() => cloud.change({ kind: 'answer', organization: 'acme', sessions: ['family', 'old'], yes: true }))).toMatchObject({ ask: { organization: 'acme', sessions: listed } });
+    expect(ids()).toEqual([]);
+    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['late'], yes: false });
+    // Those already answered aren't asked about again.
+    expect(refusal(() => cloud.change({ kind: 'answer', organization: 'acme', sessions: ['late'], yes: true }))).toMatchObject({ ask: { sessions: listed.slice(0, 2) } });
+    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['family', 'old'], yes: true });
     expect(ids()).toEqual(['family']);
-    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['late'], yes: false }, false);
     expect(cloud.markOf('late')).toMatchObject({ state: 'off', reason: expect.stringContaining('no') });
     cloud.stop();
     cloud = start();
     world.sessions = [session('family'), session('old'), session('late'), session('new', { startedAt: later() })];
     cloud.apply();
-    expect(ids().sort()).toEqual(['family', 'new', 'old']);
+    // The yes was for those listed, not for ones started later.
+    expect(ids().sort()).toEqual(['family', 'old']);
+    expect(refusal(() => cloud.change({ kind: 'answer', organization: 'acme', sessions: [], yes: true }))).toMatchObject({ ask: { sessions: [{ id: 'new' }] } });
+  });
+
+  it('covers Sessions started later only in the group whose rule was set here, and no copy of that rule', () => {
+    const { world, groups, start, ids } = setup();
+    const store = groups.create({ name: 'Storefront' });
+    const personal = groups.create({ name: 'Personal' });
+    const cloud = start();
+    const started = (id: string, groupId?: string) => { world.sessions = [...world.sessions, session(id, { groupId, startedAt: later() })]; cloud.apply(); return ids().includes(id); };
+    agree(cloud, { kind: 'rule', group: store.id, to: 'acme' });
+    expect(started('next', store.id)).toBe(true);
+    // The same rule on another group, as an agent or another computer can send it.
+    groups.apply([{ ...groups.get(personal.id), save: groups.get(store.id).save }]);
+    expect(started('diary', personal.id)).toBe(false);
+    // A yes to moving one Session, or to the waiting ones, is for those alone.
+    world.sessions = [...world.sessions, session('photos')];
+    cloud.apply();
+    const asked = refusal(() => cloud.refuseUnaskedMove(['photos'], personal.id));
+    if (!(asked instanceof PaneCloudAskError)) throw new Error('not asked');
+    const starting = cloud.refuseUnaskedMove(['photos'], personal.id, [asked.ask]);
+    world.sessions = world.sessions.map(one => one.id === 'photos' ? { ...one, groupId: personal.id } : one);
+    cloud.answer(starting, true);
+    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['diary'], yes: true });
+    expect(ids().sort()).toEqual(['diary', 'next', 'photos']);
+    expect(started('after-move', personal.id)).toBe(false);
+    // A new group starts with the default's rule, and asks for itself.
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
+    const fresh = groups.create({ name: 'Fresh' }, cloud.ruleForNewGroup());
+    expect(started('in-fresh', fresh.id)).toBe(false);
+    expect(refusal(() => cloud.change({ kind: 'rule', group: fresh.id, to: 'acme' }))).toMatchObject({ ask: { organization: 'acme', sessions: [] } });
+    agree(cloud, { kind: 'rule', group: fresh.id, to: 'acme' });
+    expect(started('in-fresh-later', fresh.id)).toBe(true);
+    // Said once, the same rule isn't asked about again.
+    expect(cloud.change({ kind: 'rule', group: fresh.id, to: 'acme' })).toEqual([]);
+  });
+
+  it('asks again, with nothing changed, when the list or the organization is no longer what was asked', () => {
+    const { world, groups, start, ids } = setup();
+    const work = groups.create({ name: 'Work' });
+    const old = groups.create({ name: 'Old' });
+    world.sessions = [session('shop', { groupId: work.id }), session('diary'), session('notes', { groupId: old.id })];
+    const cloud = start();
+    const ask = (organization: string, ...listed: string[]) => ({ organization, sessions: listed.map(id => ({ id, name: `Session ${id}` })) });
+    const rule = { kind: 'rule', group: work.id, to: 'acme' } as const;
+    expect(refusal(() => cloud.change(rule))).toMatchObject({ ask: ask('acme', 'shop') });
+    world.sessions = world.sessions.map(one => one.id === 'diary' ? { ...one, groupId: work.id } : one);
+    cloud.apply();
+    expect(refusal(() => cloud.change(rule, [ask('acme', 'shop')]))).toMatchObject({ ask: ask('acme', 'shop', 'diary') });
+    expect([ids(), groups.get(work.id).save?.to ?? null]).toEqual([[], null]);
+    // The default changed while the question about deleting a group was open.
+    groups.setSaveRule('pane-cloud-no-group', 'globex');
+    expect(refusal(() => cloud.refuseUnaskedDelete(old.id, [ask('acme', 'notes')]))).toMatchObject({ ask: ask('globex', 'notes') });
+    expect(cloud.refuseUnaskedDelete(old.id, [ask('globex', 'notes')])).toMatchObject([{ id: 'notes', to: 'globex' }]);
+  });
+
+  it('asks once per organization', () => {
+    const { world, groups, start, ids } = setup();
+    const [one, two] = ['One', 'Two'].map(name => groups.create({ name }));
+    const inClinic = (id: string, groupId: string) => session(id, { groupId, panes: [{ paneId: `${id}-own`, panelIds: [] }, { paneId: `${id}-p`, panelIds: [], project: clinic }] });
+    world.sessions = [inClinic('a', one.id), inClinic('b', two.id)];
+    const cloud = start();
+    cloud.change({ kind: 'project', projectId: clinic.id, never: true });
+    agree(cloud, { kind: 'rule', group: one.id, to: 'acme' });
+    agree(cloud, { kind: 'rule', group: two.id, to: 'globex' });
+    const allow = { kind: 'project', projectId: clinic.id, never: false } as const;
+    const acme = { organization: 'acme', sessions: [{ id: 'a', name: 'Session a' }] };
+    const globex = { organization: 'globex', sessions: [{ id: 'b', name: 'Session b' }] };
+    expect(refusal(() => cloud.change(allow))).toMatchObject({ ask: acme });
+    expect(refusal(() => cloud.change(allow, [acme]))).toMatchObject({ ask: globex });
+    expect(ids()).toEqual([]);
+    cloud.change(allow, [acme, globex]);
+    expect(ids().sort()).toEqual(['a', 'b']);
+  });
+
+  it('ends with the sign-in it was given for, and when the service address changes', () => {
+    const { world, start, signIn, ids } = setup();
+    world.sessions = [session('a')];
+    const cloud = start();
+    const again = () => { agree(cloud, { kind: 'answer', organization: 'acme', sessions: ['a'], yes: true }); expect(ids()).toEqual(['a']); };
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
+    expect(ids()).toEqual(['a']);
+    // It ended by itself, and someone signed in again.
+    signIn('another-token');
+    cloud.apply();
+    expect([ids(), cloud.markOf('a')?.state]).toEqual([[], 'waiting']);
+    again();
+    world.address = 'http://127.0.0.1:2';
+    cloud.apply();
+    expect(ids()).toEqual([]);
+    again();
+    cloud.stop();
+    start();
+    expect(ids()).toEqual(['a']);
   });
 
   it('asks again about Sessions made while the switch was off, and after signing out', async () => {
     const { world, start, ids } = setup();
     world.sessions = [session('a')];
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     world.on = false;
     cloud.sync();
     world.sessions = [session('a'), session('while-off', { startedAt: later() })];
@@ -330,13 +445,12 @@ describe('the person’s yes', () => {
     const store = groups.create({ name: 'Storefront' });
     world.sessions = [session('notes', { groupId: personal.id, archived: true })];
     const cloud = start();
-    const asked = { ask: { organization: 'acme', sessions: ['Session notes (archived)'] } };
-    const refusal = (change: () => object) => { try { change(); } catch (error) { return error; } return undefined; };
-    cloud.change({ kind: 'rule', group: store.id, to: 'acme' }, true);
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
-    expect(refusal(() => cloud.refuseUnaskedDelete(personal.id, false))).toMatchObject(asked);
-    expect(refusal(() => cloud.refuseUnaskedMove(['notes'], store.id, false))).toMatchObject(asked);
-    expect(refusal(() => cloud.change({ kind: 'rule', group: personal.id, to: 'acme' }, false))).toMatchObject(asked);
+    const asked = { ask: { organization: 'acme', sessions: [{ id: 'notes', name: 'Session notes (archived)' }] } };
+    agree(cloud, { kind: 'rule', group: store.id, to: 'acme' });
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
+    expect(refusal(() => cloud.refuseUnaskedDelete(personal.id))).toMatchObject(asked);
+    expect(refusal(() => cloud.refuseUnaskedMove(['notes'], store.id))).toMatchObject(asked);
+    expect(refusal(() => cloud.change({ kind: 'rule', group: personal.id, to: 'acme' }))).toMatchObject(asked);
     world.sessions = [session('notes')];
     cloud.apply();
     expect(ids()).toEqual([]);
@@ -350,7 +464,7 @@ describe('the person’s yes', () => {
     const cloud = start();
     expect(ids()).toEqual([]);
     expect(cloud.markOf('a')?.reason).toContain('missing');
-    expect(() => cloud.change({ kind: 'answer', organization: 'acme', sessions: ['a'], yes: true }, true)).toThrow(/missing/);
+    expect(() => cloud.change({ kind: 'answer', organization: 'acme', sessions: ['a'], yes: true })).toThrow(/missing/);
   });
 });
 
@@ -358,7 +472,7 @@ describe('a Session from another computer', () => {
   it('stays out when that computer never saves it or can’t say, and sends nothing while it arrives', () => {
     const { world, start, ids } = setup();
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     const from = (id: string, may: 'save' | 'never' | 'unknown', moved = false) => session(id, { moved, arrival: { may }, startedAt: new Date(Date.now() + 1_000).toISOString() });
     world.sessions = [from('fine', 'save', true), from('chart', 'never', true), from('older', 'unknown', true)];
     cloud.apply();
@@ -367,7 +481,7 @@ describe('a Session from another computer', () => {
     cloud.apply();
     // Nobody was asked about it on this computer.
     expect(ids()).toEqual([]);
-    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['fine', 'chart', 'older'], yes: true }, true);
+    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['fine'], yes: true });
     expect(ids()).toEqual(['fine']);
     expect(cloud.markOf('chart')).toMatchObject({ state: 'off', reason: expect.stringContaining('never saved') });
     expect(cloud.markOf('older')).toMatchObject({ state: 'off', reason: expect.stringContaining('couldn’t say') });
@@ -380,7 +494,7 @@ describe('a Session from another computer', () => {
     world.sessions = [session('a', { panes: [{ paneId: 'a-own', panelIds: [] }, { paneId: 'p', panelIds: [], project: clinic }] }), session('b', { panes: [far] }), session('c', { panes: [{ paneId: 'c-own', panelIds: [] }] }), session('private')];
     world.tabs = [tab('one', 'c-own', { conversation: 'shared' }), tab('two', 'private-own', { conversation: 'shared' })];
     const cloud = start();
-    cloud.change({ kind: 'project', projectId: clinic.id, never: true }, false);
+    cloud.change({ kind: 'project', projectId: clinic.id, never: true });
     world.sessions = [session('a'), ...world.sessions.slice(1)];
     world.on = false;
     cloud.sync();
@@ -404,7 +518,7 @@ describe('conversations of another Session', () => {
     world.sessions = [diary({ panes: [own('diary'), worker] }), session('work')];
     world.tabs = [tab('taxes', 'p', { launch: 'taxes-launch' }), tab('lead', 'work-own'), tab('notes', 'diary-own', { launch: 'notes-launch', conversation: 'notes-talk' })];
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     // Its Pane leaves the private Session for the saved one.
     world.sessions = [diary(), session('work', { panes: [own('work'), worker] })];
     cloud.apply();
@@ -429,13 +543,81 @@ describe('conversations of another Session', () => {
     const own = [tab('one', 'work-own', { launch: 'l1' }), tab('two', 'work-own', { launch: 'l2' }), tab('three', 'work-own', { launch: 'l3' })];
     world.tabs = own;
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     world.tabs = [...own, tab('private', 'diary-own', { launch: 'l1' }), tab('loose', 'somewhere', { launch: 'l2' })];
     cloud.apply();
     world.tabs = own;
     cloud.apply();
     expect(listed()[0].agents.map(agent => agent.launch)).toEqual(['l3']);
   });
+});
+
+describe('a Pane that joins a Session', () => {
+  it('doesn’t bring the tabs that were open before, and the mark names them', () => {
+    const { world, start, listed } = setup();
+    const at = (minute: number) => `2026-12-20T10:0${minute}:00.000Z`;
+    world.sessions = [session('work', { panes: [{ paneId: 'work-own', panelIds: [] }, { paneId: 'p', panelIds: [], joinedAt: at(5) }] })];
+    world.tabs = [tab('lead', 'work-own', { openedAt: at(1) }), tab('loose', 'p', { openedAt: at(4), conversation: 'loose-talk' }), tab('worker', 'p', { openedAt: at(6) })];
+    const cloud = start();
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
+    const launches = () => listed()[0].agents.map(agent => agent.launch);
+    expect(launches()).toEqual(['launch-lead', 'launch-worker']);
+    expect(cloud.markOf('work')?.missing?.join()).toContain('loose (its tab was open before its Pane joined');
+    // The same conversation goes on in a new tab.
+    world.tabs = [...world.tabs, tab('again', 'p', { openedAt: at(7), conversation: 'loose-talk' })];
+    cloud.apply();
+    expect(launches()).toEqual(['launch-lead', 'launch-worker']);
+  });
+});
+
+describe('deleting what was saved', () => {
+  /** The service: whether the person is a member, and what a delete answers. */
+  const service = async (answer: { member: boolean; status: number }) => {
+    const server = createServer((request, response) => {
+      response.statusCode = !answer.member ? 404 : request.method === 'DELETE' ? answer.status : 200;
+      response.end(request.url === '/v1/me' ? JSON.stringify({ login: 'maya-example', organizations: [{ name: 'acme' }] }) : '{}');
+    });
+    await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+    servers.push(server);
+    // SAFETY: a server listening on a port, not a pipe, has an AddressInfo.
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  };
+  const servers: Server[] = [];
+  afterEach(() => { for (const server of servers.splice(0)) server.close(); });
+
+  it('ends the yes, so a restored Session is saved again only after a new question', async () => {
+    const { world, start, ids } = setup({ registry: await service({ member: true, status: 200 }) });
+    const id = '__orchestration_session_1__';
+    world.sessions = [session(id)];
+    const cloud = start();
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
+    expect(ids()).toHaveLength(1);
+    // Archived and sent to its end, then deleted from the organization's page, which knows the service's id.
+    world.sessions = [session(id, { archived: true, moved: true })];
+    cloud.apply();
+    world.sessions = [session(id, { archived: true })];
+    cloud.change({ kind: 'answer', organization: 'acme', sessions: [id], yes: true });
+    expect(await cloud.deleteSaved(['orchestration_session_1'], 'acme')).toEqual([]);
+    world.sessions = [session(id)];
+    cloud.apply();
+    expect(ids()).toEqual([]);
+    expect(cloud.state().stopped).toEqual([]);
+    cloud.change({ kind: 'answer', organization: 'acme', sessions: [id], yes: true });
+    expect(ids()).toHaveLength(1);
+  }, 12_000);
+
+  it('says it worked only when the service says it is gone', async () => {
+    const answer = { member: true, status: 500 };
+    const { world, start } = setup({ registry: await service(answer) });
+    world.sessions = [session('a')];
+    const cloud = start();
+    expect(await cloud.deleteSaved(['a'], 'acme')).toEqual(['a']);
+    Object.assign(answer, { status: 404 });
+    expect(await cloud.deleteSaved(['a'], 'acme')).toEqual([]);
+    // No longer a member: the service answers 404 as well.
+    Object.assign(answer, { member: false });
+    expect(await cloud.deleteSaved(['a'], 'acme')).toEqual(['a']);
+  }, 12_000);
 });
 
 describe('the switch and the sender', () => {
@@ -445,11 +627,11 @@ describe('the switch and the sender', () => {
     world.tabs = [tab('lead', 'a-own')];
     const cloud = start();
     expect([existsSync(file), existsSync(path.join(root, 'pane-cloud.json')), existsSync(path.join(root, 'session-groups.json')), runs()]).toEqual([false, false, false, []]);
-    expect(() => cloud.change({ kind: 'rule', group: null, to: 'acme' }, true)).toThrow(/off/);
+    expect(() => agree(cloud, { kind: 'rule', group: null, to: 'acme' })).toThrow(/off/);
     world.on = true;
     cloud.sync();
     signIn();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     await until(() => cloud.markOf('a')?.state === 'saved');
     world.on = false;
     cloud.sync();
@@ -466,7 +648,7 @@ describe('the switch and the sender', () => {
     const { world, start, runs, ids } = setup();
     world.sessions = [session('a')];
     const cloud = start();
-    cloud.change({ kind: 'rule', group: null, to: 'acme' }, true);
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
     await until(() => cloud.markOf('a')?.state === 'saved');
     process.kill(Number(runs()[0].split(' ').at(-1)));
     await until(() => runs().length === 2);

@@ -1,4 +1,4 @@
-import { ruleOf, saveRuleSchema, type CloudArrival, type PaneCloudMark, type SaveRule } from '../../../../shared/types/paneCloud';
+import { ruleOf, type CloudArrival, type PaneCloudMark } from '../../../../shared/types/paneCloud';
 import type { SessionGroup } from '../../../../shared/types/sessionGroups';
 import { boundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
 
@@ -20,6 +20,8 @@ export interface CloudTab {
   launch?: string;
   /** The agent's own id of the conversation it is on. */
   conversation?: string;
+  /** When the tab was opened. */
+  openedAt?: string;
 }
 
 export interface CloudPane {
@@ -30,6 +32,8 @@ export interface CloudPane {
   project?: { id: number; path: string; name: string };
   /** The computer it is on, when that isn't this one. */
   computer?: string;
+  /** When it joined the Session; absent for the Session's own Pane. */
+  joinedAt?: string;
 }
 
 export interface CloudSession {
@@ -57,6 +61,8 @@ interface RememberedAgent {
   readable: boolean;
   launches: string[];
   conversations: string[];
+  /** Its tab was open before its Pane joined the Session, so what was said in it may not be the Session's. */
+  before?: boolean;
 }
 const rememberedAgent: BoundarySchema<RememberedAgent> = boundary.object({
   panelId: boundary.string,
@@ -66,6 +72,7 @@ const rememberedAgent: BoundarySchema<RememberedAgent> = boundary.object({
   readable: boundary.boolean,
   launches: boundary.array(boundary.string),
   conversations: boundary.array(boundary.string),
+  before: boundary.optional(boundary.boolean),
 });
 
 interface RememberedProject { id: number; path: string; name: string }
@@ -105,8 +112,10 @@ export interface CloudMemory {
   sessions: Record<string, RememberedSession>;
   /** `organization/session` deleted at the service from here, which Agent Farm must be asked to save again. */
   deleted: string[];
-  /** Rules the person said yes to on this computer: they count for Sessions started here later. */
-  rules?: SaveRule[];
+  /** Rules the person said yes to in the dialog that sets one, on this computer and for that group: they count for Sessions started there later. */
+  agreed?: Array<{ group: string; to: string; at: number }>;
+  /** Which sign-in every yes is for, as a hash. */
+  signIn?: string;
   /** Conversations and launches of a Session that also ran in a tab of no Session. */
   outside?: string[];
 }
@@ -115,7 +124,8 @@ export const memorySchema: BoundarySchema<CloudMemory> = boundary.object({
   neverProjects: boundary.array(rememberedProject),
   sessions: boundary.record(rememberedSession),
   deleted: boundary.array(boundary.string),
-  rules: boundary.optional(boundary.array(saveRuleSchema)),
+  agreed: boundary.optional(boundary.array(boundary.object({ group: boundary.string, to: boundary.string, at: boundary.number }))),
+  signIn: boundary.optional(boundary.string),
   outside: boundary.optional(boundary.array(boundary.string)),
 });
 
@@ -147,8 +157,10 @@ export function remember(before: RememberedSession | undefined, session: CloudSe
     if (!belongs(session, tab)) continue;
     const index = agents.findIndex(agent => agent.panelId === tab.panelId);
     const old = index >= 0 ? agents[index] : undefined;
-    const { conversation, launch, ...rest } = tab;
-    const next: RememberedAgent = { ...rest, launches: add(old?.launches ?? [], launch), conversations: add(old?.conversations ?? [], conversation) };
+    const { conversation, launch, openedAt, ...rest } = tab;
+    const joinedAt = session.panes.find(pane => pane.paneId === tab.paneId)?.joinedAt;
+    const before = old ? old.before : openedAt !== undefined && joinedAt !== undefined && Date.parse(openedAt) < Date.parse(joinedAt);
+    const next: RememberedAgent = { ...rest, ...(before && { before }), launches: add(old?.launches ?? [], launch), conversations: add(old?.conversations ?? [], conversation) };
     if (old) agents[index] = next; else agents.push(next);
   }
   const projects = [...known.projects];

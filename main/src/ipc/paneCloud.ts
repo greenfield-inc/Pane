@@ -2,8 +2,8 @@ import type { IpcMain } from 'electron';
 import { ownersWindowCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
-import { organizationSchema, paneCloudChangeSchema, PANE_CLOUD_CHANGED_EVENT, PANE_CLOUD_CHANNELS, type PaneCloudState } from '../../../shared/types/paneCloud';
-import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { organizationSchema, paneCloudAskSchema, paneCloudChangeSchema, PANE_CLOUD_CHANGED_EVENT, PANE_CLOUD_CHANNELS, type PaneCloudState } from '../../../shared/types/paneCloud';
+import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { getPaneEventSink } from '../core/runtime';
 import { startPaneCloud } from '../services/paneCloud/host';
 import { PaneCloudAskError } from '../services/paneCloud/paneCloud';
@@ -34,7 +34,7 @@ export function registerPaneCloudHandlers(ipcMain: IpcMain, services: AppService
     const { signIn, ask, stopped, ...state } = cloud.state();
     return ownersWindowCaller() ? { ...state, signIn, ask, stopped } : state;
   });
-  register(PANE_CLOUD_CHANNELS.change, (change, confirmed) => { owners(); return cloud.change(decodeBoundary(change, paneCloudChangeSchema), confirmed === true); });
+  register(PANE_CLOUD_CHANNELS.change, (change, yes) => { owners(); return cloud.change(decodeBoundary(change, paneCloudChangeSchema), decodeOptionalBoundary(yes, boundary.array(paneCloudAskSchema))); });
   register(PANE_CLOUD_CHANNELS.signIn, () => { owners(); return cloud.startSignIn(); });
   register(PANE_CLOUD_CHANNELS.signOut, () => { owners(); return cloud.signOut(); });
   register(PANE_CLOUD_CHANNELS.deleteSaved, value => {

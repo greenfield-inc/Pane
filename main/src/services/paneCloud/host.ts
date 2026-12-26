@@ -88,14 +88,14 @@ function cloudSession(record: OrchestrationSessionRecord, projectOf: (paneId: st
     wsl: record.runtime === 'wsl',
     panes: [
       { paneId: record.internalSessionId, panelIds: [] },
-      ...record.associations.map(({ paneId, panelIds, machine }) => machine ? { paneId, panelIds, computer: machine.label } : { paneId, panelIds, project: projectOf(paneId) }),
+      ...record.associations.map(({ paneId, panelIds, machine, attachedAt }) => machine ? { paneId, panelIds, computer: machine.label } : { paneId, panelIds, joinedAt: attachedAt, project: projectOf(paneId) }),
     ],
   };
 }
 
 /** An agent's tab; undefined for any other. */
 function cloudTab(panel: ToolPanel, orchestrator: boolean, paneName: string | undefined): CloudTab | undefined {
-  const base = { panelId: panel.id, paneId: panel.sessionId, kind: orchestrator ? 'orchestrator' as const : 'worker' as const, name: orchestrator ? 'Lead' : paneName ?? panel.title };
+  const base = { panelId: panel.id, paneId: panel.sessionId, openedAt: panel.metadata.createdAt, kind: orchestrator ? 'orchestrator' as const : 'worker' as const, name: orchestrator ? 'Lead' : paneName ?? panel.title };
   if (panel.type === 'chat') {
     const chat = decodeChatPanelState(panel.state.customState);
     if (!chat) return undefined;

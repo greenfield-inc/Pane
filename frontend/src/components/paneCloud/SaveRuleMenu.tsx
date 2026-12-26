@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, Cloud, CloudOff } from 'lucide-react';
 import { organizationLabel } from '../../../../shared/types/paneCloud';
-import { askingFirst, changeCloud, offerToDelete, stoppedBy, usePaneCloudStore } from '../../stores/paneCloudStore';
+import { offerToDelete, setSaveRule, stoppedBy, usePaneCloudStore } from '../../stores/paneCloudStore';
 import { cn } from '../../utils/cn';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { requestOpenSettings } from '../../utils/openSettings';
@@ -15,12 +15,13 @@ export function SaveRuleMenu({ group, to, className, onOpenChange }: { group: { 
   const [error, setError] = useState<string | null>(null);
 
   const save = async (next: string | null) => {
-    if (next === to) return;
+    // The same rule again asks where nobody said yes to it yet: it may have come from another computer.
+    if (next === to && !next) return;
     setError(null);
     // An unknown group counts as none for the list, but never as saved.
     const stopped = stoppedBy(sessions.filter(({ session }) => (session.groupId ?? null) === (group?.id ?? null)), next);
     try {
-      const changed = await askingFirst(async confirmed => { await changeCloud({ kind: 'rule', group: group?.id ?? null, to: next }, confirmed); }, { is: 'rule', group: group?.name ?? null });
+      const changed = await setSaveRule(group, next);
       if (changed) offerToDelete(stopped);
     } catch (cause) {
       setError(ipcErrorMessage(cause, 'The rule was not changed.'));

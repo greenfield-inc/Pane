@@ -75,7 +75,7 @@ export function SessionGroupTiles() {
     const sessionIds = readDraggedSessionIds(event.dataTransfer);
     if (sessionIds.length === 0) return;
     const stopped = stopping(sessionIds.map(id => ({ id })), groupId);
-    void askingFirst(confirmed => assign(sessionIds, groupId, confirmed), { is: 'move' }).then(moved => { if (moved) offerToDelete(stopped); }).catch(fail(sessionIds.length === 1 ? 'The Session was not moved.' : 'The Sessions were not moved.'));
+    void askingFirst(yes => assign(sessionIds, groupId, yes), { is: 'move' }).then(moved => { if (moved) offerToDelete(stopped); }).catch(fail(sessionIds.length === 1 ? 'The Session was not moved.' : 'The Sessions were not moved.'));
   };
 
   /** The dropped Sessions that `groupId` stops saving where they are saved now. */

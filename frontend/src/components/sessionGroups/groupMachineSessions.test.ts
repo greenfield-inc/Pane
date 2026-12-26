@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PaneCloudAsk } from '../../../../shared/types/paneCloud';
+import { usePaneCloudStore } from '../../stores/paneCloudStore';
 import { groupMachineSessions } from './groupMachineSessions';
 
 /** Each machine answers the window's command as `answers` says: ok, refused, or not reachable. */
@@ -46,5 +48,24 @@ describe('groupMachineSessions', () => {
       { machineId: 'desk', sessionId: 's3', name: 'Link check' },
     ], 'g1');
     expect(failure).toBe('2 of 3 Sessions were not moved: Garden shop, Link check (No group with that id here).');
+  });
+
+  it('asks once per organization, sends each question back as the yes, and asks again when it changed', async () => {
+    const ask = (organization: string, ...ids: string[]) => ({ organization, sessions: ids.map(id => ({ id, name: `Session ${id}` })) });
+    const wanted = new Map([['s1', ask('acme', 's1')], ['s2', ask('globex', 's2')]]);
+    const run = vi.fn(async (_machineId: string, { sessionId, yes }: { sessionId: string; yes?: PaneCloudAsk[] }) =>
+      ({ data: yes?.some(item => JSON.stringify(item) === JSON.stringify(wanted.get(sessionId))) ? { success: true } : { success: false, error: 'asks', ask: wanted.get(sessionId) } }));
+    vi.stubGlobal('window', { electronAPI: { machines: { run } } });
+    const seen: PaneCloudAsk[] = [];
+    const stop = usePaneCloudStore.subscribe(({ question }) => {
+      if (question?.kind !== 'save') return;
+      seen.push(question.ask);
+      // The rule there changes while the first question is open.
+      if (seen.length === 1) wanted.set('s1', ask('globex', 's1'));
+      question.answer(true);
+    });
+    expect(await groupMachineSessions([{ machineId: 'here', sessionId: 's1', name: 'One' }, { machineId: 'laptop', sessionId: 's2', name: 'Two' }], 'g1')).toBeNull();
+    stop();
+    expect(seen).toEqual([ask('acme', 's1'), ask('globex', 's1'), ask('globex', 's2')]);
   });
 });
