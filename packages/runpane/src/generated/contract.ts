@@ -2742,7 +2742,7 @@ const CONTRACT_SECTION_11 = [
     "name": "report",
     "summary": "Hand back a worker's structured report: state, PR, head commit, summary, and the question when blocked.",
     "usage": [
-      "runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]"
+      "runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--keep <reason>] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -4190,6 +4190,11 @@ const CONTRACT_SECTION_12 = {
       "name": "--act-in",
       "value": "<panel-id>",
       "description": "report --state blocked: the panel id of the tab of this Pane the person must act in, such as the browser tab waiting on a sign-in. The question's card opens it as its main action."
+    },
+    {
+      "name": "--keep",
+      "value": "<reason>",
+      "description": "report --state done: why what this tab still runs (a simulator or emulator, a dev server, a background command) stays up. Without it such a report is refused, naming each one and its memory. The reason is kept on the report."
     },
     {
       "name": "--choices",
@@ -6134,7 +6139,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "report": [
       "Usage:",
-      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
+      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--keep <reason>] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
       "",
       "Hands back a worker's structured report for its panel: the orchestrator receives it as an",
       "agent.report watch event and reads it in `agents status` and `sessions overview`.",
@@ -6148,6 +6153,9 @@ const CONTRACT_SECTION_13 = {
       "nothing is shown. A question with no options is an open question, answered in words. A unit in",
       "brackets with a spaced slash, \"(requests / second)\", reads as options too: word it as prose",
       "(\"in requests per second\") or write it without spaces (\"(requests/second)\").",
+      "",
+      "With --state done, a tab that still runs what its agent started (a simulator or emulator, a dev server,",
+      "a background command) is refused with each one and its memory. Stop them, or pass --keep with the reason.",
       "",
       "Options:",
       "  --state <state>                ready, blocked, failed, or done",
@@ -6163,6 +6171,7 @@ const CONTRACT_SECTION_13 = {
       "  --subhead <text>               blocked: why it matters there, up to 80 characters",
       "  --act-in <panel-id>            blocked: the tab the person must act in (a browser sign-in, say);",
       "                                 the card opens it as its main action",
+      "  --keep <reason>                done: why what this tab still runs stays up, up to 500 characters",
       "  --pane <pane-id>               Pane id when not running inside a Pane terminal",
       "  --panel <panel-id>             Panel id when not running inside a Pane terminal",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -9083,7 +9092,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "report": [
       "Usage:",
-      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
+      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--keep <reason>] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
       "",
       "Hands back a worker's structured report for its panel: the orchestrator receives it as an",
       "agent.report watch event and reads it in `agents status` and `sessions overview`.",
@@ -9097,6 +9106,9 @@ const CONTRACT_SECTION_13 = {
       "nothing is shown. A question with no options is an open question, answered in words. A unit in",
       "brackets with a spaced slash, \"(requests / second)\", reads as options too: word it as prose",
       "(\"in requests per second\") or write it without spaces (\"(requests/second)\").",
+      "",
+      "With --state done, a tab that still runs what its agent started (a simulator or emulator, a dev server,",
+      "a background command) is refused with each one and its memory. Stop them, or pass --keep with the reason.",
       "",
       "Options:",
       "  --state <state>                ready, blocked, failed, or done",
@@ -9112,6 +9124,7 @@ const CONTRACT_SECTION_13 = {
       "  --subhead <text>               blocked: why it matters there, up to 80 characters",
       "  --act-in <panel-id>            blocked: the tab the person must act in (a browser sign-in, say);",
       "                                 the card opens it as its main action",
+      "  --keep <reason>                done: why what this tab still runs stays up, up to 500 characters",
       "  --pane <pane-id>               Pane id when not running inside a Pane terminal",
       "  --panel <panel-id>             Panel id when not running inside a Pane terminal",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -10625,7 +10638,7 @@ const CONTRACT_SECTION_14 = {
     "`runpane machine health` shows this machine's disk and memory levels, the Panes using the most memory, leak warnings, and the disk space Pane can free by tier. `runpane machine cleanup --kind <kind>` lists one kind of tier 1 or 2 item (a dry run) and deletes them with `--yes`; tier 3 items are not Pane's, so it refuses them and says how to free them. Agents free disk only through this command, never with rm.",
     "`runpane todos create|update|attach|detach|show|list|assign|ask|comment|review|done|drop|archive|start|stop` manage to-dos, the person's list of agent work: each started to-do gets its own Session and orchestrator, and Pane keeps it moving until it is done. Each call records the caller's tab ($PANE_PANEL_ID). Attach plans, mock-ups, designs, PRs, findings and decisions as soon as they exist; ask the requester first with `todos ask`; replies are summaries of at most 2,000 characters; `todos review` needs attachments or `--no-attachments`; an agent marks a top-level to-do done only after the person's Accept or with `--person-said`. `--todo <T-n>` on `notify`, `report` and `agents start` links that card, report or agent to a to-do.",
     "`runpane agents start|status|send` finish the three common agent jobs in one call each: start an agent on a task (a new tab in the work's Pane with `--pane <id>`, or a new Pane for new work), check on it, and send it a follow-up.",
-    "`runpane report --state ready|blocked|failed|done` is how a worker hands back its result. It stores the latest report on the worker's panel (state, `--pr`, `--head`, up to 16,000 characters of `--summary` or `--summary-file`, and the `--question` a blocked worker needs answered, with its buttons as `--choices` or `--questions` in notify's JSON), journals an opt-in `agent.report` watch event (`REPORT <pane-name> pane <pane-id> panel <panel-id> ready pr#747 fc5dce9`; it skips the `--min-interval` batch), records it as Session activity, and shows it in `agents status`, `panels list`, and `sessions overview` (each panel's own report as `panes[].panels[].report`, with a JSON object summary as `data`, and the Pane's newest as `panes[].report`). Inside a Pane terminal the panel comes from `PANE_SESSION_ID` and `PANE_PANEL_ID`; elsewhere pass `--pane` and `--panel`. It prints how many watches were waiting for the report and received it (`Delivered to 1 waiting watcher.`, `liveWatchers` in JSON). Zero means nobody was waiting right now, not that the report is lost: it stays on the panel, and a named-cursor watch receives it when it next waits.",
+    "`runpane report --state ready|blocked|failed|done` is how a worker hands back its result. It stores the latest report on the worker's panel (state, `--pr`, `--head`, up to 16,000 characters of `--summary` or `--summary-file`, and the `--question` a blocked worker needs answered, with its buttons as `--choices` or `--questions` in notify's JSON), journals an opt-in `agent.report` watch event (`REPORT <pane-name> pane <pane-id> panel <panel-id> ready pr#747 fc5dce9`; it skips the `--min-interval` batch), records it as Session activity, and shows it in `agents status`, `panels list`, and `sessions overview` (each panel's own report as `panes[].panels[].report`, with a JSON object summary as `data`, and the Pane's newest as `panes[].report`). A `done` report from a tab that still runs what its agent started (a simulator or emulator, a dev server, a background command) is refused with each one and its memory, until they stop or `--keep <reason>` says why they stay; the reason is kept on the report. Inside a Pane terminal the panel comes from `PANE_SESSION_ID` and `PANE_PANEL_ID`; elsewhere pass `--pane` and `--panel`. It prints how many watches were waiting for the report and received it (`Delivered to 1 waiting watcher.`, `liveWatchers` in JSON). Zero means nobody was waiting right now, not that the report is lost: it stays on the panel, and a named-cursor watch receives it when it next waits.",
     "`runpane notify` asks the person a question, or tells them something, in Pane, and prints their answer: `--ui options` with 1 to 9 `--choices` returns `{answer, note?}` (the chosen label), or with 2 to 4 `--questions` (`[{title, choices}]`) one answer each, as `{answer, answers}` (`answers` holds one per question, in order: the chosen label, the person's own typed words, `<label> — \"<words>\"`, or `Not answered` for a question the person sent the others without), `--ui approve` returns `{approved, note?}`, `--ui ask` returns `{answer}`, and `--ui info` returns `{delivered: \"screen\"|\"inbox\"}` at once. Any ui takes up to 6 `--links` (`{label, path}`, `{label, url}` or `{label, approval}` for another approval), shown as chips on the card. When the person types a reply it returns `{reply, picks?, id, next}` (or, with no open call, types a `reply:` line into the asking tab), and Pane records the reply as the answer once it is delivered. The answered card takes no more replies: a misread reply is corrected in the agent's tab. If the reply asks something instead, `runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text>` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links` reopens the approval, saves a new version and waits on it. `--took` is deprecated: it is accepted and changes nothing. `runpane notify --close <id|Q-n>` withdraws a waiting card the calling tab asked and prints `{closed: true, id}`; nothing is sent to anyone. Only the reply's reader (the asker, or the orchestrator that relayed it) may run them. The call waits with no time limit. A question asked from a Pane tab outlives its call: if the call ends first (killed, timed out, the agent restarted), the card stays open and its answer is typed into the asking tab as `answer: Q-n → <answer> (by you)`. A `{waiting: true, id, next}` result means the wait can continue with `runpane notify --resume <id>`; `runpane mcp` asks for it only for clients whose tool calls time out. When Pane is not running or Notify is off it prints `{unavailable, next}` and exits 0, so the agent asks in its terminal. Invalid input fails before anything is shown, with a message naming the field. A Session orchestrator adds `--relays <item>` (an id from `runpane inbox`) to relay a worker's question: the same card gains the choices, context and links, the call waits on it as usual, and the answer also goes straight to the worker's tab. It needs no `--yes`: asking the person is the point.",
     "`runpane notify` asks the person a question, or tells them something, in Pane, and prints their answer: `--ui options` with 1 to 9 `--choices` returns `{answer, note?}` (the chosen label), or with 2 to 4 `--questions` (`[{title, choices}]`) one answer each, as `{answer, answers}` (`answers` holds one per question, in order: the chosen label, the person's own typed words, `<label> — \"<words>\"`, or `Not answered` for a question the person sent the others without), `--ui approve` returns `{approved, note?}`, `--ui ask` returns `{answer}`, and `--ui info` returns `{delivered: \"screen\"|\"inbox\"}` at once. Any ui takes up to 6 `--links` (`{label, path}`, `{label, url}` or `{label, approval}` for another approval), shown as chips on the card: `path` for local files, `url` only for http(s) pages (a `file://` URL or an absolute path given as url is taken as its path). A file the title, context or an option names but no link opens is attached, with a warning; a card naming a file (a path with an extension) that isn't there is refused, as is one whose links are full. Before a card waits, notify runs Pane's card check without posting and prints its warnings on stderr; `--check` prints that checked card as `{check, card, warnings}` and posts nothing. When the person types a reply it returns `{reply, picks?, id, next}` (or, with no open call, types a `reply:` line into the asking tab), and Pane records the reply as the answer once it is delivered. The answered card takes no more replies: a misread reply is corrected in the agent's tab. If the reply asks something instead, `runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text>` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links` reopens the approval, saves a new version and waits on it. `--took` is deprecated: it is accepted and changes nothing. Only the reply's reader (the asker, or the orchestrator that relayed it) may run them. The call waits with no time limit. A `{waiting: true, id, next}` result means the wait should continue with `runpane notify --resume <id>`; `runpane mcp` asks for it only for clients whose tool calls time out. When Pane is not running or Notify is off it prints `{unavailable, next}` and exits 0, so the agent asks in its terminal. Invalid input fails before anything is shown, with a message naming the field. A Session orchestrator adds `--relays <item>` (an id from `runpane inbox`) to relay a worker's question: the same card gains the choices, context and links, the call waits on it as usual, and the answer also goes straight to the worker's tab. It needs no `--yes`: asking the person is the point.",
     "Work sent to an agent through `runpane panels create`, `panes create` (with a prompt), or `panels submit` records that the sender waits for a `runpane report`, unless the request says `--source user` (Pane's own UI does) or `--no-expect-report`; `--expect-report` asks for one anyway. Typing into a tab never does. If the agent then goes ready or its panel exits without a report, Pane journals one opt-in `agent.report.missing` entry (`MISSING REPORT <pane-name> pane <pane-id> panel <panel-id> ready|exited`) whose `lastOutput` is the agent's last transcript reply or last screen lines; it skips the `--min-interval` batch and reaches only watchers that list it in `--kinds`. While the agent's screen shows background work (Claude's `· 1 shell` footer or a running background subagent row, Codex's `background terminal running` line), Pane waits and looks again every 10 seconds instead. `agent.blocked` entries carry `screenLines`, the prompt the agent waits on, and are journalled once a panel has stayed blocked for 2 seconds.",
@@ -15457,6 +15470,10 @@ const CONTRACT_SECTION_16 = {
       "compact": {
         "$ref": "#/jsonSchemas/notifyCompact"
       },
+      "keep": {
+        "type": "string",
+        "description": "Why a done report's tab left something running (`--keep`)."
+      },
       "todo": {
         "type": "string",
         "description": "The reference the report was sent with (\"T-28\"). A worker's Session machine reads it as its own. Absent when none was sent, and from older daemons."
@@ -15504,6 +15521,10 @@ const CONTRACT_SECTION_16 = {
       },
       "reportedAt": {
         "type": "string"
+      },
+      "keep": {
+        "type": "string",
+        "description": "Why a done report's tab left something running (`--keep`)."
       },
       "data": {
         "type": "object",

@@ -4,7 +4,7 @@ import net from 'net';
 import { once } from 'events';
 import { PaneDaemonServer } from '../daemon/server';
 import { encodePaneDaemonFrame, PaneDaemonFrameDecoder } from '../daemon/socketFraming';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -9130,6 +9130,41 @@ describe('runpane IPC handlers', () => {
       await registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Drop the old column?' }]);
       expect(stored.state.customState).toMatchObject({ agentReport: { state: 'blocked', question: 'Drop the old column?' } });
       expect(stored.state.customState).not.toHaveProperty('agentReport.pr');
+    });
+
+    // Real processes: a shell standing in for the tab's, with a server its agent left in the background.
+    it.skipIf(process.platform === 'win32')('refuses done while the tab still runs what it started, until that is stopped or --keep says why', async () => {
+      const shell = spawn('/bin/sh', ['-c', '"$0" -e "setInterval(() => {}, 1000)" & echo $!; read line', process.execPath], { stdio: ['pipe', 'pipe', 'ignore'] });
+      const [line] = await once(shell.stdout, 'data');
+      const server = Number(String(line));
+      try {
+        vi.spyOn(terminalPanelManager, 'getPanelPids').mockReturnValue([{ pid: shell.pid ?? 0, sessionId: session.id, panelId: terminalPanel.id }]);
+        const registry = createRegistry();
+        const report = (extra: { state?: string; keep?: string; callerPid?: number } = {}) => registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'done', callerPid: shell.pid, ...extra }]);
+
+        await expect(report()).rejects.toMatchObject({
+          code: 'ERR_REPORT_LEFTOVERS',
+          message: expect.stringMatching(new RegExp(`pid ${server} .*setInterval.*, \\d+ MB`, 'u')),
+          next: expect.stringContaining('--keep "<reason>"'),
+        });
+        expect(stored.state.customState).not.toHaveProperty('agentReport');
+
+        // A report that isn't the end of the work is never held up, nor is one from a CLI that can't pass --keep.
+        await expect(report({ state: 'ready' })).resolves.toMatchObject({ report: { state: 'ready' } });
+        await expect(report({ callerPid: undefined })).resolves.toMatchObject({ report: { state: 'done' } });
+
+        // The reason stays on the report, where the orchestrator reads it.
+        await expect(report({ keep: 'The preview the reviewer has open' })).resolves.toMatchObject({ report: { state: 'done', keep: 'The preview the reviewer has open' } });
+        expect(stored.state.customState).toMatchObject({ agentReport: { keep: 'The preview the reviewer has open' } });
+        await expect(report({ keep: '  ' })).rejects.toThrow('keep needs the reason');
+
+        process.kill(server);
+        await vi.waitFor(async () => expect(await report()).toMatchObject({ ok: true, report: { state: 'done' } }), { timeout: 5_000 });
+      } finally {
+        shell.kill();
+        // Already stopped, unless a check above failed.
+        try { process.kill(server); } catch { /* It has exited. */ }
+      }
     });
 
     it('tells the reporter how many waiting watchers received its report', async () => {
