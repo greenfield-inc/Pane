@@ -21,6 +21,16 @@ function formatPresetLabel(value: number): string {
   return value === -1 ? 'All' : String(value);
 }
 
+/** What Enter does now. Both labels share one box, so choosing a terminal doesn't move the footer. */
+export function EnterHint({ pastes }: { pastes: boolean }) {
+  return (
+    <span className="inline-grid">
+      <span className={cn('col-start-1 row-start-1', !pastes && 'invisible')}>paste</span>
+      <span className={cn('col-start-1 row-start-1', pastes && 'invisible')}>send as typed</span>
+    </span>
+  );
+}
+
 export const InterceptorDropdown: React.FC<InterceptorDropdownProps> = ({
   visible,
   terminals,
@@ -209,7 +219,7 @@ export const InterceptorDropdown: React.FC<InterceptorDropdownProps> = ({
         </span>
         <span className="inline-flex items-center gap-1">
           <Kbd size="xs" variant="muted">Enter</Kbd>
-          <span>paste</span>
+          <EnterHint pastes={selectedTerminal !== undefined} />
         </span>
         <span className="inline-flex items-center gap-1">
           <Kbd size="xs" variant="muted">Esc</Kbd>

@@ -4,6 +4,7 @@ import posthog from 'posthog-js/dist/module.no-external';
 import type { ImportSession, SessionImportRunResult, SessionImportScan } from '../../../../shared/types/sessionImport';
 import { SessionImportCard, ImportRows, ImportResult } from './SessionImportCard';
 import { captureSessionImport } from './sessionImportCopy';
+import { initPostHog } from '../../services/posthog';
 
 const HOUR = 60 * 60 * 1000;
 
@@ -105,6 +106,8 @@ describe('session_import analytics', () => {
 
   it('sends one event per step with counts only', () => {
     const capture = vi.spyOn(posthog, 'capture').mockReturnValue(undefined);
+    // Before this, events wait instead of reaching the SDK.
+    initPostHog({ enabled: false });
     const result: SessionImportRunResult = {
       panesCreated: 1,
       tabsInExistingPanes: 0,

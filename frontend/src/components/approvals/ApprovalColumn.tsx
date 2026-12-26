@@ -470,7 +470,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor }: {
     // Only what was sent is cleared: words or picks changed while Send was pending stay in the box (F-15).
     // Files attached while Send was pending weren't in the reply, so their chips stay (F-1).
     attach.clear(attached);
-    if (!reply.clear(sent)) return;
+    if (!reply.clear(sent, typed)) return;
     // Send closes a chat's column; the chat's status line says who reads it (P7, D-344).
     if (shown.current) onDone?.('sent');
   };

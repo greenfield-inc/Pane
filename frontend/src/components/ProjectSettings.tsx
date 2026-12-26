@@ -244,7 +244,8 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="xl" showCloseButton={false}>
+    // A click beside the dialog leaves what was typed in it.
+    <Modal isOpen={isOpen} onClose={onClose} size="xl" showCloseButton={false} closeOnOverlayClick={false}>
       <ModalHeader 
         title="Project Settings" 
         icon={<Settings className="w-5 h-5" />}

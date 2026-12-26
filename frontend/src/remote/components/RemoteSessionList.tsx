@@ -4,12 +4,15 @@ import type { Session } from '../../types/session';
 
 interface RemoteSessionListProps {
   session: Session | null;
+  /** What was on screen when the host archived or removed it. */
+  goneName: string | null;
   panels: ToolPanel[];
   onCreateTerminal: () => void;
 }
 
 export function RemoteSessionList({
   session,
+  goneName,
   panels,
   onCreateTerminal,
 }: RemoteSessionListProps) {
@@ -18,7 +21,7 @@ export function RemoteSessionList({
       <div className="flex min-h-0 flex-1 items-center justify-center bg-bg-primary p-6">
         <div className="max-w-md text-center">
           <h2 className="text-lg font-semibold text-text-primary">Select a remote pane</h2>
-          <p className="mt-2 text-sm text-text-secondary">Choose a pane from the sidebar to view its terminal panels.</p>
+          <p className="mt-2 text-sm text-text-secondary">{goneName !== null && `${goneName ? `“${goneName}”` : 'That pane'} was archived or removed. `}Choose a pane from the sidebar to view its terminal panels.</p>
         </div>
       </div>
     );

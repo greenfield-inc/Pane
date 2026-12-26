@@ -13,9 +13,6 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-queue-now:disabled { opacity:.55; }
 /* Phone width: Send now is its icon alone, and the order label gives way to the text. */
 @container chat-footer (max-width:480px) { .chat-queue-now-label,.chat-queue-label { display:none; } }
-.chat-queue li.chat-queue-editing { flex-direction:column; align-items:stretch; padding:6px; border-style:solid; }
-.chat-queue-input { width:100%; resize:vertical; min-height:44px; padding:6px 8px; border-radius:8px; border:1px solid var(--chat-border); background:var(--chat-background); color:inherit; font:inherit; font-size:13px; }
-.chat-queue-actions { display:flex; justify-content:flex-end; gap:6px; }
 .chat-divider { display:flex; align-items:center; gap:12px; margin:8px 0; font-size:12px; color:var(--chat-muted-foreground); }
 .chat-divider::before, .chat-divider::after { content:''; flex:1; border-top:1px solid var(--chat-border); }
 .chat-queue li { display:flex; align-items:center; gap:8px; padding:6px 6px 6px 12px; border:1px dashed var(--chat-border); border-radius:12px; font-size:13px; }
@@ -185,7 +182,6 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
   .chat-prompt-suggestion { animation:chat-suggestion-in var(--composer-focus) var(--composer-glide); }
 }
 .chat-input-box > .chat-input-highlight { position:absolute; top:0; left:0; min-height:0; max-height:none; overflow:hidden; color:transparent; white-space:pre-wrap; overflow-wrap:break-word; pointer-events:none; }
-.chat-input-box > .chat-queue-input.chat-input-highlight { top:1px; left:1px; border:0; background:transparent; }
 /* Dictation: the mic sits left of the one Send, Stop or Queue button; ✕ and ✓ take its place while it records. */
 .chat-dictation-mic:disabled { opacity:.5; }
 .chat-dictation-mic:hover:not(:disabled) { background:var(--chat-muted); color:var(--chat-foreground); }
@@ -225,8 +221,6 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 /* In a narrow column the buttons drop under the text instead of squeezing it into a strip. */
 .chat-dictation-note-text { flex:1 1 16rem; min-width:0; }
 .chat-dictation-note button { flex-shrink:0; font-weight:600; color:var(--chat-foreground); }
-.chat-input-box > .chat-queue-input:not(.chat-input-highlight) { background:transparent; }
-.chat-queue-editing .chat-input-box { border-radius:8px; background:var(--chat-background); }
 /* Drag and drop and pasted attachments (D-139). */
 .chat-drop { position:absolute; inset:8px; z-index:9; display:flex; align-items:center; justify-content:center; padding:16px; border:2px dashed color-mix(in oklab,var(--chat-primary) 55%,transparent); border-radius:16px; background:color-mix(in oklab,var(--chat-background) 88%,var(--chat-muted)); backdrop-filter:blur(2px); pointer-events:none; }
 .chat-drop-card { display:flex; flex-direction:column; align-items:center; gap:6px; max-width:22rem; text-align:center; }

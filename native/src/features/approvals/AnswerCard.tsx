@@ -143,7 +143,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   const dictating = voice.phase !== 'idle';
   const typing = (box: string) => target?.itemId === item.id && target.box === box;
   // The composer shows the files of the box it is typing into.
-  const receipts = uploads.receipts.filter(receipt => !typing(receipt.target?.box ?? ''));
+  const receipts = uploads.receipts.filter(receipt => !typing(receipt.target.box));
   const pick = (question: PlacedQuestion, label: string, on: boolean) => {
     if (item.ui === 'ask') {
       reply.suggest(on ? '' : label);

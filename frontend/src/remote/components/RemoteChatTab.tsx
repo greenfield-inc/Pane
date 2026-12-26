@@ -12,6 +12,9 @@ import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import type { ChatStatusPullRequest } from '../../components/chatTab/ChatStatusBar';
 import { watchPanePullRequest } from './panePullRequest';
 import { devicePhaseOf, devicesOpenedBy } from '../../../../shared/deviceMarker';
+import { boundary, decodeBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
+import type { DraftPlace } from '../../components/chatTab/keptDrafts';
+import { useRemoteSessionStore } from '../stores/remoteSessionStore';
 
 const ChatTabPanel = lazy(() => import('../../components/chatTab/ChatTabPanel'));
 
@@ -73,9 +76,17 @@ export function RemoteChatTab({ adapter, panel, panels, worktreePath, connected,
   }), [adapter, cwd, explorerPanelId, panel.sessionId, worktreePath, device, diffPanelId, onOpenWorker, onSelectPanel, sessionId]);
   // Its web links open in this Pane on the host (LinkPopover).
   const rendering = useMemo<ChatRendering>(() => ({ paneId: panel.sessionId }), [panel.sessionId]);
+  // Its unsent message stays in this browser, by saved computer.
+  const computer = useRemoteSessionStore(state => state.hostId);
+  const draftPlace = useMemo<DraftPlace | undefined>(() => computer === null ? undefined : {
+    machine: computer, panelId: panel.id, paneId: panel.sessionId,
+    receipt: operationId => adapter.chatTab.receipt(panel.id, operationId),
+    // A host from before this check refuses the call, which leaves the file as it was.
+    fileExists: async path => decodeBoundary(await adapter.invoke<JsonValue>('terminal:upload-exists', [path]), boundary.nullable(boundary.boolean)) ?? undefined,
+  }, [adapter, computer, panel.id, panel.sessionId]);
   // Dropped and pasted files land in the Pane's folder on the host, as the terminal's do.
   const saveFile = useMemo<SaveChatFile>(() => (file, onProgress, signal) => adapter.saveFile(panel.sessionId, file, onProgress, signal), [adapter, panel.sessionId]);
   return <ChatTabPanel key={panel.id} panelId={panel.id} client={adapter.chatTab} connected={connected}
-    rendering={rendering} workers={workers} actions={actions} saveFile={saveFile} pr={pr}
+    rendering={rendering} workers={workers} actions={actions} saveFile={saveFile} pr={pr} draftPlace={draftPlace}
     session={!!sessionId} />;
 }

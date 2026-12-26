@@ -1,3 +1,5 @@
+import { forgetTerminalPlace } from './terminalPlaces';
+
 /**
  * Terminal panels this window has revealed, kept across unmounts: switching
  * Sessions or Panes unmounts their terminals. A terminal revealed before is
@@ -17,10 +19,11 @@ export function wasTerminalRevealed(panelId: string): boolean {
 
 export function forgetRevealedTerminal(panelId: string): void {
   revealed.delete(panelId);
+  forgetTerminalPlace(panelId);
 }
 
 export function forgetRevealedTerminalsInSession(sessionId: string): void {
   for (const [panelId, panelSessionId] of revealed) {
-    if (panelSessionId === sessionId) revealed.delete(panelId);
+    if (panelSessionId === sessionId) forgetRevealedTerminal(panelId);
   }
 }

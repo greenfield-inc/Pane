@@ -4,7 +4,19 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { Arch } = require('electron-builder');
-const { verifyLinuxSqliteArchitecture, verifyWindowsBundledConpty } = require('./after-pack');
+const { symbolsNewerThanSupportedGlibc, verifyLinuxSqliteArchitecture, verifyWindowsBundledConpty } = require('./after-pack');
+
+test('Linux package names the functions Ubuntu 22.04 does not have', () => {
+  const listing = [
+    '0000000000000000      DF *UND*\t0000000000000000 (GLIBC_2.2.5) memcpy',
+    '0000000000000000      DF *UND*\t0000000000000000 (GLIBC_2.35) hypot',
+    '0000000000000000      DF *UND*\t0000000000000000 (GLIBC_2.38) fmod',
+    '0000000000000000      DF *UND*\t0000000000000000  GLIBC_2.38  fmod',
+    '0000000000000000      DF *UND*\t0000000000000000 (GLIBCXX_3.4.32) _ZSt21ios_base_library_initv',
+    '000000000001a2b0 g    DF .text\t0000000000000123  Base        sqlite3_open',
+  ].join('\n');
+  assert.deepEqual(symbolsNewerThanSupportedGlibc(listing), ['fmod (GLIBC_2.38)']);
+});
 
 test('Linux package rejects a host SQLite binary in an ARM64 app', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-native-arch-'));

@@ -15,7 +15,7 @@ import { newestFirst } from '../../../shared/approvalOrder';
 import { isTodosEnabled, shownHostId, useConfigStore } from './configStore';
 import { boundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import { showActionError } from './errorStore';
-import { selectNotifyItems, sessionTodoApprovals, useNotifyStore } from './notifyStore';
+import { selectNotifyItems, sessionTodoApprovals, sessionWaitingCount, useNotifyStore } from './notifyStore';
 import { useNavigationStore } from './navigationStore';
 import type { NotifyItem, NotifySnapshot } from '../../../shared/types/notify';
 import type { LinkedDocument } from '../../../shared/types/linkedDocument';
@@ -692,6 +692,16 @@ export function useSessionTodoScope(sessionId: string, machineId?: string): Todo
   const rows = useTodosStore(state => machineRows(state, machine, shownHost));
   const enabled = useTodosEnabled();
   return useMemo(() => (enabled ? todoApprovalScope(rows ?? [], sessionId, machine) : emptyTodoScope(machine)), [enabled, rows, sessionId, machine]);
+}
+
+/** The counts on these Sessions' rows, added up: for a control that hides the rows. Archived ones have no count. */
+export function useSessionRowsWaiting(sessions: ReadonlyArray<{ id: string; archived?: boolean }>): number {
+  const snapshot = useNotifyStore(state => state.snapshot);
+  const machine = useShownHostId();
+  const rows = useTodosStore(state => machineRows(state, machine, machine));
+  const enabled = useTodosEnabled();
+  return useMemo(() => sessions.reduce((sum, session) => session.archived ? sum
+    : sum + sessionWaitingCount(snapshot, session.id, enabled ? todoApprovalScope(rows ?? [], session.id, machine) : emptyTodoScope(machine)), 0), [enabled, machine, rows, sessions, snapshot]);
 }
 
 /** No to-dos, only the machine whose cards a Session takes: for a count that leaves its to-dos out. */

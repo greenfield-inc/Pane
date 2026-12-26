@@ -1,15 +1,17 @@
+import { pickedAnswer } from '../../shared/approvalReply';
+import { approvalHolder } from '../../shared/approvalStatus';
 import type { NotifyAnswer, NotifyItem, NotifySharedState, NotifySource, NotifyUi } from '../../shared/types/notify';
 
 /** The part of a computer's Notify state (`notify:remote-snapshot`, `notify:shared-changed`) the glasses read. */
 export interface NotifyCardState extends Pick<NotifySharedState, 'machine' | 'epoch' | 'revision'> {
-  items: Array<Pick<NotifyItem, 'id' | 'ui' | 'title' | 'context' | 'suggestions' | 'state' | 'createdAt' | 'version'> & {
+  items: Array<Pick<NotifyItem, 'id' | 'ui' | 'title' | 'context' | 'suggestions' | 'state' | 'createdAt' | 'version' | 'questions' | 'agentPrompt' | 'optionsOnly' | 'lease' | 'reply' | 'readyAgain'> & {
     choices?: Array<{ label: string }>;
     source: Pick<NotifySource, 'name' | 'paneId' | 'panelId'>;
   }>;
 }
 
 /** One Notify card from one computer, as the glasses show it. */
-export interface Card {
+export interface Card extends Pick<NotifyItem, 'questions' | 'agentPrompt' | 'optionsOnly' | 'lease'> {
   /** Unique across computers: `<computerId>:<itemId>`. */
   key: string;
   computerId: string;
@@ -18,6 +20,8 @@ export interface Card {
   itemId: string;
   /** The item's version as shown (1 until its asker updates it): an answer names it, and the computer refuses one for an earlier version. */
   version?: number;
+  /** The last reply typed or spoken to it. One that no agent could read leaves the card waiting. */
+  replyId?: string;
   ui: NotifyUi;
   /** True for a question still waiting for an answer; false for an info card. */
   waiting: boolean;
@@ -119,6 +123,11 @@ export interface Dictation {
   cancel(): void;
 }
 
+/** A key goes out within this long of being pressed, or not at all. */
+export const KEY_WAIT_MS = 10_000;
+/** A key or spoken words went out, and the computer never said that they arrived. */
+export const SEND_UNCONFIRMED = 'ERR_GLASSES_UNCONFIRMED';
+
 /** A screen read failed while its computer reconnects; the next read may succeed. */
 export const SCREEN_RECONNECTING = 'ERR_GLASSES_RECONNECTING';
 
@@ -141,18 +150,19 @@ export interface PaneSource {
   /** Your computers that couldn't join these glasses on their own, and why. */
   unjoined(): UnjoinedComputer[];
   subscribe(listener: () => void): () => void;
-  /** Rejects with code SCREEN_RECONNECTING while the computer is still reconnecting. */
-  screen(computerId: string, panelId: string): Promise<TerminalScreen>;
+  /** Rejects with code SCREEN_RECONNECTING while the computer is still reconnecting. With `withinMs`, one read that gives up after that long. */
+  screen(computerId: string, panelId: string, withinMs?: number): Promise<TerminalScreen>;
   /** Older output, oldest line first: the last `lines` rows, or the source's own limit. */
   scrollback(computerId: string, panelId: string, lines?: number): Promise<string[]>;
   /** Records that the person just looked at a Pane, as selecting it in Pane does, so it stops showing as new. */
   markViewed(computerId: string, paneId: string): Promise<void>;
   /** Starts a stopped terminal tab with its saved agent or command, as opening it in Pane does. */
   resume(computerId: string, panelId: string): Promise<void>;
-  /** Types the text into the terminal with Enter. */
+  /** Types the text into the terminal with Enter: now, or it rejects. It is never kept for later. */
   submit(computerId: string, panelId: string, text: string): Promise<void>;
-  /** Presses one key in the terminal. A computer on an older Pane refuses with ERR_GLASSES_KEYS_UNSUPPORTED. */
-  key(computerId: string, panelId: string, key: TerminalKey): Promise<void>;
+  /** Presses one key in the terminal within `withinMs`, or it rejects. It is never kept for later. A computer on an older Pane refuses with ERR_GLASSES_KEYS_UNSUPPORTED. */
+  key(computerId: string, panelId: string, key: TerminalKey, withinMs: number): Promise<void>;
+  /** Answers the card as it was shown: now, or it rejects. It is never kept for later. */
   answer(card: Card, answer: NotifyAnswer): Promise<void>;
   dictate(computerId: string, onPreview: (text: string) => void): Promise<Dictation>;
   /**
@@ -177,6 +187,8 @@ export function cardsFromNotify(computerId: string, state: NotifyCardState): Car
   const cards: Card[] = [];
   for (const item of state.items) {
     if (item.state !== 'waiting' && item.state !== 'info') continue;
+    // An agent is reading the reply to it: nothing waits on you.
+    if (approvalHolder(item) === 'agent') continue;
     const card: Card = {
       key: `${computerId}:${item.id}`,
       computerId,
@@ -194,9 +206,22 @@ export function cardsFromNotify(computerId: string, state: NotifyCardState): Car
     if (item.context) card.context = item.context;
     if (item.source.paneId) card.paneId = item.source.paneId;
     if (item.source.panelId) card.panelId = item.source.panelId;
+    if (item.questions) card.questions = item.questions;
+    if (item.agentPrompt) card.agentPrompt = item.agentPrompt;
+    if (item.optionsOnly) card.optionsOnly = item.optionsOnly;
+    if (item.lease) card.lease = item.lease;
+    if (item.reply) card.replyId = item.reply.id;
     cards.push(card);
   }
   return cards;
+}
+
+/**
+ * What spoken words send: what the phone sends for the same words typed, a reply the agent reads
+ * that approves and declines nothing. Null for a question that takes only its choices, as a lease does.
+ */
+export function spokenAnswer(card: Card, words: string): NotifyAnswer | null {
+  return card.lease ? null : pickedAnswer({ ...card, choices: card.choices.map((label) => ({ label })) }, [], words);
 }
 
 /** Questions first, then info cards; newest first within each. */

@@ -23,7 +23,7 @@ export function ArchiveConfirmDialog() {
       onConfirm={() => void request.archive()}
       title={`Archive ${request.name}?`}
       message={request.message}
-      confirmText="Archive"
+      confirmText={request.confirmText ?? 'Archive'}
       variant="warning"
       icon={<Archive className="h-6 w-6 flex-shrink-0 text-status-warning" />}
     />

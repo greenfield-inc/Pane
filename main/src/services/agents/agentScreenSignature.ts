@@ -32,7 +32,7 @@ function screenLines(text: string): string[] {
 // transcript rule from reading as a box.
 const RULE = /^(?:─{3,}|─{2,}\s.*\s─{2,}|─{3,}\s.*|.*\s─{3,})$/u;
 
-function isRule(line: string | undefined): boolean {
+export function isRule(line: string | undefined): boolean {
   return line !== undefined && RULE.test(line);
 }
 
@@ -158,6 +158,11 @@ const READABLE_COMPOSERS: ReadonlySet<string> = new Set(['claude', 'codex']);
 
 export function hasReadableComposer(agent: string): boolean {
   return READABLE_COMPOSERS.has(agent);
+}
+
+/** Codex 0.160 draws this over a live composer: a typed prompt would continue past it, a leading digit would choose. */
+export function showsCodexSecurityBanner(text: string, agentType: CliAgentType | undefined): boolean {
+  return (agentType === 'codex' || /codex/i.test(text)) && /^\s*[›❯>]?\s*\d+\.\s*Set up security\s*$/im.test(text) && /esc to dismiss/i.test(text);
 }
 
 const PASTE_MARKER = /^\[Pasted (?:text #\d+(?: \+\d+ lines)?|Content \d+ chars)\]$/iu;
@@ -318,6 +323,23 @@ export function claudeFolderTrustKey(text: string, folder: string, columns: numb
   if (/^\s*[›❯>]\s*(?:\d+\.\s*)?Yes, I trust this folder\s*$/mu.test(text)) return '\r';
   if (/^\s*[›❯>]\s*(?:\d+\.\s*)?No, exit\s*$/mu.test(text)) return '\x1b[B';
   return undefined;
+}
+
+/** Rows above an agent's prompt that tell one frame from another. */
+const FRAME_CONTEXT_ROWS = 4;
+
+/**
+ * The rows detectAgentFromScreen found the agent by, with those just above. An exited agent leaves its
+ * last frame on screen: while it scrolls up it stays the end of this text, and a new frame reads differently.
+ * Without spaces and rules, as a narrower window wraps both onto more rows.
+ */
+export function agentFrameOnScreen(text: string | undefined): string | undefined {
+  if (!detectAgentFromScreen(text)) return undefined;
+  const lines = screenLines(text ?? '').filter(Boolean);
+  const box = findClaudeComposerBox(lines);
+  const last = box?.closed ? box.rows.end : lines.map(line => /^›(?:\s|$)|Yes,\s+I\s+trust|Trust\s+and\s+continue/u.test(line)).lastIndexOf(true);
+  const first = box?.closed ? box.rows.start - 1 : last;
+  return lines.slice(Math.max(0, first - FRAME_CONTEXT_ROWS), last + 1).join('').replace(/[\s─]+/gu, '');
 }
 
 /**

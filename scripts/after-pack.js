@@ -29,13 +29,12 @@ function verifyLinuxSqliteArchitecture(appOutDir, arch) {
 const NEWER_CPU_INSTRUCTION = /^(v[a-z]|(andn|bextr|blsi|blsmsk|blsr|bzhi|mulx|pdep|pext|rorx|sarx|shlx|shrx)[lq]?$|(movbe|lzcnt|popcnt)[wlq]?$)/;
 const RUNTIME_DISPATCHED_FUNCTION = /aegis/i;
 
-function disassemble(file) {
+function runObjdump(args, purpose) {
   try {
-    return execFileSync('objdump', ['-d', '--no-show-raw-insn', file],
-      { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 });
+    return execFileSync('objdump', args, { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 });
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    throw new Error('The Linux x64 package check needs objdump to scan native modules, '
+    throw new Error(`The Linux package check needs objdump to ${purpose}, `
       + 'and objdump is not on PATH. Install binutils and run the build again.');
   }
 }
@@ -44,7 +43,7 @@ function scanForNewerX64Instructions(file) {
   const offenders = new Set();
   let instructions = 0;
   let currentFunction = '';
-  for (const line of disassemble(file).split('\n')) {
+  for (const line of runObjdump(['-d', '--no-show-raw-insn', file], 'scan native modules').split('\n')) {
     const header = /^[0-9a-f]+ <(.+)>:$/.exec(line);
     if (header) {
       currentFunction = header[1];
@@ -83,6 +82,39 @@ function verifyLinuxX64Baseline(appOutDir) {
     console.log(`[native-baseline] ${path.relative(modules, file)}: no AVX, BMI, MOVBE, LZCNT or `
       + `POPCNT outside AEGIS (${instructions} instructions scanned)`);
   }
+}
+
+// Ubuntu 22.04's. Electron itself runs on older ones; what CI compiles on a newer Linux sets the limit.
+const OLDEST_SUPPORTED_GLIBC = [2, 35];
+
+/** The symbols in an `objdump -T` listing that glibc versions after the oldest supported one introduced. */
+function symbolsNewerThanSupportedGlibc(listing) {
+  const newer = new Set();
+  for (const [, major, minor, symbol] of listing.matchAll(/\bGLIBC_(\d+)\.(\d+)[\d.]*\)?\s+(\S+)/g)) {
+    if (Number(major) > OLDEST_SUPPORTED_GLIBC[0]
+      || (Number(major) === OLDEST_SUPPORTED_GLIBC[0] && Number(minor) > OLDEST_SUPPORTED_GLIBC[1])) {
+      newer.add(`${symbol} (GLIBC_${major}.${minor})`);
+    }
+  }
+  return [...newer];
+}
+
+/** Everything compiled here must load on the oldest supported Linux, or the app installs and cannot open (#2170). */
+function verifyLinuxGlibc(appOutDir) {
+  const resources = path.join(appOutDir, 'resources');
+  const helper = path.join(resources, 'pane-direct');
+  const built = nativeModulesBuiltFromSource(path.join(resources, 'app.asar.unpacked', 'node_modules'));
+  for (const file of fs.existsSync(helper) ? [...built, helper] : built) {
+    const newer = symbolsNewerThanSupportedGlibc(runObjdump(['-T', file], 'read the glibc version native modules need'));
+    if (newer.length === 0) continue;
+    const message = `${file} needs a newer glibc than ${OLDEST_SUPPORTED_GLIBC.join('.')} (Ubuntu 22.04): ${newer.join(', ')}. `
+      + 'Add the functions to scripts/linux-glibc-compat.h, export CFLAGS and CXXFLAGS with '
+      + "'-include <repository>/scripts/linux-glibc-compat.h', then run pnpm install and the build again.";
+    // A package someone builds for their own computer only has to run there.
+    if (process.env.CI) throw new Error(message);
+    console.warn(`[native-glibc] ${message}`);
+  }
+  console.log(`[native-glibc] Checked ${built.length} native modules against glibc ${OLDEST_SUPPORTED_GLIBC.join('.')}`);
 }
 
 // Linux only: the package ships `pane`, and `Pane` is a compatibility alias for
@@ -172,6 +204,7 @@ async function afterPack(context) {
   if (context.electronPlatformName !== 'linux') return;
   verifyLinuxSqliteArchitecture(context.appOutDir, context.arch);
   if (Arch[context.arch] === 'x64') verifyLinuxX64Baseline(context.appOutDir);
+  verifyLinuxGlibc(context.appOutDir);
   createLinuxCompatibilityAlias(context.appOutDir);
 }
 
@@ -180,4 +213,5 @@ module.exports.default = afterPack;
 module.exports.afterPack = afterPack;
 module.exports.createLinuxCompatibilityAlias = createLinuxCompatibilityAlias;
 module.exports.verifyWindowsBundledConpty = verifyWindowsBundledConpty;
+module.exports.symbolsNewerThanSupportedGlibc = symbolsNewerThanSupportedGlibc;
 module.exports.verifyLinuxSqliteArchitecture = verifyLinuxSqliteArchitecture;

@@ -39,6 +39,9 @@ export default defineConfig({
     // its seed. The sequencer does the shuffling, and splits `--shard` by time.
     isolate: false,
     sequence: { shuffle: { files: true, tests: false }, sequencer: TimedSequencer },
+    // Vitest 2 starts a worker for every core before the first file, even for one file.
+    // From one, it adds a worker for each file that waits, up to the same limit.
+    poolOptions: { forks: { minForks: 1 } },
   },
   resolve: {
     alias: {
