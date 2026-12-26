@@ -82,7 +82,9 @@ function cloudSession(record: OrchestrationSessionRecord, projectOf: (paneId: st
     directory: sessionWorkspacePath(record.id),
     startedAt: record.createdAt,
     archived: record.archived === true,
-    moved: record.move?.state === 'moved',
+    moved: record.move?.state === 'moved' || record.move?.state === 'arriving',
+    arrival: record.cloudArrival,
+    promoted: !!(record.promotedFrom || record.resume || record.customResume),
     wsl: record.runtime === 'wsl',
     panes: [
       { paneId: record.internalSessionId, panelIds: [] },

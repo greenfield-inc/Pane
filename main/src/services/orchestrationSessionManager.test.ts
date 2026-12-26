@@ -4399,6 +4399,16 @@ describe('OrchestrationSessionManager', () => {
   });
 });
 
+describe('OrchestrationSessionManager arriving Sessions', () => {
+  it('keeps what the other computer said about Pane Cloud, and says unknown when an older Pane said nothing', async () => {
+    const { manager } = createFixture();
+    const never = await manager.importArriving({ ...orchestrationRecord('told', 'Told'), cloudArrival: { may: 'never' } });
+    const older = await manager.importArriving(orchestrationRecord('older', 'Older'));
+    expect([never.cloudArrival, older.cloudArrival]).toEqual([{ may: 'never' }, { may: 'unknown' }]);
+    expect(manager.storedSessions().filter(record => ['told', 'older'].includes(record.id)).map(record => record.cloudArrival)).toEqual([{ may: 'never' }, { may: 'unknown' }]);
+  });
+});
+
 describe('OrchestrationSessionManager Session order', () => {
   const start = Date.parse('2026-10-11T10:00:00.000Z');
 

@@ -147,7 +147,7 @@ export type SettingsSettingId =
   | 'pane-cloud'
   | 'pane-cloud-service'
   | 'pane-cloud-account'
-  | 'pane-cloud-default'
+  | 'pane-cloud-default' | 'pane-cloud-ask'
   | 'session-workers'
   | 'session-workers-existing'
   | 'approval-comments'

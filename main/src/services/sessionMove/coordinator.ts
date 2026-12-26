@@ -38,6 +38,7 @@ import { terminalPanelManager } from '../terminalPanelManager';
 import { databaseService } from '../database';
 import { locateConversation } from './conversations';
 import { createBundle, createSnapshot, ignoredPaths, putBackRef } from './gitSnapshot';
+import { paneCloud } from '../paneCloud/host';
 import { TRIGGER_STOPS_FEATURE } from '../../../../shared/types/sessionTrigger';
 import { agentFarmProfiles, cliVersion, type TargetPreflight, type TargetStatus } from './importer';
 import { heldBackChecks, sessionApprovals, tabAgentFarmLaunch, type SessionApprovals } from './rules';
@@ -336,7 +337,7 @@ export class MoveCoordinator {
         machine: thisMachineName(), home: os.homedir(), paneDir: getAppDirectory(), platform: process.platform,
         paneVersion: app?.getVersion?.() ?? '0.0.0', agentVersions, profiles, snapshotProfiles, envNames: [...envNames].sort(),
       },
-      session: toJsonObject(record),
+      session: toJsonObject(pack ? { ...record, cloudArrival: await paneCloud()?.arrival(record.id) ?? { may: 'unknown' } } : record),
       sessionFolder: { root: folderRoot, files: folderFiles },
       panes, approvals, files,
     };

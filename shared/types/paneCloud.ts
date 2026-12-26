@@ -63,16 +63,30 @@ export interface PaneCloudState {
   noGroup: string | null;
   /** Ids of this computer's projects marked "Never save to Pane Cloud". */
   neverProjects: number[];
+  /** Sessions here that the rules save and the person hasn't said yes to: none is sent. `fresh`: at least one was never asked about. */
+  ask?: { organization: string; sessions: Array<{ id: string; name: string }>; fresh: boolean };
+  /** Sessions that stopped being saved because a Pane in a never-saved project joined, with what was sent still there. */
+  stopped?: Array<{ id: string; name: string; organization: string }>;
 }
+
+/** What a Session that moved here brought from the computer it left. `held`: conversations and launches that must not be sent with it. */
+export interface CloudArrival { may: 'save' | 'never' | 'unknown'; held?: string[] }
+export const cloudArrivalSchema: BoundarySchema<CloudArrival> = boundary.object({ may: boundary.enumeration('save', 'never', 'unknown'), held: boundary.optional(boundary.array(boundary.string)) });
 
 /** One change that can start or stop saving. */
 export type PaneCloudChange =
   | { kind: 'rule'; group: string | null; to: string | null }
-  | { kind: 'project'; projectId: number; never: boolean };
+  | { kind: 'project'; projectId: number; never: boolean }
+  /** The person's answer for the Sessions `PaneCloudState.ask` listed. */
+  | { kind: 'answer'; organization: string; sessions: string[]; yes: boolean }
+  /** What was saved of these `stopped` Sessions stays. */
+  | { kind: 'keep'; sessions: string[] };
 
 export const paneCloudChangeSchema: BoundarySchema<PaneCloudChange> = boundary.union(
   boundary.object({ kind: boundary.literal('rule'), group: boundary.nullable(boundary.nonEmptyString), to: boundary.nullable(organizationSchema) }),
   boundary.object({ kind: boundary.literal('project'), projectId: boundary.number, never: boundary.boolean }),
+  boundary.object({ kind: boundary.literal('answer'), organization: organizationSchema, sessions: boundary.array(boundary.nonEmptyString), yes: boundary.boolean }),
+  boundary.object({ kind: boundary.literal('keep'), sessions: boundary.array(boundary.nonEmptyString) }),
 );
 
 /** Why the host refused: it would start saving these Sessions, and the person hasn't been asked. */

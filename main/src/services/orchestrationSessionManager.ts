@@ -569,6 +569,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       }
       const arriving: OrchestrationSessionRecord = clone(record);
       arriving.archived = false;
+      // An older Pane sends none, so it can't say whether the Session may be saved to Pane Cloud.
+      arriving.cloudArrival ??= { may: 'unknown' };
       delete arriving.archivedAt;
       const claimed = this.claimName(data, record.name, record.id);
       const sessions = existing ? claimed.data.sessions.map(session => session.id === record.id ? arriving : session) : [...claimed.data.sessions, arriving];

@@ -210,7 +210,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Privacy',
     description: 'Analytics, data-sharing choices, and browser logins.',
     icon: Shield,
-    settingIds: ['analytics', 'pane-cloud-service', 'pane-cloud-account', 'pane-cloud-default', 'browser-data'],
+    settingIds: ['analytics', 'pane-cloud-service', 'pane-cloud-account', 'pane-cloud-default', 'pane-cloud-ask', 'browser-data'],
     aliases: ['analytics', 'telemetry', 'tracking', 'browser', 'cookies', 'logins', 'sign out'],
   },
   {

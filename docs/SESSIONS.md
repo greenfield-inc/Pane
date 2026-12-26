@@ -1387,20 +1387,37 @@ switch on.
 
 **Pane says so first.** Setting a rule that saves, or moving a Session so that it
 starts being saved, asks you first and lists the Sessions. All of a Session is
-saved, its past included. The host refuses such a change from anywhere that can't
-ask, such as `runpane groups add` or a phone (`ERR_PANE_CLOUD_ASK`). Moving a
-Session out stops saving at once; what was saved stays, and Pane offers to delete
-it for everyone.
+saved, its past included. Archived Sessions count: they are listed, and are saved
+once restored. Moving a Session out stops saving at once; what was saved stays, and
+Pane offers to delete it for everyone.
+
+**Your yes is per computer.** Nothing is sent from a computer until the person said
+yes there to that Session and that organization. When rules are already set and
+saving becomes possible (the switch goes on, you sign in, a rule syncs in, a Session
+moves in or is restored), Pane lists that computer's Sessions and waits. It
+remembers the answer, and asks again only about Sessions not listed before. After
+**Not now**, Settings › Privacy has **Review**. A Session you start in a group you
+said yes to is covered by that yes. Signing out ends every yes.
+
+Only the owner can change any of this, in Pane's own window. Agents, `runpane`,
+phones and teammates are refused (`ERR_PANE_CLOUD_OWNER`, or `ERR_PANE_CLOUD_ASK`
+for a move or a deleted group that would start saving).
 
 **Never saved.** A project's settings have **Never save to Pane Cloud**. A Session
 with a Pane in that project, now or before, isn't saved whatever its group says.
 The setting belongs to one computer. For a Pane on another computer, Pane asks
-that computer first and saves nothing until it answered.
+that computer first and saves nothing until it answered. The mark goes along when a
+Session moves to another computer; if the computer it left can't say (an older Pane,
+or a Pane on a third computer that didn't answer), the Session is left out. When such
+a Pane joins a saved Session, saving stops and Pane offers to delete what was sent.
+
+**Conversations stay with their Session.** One that was also in a Session that isn't
+saved there, or that went on in a tab of no Session, isn't sent with another.
 
 **The cloud** after a Session's name says what happens to it: saved, saving,
 waiting (with the reason) or left out. Point at it for the words. It names what
-isn't included, such as an agent Pane can't read, or what runs on another
-computer: only what runs on the Session's own computer is saved. Sessions in WSL
+isn't included, such as an agent Pane can't read, a conversation held back, tabs
+closed before Pane Cloud was on, or what runs on another computer: only what runs on the Session's own computer is saved. Sessions in WSL
 aren't saved.
 
 **Reading what was saved.** Each organization you belong to has a row under
@@ -1409,14 +1426,14 @@ computer. One search covers conversations and files: every word has to match, an
 matching line shows under the name. A Session opens read only, at the match when you
 searched, with its agents to pick from and its files. You can delete a Session of
 yours there, for everyone. Pane reads with this computer's sign-in and keeps nothing
-it read. It answers only this computer's own window (`ERR_PANE_CLOUD_LOCAL_ONLY`),
+it read. It answers only Pane's own window on this computer (`ERR_PANE_CLOUD_LOCAL_ONLY`),
 so the rows are hidden while you look at another computer. What others wrote is shown
 as text: pictures it names on the web aren't loaded, and a saved HTML file opens
 with its scripts and network off.
 
 Pane keeps what it needs in `<PANE_DIR>/pane-cloud.json` and tells Agent Farm what
-to send in `<PANE_DIR>/agent-farm/session-history.json`. If it can't read the
-first, it saves nothing and the cloud says why.
+to send in `<PANE_DIR>/agent-farm/session-history.json`. If the first can't be read,
+or is gone though it was there, it saves nothing and the cloud says why.
 
 ## Bring your existing sessions into Pane
 
