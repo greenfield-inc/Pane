@@ -932,17 +932,30 @@ export class NotifyQueue extends EventEmitter {
     this.deliverReply(entry, reader);
   }
 
-  /** The reader order (D-258): the asker (its call, else its tab), then the orchestrator that relayed it. */
+  /**
+   * The reader order (D-258): the asker (its call, else its tab), then the orchestrator that relayed
+   * it (its call, else its tab), then a call between resume rounds. Undefined only when none of
+   * those can take the reply, which is what shows "No agent can read replies right now" (#1950).
+   */
   private firstReader(entry: Entry, tried: Set<string>): NotifyReplyReader | undefined {
     const { item } = entry;
-    // Between resume rounds a tab's asker may never call again (F-1), so its tab reads the reply instead.
-    const openCall = (entry.waiter !== undefined || (entry.resumeLoop && !outlivesCall(item))) && !tried.has('call') && !this.callIsEnding(item);
-    // A worker's open call is its orchestrator's relay: the worker's own tab reads first.
-    if (openCall && item.originKind !== 'worker') return { kind: 'asker', name: askerName(item) };
+    const callFree = !tried.has('call') && !this.callIsEnding(item);
+    // Between resume rounds a tab's asker may never call again (F-1), so its tab reads the reply first.
+    const openCall = (entry.waiter !== undefined || (entry.resumeLoop && !outlivesCall(item))) && callFree;
+    // A worker has no call of its own: a call on its card is its orchestrator's relay, and the worker's own tab reads first.
+    const callReader: NotifyReplyReader = item.originKind === 'worker'
+      ? { kind: 'orchestrator', name: item.relayedBy?.name ?? 'the orchestrator' }
+      : { kind: 'asker', name: askerName(item) };
+    if (openCall && item.originKind !== 'worker') return callReader;
     const asker = item.source.panelId;
     if (asker && !tried.has(asker) && !item.agentPrompt && this.env.typeIntoTab && !this.env.askerGone?.(item)) return { kind: 'asker', panelId: asker, name: askerName(item) };
-    if (openCall && item.relayedBy) return { kind: 'orchestrator', name: item.relayedBy.name };
-    return this.fallbackReader(item, tried);
+    // A relay from outside a Pane tab has no tab to name, but its call still reads.
+    if (openCall) return callReader;
+    const fallback = this.fallbackReader(item, tried);
+    if (fallback) return fallback;
+    // No tab can take it, but a notify or --relays call is still on its resume loop: its next --resume reads it.
+    if (entry.resumeLoop && callFree) return callReader;
+    return undefined;
   }
 
   /** A reader other than the asker: the relaying orchestrator's tab. */
@@ -1378,7 +1391,8 @@ export class NotifyQueue extends EventEmitter {
     // The same reply is never typed twice (D-258).
     if (to?.reply && this.tabMessages.some(message => message.reply === to.reply)) return;
     const message: TabMessage = { itemId: item.id, panelId, text: oneLine(text), answer };
-    if (!to && item.source.paneId) message.paneId = item.source.paneId;
+    // The asker's own tab, for an answer or a reply: its Pane finds it when it is a Session member on another machine.
+    if (panelId === item.source.panelId && item.source.paneId) message.paneId = item.source.paneId;
     if (to?.reply) message.reply = to.reply;
     if (closed) message.closed = closed;
     this.tabMessages.push(message);

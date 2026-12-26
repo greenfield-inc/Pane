@@ -617,6 +617,73 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(item(other, 'q20')?.state).toBe('sent');
   });
 
+  describe('who counts as a reader (#1950)', () => {
+    it('a notify call between resume rounds reads a reply its tab cannot take, on its next --resume', async () => {
+      const queue = queueWith();
+      tabs.set('orch', 'unsupported');
+      const call = queue.ask({ question: q20, source: orchestrator, id: 'q20', returnAfterMs: 60_000 });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await expect(call).resolves.toMatchObject({ waiting: true, id: 'q20' });
+      queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'why?' } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(queue, 'q20')).toMatchObject({ state: 'answered', reply: { state: 'answer', reader: { kind: 'asker', name: 'the Doozy orchestrator' } } });
+      expect(item(queue, 'q20')?.reply?.reader?.panelId).toBeUndefined();
+      await expect(queue.ask({ resume: 'q20', source: orchestrator })).resolves.toMatchObject({ reply: 'why?', id: 'q20' });
+    });
+
+    it('a relay call from outside a tab reads a reply its worker\'s tab cannot take', async () => {
+      const queue = queueWith();
+      tabs.set('w1', 'unsupported');
+      queue.addWorkerQuestion({ id: 'in-1', question: 'Q-21: which region?', source: worker, at: Date.now() });
+      const relay = queue.ask({ relays: 'in-1', question: { ui: 'ask', title: 'Q-21: which region?' }, source: { ...orchestrator, panelId: undefined } });
+      queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'eu-west' } });
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(relay).resolves.toMatchObject({ reply: 'eu-west', id: 'in-1' });
+      expect(item(queue, 'in-1')).toMatchObject({ state: 'answered', reply: { state: 'answer', reader: { kind: 'orchestrator' } } });
+    });
+
+    it('a relay between resume rounds reads a reply no tab can take, on its next --resume', async () => {
+      const queue = queueWith();
+      tabs.set('w1', 'unsupported');
+      tabs.set('orch', 'unsupported');
+      queue.addWorkerQuestion({ id: 'in-1', question: 'Q-21: which region?', source: worker, at: Date.now() });
+      const relay = queue.ask({ relays: 'in-1', question: { ui: 'ask', title: 'Q-21: which region?' }, source: orchestrator, returnAfterMs: 60_000 });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await expect(relay).resolves.toMatchObject({ waiting: true, id: 'in-1' });
+      queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'eu-west' } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(queue, 'in-1')).toMatchObject({ state: 'answered', reply: { state: 'answer', reader: { kind: 'orchestrator', name: 'the Doozy orchestrator' } } });
+      await expect(queue.ask({ resume: 'in-1', source: orchestrator })).resolves.toMatchObject({ reply: 'eu-west', id: 'in-1' });
+    });
+
+    it('types a relayed worker\'s reply into its tab through its Pane, so a tab on another machine reads it', async () => {
+      const panes: Array<string | undefined> = [];
+      const queue = queueWith({
+        typeIntoTab: async (panelId, text, paneId) => {
+          panes.push(paneId);
+          typed.push([panelId, text]);
+          return 'delivered';
+        },
+      });
+      queue.addWorkerQuestion({ id: 'in-1', question: 'Q-21: which region?', source: worker, at: Date.now() });
+      void queue.ask({ relays: 'in-1', question: { ui: 'ask', title: 'Q-21: which region?' }, source: orchestrator });
+      queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'eu-west' } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(typed[0]).toEqual(['w1', 'reply: Q-21 → "eu-west" (by you)']);
+      expect(panes[0]).toBe('wp');
+      expect(item(queue, 'in-1')?.reply?.state).toBe('answer');
+    });
+
+    it('an unrelayed worker\'s reply its tab cannot take still waits unread', async () => {
+      const queue = queueWith();
+      tabs.set('w1', 'unsupported');
+      queue.addWorkerQuestion({ id: 'in-1', question: 'Q-21: which region?', source: worker, at: Date.now() });
+      queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'eu-west' } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(queue, 'in-1')).toMatchObject({ state: 'waiting', reply: { state: 'unread' } });
+    });
+  });
+
   it('an unread reply goes to the first reader that comes back', async () => {
     const queue = restoredQ20();
     tabs.set('orch', 'gone');
