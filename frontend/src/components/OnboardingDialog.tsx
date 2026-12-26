@@ -27,11 +27,7 @@ interface EnvironmentInfo {
   ghInstalled: boolean;
   ghAuthenticated: boolean;
   ghReady: boolean;
-  ghScopes: string[];
-  requiredGhScopes: string[];
   missingGhScopes: string[];
-  ghAuthCommand?: string;
-  ghInstallUrl: string;
 }
 
 interface OnboardingDialogProps {
@@ -52,7 +48,6 @@ interface SupportPaneDialogProps {
   onClose: () => void;
 }
 
-const GITHUB_CLI_URL = 'https://cli.github.com/';
 export const ONBOARDING_REPO_SETUP_PREFERENCE = 'onboarding_repo_setup';
 export const ONBOARDING_GH_PROMPT_SHOWN_PREFERENCE = 'onboarding_gh_prompt_shown';
 const ONBOARDING_GH_STATUS_AT_FIRST_LAUNCH_PREFERENCE = 'onboarding_gh_status_at_first_launch';
@@ -63,10 +58,7 @@ function fallbackEnvironment(): EnvironmentInfo {
     ghInstalled: false,
     ghAuthenticated: false,
     ghReady: false,
-    ghScopes: [],
-    requiredGhScopes: ['user'],
     missingGhScopes: ['user'],
-    ghInstallUrl: GITHUB_CLI_URL,
   };
 }
 
@@ -75,10 +67,7 @@ function normalizeEnvironment(value: Partial<EnvironmentInfo> | null | undefined
   return {
     ...fallback,
     ...value,
-    ghScopes: Array.isArray(value?.ghScopes) ? value.ghScopes : fallback.ghScopes,
-    requiredGhScopes: Array.isArray(value?.requiredGhScopes) ? value.requiredGhScopes : fallback.requiredGhScopes,
     missingGhScopes: Array.isArray(value?.missingGhScopes) ? value.missingGhScopes : fallback.missingGhScopes,
-    ghInstallUrl: value?.ghInstallUrl || fallback.ghInstallUrl,
   };
 }
 

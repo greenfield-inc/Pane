@@ -433,7 +433,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   invoke: (channel: string, ...args: unknown[]) => invokeIpc(channel, ...args),
   
   // Basic app info
-  getAppVersion: () => invokeIpc('get-app-version'),
   getPlatform: () => invokeIpc('get-platform'),
   isPackaged: () => invokeIpc('is-packaged'),
 
@@ -884,15 +883,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onHostStateChanged: on<[state: RemoteDaemonHostRuntimeState]>('remote-daemon:host-state-changed'),
   },
 
-  // Prompts
-  prompts: {
-    getAll: (): Promise<IPCResponse> => invokeIpc('prompts:get-all'),
-    getByPromptId: (promptId: string): Promise<IPCResponse> => invokeIpc('prompts:get-by-id', promptId),
-  },
-
   // File operations
   file: {
-    listProject: (projectId: number, path?: string): Promise<IPCResponse> => invokeIpc('file:list-project', { projectId, path }),
     readProject: (projectId: number, filePath: string): Promise<IPCResponse> => invokeIpc('file:read-project', { projectId, filePath }),
     writeProject: (projectId: number, filePath: string, content: string): Promise<IPCResponse> => invokeIpc('file:write-project', { projectId, filePath, content }),
   },
@@ -920,14 +912,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Onboarding
   onboarding: {
     detectEnvironment: (): Promise<IPCResponse> => invokeIpc('onboarding:detect-environment'),
-    getGitHubAuthCommand: (): Promise<IPCResponse> => invokeIpc('onboarding:get-github-auth-command'),
-    openGitHubAuthTerminal: (): Promise<IPCResponse> => invokeIpc('onboarding:open-github-auth-terminal'),
-    startGitHubAuthTerminal: (cols?: number, rows?: number): Promise<IPCResponse> => invokeIpc('onboarding:start-github-auth-pty', cols, rows),
-    writeGitHubAuthTerminal: (terminalId: string, data: string): Promise<IPCResponse> => invokeIpc('onboarding:write-github-auth-pty', terminalId, data),
-    resizeGitHubAuthTerminal: (terminalId: string, cols: number, rows: number): Promise<IPCResponse> => invokeIpc('onboarding:resize-github-auth-pty', terminalId, cols, rows),
-    killGitHubAuthTerminal: (terminalId: string): Promise<IPCResponse> => invokeIpc('onboarding:kill-github-auth-pty', terminalId),
-    onGitHubAuthTerminalOutput: on<[data: { terminalId: string; data: string }]>('onboarding:github-auth-pty-output'),
-    onGitHubAuthTerminalExit: on<[data: { terminalId: string; exitCode: number; signal: number | null }]>('onboarding:github-auth-pty-exit'),
     setupDefaultRepo: (): Promise<IPCResponse> => invokeIpc('onboarding:setup-default-repo'),
     findRepos: (): Promise<IPCResponse> => invokeIpc('onboarding:find-repos'),
     findWslRepos: (distro: string): Promise<IPCResponse> => invokeIpc('onboarding:find-wsl-repos', distro),
@@ -940,10 +924,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // UI State management
   uiState: {
     getExpanded: (): Promise<IPCResponse> => invokeIpc('ui-state:get-expanded'),
-    saveExpanded: (projectIds: number[], folderIds: string[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded', projectIds, folderIds),
     saveExpandedProjects: (projectIds: number[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-projects', projectIds),
-    saveExpandedFolders: (folderIds: string[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-folders', folderIds),
-    saveSessionSortAscending: (ascending: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-session-sort-ascending', ascending),
     saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-sidebar-section-expanded', section, expanded),
     saveExpandedSessions: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-sessions', sessionIds),
     saveExpandedArchivedProjects: (projectIds: number[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-archived-projects', projectIds),
@@ -1049,11 +1030,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onSpotlightSyncError: on<[data: { sessionId: string; projectId: number; error: string }]>('spotlight:sync-error'),
     onSpotlightTamperDetected: on<[data: { sessionId: string; projectId: number; message: string }]>('spotlight:tamper-detected'),
 
-    // Generic event cleanup
-    removeAllListeners: (channel: string) => {
-      ipcRenderer.removeAllListeners(channel);
-    },
-    
     // Main process logging
     onMainLog: on<[level: string, message: string]>('main-log'),
 
@@ -1107,18 +1083,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   logs: {
     runScript: (sessionId: string, command: string, cwd: string): Promise<IPCResponse> => invokeIpc('logs:runScript', sessionId, command, cwd),
     stopScript: (panelId: string): Promise<IPCResponse> => invokeIpc('logs:stopScript', panelId),
-    isRunning: (sessionId: string): Promise<IPCResponse> => invokeIpc('logs:isRunning', sessionId),
-  },
-
-  // Debug utilities
-  debug: {
-    getTableStructure: (tableName: 'folders' | 'sessions'): Promise<IPCResponse> => invokeIpc('debug:get-table-structure', tableName),
-  },
-
-  // Nimbalyst integration
-  nimbalyst: {
-    checkInstalled: (): Promise<IPCResponse> => invokeIpc('nimbalyst:check-installed'),
-    openWorktree: (worktreePath: string): Promise<IPCResponse> => invokeIpc('nimbalyst:open-worktree', worktreePath),
   },
 
   // Analytics tracking
@@ -1146,11 +1110,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     enable: (sessionId: string): Promise<IPCResponse> => invokeIpc('spotlight:enable', sessionId),
     disable: (sessionId: string): Promise<IPCResponse> => invokeIpc('spotlight:disable', sessionId),
     getStatus: (projectId: number): Promise<IPCResponse> => invokeIpc('spotlight:get-status', projectId),
-  },
-
-  // Resource monitor
-  resourceMonitor: {
-    getSnapshot: (): Promise<IPCResponse> => invokeIpc('resource-monitor:get-snapshot'),
   },
 
   // Agent subscription usage

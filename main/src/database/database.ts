@@ -128,28 +128,6 @@ interface PanelStateLogSummary {
   readonly hasBeenViewed?: boolean;
 }
 
-interface TableStructure {
-  columns: Array<{
-    cid: number;
-    name: string;
-    type: string;
-    notnull: number;
-    dflt_value: unknown;
-    pk: number;
-  }>;
-  foreignKeys: Array<{
-    id: number;
-    seq: number;
-    table: string;
-    from: string;
-    to: string;
-    on_update: string;
-    on_delete: string;
-    match: string;
-  }>;
-  indexes: Array<{ name: string; tbl_name: string; sql: string }>;
-}
-
 interface UserPreferences {
   [key: string]: string;
 }
@@ -4530,64 +4508,6 @@ export class DatabaseService {
     updateMany(sessionOrders);
   }
 
-  // Debug method to check table structure
-  getTableStructure(tableName: "folders" | "sessions"): TableStructure {
-    console.log(`[Database] Getting structure for table: ${tableName}`);
-
-    // Get column information
-    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const columns = this.db
-      .prepare(`PRAGMA table_info(${tableName})`)
-      .all() as Array<{
-      cid: number;
-      name: string;
-      type: string;
-      notnull: number;
-      dflt_value: unknown;
-      pk: number;
-    }>;
-
-    // Get foreign key information
-    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const foreignKeys = this.db
-      .prepare(`PRAGMA foreign_key_list(${tableName})`)
-      .all() as Array<{
-      id: number;
-      seq: number;
-      table: string;
-      from: string;
-      to: string;
-      on_update: string;
-      on_delete: string;
-      match: string;
-    }>;
-
-    // Get indexes
-    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const indexes = this.db
-      .prepare(
-        `
-      SELECT name, tbl_name, sql 
-      FROM sqlite_master 
-      WHERE type = 'index' AND tbl_name = ?
-    `,
-      )
-      .all(tableName) as Array<{
-      name: string;
-      tbl_name: string;
-      sql: string;
-    }>;
-
-    const structure = { columns, foreignKeys, indexes };
-
-    console.log(
-      `[Database] Table structure for ${tableName}:`,
-      JSON.stringify(structure, null, 2),
-    );
-
-    return structure;
-  }
-
   // UI State operations
   getUIState(key: string): string | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
@@ -4681,18 +4601,6 @@ export class DatabaseService {
       .get() as { app_version: string } | undefined;
 
     return result?.app_version || null;
-  }
-
-  updateLastAppOpenDiscordShown(): void {
-    this.db
-      .prepare(
-        `
-      UPDATE app_opens
-      SET discord_shown = 1
-      WHERE id = (SELECT id FROM app_opens ORDER BY opened_at DESC LIMIT 1)
-    `,
-      )
-      .run();
   }
 
   // Journey timing operations: each journey keeps its most recent samples only.
