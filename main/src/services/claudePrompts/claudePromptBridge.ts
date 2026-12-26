@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { promises as fs } from 'fs';
+import { promises as fs, statSync } from 'fs';
 import type http from 'http';
 import { isDeepStrictEqual } from 'util';
 import type { AgentState } from '../../../../shared/types/agentStatus';
@@ -224,11 +224,12 @@ export class ClaudePromptBridge {
     this.waiting.set(prompt.id, prompt);
     closed.addEventListener('abort', () => this.options.queue.handOver(prompt.id), { once: true });
     // Recorded before the prompt is visible, so the first read can tell an earlier identical
-    // call's result from an answer that lands while that read is in flight.
+    // call's result from an answer that lands while that read is in flight. Not awaited: a hook that
+    // settles or ends the prompt before the queue has it would be lost, and the question would stay.
     let initialSize: number | undefined;
     if (event.transcript_path) {
       try {
-        initialSize = (await fs.stat(event.transcript_path)).size;
+        initialSize = statSync(event.transcript_path).size;
       } catch {
         // No transcript to watch; the hooks and the screen still settle the prompt.
       }
