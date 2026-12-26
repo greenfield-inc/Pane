@@ -20,6 +20,9 @@ import { formatForDisplay } from '../../../shared/utils/timestampUtils';
 import { isCliAgentType, resolveAgentTypeFromCommand } from './agents/agentIdentity';
 import { resolveResumeId } from './agents/agentResume';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
+import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
+import { savedSessions } from './orchestrationSessionStore';
 
 interface CreateSessionOptions {
   detached?: boolean;
@@ -1592,8 +1595,16 @@ export class SessionManager extends EventEmitter {
     }
   }
 
-  getResumableSessions(projectId: number): ResumableSession[] {
-    const dbSessions = this.db.getAllSessions(projectId);
+  /**
+   * A project's Panes, or the project-less Session orchestrator owners when `projectId` is null.
+   *
+   * Only a live, non-archived Session's owner is resumable. An archived Session keeps its hidden
+   * owner row in the database, as does a deleted one, and the built-in Pane Chat/Onboarding owner
+   * is set up by startup rather than being a user Session to resume. Offering any of those opens
+   * a spurious Resume dialog on a warm restart.
+   */
+  getResumableSessions(projectId: number | null): ResumableSession[] {
+    const dbSessions = projectId === null ? this.resumableOrchestrationOwners() : this.db.getAllSessions(projectId);
     const interruptedSessions = dbSessions.filter(s => s.status === 'interrupted');
 
     const result: ResumableSession[] = [];
@@ -1603,16 +1614,23 @@ export class SessionManager extends EventEmitter {
       const resumablePanels: ResumableSession['panels'] = [];
 
       for (const panel of panels) {
-        if (panel.type === 'terminal') {
-          const termState = parseTerminalResumeState(panel.state?.customState);
-          if (termState?.wasInterrupted && termState?.initialCommand && !pausedMarkOf(panel)) {
-            const agentType = termState.agentType ?? resolveAgentTypeFromCommand(termState.initialCommand);
-            const resumeId = resolveResumeId(agentType, panel.id, termState);
-            if (resumeId) {
-              resumablePanels.push({ panelId: panel.id, panelType: 'terminal', resumeId });
-            }
-          }
+        if (panel.type !== 'terminal') continue;
+        const termState = parseTerminalResumeState(panel.state?.customState);
+        if (!termState?.wasInterrupted || !termState.initialCommand) {
+          console.log(`[SessionManager] Skipping terminal panel ${panel.id} in interrupted session ${session.id}: no interrupted agent launch was reported`);
+          continue;
         }
+        if (pausedMarkOf(panel)) {
+          console.log(`[SessionManager] Skipping terminal panel ${panel.id} in interrupted session ${session.id}: the tab is paused`);
+          continue;
+        }
+        const agentType = termState.agentType ?? resolveAgentTypeFromCommand(termState.initialCommand);
+        const resumeId = resolveResumeId(agentType, panel.id, termState);
+        if (!resumeId) {
+          console.log(`[SessionManager] Skipping terminal panel ${panel.id} in interrupted session ${session.id}: no resumable conversation was reported`);
+          continue;
+        }
+        resumablePanels.push({ panelId: panel.id, panelType: 'terminal', resumeId });
       }
 
       if (resumablePanels.length > 0) {
@@ -1624,8 +1642,23 @@ export class SessionManager extends EventEmitter {
       }
     }
 
-    console.log(`[SessionManager] Resumable sessions for project ${projectId}: ${result.length} sessions with ${result.reduce((sum, s) => sum + s.panels.length, 0)} total panels`);
+    const scope = projectId === null ? 'Session orchestrators' : `project ${projectId}`;
+    console.log(`[SessionManager] Resumable sessions for ${scope}: ${result.length} sessions with ${result.reduce((sum, s) => sum + s.panels.length, 0)} total panels`);
     return result;
+  }
+
+  /** The hidden owners of Sessions that still exist and are not archived. */
+  private resumableOrchestrationOwners(): DbSession[] {
+    const liveOwnerIds = new Set(
+      savedSessions()
+        .filter(session => session.archived !== true)
+        .map(session => session.internalSessionId),
+    );
+    return this.db.getAllSessions(undefined, { includeHidden: true }).filter(session =>
+      session.project_id === null
+      && session.id !== PANE_CHAT_SESSION_ID
+      && isOrchestrationInternalSessionId(session.id)
+      && liveOwnerIds.has(session.id));
   }
 
   /**
