@@ -233,9 +233,12 @@ To test approvals' timers without waiting, start a dev build with
   `4521`, which also opens an Electron window against your data directory, so
   set `PANE_DIR` for the run. Don't run two Playwright commands on the
   same port at once: the second can attach to or kill the first one's server.
+  Two suites that build the renderer (`pnpm test:ci:minimal`, the WebGL and
+  stabilizing configs) can't run side by side in one worktree on any port: both
+  write `frontend/dist`.
   Use `PLAYWRIGHT_PORT` to separate them:
   ```bash
-  PANE_DIR=~/.pane_test PLAYWRIGHT_PORT=4522 pnpm test -- tests/smoke.spec.ts
+  PANE_DIR=~/.pane_test PLAYWRIGHT_PORT=4530 pnpm test -- tests/smoke.spec.ts
   ```
 - File editor/preview lifecycle regressions can also run without a dev app or
   daemon: `pnpm exec playwright test -c playwright.file-preview.config.ts`.
