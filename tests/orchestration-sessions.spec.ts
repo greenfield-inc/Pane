@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
+import { holdTerminalLoading } from './heldTerminal';
 import { dismissStartupDialogs, dragSessionOntoTile, installSessionsFixture, layoutBox, paneFixture, sessionFixture, type UiPaneOverviewFixture, type UiSessionFixture } from './orchestrationSessionsFixture';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { PanelActivationRequest, PanelLayoutNode, SessionPanelLayout, ToolPanel } from '../shared/types/panels';
@@ -1858,6 +1859,23 @@ test('Sessions can be renamed from their right-click menu', async ({ page }) => 
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('button', { name: 'Open Session New name', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'New name', exact: true, level: 1 })).toBeAttached();
+});
+
+test('a new name typed while the Session\'s terminal is still loading stays in the dialog', async ({ page }) => {
+  await installSessionsFixture(page, [sessionFixture('rename-loading', 'Original', '', '', new Date(0).toISOString())]);
+  await gotoApp(page);
+  const terminalLoads = await holdTerminalLoading(page);
+  await page.getByTestId('orchestration-session-rename-loading').click();
+  await page.getByTestId('orchestration-session-rename-loading').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Rename Session…' }).click();
+  const name = page.getByRole('dialog', { name: 'Rename Session', exact: true }).getByRole('textbox', { name: 'Session name' });
+  await expect(name).toBeFocused();
+  await name.selectText();
+  await terminalLoads();
+  await page.keyboard.type('New name');
+  await expect(name).toHaveValue('New name');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Open Session New name', exact: true })).toBeVisible();
 });
 
 test('the Session "+" menu opens terminals and browsers as tabs, apart from the terminal dock', async ({ page }) => {

@@ -20,6 +20,7 @@ import { useTheme } from '@/theme';
 import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { FloatTop, SwitchSpace } from '@/features/layout/floating';
+import { usePageFull } from '@/features/browser/pageFull';
 import { DuoTabHead } from '@/features/duo/DuoTabHead';
 import { DUO_LEFT } from '@/features/duo/duoLayout';
 import { closeTabBeside, openTabBeside } from '@/features/duo/duoSteps';
@@ -281,8 +282,12 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const sidePanel = leadingTab ? ownView : tabsView;
   // The panel is expanded wherever a split fits, also before this Pane has a right tab to show.
   const sidePanelExpanded = expanded && fitsTwo;
+  // The side whose page fills the window. The split holds still meanwhile: a page that changed sides would load again.
+  const pageFull = usePageFull(state => state.panelId);
+  const fullSide: Column | null = leadingTab || !pageFull ? null : pageFull === panel?.id ? 'left' : pageFull === right?.id ? 'right' : null;
   // On the Duo an approval or a file open beside the chat covers the right side: the left one is what shows.
-  const rightCovered = duo && right !== undefined && !twoColumns && !sidePanel.expanded;
+  // An unfold passes through this too, before the new width is known: a page in full screen stays drawn.
+  const rightCovered = duo && !fullSide && right !== undefined && !twoColumns && !sidePanel.expanded;
   const focusedPanel = right && !rightCovered && focusedTab(split) === right.id ? right : panel;
   // Beside the docked Home a tab opens in its own column: agents and terminals left, the rest right.
   // The Duo opens one of a Session's views beside its chat, and any other tab only when the person asks.
@@ -350,7 +355,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const mirrorKey = mirror ? `${mirror.left}|${mirror.right}|${mirror.focus}` : null;
   const followMirror = useEffectEvent(() => {
     // A Session on a phone keeps its own tab, wherever the desktop's split has its focus. The Duo keeps its own split.
-    if (leading || phoneSession || duo || unlisted || mirrorKey === (mirrored || null)) return;
+    if (leading || phoneSession || duo || unlisted || fullSide || mirrorKey === (mirrored || null)) return;
     const named = mirrored === undefined ? namedAtOpen.current : undefined;
     const namedTab = panels.find(candidate => candidate.id === named);
     // A tab the route names may not be listed yet; one kept from the last visit that isn't listed is gone.
@@ -364,20 +369,20 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   });
   useEffect(() => {
     followMirror();
-  }, [mirrorKey, phoneSession !== undefined, unlisted]);
+  }, [mirrorKey, phoneSession !== undefined, unlisted, fullSide]);
   // The Duo unfolds through an upright window, which takes the desktop's split as a tablet does: on its side it lets that split go.
   const dropMirrored = useEffectEvent(() => {
     if (right && mirrored?.startsWith(`${split.left}|${right.id}|`)) applySplit(closeBeside(split), { mirrored: '' });
   });
   useEffect(() => {
-    if (duo && !leading) dropMirrored();
-  }, [duo]);
+    if (duo && !leading && !fullSide) dropMirrored();
+  }, [duo, fullSide]);
   const followed = follow ? panels.find(candidate => candidate.id === follow.panelId) : undefined;
   useEffect(() => {
     if (!followed || !follow) return;
     // Reading the screen's own tab (an approval, a Session's files or approvals) or a file over it, the phone stays put:
-    // Open on Mac must not move the place Back returns to.
-    const reading = leadingTab || (focusedPanel && (focusedPanel.id === approvalsTab?.id || focusedPanel.id === filesTab?.id)) || useWideLayout.getState().open?.pathname === '/viewer';
+    // Open on Mac must not move the place Back returns to, and nothing takes the place of a page in full screen.
+    const reading = leadingTab || fullSide || (focusedPanel && (focusedPanel.id === approvalsTab?.id || focusedPanel.id === filesTab?.id)) || useWideLayout.getState().open?.pathname === '/viewer';
     if (followsHost(followed) && !reading) {
       const next = followOpen(split, followed.id, follow.placement, duo ? undefined : columnOf(followed));
       // Expanded, a tab opened beside the left one is shown: its column is the one drawn.
@@ -393,10 +398,14 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // and then unfolded) or without the person picking it (the desktop's split, an agent's tab beside the
   // left one), so this follows the state, not the moment the split was applied.
   useEffect(() => {
-    if (leading) return;
+    if (leading || fullSide) return;
     const shown = sidePanelFocus(split, sidePanelExpanded, pickedSide.current);
     if (shown.focus !== split.focus) navigation.setParams({ focus: shown.focus });
-  }, [sidePanelExpanded, split.left, split.right, split.focus]);
+  }, [sidePanelExpanded, split.left, split.right, split.focus, fullSide]);
+  // The page's side keeps the focus, so folding draws that side and the page stays.
+  useEffect(() => {
+    if (fullSide && split.focus !== fullSide) navigation.setParams({ focus: fullSide });
+  }, [fullSide, split.focus]);
   const toggleSidePanel = () => {
     // Expanding from the left tab shows the right one: the side panel is what fills the screen.
     pickedSide.current = null;
@@ -612,7 +621,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const columns = splitColumns({ right: right !== undefined, twoColumns, shownSide: right && focusedPanel === right ? 'right' : 'left' });
   // The menus mark the left side's tab on the Duo, where a list's rows change it.
   const barPanel = duo ? panel : focusedPanel;
-  const bar = topBar ?? (phoneSession ? (
+  const bar = fullSide ? null : topBar ?? (phoneSession ? (
       <SessionTopBar
         sessionId={phoneSession.session.id}
         views={views}
@@ -653,10 +662,10 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
       enabled={avoidsKeyboard}
       // The page and its wash: the header and the tabs sit on it, the terminal is a solid block. A Session on a phone is one flat page.
-      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true), sidebar]}
+      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true), fullSide ? null : sidebar]}
     >
-      {/* A web page and a terminal drawn at another screen's size take sideways drags, so swipe-back there starts from the left edge only. */}
-      <Stack.Screen options={{ fullScreenGestureEnabled: !((terminalPans && terminalActive) || pageActive) }} />
+      {/* A web page and a terminal drawn at another screen's size take sideways drags, so swipe-back there starts from the left edge only, and in full screen nowhere. */}
+      <Stack.Screen options={{ gestureEnabled: !fullSide, fullScreenGestureEnabled: !((terminalPans && terminalActive) || pageActive) }} />
       {duo && !phoneSession ? (
         <View
           onLayout={({ nativeEvent: { layout } }) => setBarHeight(layout.height)}
@@ -669,7 +678,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
         </View>
       ) : bar}
       {/* An approval's layout is final once the tabs and the tab body stop moving (perf marks). */}
-      {phoneSession || ownOnly ? null : <View onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `tabs=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
+      {phoneSession || ownOnly ? null : <View style={fullSide ? styles.hidden : null} onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `tabs=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
         {/* Tab lists of recent Panes are kept on the phone, so this skeleton shows only for a Pane never opened here. */}
         <SkeletonSwap loading={!leading && panelList.isPending && panels.length === 0} skeleton={<PanelTabsSkeleton />}>
         <PanelTabs
@@ -710,10 +719,11 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             actions={leftActions}
             hidden={columns.left === 'hidden'}
             // On the Duo the left side keeps the width it has beside an approval.
-            style={duo && twoColumns ? styles.duoLeft : undefined}
+            style={fullSide === 'left' ? styles.full : duo && twoColumns ? styles.duoLeft : undefined}
+            covered={fullSide === 'right'}
             focused={twoColumns && split.focus === 'left' && !rightIsView}
             controllerActive={focused && (!twoColumns || split.focus === 'left')}
-            onFocus={twoColumns ? () => { if (split.focus !== 'left') navigation.setParams({ focus: 'left' }); } : undefined}
+            onFocus={twoColumns && !fullSide ? () => { if (split.focus !== 'left') navigation.setParams({ focus: 'left' }); } : undefined}
             empty={(
               <View style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
                 {panelList.isError ? (
@@ -740,10 +750,10 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             hidden={columns.right === 'hidden'}
             focused={twoColumns && split.focus === 'right' && !rightIsView}
             controllerActive={focused && (!twoColumns || split.focus === 'right')}
-            onFocus={twoColumns ? () => { if (split.focus !== 'right') navigation.setParams({ focus: 'right' }); } : undefined}
+            onFocus={twoColumns && !fullSide ? () => { if (split.focus !== 'right') navigation.setParams({ focus: 'right' }); } : undefined}
             beside={twoColumns}
-            style={rightBesideBar ? { marginTop: -barHeight, backgroundColor: theme.colors.background } : undefined}
-            head={rightBesideBar && !rightIsView ? (
+            style={fullSide === 'right' ? styles.full : fullSide ? styles.hidden : rightBesideBar ? { marginTop: -barHeight, backgroundColor: theme.colors.background } : undefined}
+            head={rightBesideBar && !rightIsView && !fullSide ? (
               <DuoTabHead
                 title={right.title}
                 icon={TAB_TYPES[right.type]}
@@ -774,7 +784,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       </FloatTop>
       </View>
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
-      <BottomGap low={phoneSession !== undefined} />
+      {fullSide ? null : <BottomGap low={phoneSession !== undefined} />}
     </KeyboardAvoider>
     </SessionApprovalMentions>
     </AnsweringProvider>
@@ -797,7 +807,7 @@ export interface OwnTab {
  * One column of a Pane's tabs: the open tab's body, with a terminal's composer box under it.
  * The column owns its box, so each side of a split keeps its own draft and dictation.
  */
-function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resuming, onResume, focused, controllerActive, onFocus, beside = false, hidden = false, style, head, shortcuts, shortcutsLoading, onOpenShortcuts, onTerminalPans }: {
+function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resuming, onResume, focused, controllerActive, onFocus, beside = false, hidden = false, covered = false, style, head, shortcuts, shortcutsLoading, onOpenShortcuts, onTerminalPans }: {
   paneId: string;
   panel: ToolPanel | null;
   title: string;
@@ -817,6 +827,8 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   beside?: boolean;
   /** Out of sight for now: the tab isn't drawn, and a recording into its box carries on until it shows again. */
   hidden?: boolean;
+  /** Under a page in full screen. It stays laid out, so a chat keeps its place, and unseen, or iOS scrolls it to its top on a tap at the window's top. */
+  covered?: boolean;
   style?: StyleProp<ViewStyle>;
   /** Drawn above the tab: the right side's own head on the Duo. */
   head?: ReactNode;
@@ -860,9 +872,13 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
     <View
       testID={beside ? 'split-right-column' : 'split-left-column'}
       // The right side of a split stands apart by a strip of the page, not a line.
-      style={hidden ? styles.hidden : [styles.fill, beside && styles.beside, { paddingTop: under ? 0 : top }, style]}
+      style={hidden ? styles.hidden : [styles.fill, beside && styles.beside, { paddingTop: under ? 0 : top }, style, covered && styles.unseen]}
       // A touch anywhere in a column (finger or mouse) makes it the focused side; it doesn't take the touch.
       onTouchStart={onFocus}
+      accessibilityElementsHidden={covered}
+      importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
+      // Always a view of its own: one that came and went with these props would move the page's web view.
+      collapsable={false}
     >
       {/* The focused side of a split: a fixed 2 dp line in both columns, so focus moving never shifts the tabs. */}
       {/* The right side's own head on the Duo sits above it, level with the left side's bar. */}
@@ -1261,8 +1277,11 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   row: { flex: 1, flexDirection: 'row' },
   duoLeft: { flex: 0, width: DUO_LEFT },
+  unseen: { opacity: 0 },
   focusMark: { height: 2 },
   hidden: { display: 'none' },
+  // Over the whole row, and the split's other side.
+  full: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, marginLeft: 0, paddingTop: 0 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   // The web app insets xterm 8 pt from the sides and top.
   screen: { flex: 1, paddingHorizontal: 8, paddingTop: 8 },

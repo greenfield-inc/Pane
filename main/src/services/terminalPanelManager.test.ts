@@ -1258,6 +1258,28 @@ describe('TerminalPanelManager hidden output delivery', () => {
     disposeFlowControlRecord(terminal.flowControl);
   });
 
+  it.each([
+    ['history', false, 500_000],
+    ['alternate screen', true, 100_000],
+  ] as const)('does not copy a full %s again for every piece of output', (_name, isAlternateScreen, cap) => {
+    const manager = testAccess<{ addToScrollback(terminal: TerminalUnderTest, data: string): void }>(new TerminalPanelManager());
+    const terminal = createTerminal({ isAlternateScreen });
+    const kept = () => (isAlternateScreen ? terminal.alternateScreenBuffer : terminal.scrollbackBuffer);
+    const line = `${'x'.repeat(98)}\r\n`;
+    manager.addToScrollback(terminal, line.repeat(cap / line.length));
+    let cuts = 0;
+    for (let i = 0; i < 2_000; i++) {
+      const before = kept().length;
+      manager.addToScrollback(terminal, line);
+      if (kept().length < before + line.length) cuts += 1;
+      expect(kept().length).toBeLessThanOrEqual(cap * 1.1);
+    }
+    // Each cut copies the whole log and makes room for a tenth of it.
+    expect(cuts).toBeLessThanOrEqual(Math.ceil(2_000 * line.length / (cap / 10)));
+    expect(kept().length).toBeGreaterThan(cap - 2 * line.length);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
   it('submits Codex initial input through the composer sequence', async () => {
     vi.useFakeTimers();
     const manager = testAccess<InitialInputAccess>(new TerminalPanelManager());
