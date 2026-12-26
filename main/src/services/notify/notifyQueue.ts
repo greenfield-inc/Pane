@@ -35,7 +35,7 @@ import { boundary, decodeBoundary } from '../../../../shared/validation/boundary
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { leadingQn } from '../../../../shared/leadingQn';
 import { answerLine, askerRef, closedLine, idTag, NOT_ANSWERED, oneLine, picksText, replyLine } from '../../../../shared/notifyTabLines';
-import { newestFirst } from '../../../../shared/approvalOrder';
+import { approvalListedAt, newestFirst } from '../../../../shared/approvalOrder';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
 import { withOrigins } from './linkOrigin';
 import { APPROVAL_RETENTION_MS, connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
@@ -862,8 +862,8 @@ export class NotifyQueue extends EventEmitter {
         this.routeReply(entry);
         if (entry.item.reply?.state !== reply.state) dirty = true;
       }
-      // A reopened item counts from the person's Reopen, or it would go straight back to Stale (F-4).
-      if (item.staleSince === undefined && now - (item.reopened?.at ?? item.createdAt) >= staleAfter && !item.summaryOf) {
+      // A reopened or updated item counts from when it was last put in front of the person, or it would go straight back to Stale (F-4).
+      if (item.staleSince === undefined && now - approvalListedAt(item) >= staleAfter && !item.summaryOf) {
         item.staleSince = now;
         clearTimeout(entry.ringTimer);
         this.save(entry);
