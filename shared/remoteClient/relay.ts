@@ -32,6 +32,8 @@ export interface StoredRelayProfile extends RemoteRelayProfile {
 export type RelayConnectionProfile = RemotePaneConnectionProfile & { relay: StoredRelayProfile };
 
 const COMPUTER_ID = /^[a-z0-9-]{1,63}$/u;
+/** A relay address accepts a hostname and an optional port. */
+const RELAY_DOMAIN = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d{1,5})?$/u;
 // https://<domain>/pair#… (any https host: dev domains vary; the scheme may be left off) or pane://pair#… from the landing's "Open in Pane app".
 const PAIRING_LINK = /^(?:(?:https:\/\/)?([^/?#]+)\/pair\/?|pane:\/\/pair\/?)(?:\?[^#]*)?#(.+)$/u;
 // A link pasted from a chat or a wrapped line can carry line breaks, spaces or zero-width characters; a link holds none.
@@ -48,7 +50,7 @@ export function parseRelayPairingLink(text: string): RelayPairingLink | null {
   const secret = fragment.get('s') ?? '';
   const computerId = (fragment.get('c') ?? '').toLowerCase();
   const domain = (match[1] ?? fragment.get('d') ?? DEFAULT_RELAY_DOMAIN).toLowerCase();
-  if (!secret || !COMPUTER_ID.test(computerId)) return null;
+  if (!secret || !COMPUTER_ID.test(computerId) || !RELAY_DOMAIN.test(domain)) return null;
   const name = (fragment.get('n') ?? '').trim().slice(0, 60) || 'your computer';
   return { secret, computerId, name, domain };
 }

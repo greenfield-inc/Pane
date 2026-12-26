@@ -159,8 +159,10 @@ watch.
 A phone or browser asks when it already reaches computers and the link comes
 from a computer it doesn't reach yet. A phone or browser that reaches no
 computers yet pairs without asking, since pairing gives it access and nothing
-back. The prompt names the computers on both sides. The link's computer sends
-its own list, so that list never skips the prompt.
+back. The phone app still waits for a tap when the computer doesn't say what
+the link gives, or when the link goes through another relay. The prompt names
+the computers on both sides. The link's computer sends its own list, so that
+list never skips the prompt.
 
 This holds on desktop Pane, the phone app, a browser and `runpane link`.
 **Not mine, cancel** links nothing, and the link stays unused for another

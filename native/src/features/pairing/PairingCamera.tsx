@@ -1,24 +1,20 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Linking, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { parseRelayPairingLink, RelayPairingError } from '@shared/remoteClient';
+import { parseRelayPairingLink, type RelayPairingLink } from '@shared/remoteClient';
 
 import { useTheme } from '@/theme';
-import { Button, EmptyState, Text } from '@/ui';
+import { Button, EmptyState, Screen, Text } from '@/ui';
 
-import { errorDetail, errorTitle } from './RelayPairPrompt';
+import { errorDetail, errorTitle, RelayPairPrompt } from './RelayPairPrompt';
 import { usePairing } from './usePairing';
 
-/** A pairing QR (`https://<domain>/pair#…`) or a pane-remote:// connection code. */
-function isPairingCode(data: string): boolean {
-  return data.startsWith('pane-remote://') || parseRelayPairingLink(data) !== null;
-}
-
 /**
- * The camera, pairing with the first code it sees. `actions` sit under it, and stay offered when
- * the camera is off.
+ * The camera, reading the first code it sees: a pane-remote:// connection code pairs, and a pairing
+ * QR (`https://<domain>/pair#…`) goes through the same checks and questions as its link opened
+ * anywhere else. `actions` sit under it, and stay offered when the camera is off.
  */
 export function PairingCamera({ caption, actions, onPaired }: { caption: string; actions: ReactNode; onPaired?: () => void }) {
   const theme = useTheme();
@@ -26,6 +22,7 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
   const [permission, , getPermission] = useCameraPermissions({ request: true });
   const pairing = usePairing(onPaired);
   const lastCode = useRef<string | null>(null);
+  const [scanned, setScanned] = useState<{ code: string; link: RelayPairingLink } | null>(null);
 
   // Pick up a change made in Settings when the person comes back to the app.
   useEffect(() => {
@@ -60,8 +57,20 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
   const error = pairing.error;
   const scanAgain = () => {
     lastCode.current = null;
+    setScanned(null);
     pairing.reset();
   };
+
+  if (scanned) {
+    return (
+      <SafeAreaView style={[styles.fill, { backgroundColor: theme.colors.background }]}>
+        <Screen scroll>
+          {/* Cancelling goes back to the camera, which passes over the same code if it still sees it. */}
+          <RelayPairPrompt code={scanned.code} link={scanned.link} onPaired={onPaired} scanner={{ cancel: () => setScanned(null), scanAgain }} />
+        </Screen>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <View style={[styles.fill, { backgroundColor: 'black' }]}>
@@ -69,9 +78,12 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
         style={StyleSheet.absoluteFill}
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={({ data }) => {
-          if (pairing.isPending || error || !isPairingCode(data) || data === lastCode.current) return;
+          if (pairing.isPending || error || data === lastCode.current) return;
+          const link = parseRelayPairingLink(data);
+          if (!link && !data.startsWith('pane-remote://')) return;
           lastCode.current = data;
-          pairing.mutate({ code: data });
+          if (link) setScanned({ code: data, link });
+          else pairing.mutate({ code: data });
         }}
       />
       <SafeAreaView style={styles.overlay} pointerEvents="box-none">
@@ -82,11 +94,7 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
             <View testID="scan-error" accessibilityRole="alert" style={[styles.note, { backgroundColor: theme.colors.surface, borderRadius: theme.radius.md }]}>
               <Text variant="headline">{errorTitle(error)}</Text>
               <Text variant="subhead" tone="secondary">{errorDetail(error)}</Text>
-              <Button
-                testID="scan-again"
-                title={error instanceof RelayPairingError && error.scanAgain ? 'Scan the new code' : 'Try again'}
-                onPress={scanAgain}
-              />
+              <Button testID="scan-again" title="Try again" onPress={scanAgain} />
             </View>
           ) : null}
           {actions}

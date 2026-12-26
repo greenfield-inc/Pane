@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
+import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import { syncSharedCredentials, type SharedCredentialHost, type SharedCredentials } from '@shared/types/sharedCredentials';
 
 import { isReadOnlyProfile } from '@/auth/access';
@@ -17,9 +18,10 @@ let pending = false;
 const AFTER_RETURN_MS = 3_000;
 
 /**
- * Copies the newest integration keys between every host this phone has saved.
- * The phone relays keys and keeps no copy. Hosts too old to share keys, out of
- * reach, or owned by someone else are skipped until a later sync.
+ * Copies the newest integration keys between the hosts this phone has saved, never from one paired
+ * by a QR link to one saved another way or back: nothing asked the person about that, and the link
+ * may be someone else's. The phone relays keys and keeps no copy. Hosts too old to share keys or
+ * out of reach are skipped until a later sync.
  */
 export function requestSharedCredentialSync(): void {
   if (timer) clearTimeout(timer);
@@ -36,20 +38,16 @@ async function run(): Promise<void> {
   }
   running = true;
   try {
-    // A computer reached over Tailscale shares keys only with its owner and refuses everyone else;
-    // one this phone is paired Read only with neither gives nor takes any.
+    // One this phone is paired Read only with neither gives nor takes any.
     const profiles = useHostsStore.getState().profiles.filter(profile => !isReadOnlyProfile(profile));
-    if (profiles.length < 2) return;
-    const hosts = profiles.map((profile): SharedCredentialHost => {
-      const client = createDaemonClient(profile);
-      return {
-        read: () => client.invoke<SharedCredentials>('credentials:shared:get', []),
-        apply: async credentials => { await client.invoke('credentials:shared:apply', [credentials]); },
-      };
-    });
+    const updated = await Promise.all([
+      // Computers paired by link reach each other in full, which the person agreed to when the second one was paired.
+      syncBetween(profiles.filter(profile => profile.relay)),
+      // A computer reached over Tailscale shares keys only with its owner and refuses everyone else.
+      syncBetween(profiles.filter(profile => !profile.relay)),
+    ]);
     // A computer that just got the push key can now register this phone.
-    const { updated } = await syncSharedCredentials(hosts);
-    if (updated > 0) requestPushRegistration();
+    if (updated.some(count => count > 0)) requestPushRegistration();
   } finally {
     running = false;
     if (pending) {
@@ -57,6 +55,19 @@ async function run(): Promise<void> {
       requestSharedCredentialSync();
     }
   }
+}
+
+/** How many of `profiles` got a newer key. */
+async function syncBetween(profiles: readonly RemotePaneConnectionProfile[]): Promise<number> {
+  if (profiles.length < 2) return 0;
+  const { updated } = await syncSharedCredentials(profiles.map((profile): SharedCredentialHost => {
+    const client = createDaemonClient(profile);
+    return {
+      read: () => client.invoke<SharedCredentials>('credentials:shared:get', []),
+      apply: async credentials => { await client.invoke('credentials:shared:apply', [credentials]); },
+    };
+  }));
+  return updated;
 }
 
 /** Syncs when the app opens or returns to the foreground, and when the host list changes. */

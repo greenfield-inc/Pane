@@ -15,13 +15,19 @@ import { Button, ListRow, ListSection, Text } from '@/ui';
 import { previewLink, usePairing } from './usePairing';
 
 /**
- * A pairing QR opened from the phone's camera or the browser landing. A phone that reaches no
- * computers yet, or reaches the link's computer already, pairs at once. A phone that would link
- * its computers with the link's computer asks first, naming both sides; a Read only link says it
- * only watches. Cancelling spends nothing.
- * A link through another relay domain always waits for a tap.
+ * A pairing QR scanned in the app, or opened from the phone's camera or the browser landing. A phone
+ * that reaches no computers yet, or reaches the link's computer already, pairs at once. A phone that
+ * would link its computers with the link's computer asks first, naming both sides; a Read only link
+ * says it only watches. Cancelling spends nothing.
+ * A link through another relay domain, or one whose computer didn't say what it gives, always waits for a tap.
  */
-export function RelayPairPrompt({ code, link, onPaired }: { code: string; link: RelayPairingLink; onPaired?: () => void }) {
+export function RelayPairPrompt({ code, link, onPaired, scanner }: {
+  code: string;
+  link: RelayPairingLink;
+  onPaired?: () => void;
+  /** Set when the camera under this read the code: the ways back to it. */
+  scanner?: { cancel(): void; scanAgain(): void };
+}) {
   const pairing = usePairing(onPaired);
   const { mutate } = pairing;
   // What the link pairs, as the person sees it: pairing uses this answer and no later one. Undefined while it's read.
@@ -35,7 +41,7 @@ export function RelayPairPrompt({ code, link, onPaired }: { code: string; link: 
     checkLink({ secret, computerId, domain, name }).then(result => {
       if (!active) return;
       setChecked(result);
-      if (!result.join && ownDomain) mutate({ code, preview: result.preview });
+      if (!result.join && result.preview && ownDomain) mutate({ code, preview: result.preview });
     }, (error: Error) => { if (active) setUnreachable(error); });
     return () => { active = false; };
   }, [attempt, code, computerId, domain, mutate, name, ownDomain, secret]);
@@ -77,22 +83,27 @@ export function RelayPairPrompt({ code, link, onPaired }: { code: string; link: 
           </ListSection>
         )}
         <Button testID="relay-pair-confirm" title={watchOnly ? `Pair ${DEVICE_ACCESS_LABELS.read}` : `Link ${join.maker}`} loading={pairing.isPending} onPress={pair} />
-        <Button testID="relay-pair-cancel" variant="secondary" title="Not mine, cancel" disabled={pairing.isPending} onPress={goBack} />
+        <Button testID="relay-pair-cancel" variant="secondary" title="Not mine, cancel" disabled={pairing.isPending} onPress={scanner?.cancel ?? goBack} />
       </View>
     );
   }
+  // An older Pane, or a computer that failed to answer.
+  const gives = checked?.preview === null
+    ? `${link.name} didn’t say what this code gives. It may be ${DEVICE_ACCESS_LABELS.read}.`
+    : `Watch and steer the agents on ${link.name} from this phone, from any network.`;
   return (
     <View style={styles.container} testID="relay-pair">
       <Text variant="title">{error ? errorTitle(error) : `Pair with ${link.name}`}</Text>
       <Text variant="callout" tone="secondary">
-        {error ? errorDetail(error) : `Watch and steer the agents on ${link.name} from this phone, from any network.`}
+        {error ? errorDetail(error) : gives}
       </Text>
       {!error && !ownDomain ? <DomainNote domain={link.domain} /> : null}
       {error instanceof RelayPairingError && error.scanAgain ? (
-        <Button testID="relay-pair-scan" title="Scan the new code" onPress={() => router.replace('/scan')} />
+        <Button testID="relay-pair-scan" title="Scan the new code" onPress={scanner?.scanAgain ?? (() => router.replace('/scan'))} />
       ) : (
         <Button testID="relay-pair-confirm" title={error ? 'Try again' : 'Pair'} loading={pairing.isPending} onPress={error ? tryAgain : pair} />
       )}
+      {scanner ? <Button testID="relay-pair-cancel" variant="secondary" title="Cancel" disabled={pairing.isPending} onPress={scanner.cancel} /> : null}
     </View>
   );
 }
@@ -100,7 +111,7 @@ export function RelayPairPrompt({ code, link, onPaired }: { code: string; link: 
 interface Checked {
   /** What to confirm; null when it pairs, or is refused (usePairing), without asking. */
   join: RelayLinkJoin | null;
-  /** Undefined when nothing was asked yet: a link through another relay domain waits for a tap. */
+  /** Undefined when nothing was asked yet: a link through another relay domain waits for a tap. Null when the computer couldn't say, which waits for one too. */
   preview: LinkPreviewAnswer | undefined;
 }
 
