@@ -108,14 +108,14 @@ import { runRelay } from './relay';
 import { handOffToManagedCli } from './managedCli';
 import { assertSupportedCliRuntime } from './nodeRuntime';
 import {
+  findMachine,
   readWorkspaceSummary,
-  requireTailnet,
-  resolveMachine,
   runWorkspaceExec,
   runWorkspaceList,
   runWorkspaceRead,
   runWorkspaceSetEnabled,
   runWorkspaceWrite,
+  runsHere,
   workspaceHintFor,
   workspaceTarget
 } from './workspace';
@@ -188,13 +188,13 @@ async function runOnMachine(machineQuery: string, command: string[]): Promise<nu
   if (THIS_MACHINE_ONLY.has(parsed.command)) {
     throw new Error(`runpane ${parsed.command} runs on this machine only. On ${machineQuery}, use: runpane workspace ${machineQuery} exec -- runpane ${command.join(' ')}`);
   }
-  const tailnet = await requireTailnet(parsed.paneDir);
-  const machine = resolveMachine(machineQuery, [tailnet.self, ...tailnet.machines]);
-  routeDaemonCallsTo(workspaceTarget(machine), machine.self, machineQuery);
+  const machine = await findMachine(machineQuery, parsed.paneDir);
+  const here = runsHere(machine);
+  routeDaemonCallsTo(workspaceTarget(machine), here, machineQuery);
   try {
     return await main(command);
   } catch (error) {
-    if (!(error instanceof Error) || machine.self) throw error;
+    if (!(error instanceof Error) || here) throw error;
     const failure = describeFailure(error);
     throw new RunpaneError(failure.code, withRoutedMachine(failure.message), failure.next && withRoutedMachine(failure.next));
   } finally {

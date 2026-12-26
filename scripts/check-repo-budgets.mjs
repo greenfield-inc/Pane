@@ -86,7 +86,7 @@ const CI_INVARIANTS = {
   // Steps that use actions/cache (restore and save in one), by cache key prefix.
   // Each key names exact content (a pinned version or a lockfile hash), so a
   // pull request that saves one writes what main would have written.
-  combinedCacheKeys: ['lychee-', 'electron-', 'relay-'],
+  combinedCacheKeys: ['lychee-', 'electron-', 'relay-', 'pane-direct-'],
   // The job that runs this script and the test inventory.
   checksJob: 'typecheck-lint',
   checkSteps: ['node scripts/check-repo-budgets.mjs', 'node scripts/ci-test-inventory.mjs check'],

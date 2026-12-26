@@ -16,6 +16,7 @@ on:
       - '.npmrc'
       - '.github/workflows/windows-arm64-build.yml'
       - '.github/actions/setup-pnpm/**'
+      - '.github/actions/pane-direct-cache/**'
   workflow_dispatch:
 
 # A new push to a PR cancels that PR's in-flight build. A manual run gets its
@@ -36,9 +37,12 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
       # No install scripts: build-win.js downloads the arm64 Electron SQLite
       # prebuilt itself, so the host-arch rebuild at install was thrown away.
-      # afterPack builds the pane-direct helper (direct/) for each packaged arch.
-      - name: Set up Rust
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+      # afterPack builds the pane-direct helper (direct/) for each packaged arch,
+      # or takes the one an earlier run built from the same source.
+      - name: Reuse the pane-direct helper
+        uses: ./.github/actions/pane-direct-cache
+        with:
+          target: win32-arm64
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Build ARM64 installer with target-native SQLite validation
         run: node scripts/build-win.js arm64

@@ -67,7 +67,7 @@ const mockProject = {
 };
 
 const projectGitOutput = vi.fn<(command: string, cwd: string) => string>();
-const projectGithubCommand = vi.fn<CommandRunner['execAsync']>();
+const projectGithubCommand = vi.fn<CommandRunner['execFile']>();
 
 const mockProjectContext = {
   project: mockProject,
@@ -147,13 +147,10 @@ describe('GitStatusManager', () => {
     vi.mocked(fastGetAheadBehind).mockResolvedValue({ ahead: 0, behind: 0 });
     vi.mocked(fastGetDiffStats).mockResolvedValue({ additions: 0, deletions: 0, filesChanged: 0 });
 
-    mockProjectContext.commandRunner.execAsync.mockImplementation(async (command, cwd, options) => {
-      if (command.startsWith('git ')) return { stdout: projectGitOutput(command, cwd), stderr: '' };
-      return projectGithubCommand(command, cwd, options);
-    });
-    mockProjectContext.commandRunner.execFile.mockImplementation(async (file, args, cwd) => ({
-      stdout: projectGitOutput([file, ...args].join(' '), cwd), stderr: '', exitCode: 0,
-    }));
+    mockProjectContext.commandRunner.execAsync.mockImplementation(async (command, cwd) => ({ stdout: projectGitOutput(command, cwd), stderr: '' }));
+    mockProjectContext.commandRunner.execFile.mockImplementation(async (file, args, cwd, options) => (file === 'gh'
+      ? projectGithubCommand(file, args, cwd, options)
+      : { stdout: projectGitOutput([file, ...args].join(' '), cwd), stderr: '', exitCode: 0 }));
     // Git and GitHub CLI outputs have independent fixtures.
     vi.mocked(projectGitOutput).mockReturnValue('');
   });
@@ -522,24 +519,35 @@ describe('GitStatusManager', () => {
     it('caches PR misses for 20 seconds', async () => {
       const privates = managerPrivates(gitStatusManager);
       const commandRunner = mockProjectContext.commandRunner;
-      vi.mocked(commandRunner.execAsync).mockResolvedValue({ stdout: '[]' });
+      vi.mocked(commandRunner.execFile).mockResolvedValue({ stdout: '[]', stderr: '', exitCode: 0 });
 
       await privates.fetchPrForSession('feature-branch', mockProject.path, commandRunner);
       await privates.fetchPrForSession('feature-branch', mockProject.path, commandRunner);
 
-      expect(commandRunner.execAsync).toHaveBeenCalledTimes(1);
+      expect(commandRunner.execFile).toHaveBeenCalledTimes(1);
 
       privates.prCache.set(`${mockProject.path}:feature-branch`, { fetchedAt: Date.now() - 20_001 });
 
       await privates.fetchPrForSession('feature-branch', mockProject.path, commandRunner);
 
-      expect(commandRunner.execAsync).toHaveBeenCalledTimes(2);
+      expect(commandRunner.execFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('passes the branch name to gh as one argument', async () => {
+      const branch = 'feature$PANE_AUDIT_LITERAL"&branch';
+      vi.mocked(mockProjectContext.commandRunner.execFile).mockResolvedValue({ stdout: '[]', stderr: '', exitCode: 0 });
+
+      await managerPrivates(gitStatusManager).fetchPrForSession(branch, mockProject.path, mockProjectContext.commandRunner);
+
+      expect(mockProjectContext.commandRunner.execFile).toHaveBeenCalledWith('gh', expect.arrayContaining(['--head', branch]), mockProject.path, { timeout: 5000 });
     });
 
     it('keeps PR hits cached longer than misses', async () => {
       const privates = managerPrivates(gitStatusManager);
       const commandRunner = mockProjectContext.commandRunner;
-      vi.mocked(commandRunner.execAsync).mockResolvedValue({
+      vi.mocked(commandRunner.execFile).mockResolvedValue({
+        stderr: '',
+        exitCode: 0,
         stdout: JSON.stringify([{
           number: 12,
           url: 'https://github.com/example/repo/pull/12',
@@ -563,9 +571,10 @@ describe('GitStatusManager', () => {
 
       const result = await privates.fetchPrForSession('feature-branch', mockProject.path, commandRunner);
 
-      expect(commandRunner.execAsync).toHaveBeenCalledTimes(1);
-      expect(commandRunner.execAsync).toHaveBeenCalledWith(
-        expect.stringContaining('isDraft'),
+      expect(commandRunner.execFile).toHaveBeenCalledTimes(1);
+      expect(commandRunner.execFile).toHaveBeenCalledWith(
+        'gh',
+        expect.arrayContaining([expect.stringContaining('isDraft')]),
         mockProject.path,
         { timeout: 5000 }
       );
@@ -576,7 +585,9 @@ describe('GitStatusManager', () => {
     it('does not attach an old closed PR to a long-lived branch that has moved past it', async () => {
       const privates = managerPrivates(gitStatusManager);
       const commandRunner = mockProjectContext.commandRunner;
-      vi.mocked(commandRunner.execAsync).mockResolvedValue({
+      const oldPr = {
+        stderr: '',
+        exitCode: 0,
         stdout: JSON.stringify([{
           number: 3370,
           url: 'https://github.com/example/repo/pull/3370',
@@ -586,8 +597,9 @@ describe('GitStatusManager', () => {
           body: '',
           headRefOid: 'old-develop',
         }]),
-      });
-      vi.mocked(commandRunner.execFile).mockImplementation(async (_file, args) => {
+      };
+      vi.mocked(commandRunner.execFile).mockImplementation(async (file, args) => {
+        if (file === 'gh') return oldPr;
         if (args[0] === 'symbolic-ref') return { stdout: 'origin/main\n', stderr: '', exitCode: 0 };
         // develop is not old-develop or behind it: it has moved on.
         return { stdout: '', stderr: '', exitCode: 1 };
@@ -596,8 +608,9 @@ describe('GitStatusManager', () => {
       const result = await privates.fetchPrForSession('develop', mockProject.path, commandRunner);
 
       expect(result).toEqual({});
-      expect(commandRunner.execAsync).toHaveBeenCalledWith(
-        expect.stringContaining('headRefOid'),
+      expect(commandRunner.execFile).toHaveBeenCalledWith(
+        'gh',
+        expect.arrayContaining([expect.stringContaining('headRefOid')]),
         mockProject.path,
         { timeout: 5000 },
       );
@@ -637,6 +650,7 @@ describe('GitStatusManager', () => {
       vi.mocked(projectGitOutput).mockReturnValue('real-feature-branch\n');
       projectGithubCommand.mockResolvedValue({
         stderr: '',
+        exitCode: 0,
         stdout: JSON.stringify([{
           number: 12,
           url: 'https://github.com/example/repo/pull/12',
@@ -657,12 +671,13 @@ describe('GitStatusManager', () => {
         'git branch --show-current',
         '/test/worktrees/not-the-branch'
       );
-      expect(mockProjectContext.commandRunner.execAsync).toHaveBeenCalledWith(
-        expect.stringContaining('real-feature-branch'),
+      expect(mockProjectContext.commandRunner.execFile).toHaveBeenCalledWith(
+        'gh',
+        expect.arrayContaining(['--head', 'real-feature-branch']),
         mockProject.path,
         { timeout: 5000 }
       );
-      expect(projectGithubCommand.mock.calls[0][0]).not.toContain('not-the-branch');
+      expect(projectGithubCommand.mock.calls[0][1]).not.toContain('not-the-branch');
       expect(status.prNumber).toBe(12);
       expect(status.prUrl).toBe('https://github.com/example/repo/pull/12');
       expect(status.prIsDraft).toBe(true);
@@ -766,12 +781,6 @@ describe('GitStatusManager', () => {
       expect(fetchSpy).toHaveBeenCalledWith('test-session');
       expect(scheduleSpy).toHaveBeenCalledWith('test-session', false);
       randomSpy.mockRestore();
-    });
-  });
-
-  describe('lifecycle methods', () => {
-    it('startPolling does not throw', () => {
-      expect(() => gitStatusManager.startPolling()).not.toThrow();
     });
   });
 

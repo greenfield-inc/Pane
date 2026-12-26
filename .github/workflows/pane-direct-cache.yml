@@ -1,0 +1,53 @@
+name: Pane Direct Cache
+
+# Builds the pane-direct helper on main for each target the pull request
+# package checks use (Windows ARM64 Build, Linux Package Build), so they find
+# it in the cache: a pull request reads main's caches, never another pull
+# request's. Each release changes package.json, so a helper GitHub evicted, or
+# one for a new Rust version, comes back with the next release. A target whose
+# helper is cached stops after the lookup.
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'direct/**'
+      - 'scripts/build-pane-direct.js'
+      - 'scripts/linux-glibc-compat.h'
+      - 'package.json'
+      - '.github/workflows/pane-direct-cache.yml'
+      - '.github/actions/pane-direct-cache/**'
+  workflow_dispatch:
+
+concurrency:
+  group: pane-direct-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: pane-direct (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The runners windows-arm64-build.yml and linux-package-build.yml use.
+        include:
+          - { target: win32-arm64, os: windows-2022 }
+          - { target: linux-x64, os: ubuntu-latest }
+          - { target: linux-arm64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Reuse the pane-direct helper
+        id: helper
+        uses: ./.github/actions/pane-direct-cache
+        with:
+          target: ${{ matrix.target }}
+      - name: Build the helper
+        if: steps.helper.outputs.cache-hit != 'true'
+        shell: bash
+        run: node scripts/build-pane-direct.js "${TARGET%-*}" "${TARGET##*-}"
+        env:
+          TARGET: ${{ matrix.target }}

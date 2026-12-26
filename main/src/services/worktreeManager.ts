@@ -334,7 +334,8 @@ export class WorktreeManager {
     return pathResolver.join(this.getProjectPaths(projectPath, worktreeFolder, pathResolver).baseDir, name);
   }
 
-  async createWorktree(projectPath: string, name: string, branch: string | undefined, baseBranch: string | undefined, worktreeFolder: string | undefined, pathResolver: PathResolver, commandRunner: CommandRunner): Promise<{ worktreePath: string; baseCommit: string; baseBranch: string }> {
+  /** With `detachedAt`, the worktree is on that commit and no branch. */
+  async createWorktree(projectPath: string, name: string, branch: string | undefined, baseBranch: string | undefined, worktreeFolder: string | undefined, pathResolver: PathResolver, commandRunner: CommandRunner, detachedAt?: string): Promise<{ worktreePath: string; baseCommit: string; baseBranch: string }> {
     return await withArchiveRepositoryLock(projectPath, commandRunner, () => withLock(`worktree-create-${projectPath}-${name}`, async () => {
 
       const worktreePath = this.getWorktreePath(projectPath, name, worktreeFolder, pathResolver);
@@ -418,7 +419,11 @@ export class WorktreeManager {
       let baseCommit: string;
       let actualBaseBranch: string;
 
-      if (branchExists) {
+      if (detachedAt) {
+        await commandRunner.execFile('git', ['worktree', 'add', '--detach', '--', worktreePath, detachedAt], projectPath, { timeout: 60000 });
+        baseCommit = detachedAt;
+        actualBaseBranch = baseBranch || 'HEAD';
+      } else if (branchExists) {
         // Use existing branch
         await commandRunner.execFile('git', ['worktree', 'add', '--', worktreePath, branchName], projectPath, { timeout: 60000 });
 
@@ -977,7 +982,7 @@ export class WorktreeManager {
 
         // Get files changed in both branches
         const { stdout: diffOutput } = await commandRunner.execFile(
-          'git', ['diff', '--name-only', `${base}...HEAD`, '--'],
+          'git', ['diff', '--name-only', '--end-of-options', `${base}...HEAD`, '--'],
           worktreePath
         );
         const ourFiles = diffOutput.trim().split('\n').filter(f => f);
@@ -1190,7 +1195,7 @@ export class WorktreeManager {
   /** Puts the Pane's commits on top of `start`, before main is touched. */
   private async rebaseForMerge(worktreePath: string, mainBranch: string, start: string, commandRunner: CommandRunner): Promise<void> {
     // A rebase drops merge commits, with any fix made inside one, so a branch that already merged `start` stays as it is.
-    const { stdout: merges } = await commandRunner.execFile('git', ['rev-list', '--merges', '--max-count=1', `${start}..HEAD`, '--'], worktreePath);
+    const { stdout: merges } = await commandRunner.execFile('git', ['rev-list', '--merges', '--max-count=1', '--end-of-options', `${start}..HEAD`, '--'], worktreePath);
     if (merges.trim() && await this.isAncestor(worktreePath, start, 'HEAD', commandRunner)) {
       const { stdout: changes } = await commandRunner.execFile('git', ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules'], worktreePath);
       if (changes.trim()) throw new Error('This Pane has changes that are not committed. Nothing was changed.\n\nNext: commit or stash them, then merge again.');
@@ -1249,7 +1254,7 @@ export class WorktreeManager {
         const base = await this.resolveMergeStart(projectPath, worktreePath, mainBranch, baseBranch, commandRunner);
 
         // Check if there are any changes to squash
-        const { stdout: commits, stderr: stderr3 } = await commandRunner.execFile('git', ['log', '--oneline', `${base}..HEAD`, '--'], worktreePath);
+        const { stdout: commits, stderr: stderr3 } = await commandRunner.execFile('git', ['log', '--oneline', '--end-of-options', `${base}..HEAD`, '--'], worktreePath);
         lastOutput = commits || stderr3 || '';
         if (!commits.trim()) {
           throw new Error(`No commits to squash. The branch is already up to date with ${mainBranch}.`);
@@ -1356,7 +1361,7 @@ export class WorktreeManager {
 
         // Check if there are any changes to merge
         const base = await this.resolveMergeStart(projectPath, worktreePath, mainBranch, baseBranch, commandRunner);
-        const { stdout: commits, stderr: stderr2 } = await commandRunner.execFile('git', ['log', '--oneline', `${base}..HEAD`, '--'], worktreePath);
+        const { stdout: commits, stderr: stderr2 } = await commandRunner.execFile('git', ['log', '--oneline', '--end-of-options', `${base}..HEAD`, '--'], worktreePath);
         lastOutput = commits || stderr2 || '';
         if (!commits.trim()) {
           throw new Error(`No commits to merge. The branch is already up to date with ${mainBranch}.`);

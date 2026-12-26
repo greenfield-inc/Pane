@@ -27,7 +27,8 @@ import { messageMenu } from './messageMenu';
 import type { ChatRow } from './chatRows';
 
 export interface ChatRowActions {
-  onToggleTurn: (turnId: string) => void;
+  /** Opens or closes a turn, by its ID, or a step, by its row's key. */
+  onToggle: (key: string) => void;
   /** Opens the phone's Diff view; a diff never renders in the thread by itself. */
   onViewDiff?: (path: string) => void;
   onOpenWorker?: (paneId: string) => void;
@@ -231,9 +232,8 @@ const STEP_ICONS = {
 } as const;
 const VERBS = { explore: ['Exploring', 'Explored'], edit: ['Edit', 'Edited'], run: ['Run', 'Ran'], think: ['Thinking', 'Thought'], other: ['Using', 'Used'] } as const;
 
-function StepLine({ group, actions }: { group: StepGroup; actions: ChatRowActions }) {
+function StepLine({ group, open, onToggle, actions }: { group: StepGroup; open: boolean; onToggle: () => void; actions: ChatRowActions }) {
   const theme = useTheme();
-  const [open, setOpen] = useState(false);
   const running = group.steps.some(step => step.status === 'pending' || step.status === 'in_progress');
   const failed = group.steps.some(step => step.status === 'failed');
   const single = group.steps.length === 1 ? group.steps[0] : undefined;
@@ -250,7 +250,7 @@ function StepLine({ group, actions }: { group: StepGroup; actions: ChatRowAction
     </View>;
   }
   return <View testID={`chat-step-${group.kind}`}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`${VERBS[group.kind][running ? 0 : 1]} ${label}`} accessibilityState={{ expanded: open }} disabled={!output && group.steps.length < 2} onPress={() => setOpen(!open)} style={styles.stepLine}>
+    <Pressable accessibilityRole="button" accessibilityLabel={`${VERBS[group.kind][running ? 0 : 1]} ${label}`} accessibilityState={{ expanded: open }} disabled={!output && group.steps.length < 2} onPress={onToggle} style={styles.stepLine}>
       <View style={styles.stepIcon}><Icon ios={failed ? 'xmark.circle' : icon.ios} android={failed ? 'cancel' : icon.android} size={15} color={failed ? theme.colors.danger : theme.chat.mutedForeground} /></View>
       <Text variant="subhead" style={[styles.verb, { color: theme.chat.foreground }]}>{VERBS[group.kind][running ? 0 : 1]}</Text>
       <Text variant="subhead" numberOfLines={1} style={[styles.stepLabel, { color: theme.chat.mutedForeground, fontFamily: group.kind === 'run' || group.kind === 'edit' ? monoFontFamily : undefined }]}>{label}</Text>
@@ -299,8 +299,8 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
     case 'time': return <Text testID="chat-turn-time" accessibilityLabel={row.full} variant="footnote" style={{ color: theme.chat.mutedForeground }}>{row.short}</Text>;
     case 'thought': return <Text variant="footnote" style={{ color: theme.chat.mutedForeground }} numberOfLines={3}>Thinking: {row.text}</Text>;
     case 'image': return <Image accessibilityLabel="Image from the agent" source={{ uri: `data:${row.mimeType};base64,${row.data}` }} style={styles.image} />;
-    case 'steps': return <StepLine group={row.group} actions={actions} />;
-    case 'fold': return <Pressable testID="chat-fold" accessibilityRole="button" accessibilityState={{ expanded: row.open }} disabled={!row.expandable} hitSlop={FOLD_SLOP} onPress={() => actions.onToggleTurn(row.turnId)} style={styles.fold}>
+    case 'steps': return <StepLine group={row.group} open={row.open} onToggle={() => actions.onToggle(row.key)} actions={actions} />;
+    case 'fold': return <Pressable testID="chat-fold" accessibilityRole="button" accessibilityState={{ expanded: row.open }} disabled={!row.expandable} hitSlop={FOLD_SLOP} onPress={() => actions.onToggle(row.turnId)} style={styles.fold}>
       {/* On the replies' left edge, and the same size whatever it shows, so the summary never shifts. */}
       <View style={styles.stepIcon}>{row.waiting
         ? <Icon ios="exclamationmark.shield" android="shield" size={15} color={theme.colors.warning} />

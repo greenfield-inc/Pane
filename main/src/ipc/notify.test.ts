@@ -1442,5 +1442,10 @@ describe('typeIntoLocalTab', () => {
     prompt('');
     expect(await send()).toBe('delivered');
     expect(submit).toHaveBeenCalledTimes(1);
+    // At rest, a paste marker may stand for this very text from an earlier try: nothing is typed after it.
+    vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue('idle');
+    prompt('[Pasted text #1 +3 lines]');
+    expect(await send()).toBe('busy');
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 });

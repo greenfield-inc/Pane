@@ -4,7 +4,6 @@ import path from 'node:path';
 // D-211: while a turn runs, Enter queues and Cmd/Ctrl+Enter sends now; queued messages can be
 // edited, removed or sent now; /clear starts a fresh conversation, asking first mid-turn.
 const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
-const shots = process.env.PANE_VERIFY_DIR;
 
 async function open(page: Page, query: string) {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
@@ -41,12 +40,36 @@ test('queued messages show in order and can be sent now, edited and removed', as
   await expect(rows.nth(1)).toContainText('Queued');
   await rows.nth(1).getByRole('button', { name: 'Send now' }).click();
   await rows.nth(0).getByRole('button', { name: 'Edit queued message' }).click();
-  const editor = page.getByRole('textbox', { name: 'Edit queued message' });
-  await editor.fill('Run the linter and the tests');
-  if (shots) await page.screenshot({ path: `${shots}/queue-editing-${test.info().project.name}.png` });
-  await editor.press('Enter');
+  // It leaves the queue, and its words are in the message box to change.
+  const box = page.locator('textarea[data-chat-composer]');
+  await expect(box).toHaveValue('Also run the linter before you push');
+  await expect(box).toBeFocused();
   await rows.nth(1).getByRole('button', { name: 'Remove from queue' }).click();
-  await expect.poll(() => calls(page)).toEqual(['sendNow:q2', 'edit:q1:Run the linter and the tests', 'unqueue:q2']);
+  await expect.poll(() => calls(page)).toEqual(['sendNow:q2', 'unqueue:q1', 'unqueue:q2']);
+});
+
+test('Edit pressed twice brings a queued message back once', async ({ page }) => {
+  await open(page, 'working=1&queue=1&width=640&send=slow');
+  const edit = page.getByRole('button', { name: 'Edit queued message' });
+  await edit.click();
+  await edit.click();
+  await page.evaluate(() => window.qaReleaseSend?.());
+  await expect(page.locator('textarea[data-chat-composer]')).toHaveValue('Also run the linter before you push');
+  expect(await calls(page)).toEqual(['unqueue:q1']);
+});
+
+test('Edit shows the words when the connection drops before anyone can say whether the message left the queue', async ({ page }) => {
+  await open(page, 'working=1&queue=1&width=640&send=lost');
+  await page.getByRole('button', { name: 'Edit queued message' }).click();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('Also run the linter before you push');
+  await expect(page.locator('textarea[data-chat-composer]')).toHaveValue('');
+  // They stay until the person closes them, also when the next thing works.
+  await page.getByRole('list', { name: 'Queued messages' }).getByRole('button', { name: 'Send now' }).click();
+  await expect.poll(() => calls(page)).toEqual(['unqueue:q1', 'sendNow:q1']);
+  await expect(alert).toContainText('Also run the linter before you push');
+  await alert.getByRole('button', { name: 'Close' }).click();
+  await expect(alert).toHaveCount(0);
 });
 
 test('/clear asks first while a turn runs, and never reaches the agent', async ({ page }) => {
@@ -67,14 +90,3 @@ test('a cleared conversation starts with its divider', async ({ page }) => {
   await open(page, 'cleared=1&width=640');
   await expect(page.getByRole('separator').filter({ hasText: /^Cleared · / })).toBeVisible();
 });
-
-if (shots) for (const theme of ['light', 'dark']) {
-  test(`screenshots: queue, Send now and the /clear divider (${theme})`, async ({ page }) => {
-    await open(page, `working=1&queue=2&cleared=1&width=${test.info().project.name === 'phone' ? 360 : 640}&theme=${theme}`);
-    await page.screenshot({ path: `${shots}/queue-${theme}-${test.info().project.name}.png` });
-    const input = page.getByRole('textbox', { name: 'Message Claude' });
-    await input.fill('/clear');
-    await input.press('Enter');
-    await page.screenshot({ path: `${shots}/clear-confirm-${theme}-${test.info().project.name}.png` });
-  });
-}

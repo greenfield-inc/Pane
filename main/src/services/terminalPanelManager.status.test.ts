@@ -64,7 +64,8 @@ interface StatusAccess {
   sendInitialInputOnce(panelId: string): void;
   holdInitialInput(panelId: string): void;
   getProcessCwd(pid: number): Promise<string>;
-  listShellPrograms(shellPid: number): Promise<number[]>;
+  listShellPrograms(shellPid: number, timeoutMs?: number): Promise<number[]>;
+  readForegroundMembers(shellPid: number): Promise<{ pgid: number; members: string[] } | undefined>;
   endStaleProgramRecordsOnWindows(terminal: TerminalFixture['terminal']): void;
   scheduleAfterShellPrompt(pty: ResumeTerminal['pty'], callback: () => void): void;
   takeProgramResume(panel: ToolPanel, terminal: ResumeTerminal, shellType: string, use: boolean): Promise<string | undefined>;
@@ -572,6 +573,8 @@ describe('terminal status events', () => {
       const fixture = attach();
       fixture.terminal.agentType = undefined;
       fixture.terminal.pty.process = 'node';
+      // The wrapper runs. Windows' real process list can take longer than these tests wait.
+      access.listShellPrograms = async () => [77];
       access.holdInitialInput('p');
       return fixture;
     }
@@ -856,6 +859,34 @@ describe('program status reports (OSC 7501)', () => {
     expect(readGroup).toHaveBeenCalledTimes(2);
   });
 
+  it("doesn't count an agent that only started as one that worked (#1028)", async () => {
+    const fixture = attach('codex');
+    vi.setSystemTime(20_000);
+    fixture.data('│ model:     loading   /model to change │\r\n› Ask Codex to do anything\r\n');
+    await pollAgentStatus();
+    expect(statuses().at(-1)).toMatchObject({ state: 'working', reason: 'startup_loading' });
+    fixture.data('\x1b[2J\x1b[H│ model:     gpt-5.5 high   /model to change │\r\n\r\n› Ask Codex to do anything\r\n');
+    vi.setSystemTime(60_000);
+    await pollAgentStatus();
+    vi.setSystemTime(80_000);
+    await pollAgentStatus();
+    expect(statuses().at(-1)).toMatchObject({ state: 'idle', workedVisibly: false });
+  });
+
+  it("doesn't count a Cursor tab that only loaded an old chat as one that worked (#1028)", async () => {
+    const fixture = attach('cursor');
+    vi.setSystemTime(20_000);
+    fixture.data('  ⠀⠞ Loading conversation\r\n  → Add a follow-up\r\n');
+    await pollAgentStatus();
+    expect(statuses().at(-1)).toMatchObject({ state: 'working', reason: 'loading_conversation' });
+    fixture.data('\x1b[2J\x1b[H  → Add a follow-up\r\n  /repo/path | Gemini 3.5 Flash\r\n');
+    vi.setSystemTime(60_000);
+    await pollAgentStatus();
+    vi.setSystemTime(80_000);
+    await pollAgentStatus();
+    expect(statuses().at(-1)).toMatchObject({ state: 'idle', workedVisibly: false });
+  });
+
   it("doesn't count the next ordinary command after a done report as another finish", async () => {
     const fixture = attach();
     fixture.terminal.agentType = undefined;
@@ -1045,9 +1076,58 @@ describe('program status reports (OSC 7501)', () => {
     expect((await claude.terminal.screenEmulator.refresh()).programStatus).toBeNull();
   });
 
+  it('where the foreground can\'t be read, an agent seems at its prompt only while its input box shows and it hasn\'t quit', async () => {
+    let quit = false;
+    access.listShellPrograms = async () => quit ? [] : [4242];
+    const fixture = attach('claude');
+    const shellPid = fixture.terminal.pty.pid;
+    access.readForegroundMembers = async () => quit ? { pgid: shellPid, members: ['zsh'] } : { pgid: shellPid + 1, members: ['/opt/tools/claude'] };
+    const box = '─'.repeat(40);
+    fixture.data(`\x1b[2J\x1b[H${box}\r\n❯ \r\n${box}\r\n  ? for shortcuts`);
+    await pollAgentStatus();
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+
+    // Claude quit, and its last frame is still on screen.
+    quit = true;
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(false);
+    if (process.platform === 'win32') {
+      // One empty process list isn't proof: a busy PC gave one while the agent was running.
+      const lists = [[], [4242]];
+      access.listShellPrograms = async () => lists.shift() ?? [];
+      expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+      expect(await manager.seemsAtAgentPrompt('p')).toBe(false);
+      // An agent that a script started in Git Bash isn't listed under its shell, nor is a WSL tab's.
+      Object.assign(fixture.terminal, { shellProcessName: 'bash' });
+      expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+      Object.assign(fixture.terminal, { shellProcessName: undefined, isWSL: true });
+      expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+    }
+    quit = false;
+    fixture.data('\x1b[2J\x1b[Huser@pc:~/repo$ ');
+    await pollAgentStatus();
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(false);
+  });
+
+  // "No agent" would fail a trigger's run; the send itself waits until that text is gone.
+  it.each([
+    ['empty', '› \x1b[2mAsk Codex to do anything\x1b[0m'],
+    ['holding the person\'s unsent text', '› tidy the readme and'],
+  ])('Codex still seems at its prompt with its input box %s', async (_name, composer) => {
+    let quit = false;
+    access.listShellPrograms = async () => quit ? [] : [4242];
+    const fixture = attach('codex');
+    const shellPid = fixture.terminal.pty.pid;
+    access.readForegroundMembers = async () => quit ? { pgid: shellPid, members: ['zsh'] } : { pgid: shellPid + 1, members: ['/opt/tools/codex'] };
+    fixture.data(`\x1b[2J\x1b[H${composer}\r\n\r\n  gpt-5.1-codex · ~/repo`);
+    await pollAgentStatus();
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(true);
+    quit = true;
+    expect(await manager.seemsAtAgentPrompt('p')).toBe(false);
+  });
+
   it('on Windows, ends a running record once the shell is running nothing', async () => {
-    let descendants = [4242];
-    const listed = vi.fn(async () => descendants);
+    let programs = [999_999_999]; // no process has this pid, so each look lists the processes
+    const listed = vi.fn(async () => programs);
     access.listShellPrograms = listed;
     const fixture = attach();
     fixture.terminal.agentType = undefined;
@@ -1063,10 +1143,63 @@ describe('program status reports (OSC 7501)', () => {
     expect((await fixture.terminal.screenEmulator.refresh()).programStatus?.state).toBe('working');
 
     // The program is gone: nothing runs under the shell any more.
-    descendants = [];
+    programs = [];
     vi.setSystemTime(80_000);
     access.endStaleProgramRecordsOnWindows(fixture.terminal);
     await vi.waitFor(() => expect(listed).toHaveBeenCalledTimes(2));
+    await vi.waitFor(async () => expect((await fixture.terminal.screenEmulator.refresh()).programStatus).toBeNull());
+  });
+
+  it('on Windows, does not list processes again while the programs it saw under the shell live', async () => {
+    // This test's own process stands for a program that keeps running, and no process has the other pid.
+    const listed = vi.fn(async () => [process.pid]).mockResolvedValueOnce([process.pid, 999_999_999]);
+    access.listShellPrograms = listed;
+    const fixture = attach();
+    fixture.terminal.agentType = undefined;
+    fixture.data('\x1b]7501;state=idle:app=claude-code\x1b\\');
+    await fixture.terminal.screenEmulator.refresh();
+    access.endStaleProgramRecordsOnWindows(fixture.terminal);
+    const start = 40_000;
+    for (let at = start; at < start + 9 * 60_000; at += 5_000) {
+      vi.setSystemTime(at);
+      access.endStaleProgramRecordsOnWindows(fixture.terminal);
+      await Promise.resolve();
+    }
+    // One of the two was gone, so the second look listed again. Then the one left answered.
+    expect(listed).toHaveBeenCalledTimes(2);
+
+    // Another process can hold the pid by now, so one list settles it.
+    vi.setSystemTime(start + 11 * 60_000);
+    access.endStaleProgramRecordsOnWindows(fixture.terminal);
+    await vi.waitFor(() => expect(listed).toHaveBeenCalledTimes(3));
+    expect((await fixture.terminal.screenEmulator.refresh()).programStatus?.state).toBe('idle');
+  });
+
+  it('on Windows, keeps the record when the tab printed while the processes were listed', async () => {
+    let answer: (programs: number[]) => void = () => undefined;
+    const listed = vi.fn(() => new Promise<number[]>(resolve => { answer = resolve; }));
+    access.listShellPrograms = listed;
+    const fixture = attach();
+    fixture.terminal.agentType = undefined;
+    fixture.data('\x1b]7501;state=working:app=deploy\x1b\\');
+    await fixture.terminal.screenEmulator.refresh();
+    access.endStaleProgramRecordsOnWindows(fixture.terminal);
+    vi.setSystemTime(40_000);
+    access.endStaleProgramRecordsOnWindows(fixture.terminal);
+    expect(listed).toHaveBeenCalledTimes(1);
+
+    // A program started after the list was read reports before the list arrives.
+    vi.setSystemTime(41_000);
+    fixture.data('\x1b]7501;state=working:app=deploy\x1b\\');
+    answer([]);
+    await Promise.resolve();
+    expect((await fixture.terminal.screenEmulator.refresh()).programStatus?.state).toBe('working');
+
+    // Quiet again and still nothing under the shell: now it ends.
+    vi.setSystemTime(60_000);
+    access.endStaleProgramRecordsOnWindows(fixture.terminal);
+    await vi.waitFor(() => expect(listed).toHaveBeenCalledTimes(2));
+    answer([]);
     await vi.waitFor(async () => expect((await fixture.terminal.screenEmulator.refresh()).programStatus).toBeNull());
   });
 

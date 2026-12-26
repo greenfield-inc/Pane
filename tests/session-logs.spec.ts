@@ -25,9 +25,9 @@ test('keeps live log history bounded while following the newest output', async (
       window.$RefreshSig$ = () => type => type;
       window.__vite_plugin_react_preamble_installed__ = true;
       window.electronAPI = {
-        sessions: { getLogs: async () => ({ success: true, data: [] }) },
+        sessions: { getLogs: async () => ({ success: true, data: window.savedLogs ?? [] }) },
         events: {
-          onSessionLog: callback => { window.emitLog = callback; return () => {}; },
+          onSessionLog: callback => { window.emitLog = callback; return () => { window.emitLog = undefined; }; },
           onSessionLogsCleared: callback => { window.clearLogs = callback; return () => {}; }
         }
       };
@@ -46,6 +46,7 @@ test('keeps live log history bounded while following the newest output', async (
   await expect(page.locator('.log-line')).toHaveCount(1000);
   await expect(page.locator('.log-line').first()).toHaveText('line 2');
   await expect(page.locator('.log-line').last()).toHaveText('line 1001');
+  const drawn = await page.locator('.log-line').last().evaluateHandle(line => line.firstChild);
   await page.evaluate(() => {
     // SAFETY: The isolated fixture supplies the preload event entry point.
     (window as typeof window & { emitLog: (data: FixtureLogEvent) => void }).emitLog({
@@ -54,6 +55,17 @@ test('keeps live log history bounded while following the newest output', async (
   });
   await expect(page.locator('.log-line').last()).toHaveText('line 1002');
   await expect(page.locator('.log-line').last()).toBeInViewport({ ratio: 1 });
+  // Dropping the oldest line leaves the others as they were drawn, text and all.
+  expect(await drawn.evaluate(text => text?.isConnected && text.textContent)).toBe('line 1001');
+  // Dropping a line costs style work that grows with the lines under its parent, so only few share one.
+  expect(await page.locator('.log-line').first().evaluate(line => line.parentElement?.childElementCount)).toBeLessThanOrEqual(100);
+  // Filtered and back, the lines are in the same order.
+  const lines = await page.locator('.log-line').allTextContents();
+  await page.getByPlaceholder('Filter logs...').fill('line 99');
+  await expect(page.locator('.log-line')).toHaveCount(11);
+  await page.getByPlaceholder('Filter logs...').fill('');
+  await expect(page.locator('.log-line')).toHaveCount(1000);
+  expect(await page.locator('.log-line').allTextContents()).toEqual(lines);
   await page.screenshot({ path: testInfo.outputPath('bounded-live-logs.png') });
 
   await page.evaluate(() => {
@@ -66,4 +78,19 @@ test('keeps live log history bounded while following the newest output', async (
   });
   await expect(page.locator('.log-line')).toHaveCount(1);
   expect(await page.locator('.log-line').textContent()).toBe('b'.repeat(600000));
+
+  // Out of view it follows no new lines but still hears that they were cleared; back in view it shows
+  // what the main process kept.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('show-logs', { detail: false })));
+  // SAFETY: The fixture page sets this entry point and removes it when the view stops listening.
+  await page.waitForFunction(() => (window as typeof window & { emitLog?: unknown }).emitLog === undefined);
+  // SAFETY: The fixture page keeps the callback that hears about cleared lines.
+  await page.evaluate(() => (window as typeof window & { clearLogs: (data: { sessionId: string }) => void }).clearLogs({ sessionId: 'logs-test' }));
+  await expect(page.locator('.log-line')).toHaveCount(0);
+  await page.evaluate(() => {
+    // SAFETY: The fixture page returns this list as what the main process kept.
+    (window as typeof window & { savedLogs: FixtureLogEvent['entry'][] }).savedLogs = [{ timestamp: '2026-01-01T00:00:00Z', level: 'info', message: 'printed meanwhile' }];
+    window.dispatchEvent(new CustomEvent('show-logs', { detail: true }));
+  });
+  await expect(page.locator('.log-line')).toHaveText(['printed meanwhile']);
 });

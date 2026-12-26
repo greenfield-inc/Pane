@@ -2,7 +2,7 @@ import { COMPACT_HEADLINE_MAX, COMPACT_SHORT_MAX, COMPACT_SUBHEAD_MAX, compactTe
 import type { NotifyQuestion } from '@shared/types/notify';
 import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
 
-import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePart, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
+import { buildAllMachinesList, missedWaiting, recentlyOpened, type MachineFeed, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
 import { homeSessions, railCounts, type SessionRow } from '@/features/home/homeSessions';
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
 
@@ -94,13 +94,18 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
 
   const waiting: WidgetQuestion[] = [
     ...asking.map(row => question(row, answering.has(row.machineKey) && !byKey.get(row.machineKey)?.readOnly)),
-    ...waitingInTerminal.map(row => terminalQuestion({ id: row.key, from: row.pane.name, asked: TERMINAL_WAIT, at: row.pane.activeAt, link: paneLink(row.machineKey, row.pane.id) })),
+    ...waitingInTerminal.map(row => terminalQuestion({ id: row.key, from: row.pane.name, asked: TERMINAL_WAIT, at: row.pane.activeAt, link: paneLink(row.machineKey, row.pane.id, row.pane.waitingTab) })),
   ];
 
   // Home's counts, and Ready for the widgets on builds from before Pinned replaced it.
   // Built once a refresh: the Live Activity's totals take the same rows, less the computers that didn't answer.
   const sessions = homeSessions(feeds).rows;
-  const counts = lost ? NO_COUNTS : { ...sessionCounts(list, sessions), ready: tilePanes(panes, 'ready').length };
+  const known = lost ? NO_COUNTS : { ...sessionCounts(list, sessions), ready: tilePanes(panes, 'ready').length };
+  // None is a count only when every computer answered with what waits on it. Else something may wait, and "All clear" would be a guess.
+  // One paired Read only never sends its questions here: Needs you counts what this phone is told.
+  const silent = computers.find(computer => !answering.has(computer.feed.key))?.feed;
+  const unheard = silent ?? computers.find(computer => missedWaiting(computer.feed))?.feed;
+  const counts = known.needs === 0 && unheard ? { ...known, needs: null } : known;
   // The Pane this phone opened last, pinned or not; and what any device opened lately, to fill the menu.
   const openedHere = panes.flatMap(row => {
     const at = onPhone[row.machineKey]?.[row.pane.id];
@@ -110,6 +115,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
   const openedLately = recentlyOpened(list.recent, onPhone).flatMap(row => (row.type === 'pane' && row.openedAt !== undefined ? [{ row: paneRow(row), at: row.openedAt }] : []));
   const pinnedRows = pinned.slice(0, ROWS).map(paneRow);
   const unreachable = lost ? { name: lost.name, since: lostSince, note: `Can't reach ${lost.name}. Showing ${lostSince}.` } : null;
+  const away = counts.needs === null && silent ? { name: silent.name, since: silent.offlineSince === undefined ? '' : clock(silent.offlineSince) } : null;
 
   return {
     version: WIDGET_SNAPSHOT_VERSION,
@@ -123,7 +129,7 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
     waiting: waiting.slice(0, QUESTIONS),
     working: tilePanes(panes, 'working').slice(0, ROWS).map(paneRow),
     ready: tilePanes(panes, 'ready').slice(0, ROWS).map(paneRow),
-    menu: buildHoldMenu({ state: 'ready', counts, lost: unreachable, waiting, lastOpened, pinned: pinnedRows, opened: openedLately, newOn, clock }),
+    menu: buildHoldMenu({ state: 'ready', counts, lost: unreachable ?? away, waiting, lastOpened, pinned: pinnedRows, opened: openedLately, newOn, clock }),
     lastOpened: lastOpened?.row ?? null,
     topPin: pinnedRows[0] ?? null,
     live: liveOf(list, answering, computers, paneRow, clock, sessions),
@@ -215,7 +221,7 @@ export function quickAnswers(item: Answerable): WidgetQuickAnswer[] {
 function question(row: WaitingRow, reachable: boolean): WidgetQuestion {
   if (row.type === 'permission') {
     // A permission request is answered on the Pane's own sheet, so it opens the Pane.
-    return terminalQuestion({ id: row.key, from: row.paneName, asked: `Allow ${row.request.toolName}?`, at: row.at, link: paneLink(row.machineKey, row.request.sessionId) });
+    return terminalQuestion({ id: row.key, from: row.paneName, asked: `Allow ${row.request.toolName}?`, at: row.at, link: paneLink(row.machineKey, row.request.sessionId, row.waitingTab) });
   }
   const { item } = row;
   // The small text (D-28): the agent's own, else cut down by the rules the desktop uses too. An
@@ -270,7 +276,7 @@ function machineLine(computer: WidgetComputer, { lost, needs, working, now, cloc
   else if (!reachable) label = 'Offline';
   else if (needs > 0) label = needs === 1 ? '1 needs you' : `${needs} need you`;
   // It answered, but not with everything its line is made from: "Idle" or a count would be a guess.
-  else if (LINE_PARTS.some(part => feed.snapshot?.missed?.includes(part))) label = 'Not up to date';
+  else if (missedWaiting(feed)) label = 'Not up to date';
   else if (working > 0) label = `${working} working`;
   return {
     key: feed.key,
@@ -307,9 +313,6 @@ function rowsOn(rows: readonly (RecentRow | WaitingRow)[], key: string): number 
   return rows.filter(row => row.machineKey === key).length;
 }
 
-/** The reads a computer's line is made from: its agents' statuses and what waits on the person. */
-const LINE_PARTS: readonly MachinePart[] = ['statuses', 'notify', 'permissions'];
-
 /**
  * A computer's feed without the lists whose read failed this time. Those hold its last answer
  * (allMachinesList.ts), and a question or a working agent from it may be long settled: the widgets
@@ -325,6 +328,6 @@ function answeredLists(feed: MachineFeed): MachineFeed {
   return { ...feed, snapshot };
 }
 
-function paneLink(machineKey: string, paneId: string): string {
-  return `pane://pane/${encodeURIComponent(paneId)}?host=${encodeURIComponent(machineKey)}`;
+function paneLink(machineKey: string, paneId: string, tab?: string): string {
+  return `pane://pane/${encodeURIComponent(paneId)}?host=${encodeURIComponent(machineKey)}${tab ? `&panel=${encodeURIComponent(tab)}` : ''}`;
 }

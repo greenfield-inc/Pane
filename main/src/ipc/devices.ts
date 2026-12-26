@@ -911,6 +911,9 @@ function registerDeviceTabChannels(ipcMain: Pick<IpcMain, 'handle'>, services: A
     if (!target || target.sessionId !== panel.sessionId || target.type !== 'terminal' || content === undefined) {
       throw new PaneError('ERR_DEVICE_STAGE_TARGET', 'That agent tab is gone from this Pane, so nothing was typed.', 'Open the agent tab again, then try once more.');
     }
+    if (terminalPanelManager.showsQuestion(target.id)) {
+      throw new PaneError('ERR_DEVICE_STAGE_QUESTION', 'The agent in that tab is asking a question or showing a menu, where typed text could pick an answer, so nothing was typed.', 'Answer it first, then try once more.');
+    }
     terminalPanelManager.writeToTerminal(target.id, stagedPromptText(content, terminalPanelManager.isBracketedPasteEnabled(target.id)));
     return true;
   }));

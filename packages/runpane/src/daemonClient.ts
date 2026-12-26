@@ -239,7 +239,11 @@ export const READ_ONLY_ACCESS_CODE = 'ERR_READ_ONLY_ACCESS';
 /** Another machine's Pane (see `runpane workspace`), with its routes in the order they are tried. */
 export interface RemoteDaemonTarget {
   machine: string;
+  /** What Pane here knows it by: the id it is saved under, or its MagicDNS name. */
+  id: string;
   routes: RemoteRoute[];
+  /** Pane here keeps its SSH tunnel, and Pane here is closed. */
+  needsPaneHere?: boolean;
 }
 
 /**
@@ -377,6 +381,11 @@ export function routedOtherMachine(): string | null {
   return routedTarget && !routedToSelf ? routedTarget.machine : null;
 }
 
+/** The id Pane here knows that machine by; its name can be another computer's too. */
+export function routedOtherMachineId(): string | null {
+  return routedTarget && !routedToSelf ? routedTarget.id : null;
+}
+
 /** A command that stays on the machine runpane runs on. */
 const HERE = '(?!(?:workspace (?!state\\b)|doctor\\b|update\\b|link\\b))';
 const SPOKEN_COMMAND = new RegExp(`\`runpane ${HERE}`, 'g');
@@ -441,6 +450,14 @@ export async function invokeRemoteDaemon<T>(
   const routes = remembered && target.routes.includes(remembered)
     ? [remembered, ...target.routes.filter((route) => route !== remembered)]
     : target.routes;
+  if (!routes.length && target.needsPaneHere) {
+    throw new PaneDaemonClientError(
+      `Pane on this computer keeps the SSH connection to ${target.machine}, and it is closed. Nothing was changed.`,
+      'ERR_WORKSPACE_UNREACHABLE',
+      false,
+      'Open Pane on this computer, then try again.',
+    );
+  }
   if (!routes.length) {
     throw new PaneDaemonClientError(
       `${target.machine} has no saved route, so runpane cannot reach it. Nothing was changed.`,

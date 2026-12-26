@@ -11,8 +11,13 @@ const SAMPLE_RATE = 16_000;
 const OPEN_TIMEOUT_MS = 8_000;
 /** Time for Deepgram to return the last words after `Finalize`. */
 const FINALIZE_WAIT_MS = 800;
-/** How long a released dictation waits for the computer's cleanup before sending the words as heard, as the phone does. */
-const CLEANUP_WAIT_MS = 90_000;
+/**
+ * How long a released dictation waits for the computer's cleanup before sending the words as heard.
+ * Shorter than the phone's: these words go straight to a terminal or a question, not into a box you check.
+ */
+const CLEANUP_WAIT_MS = 10_000;
+/** How long a recorded clip may take to become words. Later than this they could answer something else. */
+const TRANSCRIBE_WAIT_MS = 30_000;
 
 /** The voice setup a host reports in `remote:pwa-affordances`. */
 export interface HostVoice {
@@ -172,16 +177,23 @@ function streamFailure(name: string, error: LiveTranscript['error']): GlassesErr
   }
 }
 
-/** The computer's cleanup of `words`, or the words as heard when cleanup fails or takes too long. */
-async function cleanedUp(host: VoiceHost, words: string, durationMs: number): Promise<string> {
+/** What `work` resolves to, or null once `ms` pass. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const gaveUp = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), CLEANUP_WAIT_MS); });
+  const gaveUp = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); });
   try {
-    return (await Promise.race([host.finalizeStreaming(words, durationMs), gaveUp])) ?? words;
-  } catch {
-    return words;
+    return await Promise.race([work, gaveUp]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** The computer's cleanup of `words`, or the words as heard when cleanup fails or takes too long. */
+async function cleanedUp(host: VoiceHost, words: string, durationMs: number): Promise<string> {
+  try {
+    return (await within(host.finalizeStreaming(words, durationMs), CLEANUP_WAIT_MS)) ?? words;
+  } catch {
+    return words;
   }
 }
 
@@ -243,7 +255,9 @@ export function recordedDictation(host: VoiceHost, onPreview: (text: string) => 
       if (!chunks.length) return '';
       const wav = wavFile(chunks);
       chunks = [];
-      return host.transcribe(`data:audio/wav;base64,${base64(wav)}`, host.now() - startedAt);
+      const words = await within(host.transcribe(`data:audio/wav;base64,${base64(wav)}`, host.now() - startedAt), TRANSCRIBE_WAIT_MS);
+      if (words === null) throw new GlassesError('ERR_GLASSES_VOICE_LATE', `${host.name} took more than 30 s to turn your words into text, so nothing was sent.`, 'Hold to say it again.');
+      return words;
     },
     cancel() {
       chunks = [];

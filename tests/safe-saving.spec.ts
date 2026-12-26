@@ -8,7 +8,7 @@ import { TextFiles } from '../main/src/services/textFiles/textFiles';
 import type { TextWriteRequest } from '../shared/types/textFile';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
 import { bundleFixture } from './fixtures/bundle';
-import { emitRemoteHostEvent, openConnectedRemotePwa } from './remotePwaMock';
+import { emitRemoteHostEvent, openConnectedRemotePwa, reloadRemotePwa } from './remotePwaMock';
 import { expectNoAxeViolations } from './axeTest';
 
 // The real editor tab and the real saver, on a real file that a script also writes.
@@ -189,6 +189,22 @@ test('the phone saves unsaved text over a new connection to the same computer', 
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(onDisk).toContain('typed on the phone');
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+});
+
+test('text the phone did not save is gone once the page it disconnected on is loaded again', async ({ page }) => {
+  await openConnectedRemotePwa(page, { files: { 'app.ts': '' }, fileCommands: host });
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  await page.getByRole('button', { name: 'app.ts' }).click();
+  const box = page.getByRole('textbox', { name: 'app.ts' });
+  await expect(box).toHaveValue(/const line60 = 60;/u);
+  await typeOnLine(page, 2, 'const line2 = "typed on the phone";', 'app.ts');
+
+  await page.getByRole('button', { name: 'Disconnect' }).click();
+  await reloadRemotePwa(page);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  await page.getByRole('button', { name: 'app.ts' }).click();
+  await expect(box).toHaveValue(await onDisk());
 });
 
 test('the phone takes in a change to a nested file on a Windows computer, which names it with backslashes', async ({ page }) => {

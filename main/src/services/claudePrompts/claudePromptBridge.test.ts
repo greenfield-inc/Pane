@@ -25,10 +25,10 @@ const launchHooksSchema = boundary.object({
 type HookRequestHeaders = { 'content-type': string; 'X-Pane-Hook-Token'?: string };
 
 /** The bridge, a real Notify queue, and the hook Claude would call. */
-async function setup(listener: TabListener = tabListener) {
+async function setup({ listener = tabListener, onPrompt }: { listener?: TabListener; onPrompt?: () => void } = {}) {
   let enabled = true;
   const queue = new NotifyQueue({ settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [] });
-  const bridge = new ClaudePromptBridge({ queue, tab: () => ({ source, project: 'acme-web' }), enabled: () => enabled, hookTimeoutSeconds: 600, listener });
+  const bridge = new ClaudePromptBridge({ queue, tab: () => ({ source, project: 'acme-web' }), enabled: () => enabled, hookTimeoutSeconds: 600, listener, onPrompt });
   listeners.add(listener);
   await bridge.start();
   const hook = decodeBoundary(bridge.hookSettings('panel-1'), launchHooksSchema).hooks.PermissionRequest[0].hooks[0];
@@ -174,6 +174,26 @@ describe('ClaudePromptBridge', () => {
     expect(ctx.queue.snapshot().items[0]).toMatchObject({ state: 'answered', answerSummary: ANSWERED_IN_TERMINAL });
   });
 
+  it('keeps a new prompt open when an identical earlier call already finished', async () => {
+    const ctx = await setup();
+    bridge = ctx.bridge;
+    const transcript = path.join(mkdtempSync(path.join(os.tmpdir(), 'pane-claude-prompts-')), 's-1.jsonl');
+    const toolUse = (id: string) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input }] } });
+    const toolResult = (id: string) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: "The user doesn't want to proceed with this tool use." }] } });
+    // The same command already ran and finished before this prompt arrived.
+    writeFileSync(transcript, `${toolUse('toolu_old')}\n${toolResult('toolu_old')}\n`);
+    const response = ctx.call({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: input, transcript_path: transcript });
+    await ctx.waiting();
+    await new Promise(resolve => setTimeout(resolve, 1_200));
+    expect(ctx.queue.snapshot().queue).toHaveLength(1);
+    expect(ctx.queue.snapshot().items[0].state).toBe('waiting');
+
+    appendFileSync(transcript, `${toolUse('toolu_new')}\n${toolResult('toolu_new')}\n`);
+
+    expect(await (await response).json()).toEqual({});
+    expect(ctx.queue.snapshot().items[0]).toMatchObject({ state: 'answered', answerSummary: ANSWERED_IN_TERMINAL });
+  });
+
   it('notices Esc in the terminal when the transcript has lines over a megabyte', async () => {
     const ctx = await setup();
     bridge = ctx.bridge;
@@ -194,6 +214,22 @@ describe('ClaudePromptBridge', () => {
     expect(await (await response).json()).toEqual({});
     expect(ctx.queue.snapshot().items[0]).toMatchObject({ state: 'answered', answerSummary: ANSWERED_IN_TERMINAL });
   }, 10_000);
+
+  it('notices a terminal answer that lands before the transcript’s first read finishes', async () => {
+    const transcript = path.join(mkdtempSync(path.join(os.tmpdir(), 'pane-claude-prompts-')), 's-1.jsonl');
+    const toolUse = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_early', name: 'Bash', input }] } });
+    const toolResult = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_early', is_error: true, content: "The user doesn't want to proceed with this tool use." }] } });
+    writeFileSync(transcript, `${toolUse}\n`);
+    // Esc lands after the request records the transcript size, while its first read is in flight.
+    const ctx = await setup({ onPrompt: () => appendFileSync(transcript, `${toolResult}\n`) });
+    bridge = ctx.bridge;
+    // Only the first read can settle this: the poll never fires.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const response = ctx.call({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: input, transcript_path: transcript });
+
+    expect(await (await response).json()).toEqual({});
+    expect(ctx.queue.snapshot().items[0]).toMatchObject({ state: 'answered', answerSummary: ANSWERED_IN_TERMINAL });
+  });
 
   it('keeps the question, without answers, when Claude stops waiting on the hook; the terminal still settles it', async () => {
     const ctx = await setup();
@@ -306,7 +342,7 @@ describe('ClaudePromptBridge', () => {
     { label: 'missing', token: null, reason: 'missing-token' },
     { label: 'unknown or revoked', token: 'a-secret-that-is-not-live', reason: 'unknown-or-revoked-token' },
   ])('explains a $label hook token without logging it', async ({ token, reason }) => {
-    const ctx = await setup(new TabListener());
+    const ctx = await setup({ listener: new TabListener() });
     bridge = ctx.bridge;
     const warn = vi.mocked(console.warn);
     warn.mockClear();
@@ -323,7 +359,7 @@ describe('ClaudePromptBridge', () => {
   });
 
   it('treats an empty hook token header as absent in its refusal diagnostic', async () => {
-    const ctx = await setup(new TabListener());
+    const ctx = await setup({ listener: new TabListener() });
     bridge = ctx.bridge;
     const warn = vi.mocked(console.warn);
     warn.mockClear();
@@ -339,7 +375,7 @@ describe('ClaudePromptBridge', () => {
   });
 
   it('explains a live token issued for another purpose without logging it', async () => {
-    const ctx = await setup(new TabListener());
+    const ctx = await setup({ listener: new TabListener() });
     bridge = ctx.bridge;
     const token = ctx.listener.mint('panel-1', 'claude-check-back')!;
     const warn = vi.mocked(console.warn);
@@ -356,7 +392,7 @@ describe('ClaudePromptBridge', () => {
   });
 
   it('rate-limits repeated hook refusal diagnostics', async () => {
-    const ctx = await setup(new TabListener());
+    const ctx = await setup({ listener: new TabListener() });
     bridge = ctx.bridge;
     const warn = vi.mocked(console.warn);
     warn.mockClear();

@@ -33,6 +33,16 @@ export function getPlaywrightPreviewServer(port = getPlaywrightPort()) {
   };
 }
 
+/** Builds the renderer into frontend/dist, then serves it: for suites that start from the source alone. */
+export function getPlaywrightBuiltServer(port = getPlaywrightPort()) {
+  const preview = getPlaywrightPreviewServer(port);
+  return {
+    ...preview,
+    command: `pnpm --filter frontend exec vite build --logLevel error && ${preview.command}`,
+    timeout: 120 * 1000,
+  };
+}
+
 export function getPlaywrightServerEnv(
   port = getPlaywrightPort(),
   extraEnv: PlaywrightServerEnvironment = {},

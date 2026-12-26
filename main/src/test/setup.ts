@@ -7,6 +7,7 @@ import { afterAll, vi } from 'vitest';
 import type { ToolPanel } from '../../../shared/types/panels';
 import { guardFileState } from '../../../shared/testing/fileStateGuard';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { gitCeiling } from './gitCeiling';
 import { DEFAULT_WAIT_TIMEOUT_MS } from './waitTimeout';
 
 // Isolation is off (vitest.config.ts), so one worker runs many test files and
@@ -44,11 +45,17 @@ if (waitFor.name === 'waitFor') {
 // directory so a test run can never touch the developer's live ~/.pane.
 process.env.PANE_DIR = mkdtempSync(join(tmpdir(), 'pane-vitest-'));
 
+process.env.GIT_CEILING_DIRECTORIES = gitCeiling();
+
 // Voice and model provider keys fall back to these variables when config has
 // none, so a key in the developer's shell would change what tests observe.
 for (const name of ['OPENROUTER_API_KEY', 'DEEPGRAM_API_KEY', 'FAL_KEY']) {
   delete process.env[name];
 }
+
+// Analytics waits for the login shell to say whether DO_NOT_TRACK is set. A test that doesn't check that starts no shell.
+process.env.DO_NOT_TRACK = '0';
+delete process.env.RUNPANE_TELEMETRY_DISABLED;
 
 export const app = {
   getPath: vi.fn(() => '/mock/path'),

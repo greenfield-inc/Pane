@@ -151,13 +151,14 @@ they do not launch Electron or use a Pane data directory. Install Chromium with
 Vitest runs on Node and the app runs on Electron, so switch between them:
 
 ```bash
-npm rebuild better-sqlite3-multiple-ciphers   # before main unit tests
+pnpm rebuild better-sqlite3-multiple-ciphers  # before main unit tests
 pnpm electron:rebuild                         # before running the app again
 ```
 
-`pnpm run setup` leaves the module built for Electron, so run the `npm rebuild`
-before your first main test run. `pnpm dev` rebuilds for Electron only on its
-first run or after `package.json` changes; it doesn't notice an `npm rebuild`, so
+`pnpm run setup` leaves the module built for Electron, so run the `pnpm rebuild`
+before your first main test run. It downloads a ready build; `npm rebuild`
+often compiles one from source instead. `pnpm dev` rebuilds for Electron only on its
+first run or after `package.json` changes; it doesn't notice a `pnpm rebuild`, so
 run `pnpm electron:rebuild` yourself before starting the app again. A batch of
 main tests failing with `NODE_MODULE_VERSION` means the module is built for the
 wrong runtime, not that your change broke something.
@@ -206,7 +207,11 @@ To test approvals' timers without waiting, start a dev build with
 - Playwright tests live in `tests/*.spec.ts`. Install the browser once with
   `pnpm exec playwright install chromium`. `pnpm test:ci:minimal` runs the
   browser suite CI runs: every spec `playwright.ci.minimal.config.ts` lists,
-  with the chat composer specs at a desktop and a phone size.
+  with the chat composer specs at a desktop and a phone size. It builds the
+  renderer and runs the specs that open the app's own pages on that build
+  (`BROWSER_SPECS`). Specs that load a source module in the page (a `/@fs/`
+  fixture, a `/src/` store) run on Vite's dev server (`SOURCE_SPECS` and the
+  chat composer specs).
 - `playwright.ci.stabilizing.config.ts` (browser) and
   `playwright.ci.stabilizing-electron.config.ts` (Electron) list specs that CI
   runs and reports but `CI result` does not wait for, each with the reason in
@@ -222,14 +227,18 @@ To test approvals' timers without waiting, start a dev build with
   `playwright.ci.minimal.config.ts`, `playwright.chat-tabs.config.ts`, or the
   `NOT_IN_CI` list in `scripts/ci-test-inventory.mjs` with its reason.
 - The tests load the renderer from Vite in Chromium, with a mocked Electron API
-  (`tests/electronApiMock.ts`). `pnpm test:ci:minimal` starts Vite alone. To
+  (`tests/electronApiMock.ts`). `pnpm test:ci:minimal` starts Vite alone, on
+  `PLAYWRIGHT_PORT` (4521) and the port after it. To
   start Vite, `pnpm test` runs `pnpm electron-dev` on port
   `4521`, which also opens an Electron window against your data directory, so
   set `PANE_DIR` for the run. Don't run two Playwright commands on the
   same port at once: the second can attach to or kill the first one's server.
+  Two suites that build the renderer (`pnpm test:ci:minimal`, the WebGL and
+  stabilizing configs) can't run side by side in one worktree on any port: both
+  write `frontend/dist`.
   Use `PLAYWRIGHT_PORT` to separate them:
   ```bash
-  PANE_DIR=~/.pane_test PLAYWRIGHT_PORT=4522 pnpm test -- tests/smoke.spec.ts
+  PANE_DIR=~/.pane_test PLAYWRIGHT_PORT=4530 pnpm test -- tests/smoke.spec.ts
   ```
 - File editor/preview lifecycle regressions can also run without a dev app or
   daemon: `pnpm exec playwright test -c playwright.file-preview.config.ts`.
@@ -523,7 +532,7 @@ Thank you for contributing to Pane! 🎉
 `pnpm electron:rebuild` uses `--only better-sqlite3-multiple-ciphers` to avoid
 rebuilding unrelated transitive modules such as `msgpackr-extract`.
 `@lydell/node-pty` uses prebuilt N-API binaries and needs no Electron rebuild.
-The rebuild targets the host architecture. Use `npm rebuild
+The rebuild targets the host architecture. Use `pnpm rebuild
 better-sqlite3-multiple-ciphers` for Node tests, then `pnpm electron:rebuild`
 before running Electron again; only one ABI can be installed at a time.
 

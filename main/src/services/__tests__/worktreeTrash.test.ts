@@ -12,10 +12,13 @@ import { classifyWorktree, removeWorktreeViaTrash, sweepWorktreeTrash, waitForPe
 import { ArchiveProgressManager } from '../archiveProgressManager';
 
 const directories: string[] = [];
-/** `git [-c key=value]... worktree remove ...`: Pane passes core.longpaths ahead of the subcommand. */
+/**
+ * Git deleting the worktree's folder: `git -c core.longpaths=true worktree remove ...`. Dropping the
+ * record of a folder that is already gone is the same subcommand without the setting.
+ */
 const isWorktreeRemove = (file: string, args: readonly string[]): boolean => {
   const subcommand = args.indexOf('worktree');
-  return file === 'git' && subcommand !== -1 && args[subcommand + 1] === 'remove';
+  return file === 'git' && args[0] === '-c' && subcommand !== -1 && args[subcommand + 1] === 'remove';
 };
 
 const holders: ChildProcess[] = [];

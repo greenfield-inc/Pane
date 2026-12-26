@@ -6,6 +6,7 @@ import type { CommandRunner } from '../utils/commandRunner';
 import type { PathResolver } from '../utils/pathResolver';
 import { withTimeoutFallback } from '../utils/withTimeout';
 import { forceRemoveWorktree, stopFsmonitorDaemon } from './gitPerformanceConfig';
+import { forgetWorktree } from './gitPlumbingCommands';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 
 // Worktrees contain physical files, including dependencies' .asar archives.
@@ -51,8 +52,7 @@ const pendingDeletes = new Map<string, Promise<boolean>>();
  * `git worktree remove` deletes every file before returning, which takes
  * minutes for a large `node_modules`. Instead, the directory is renamed into
  * `<git-common-dir>/pane-trash/`, which is on the same filesystem as the
- * repository and so is instant, then `git worktree prune` drops git's record
- * of it and the files are deleted in the background. The branch is kept.
+ * repository and so is instant, then git's record of it is dropped and the files are deleted in the background. The branch is kept.
  *
  * Falls back to `git worktree remove --force` when the rename cannot work:
  * WSL projects, a path that is not a linked worktree of this repository, or a
@@ -88,10 +88,10 @@ export async function removeWorktreeViaTrash(
   // Register before anything else awaits so a concurrent sweep skips this entry.
   const deletion = trashed ? deleteTrashEntry(trashPath) : Promise.resolve(true);
   try {
-    await commandRunner.execFile('git', ['worktree', 'prune'], projectPath, { silent: true, timeout: GIT_TIMEOUT_MS });
+    await forgetWorktree(worktreePath, projectPath, commandRunner);
   } catch (error) {
-    // The worktree's directory is already gone, so git prunes the stale record on its next gc.
-    console.warn(`[WorktreeTrash] prune_failed projectPath=${JSON.stringify(projectPath)}:`, error);
+    // The worktree's directory is already gone, so git drops the stale record on its next gc.
+    console.warn(`[WorktreeTrash] forget_failed projectPath=${JSON.stringify(projectPath)}:`, error);
   }
   void sweepTrashRoot(trashRoot);
 
@@ -176,7 +176,7 @@ async function removeWithGit(
     return false;
   } catch (gitError) {
     // git removed the directory and failed on its own bookkeeping; the
-    // caller's `git worktree prune` finishes that.
+    // caller's `forgetWorktree` finishes that.
     if (!await exists(worktreePath)) return false;
     try {
       await renameWhileBusy(worktreePath, trashPath, busyRetryMs);

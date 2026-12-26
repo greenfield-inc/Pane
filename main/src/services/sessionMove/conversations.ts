@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { divergedCopy, fileDigest } from '../../../../packages/runpane/src/checkedCopy';
-import { locateNativeSession, nativeStoreRoot } from '../../../../packages/runpane/src/nativeSession';
+import { isFileStoreAgent, locateNativeSession, nativeStoreEnvs, nativeStoreRoot, type NativeSession } from '../../../../packages/runpane/src/nativeSession';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { claudeProjectDirName } from '../agentTranscript/claude';
 import { isSafePackagePath, type ConversationFile, type ConversationStore, type MoveConversation } from './manifest';
@@ -39,10 +39,44 @@ function walk(directory: string): string[] {
   });
 }
 
+/** Each copy of a conversation on this machine, with the root of the store it is in. A store with two is ambiguous and throws. */
+async function copiesHere(store: ConversationStore, id: string, cwd: string, env: NodeJS.ProcessEnv): Promise<Array<{ root: string; session: NativeSession }>> {
+  const copies: Array<{ root: string; session: NativeSession }> = [];
+  for (const candidate of nativeStoreEnvs(store, env)) {
+    const session = await locateNativeSession(store, id, cwd, candidate);
+    if (session) copies.push({ root: storeRootOf(store, candidate), session });
+  }
+  // Conversations only grow, so the longest copy is the newest.
+  return copies.sort((a, b) => b.session.files[0].bytes - a.session.files[0].bytes);
+}
+
+/**
+ * Puts a conversation in the store this launch reads, when a newer copy, or the only one, is in another
+ * of the agent's stores: a Session that moved here brings it to the agent's own store, and a Codex
+ * profile reads only its own. A copy there with history of its own stays.
+ */
+export async function bringConversation(agent: string, id: string, cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!isFileStoreAgent(agent)) return;
+  const root = storeRootOf(agent, env);
+  const [newest] = await copiesHere(agent, id, cwd, env);
+  if (!newest || newest.root === root) return;
+  const files = newest.session.files.map(file => ({ from: file.absolute, to: path.join(root, path.relative(newest.root, file.absolute)) }));
+  for (const { from, to } of files) {
+    if (!fs.existsSync(to)) continue;
+    const existing = await fileDigest(to);
+    if (divergedCopy(existing, (await fs.promises.stat(from)).size, (await fileDigest(from, existing.bytes)).sha256)) return;
+  }
+  for (const { from, to } of files) {
+    await fs.promises.mkdir(path.dirname(to), { recursive: true });
+    await fs.promises.copyFile(from, `${to}.pane-new`);
+    await fs.promises.rename(`${to}.pane-new`, to);
+  }
+}
+
 export async function locateConversation(store: ConversationStore, id: string, cwd: string, packagePrefix: string, env: NodeJS.ProcessEnv = process.env): Promise<LocatedConversation | undefined> {
-  const located = await locateNativeSession(store, id, cwd, env);
-  if (!located) return undefined;
-  const root = storeRootOf(store, env);
+  const [newest] = await copiesHere(store, id, cwd, env);
+  if (!newest) return undefined;
+  const { root, session: located } = newest;
   const files: ConversationFile[] = [];
   const sources = new Map<string, string>();
   const add = (absolute: string, scope: ConversationFile['scope'], relative: string) => {
@@ -164,6 +198,15 @@ export async function placeConversation(
     const incomingBytes = (await fs.promises.stat(incoming)).size;
     const prefix = await fileDigest(incoming, existingDigest.bytes);
     if (divergedCopy(existingDigest, incomingBytes, prefix.sha256)) diverged.push(current);
+  }
+  // A profile's own copy too: the tab would go on from that one.
+  for (const { root, session } of await copiesHere(conversation.store, conversation.id, cwd, env)) {
+    if (root === storeRootOf(conversation.store, env)) continue;
+    const incoming = conversation.files.find(file => file.scope === 'store' && file.relative === path.relative(root, session.files[0].absolute).split(path.sep).join('/'));
+    if (!incoming) continue;
+    const existingDigest = await fileDigest(session.files[0].absolute);
+    const source = packageFile(incoming.package);
+    if (divergedCopy(existingDigest, (await fs.promises.stat(source)).size, (await fileDigest(source, existingDigest.bytes)).sha256)) diverged.push(session.files[0].absolute);
   }
   if (diverged.length) {
     throw new PaneError('ERR_MOVE_CONVERSATION_DIVERGED',

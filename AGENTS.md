@@ -7,7 +7,7 @@ Canonical repo: `greenfield-inc/Pane` (`dcouple/Pane` redirects to it).
 
 - Run: `PANE_DIR=~/.pane_test pnpm dev`. Before a push: `pnpm check:fast`, plus
   any other tests your change touches.
-- Main tests: `npm rebuild better-sqlite3-multiple-ciphers`, then
+- Main tests: `pnpm rebuild better-sqlite3-multiple-ciphers`, then
   `pnpm --filter main exec vitest run` (plain `test` is watch mode), then
   `pnpm electron:rebuild` before starting the app again.
 - Playwright: `pnpm test:ci:minimal` serves the renderer from Vite alone;
