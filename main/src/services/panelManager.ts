@@ -196,6 +196,9 @@ class PanelManager {
         teammate: teammatePaneCaller() ?? request.metadata?.teammate,
       };
       
+      const shouldActivate = request.activate !== false;
+      if (shouldActivate && request.announceActivation && metadata.openPlacement === 'split') metadata.shownAt = new Date().toISOString();
+
       // Create panel object
       const panel: ToolPanel = {
         id: panelId,
@@ -215,7 +218,6 @@ class PanelManager {
         metadata: panel.metadata
       };
 
-      const shouldActivate = request.activate !== false;
       if (shouldActivate) {
         // Save to database and set as active in a single transaction
         databaseService.createPanelAndSetActive(panelRecord);
@@ -510,6 +512,9 @@ class PanelManager {
    */
   async setActivePanel(sessionId: string, panelId: string, placement?: PanelOpenPlacement): Promise<void> {
     await this.rememberActivePanel(sessionId, panelId);
+    // Before the request, so a client that follows it knows it has.
+    const panel = placement && this.getPanel(panelId);
+    if (panel) await this.updatePanel(panelId, { metadata: { ...panel.metadata, shownAt: placement === 'split' ? new Date().toISOString() : undefined } });
     this.announceActivation({ sessionId, panelId, placement });
   }
 

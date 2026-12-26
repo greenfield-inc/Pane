@@ -125,7 +125,7 @@ describe('Pane Chat skill bundle', () => {
     expect(text).not.toContain('## Clean up');
     expect(text).toContain('## Keep the Session tidy');
     expect(text).toContain('Keep one status document for this Session at `session/index.html` in the Session folder, and update it in place.');
-    expect(text).toContain('Link plans, PRs, mock-ups, reports and other pages from it instead of opening each one.');
+    expect(text).toContain('Open only the ones the person asked for, as soon as they are ready');
     expect(text).toContain('runpane panels close --panel <id> --yes --json');
     expect(text).toContain('runpane panes archive --pane <id> --dry-run --json');
     expect(text).toContain('runpane panes archive --session <S> --merged --closed --dry-run --json');

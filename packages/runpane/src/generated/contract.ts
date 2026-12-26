@@ -5738,7 +5738,7 @@ const CONTRACT_SECTION_13 = {
       "Usage:",
       "  runpane panels open [--pane <pane-id>] (--url <url>|--file <path>) [--title <title>] [--split|--tab] [--focus|--no-focus] [--source user|agent] --yes [--json]",
       "",
-      "Opens a tab inside a Pane (default: the Pane of the calling panel, from PANE_SESSION_ID). Use it to show the user an HTML page, plan, report, local dev server, or file beside the conversation. --url opens a browser tab (http, https, or file). --file opens a file inside the Pane worktree: files open in an editor tab with read-only previews for supported formats; HTML opens as editable source. Tabs open in split view beside the agent by default; --tab keeps them in the current group. An existing tab showing the same URL or file is reused. Never raises or focuses the Pane window.",
+      "Opens a tab inside a Pane (default: the Pane of the calling panel, from PANE_SESSION_ID). Use it to show the user an HTML page, plan, report, local dev server, or file beside the conversation. --url opens a browser tab (http, https, or file). --file opens a file inside the Pane worktree: files open in an editor tab with read-only previews for supported formats; HTML opens as editable source. Tabs open in split view beside the agent by default; --tab keeps them in the current group. When the user asks for a document, page or file, open it as soon as it is ready instead of only linking it, and never with --tab. An existing tab showing the same URL or file is reused. Never raises or focuses the Pane window.",
       "",
       "Options:",
       "  --pane <pane-id>              Pane to open the tab in; defaults to PANE_SESSION_ID.",
@@ -8822,7 +8822,7 @@ const CONTRACT_SECTION_13 = {
       "Usage:",
       "  python -m runpane panels open [--pane <pane-id>] (--url <url>|--file <path>) [--title <title>] [--split|--tab] [--focus|--no-focus] [--source user|agent] --yes [--json]",
       "",
-      "Opens a tab inside a Pane (default: the Pane of the calling panel, from PANE_SESSION_ID). Use it to show the user an HTML page, plan, report, local dev server, or file beside the conversation. --url opens a browser tab (http, https, or file). --file opens a file inside the Pane worktree: files open in an editor tab with read-only previews for supported formats; HTML opens as editable source. Tabs open in split view beside the agent by default; --tab keeps them in the current group. An existing tab showing the same URL or file is reused. Never raises or focuses the Pane window.",
+      "Opens a tab inside a Pane (default: the Pane of the calling panel, from PANE_SESSION_ID). Use it to show the user an HTML page, plan, report, local dev server, or file beside the conversation. --url opens a browser tab (http, https, or file). --file opens a file inside the Pane worktree: files open in an editor tab with read-only previews for supported formats; HTML opens as editable source. Tabs open in split view beside the agent by default; --tab keeps them in the current group. When the user asks for a document, page or file, open it as soon as it is ready instead of only linking it, and never with --tab. An existing tab showing the same URL or file is reused. Never raises or focuses the Pane window.",
       "",
       "Options:",
       "  --pane <pane-id>              Pane to open the tab in; defaults to PANE_SESSION_ID.",
@@ -18550,7 +18550,8 @@ const CONTRACT_SECTION_16 = {
         ]
       },
       "active": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "The Pane's last opened, selected or clicked tab. Not whether the page is on screen."
       },
       "reused": {
         "type": "boolean"
@@ -27517,7 +27518,7 @@ const CONTRACT_SECTION_17 = {
     "panels open": {
       "name": "panels open",
       "summary": "Open a URL or file as a browser/editor tab in a Pane, in split view beside the agent by default.",
-      "details": "Opens a tab inside a Pane (default: the Pane of the calling panel, from PANE_SESSION_ID). Use it to show the user an HTML page, plan, report, local dev server, or file beside the conversation. --url opens a browser tab (http, https, or file). --file opens a file inside the Pane worktree: files open in an editor tab with read-only previews for supported formats; HTML opens as editable source. Tabs open in split view beside the agent by default; --tab keeps them in the current group. An existing tab showing the same URL or file is reused. Never raises or focuses the Pane window.",
+      "details": "Opens a tab inside a Pane (default: the Pane of the calling panel, from PANE_SESSION_ID). Use it to show the user an HTML page, plan, report, local dev server, or file beside the conversation. --url opens a browser tab (http, https, or file). --file opens a file inside the Pane worktree: files open in an editor tab with read-only previews for supported formats; HTML opens as editable source. Tabs open in split view beside the agent by default; --tab keeps them in the current group. When the user asks for a document, page or file, open it as soon as it is ready instead of only linking it, and never with --tab. An existing tab showing the same URL or file is reused. Never raises or focuses the Pane window.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -27596,6 +27597,7 @@ const CONTRACT_SECTION_17 = {
         "Write plans and reports as self-contained HTML files. Use --url with a file URL to render a page in a live browser, or --file to open its editable source; reopening the same target reuses its tab.",
         "When the user views Pane from another computer, a file page loads only files in its own folder and the folders inside it. Keep the page's CSS, scripts and images there, put them inline, or serve the folder over HTTP and open its localhost URL. Give file URLs as the host sees them, not as the other computer would.",
         "Opening a tab does not steal window focus; use `panes focus` only on explicit user request.",
+        "`active` is one tab per Pane, the last one opened, selected or clicked into. It turns false when the user clicks in the chat, though the page may still be in full view, so it never tells you what is on screen; Pane can't tell you that.",
         "With `--source agent`, Pane records this tab as opened by an agent (and by the calling tab from PANE_PANEL_ID), so `panels close` can close it later."
       ]
     },

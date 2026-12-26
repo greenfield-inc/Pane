@@ -2948,19 +2948,21 @@ URL for a live browser tab. `--url` also takes a pane:// link to a tab
 --pane <id> --panel <id>` prints): it opens nothing new, brings that tab
 forward in its own Pane, and needs no `--pane`. By default the tab opens in split view:
 the first one splits the stage to the right of the conversation, and later ones
-join that side group as tabs. A page opened while you are looking at another
-Session or Pane is in that side group when you come back, without taking focus
-from the tab you left showing; tabs you have already arranged stay where you put
-them.
+join that side group as tabs. The page is the selected tab there, the side opens
+if you had closed it, and typing stays where it was. A page opened while you are
+looking at another Session or Pane shows the same way when you come back; with
+`--no-focus` it waits behind the tab you left showing. Tabs you have arranged stay
+where you put them until an agent opens that page again.
 `--tab` opens it as a plain tab instead. Reopening the same file or URL reuses
-and reloads its tab; without `--tab`, a reopened tab that sits in the
-conversation's group moves to the side group. This works the same in Sessions
-and in worktree Panes.
+and reloads its tab; without `--tab`, a reopened tab that is anywhere else moves to
+the right side. This works the same in Sessions and in worktree Panes. An approval
+lying over the right side stays there; the page is under it.
 
 Generated Session instructions ask the orchestrator to write plans, reports, and
 other documents as self-contained HTML files in its Session folder and link them
 from one status document. It opens one with `--url` (rendered) or `--file`
-(source) only when the person needs to look at it now; see
+(source) beside the chat, never with `--tab`, as soon as it is ready when the person
+asked for it, and only links the others; see
 [Keeping a Session tidy](#keeping-a-session-tidy).
 Opening a Session never submits a prompt or starts work just to write
 a document.

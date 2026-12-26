@@ -1234,7 +1234,8 @@ def run_panels_open(parsed: Any) -> int:
     else:
         target = result.get("url") or result.get("filePath") or result.get("title")
         action = "Reused" if result.get("reused") else "Opened"
-        print(f"{action} {result.get('type')} panel {result.get('panelId')} in pane {result.get('paneId')} ({result.get('placement')}): {target}")
+        selected = "not selected" if parsed.no_focus else "selected"
+        print(f"{action} {result.get('type')} panel {result.get('panelId')} in pane {result.get('paneId')} ({result.get('placement')}, {selected}; Pane can't tell whether it is on screen): {target}")
     return 0
 
 
