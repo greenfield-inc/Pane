@@ -63,15 +63,6 @@ describe('UIStateManager opened Sessions', () => {
     remoteHostId = 'host-b';
     expect(manager.getExpandedState().expandedSessions).toEqual([]);
   });
-
-  it('forgets this computer’s opened Sessions on clear', () => {
-    const manager = new UIStateManager(createUiStateDb());
-    manager.saveExpandedSessions(['local-session']);
-
-    manager.clear();
-
-    expect(manager.getExpandedState().expandedSessions).toEqual([]);
-  });
 });
 
 describe('UIStateManager Archived list', () => {

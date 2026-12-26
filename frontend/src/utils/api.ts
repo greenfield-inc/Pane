@@ -317,9 +317,6 @@ export class API {
     },
   };
 
-  // Prompts
-  static prompts = bridged('prompts', 'getAll', 'getByPromptId');
-
   // Dialog
   static dialog = bridged('dialog', 'openFile', 'openDirectory');
 
@@ -365,5 +362,3 @@ export class API {
   static spotlight = bridged('spotlight', 'enable', 'disable', 'getStatus');
 }
 
-// Legacy support - removed as migration is complete
-// All HTTP API calls have been migrated to IPC via the API class

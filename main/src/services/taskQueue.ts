@@ -62,11 +62,6 @@ interface CreateSessionJob {
 
 export type SessionCreationJob = Job<CreateSessionJob, CreateSessionQueueResult>;
 
-interface ContinueSessionJob {
-  sessionId: string;
-  prompt: string;
-}
-
 /** Setup slots across the app; each runs file sync, a dependency install, and a build script. */
 const MAX_CONCURRENT_SETUPS = 2;
 /** A hung install must not hold a setup slot forever. */
@@ -140,11 +135,6 @@ function ordinal(position: number): string {
   return `${position}${suffix}`;
 }
 
-interface SendInputJob {
-  sessionId: string;
-  input: string;
-}
-
 export interface CreateSessionQueueResult {
   sessionId: string;
   /** Set for a Pane with its own worktree: the base it started from. */
@@ -163,8 +153,6 @@ const createSessionQueueResultSchema = boundary.object({
 
 export class TaskQueue {
   private sessionQueue: SimpleQueue<CreateSessionJob, CreateSessionQueueResult>;
-  private inputQueue: SimpleQueue<SendInputJob>;
-  private continueQueue: SimpleQueue<ContinueSessionJob>;
   // Lets a waiter learn the session id as soon as the session exists, so a
   // setup timeout can still report the created session.
   private readonly sessionCreatedListeners = new Map<string, (sessionId: string) => void>();
@@ -187,18 +175,7 @@ export class TaskQueue {
     console.log(`[TaskQueue] Platform: ${os.platform()}, Session concurrency: ${sessionConcurrency}`);
     
     this.sessionQueue = new SimpleQueue<CreateSessionJob, CreateSessionQueueResult>('session-creation', sessionConcurrency);
-    this.inputQueue = new SimpleQueue<SendInputJob>('session-input', 10);
-    this.continueQueue = new SimpleQueue<ContinueSessionJob>('session-continue', 10);
 
-    // Add event handlers for debugging
-    this.sessionQueue.on('active', (_job: { id: string | number }) => {
-      // Job active tracking removed - verbose debug logging
-    });
-    
-    this.sessionQueue.on('completed', (_job: SessionCreationJob, _result: CreateSessionQueueResult) => {
-      // Job completion tracking removed - verbose debug logging
-    });
-    
     this.sessionQueue.on('failed', (job: { id: string | number }, err: Error) => {
       console.error(`[TaskQueue] Job ${job.id} failed:`, err);
       this.sessionCreatedListeners.delete(String(job.id));
@@ -435,30 +412,6 @@ export class TaskQueue {
         }
         throw error;
       }
-    });
-
-    this.inputQueue.process(10, async (job) => {
-      const { sessionId, input } = job.data;
-      const { claudeCodeManager } = this.options;
-
-      // Use claudeCodeManager to send input directly (session-based)
-      claudeCodeManager.sendInput(sessionId, input);
-    });
-
-    this.continueQueue.process(10, async (job) => {
-      const { sessionId, prompt } = job.data;
-      const { sessionManager, claudeCodeManager } = this.options;
-
-      const session = await sessionManager.getSession(sessionId);
-      if (!session) {
-        throw new Error(`Session ${sessionId} not found`);
-      }
-
-      // Get conversation history using session-based method
-      const conversationHistory = await sessionManager.getConversationMessages(sessionId);
-
-      // Use claudeCodeManager to continue session directly (session-based)
-      await claudeCodeManager.continueSession(sessionId, session.worktreePath, prompt, conversationHistory);
     });
   }
 
@@ -941,47 +894,6 @@ export class TaskQueue {
     return Promise.all(jobs);
   }
 
-  async sendInput(sessionId: string, input: string): Promise<Job<SendInputJob, unknown>> {
-    return this.inputQueue.add({ sessionId, input });
-  }
-
-  async continueSession(sessionId: string, prompt: string): Promise<Job<ContinueSessionJob, unknown>> {
-    return this.continueQueue.add({ sessionId, prompt });
-  }
-
-  private async ensureUniqueSessionName(baseName: string, index?: number): Promise<string> {
-    const { sessionManager } = this.options;
-    const db = sessionManager.db;
-    
-    let candidateName = baseName;
-    
-    // Add index suffix if provided (for multiple sessions)
-    if (index !== undefined) {
-      candidateName = `${baseName}-${index + 1}`;
-    }
-    
-    // Check for existing sessions with this name (including archived)
-    let counter = 1;
-    let uniqueName = candidateName;
-    
-    while (true) {
-      // Check both active and archived sessions
-      if (!db.checkSessionNameExists(uniqueName)) {
-        break;
-      }
-      
-      // If we already have an index, increment after the index
-      if (index !== undefined) {
-        uniqueName = `${baseName}-${index + 1}-${counter}`;
-      } else {
-        uniqueName = `${baseName}-${counter}`;
-      }
-      counter++;
-    }
-    
-    return uniqueName;
-  }
-
   private async ensureUniqueNames(baseSessionName: string, baseWorktreeName: string, project: Project, index?: number, useWorktree = true, worktreeNameIsBranch = true): Promise<{ sessionName: string; worktreeName: string }> {
     const { sessionManager } = this.options;
     const db = sessionManager.db;
@@ -1036,7 +948,5 @@ export class TaskQueue {
 
   async close() {
     await this.sessionQueue.close();
-    await this.inputQueue.close();
-    await this.continueQueue.close();
   }
 }

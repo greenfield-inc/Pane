@@ -1813,17 +1813,6 @@ export function registerSessionHandlers(
     }
   });
 
-  // Debug handler to check table structure
-  ipcMain.handle('debug:get-table-structure', async (_event, tableName: 'folders' | 'sessions') => {
-    try {
-      const structure = databaseService.getTableStructure(tableName);
-      return { success: true, data: structure };
-    } catch (error) {
-      console.error('Failed to get table structure:', error);
-      return { success: false, error: 'Failed to get table structure' };
-    }
-  });
-
   commandRegistry.register('archive:get-progress', async () => {
     try {
       const data = archiveProgressManager?.getProgress() ?? { tasks: [], activeCount: 0, totalCount: 0 };

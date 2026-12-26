@@ -226,7 +226,6 @@ interface ElectronAPI {
   };
   
   // Basic app info
-  getAppVersion: () => Promise<string>;
   getPlatform: () => Promise<string>;
   isPackaged: () => Promise<boolean>;
 
@@ -465,10 +464,6 @@ interface ElectronAPI {
     // Prompt operations
     getPrompts: (sessionId: string) => Promise<IPCResponse>;
     
-    // Git merge operations
-    mergeMainToWorktree: (sessionId: string) => Promise<IPCResponse>;
-    mergeWorktreeToMain: (sessionId: string) => Promise<IPCResponse>;
-    
     // Git rebase operations
     rebaseMainIntoWorktree: (sessionId: string) => Promise<IPCResponse>;
     abortRebaseAndUseClaude: (sessionId: string) => Promise<IPCResponse>;
@@ -618,15 +613,8 @@ interface ElectronAPI {
     onHostStateChanged: (callback: (state: RemoteDaemonHostRuntimeState) => void) => () => void;
   };
 
-  // Prompts
-  prompts: {
-    getAll: () => Promise<IPCResponse>;
-    getByPromptId: (promptId: string) => Promise<IPCResponse>;
-  };
-
   // File operations
   file: {
-    listProject: (projectId: number, path?: string) => Promise<IPCResponse>;
     readProject: (projectId: number, filePath: string) => Promise<IPCResponse>;
     writeProject: (projectId: number, filePath: string, content: string) => Promise<IPCResponse>;
   };
@@ -655,7 +643,6 @@ interface ElectronAPI {
   uiState: {
     getExpanded: () => Promise<IPCResponse<{
       expandedProjects: number[];
-      expandedFolders: string[];
       sessionSortAscending: boolean;
       pinnedSectionExpanded: boolean;
       repositoriesSectionExpanded: boolean;
@@ -665,10 +652,7 @@ interface ElectronAPI {
       archivedSectionExpanded: boolean;
       expandedArchivedProjects: number[];
     }>>;
-    saveExpanded: (projectIds: number[], folderIds: string[]) => Promise<IPCResponse>;
     saveExpandedProjects: (projectIds: number[]) => Promise<IPCResponse>;
-    saveExpandedFolders: (folderIds: string[]) => Promise<IPCResponse>;
-    saveSessionSortAscending: (ascending: boolean) => Promise<IPCResponse>;
     saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean) => Promise<IPCResponse>;
     saveExpandedSessions: (sessionIds: string[]) => Promise<IPCResponse>;
     saveExpandedArchivedProjects: (projectIds: number[]) => Promise<IPCResponse>;
@@ -787,8 +771,6 @@ interface ElectronAPI {
     onTerminalFontUpdated: (callback: (data: { terminalFontFamily: string; terminalFontSize: number }) => void) => () => void;
     onNativeAppearanceUpdated: (callback: (data: { prefersDark: boolean }) => void) => () => void;
     onCustomThemeUpdated?: (callback: (state: import('../../../shared/types/customTheme').CustomThemeState) => void) => () => void;
-
-    removeAllListeners: (channel: string) => void;
   };
 
   // Panel operations
@@ -804,7 +786,6 @@ interface ElectronAPI {
     getJsonMessages: (panelId: string) => Promise<IPCResponse>;
     getPrompts: (panelId: string) => Promise<IPCResponse>;
     continue: (panelId: string, input: string, model?: string) => Promise<IPCResponse>;
-    stop: (panelId: string) => Promise<IPCResponse>;
     resizeTerminal: (panelId: string, cols: number, rows: number) => Promise<IPCResponse>;
     sendTerminalInput: (panelId: string, data: string) => Promise<IPCResponse>;
   };
@@ -813,36 +794,6 @@ interface ElectronAPI {
   logs: {
     runScript: (sessionId: string, command: string, cwd: string) => Promise<IPCResponse>;
     stopScript: (panelId: string) => Promise<IPCResponse>;
-    isRunning: (sessionId: string) => Promise<IPCResponse>;
-  };
-
-  // Debug utilities
-  debug: {
-    getTableStructure: (tableName: 'folders' | 'sessions') => Promise<IPCResponse<{
-      columns: Array<{
-        cid: number;
-        name: string;
-        type: string;
-        notnull: number;
-        dflt_value: string | number | boolean | null;
-        pk: number;
-      }>;
-      foreignKeys: Array<{
-        id: number;
-        seq: number;
-        table: string;
-        from: string;
-        to: string;
-        on_update: string;
-        on_delete: string;
-        match: string;
-      }>;
-      indexes: Array<{
-        name: string;
-        tbl_name: string;
-        sql: string;
-      }>;
-    }>>;
   };
 
   // Analytics tracking
@@ -856,26 +807,6 @@ interface ElectronAPI {
   // Onboarding
   onboarding: {
     detectEnvironment: () => Promise<IPCResponse<{ ghReady?: boolean }>>;
-    getGitHubAuthCommand: () => Promise<IPCResponse<{ command: string; reason: 'login' | 'refresh' | 'install-gh' | 'ready' }>>;
-    openGitHubAuthTerminal: () => Promise<IPCResponse<{
-      command: string;
-      reason: 'login' | 'refresh' | 'install-gh' | 'ready';
-      copied: boolean;
-      openedTerminal: boolean;
-      platform: NodeJS.Platform;
-    }>>;
-    startGitHubAuthTerminal: (cols?: number, rows?: number) => Promise<IPCResponse<{
-      terminalId: string;
-      command: string;
-      reason: 'login' | 'refresh' | 'install-gh' | 'ready';
-      cols: number;
-      rows: number;
-    }>>;
-    writeGitHubAuthTerminal: (terminalId: string, data: string) => Promise<IPCResponse>;
-    resizeGitHubAuthTerminal: (terminalId: string, cols: number, rows: number) => Promise<IPCResponse>;
-    killGitHubAuthTerminal: (terminalId: string) => Promise<IPCResponse>;
-    onGitHubAuthTerminalOutput: (callback: (data: { terminalId: string; data: string }) => void) => () => void;
-    onGitHubAuthTerminalExit: (callback: (data: { terminalId: string; exitCode: number; signal: number | null }) => void) => () => void;
     setupDefaultRepo: () => Promise<IPCResponse<import('../../../shared/types/onboarding').SampleRepoSetup>>;
     findRepos: () => Promise<IPCResponse<import('../../../shared/types/onboarding').HostRepos>>;
     findWslRepos: (distro: string) => Promise<IPCResponse<import('../../../shared/types/onboarding').WslRepos>>;
@@ -890,11 +821,6 @@ interface ElectronAPI {
     enable: (sessionId: string) => Promise<IPCResponse>;
     disable: (sessionId: string) => Promise<IPCResponse>;
     getStatus: (projectId: number) => Promise<IPCResponse>;
-  };
-
-  // Resource monitor
-  resourceMonitor: {
-    getSnapshot: () => Promise<IPCResponse>;
   };
 
   // Agent subscription usage

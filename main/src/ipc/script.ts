@@ -20,7 +20,6 @@ const DAEMON_SCRIPT_CHANNELS = [
   'sessions:resize-terminal',
   'logs:runScript',
   'logs:stopScript',
-  'logs:isRunning',
 ] as const;
 
 export function registerScriptHandlers(
@@ -319,16 +318,6 @@ export function registerScriptHandlers(
     } catch (error) {
       console.error('Failed to stop script in logs panel:', error);
       return { success: false, error: error instanceof Error ? error.message : 'Failed to stop script' };
-    }
-  });
-
-  commandRegistry.register('logs:isRunning', async (sessionId: string) => {
-    try {
-      const isRunning = await logsManager.isRunning(sessionId);
-      return { success: true, data: isRunning };
-    } catch (error) {
-      console.error('Failed to check if script is running:', error);
-      return { success: false, error: error instanceof Error ? error.message : 'Failed to check script status' };
     }
   });
 

@@ -21,8 +21,6 @@ import { registerUIStateHandlers } from './uiState';
 import { registerDashboardHandlers } from './dashboard';
 import { registerPanelHandlers } from './panels';
 import { registerTerminalPathHandlers } from './terminalPaths';
-import { registerEditorPanelHandlers } from './editorPanel';
-import { registerNimbalystHandlers } from './nimbalyst';
 import { registerSpotlightHandlers } from './spotlight';
 import { registerRemoteDaemonHandlers } from './remoteDaemon';
 import { registerRunpaneHandlers } from './runpane';
@@ -147,8 +145,6 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerDashboardHandlers(ipcMain, services);
   registerPanelHandlers(ipcMain, services, commandRegistry);
   registerTerminalPathHandlers(ipcMain, services, commandRegistry);
-  registerEditorPanelHandlers(ipcMain, services);
-  registerNimbalystHandlers(ipcMain, services);
   registerSpotlightHandlers(ipcMain, services);
   registerRemoteDaemonHandlers(ipcMain, services);
   registerWorkspaceAccessHandlers(ipcMain, services, commandRegistry);
