@@ -9,13 +9,14 @@ import { parseClaudeHookEvent, transcriptBlocks, type ClaudeHookEvent } from './
 import type { ClaudeSettings } from './claudeLaunchSettings';
 import { claudePromptQuestion, type ClaudePermissionDecision } from './claudePromptQuestion';
 import { readBody, tabListener, type TabListener } from '../tabListener';
+import { TabHookRefusals, type TabHookRefusal } from './hookRefusal';
 
 /** The bridge's routes on the tab listener. */
 const ROUTE_PREFIX = '/claude';
 /** PermissionRequest posts here and waits for an answer. */
-const PROMPT_PATH = '/claude/prompt';
+export const PROMPT_PATH = '/claude/prompt';
 /** Events that only tell Pane a prompt is over post here; Claude waits at most RELEASE_HOOK_TIMEOUT_SECONDS for each. */
-const RELEASE_PATH = '/claude/release';
+export const RELEASE_PATH = '/claude/release';
 const RELEASE_HOOK_TIMEOUT_SECONDS = 5;
 const TOKEN_HEADER = 'X-Pane-Hook-Token';
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -78,6 +79,7 @@ interface TranscriptWatch {
 
 /** What the endpoint answers a hook: a decision for a prompt, nothing otherwise. */
 type HookOutput = { hookSpecificOutput: { hookEventName: 'PermissionRequest'; decision: ClaudePermissionDecision } } | Record<string, never>;
+type HookResponse = HookOutput | TabHookRefusal;
 
 /**
  * Asks Claude's terminal prompts in Notify too. Each Claude tab Pane starts gets an http
@@ -89,6 +91,7 @@ type HookOutput = { hookSpecificOutput: { hookEventName: 'PermissionRequest'; de
 export class ClaudePromptBridge {
   private readonly waiting = new Map<string, WaitingPrompt>();
   private readonly listener: TabListener;
+  private readonly refusals = new TabHookRefusals('[Claude prompts]');
   private detach: Array<() => void> = [];
 
   constructor(private readonly options: ClaudePromptBridgeOptions) {
@@ -135,6 +138,11 @@ export class ClaudePromptBridge {
     };
   }
 
+  /** Whether this panel can still authenticate with the prompt-hook token its settings name. */
+  hasToken(panelId: string): boolean {
+    return this.listener.hasToken(panelId, 'claude-hook');
+  }
+
   /**
    * The tab's agent status, read from its screen. A tab that showed the dialog (`blocked`) and
    * then works or idles again was answered in its terminal; this is the first sign of it, before
@@ -160,14 +168,16 @@ export class ClaudePromptBridge {
   }
 
   private async serve(request: http.IncomingMessage, response: http.ServerResponse, path: string): Promise<void> {
-    const reply = (status: number, body: HookOutput) => {
+    const reply = (status: number, body: HookResponse) => {
       if (response.writableEnded || response.destroyed) return;
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(body));
     };
     if (request.method !== 'POST' || (path !== PROMPT_PATH && path !== RELEASE_PATH)) return reply(404, {});
-    const panelId = this.listener.owner(String(request.headers[TOKEN_HEADER.toLowerCase()] ?? ''), 'claude-hook');
-    if (!panelId) return reply(403, {});
+    const tokenHeader = request.headers[TOKEN_HEADER.toLowerCase()];
+    const authorization = this.listener.authenticate(tokenHeader === undefined ? undefined : String(tokenHeader), 'claude-hook');
+    if (!('panelId' in authorization)) return reply(403, this.refusals.refuse(request, path, tokenHeader, authorization, 'claude-hook'));
+    const panelId = authorization.panelId;
     // Release events fire on every tool call; with nothing waiting in this tab, their bodies go unread.
     if (path === RELEASE_PATH && ![...this.waiting.values()].some(prompt => prompt.panelId === panelId)) {
       request.resume();

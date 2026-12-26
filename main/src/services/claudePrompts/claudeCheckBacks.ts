@@ -3,9 +3,11 @@ import type http from 'http';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { readBody, tabListener, type TabListener } from '../tabListener';
 import { parseClaudeHookEvent } from './claudeHookEvent';
+import { TabHookRefusals, type TabHookRefusal } from './hookRefusal';
 import type { ClaudeSettings } from './claudeLaunchSettings';
 
-const ROUTE = '/check-back';
+/** Claude check-backs post here. */
+export const ROUTE = '/check-back';
 const TOKEN_HEADER = 'X-Pane-Hook-Token';
 const MAX_BODY_BYTES = 256 * 1024;
 const HOOK_TIMEOUT_SECONDS = 5;
@@ -17,6 +19,8 @@ const wakeupInputSchema = boundary.object({
   reason: boundary.optional(boundary.string),
   stop: boundary.optional(boundary.boolean),
 });
+
+type CheckBackResponse = Record<string, never> | TabHookRefusal;
 
 export interface ClaudeCheckBack {
   /** Epoch ms of the next check-back. */
@@ -34,6 +38,7 @@ export interface ClaudeCheckBack {
  */
 export class ClaudeCheckBacks extends EventEmitter {
   private readonly byPanel = new Map<string, ClaudeCheckBack>();
+  private readonly refusals = new TabHookRefusals('[Claude check-backs]');
   private detach: Array<() => void> = [];
 
   constructor(private readonly listener: TabListener = tabListener, private readonly now: () => number = Date.now) {
@@ -63,6 +68,17 @@ export class ClaudeCheckBacks extends EventEmitter {
     return { hooks: { PostToolUse: [{ matcher: CHECK_BACK_TOOL, hooks: [hook] }], SessionEnd: [{ hooks: [hook] }] } };
   }
 
+  /** Whether this panel still has a live check-back token. */
+  hasToken(panelId: string): boolean {
+    return this.listener.hasToken(panelId, 'claude-check-back');
+  }
+
+  /** Ends the tab's check-back token and forgets what it scheduled. */
+  forgetPanel(panelId: string): void {
+    this.listener.revoke(panelId, 'claude-check-back');
+    this.clear(panelId);
+  }
+
   /** The tab's next check-back, while it is still ahead. */
   of(panelId: string): ClaudeCheckBack | undefined {
     const checkBack = this.byPanel.get(panelId);
@@ -90,16 +106,17 @@ export class ClaudeCheckBacks extends EventEmitter {
   }
 
   private async serve(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
-    const reply = (status: number) => {
+    const reply = (status: number, body: CheckBackResponse = {}) => {
       if (response.writableEnded || response.destroyed) return;
       response.writeHead(status, { 'content-type': 'application/json' });
-      response.end('{}');
+      response.end(JSON.stringify(body));
     };
     if (request.method !== 'POST') return reply(404);
-    const panelId = this.listener.owner(String(request.headers[TOKEN_HEADER.toLowerCase()] ?? ''), 'claude-check-back');
-    if (!panelId) return reply(403);
+    const tokenHeader = request.headers[TOKEN_HEADER.toLowerCase()];
+    const authorization = this.listener.authenticate(tokenHeader === undefined ? undefined : String(tokenHeader), 'claude-check-back');
+    if (!('panelId' in authorization)) return reply(403, this.refusals.refuse(request, ROUTE, tokenHeader, authorization, 'claude-check-back'));
     const event = parseClaudeHookEvent(await readBody(request, MAX_BODY_BYTES).then(body => body.toString('utf8'), () => ''));
-    if (event) this.record(panelId, event);
+    if (event) this.record(authorization.panelId, event);
     reply(200);
   }
 }

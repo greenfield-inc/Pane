@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem } from '../../../../shared/types/notify';
 import { boundary, decodeBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { NotifyQueue } from '../notify/notifyQueue';
+import { tabListener, TabListener } from '../tabListener';
 import { ANSWERED_IN_TERMINAL, ClaudePromptBridge } from './claudePromptBridge';
 
 const source = { paneId: 'pane-1', panelId: 'panel-1', name: 'auth-refactor', agent: 'Claude' };
@@ -21,22 +22,29 @@ const launchHooksSchema = boundary.object({
     })),
   }),
 });
+type HookRequestHeaders = { 'content-type': string; 'X-Pane-Hook-Token'?: string };
 
 /** The bridge, a real Notify queue, and the hook Claude would call. */
-async function setup(onPrompt?: () => void) {
+async function setup({ listener = tabListener, onPrompt }: { listener?: TabListener; onPrompt?: () => void } = {}) {
   let enabled = true;
   const queue = new NotifyQueue({ settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [] });
-  const bridge = new ClaudePromptBridge({ queue, tab: () => ({ source, project: 'acme-web' }), enabled: () => enabled, hookTimeoutSeconds: 600, onPrompt });
+  const bridge = new ClaudePromptBridge({ queue, tab: () => ({ source, project: 'acme-web' }), enabled: () => enabled, hookTimeoutSeconds: 600, listener, onPrompt });
+  listeners.add(listener);
   await bridge.start();
   const hook = decodeBoundary(bridge.hookSettings('panel-1'), launchHooksSchema).hooks.PermissionRequest[0].hooks[0];
   /** POSTs one hook event as Claude does, to the URL Pane registered for it; resolves with the response. */
   const releaseUrl = decodeBoundary(bridge.hookSettings('panel-1'), releaseHooksSchema).hooks.Stop[0].hooks[0].url;
-  const call = (event: JsonObject, init: { token?: string; signal?: AbortSignal } = {}) => fetch(event.hook_event_name === 'PermissionRequest' ? hook.url : releaseUrl, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...(init.token === undefined ? hook.headers : { 'X-Pane-Hook-Token': init.token }) },
-    body: JSON.stringify({ session_id: 's-1', cwd: '/work/acme-web', ...event }),
-    signal: init.signal,
-  });
+  const call = (event: JsonObject, init: { token?: string | null; signal?: AbortSignal } = {}) => {
+    const headers: HookRequestHeaders = { 'content-type': 'application/json' };
+    if (init.token === undefined) Object.assign(headers, hook.headers);
+    else if (init.token !== null) headers['X-Pane-Hook-Token'] = init.token;
+    return fetch(event.hook_event_name === 'PermissionRequest' ? hook.url : releaseUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ session_id: 's-1', cwd: '/work/acme-web', ...event }),
+      signal: init.signal,
+    });
+  };
   const waiting = () => new Promise<NotifyItem>((resolve) => {
     const check = () => {
       const item = queue.snapshot().items.find(candidate => candidate.state === 'waiting');
@@ -44,13 +52,20 @@ async function setup(onPrompt?: () => void) {
     };
     check();
   });
-  return { queue, bridge, hook, call, waiting, turnOff: () => { enabled = false; } };
+  return { queue, bridge, hook, call, waiting, listener, turnOff: () => { enabled = false; } };
 }
+
+const listeners = new Set<TabListener>();
 
 describe('ClaudePromptBridge', () => {
   let bridge: ClaudePromptBridge | undefined;
   beforeEach(() => { bridge = undefined; });
-  afterEach(async () => { await bridge?.stop(); vi.useRealTimers(); });
+  afterEach(async () => {
+    await bridge?.stop();
+    for (const listener of listeners) if (listener !== tabListener) await listener.stop();
+    listeners.clear();
+    vi.useRealTimers();
+  });
 
   it("holds Claude's prompt as a Notify question and sends back the chosen answer", async () => {
     const ctx = await setup();
@@ -206,7 +221,7 @@ describe('ClaudePromptBridge', () => {
     const toolResult = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_early', is_error: true, content: "The user doesn't want to proceed with this tool use." }] } });
     writeFileSync(transcript, `${toolUse}\n`);
     // Esc lands after the request records the transcript size, while its first read is in flight.
-    const ctx = await setup(() => appendFileSync(transcript, `${toolResult}\n`));
+    const ctx = await setup({ onPrompt: () => appendFileSync(transcript, `${toolResult}\n`) });
     bridge = ctx.bridge;
     // Only the first read can settle this: the poll never fires.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -321,5 +336,72 @@ describe('ClaudePromptBridge', () => {
 
     ctx.bridge.forgetPanel('panel-1');
     expect((await ctx.call({ hook_event_name: 'Stop' })).status).toBe(403);
+  });
+
+  it.each([
+    { label: 'missing', token: null, reason: 'missing-token' },
+    { label: 'unknown or revoked', token: 'a-secret-that-is-not-live', reason: 'unknown-or-revoked-token' },
+  ])('explains a $label hook token without logging it', async ({ token, reason }) => {
+    const ctx = await setup({ listener: new TabListener() });
+    bridge = ctx.bridge;
+    const warn = vi.mocked(console.warn);
+    warn.mockClear();
+
+    const response = await ctx.call({ hook_event_name: 'Stop' }, { token });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: expect.stringMatching(/^CLAUDE_HOOK_/), reason, message: expect.any(String), next: expect.any(String) });
+    expect(warn).toHaveBeenCalledTimes(1);
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).toContain(reason);
+    expect(logged).toContain('/claude/release');
+    if (token) expect(logged).not.toContain(token);
+  });
+
+  it('treats an empty hook token header as absent in its refusal diagnostic', async () => {
+    const ctx = await setup({ listener: new TabListener() });
+    bridge = ctx.bridge;
+    const warn = vi.mocked(console.warn);
+    warn.mockClear();
+
+    const response = await ctx.call({ hook_event_name: 'Stop' }, { token: '' });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ reason: 'missing-token' });
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).toContain('\\"headerPresent\\":false');
+    expect(logged).toContain('\\"headerLength\\":0');
+    expect(logged).not.toContain('\\"headerPresent\\":true');
+  });
+
+  it('explains a live token issued for another purpose without logging it', async () => {
+    const ctx = await setup({ listener: new TabListener() });
+    bridge = ctx.bridge;
+    const token = ctx.listener.mint('panel-1', 'claude-check-back')!;
+    const warn = vi.mocked(console.warn);
+    warn.mockClear();
+
+    const response = await ctx.call({ hook_event_name: 'Stop' }, { token });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ reason: 'wrong-token-kind', actualKind: 'claude-check-back' });
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).toContain('wrong-token-kind');
+    expect(logged).toContain('claude-check-back');
+    expect(logged).not.toContain(token);
+  });
+
+  it('rate-limits repeated hook refusal diagnostics', async () => {
+    const ctx = await setup({ listener: new TabListener() });
+    bridge = ctx.bridge;
+    const warn = vi.mocked(console.warn);
+    warn.mockClear();
+
+    await ctx.call({ hook_event_name: 'Stop' }, { token: 'first-unknown-secret' });
+    await ctx.call({ hook_event_name: 'Stop' }, { token: 'second-unknown-secret' });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('first-unknown-secret');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('second-unknown-secret');
   });
 });
