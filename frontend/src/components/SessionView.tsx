@@ -72,7 +72,7 @@ import { agentIcon, getCliBrandIcon } from './ui/brandIconRegistry';
 import { useChatAgents } from '../stores/chatAgentsStore';
 import { menuChatAgents } from '../../../shared/chatAgentMenu';
 import { requestOpenSettings } from '../utils/openSettings';
-import { visibleAgentPresets } from '../utils/agentPresets';
+import { presetCommand, visibleAgentPresets } from '../utils/agentPresets';
 import type { Project } from '../types/project';
 import { devLog, renderLog } from '../utils/console';
 import { isChatTabsEnabled, isMissionControlEnabled, isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
@@ -1323,7 +1323,7 @@ export const SessionView = memo(() => {
             label: chatTabs ? `${preset.title} in Terminal` : preset.title,
             icon: getCliBrandIcon(preset.iconKey, 'h-3.5 w-3.5'),
             hotkeyId: preset.hotkeyId,
-            onClick: () => handlePanelCreate('terminal', { initialCommand: preset.command, title: preset.title }),
+            onClick: () => handlePanelCreate('terminal', { initialCommand: presetCommand(preset, activeSession?.permissionMode, config?.defaultPermissionMode), title: preset.title }),
           })),
           ...customCommands.map((cmd, index) => ({
             key: `custom-${index}`,
@@ -1353,7 +1353,7 @@ export const SessionView = memo(() => {
         />
       )}
     </div>
-  ), [activeSession, agentPresets, chatAgents, chatTabs, customCommands, handlePanelCreate, hotkeyDisplay, profileDialogOpen, readOnly]);
+  ), [activeSession, agentPresets, chatAgents, chatTabs, config?.defaultPermissionMode, customCommands, handlePanelCreate, hotkeyDisplay, profileDialogOpen, readOnly]);
 
   // --- Editor stage element (shared by both layouts) ---
   const editorStageElement = useMemo(() => {
@@ -1394,6 +1394,8 @@ export const SessionView = memo(() => {
   const unregisterHotkey = useHotkeyStore((s) => s.unregister);
   const handlePanelCreateRef = useCommittedRef(handlePanelCreate);
   const isInSessionViewRef = useCommittedRef(isInSessionView);
+  // Read at keypress, so a hotkey follows the Pane shown now (#1658).
+  const permissionModeRef = useCommittedRef({ own: activeSession?.permissionMode, configDefault: config?.defaultPermissionMode });
 
   useEffect(() => {
     const ids: string[] = [];
@@ -1405,7 +1407,7 @@ export const SessionView = memo(() => {
         category: 'tools',
         enabled: () => isInSessionViewRef.current,
         action: () => handlePanelCreateRef.current('terminal', {
-          initialCommand: preset.command,
+          initialCommand: presetCommand(preset, permissionModeRef.current.own, permissionModeRef.current.configDefault),
           title: preset.title,
         }),
       });

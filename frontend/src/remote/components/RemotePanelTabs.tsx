@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import type { RemotePwaCustomCommand } from '../../../../shared/types/remoteDaemon';
 import { pausedMarkOf, type ToolPanel } from '../../../../shared/types/panels';
 import { AGENT_LAUNCH_PRESETS } from '../../../../shared/constants/agentLaunchPresets';
+import type { AgentPermissionMode } from '../../../../shared/agents';
+import { presetCommand } from '../../utils/agentPresets';
 import { agentIcon, getCliBrandIcon } from '../../components/ui/brandIconRegistry';
 import type { ChatAgentEntry } from '../../../../shared/types/chatTab';
 import { menuChatAgents } from '../../../../shared/chatAgentMenu';
@@ -36,6 +38,8 @@ interface RemotePanelTabsProps {
   chatAgents?: readonly ChatAgentEntry[];
   /** Set with `onCreateChat`: asks for an Agent Farm profile and opens a chat tab running it. */
   onCreateProfileChat?: () => void;
+  /** The Pane's permission mode: agent tabs get their full-access flags only in `ignore` (#1658). */
+  permissionMode?: AgentPermissionMode;
 }
 
 export function RemotePanelTabs({
@@ -49,6 +53,7 @@ export function RemotePanelTabs({
   onCreateChat,
   chatAgents: catalog,
   onCreateProfileChat,
+  permissionMode,
 }: RemotePanelTabsProps) {
   const chatAgents = onCreateChat ? menuChatAgents(catalog) : [];
   const offset = chatAgents.length + (onCreateProfileChat ? 1 : 0);
@@ -233,10 +238,10 @@ export function RemotePanelTabs({
                 buttonRef={(element) => { menuItemRefs.current[offset + presetIndex + 2] = element; }}
                 icon={getCliBrandIcon(preset.iconKey, 'h-4 w-4') ?? <TerminalSquare className="h-4 w-4" />}
                 title={onCreateChat ? `${preset.title} in Terminal` : preset.title}
-                description={`Run ${preset.command}`}
+                description={`Run ${presetCommand(preset, permissionMode)}`}
                 onClick={() => addTerminal({
                   title: preset.title,
-                  initialCommand: preset.command,
+                  initialCommand: presetCommand(preset, permissionMode),
                 })}
               />
             ))}
