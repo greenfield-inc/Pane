@@ -88,7 +88,7 @@ export class MoveReceiver {
         hash.update(chunk);
         bytes += chunk.length;
         const max = this.limits.maxFileBytes;
-        if (max !== undefined && bytes > max) done(new Error(`it unpacks to more than ${max} bytes`));
+        if (max !== undefined && bytes > max) done(new PaneError('ERR_MOVE_FILE_TOO_LARGE', `${request.path} unpacks to more than ${max} bytes, the most this machine takes for one file. It was removed.`, 'Make that file smaller or leave it out, then try again.'));
         else done(null, chunk);
       },
     });
@@ -97,6 +97,7 @@ export class MoveReceiver {
     } catch (error) {
       await fs.promises.rm(target, { force: true });
       await fs.promises.rm(compressed, { force: true });
+      if (error instanceof PaneError) throw error;
       throw new PaneError('ERR_MOVE_PACKAGE_DAMAGED', `${request.path} arrived damaged (${error instanceof Error ? error.message : String(error)}). It was removed.`, 'The source sends it again.');
     }
     await fs.promises.rm(compressed, { force: true });
@@ -128,8 +129,8 @@ async function withRetry<T>(work: () => Promise<T>, label: string): Promise<T> {
       return await work();
     } catch (error) {
       last = error;
-      // A digest mismatch or a refused path won't change on a retry.
-      if (error instanceof PaneError && ['ERR_MOVE_DIGEST_MISMATCH', 'ERR_MOVE_PACKAGE_PATH', 'ERR_MOVE_ID'].includes(error.code)) throw error;
+      // A digest mismatch, a file too large or a refused path won't change on a retry.
+      if (error instanceof PaneError && ['ERR_MOVE_DIGEST_MISMATCH', 'ERR_MOVE_FILE_TOO_LARGE', 'ERR_MOVE_PACKAGE_PATH', 'ERR_MOVE_ID'].includes(error.code)) throw error;
     }
   }
   const reason = last instanceof Error ? last.message : String(last);

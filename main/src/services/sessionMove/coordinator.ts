@@ -47,7 +47,7 @@ import type { MovedApproval } from '../notify/notifyService';
 import { bringBackIgnoredFiles, keepIgnoredFiles } from './ignoredFiles';
 import { releaseMoveHolds } from './restore';
 import { runpaneWaits } from '../agentStatus/midTurn';
-import { assertTyped, movedApprovals, readTabFields, sessionMoveCheckSchema, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveTab, type PackageFile } from './manifest';
+import { assertTyped, movedApprovals, moveSnapshotRef, readTabFields, sessionMoveCheckSchema, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveTab, type PackageFile } from './manifest';
 import { resolvePeer, type MovePeer } from './peer';
 import { settleAfterFreeze, TargetAnswerError, type FreezeOutcome, type FreezeWait } from './afterFreeze';
 import { listSessionFolder } from './sessionFolder';
@@ -252,7 +252,7 @@ export class MoveCoordinator {
         head = await tryGit(worktreePath, ['rev-parse', 'HEAD']);
         if (project) for (const variable of databaseService.getProjectEnvVars(project.id)) envNames.add(variable.key);
         if (pack) {
-          const ref = `refs/pane/move/${paneId}`;
+          const ref = moveSnapshotRef(paneId);
           const created = await createSnapshot(worktreePath, ref);
           pack.snapshotRefs.push({ worktree: worktreePath, ref, previous: created.previous });
           snapshot = { ref, commit: created.commit };
@@ -849,7 +849,7 @@ export class MoveCoordinator {
     if (!fs.existsSync(worktree) || !ownsRemovableWorktree(databaseService.getSession(paneId))) return undefined;
     const changed = async () => {
       try {
-        return await snapshotMatches(worktree, `refs/pane/move/${paneId}`) ? undefined : `files in it changed after the move packed them, and ${target} doesn't have those changes. ${thenArchive}`;
+        return await snapshotMatches(worktree, moveSnapshotRef(paneId)) ? undefined : `files in it changed after the move packed them, and ${target} doesn't have those changes. ${thenArchive}`;
       } catch (error) {
         return `Pane couldn't check whether its files changed after the move packed them (${reasonOf(error)}). ${thenArchive}`;
       }

@@ -89,10 +89,33 @@ describe('rewriteLaunchCommand', () => {
       .toBe("agent-farm run x --snapshot='/Users/Jo B/.pane/sessions/s/.agent-farm/snapshots/d1' --arg k=v");
   });
 
-  it('leaves a word unquoted when the moved path needs no quoting, and a command without --snapshot as rewriteText does', () => {
+  it('leaves a word unquoted when the moved path needs no quoting', () => {
     const plain = buildPathMap({ sourceHome: '/Users/a', targetHome: '/home/b', entries: [{ from: '/Users/a/.pane/sessions/s', to: '/home/b/.pane/sessions/s' }] });
     expect(rewriteLaunchCommand(plain, 'agent-farm run x --snapshot "/Users/a/.pane/sessions/s/.agent-farm/snapshots/d1"')).toBe('agent-farm run x --snapshot /home/b/.pane/sessions/s/.agent-farm/snapshots/d1');
-    expect(rewriteLaunchCommand(map, 'claude --settings /Users/a/x.json')).toBe(rewriteText(map, 'claude --settings /Users/a/x.json'));
+    expect(rewriteLaunchCommand(plain, 'cd /Users/a/x && FOO=/Users/a/y claude --settings $HOME/x:/Users/a/z.json; ls')).toBe('cd /home/b/x && FOO=/home/b/y claude --settings $HOME/x:/home/b/z.json; ls');
+  });
+
+  it('keeps every moved path one word for the shell, whatever this machine\'s folders are called', () => {
+    expect(rewriteLaunchCommand(map, 'claude --settings /Users/a/x.json')).toBe("claude --settings '/Users/Jo B/x.json'");
+    const named = (folder: string) => buildPathMap({ sourceHome: '/a', targetHome: '/home/b', entries: [{ from: '/a/worktrees/p1', to: `/home/b/worktrees/${folder}` }] });
+    for (const [folder, word] of [
+      ['Design & QA', "'/home/b/worktrees/Design & QA/f'"],
+      ['Plan; draft', "'/home/b/worktrees/Plan; draft/f'"],
+      ["Sam's notes", "'/home/b/worktrees/Sam'\\''s notes/f'"],
+      ['Budget $5', "'/home/b/worktrees/Budget $5/f'"],
+    ]) {
+      const command = (path: string) => `cd ${path} && DIR=${path} claude --add-dir=${path} "$HOME" | tee /tmp/log`;
+      for (const written of ['/a/worktrees/p1/f', "'/a/worktrees/p1/f'", '"/a/worktrees/p1/f"', '/a/worktrees/p1\\/f']) {
+        expect(rewriteLaunchCommand(named(folder), command(written))).toBe(command(word));
+      }
+    }
+  });
+
+  it('leaves a word the shell expands as it was when the moved path would need quotes', () => {
+    const unsafe = buildPathMap({ sourceHome: '/a', targetHome: '/home/b', entries: [{ from: '/a/p1', to: '/home/b/Jo B' }] });
+    for (const word of ['$X:/a/p1', '"$X /a/p1"', '/a/p1/*', "'/a/p1 never closed"]) {
+      expect(rewriteLaunchCommand(unsafe, `claude ${word}`)).toBe(`claude ${word}`);
+    }
   });
 });
 

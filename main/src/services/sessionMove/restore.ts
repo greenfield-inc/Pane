@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { getShellPath } from '../../utils/shellPath';
 import { applySnapshot } from './gitSnapshot';
+import { moveSnapshotRef } from './manifest';
 import { pausedMarkOf } from '../../../../shared/types/panels';
 import { panelManager } from '../panelManager';
 import { terminalPanelManager } from '../terminalPanelManager';
@@ -17,7 +18,7 @@ const run = promisify(execFile);
  */
 export async function reapplyMoveSnapshot(worktreePath: string, paneId: string): Promise<boolean> {
   const git = async (args: string[]) => (await run(windowsProgramToStart('git', { cwd: worktreePath, path: getShellPath() }), args, { cwd: worktreePath, env: { ...process.env, PATH: getShellPath() }, windowsHide: true })).stdout.trim();
-  const ref = `refs/pane/move/${paneId}`;
+  const ref = moveSnapshotRef(paneId);
   try {
     const snapshot = await git(['rev-parse', '--verify', '--quiet', ref]);
     if (!snapshot) return false;

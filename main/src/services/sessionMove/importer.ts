@@ -28,7 +28,7 @@ import { IGNORED_DIRS } from '../gitFileWatcher';
 import { bringBackIgnoredFiles, sameTree } from './ignoredFiles';
 import { addWorktree, applySnapshot, deleteRefs, importBundle, MoveGitError, placeBranch, snapshotMatches } from './gitSnapshot';
 import { FileVersions } from '../../database/fileVersions';
-import { assertTyped, moveManifestSchema, movedApprovals, movedFileVersionsSchema, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
+import { assertTyped, isSafePackagePath, moveManifestSchema, movedApprovals, movedFileVersionsSchema, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
 import { buildPathMap, mapPath, rewriteJson, rewriteJsonText, rewriteLaunchCommand, rewriteText, type PathMap } from './pathMap';
 import { arrivingPreview, previewSourcePath, relativeInside, type MovedRoot } from './filePreviews';
 import { bindMovedApprovals } from './approvals';
@@ -149,6 +149,9 @@ const UNDO_RETRY_MS = 5 * 60_000;
 
 /** How long a move may sit half-received with no new chunk before the target drops it. */
 const RECEIVE_IDLE_MS = 10 * 60_000;
+
+/** The largest file a move brings, unpacked: far above a repository's bundle, and far below what would fill the disk from one small package. */
+const MAX_MOVED_FILE_BYTES = 8 * 1024 ** 3;
 
 /** What failed and the next step, for the source's dialog. */
 interface MoveFailure {
@@ -313,7 +316,7 @@ export class MoveImporter {
     private readonly root = path.join(getAppDirectory(), 'moves'),
     private readonly tabs: ImporterTabs = liveTabs,
   ) {
-    this.receiver = new MoveReceiver(root);
+    this.receiver = new MoveReceiver(root, { maxFileBytes: MAX_MOVED_FILE_BYTES });
     this.ledger = new MoveLedger(path.join(path.dirname(root), 'move-ledger'));
     // Staging left by a move that was under way when Pane quit can't be finished: it goes. A move
     // that was built keeps its ledger entry, which is all its start needs.
@@ -470,9 +473,13 @@ export class MoveImporter {
     }
   }
 
+  /** Runs a fix `preflight` offered. The other machine sends it back, so its folder is checked again here. */
   async fix(fix: SessionMoveFix): Promise<FixResult> {
     this.refuseTeammate();
     if (fix.kind === 'trust') {
+      if (!this.projects().some(project => project.path === fix.path)) {
+        throw new PaneError('ERR_MOVE_FIX_PATH', `${fix.path} isn't a repository in Pane on ${thisMachineName()}, so Agent Farm wasn't told to trust it.`, 'Check again in the Move dialog, then use the fix it offers.');
+      }
       try {
         await runAgentFarm(['workspace', 'trust'], { cwd: fix.path, timeout: 60_000 });
       } catch (error) {
@@ -480,7 +487,10 @@ export class MoveImporter {
       }
       return { ok: true, message: `Trusted ${fix.path}.` };
     }
-    const parent = path.dirname(fix.path);
+    if (relativeInside(os.homedir(), path.resolve(fix.path)) === null) {
+      throw new PaneError('ERR_MOVE_FIX_PATH', `${fix.path} isn't inside the home folder on ${thisMachineName()}, so nothing was cloned there.`, `Clone ${fix.remote} by hand where you want it, add it to Pane, then check again.`);
+    }
+    const parent = path.dirname(path.resolve(fix.path));
     await fs.promises.mkdir(parent, { recursive: true });
     const cloned = decodeBoundary(await this.registry.invoke('git:clone-repo', [fix.remote, parent]), boundary.object({ success: boundary.boolean, data: boundary.optional(boundary.object({ clonedPath: boundary.string })), error: boundary.optional(boundary.string) }));
     if (!cloned.success || !cloned.data) {
@@ -621,7 +631,9 @@ export class MoveImporter {
       if (!project) throw new PaneError('ERR_MOVE_REPO_MISSING', `${pane.repo.identity ?? pane.repo.name} isn't on this machine.`, 'Clone it from the Move dialog, then move again.');
       const ctx = this.services.sessionManager.getProjectContextByProjectId(project.id);
       if (!ctx) throw new PaneError('ERR_MOVE_REPO_CONTEXT', `Pane can't open project ${project.name} here.`, 'Open the project in Pane once, then move again.');
-      const worktreePath = this.services.worktreeManager.getWorktreePath(project.path, pane.worktreeName || path.basename(pane.worktreePath), project.worktree_folder || undefined, ctx.pathResolver);
+      const folder = pane.worktreeName || path.basename(pane.worktreePath);
+      if (!isSafePackagePath(folder)) throw new PaneError('ERR_MOVE_WORKTREE_NAME', `Pane “${pane.name}” has no folder name this machine can use (${pane.worktreePath}).`, 'Nothing was set up here. Start the move again; if it repeats, report it.');
+      const worktreePath = this.services.worktreeManager.getWorktreePath(project.path, folder, project.worktree_folder || undefined, ctx.pathResolver);
       placements.set(pane.id, { projectId: project.id, projectPath: project.path, worktreePath });
       entries.push({ from: pane.worktreePath, to: worktreePath }, { from: pane.repo.root, to: project.path });
     }

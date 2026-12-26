@@ -107,11 +107,18 @@ export function snapshotArguments(command: string): SnapshotArgument[] {
   return found;
 }
 
+/** A word on a POSIX command line: its value once unquoted, and whether the shell would expand part of it (`$HOME`, `~`, `*`). */
+interface ShellWord { value: string; end: number; expands: boolean }
+
+/** Unquoted, these end a word: blanks and the operators between commands. */
+const WORD_END = /[\s;&|<>()]/;
+
 /** The POSIX shell word starting at `from`, or undefined when there is none or a quote isn't closed. */
-function readShellWord(text: string, from: number): { value: string; end: number } | undefined {
+function readShellWord(text: string, from: number): ShellWord | undefined {
   let value = '';
+  let expands = false;
   let index = from;
-  while (index < text.length && !/\s/.test(text[index])) {
+  while (index < text.length && !WORD_END.test(text[index])) {
     const character = text[index];
     if (character === "'") {
       const close = text.indexOf("'", index + 1);
@@ -122,7 +129,11 @@ function readShellWord(text: string, from: number): { value: string; end: number
       let close = index + 1;
       let quoted = '';
       while (close < text.length && text[close] !== '"') {
-        if (text[close] === '\\' && close + 1 < text.length) { quoted += text[close + 1]; close += 2; } else { quoted += text[close]; close += 1; }
+        if (text[close] === '\\' && close + 1 < text.length) { quoted += text[close + 1]; close += 2; } else {
+          expands ||= /[$`!]/.test(text[close]);
+          quoted += text[close];
+          close += 1;
+        }
       }
       if (close >= text.length) return undefined;
       value += quoted;
@@ -131,30 +142,51 @@ function readShellWord(text: string, from: number): { value: string; end: number
       value += text[index + 1];
       index += 2;
     } else {
+      expands ||= /[$`!~*?[\]{}#]/.test(character);
       value += character;
       index += 1;
     }
   }
-  return index > from ? { value, end: index } : undefined;
+  return index > from ? { value, end: index, expands } : undefined;
 }
 
+/** What a POSIX shell reads as itself, unquoted. */
+const BARE_WORD = /^[\w./:@%+=,-]+$/;
+
 /**
- * A stored launch command with this machine's paths (rewriteText), and its `--snapshot` folder moved
- * as one word, quoted when the new path needs it: a restore replays the command with `--resume`, and
- * Agent Farm reads that flag before its own record (T-110 review F-11). Moves run between macOS and
- * Linux, so the quoting is POSIX.
+ * A stored launch command with this machine's paths, each word it changes quoted when the new path
+ * needs it: a restore types the command into a shell with `--resume`, so a space or a `;` in a folder's
+ * name here must stay part of the name. A word the shell expands can't be quoted whole, so it takes
+ * only paths that need no quotes and otherwise stays as it was. Moves run between macOS and Linux, so
+ * the quoting is POSIX.
  */
 export function rewriteLaunchCommand(map: PathMap, command: string): string {
-  const moved: string[] = [];
-  let held = '';
+  const bareMap: PathMap = { entries: map.entries.filter(entry => BARE_WORD.test(entry.to)) };
+  const unquoted = (text: string) => {
+    const moved = rewriteText(map, text);
+    return moved === rewriteText(bareMap, text) ? moved : text;
+  };
+  let moved = '';
   let at = 0;
-  for (const argument of snapshotArguments(command)) {
-    const target = mapPath(map, argument.folder);
-    if (target === null) continue;
-    held += `${command.slice(at, argument.start)}\uE000${moved.length}\uE001`;
-    moved.push(`--snapshot${argument.equals ? '=' : ' '}${/^[\w./:@%+=,-]+$/.test(target) ? target : quoteShellWord(target, undefined)}`);
-    at = argument.end;
+  while (at < command.length) {
+    if (WORD_END.test(command[at])) {
+      moved += command[at];
+      at += 1;
+      continue;
+    }
+    const word = readShellWord(command, at);
+    if (!word) return moved + unquoted(command.slice(at));
+    const raw = command.slice(at, word.end);
+    at = word.end;
+    const value = rewriteText(map, word.value);
+    if (value === word.value) moved += raw;
+    else if (word.expands) moved += unquoted(raw);
+    else {
+      // `--flag=` and `NAME=` stay outside the quotes, where the shell reads an assignment.
+      const name = /^-*[A-Za-z_][\w-]*=/.exec(value)?.[0] ?? '';
+      const rest = value.slice(name.length);
+      moved += name + (BARE_WORD.test(rest) ? rest : quoteShellWord(rest, undefined));
+    }
   }
-  held += command.slice(at);
-  return rewriteText(map, held).replace(/\uE000(\d+)\uE001/g, (_match: string, index: string) => moved[Number(index)] ?? '');
+  return moved;
 }
