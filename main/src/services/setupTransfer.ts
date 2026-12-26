@@ -236,15 +236,16 @@ function agentTitle(command: string | undefined): string | undefined {
   return AGENT_LAUNCH_PRESETS.find(preset => preset.command.split(' ')[0] === program)?.title;
 }
 
-/** The file's single Session command slot: the legacy global command, else the default agent's own (#2023). */
+/** The file's single Session command slot: the default agent's own per-agent command, else the legacy global (#2023). */
 function sessionCommandForFile(config: AppConfig): string | undefined {
-  return config.defaultSessionCommand
-    ?? config.defaultSessionCommands?.[normalizePaneChatAgent(config.defaultOrchestratorAgent)];
+  return config.defaultSessionCommands?.[normalizePaneChatAgent(config.defaultOrchestratorAgent)]
+    ?? config.defaultSessionCommand;
 }
 
 function exportAgentPresets(config: AppConfig, home: string, leftOut: SetupLeftOutItem[]): SetupAgentPresets {
   const presets: SetupAgentPresets = pickDefined(config, AGENT_PRESET_KEYS);
-  if (presets.defaultSessionCommand === undefined) presets.defaultSessionCommand = sessionCommandForFile(config);
+  const sessionCommand = sessionCommandForFile(config);
+  if (sessionCommand !== undefined) presets.defaultSessionCommand = sessionCommand;
   const drop = (key: 'defaultSessionCommand' | 'defaultSessionProfile' | 'defaultSessionResume', text: string) => {
     if (looksSecret(text)) {
       delete presets[key];

@@ -150,6 +150,16 @@ describe('exportSetup', () => {
     expect(readSetupFile(JSON.stringify(file), 'setup.json').sections.agentPresets).toMatchObject(config);
   });
 
+  it('exports the default agent\'s per-agent Session command ahead of a legacy wrapper command', async () => {
+    const config: AppConfig = {
+      defaultOrchestratorAgent: 'claude',
+      defaultSessionCommand: 'agent-farm run acme/orchestrator',
+      defaultSessionCommands: { claude: 'claude --model default' },
+    };
+    const { file } = await exportSetup(sources({ config }), ['agentPresets'], NOW);
+    expect(file.sections.agentPresets?.defaultSessionCommand).toBe('claude --model default');
+  });
+
   it('summarizes each row for the card', async () => {
     const { rows } = await exportSetup(sources({
       config: { defaultOrchestratorAgent: 'claude', defaultSessionCommand: 'codex --yolo', agentContext: { registerMcp: false }, appearanceMode: 'system', systemDarkTheme: 'dusk' },
