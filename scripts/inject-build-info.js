@@ -37,9 +37,6 @@ const buildInfo = {
   buildDate: buildDate,
   gitCommit: gitCommit,
   buildTimestamp: Date.now(),
-  nodeVersion: process.version,
-  platform: process.platform,
-  arch: process.arch,
 };
 
 // Write build info to a file in the main dist directory

@@ -94,9 +94,7 @@ export const LANES = [
 // Test files that run in no CI lane, each with its reason. A lane may still
 // list one that skips itself there (session-activity-real.spec.ts).
 export const NOT_IN_CI = {
-  'tests/anim-evidence.spec.ts': 'Records before/after animation videos for a PR (pnpm anim:evidence); a capture rig, not a check.',
   'tests/approval-switch-evidence.spec.ts': 'Records the approval switch motion frame by frame on a virtual clock (playwright -c playwright.evidence.config.ts --project=approval-switch); a capture rig, not a check.',
-  'tests/anim-evidence-remote.spec.ts': 'Records the remote PWA animation videos for a PR (pnpm anim:evidence:remote); a capture rig, not a check.',
   'tests/panel-status-render-perf.spec.ts': 'Render-count measurement; needs PANE_REACT_SCAN=1 on the runner and the dev server.',
   'tests/session-output-perf.spec.ts': 'Render-count measurement; needs PANE_REACT_SCAN=1 on the runner and the dev server.',
   'tests/terminal-frames.perf.spec.ts': '120 Hz frame harness; needs PANE_FRAME_HARNESS=1 and a running dev server, and measures rather than checks.',
