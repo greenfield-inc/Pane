@@ -226,8 +226,22 @@ window.qaQueries = [];
 const sendParam = params.get('send');
 const sentText = params.get('sent');
 if (sentText) view.transcript!.messages.push({ id: 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
+declare global { interface Window { qaHoldGet: () => void; qaReleaseGet: () => void } }
+let getGate: Promise<void> | undefined;
+let releaseGet: (() => void) | undefined;
+window.qaHoldGet = () => { getGate = new Promise<void>(resolve => { releaseGet = resolve; }); };
+window.qaReleaseGet = () => {
+  const release = releaseGet;
+  releaseGet = undefined;
+  getGate = undefined;
+  release?.();
+};
 const client: ChatTabClient = {
-  get: async () => structuredClone(view), history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
+  get: async () => {
+    const gate = getGate;
+    if (gate) await gate;
+    return structuredClone(view);
+  }, history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
     window.qaSent.push(request);
     if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
     if (sendParam === 'lost') throw new Error('The connection to the host dropped.');

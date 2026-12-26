@@ -110,7 +110,25 @@ test('a chat left on a page of older messages comes back at its live end, follow
   await earlier.click();
   await expect(page.getByRole('button', { name: 'Newer messages' })).toBeAttached();
   // The viewer drops an older page when the chat closes, so its place there can't come back.
-  await page.evaluate(() => window.qaSwitchAway());
+  // Return its fresh transcript while the remount's skeleton still owns the list's place in the DOM.
+  await page.evaluate(async () => {
+    window.qaHoldGet();
+    const switching = window.qaSwitchAway();
+    await new Promise<void>(resolve => {
+      const root = document.getElementById('root')!;
+      let observer: MutationObserver | undefined;
+      const release = () => {
+        if (!root.querySelector('[data-skeleton="visible"]')) return;
+        observer?.disconnect();
+        window.qaReleaseGet();
+        resolve();
+      };
+      observer = new MutationObserver(release);
+      observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-skeleton'] });
+      release();
+    });
+    await switching;
+  });
   await expect(page.getByText('Reply 399:', { exact: false })).toBeInViewport();
   await page.evaluate(() => window.qaStream('A new reply after coming back.', true));
   await expect(page.getByText('A new reply after coming back.')).toBeInViewport();
