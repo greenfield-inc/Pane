@@ -3,7 +3,6 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RUNPANE_CONTRACT } from '../../../../shared/types/generatedRunpaneContract';
-import { PANE_CAPABILITY_CONTEXT } from '../../../../shared/types/sessionProfile';
 import { prepareSessionWorkspace } from '../sessionWorkspace';
 import { SkillCacheManager } from '../skillCacheManager';
 import { AGENT_REPLY_RULE, REPLY_RULE_PHRASES } from './agentMessageText';
@@ -45,12 +44,10 @@ describe('the runpane reply rule: one wording everywhere an agent learns to answ
     expectRule(AGENT_REPLY_RULE, 'AGENT_REPLY_RULE');
   });
 
-  it("is in each Session's AGENTS.md: its Pane capabilities section and its orchestrator mode", async () => {
-    expect(PANE_CAPABILITY_CONTEXT).toContain(AGENT_REPLY_RULE);
+  it("is in each Session's AGENTS.md, once, under Keep it moving", async () => {
     const agents = await read(path.join(prepareSessionWorkspace('reply-rule'), 'AGENTS.md'));
-    for (const heading of ['## Pane capabilities and authority', '## Orchestrator mode']) {
-      expect(section(agents, heading), `AGENTS.md ${heading}`).toContain(AGENT_REPLY_RULE);
-    }
+    expect(section(agents, '## Keep it moving')).toContain(AGENT_REPLY_RULE);
+    expect(agents.split(AGENT_REPLY_RULE)).toHaveLength(2);
   });
 
   it('is in every copy of the pane-orchestrator skill, under Messages from other agents', async () => {

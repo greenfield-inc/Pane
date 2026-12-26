@@ -45,9 +45,12 @@ nothing of Agent Farm's), the launch command's profile for `agent-farm run
 (for example `greenfield/orchestrator`, which then picks the agent; a named variant must exist, and Pane asks its Agent Farm which agent a non-default variant runs, refusing an `agent` that disagrees before it saves anything). A new launch command keeps a named profile; a new agent moves the Session to that agent's plain profile. `hash` is the
 content hash of the profile's plugin when the Session took it. The profile's
 instructions go into the Session folder as `PROFILE.md` and a section of its
-`AGENTS.md`, rewritten at every start, naming the profile by Agent Farm's title
+`AGENTS.md`, above Pane's own section (a Session from an older Pane gets it moved
+there at its next start), rewritten at every start, naming the profile by Agent Farm's title
 and its ref (`Orchestrator (greenfield/orchestrator)`) and telling the agent to
-start linked agents with the exact command its Launch links list; a `PROFILE.md`
+start linked agents with the command its Launch links give (one whole command per
+link, or one command for all with `NAME` to replace, depending on the Agent Farm
+version); a `PROFILE.md`
 Pane didn't write (it marks its own on the first line) is left alone, and the
 `AGENTS.md` section alone carries the profile. Sessions created before this, Sessions that
 keep a terminal, and Cursor, OpenCode and Pi Sessions have no `agentProfile` and
@@ -414,8 +417,9 @@ defaults**, **Save behavior** immediately saves the workflow and behavior text
 for new Sessions. **Apply launch command** saves the command and resume settings
 separately.
 
-- **Standard** is the default, including for existing Sessions. It includes
-  saved context and directs the agent to Pane's full orchestration guides.
+- **Standard** is the default, including for existing Sessions. It holds every
+  approval and safety rule in a short form and directs the agent to Pane's full
+  orchestration guide before its first dispatch, approval card or cleanup.
 - **Minimal** keeps a short workflow covering delegation, verification,
   reporting and [routine cleanup](#keeping-a-session-tidy).
 
@@ -426,8 +430,9 @@ Session keeps its mode until you choose another one.
 Minimal and Custom keep the Session identity, goal, ownership rules, worker
 updates, replies and approval routing. When Auto-continue is active for the
 orchestrator, Pane delivers worker updates in place of a background watch.
-These modes leave history in the Session store
-for the agent to fetch when needed. Both skip the standard requirement to
+Every mode copies only the Session's name and goal into the instructions and leaves
+the rest of the saved record in the Session store, which the agent reads with
+`runpane sessions get`. Minimal and Custom skip the standard requirement to
 load the full guides and maintain a status page. Approvals work without the
 page. Custom leaves cleanup to your workflow.
 
@@ -1603,10 +1608,10 @@ It stays within this Session, preserves your tabs,
 unsent input, active workers and uncommitted or unpushed work, and briefly
 reports what it closed or archived. It never forces cleanup.
 
-The Standard Session instructions have their own "Keep the Session tidy"
-section (`main/src/services/sessionTidyRules.ts`, used by the Session folder's
-`AGENTS.md` and the generated `pane-orchestrator` skill; the bundled
-`pane-orchestration` skill carries the same rules). The orchestrator cleans up
+The Standard Session instructions have their own short "Keep the Session tidy"
+section with the hard limits; the full rules are in the bundled
+`pane-orchestration` skill and the generated `pane-orchestrator` skill
+(`main/src/services/sessionTidyRules.ts`). The orchestrator cleans up
 as it goes without asking, and says in one line what it closed or archived.
 
 - It keeps one status document at `session/index.html` in the Session folder,
@@ -2734,13 +2739,14 @@ default), a Session has one voice to the person: its orchestrator.
   person") tell the orchestrator that only it asks the person; to keep a
   running list and keep the work moving; when the person asks about one
   thing while other work is open, to remind them and offer the next step; at
-  the end of a turn, to have an approval waiting or be done. All three carry
-  Pane's approvals text, "Asking the person in Pane"
-  (`main/src/services/approvalsRules.ts`, also in the `pane` home skill): which
+  the end of a turn, to have an approval waiting or be done. The skill and the
+  guide carry Pane's approvals text, "Asking the person in Pane"
+  (`main/src/services/approvalsRules.ts`, also in the `pane` home skill), and
+  `AGENTS.md` sends the orchestrator to it before its first card: which
   card to use, what a card holds and how to read a reply
   ([PANE_NOTIFY.md](PANE_NOTIFY.md#what-an-agent-can-send)). These are
   instructions; Pane doesn't check turns, only cards.
-- **The orchestrator relays and posts.** The same three carry the posting rule: keep every item that waits on the person (a
+- **The orchestrator relays and posts.** The skill and the guide carry the posting rule in full, and `AGENTS.md` its short form: keep every item that waits on the person (a
   worker's needs_you or blocked question, a plan or design approval, a PR
   ready to merge, a next step only they can take) posted to Approvals exactly
   once, titled with its Q-n and with the worker's files and PR as `--links`.
@@ -2814,10 +2820,13 @@ Bundled workflow skills are available to Sessions and can be selected according
 to the user's task. The installed manifest lets Pane refresh its own skill files
 without replacing unrelated user skills.
 
-`shared/types/sessionProfile.ts` defines the generic default profile and shared
-capability context. Generated guides and agent instruction files use this
-contract. Cursor uses the shared rule on demand. The Session's own
-`AGENTS.md` directs Standard orchestrators to the full guide. User-selected profiles
+`shared/types/sessionProfile.ts` defines the generic default profile. A Session's
+own `AGENTS.md` is composed in `main/src/services/sessionWorkspace.ts` from the
+core rules every mode shares (`sessionCoreRules.ts`); it directs Standard
+orchestrators to the full guide. Codex reads at most 32 KB of instruction files,
+so add detail to the guide and keep `AGENTS.md` short:
+`sessionInstructions.test.ts` checks its size and each safety rule. Cursor uses
+the generated rule on demand. User-selected profiles
 and workflows determine behavior after the user supplies a task.
 
 ## Terminal and Files

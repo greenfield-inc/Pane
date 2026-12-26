@@ -1012,8 +1012,8 @@ When Pane resolves a Session's printed launch it:
 
 - moves the profile's instructions (Claude's `_meta.systemPrompt.append`, Codex's
   `CODEX_CONFIG` `developer_instructions`, both with LAUNCH CONTEXT) into the
-  Session folder as `PROFILE.md` and a marked section of its `AGENTS.md`, which
-  `CLAUDE.md` imports. A resumed conversation reads instruction files again but not
+  Session folder as `PROFILE.md` and a marked section of its `AGENTS.md` (above
+  Pane's own section), which `CLAUDE.md` imports. A resumed conversation reads instruction files again but not
   a launch's system prompt, so a later reload or switch of profile reaches it.
   Pane marks its `PROFILE.md` on the first line and replaces or removes only a
   marked one: a `PROFILE.md` a person or agent wrote stays as it is;
