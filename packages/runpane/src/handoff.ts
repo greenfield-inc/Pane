@@ -616,7 +616,7 @@ async function existingCopy(destination: Destination, session: NativeSession): P
   const store = session.files[0].home.split('/').slice(0, 2).join('/');
   const result = destination.os === 'Windows'
     ? await destination.run(['powershell', '-NoProfile', '-Command',
-      `Get-ChildItem -Recurse -File -Path '${store}' -Filter '${name}' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }`], 60_000)
+      `Get-ChildItem -Recurse -File -Path ${quoted(store, true)} -Filter ${quoted(name, true)} -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }`], 60_000)
     : await destination.run(['find', store, '-name', name, '-type', 'f'], 60_000);
   const found = result.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   if (found.length > 1) {

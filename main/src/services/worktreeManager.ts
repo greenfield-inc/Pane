@@ -1627,9 +1627,14 @@ export class WorktreeManager {
   }
 
   async getLastCommits(worktreePath: string, count: number, commandRunner: CommandRunner): Promise<RawCommitData[]> {
+    // A window or another device sends this, so its type is only what the sender claims.
+    if (!Number.isSafeInteger(count) || count < 1) {
+      throw new PaneError('ERR_COMMIT_COUNT', 'Pane can only list a whole number of commits, 1 or more, and was asked for something else. Nothing was read.', 'Ask again with a whole number, such as 50.');
+    }
     try {
-      const { stdout } = await commandRunner.execAsync(
-        `git log -${count} --pretty=format:"%H|%s|%ai|%an" --shortstat`,
+      const { stdout } = await commandRunner.execFile(
+        'git',
+        ['log', `--max-count=${count}`, '--pretty=format:%H|%s|%ai|%an', '--shortstat'],
         worktreePath
       );
 
