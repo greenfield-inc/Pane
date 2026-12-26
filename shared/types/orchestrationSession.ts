@@ -10,6 +10,7 @@ import type { RunpanePaneArchiveBlockCode } from './runpaneOrchestration';
 import { boundary, decodeOptionalBoundary, type JsonObject } from '../validation/boundaryDecoder';
 import type { SessionAgentProfile } from './agentFarmProfiles';
 import type { SessionTrigger, SessionTriggerSent } from './sessionTrigger';
+import type { AccountChoices } from './agentAccounts';
 
 /** Stable identifier of the built-in orchestration session imported from Pane Chat. */
 export const LEGACY_ORCHESTRATION_SESSION_ID = 'legacy-pane-chat';
@@ -74,6 +75,8 @@ export interface OrchestrationAssociation {
   machine?: OrchestrationMemberMachine;
   /** A remote Pane's name when it joined; a local Pane's name is read from this computer. */
   name?: string;
+  /** The agent tabs a remote Pane had when last read, listed while its computer is away. */
+  workerTabs?: string[];
 }
 
 export interface OrchestrationMemberMachine {
@@ -129,6 +132,10 @@ export interface OrchestrationSessionRecord {
   /** Omitted means the native host. 'windows' is a legacy alias for native and is dropped on read. */
   runtime?: 'windows' | 'wsl';
   wslDistribution?: string;
+  /** Agent tab id to its short name (`runpane workers`), closed tabs' too, so none is reused. A Pane from before it drops them; they are given again. */
+  workerNames?: Record<string, string>;
+  /** Created with Sessions: Branches and Workers on, or its orchestrator has run `runpane next` or a card `runpane ask`: while that is on, Pane types events into its tab and gives it the workers guide. A Session moved by `sessionWorkersInExistingEnabled` has no mark (usesWorkersGuide). */
+  events?: true;
   /** Durable recovery anchor for an in-place conversation transfer. */
   promotedFrom?: { paneId: string; panelId: string };
   /** Set while the Session moves to or from another machine, and on the source once it moved. */
@@ -143,6 +150,8 @@ export interface OrchestrationSessionRecord {
   archivedAt?: string;
   /** Durable UI pin marker. Older records omit this field and read as unpinned. */
   isPinned?: boolean;
+  /** The accounts its orchestrator and workers use where they differ from the computer's defaults (docs/ACCOUNTS.md). Stored. */
+  accounts?: AccountChoices;
   /**
    * The to-do this Session belongs to (T-n), written with the record's first write so no list shows
    * it as a Session of its own, even before the to-do stores the Session's id. Older records omit it.
@@ -390,6 +399,43 @@ export interface OrchestrationPanelOverview {
   missing?: boolean;
   /** This panel's latest `runpane report`. */
   report?: OrchestrationPanelReport;
+  /** The tab in another Pane whose work was handed to this one. */
+  replacesPanelId?: string;
+  /** What this agent tab is doing, for `runpane workers`; only in `runpane:panes:overview`, and absent on a tab with no agent. */
+  worker?: WorkerStatus;
+}
+
+export const WORKER_STATES = ['starting', 'busy', 'idle', 'waiting', 'usage-limit', 'exited', 'done', 'unknown'] as const;
+export type WorkerState = typeof WORKER_STATES[number];
+
+/** What an agent tab is doing. `since`: when Pane last saw the state change, absent when it didn't. */
+export interface WorkerStatus {
+  state: WorkerState;
+  since?: string;
+  /** Why, in a few words: the vendor's usage-limit notice, or how the agent ended. */
+  detail?: string;
+}
+
+/** One worker of a Session, as `runpane workers` lists it. */
+export interface SessionWorker {
+  name: string;
+  state: WorkerState;
+  since: string | null;
+  detail?: string;
+  agent?: string;
+  branch?: string;
+  pr?: { number: number; url?: string; state?: string };
+  /** The computer it runs on, when not this one. */
+  machine?: string;
+  paneId: string;
+  panelId: string;
+}
+
+export interface SessionWorkers {
+  session: { id: string; name: string };
+  workers: SessionWorker[];
+  /** Panes on other computers that could not be read, each as a sentence. */
+  problems: string[];
 }
 
 /**
@@ -482,6 +528,8 @@ export interface SessionRuntimes {
    * and `effort`.
    */
   chatChoices?: Partial<Record<string, SessionAgentChoices>>;
+  /** Session create takes `accounts`. An older Pane would drop them and start on its default. */
+  accountChoice?: boolean;
 }
 
 /** One agent's Model and Effort settings, as its chat's settings show them. */
@@ -502,6 +550,8 @@ export interface OrchestrationSessionCreateInput {
   groupId?: string;
   /** The to-do (T-n) this Session is created for; see `OrchestrationSessionRecord.todoNumber`. */
   todoNumber?: number;
+  /** The accounts it starts on in place of the computer's defaults; `SessionRuntimes.accountChoice` says the computer takes them. */
+  accounts?: AccountChoices;
   agent?: PaneChatAgent;
   launchCommand?: string;
   customResume?: CustomCommandResume | null;
@@ -512,8 +562,8 @@ export interface OrchestrationSessionCreateInput {
   agentProfile?: string;
   /**
    * The model and effort the Session's chat starts on, a choice's value or its shown name
-   * (`SessionRuntimes.chatChoices` lists them). Only for an agent on its own that opens in a chat:
-   * a profile brings its own.
+   * (`SessionRuntimes.chatChoices` lists them). Only for an agent on its own: a profile brings its own.
+   * A Session that starts in a terminal takes `model` alone, as a choice's value, on its launch command.
    */
   model?: string;
   effort?: string;
@@ -542,6 +592,7 @@ export interface OrchestrationSessionUpdateInput {
   name?: string;
   archived?: boolean;
   isPinned?: boolean;
+  accounts?: AccountChoices;
   agent?: PaneChatAgent;
   launchCommand?: string;
   customResume?: CustomCommandResume | null;

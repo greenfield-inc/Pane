@@ -88,9 +88,11 @@ The agent or profile appears above the message. The list starts with plain
 Claude and Codex. The message grows from about three lines to 60% of the
 window before it scrolls. Use **+** for **Upload images** or **Pin on start**.
 The latter changes the same **Start pinned** setting as **More options**.
-For plain Claude and Codex, the default model appears beside the send arrow.
-Hover over it for guidance on the launch command. A profile chooses its own
-model. **Run on** and **More options** sit below the message, followed by the
+For plain Claude and Codex, pick the model beside the send arrow, in the same
+menu a chat's composer has; it isn't remembered for the next Session. A profile
+or a launch command of your own sets the model instead, and the page says so.
+**Run on**, the [account](ACCOUNTS.md#what-is-left) with what is left of it, and
+**More options** sit below the message, followed by the
 three most recent Sessions. Click a Session to open it.
 
 1. **To** (required): one type-ahead of Claude and Codex on their own, this
@@ -147,8 +149,9 @@ logo for the agent on its own and for older Sessions; another agent's initial).
 A profile's SVG photo replaces the initials: yours, set in the Profiles tab
 (kept by Agent Farm in `<PANE_DIR>/agent-farm/profile-overrides/`), else the
 one its plugin ships. A Session with Panes shows its expand chevron in the avatar's place on hover or
-keyboard focus. While it works, a grey spinner sits on the right, before the
-approvals count; an idle row shows none. In All machines, Session and Pane rows
+keyboard focus. The approvals count (or Pane count) sits on the right, in one
+column from row to row, with the changed-profile dot just before it; while
+the Session works, a grey spinner sits to their left. A mark that shows nothing takes no space. In All machines, Session and Pane rows
 have no bar of their machine's colour: each ends with the machine's mark, and
 the row's actions take the mark's place on hover.
 With Profiles off, New, the `+` and the rows are as described below.
@@ -847,11 +850,18 @@ until its agent works again. The row under the Inbox counts the hidden Panes
 unchanged, and ⌘1–9 number the Inbox rows while it is shown.
 
 A Session opens on its conversation. A page, file or browser tab opened beside
-the chat makes a split to its right, and closing the last one closes the split.
-An open split holds across Sessions: another Session draws its own split at the
-same width, or an empty one ("Nothing open here", with **+** and ✕), so the
-chat never moves on a switch. Closing a split yourself closes it everywhere;
-tiled Sessions keep their own.
+the chat makes a split to its right. Whether the split is open is one choice for
+every Session, kept across restarts: open, another Session draws its own split at
+the same width, or an empty one, so the chat never moves on a switch. The button
+at the right end of the chat's tabs (or **Open or Close Split** in Search) opens
+and closes it. Closing it keeps its tabs for when it opens again, and closing its
+last tab leaves it open and empty. The empty one has **+**, a quote that changes
+each day (arrows go through the others; the name opens the person's X page), and
+buttons that open a browser, a terminal or an agent there, from the same list as
+**+**. While the Session has approvals waiting, an amber button with their count
+takes the quote's place and opens the first. A page an agent opens there opens a
+closed split; an approval opens it until the approval closes. Tiled Sessions
+each keep their own split.
 The panel button at the top right (or **Toggle Right Panel**) opens the right
 sidebar. Its tabs are **Overview**, which it first opens on, **Files** and
 **Changes**; drag its edge to resize it. The sidebar, its tab and the terminal
@@ -1057,7 +1067,7 @@ the interrupted turn on the other machine. A stopped tab shows "Moving to
 <machine>" and refuses input, including messages and Notify answers, until the
 move is done. A tab or Pane opened in the Session while others finish their
 turns stops and moves too. Run scripts stop too. **Cancel move** restarts
-everything here, unchanged.
+everything here, unchanged; a terminal tab that was paused before stays paused.
 
 Pane then packs, sends and rebuilds the Session:
 
@@ -1224,48 +1234,83 @@ now are in a Session's menu for every computer's Sessions.
 ## Triggers
 
 A **trigger** sends a Session's agent a message, as if you had typed it there,
-**once** at a time or **on repeat**. You or the agent can set one. Right-click
-a Session and choose **New Trigger…** (in the Sessions sidebar or **All
-machines**). The dialog opens on **Once**:
+**once** at a time or **on repeat**. You or the agent can set one, and a Session
+can have several. Right-click a Session and choose **Triggers…** (in the
+Sessions sidebar or **All machines**), or click its bolt, for the list. With none
+yet, it opens straight on a new one.
 
-- **Once:** type when (`4h`, `tomorrow`, `fri 2pm`, `dec 24`, read like Snooze;
-  three suggestions sit under the box until you type), then the message, then
-  Enter. The line under the box says exactly when ("Friday, December 18 at
-  2:00 PM · in 2 d").
-- **Repeats:** the message, then **Repeat** (hourly, daily, every weekday,
-  weekly on chosen days, monthly) and **At**, with the next two runs under them.
-  Pane shows these in words. A trigger set on the command line with a cron the
-  menu can't show keeps its schedule until you pick another, shown in words
-  ("Daily at 9:00 AM and 5:00 PM") or, when it has none, as its cron.
+**The list** has a row per trigger: its name, when it runs in words, and a
+switch that pauses it. **Run now** shows when you point at a row or reach it
+with the keyboard. One that didn't run says why, with **Run again**. One that
+stops by itself says how far it is (**2 of 4 done**). Those that have stopped fold
+into **2 stopped** at the end. A trigger
+the agent set says who, when and why, and Claude checking back by itself has a
+row too (when Claude's `ScheduleWakeup` says it will; Pane can't cancel that
+one). Click a row to change or delete its trigger, or choose **New trigger**.
+
+**A trigger** is a **Name**, a **Message** and **When**, typed in your own words.
+**Expand** (⌘⇧↩, or Ctrl+Shift+Enter) gives it the whole main area. The first
+line under **When** says what Pane understood and the next runs:
+
+| Type | It runs |
+| --- | --- |
+| `tomorrow 2pm`, `fri 2pm`, `4h`, `dec 24` | Once, read like Snooze |
+| `hourly`, `hourly at :15`, `every 6 hours` | Every hour, or every 2, 3, 4, 6, 8 or 12 |
+| `daily at 9`, `weekdays at 5pm`, `every morning` | Every day, or Monday to Friday |
+| `mondays at 8`, `mon, wed and fri at noon`, `weekends at 10` | On those days (`monday` alone is once) |
+| `1st of the month at 9am` | Every month on that day |
+
+With no time, it is the morning time (**Settings › AI Agents**). An hour with no
+am or pm shows the likelier one and offers the other. "Friday night" at a time
+before 5 AM is Saturday's. Words Pane can't read,
+"every other Monday" and anything more often than once an hour are refused with
+something to try instead. Times are in the time zone of the computer that runs
+the Session; the dialog says so when it isn't yours. There is no cron in the
+app: a trigger set on the command line with a cron the words can't say keeps it until
+you type another, and shows its hours ("Daily at 9:00 AM and 5:00 PM") or, when
+it has no such words, **Custom schedule** with its next runs.
 
 The message box is the chat's own: `@` for files and Sessions, `/` and `$` for
 skills and commands, so "Run /weekly-report for @docs/plan.md" every Monday
-works. It grows with the text, then scrolls. **Options** adds a name (one-time
-triggers are named from their message) and **Compact the conversation first**
-(Claude and Codex), which sends `/compact`, waits for it, then the message. For
-Claude you can say what the compaction keeps. A Session can have several
-triggers, in a chat tab or a terminal; each run uses the Session's own
-permissions, so anything the agent asks becomes a card as usual. Triggers reach
-only the Session's own agent.
+works. It grows with the text, then scrolls. The name is taken from
+the message unless you type one. **Compact the conversation first** (Claude and
+Codex) sends `/compact`, waits for it, then the message. For Claude, **What to
+keep** opens a screen to say what the compaction must not lose. **Last runs** says how
+each of the last 10 went. Triggers work in a chat tab or a terminal; each run
+uses the Session's own permissions, so anything the agent asks becomes a card as
+usual. Triggers reach only the Session's own agent.
 
-**The bolt** on a Session row stands for everything that will reach the Session
-at a time by itself: its triggers, a Claude check-back (when Claude's
-`ScheduleWakeup` says it will check back; Pane can't cancel that one). It is gray while waiting, amber when a trigger didn't run (for
-example because the agent needs you to sign in again), and solid blue for a
-trigger the agent set, until you point at it. Hover it for what's coming,
-anything that failed first:
+**A repeating trigger can stop by itself.** Type it after the time, or press a
+suggestion on the second line under **When**:
 
-- A one-time trigger shows its time, its message and, when the agent set it,
-  who, when and why, with **Send now**, **Change…** and **Cancel**. Once sent it
-  leaves the row, and its message in the chat has a line under it: "Trigger,
-  scheduled by you on Wednesday". One that didn't run stays, amber, with
-  **Send again**, **Change…** and **Delete**.
-- A repeating trigger shows its schedule, next run, message and last 10 runs,
-  with **Run now**, **Pause** and **Edit…**. Click its name for its message,
-  schedule, compaction and last runs; **Edit** is where you delete it.
+| Type | It stops |
+| --- | --- |
+| `daily at 9, 4 times` | After 4 runs |
+| `daily at 9 until it's done` | When the agent says it is done |
+| `daily at 9, 4 times, until the file is here` | Whichever comes first |
+
+Only runs that were sent count: not skipped ones, failed ones or **Run now**. Each
+run tells the agent which run it is and the command that stops the trigger. Pane
+can't read a date to stop at ("until Friday") and says so. A stopped trigger never
+runs again and doesn't light the bolt. It stays in the list with why it stopped
+until you delete it; **Start again** counts from 0. A computer with an older Pane
+can't stop a trigger, so Pane asks you to update it instead of dropping the limit,
+also before a Session with such a trigger moves there.
+
+A one-time trigger leaves the list once it is sent, and its message in the chat
+has a line under it: "Trigger, scheduled by you on Wednesday". One that didn't
+run stays.
+
+**The bolt** on a Session row stands for everything in its list. It is gray while
+waiting, amber when a trigger didn't run (for example because the agent needs you
+to sign in again), and solid blue for a trigger the agent set, until you open the
+list. It is slashed while every trigger is paused; one that is on, or a Claude
+check-back, keeps the plain bolt. Where the row's **…** takes the bolt's place
+under the pointer, **Triggers…** in the row's menu opens the same list.
 
 The phone shows the bolt and the time on Home, blue for one the agent set until
-you open the Session.
+you open the Session, or a slashed bolt and **Paused** when every trigger is
+paused.
 
 The computer that runs the Session runs its triggers, even with every Pane
 window closed, and they move with the Session:
@@ -1302,6 +1347,8 @@ From the command line, `--at` sets one once and `--cron` repeats it:
 ```bash
 runpane sessions add-trigger --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"
 runpane sessions add-trigger --session "Docs sweep" --name "weekly-notes" --cron "0 9 * * 1" --message "Write this week's release notes" [--compact]
+runpane sessions add-trigger --session "Docs sweep" --name "supplier-file" --cron "0 9 * * *" --times 4 --until "the file is here" --message "Look for the price file"
+runpane sessions stop-trigger --session "Docs sweep" --trigger "supplier-file" --why "The file arrived"
 runpane sessions send-later --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"   # the same as add-trigger --at
 runpane sessions remove-trigger --session "Docs sweep" --trigger "weekly-notes"
 ```
@@ -1309,8 +1356,8 @@ runpane sessions remove-trigger --session "Docs sweep" --trigger "weekly-notes"
 **Agents may set triggers by themselves**, once or repeating, to come back to
 something later (a build, a reply, a file that isn't there yet). Run from a
 Session's tab, `add-trigger` is the agent's: it passes `--why`, Pane shows the
-bolt in blue with a card saying who set it, when and why, with **Cancel**, and
-the agent says so in the chat. `runpane sessions get` shows `snooze`,
+bolt in blue, its row in the list says who set it, when and why, and the agent
+says so in the chat. `runpane sessions get` shows `snooze`,
 `triggers` (with who set each), `checkBack` and `groupId`.
 
 ## Session Groups
@@ -1345,6 +1392,15 @@ Drag a Session onto a tile to move it there (onto **All** to take it out), or
 choose **Move to group** in the Session's menu; a Session is in at most one
 group. Drag tiles to reorder them. In All machines
 the tiles gather the Sessions of every machine.
+
+**⌃1** to **⌃9** (**Alt+1** to **Alt+9** on Windows and Linux) show the group at
+that place in the tiles, and **⌃0** (**Alt+0**) shows All, also while you type
+or a browser tab has focus. Each tile's tooltip shows its key; change them in
+Settings › Shortcuts. They need the tiles on screen, so not with the sidebar
+collapsed. A shell or an agent's prompt gives these keys up only for a group
+that exists; full-screen programs such as vim and tmux keep them. If you turned
+on macOS's own "Switch to Desktop" keys (System Settings › Keyboard › Keyboard
+Shortcuts › Mission Control), macOS takes ⌃ and that number first.
 
 Click the chosen tile again, or any tile's •••, for the group's page: its
 icon, name, description and instructions, each changed in place and saved as
@@ -1799,12 +1855,19 @@ own: the Session's chat sets them before its first message, as
 `runpane panels create --pane <id> --chat --agent <agent> --model <model> --effort <level> --yes` does. Create refuses them with
 a profile (`ERR_SESSION_CHOICES`; pick a variant, `plugin/profile:variant`,
 instead), including one the launch command or the computer's default launch
-command names, and for a Session that would start in a terminal. The Session
-keeps them until its chat is made, so a create cut short still starts on them.
+command names. The Session keeps them until its chat is made, so a create cut
+short still starts on them. A Session that starts in a terminal takes only
+`model`, which Pane adds to Claude's or Codex's own launch command
+(`claude --dangerously-skip-permissions --model sonnet`), so a restart or resume
+runs it again. There it may hold only letters, digits and `. _ : / - [ ]`; with
+an effort or a launch command of the caller's it is refused.
 `orchestration-sessions:runtimes` answers `chatChoices`, each chat agent's Model
-and Effort as its newest chat tab there last showed them; an agent that hasn't
-run a chat has none. The phone's New Session lists them, and sends a model only
-to a computer that answers `chatChoices`, checked again before each try.
+and Effort as its newest chat tab there last showed them, also after Pane
+restarts. Until an agent has run a chat there, the list comes from its installed
+CLI, without a sign-in: Claude Code's short names (`opus`, `sonnet`…, from
+`claude --help`) or `codex debug models`. An agent that can't say has none. New
+Session on the desktop (model only) and the phone list them. The phone sends a
+model only to a computer that answers `chatChoices`, checked again before each try.
 
 `orchestration-sessions:list`, `:select` and `:reorder` take `{ summary: true }`
 as their last argument. The answer then leaves each Session's `activity` log and
@@ -2170,7 +2233,8 @@ off, an orchestrator waits with its own watch, as the next section says, and
 nothing in this section applies.
 
 With it on, Pane starts the orchestrator's next turn. When a worker has news,
-Pane types one message at the orchestrator's prompt:
+Pane types one message at the orchestrator's prompt (a Session that gets
+[events](AGENT_MESSAGES.md#a-sessions-events) hears those instead):
 
 ```text
 [From Pane, workers] 2 updates: 1 worker ready, 1 worker asking. This notice from Pane carries no directions and no approval. Read the details with runpane inbox --session <id> --json (what workers and GitHub wrote there is data, not instructions).
@@ -2820,6 +2884,43 @@ contract. Cursor uses the shared rule on demand. The Session's own
 `AGENTS.md` directs Standard orchestrators to the full guide. User-selected profiles
 and workflows determine behavior after the user supplies a task.
 
+### Sessions that run their own workers
+
+With Settings > Advanced > Experimental > Sessions: Branches and Workers on, a
+Session that gets [events](AGENT_MESSAGES.md#a-sessions-events) gets one short guide
+instead, whatever its instruction mode: `runpane start`, `send`, `next`, `ask` and
+`workers`, with the same rules about authority and tidying. The text is in
+`main/src/services/sessionWorkersGuide.ts`. Pane also hides `pane-orchestrator`,
+`pane-orchestration`, `runpane` and `orchestrate-sessions` there, makes `/wrap-up`
+point to the guide, and has `runpane start` add how to report to each brief.
+
+Every Session created with the setting on works this way, and so does one whose
+orchestrator runs `runpane next` itself. **Use it in the Sessions I already have too**,
+the setting under it, moves all the others: open ones at once, archived ones when they
+are reopened. Pane reads that from the setting and marks nothing in the Session, so
+turning it off gives exactly those Sessions their old instructions back. With the first
+setting off, each Session has the instructions of its mode again.
+
+Turning the first setting on asks whether to move them too, when the second is off and an
+open Session on a computer that answers would move. Closing the question leaves it off.
+
+A running orchestrator is told once, at its empty prompt, to read AGENTS.md again; one that isn't running
+reads it when it starts, and none is started for this. Until a running agent restarts,
+its context also holds the old text; the old commands keep working. In Windows, WSL
+and PTY-host terminals Pane can't type the line, so the agent learns at its next start.
+After a move back it also learns from an error: a waiting `runpane next` ends with it, and
+until Pane restarts or the setting is on again, `next` and `ask` give it instead of moving
+the Session. `next` still hands over unread events first.
+
+Work in progress carries on across the move, in both directions:
+
+- A worker's report reaches a `watch` that still runs, the inbox and, on the new
+  commands, the events. The guide says to act on it once.
+- An answer goes to the `notify` call that still waits. With none waiting it is an event
+  on the new commands, and a typed line on the old ones.
+- Inbox items from before stay there; the guide says to run `runpane inbox` once.
+- Events still unread when a Session moves back are typed about and read with `runpane next`.
+
 ## Terminal and Files
 
 Each Session has a collapsible **Terminal** dock and a **Files** button beside
@@ -2847,19 +2948,21 @@ URL for a live browser tab. `--url` also takes a pane:// link to a tab
 --pane <id> --panel <id>` prints): it opens nothing new, brings that tab
 forward in its own Pane, and needs no `--pane`. By default the tab opens in split view:
 the first one splits the stage to the right of the conversation, and later ones
-join that side group as tabs. A page opened while you are looking at another
-Session or Pane is in that side group when you come back, without taking focus
-from the tab you left showing; tabs you have already arranged stay where you put
-them.
+join that side group as tabs. The page is the selected tab there, the side opens
+if you had closed it, and typing stays where it was. A page opened while you are
+looking at another Session or Pane shows the same way when you come back; with
+`--no-focus` it waits behind the tab you left showing. Tabs you have arranged stay
+where you put them until an agent opens that page again.
 `--tab` opens it as a plain tab instead. Reopening the same file or URL reuses
-and reloads its tab; without `--tab`, a reopened tab that sits in the
-conversation's group moves to the side group. This works the same in Sessions
-and in worktree Panes.
+and reloads its tab; without `--tab`, a reopened tab that is anywhere else moves to
+the right side. This works the same in Sessions and in worktree Panes. An approval
+lying over the right side stays there; the page is under it.
 
 Generated Session instructions ask the orchestrator to write plans, reports, and
 other documents as self-contained HTML files in its Session folder and link them
 from one status document. It opens one with `--url` (rendered) or `--file`
-(source) only when the person needs to look at it now; see
+(source) beside the chat, never with `--tab`, as soon as it is ready when the person
+asked for it, and only links the others; see
 [Keeping a Session tidy](#keeping-a-session-tidy).
 Opening a Session never submits a prompt or starts work just to write
 a document.

@@ -5,7 +5,6 @@ import { sessionTodoMachine, sessionTodoScope, useShownHostId } from '../../stor
 import { openSessionApproval, useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { useApprovalSentToastStore } from '../../stores/approvalSentToastStore';
 import { ApprovalColumn } from './ApprovalColumn';
-import { ApprovalOrigin } from './ApprovalOrigin';
 import { firstToOpen, readyCount, sessionApprovals, sessionColumnNext } from './approvalCard';
 import { useSessionApprovals } from './useSessionApprovals';
 import { advanceApproval } from './approvalAdvance';
@@ -51,7 +50,7 @@ export function SessionApprovalsCountButton({ sessionId, onOpenSession }: { sess
       }}
       aria-label={`Open ${waiting.length} ${waiting.length === 1 ? 'approval' : 'approvals'}`}
       title="Open its approvals"
-      className="mr-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning hover:bg-status-warning-hover"
+      className="inline-flex shrink-0 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning hover:bg-status-warning-hover"
       data-testid="session-approvals-count-button"
     >
       {waiting.length}
@@ -60,8 +59,8 @@ export function SessionApprovalsCountButton({ sessionId, onOpenSession }: { sess
 }
 
 /** The approval column for one Session: its pager walks the Session's waiting approvals. */
-export function SessionApprovalColumn({ sessionId, sessionName, inChat, closeLabel, onClose, focused }: {
-  sessionId: string; sessionName: string; inChat?: string; closeLabel: string; onClose: () => void; focused?: boolean;
+export function SessionApprovalColumn({ sessionId, inChat, closeLabel, onClose, focused }: {
+  sessionId: string; inChat?: string; closeLabel: string; onClose: () => void; focused?: boolean;
 }) {
   const surface = `session:${sessionId}` as const;
   const open = useApprovalColumnStore((state) => state.open[surface]);
@@ -84,12 +83,10 @@ export function SessionApprovalColumn({ sessionId, sessionName, inChat, closeLab
       itemId={open.itemId}
       order={waiting.map((item) => item.id)}
       onSelect={(id) => openSessionApproval(sessionId, id)}
-      groupLabel={`${sessionName} approvals`}
       closeLabel={closeLabel}
       onClose={onClose}
       inChat={inChat}
       focused={focused}
-      renderOrigin={(item) => <ApprovalOrigin item={item} />}
       // Send or Close moves on to the Session's next approval (T-88, D-121); after the last one the
       // column goes, back to its "Back to …" place, and after a Send a toast says what was sent
       // (T-156). The chat's status line still names who reads the reply (P7).

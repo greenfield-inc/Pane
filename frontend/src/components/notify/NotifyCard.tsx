@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type R
 import { Bell, Check, Clock, ExternalLink, Info, Loader2, ShieldCheck, X } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyCommand, type NotifyItem, type NotifyRemindAfter } from '../../../../shared/types/notify';
 import { showActionError } from '../../stores/errorStore';
+import { approvalTime } from '../../../../shared/approvalOrder';
 import { boxText } from '../../../../shared/approvalReply';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
@@ -136,7 +137,7 @@ function Meta({ item }: { item: NotifyItem }) {
   const now = useNow();
   return (
     <span className="min-w-0 truncate">
-      · {askedBy(item)} · {relativeAge(item.createdAt, now)}
+      · {askedBy(item)} · {approvalTime(item, at => relativeAge(at, now))}
     </span>
   );
 }
@@ -319,7 +320,7 @@ function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark }
   if (form === 'inbox') {
     return (
       <div className="flex items-center gap-2 px-3.5 pt-3 text-[12px] text-text-tertiary">
-        <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-text-primary text-[10px] font-bold text-bg-primary" aria-hidden="true">P</span>
+        <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-surface-tertiary text-[10px] font-bold text-text-primary" aria-hidden="true">P</span>
         {/* The origin line, with the machine apart so it keeps its mark. */}
         <span className="truncate font-medium text-text-secondary" data-testid="notify-card-origin">{originLine(item, '')}</span>
         {item.machine && (
@@ -327,8 +328,8 @@ function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark }
             · {machineMark}<span className="truncate">{item.machine}</span>
           </span>
         )}
-        {/* The same time as the item's row in the list: when it ended, else when it was asked. */}
-        <span className="ml-auto shrink-0">{relativeAge(item.resolvedAt ?? item.createdAt, now)}</span>
+        {/* The same time as the item's row in the list: when it ended, else when it was asked or updated. */}
+        <span className="ml-auto shrink-0">{item.resolvedAt === undefined ? approvalTime(item, at => relativeAge(at, now)) : relativeAge(item.resolvedAt, now)}</span>
       </div>
     );
   }
@@ -578,10 +579,10 @@ function QuestionCard({
   // anything typed a reply, P1), once a dictation's words are in.
   const sendReply = () => {
     if (reply.finishDictation()) return;
-    const { answer, sent } = reply.read();
-    if (!answer) return;
+    const { command, sent } = reply.read();
+    if (!command) return;
     // A refused answer keeps the words; only what was sent is cleared.
-    void Promise.resolve(sendAnswer(answer)).then((accepted) => { if (accepted !== false) reply.clear(sent); });
+    void Promise.resolve(onCommand(command)).then((accepted) => { if (accepted !== false) reply.clearAfter(command, sent); });
   };
   // A lease card's Start lease waits on 1Password in main: busy until the item changes state, error or
   // attempt count (leaseAttempt rises on each finished attempt, so the same error twice still ends it).
@@ -647,7 +648,7 @@ function QuestionCard({
     : undefined;
 
   const recommended = choices.findIndex((choice) => choice.recommended);
-  const showContext = Boolean(item.context) && (expanded || item.ui === 'approve' || item.ui === 'secret' || form === 'inbox');
+  const showContext = Boolean(item.context) && (expanded || item.ui === 'approve' || item.ui === 'secret' || form === 'inbox' || Boolean(item.profileUpdate));
 
   // A permission prompt, or a question that takes only its options, takes a note with its pick, under Details.
   const takesReply = !item.agentPrompt && !item.optionsOnly;
@@ -894,9 +895,9 @@ function QuestionCard({
       <CardHeader item={item} form={form} queue={queue} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} />
       <div className={cn(titleClass, !expanded && 'line-clamp-3')} title={item.title}>{item.title}</div>
       {/* An agent prompt's context is a command or a plan: its line breaks carry meaning. */}
-      {/* An agent prompt's context is a command or plan to read whole; any other is clamped with Show more. */}
-      {showContext && item.context && (item.agentPrompt
-        ? <div className={cn(contextClass, 'max-h-[40vh] overflow-y-auto whitespace-pre-line')}>{item.context}</div>
+      {/* An agent prompt's context is a command or plan, and a profile update's what it can do, to read whole; any other is clamped with Show more. */}
+      {showContext && item.context && (item.agentPrompt || item.profileUpdate
+        ? <div className={cn(contextClass, 'overflow-y-auto whitespace-pre-line', item.profileUpdate ? 'max-h-[360px]' : 'max-h-[40vh]')}>{item.context}</div>
         : <ClampedText text={item.context} className={contextClass} testId="notify-card-context" />)}
       {form === 'inbox' && (onCancelOverride
         ? <div className={contextClass} data-testid="notify-override-hint">Your answer goes to {item.source.agent} as a correction.</div>

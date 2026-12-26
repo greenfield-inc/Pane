@@ -1,3 +1,4 @@
+import { PaneError } from '../../../shared/paneError';
 import { getPaneEventSink, getRuntimeConfigManager } from '../core/runtime';
 import { SimpleQueue, type Job } from './simpleTaskQueue';
 import type { Session } from '../types/session';
@@ -19,7 +20,6 @@ import { detectProjectConfig } from './projectConfigDetector';
 import { emitFolderCreatedEvent } from './folderEvents';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { withLock } from '../utils/mutex';
-import { PaneError } from '../../../shared/paneError';
 import type { RunpanePaneBase } from '../../../shared/types/runpaneOrchestration';
 import { COMMAND_OUTPUT_LIMIT } from '../utils/commandExecutor';
 
@@ -43,6 +43,9 @@ interface TaskQueueOptions {
   worktreeNameGenerator: WorktreeNameGenerator;
 }
 
+/** The ten minutes git may take to check out a big repository (worktreeManager.ts), and one for the rest. */
+export const CREATION_WAIT_MS = 660_000;
+
 interface CreateSessionJob {
   prompt: string;
   worktreeTemplate: string;
@@ -54,6 +57,8 @@ interface CreateSessionJob {
   baseBranch?: string;
   /** Exact new branch for the worktree; defaults to the (sanitized, uniquified) worktree name. */
   branchName?: string;
+  /** `branchName` exists: the worktree is made on it as it is. */
+  existingBranch?: boolean;
   toolType?: 'claude' | 'none';
   startPinned?: boolean;
   activateOnCreate?: boolean;
@@ -292,7 +297,7 @@ export class TaskQueue {
           // Resolve working directory — worktree or project directory
           const { worktreePath, baseCommit, baseBranch: actualBaseBranch, base } = await worktreeManager.resolveWorkingDirectory(
             targetProject.path, worktreeName, baseBranch, !job.data.isMainRepo, targetProject.worktree_folder || undefined, ctx.pathResolver, ctx.commandRunner,
-            { branchName: job.data.branchName }
+            { branchName: job.data.branchName, existingBranch: job.data.existingBranch }
           );
 
           // For non-worktree sessions, clear worktree_name so archival cleanup
@@ -765,9 +770,11 @@ export class TaskQueue {
     return job;
   }
 
+  /** Waits for the job. A creation that outlasts the wait goes on, and `onTimeout` gets it. */
   async createSessionAndWait(
     data: CreateSessionJob,
     options: {
+      /** Unset: long enough for a big repository's checkout (CREATION_WAIT_MS). */
       timeoutMs?: number;
       onSessionCreated?: (sessionId: string) => void;
       /** Called when the wait ends first, with the creation that goes on; onSessionCreated is still called for it. */
@@ -781,7 +788,7 @@ export class TaskQueue {
     }
     const creation = this.sessionCreationFinished(job).finally(() => this.sessionCreatedListeners.delete(jobId));
     try {
-      return await this.withTimeout(creation, options.timeoutMs ?? 120_000, `Timed out waiting for session creation job ${job.id}`);
+      return await this.withTimeout(creation, options.timeoutMs ?? CREATION_WAIT_MS, `Timed out waiting for session creation job ${job.id}`);
     } catch (error) {
       if (error instanceof PaneError && error.code === 'ERR_PANE_CREATE_TIMEOUT') {
         // Whoever takes the creation over handles its failure too; without anyone, the queue has logged it.

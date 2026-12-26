@@ -211,6 +211,51 @@ parse_args(['doctor', '--repo', 'isolated'])
   });
 }
 
+test('npm: agents send and panels submit warn when the receiver can\'t tell which agent sent the message', () => {
+  const result = run('npm', `
+    const assert = require('node:assert/strict');
+    const daemon = require('./packages/runpane/dist/daemonClient');
+    const { messageSender } = daemon;
+    let sender;
+    daemon.invokeDaemon = async channel => channel === 'runpane:panels:screen'
+      ? { ok: true, panelId: 'p', paneId: 'pane', limit: 1, returnedLineCount: 0, hasMore: false, text: '', composer: {} }
+      : { ok: true, verifiedSubmitted: true };
+    daemon.messageSender = async () => sender;
+    const { main } = require('./packages/runpane/dist/cli');
+    const send = async (...command) => {
+      let printed = '';
+      const log = console.log;
+      console.log = line => { printed += line; };
+      try { assert.equal(await main([...command, '--panel', 'p', '--text', 'Hello', '--yes', '--json']), 0); } finally { console.log = log; }
+      return JSON.parse(printed);
+    };
+    (async () => {
+      sender = { unknown: true };
+      const sent = await send('agents', 'send');
+      assert.equal(sent.warnings[0].code, 'no-sender');
+      assert.equal(sent.message, sent.warnings[0].message);
+      assert.match(sent.message, /^Pane can't tell who sent this\\. It arrives as if the person typed it, and no reply will come back\\..*runpane workspace <machine> agents send/);
+      assert.equal((await send('panels', 'submit')).warnings, undefined);
+      daemon.routeDaemonCallsTo({ machine: 'studio', routes: [] });
+      assert.deepEqual((await send('panels', 'submit')).warnings, sent.warnings);
+      sender = { from: {}, unknown: false };
+      assert.equal((await send('agents', 'send')).message, undefined);
+      assert.equal((await send('panels', 'submit')).warnings, undefined);
+
+      daemon.routeDaemonCallsTo(null);
+      delete process.env.PANE_PANEL_ID;
+      assert.deepEqual(await messageSender(), { unknown: true });
+      process.env.PANE_PANEL_ID = 'tab';
+      assert.deepEqual(await messageSender(), { unknown: false });
+      daemon.routeDaemonCallsTo({ machine: 'studio', routes: [] });
+      // No Pane here answers, as one from before this lookup doesn't.
+      assert.deepEqual(await messageSender('/nonexistent/pane'), { from: undefined, unknown: true });
+      assert.deepEqual(await messageSender('/nonexistent/pane', 'user'), { unknown: false });
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('npm: agents send resolves a Session by name or ID and submits to its current orchestrator', () => {
   const result = run('npm', `
     const assert = require('node:assert/strict');

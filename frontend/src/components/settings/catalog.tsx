@@ -19,6 +19,7 @@ import {
   Shield,
   SlidersHorizontal,
   Terminal,
+  CircleUser,
   HardDrive,
 } from 'lucide-react';
 import type { SettingsCategoryId, SettingsSettingId } from '../../types/settings';
@@ -107,6 +108,14 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     icon: Boxes,
     settingIds: ['chat-agents'],
     aliases: ['agents', 'acp', 'install', 'chat agents', 'capabilities', 'full access', ...CONFIGURED_AGENT_IDS.map(id => agentLabel(id).toLowerCase())],
+  },
+  {
+    id: 'accounts',
+    label: 'Accounts',
+    description: 'Your Claude and ChatGPT accounts on each of your computers.',
+    icon: CircleUser,
+    settingIds: ['accounts'],
+    aliases: ['accounts', 'login', 'sign in', 'subscription', 'plan', 'chatgpt', 'default account'],
   },
   {
     id: 'notify',
@@ -217,8 +226,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Advanced',
     description: 'Diagnostics, terminal backend, environment paths, and experimental features.',
     icon: SlidersHorizontal,
-    settingIds: ['verbose-logging', 'journey-timings', 'pty-host', 'additional-paths', 'mission-control', 'notes', 'session-groups', 'remote-screen', 'auto-continue', 'profiles', 'attention-inbox'],
-    aliases: ['debug', 'verbose', 'developer', 'performance', 'timings', 'pty', 'path', 'experimental', 'mission control', 'inbox', 'attention', 'session groups', 'groups', 'auto-continue', 'auto continue sessions', 'wake orchestrator', 'profiles', 'agent farm', 'telemetry'],
+    settingIds: ['verbose-logging', 'journey-timings', 'pty-host', 'additional-paths', 'mission-control', 'notes', 'session-groups', 'session-workers', 'session-workers-existing', 'remote-screen', 'remote-screen-computers', 'auto-continue', 'profiles', 'attention-inbox'],
+    aliases: ['debug', 'verbose', 'developer', 'performance', 'timings', 'pty', 'path', 'experimental', 'mission control', 'inbox', 'attention', 'session groups', 'groups', 'branches', 'workers', 'auto-continue', 'auto continue sessions', 'wake orchestrator', 'profiles', 'agent farm', 'telemetry'],
   },
 ] as const;
 

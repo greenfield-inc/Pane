@@ -1,6 +1,8 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { approvalTime } from '@shared/approvalOrder';
+
 import type { WaitingRow } from '@/features/allMachines/allMachinesList';
 import { openWaitingRow } from '@/features/allMachines/AllMachinesRows';
 import { openFromApprovals } from '@/features/approvals/openApproval';
@@ -17,6 +19,8 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 
 /** How many waiting rows show before "N more in Approvals". */
 const NEEDS_SHOWN = 4;
+
+const waitingTime = (row: WaitingRow, now: number) => (row.type === 'question' ? approvalTime(row.item, at => rowTime(at, now)) : rowTime(row.at, now));
 
 type Row = { kind: 'head'; key: string; title: string } | { kind: 'waiting'; key: string; row: WaitingRow } | { kind: 'more'; key: string; count: number } | { kind: 'working'; key: string; row: SessionRow };
 
@@ -67,7 +71,7 @@ export function DuoToday() {
               onPress={() => (waiting ? openWaiting(item.row) : actions.openSession(item.row.session.id))}
               style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.surfacePressed : 'transparent', opacity: pressedOpacity(pressed) }]}>
               <View style={styles.body}>
-                {waiting ? <Text variant="rowDetail" tone="secondary" numberOfLines={1}>{`${from} · ${rowTime(item.row.at, now)}`}</Text> : null}
+                {waiting ? <Text variant="rowDetail" tone="secondary" numberOfLines={1}>{`${from} · ${waitingTime(item.row, now)}`}</Text> : null}
                 <Text variant={waiting ? 'rowValue' : 'headline'} numberOfLines={2}>{title}</Text>
                 {waiting ? null : <Text variant="rowDetail" tone="muted" numberOfLines={1}>{from}</Text>}
               </View>

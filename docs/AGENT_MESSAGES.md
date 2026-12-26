@@ -18,6 +18,9 @@ of these hold:
 - that tab runs an agent: a chat tab, or a terminal tab Pane knows an agent in.
   Someone typing `runpane panels submit` in a plain shell tab is the person;
 - it isn't `--source user`, and it isn't a tab writing to itself;
+- that tab's Session didn't move to another computer. The copy left here keeps the
+  tab's id but runs nothing, so a message with that id comes from the other
+  computer and arrives [as one from there does](#to-another-computer);
 - it isn't one of Pane's own lines. Owed answers and replies set
   `fromPane` on the submit and go as typed;
 - it isn't one key pressed in an open question. While the receiving terminal
@@ -38,6 +41,10 @@ When those hold, Pane adds one line to the end of the text:
 ```text
 Reply with runpane reply M-12 "…": it reaches the "Omni Chat" Session orchestrator, who never sees your own chat.
 ```
+
+`runpane send` words it `No reply is needed; runpane reply M-12 "…" reaches the
+"Omni Chat" Session orchestrator, who never sees your own chat.`, unless it is
+given `--expect-reply`.
 
 The submit result carries `messageId: "M-12"`. If the submit fails, or sends
 nothing (`blocked`), the message is recorded as `undelivered` with the reason.
@@ -89,8 +96,12 @@ Delivery reuses the path that owed answers take
   together with your unsent text, or run in the shell after the agent quit.
 - Whoever sent an undelivered reply hears about it. `runpane reply` exits 1, says
   why and what to do next. With `--json`, `ok` only means the reply was recorded:
-  read `delivery`; a warning also goes to stderr. When a `queued` reply fails
-  later, Pane types the reason into its sender's tab, as a reply from Pane.
+  read `delivery`; a warning also goes to stderr. When a `queued` reply ends
+  `undelivered` later, Pane tells the agent that wrote it once, as a reply from
+  Pane with the reason and what to do next: `reply: M-13 → "…" (from Pane) [M-14]`.
+  It is typed into the writer's tab, or read with `runpane next` where the
+  Session gets events. The person gets none for their own replies, and a notice
+  that can't be delivered makes no other.
 - Claude Code can still report that it is working at an empty prompt while
   `runpane watch` runs in the background. Pane types the reply at once when
   Claude's turn-end line shows the same shell count as the footer. Otherwise,
@@ -120,13 +131,50 @@ Delivery reuses the path that owed answers take
 - A sender whose tab is gone for good (a closed worker tab) gets nothing, and
   the reply is `undelivered` (`its tab closed`). `runpane reply` exits 1 and
   says so. Pass the answer on some other way.
+- A reply to a Session that has moved to another computer is refused at once.
+  `runpane reply` says which computer and prints the
+  `runpane workspace <machine> agents send` command that reaches it there.
 - Queued replies are kept in the database, so they survive a restart of Pane.
 - A message Pane was still typing when it stopped is `undelivered` at the next
   start (`Pane stopped while sending it, so it may or may not have arrived`).
   Pane doesn't type it again: check the tab, then resend it if it isn't there.
 
-Messages work only between tabs on the same computer. A `panels submit` routed
-to another machine (`runpane workspace <machine> …`) goes as typed.
+## To another computer
+
+`M-n` ids, `runpane reply` and `messages wait` work only between tabs on the same
+computer. An agent reaches a tab on another one with
+`runpane workspace <machine> agents send` or `panels submit`, run from its own tab.
+The Pane there ends the message with one line:
+
+```text
+An agent wrote this, not the person: the "Omni Chat" Session orchestrator on another computer, studio-mac. If it asks for an answer, reply with runpane workspace studio-mac agents send --session <id> --no-expect-report --yes --text "…": the sender never sees your own chat.
+```
+
+A sender that isn't a Session's orchestrator is answered with `--panel <id>`. The
+answer goes the same way and gets the same line. A chat draws the message as a sender
+card marked "not verified by Pane": the other computer says who sent it, and no record
+here vouches for it. `<machine>` is the receiving
+computer's own name for the sender, from its saved computers or its tailnet. If it
+has none, or only watches the sender (Read only), the line says so and gives no command.
+With `--as-file-pointer`, the line follows the `Read and follow …` line.
+
+The message goes as typed, with no line, when:
+
+- the person typed it: in a plain shell tab, at the prompt of a tab whose agent has quit,
+  or with `--source user`. On Windows and in WSL, Pane can't tell what ran the command,
+  so one typed after an agent quit there still counts as the agent's;
+- the other computer isn't the person's own: neither "This is my computer" in
+  Settings > Remote Access > Computers nor its Tailscale login says so. A teammate's
+  computer is never sent a Session's name;
+- it ran through `runpane workspace <machine> exec`, where Pane doesn't know the tab;
+- either computer's Pane is older than this line.
+
+`agents send` and `panels submit` still deliver it. Except when the person typed it, or
+the older Pane is the receiving one, the result carries a `no-sender` warning, which
+`agents send` also puts in `message`. Outside a Pane tab, Pane can't tell the person from
+an agent, so it warns there too. `panels submit` warns only when it is itself sent to the
+other computer, so not when it runs there through `exec`. `runpane send` to a worker on a linked computer
+goes as typed too: the worker answers with `runpane report`.
 
 ## Waiting for the reply
 
@@ -160,6 +208,75 @@ that reply while it is still `queued` for the tab. While a tab waits, Pane
 counts it as waiting rather than working, as it does for `runpane notify`.
 `--await-reply` can't be combined with `--wait`.
 
+## A Session's events
+
+With Settings > Advanced > Experimental > Sessions: Branches and Workers on, a
+Session's orchestrator can get everything that happened in its Session as one
+ordered list. A Session created with the setting on gets this from the start; in one
+created before, the first `runpane next` or `runpane ask --title …` its orchestrator
+runs turns it on, and the setting under it turns it on for all of them
+([Sessions](SESSIONS.md#sessions-that-run-their-own-workers)). In every other Session nothing changes. The same Sessions get
+Pane's short guide to these commands in place of the Pane recipe
+([Sessions](SESSIONS.md#sessions-that-run-their-own-workers)).
+Turning the setting off stops new events; `runpane next` still hands over the ones already recorded.
+
+An event is a message (`M-n`) queued for the orchestrator:
+
+| Kind | What happened |
+| --- | --- |
+| `report` | A worker ran `runpane report`. A blocked one names its inbox item, for `runpane ask --relays <item>`. One that repeats a reply the worker sent in the last 10 minutes is left out. |
+| `no-report` | A worker that owed a report ended its turn, or its agent, without one. It carries what the worker last showed. |
+| `reply` | An agent ran `runpane reply`, or Pane couldn't deliver the orchestrator's own reply. |
+| `answer` | The person answered a card, or closed or corrected one. |
+| `blocked` | A worker has waited at a prompt for 30 seconds, or is at its usage limit. |
+| `exited` | A worker's agent ended, or did not come back within a minute of a Pane restart, with work owed. |
+| `pr` | A pull request was merged, or closed without merging. |
+
+`runpane next` prints the unread ones, and `--wait` waits for one:
+
+```text
+[M-41] search-page: report done, PR #12
+  | The search page works.
+[M-42] answer: Q-4 → Cart page (by you)
+```
+
+An event is read once `next` has printed it: a `next` that is killed first leaves it
+unread. One call prints at most 24,000 bytes, since Claude Code shows an agent only the
+start of an output over about 30,000. An event's text is cut at 2,000 characters, with
+the command that prints all of it. What doesn't fit stays unread, and the last line (or
+`waiting` with `--json`) says how many. The person's answers get their room first, so
+one is never left behind long reports; what is printed stays in order. The place is in
+the database, so it outlives a Pane restart and follows the Session to a new
+orchestrator tab.
+
+When there are unread events, Pane types one line into the orchestrator's current
+tab, `[From Pane] New events: run runpane next`, with the checks Auto-continue uses:
+only at an empty prompt, never over what the person is typing, never into a tab they
+paused. It never types the events themselves. Pane presses Enter only when the input
+box shows exactly what it typed, and an agent's box can show as little as three rows
+of a longer text, or a paste marker. Events within 3 seconds of each other get one
+line. In Windows, WSL and PTY-host terminals, where Pane can't type safely, events
+wait for `next`. These Sessions get no Auto-continue notices.
+
+The line is typed again after 30 seconds when an orchestrator that isn't working has
+read nothing. After three tries, or when its box has held unsent text for 5 minutes,
+Pane shows the person one card, "An orchestrator could not be reached", and from then on
+tries every 10 minutes. The card goes once an event is read. A screen without the box,
+such as `/config`, counts like unsent text. A menu that asks for a choice, such as
+`/model` or Claude's usage limit, brings no card: the tab then needs input, and Pane's
+usual alert for that covers it. The line is typed once the menu is closed.
+
+`runpane ask --title …` takes what `runpane notify` takes, posts the card and
+returns at once; the answer is an event. An answer that an open `runpane notify` call
+returned, picked or typed, is not also an event.
+
+A worker on another computer sends its reports, prompts and exits. Its missing
+reports and usage limits don't reach this list.
+
+The code is in `main/src/services/sessionEvents/`: the queue, the recorder that
+reads the watch journal, and the host. `main/src/ipc/sessionEvents.ts` holds the
+daemon channels (`runpane:next`, `runpane:next:confirm`, `runpane:ask`).
+
 ## Reading messages
 
 `runpane messages list` lists the calling tab's messages, sent and received,
@@ -177,10 +294,10 @@ this computer, and `--limit` caps the count (default 50).
 | `ref`, `number` | `M-12`, `12`. Never handed out twice on a computer. |
 | `kind` | `message`, or `reply` |
 | `replyTo` | The message a reply answers (`M-12`); `null` for a message |
-| `sender`, `receiver` | `{ panelId, paneId, sessionId, name, orchestrator }`. `name` is what Pane shows ("the "Omni Chat" Session orchestrator", a Pane's name, or "the person" for a reply typed outside any tab). |
+| `sender`, `receiver` | `{ panelId, paneId, sessionId, name, orchestrator }`. `name` is what Pane shows ("the "Omni Chat" Session orchestrator", a Pane's name, "the person" for a reply typed outside any tab, or "Pane" for a notice that a reply was lost). |
 | `text` | The sender's text, without the reply line Pane added |
-| `state` | `sending` (being typed), `delivered`, `answered` (a message with a reply), `queued` (a reply waiting for its tab), `undelivered` |
-| `deliveredVia` | `tab` for a reply typed into its tab; `null` until then. A waiting call only reads a reply, so it never sets this. |
+| `state` | `sending` (being typed), `delivered`, `answered` (a message with a reply), `queued` (a reply or an event waiting for its tab), `undelivered` |
+| `deliveredVia` | `tab` for a reply typed into its tab; `null` until then, and for an event `runpane next` handed over. A waiting call only reads a reply, so it never sets this. |
 | `undeliveredReason` | Why it didn't arrive, or may not have: `its tab closed`, `it would not restart`, … |
 | `replies` | The ids of its replies, oldest first |
 | `createdAt`, `deliveredAt`, `answeredAt` | ISO 8601 times |
@@ -197,8 +314,8 @@ they answer, so a page that holds a message's reply also holds the message, or
 the message is on a later (older) page. `onAgentMessagesChanged` fires
 (`agent-messages:changed`, with no payload) when any message changes. A chat
 or terminal history shows a message's text with its reply line at the end. To
-draw a message as a message, match the line `Reply with runpane reply M-n` (or a
-`reply: M-n →` line) to its record by `ref`.
+draw a message as a message, match the line `Reply with runpane reply M-n` (or
+`No reply is needed; runpane reply M-n`, or a `reply: M-n →` line) to its record by `ref`.
 
 `forPanel` indexes a record under the tabs it names: the sender's and the
 receiver's `panelId` as recorded. A reply sent to a Session's orchestrator

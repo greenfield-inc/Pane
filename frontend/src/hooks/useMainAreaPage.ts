@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { leaveApprovalsFor } from '../components/approvals/approvalsNavigation';
 import { useMainAreaHost } from '../components/createNew/mainAreaHostStore';
 import { coverWorkspace } from '../stores/hotkeyStore';
@@ -44,7 +44,8 @@ export function useCoveredMainArea(): HTMLElement | null {
     };
   }, [host]);
   // Inert stops clicks, not shortcuts: the covered Pane's tab and terminal commands wait too (#1809 F-7).
-  useEffect(() => coverWorkspace(), []);
+  // BrowserLayer also hides the covered browser pages, before the page first paints.
+  useLayoutEffect(() => coverWorkspace(), []);
   return host;
 }
 
@@ -84,7 +85,10 @@ export function useLeaveMainAreaPage(options: LeaveMainAreaPage): void {
     }
     const leaveOnMove = () => {
       if (latest.current.staysOpen?.() || leavingApprovals) { opened = where(); return; }
-      if (where() !== opened) latest.current.onClose();
+      if (where() === opened) return;
+      // A page that asks before it closes may stay: it is asked once for each move.
+      opened = where();
+      latest.current.onClose();
     };
     const unsubscribe = [useNavigationStore.subscribe(leaveOnMove), useSessionStore.subscribe(leaveOnMove), useOrchestrationSessionStore.subscribe(leaveOnMove)];
     return () => {

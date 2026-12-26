@@ -260,6 +260,11 @@ export interface NotifyQuestion {
    */
   optionsOnly?: boolean;
   /**
+   * Set by Pane on its card for a profile update that waits (galleryCards.ts). `accept` is the choice that
+   * lets the update do more: only a Pane window can pick it, on this computer or another of the owner's.
+   */
+  profileUpdate?: { accept?: string };
+  /**
    * To-dos (D-408): the to-do this question is about, from `--todo T-n` or set by Pane for a review,
    * a stuck card or a requester question. Approvals labels the card with it, and the to-do reads
    * Waiting on you while it waits.
@@ -283,8 +288,8 @@ export interface NotifyRequest extends Partial<NotifyQuestion> {
   /** Keep waiting on a question an earlier call returned `waiting` for. */
   resume?: string;
   /**
-   * `runpane notify --took <id|Q-n> answer|question`: deprecated (D-653), accepted and changes
-   * nothing. A delivered reply is already the answer, and `--update` reopens it for a question.
+   * `runpane notify --took <id|Q-n> answer`: the agent acted on what the person submitted with words,
+   * so the card is done. Anything else (`question`, a reply already taken as the answer) changes nothing.
    */
   took?: string;
   tookAs?: 'answer' | 'question';
@@ -349,8 +354,8 @@ export type NotifyResultBody =
    * the approval. `replyId` is given only to this call, so it lets its agent continue with --update
    * even from outside a Pane tab (D-294).
    */
-  | { reply: string; picks?: string[]; id: string; replyId: string; next: string }
-  /** --took (deprecated): the word it was given back; nothing changed. */
+  | { reply: string; picks?: string[]; id: string; replyId: string; next: string; /** Not an answer: the card stays open. Absent from older machines. */ comment?: true }
+  /** --took: the word it was given back; `next` says what it did, when it did something. */
   | { took: 'answer' | 'question'; id: string; next?: string }
   /** --close: the asker withdrew its own card; nothing was sent. */
   | { closed: true; id: string }
@@ -762,6 +767,7 @@ export interface NotifySharedState {
 /** Commands a connected screen or phone sends the host (`notify:remote-command`). */
 export type NotifyRemoteCommand =
   | NotifyAnswerCommand
+  | NotifyCommentCommand
   | { type: 'undo' | 'dismiss' | 'skip'; id: string }
   | { type: 'remind'; id: string; after: Exclude<NotifyRemindAfter, 'pane'> }
   /** A phone opens an item's link `index` beside its card, with the host's fallbacks (`paneId` is the Pane shown there). */
@@ -863,6 +869,7 @@ export function notifyAnswerCommand(item: Pick<NotifyItem, 'id' | 'version'>, an
 
 export type NotifyCommand =
   | NotifyAnswerCommand
+  | NotifyCommentCommand
   | { type: 'undo'; id: string }
   /** ✕: hide from the strip; it keeps waiting in the inbox. */
   | { type: 'dismiss'; id: string }

@@ -359,8 +359,8 @@ function tailscaleRoute(dnsName: string): RemoteRoute {
 /** A saved computer's routes in order; a Tailscale machine Pane has not saved is reached by its MagicDNS name and login. */
 export function workspaceTarget(machine: TailnetMachine): RemoteDaemonTarget {
   return {
-    machine: machine.name, id: machine.computerId ?? machine.id, routes: machine.routes ?? [tailscaleRoute(machine.dnsName)],
-    needsPaneHere: machine.needsPaneHere,
+    machine: machine.name, id: machine.computerId ?? machine.id, savedId: machine.computerId?.toLowerCase(),
+    routes: machine.routes ?? [tailscaleRoute(machine.dnsName)], needsPaneHere: machine.needsPaneHere,
   };
 }
 

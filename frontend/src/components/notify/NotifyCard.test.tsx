@@ -95,7 +95,7 @@ describe('NotifyCard', () => {
     const docked = render(item, { form: 'docked' });
     expect(docked).not.toContain('aria-pressed="true"');
     expect(text(docked)).toContain('Recommended');
-    expect(docked.match(/<button[^>]*aria-label="Send"[^>]*>/)?.[0]).toContain('disabled');
+    expect(docked.match(/<button[^>]*class="chat-send"[^>]*>/)?.[0]).toContain('disabled');
   });
 
   it('shows an approval as Deny and Approve with the detail behind a disclosure', () => {
@@ -172,7 +172,7 @@ describe('NotifyCard', () => {
     expect(text(markup)).toContain('Needs an answer');
     expect(text(markup)).toContain('Answer agents from anywhere');
     expect(markup).toContain('placeholder="Click to type your answer"');
-    expect(markup).toContain('aria-label="Send"');
+    expect(markup).toContain('class="chat-send">Send<');
   });
 
   it('asks for a secret in a masked field with Save securely and Decline, and says where it is saved', () => {

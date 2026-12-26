@@ -1,347 +1,182 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, SlidersHorizontal } from 'lucide-react';
-import { TRIGGER_NAME_MAX_LENGTH, agentCompacts, agentCompactsWithMessage, triggerFailed, triggerNameFrom, type SessionTrigger } from '../../../../shared/types/sessionTrigger';
+import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { agentLabel } from '../../../../shared/agents';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
-import type { ChatTabView } from '../../../../shared/types/chatTab';
-import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
-import { cronFromSchedule, scheduleFromCron } from '../../../../shared/utils/loopSchedule';
-import { DEFAULT_MORNING_MINUTES, SESSION_WHEN_HINT, readSessionWhen, sessionWhenExact, sessionWhenIn, sessionWhenPast, sessionWhenSuggestions } from '../../../../shared/utils/sessionWhen';
-import { useConfigStore } from '../../stores/configStore';
+import { activeTriggers, triggerFailed, triggerUnseen, type SessionTrigger, type SessionTriggerStopped } from '../../../../shared/types/sessionTrigger';
+import { sessionWhenExact, sessionWhenIn } from '../../../../shared/utils/sessionWhen';
+import { triggerProgressText } from '../../../../shared/utils/triggerStops';
+import { useCoveredMainArea, useLeaveMainAreaPage } from '../../hooks/useMainAreaPage';
+import { collapseExpandedTab, isExpandedTab, useIsExpanded } from '../../stores/expandedTabStore';
 import { cn } from '../../utils/cn';
-import { isImeComposing } from '../../utils/ime';
-import { ChatComposerMenu } from '../chatTab/ChatComposerMenu';
-import { ComposerHighlight } from '../chatTab/ComposerHighlight';
-import { menuCommands } from '../../../../shared/chatCommands';
-import { preventComposerMenuEscape, useComposerMenu } from '../chatTab/useComposerMenu';
-import { SegmentedControl } from '../settings/SettingsControls';
-import { Button } from '../ui/Button';
-import { Checkbox, Input } from '../ui/Input';
-import { Modal, ModalBody, ModalFooter, ModalHeader } from '../ui/Modal';
-import { Textarea } from '../ui/Textarea';
-import { RepeatPicker, useSchedulePreview } from './RepeatPicker';
-import { TriggerNext } from './TriggerMark';
-import { RUN_CLASS, deleteTrigger, forgetTriggerDraft, formatRunTime, runTrigger, saveTrigger, setTriggerOn, triggerDraft, usePlacedSession, useTriggerSheet, type TriggerPlace } from './triggerView';
+import { preventComposerMenuEscape } from '../chatTab/useComposerMenu';
+import { ConfirmDialog } from '../ConfirmDialog';
+import { Modal, ModalBody } from '../ui/Modal';
+import { Toggle } from '../ui/Toggle';
+import { TriggerForm } from './TriggerForm';
+import { SetByAgent, TriggerHeader } from './TriggerParts';
+import {
+  CUSTOM_SCHEDULE, NEW_TRIGGER, TRIGGER_EXPAND_ID, didNotRunText, isStopped, runTrigger, seeTrigger, setTriggerOn, stoppedText, triggerCount, triggerWhenText,
+  useNow, usePlaceReadOnly, usePlacedSession, useTriggerHost, useTriggerSheet, waitingText, zoneNote, type TriggerPlace,
+} from './triggerView';
 
-/** The message box grows with the text up to this, then scrolls. */
-const MESSAGE_MAX_HEIGHT = 240;
-const LAST_RUNS_SHOWN = 4;
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-const fullDate = (at: number) => new Date(at).toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/, (\d{1,2}:\d{2})/, ' at $1');
-
-/** New Trigger, and a trigger shown or changed: Pane's standard dialog (D-751, direction A). */
+/** A Session's triggers: the list, and one of them, new or changed, in its place. One trigger can expand over the main area. */
 export function TriggerSheet() {
   const request = useTriggerSheet(state => state.request);
-  const { open, close } = useTriggerSheet.getState();
+  const leaving = useTriggerSheet(state => state.leaving);
+  const { open, close, leave, keepEditing } = useTriggerSheet.getState();
   const session = usePlacedSession(request);
-  const trigger = session?.triggers?.find(item => item.id === request?.triggerId);
-  // Deleted (or sent) here or on another device while open.
-  const gone = request !== null && (!session || (request.triggerId !== null && !trigger));
+  const readOnly = usePlaceReadOnly(request);
+  // Archived or deleted, here or on another device, while open.
+  const gone = request !== null && !session;
   useEffect(() => { if (gone) close(); }, [gone, close]);
-  const place: TriggerPlace | null = request && { sessionId: request.sessionId, machineId: request.machineId };
+  // Only one trigger expands: with the list back, or the dialog closed, nothing is left expanded.
+  const onForm = !gone && request !== null && (request.triggerId === NEW_TRIGGER || session?.triggers?.some(trigger => trigger.id === request.triggerId) === true);
+  const expanded = useIsExpanded(TRIGGER_EXPAND_ID) && onForm;
+  useEffect(() => { if (!onForm && isExpandedTab(TRIGGER_EXPAND_ID)) collapseExpandedTab(); }, [onForm]);
+  const shut = () => leave(close);
+  // The question takes focus just before Radix hands it Esc, so one pressed at once still comes here.
+  const onEscapeKeyDown = (event: KeyboardEvent) => {
+    if (useTriggerSheet.getState().leaving) { event.preventDefault(); keepEditing(); }
+    else preventComposerMenuEscape(event);
+  };
+  const content = request && session && <div className="contents" data-host-access={readOnly ? 'read' : undefined}><Triggers key={`${request.machineId ?? ''} ${request.sessionId}`} session={session} place={{ sessionId: request.sessionId, machineId: request.machineId }}
+    shown={request.triggerId} expanded={expanded} onShow={triggerId => open({ ...request, triggerId })} onBack={() => leave(() => open({ ...request, triggerId: null }))} onClose={shut} /></div>;
   return (
-    <Modal isOpen={request !== null && !gone} onClose={close} showCloseButton={false} onEscapeKeyDown={preventComposerMenuEscape}>
-      {request && place && session && !gone && (trigger && !request.editing
-        ? <TriggerView key={trigger.id} session={session} place={place} trigger={trigger} onEdit={() => open({ ...request, editing: true })} onClose={close} />
-        : <TriggerForm key={request.triggerId ?? 'new'} session={session} place={place} trigger={trigger} onDone={() => trigger?.cron !== undefined ? open({ ...request, editing: false }) : close()} onClose={close} />)}
-    </Modal>
+    <>
+      <Modal isOpen={request !== null && !gone && !expanded} onClose={shut} size="lg" showCloseButton={false} onEscapeKeyDown={onEscapeKeyDown}>
+        {!expanded && content}
+      </Modal>
+      {expanded && <ExpandedTrigger onLeave={shut}>{content}</ExpandedTrigger>}
+      <ConfirmDialog isOpen={leaving !== null} onClose={keepEditing} onConfirm={() => leaving?.()} focusCancel
+        title={request?.triggerId === NEW_TRIGGER ? 'Discard this trigger?' : 'Discard your changes?'}
+        message="What you typed here isn’t saved."
+        cancelText="Keep editing" confirmText="Discard" />
+    </>
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[8rem_1fr] gap-3 text-sm">
-      <dt className="text-text-secondary">{label}</dt>
-      <dd className="text-text-primary">{children}</dd>
-    </div>
-  );
+/** One trigger over the main area, beside the sidebar. Going somewhere else closes it, once nothing typed would be lost. */
+function ExpandedTrigger({ onLeave, children }: { onLeave: () => void; children: ReactNode }) {
+  const host = useCoveredMainArea();
+  useLeaveMainAreaPage({ onClose: onLeave });
+  return host && createPortal(<div role="region" aria-label="Trigger, expanded" data-testid="trigger-expanded" className="absolute inset-0 z-20 flex flex-col bg-bg-primary">{children}</div>, host);
 }
 
-/** A repeating trigger: its message, what it does and when, and its last runs. */
-function TriggerView({ session, place, trigger, onEdit, onClose }: { session: OrchestrationSessionSummary; place: TriggerPlace; trigger: SessionTrigger; onEdit: () => void; onClose: () => void }) {
-  const [now, setNow] = useState(() => Date.now());
+function Triggers({ session, place, shown, expanded, onShow, onBack, onClose }: { session: OrchestrationSessionSummary; place: TriggerPlace; shown: string | null; expanded: boolean; onShow: (triggerId: string | null) => void; onBack: () => void; onClose: () => void }) {
+  const host = useTriggerHost(place);
+  /** Where focus lands when the list is back: the row that was open. */
+  const [last, setLast] = useState<string | null>(null);
+  const trigger = session.triggers?.find(item => item.id === shown);
+  const show = (triggerId: string) => { setLast(triggerId); onShow(triggerId); };
+  // One that was sent or deleted while it was open leaves the list in its place.
+  if (trigger || shown === NEW_TRIGGER) {
+    return <TriggerForm key={shown} session={session} place={place} trigger={trigger} host={host} expanded={expanded} onBack={!expanded && triggerCount(session) > 0 ? onBack : undefined} onDone={() => onShow(null)} onClose={onClose} />;
+  }
+  return <TriggerList session={session} place={place} zone={host?.zone} last={last} onShow={show} onClose={onClose} />;
+}
+
+function TriggerList({ session, place, zone, last, onShow, onClose }: { session: OrchestrationSessionSummary; place: TriggerPlace; zone: string | undefined; last: string | null; onShow: (triggerId: string) => void; onClose: () => void }) {
+  const now = useNow();
   const [error, setError] = useState<string | null>(null);
-  const [allRuns, setAllRuns] = useState(false);
+  const triggers = session.triggers ?? [];
+  const active = activeTriggers(triggers);
+  const stopped = triggers.filter(isStopped);
+  const agent = agentLabel(session.agent);
+  const [unfolded, setUnfolded] = useState(() => stopped.some(trigger => trigger.id === last));
+  const FoldChevron = unfolded ? ChevronDown : ChevronRight;
+  const note = zoneNote(place, zone);
+  const focused = last === NEW_TRIGGER || triggers.some(trigger => trigger.id === last) ? last : active[0]?.id ?? NEW_TRIGGER;
+  // Opening the list is seeing what the agent set: the bolt turns gray.
+  const unseenIds = triggers.filter(trigger => triggerUnseen(trigger, session.openedAt)).map(trigger => trigger.id).join(',');
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
+    if (!unseenIds) return;
+    for (const id of unseenIds.split(',')) void seeTrigger(place, id);
+  }, [unseenIds, place.sessionId, place.machineId]); // oxlint-disable-line react-hooks/exhaustive-deps -- `place` is rebuilt each render.
+  return (
+    <>
+      <TriggerHeader title="Triggers" of={session.name} onClose={onClose} />
+      <ModalBody className="px-0 py-0" data-testid="trigger-list">
+        {note && <p className="px-6 pb-2.5 text-sm text-text-secondary">{note}</p>}
+        <ul className="divide-y divide-border-primary">
+          {active.map(trigger => (
+            <TriggerRow key={trigger.id} place={place} trigger={trigger} agent={agent} now={now} zone={zone} autoFocus={trigger.id === focused} onOpen={() => onShow(trigger.id)} onError={setError} />
+          ))}
+          {session.checkBack && (
+            <li className="px-6 py-3 text-[13px] leading-[19px] text-text-secondary" data-testid="trigger-check-back">
+              <p className="text-sm font-medium text-text-primary">Claude checks back by itself</p>
+              <p>{sessionWhenExact(Date.parse(session.checkBack.at), now, zone)} · {sessionWhenIn(Date.parse(session.checkBack.at), now)}</p>
+              {session.checkBack.reason && <p>{session.checkBack.reason}</p>}
+              <p className="text-text-tertiary">Pane can’t cancel it. Ask Claude in the chat if you don’t want it.</p>
+            </li>
+          )}
+          {stopped.length > 0 && (
+            <li>
+              <button type="button" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)} className="flex w-full items-center gap-1.5 px-6 py-3 text-left text-sm text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive">
+                <FoldChevron className="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />{stopped.length} stopped
+              </button>
+            </li>
+          )}
+          {unfolded && stopped.map(trigger => (
+            <StoppedRow key={trigger.id} place={place} trigger={trigger} agent={agent} now={now} zone={zone} autoFocus={trigger.id === focused} onOpen={() => onShow(trigger.id)} onError={setError} />
+          ))}
+        </ul>
+      </ModalBody>
+      {error && <p role="alert" className="border-t border-border-primary px-6 py-3 text-sm text-status-error">{error}</p>}
+      <button type="button" autoFocus={focused === NEW_TRIGGER} onClick={() => onShow(NEW_TRIGGER)}
+        className={cn(
+          'needs-full-access flex w-full flex-shrink-0 items-center gap-2 border-border-primary px-6 py-3 text-left text-sm text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive',
+          triggerCount(session) > 0 && 'border-t',
+        )}>
+        <Plus className="h-4 w-4" aria-hidden="true" />New trigger
+      </button>
+    </>
+  );
+}
+
+const ROW_BUTTON = 'block w-full px-6 py-3 text-left text-[13px] leading-[19px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive';
+
+/** One that stopped by itself: why, and Start again. */
+function StoppedRow({ place, trigger, agent, now, zone, autoFocus, onOpen, onError }: { place: TriggerPlace; trigger: SessionTrigger & { stopped: SessionTriggerStopped }; agent: string; now: number; zone: string | undefined; autoFocus: boolean; onOpen: () => void; onError: (error: string | null) => void }) {
+  return (
+    <li className="relative transition-colors hover:bg-surface-hover" data-testid="trigger-stopped-row">
+      <button type="button" autoFocus={autoFocus} onClick={onOpen} className={ROW_BUTTON}>
+        <span className="block truncate pr-32 text-sm font-medium text-text-tertiary">{trigger.name}</span>
+        <span className="block pr-32 text-text-secondary">{stoppedText(trigger, agent, now, zone)}</span>
+      </button>
+      <button type="button" aria-label={`Start again: ${trigger.name}`} onClick={() => void setTriggerOn(place, trigger, true).then(onError)}
+        className="needs-full-access absolute right-6 top-3 rounded text-[13px] leading-5 text-text-secondary hover:text-text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive">Start again</button>
+    </li>
+  );
+}
+
+function TriggerRow({ place, trigger, agent, now, zone, autoFocus, onOpen, onError }: { place: TriggerPlace; trigger: SessionTrigger; agent: string; now: number; zone: string | undefined; autoFocus: boolean; onOpen: () => void; onError: (error: string | null) => void }) {
   const failed = triggerFailed(trigger);
-  const runs = allRuns ? trigger.runs : trigger.runs.slice(0, LAST_RUNS_SHOWN);
+  const waiting = waitingText(trigger);
+  const words = triggerWhenText(trigger, zone);
+  const progress = triggerProgressText(trigger, agent);
+  // One time that has come and gone leaves nothing to pause; turning it back on would send it.
+  const pausable = trigger.at === undefined || Date.parse(trigger.at) > now;
   return (
-    <>
-      <ModalHeader title={trigger.name} description={`Repeats in ${session.name}`} onClose={onClose} />
-      <ModalBody className="flex flex-col gap-5" data-testid="trigger-view">
-        {failed && <Note>Did not run {formatRunTime(Date.parse(trigger.runs[0].at), true)}. {trigger.runs[0].detail}</Note>}
-        <p className="select-text whitespace-pre-wrap break-words rounded-md bg-surface-secondary px-3 py-2.5 text-sm text-text-primary">{trigger.prompt}</p>
-        <dl className="flex flex-col gap-2">
-          <Row label="Schedule">{trigger.scheduleText}</Row>
-          <Row label="Next run"><TriggerNext trigger={trigger} now={now} /></Row>
-          <Row label="Compact first">{trigger.compact ? (trigger.compactMessage && agentCompactsWithMessage(session.agent) ? `Yes: “${trigger.compactMessage}”` : 'Yes') : 'No'}</Row>
-          {trigger.setBy?.by === 'agent' && (
-            <Row label="Set by">{trigger.setBy.agent ?? 'The agent'}, {sessionWhenPast(Date.parse(trigger.setBy.at), now)}{trigger.setBy.why ? `. ${trigger.setBy.why}` : ''}</Row>
-          )}
-        </dl>
-        <section className="flex flex-col gap-2">
-          <h3 className="text-sm font-medium text-text-primary">Last runs</h3>
-          {trigger.runs.length === 0 ? <p className="text-sm text-text-tertiary">No runs yet</p> : (
-            <ul className="divide-y divide-border-primary overflow-hidden rounded-md border border-border-primary text-sm">
-              {runs.map(run => (
-                <li key={`${run.at}-${run.status}`} className="grid grid-cols-[0.5rem_10.5rem_1fr] items-baseline gap-x-3 px-3 py-2">
-                  <span className={cn('h-2 w-2 self-center rounded-full', RUN_CLASS[run.status])} aria-hidden="true" />
-                  <span className="tabular-nums text-text-primary">{formatRunTime(Date.parse(run.at), true)}</span>
-                  <span className="text-text-secondary">{run.detail}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {trigger.runs.length > LAST_RUNS_SHOWN && !allRuns && (
-            <button type="button" className="self-start text-sm text-text-secondary hover:text-text-primary hover:underline" onClick={() => setAllRuns(true)}>Show all {trigger.runs.length}</button>
-          )}
-        </section>
-        {error && <p role="alert" className="text-sm text-status-error">{error}</p>}
-      </ModalBody>
-      <ModalFooter className="needs-full-access justify-between">
-        <Button size="sm" variant="ghost" onClick={() => void setTriggerOn(place, trigger, !trigger.enabled).then(setError)}>{trigger.enabled ? 'Pause' : 'Resume'}</Button>
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="secondary" disabled={trigger.waiting !== undefined} onClick={() => void runTrigger(place, trigger.id).then(setError)}>{failed ? 'Run again' : 'Run now'}</Button>
-          <Button size="sm" onClick={onEdit}>Edit</Button>
-        </div>
-      </ModalFooter>
-    </>
-  );
-}
-
-function Note({ children }: { children: ReactNode }) {
-  return (
-    <div role="note" className="flex gap-2 rounded-md border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-xs text-text-primary">
-      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-status-warning" aria-hidden="true" />
-      <span>{children}</span>
-    </div>
-  );
-}
-
-type Mode = 'once' | 'repeats';
-const MODES = [{ id: 'once' as const, label: 'Once' }, { id: 'repeats' as const, label: 'Repeats' }];
-
-/** The Session's chat, for the message box's @ files and / skills, read once without starting its agent. */
-function useSessionChat(session: OrchestrationSessionSummary, place: TriggerPlace) {
-  const panelId = session.panelIds[session.agent];
-  // Another computer's chat isn't read from here: its Sessions still come up under @.
-  const client = !place.machineId || place.machineId === LOCAL_MACHINE_ID ? window.electronAPI?.chatTab : undefined;
-  const [view, setView] = useState<ChatTabView>();
-  useEffect(() => {
-    let current = true;
-    client?.get(panelId, 1, { start: false }).then(read => { if (current) setView(read); }, () => undefined);
-    return () => { current = false; };
-  }, [client, panelId]);
-  return { client, panelId, view };
-}
-
-function TriggerForm({ session, place, trigger, onDone, onClose }: { session: OrchestrationSessionSummary; place: TriggerPlace; trigger: SessionTrigger | undefined; onDone: () => void; onClose: () => void }) {
-  const morningMinutes = useConfigStore(state => state.config?.snoozeMorningMinutes) ?? DEFAULT_MORNING_MINUTES;
-  const [mode, setMode] = useState<Mode>(trigger?.cron !== undefined ? 'repeats' : 'once');
-  const [typed, setTyped] = useState('');
-  /** The reading picked from the suggestions, or the trigger's own time until something is typed. */
-  const [picked, setPicked] = useState<number | null>(trigger?.at ? Date.parse(trigger.at) : null);
-  const [alternate, setAlternate] = useState(0);
-  // The message stays when Esc or a click outside closes the sheet. Cancel drops it.
-  const [draft] = useState(() => triggerDraft(place, trigger));
-  /** The form opened on a rewrite that was left unsaved, not on the message the trigger sends. */
-  const [leftUnsaved] = useState(trigger !== undefined && draft.prompt !== draft.saved);
-  const [prompt, setShownPrompt] = useState(draft.prompt);
-  const setPrompt = (text: string) => { draft.prompt = text; setShownPrompt(text); };
-  const [name, setName] = useState(trigger?.cron !== undefined || trigger?.name !== triggerNameFrom(trigger?.prompt ?? '') ? trigger?.name ?? '' : '');
-  const [schedule, setSchedule] = useState(() => scheduleFromCron(trigger?.cron ?? '0 9 * * 1-5'));
-  const [compact, setCompact] = useState(trigger?.compact === true);
-  const [compactMessage, setCompactMessage] = useState(trigger?.compactMessage ?? '');
-  const [options, setOptions] = useState(Boolean(trigger?.compact) || (trigger !== undefined && trigger.cron === undefined && name !== ''));
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const whenOptions = useMemo(() => ({ now, zone: zone(), morningMinutes }), [now, morningMinutes]);
-  const readings = useMemo(() => typed.trim() ? readSessionWhen(typed, whenOptions) : [], [typed, whenOptions]);
-  const suggestions = useMemo(() => sessionWhenSuggestions(whenOptions), [whenOptions]);
-  const reading = readings[Math.min(alternate, readings.length - 1)];
-  // A time that has passed sends nothing, so it has to be picked again; a run still waiting for its agent keeps its time.
-  const kept = picked !== null && (picked > now || trigger?.waiting) ? picked : null;
-  const at = typed.trim() ? reading?.at ?? null : kept;
-
-  const cron = cronFromSchedule(schedule);
-  const preview = useSchedulePreview(mode === 'repeats' ? cron : '0 9 * * *');
-  const canCompact = agentCompacts(session.agent);
-  const repeats = mode === 'repeats';
-  const missing = !prompt.trim() ? 'Write the message to send.' : !repeats && at === null ? 'Pick when to send it.' : null;
-
-  const whenRef = useRef<HTMLInputElement>(null);
-  const messageRef = useRef<HTMLTextAreaElement>(null);
-  const chat = useSessionChat(session, place);
-  const commands = useMemo(() => menuCommands(chat.view?.commands ?? [], false).filter(command => command.source !== 'pane'), [chat.view?.commands]);
-  const composer = useComposerMenu({ ...chat, draft: prompt, commands, input: messageRef, setText: setPrompt, sessions: true, hostId: place.machineId, draftOwner: draft });
-  // Grows with the text, then scrolls.
-  useLayoutEffect(() => {
-    const box = messageRef.current;
-    if (!box) return;
-    box.style.height = 'auto';
-    box.style.height = `${Math.min(box.scrollHeight + 2, MESSAGE_MAX_HEIGHT)}px`;
-  }, [prompt, mode]);
-
-  const save = async () => {
-    if (missing || busy) {
-      setError(missing);
-      return;
-    }
-    setBusy(true);
-    const message = composer.prompt(prompt);
-    const failure = await saveTrigger(place, {
-      ...(trigger && { id: trigger.id }),
-      name: name.trim() || (repeats ? triggerNameFrom(prompt) : undefined),
-      prompt: message,
-      ...(repeats ? { cron } : { at: new Date(at!).toISOString() }),
-      enabled: trigger?.enabled ?? true,
-      compact: compact && canCompact,
-      ...(compactMessage.trim() && { compactMessage }),
-    });
-    setBusy(false);
-    setError(failure);
-    if (failure) return;
-    forgetTriggerDraft(place, trigger);
-    onDone();
-  };
-
-  const onWhenKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter' || isImeComposing(event)) return;
-    event.preventDefault();
-    if (!prompt.trim()) messageRef.current?.focus();
-    else void save();
-  };
-  const onMessageKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (isImeComposing(event) || composer.keyDown(event)) return;
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      void save();
-    }
-  };
-
-  const whenField = (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor="trigger-when" className="text-label font-medium text-text-primary">When</label>
-      <Input ref={whenRef} id="trigger-when" value={typed} autoFocus={!trigger} fullWidth className="h-9"
-        placeholder={kept !== null ? sessionWhenExact(kept, now, zone()) : 'tomorrow, 4h, fri 2pm'}
-        onChange={event => { setTyped(event.target.value); setAlternate(0); setError(null); }} onKeyDown={onWhenKey} />
-      <div className="min-h-6 text-sm" aria-live="polite" data-testid="trigger-when-reading">
-        {at !== null ? (
-          <p className="flex items-center gap-2 text-text-primary">
-            <CalendarClock className="h-4 w-4 flex-shrink-0 text-text-tertiary" aria-hidden="true" />
-            {fullDate(at)}<span className="text-text-tertiary">· {sessionWhenIn(at, now)}</span>
-            {readings.length > 1 && (
-              <button type="button" className="ml-auto text-text-secondary hover:text-text-primary hover:underline" onClick={() => setAlternate((alternate + 1) % readings.length)}>
-                or {readings[(alternate + 1) % readings.length].label.toLowerCase()}
-              </button>
-            )}
-          </p>
-        ) : typed.trim() ? <p className="text-text-tertiary">{SESSION_WHEN_HINT}</p> : (
-          <p className="flex flex-wrap gap-2">
-            {suggestions.map(suggestion => (
-              <button key={suggestion.label} type="button" onClick={() => { setPicked(suggestion.at); setError(null); messageRef.current?.focus(); }}
-                className="rounded-md border border-border-primary px-2 py-0.5 text-text-secondary hover:bg-surface-hover hover:text-text-primary">
-                {suggestion.label} <span className="text-text-tertiary">{sessionWhenExact(suggestion.at, now, zone())}</span>
-              </button>
-            ))}
-          </p>
-        )}
-      </div>
-    </div>
-  );
-
-  const messageField = (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor="trigger-message" className="text-label font-medium text-text-primary">Message</label>
-      <div className="session-goal relative">
-        <ComposerHighlight input={messageRef} text={prompt} marks={composer.marks} className="session-goal-text w-full rounded-input border px-input-x py-input-y text-sm" />
-        <Textarea ref={messageRef} id="trigger-message" data-testid="trigger-message" className="session-goal-text resize-none overflow-y-auto text-sm" {...composer.inputProps} value={prompt} rows={3} fullWidth
-          autoFocus={trigger !== undefined || repeats}
-          placeholder="What to tell the agent. @ for files and Sessions, / for skills."
-          style={{ maxHeight: MESSAGE_MAX_HEIGHT }}
-          onChange={event => { composer.changed(event.currentTarget, 'inputType' in event.nativeEvent && event.nativeEvent.inputType === 'insertFromPaste'); setPrompt(event.currentTarget.value); setError(null); }}
-          onSelect={event => composer.caretMoved(event.currentTarget)}
-          onBlur={() => composer.dismiss()}
-          onKeyDown={onMessageKey} />
-        {composer.menu && <ChatComposerMenu id={composer.listId} menu={composer.menu} active={composer.active} onHover={composer.hover} onPick={composer.pick} />}
-      </div>
-      {leftUnsaved && prompt !== draft.saved && (
-        <p className="flex gap-2 text-xs text-text-secondary">
-          Unsaved message from before.
-          <button type="button" className="text-text-primary hover:underline" onClick={() => { setPrompt(draft.saved); messageRef.current?.focus(); }}>Use the saved one</button>
-        </p>
-      )}
-    </div>
-  );
-
-  const optionFields = (
-    <>
-      <Input label="Name" value={name} onChange={event => setName(event.target.value)} placeholder={triggerNameFrom(prompt) || 'Named from the message'} maxLength={TRIGGER_NAME_MAX_LENGTH} fullWidth className="h-9" />
-      {canCompact && (
-        <div className="flex flex-col gap-1">
-          <Checkbox label="Compact the conversation first" checked={compact} onChange={event => setCompact(event.target.checked)} />
-          <p className="pl-6 text-xs text-text-secondary">Sends /compact before the message, so {repeats ? 'each run starts' : 'it starts'} from a summary.</p>
-          {compact && agentCompactsWithMessage(session.agent) && (
-            <Textarea label="What to keep (optional)" value={compactMessage} onChange={event => setCompactMessage(event.target.value)}
-              placeholder="Keep the open decisions and this week's numbers" rows={2} className="text-sm" fullWidth />
-          )}
-        </div>
-      )}
-    </>
-  );
-
-  return (
-    <>
-      <ModalHeader title={trigger ? 'Edit Trigger' : 'New Trigger'} description={`In ${session.name}`} onClose={onClose} />
-      <ModalBody className="flex flex-col gap-4" data-testid="trigger-form" data-mode={mode}>
-        {!trigger && <SegmentedControl label="How often" value={mode} options={MODES} onChange={next => { setMode(next); setError(null); }} />}
-        {repeats ? (
-          <>
-            {messageField}
-            <RepeatPicker schedule={schedule} preview={preview} customText={trigger?.scheduleText} onChange={setSchedule} />
-            {optionFields}
-          </>
-        ) : (
-          <>
-            {whenField}
-            {messageField}
-            {options && optionFields}
-          </>
-        )}
-        {error && <p role="alert" className="text-sm text-status-error">{error}</p>}
-      </ModalBody>
-      <ModalFooter className="justify-between">
-        {confirmingDelete && trigger ? (
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-text-secondary">Delete this trigger{trigger.runs.length ? ' and its runs' : ''}?</span>
-            <Button size="sm" variant="danger" disabled={busy} onClick={() => void deleteTrigger(place, trigger.id).then(failure => { setError(failure); if (!failure) onClose(); })}>Delete</Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirmingDelete(false)}>Keep</Button>
-          </div>
-        ) : trigger ? (
-          <Button size="sm" variant="ghost" className="text-status-error" onClick={() => setConfirmingDelete(true)}>Delete</Button>
-        ) : repeats ? (
-          <span className="text-xs text-text-tertiary">Runs at most once an hour</span>
-        ) : (
-          <Button size="sm" variant="ghost" onClick={() => setOptions(!options)}>
-            <SlidersHorizontal className="mr-1.5 h-4 w-4" aria-hidden="true" />{options ? 'Fewer options' : 'Options'}
-          </Button>
-        )}
-        {!confirmingDelete && (
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={() => { forgetTriggerDraft(place, trigger); if (trigger?.cron !== undefined) onDone(); else onClose(); }}>Cancel</Button>
-            <Button size="sm" disabled={busy || (repeats && preview?.ok === false)} title={missing ?? undefined} onClick={() => void save()}>{trigger ? 'Save' : 'Schedule'}</Button>
-          </div>
-        )}
-      </ModalFooter>
-    </>
+    <li className="group relative transition-colors hover:bg-surface-hover" data-testid="trigger-row">
+      <button type="button" autoFocus={autoFocus} onClick={onOpen} className={ROW_BUTTON}>
+        <span className={cn('block truncate pr-32 text-sm font-medium', trigger.enabled ? 'text-text-primary' : 'text-text-tertiary')}>{trigger.name}</span>
+        <span className={cn('block pr-32', trigger.enabled ? 'text-text-secondary' : 'text-text-tertiary')}>
+          {words}{progress && ` · ${progress}`}{waiting ? ` · ${waiting}` : !trigger.enabled ? ' · paused' : words === CUSTOM_SCHEDULE && trigger.nextRunAt ? `, next ${sessionWhenExact(Date.parse(trigger.nextRunAt), now, zone)}` : ''}
+        </span>
+        {failed && <span className="mt-0.5 block text-status-warning-on-tint">{didNotRunText(trigger, now, zone)}</span>}
+        <SetByAgent trigger={trigger} now={now} zone={zone} />
+      </button>
+      <span className="needs-full-access absolute right-6 top-3 flex h-5 items-center gap-3">
+        <button type="button" disabled={trigger.waiting !== undefined} aria-label={`${failed ? 'Run again' : 'Run now'}: ${trigger.name}`} onClick={() => void runTrigger(place, trigger.id).then(onError)}
+          className={cn(
+            'rounded text-[13px] text-text-secondary transition-opacity enabled:hover:text-text-primary enabled:hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive disabled:opacity-50',
+            !failed && 'opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 disabled:group-hover:opacity-50 [@media(hover:none)]:opacity-100',
+          )}>
+          {failed ? 'Run again' : 'Run now'}
+        </button>
+        {pausable && <Toggle size="sm" checked={trigger.enabled} aria-label={`${trigger.name} is on`} className="focus:ring-0 focus:ring-offset-0 focus-visible:ring-2" onChange={enabled => void setTriggerOn(place, trigger, enabled).then(onError)} />}
+      </span>
+    </li>
   );
 }

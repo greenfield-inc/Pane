@@ -33,11 +33,12 @@ export async function reapplyMoveSnapshot(worktreePath: string, paneId: string):
 
 /**
  * Restore here, after a Session moved away: its tabs still carry the move's hold, which only the
- * move lifts. Lifts it without starting them; they start when opened, as any stopped tab does.
+ * move lifts. Lifts it without starting them; they start when opened, as any stopped tab does. A
+ * terminal tab that was paused before the move is paused again.
  */
 export async function releaseMoveHolds(paneId: string): Promise<void> {
   for (const panel of panelManager.getPanelsForSession(paneId)) {
-    if (pausedMarkOf(panel)?.by === 'move') await terminalPanelManager.clearPaused([panel.id]);
+    if (pausedMarkOf(panel)?.by === 'move') await terminalPanelManager.endMoveHold(panel.id);
     else if (panel.type === 'chat') await getChatTabManager().clearMoveHold(panel.id);
   }
 }

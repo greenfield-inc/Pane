@@ -11,7 +11,7 @@ import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { windowRestoresMachine } from '../services/remoteEngage';
 import { useSessionWorkspaceLayoutStore } from '../stores/sessionWorkspaceLayoutStore';
 import { panelApi } from '../services/panelApi';
-import { openPaneTarget } from '../components/terminal/openPaneLink';
+import { openPaneTarget, openSessionTab } from '../components/terminal/openPaneLink';
 import { restoreHostNavigation, withHostNavigationWritesPaused } from '../utils/hostNavigationMemory';
 import { API } from '../utils/api';
 import { rememberPaneLayout } from '../utils/paneLayoutMemory';
@@ -381,6 +381,7 @@ export function useIPCEvents() {
       // A pane:// link that launched Pane can arrive before config has loaded.
       const config = useConfigStore.getState().config ?? await useConfigStore.getState().fetchConfig().catch(() => null);
       if (!config || getActiveRemoteHostId(config.remoteDaemon) !== null) return;
+      if (await openSessionTab({ paneId, panelId })) return;
       // Same as clicking the Pane in the sidebar, which also leaves a repository or Sessions view.
       useNavigationStore.getState().navigateToSessions();
       // The Pane view applies the tab once its layout has loaded, over this

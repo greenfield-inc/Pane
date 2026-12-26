@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3-multiple-ciphers';
+import type { NotifyItem } from '../../../../shared/types/notify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TodoService } from './todoService';
 import { FakeHost } from './todoTestHost';
@@ -142,6 +143,17 @@ describe('TodoService', () => {
       expect(service.attachmentGroups(service.require(todo.number))[0].attachments.map(item => [item.source, item.label])).toEqual([
         ['pr', '#7 Fix'], ['opened', 'mockup.html'], ['approval', 'Plan'],
       ]);
+    });
+
+    it('says you answered a linked approval, but not when no agent read the words sent with the pick', async () => {
+      const todo = await service.create({ title: 'PRs' }, person);
+      const said = { id: 't-1', text: 'Did the tests pass?', at: 1, submitted: true as const, picks: ['Merge it'] };
+      const card: NotifyItem = { id: 'a', ui: 'options', title: 'Q-1: Merge it?', state: 'answered', createdAt: 1, resolvedAt: Date.now() + 60_000, answerSummary: 'Merge it', source: { name: 'w', agent: 'Claude' }, todo: { number: todo.number, title: 'PRs' } };
+      const answers = () => service.detail(todo.number)?.activity.filter(entry => entry.body.startsWith('You answered')).length;
+      service.onApprovalItem({ ...card, talk: [said], undelivered: { reason: 'its tab closed', at: 1 }, reply: { ...said, state: 'answer' } });
+      expect(answers()).toBe(0);
+      service.onApprovalItem({ ...card, id: 'b' });
+      expect(answers()).toBe(1);
     });
   });
 

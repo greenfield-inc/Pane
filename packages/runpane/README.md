@@ -533,6 +533,9 @@ runpane ask --agent codex --machine parsa-devbox --repo "Pane (win)" --prompt-fi
 runpane models --agent opencode --search deepseek
 ```
 
+In a Session's orchestrator tab, `runpane ask --title "<question>"` asks the person
+instead: it posts a card and returns at once, and `runpane next` has the answer.
+
 The MCP tools are `agents_ask` and `models`. `runpane ask --help` and
 `runpane models --help` list every option.
 

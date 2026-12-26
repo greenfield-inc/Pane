@@ -11,9 +11,10 @@ import { PaneError, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { PaneEventArgument } from '../core/eventSink';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '../../../shared/types/remoteDaemon';
-import type { OrchestrationPanelOverview } from '../../../shared/types/orchestrationSession';
+import { WORKER_STATES, type OrchestrationPanelOverview } from '../../../shared/types/orchestrationSession';
 import { configuredAgentSchema } from '../../../shared/agents';
 import { SESSION_GROUP_CHANNELS } from '../../../shared/types/sessionGroups';
+import { ACCOUNT_ACTIONS } from '../../../shared/types/agentAccounts';
 import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
 import { agentReportFields } from './workspaceJournalSchema';
 import type { RemoteMachineAccess } from './orchestrationSessionManager';
@@ -60,7 +61,7 @@ const LAST_HEARD_COUNTS_WITHIN_MS = STALE_STREAM_TIMEOUT_MS + 18_000;
 const FINISH_SENDING_MS = 2_000;
 
 type RemoteClientOptions = NonNullable<ConstructorParameters<typeof RemotePaneClient>[1]>;
-export type MachineClient = Pick<RemotePaneClient, 'connect' | 'disconnect' | 'retryNow' | 'invoke' | 'suspend' | 'resume' | 'openPortStream' | 'measureLatency' | 'lastHeardAt' | 'profile'>;
+export type MachineClient = Pick<RemotePaneClient, 'connect' | 'disconnect' | 'retryNow' | 'invoke' | 'suspend' | 'resume' | 'openPortStream' | 'openScreenStream' | 'measureLatency' | 'lastHeardAt' | 'profile'>;
 export type CreateMachineClient = (profile: RemotePaneConnectionProfile, options: RemoteClientOptions) => MachineClient;
 
 export interface MachineConnectionsDeps {
@@ -132,7 +133,7 @@ export type FollowedChatListener = (channel: FollowedChatChannel, payload: JsonV
 const isMachineEventChannel = (channel: string): channel is MachineEventChannel => eventChannels.has(channel);
 const itemSchema = boundary.object({ kind: boundary.enumeration('pane', 'session'), id: boundary.nonEmptyString });
 const commandTypeSchema = boundary.object({
-  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session', 'upload', 'group-session', 'session-timer'),
+  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session', 'upload', 'group-session', 'session-timer', 'account'),
 });
 const groupsEnabledSchema = boundary.object({ success: boundary.literal(true), data: boundary.boolean });
 
@@ -157,6 +158,7 @@ const commandSchemas = {
   'move-session': boundary.object({ channel: boundary.enumeration(...Object.values(SESSION_MOVE_CHANNELS)), request: boundary.jsonObject }),
   'group-session': boundary.object({ sessionId: boundary.nonEmptyString, groupId: boundary.nullable(boundary.nonEmptyString) }),
   'session-timer': boundary.object({ action: boundary.enumeration(...SESSION_TIMER_ACTIONS), sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
+  account: boundary.object({ action: boundary.enumeration(...ACCOUNT_ACTIONS), request: boundary.jsonObject }),
   upload: boundary.object({ channel: boundary.enumeration(...MACHINE_UPLOAD_CHANNELS), args: boundary.array(boundary.json) }),
 };
 
@@ -298,6 +300,14 @@ export class MachineConnections {
     return machine.client.openPortStream(port);
   }
 
+  /** A saved machine's screen, for the ticket it gave this computer. Main only (`ComputerScreens`). */
+  openScreenStream(machineId: string, ticket: string): WebSocket {
+    const machine = this.machines.get(machineId);
+    if (!machine) throw unknownMachine(machineId);
+    refuseReadOnly(machine);
+    return machine.client.openScreenStream(ticket);
+  }
+
   /**
    * A saved machine's round trip over the route its connection is on, named so the caller can tell it
    * is the route it shows. Not online: no answer, without a request. Asked again while one measurement
@@ -353,7 +363,7 @@ export class MachineConnections {
     if (saved && OWNER_ONLY_MACHINE_READS.has(channel) && saved.state.mine !== true) {
       throw new PaneError('MACHINE_READ_OWNER_ONLY',
         `Pane reads "${channel}" only from your own computers, and ${saved.state.label} isn't marked as yours. Nothing was read.`,
-        'Open the Session there with Enter, or turn on "This is my computer" for it in Settings › Remote Access › Computers.');
+        `${channel.startsWith('accounts:') ? 'If it is yours, turn' : 'Open the Session there with Enter, or turn'} on "This is my computer" for it in Settings › Remote Access › Computers.`);
     }
     const answer = saved?.state.access === 'read' ? READ_ONLY_HOST_ANSWERS.get(channel) : undefined;
     return { machineId, data: answer !== undefined ? answer : await this.invoke(machineId, { channel, args }) };
@@ -366,6 +376,12 @@ export class MachineConnections {
       throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
         'That computer takes no profile change from this one. Nothing was sent.',
         'Right-click the Session in Pane on that computer.');
+    }
+    const saved = this.machines.get(machineId);
+    if (saved && invocation.channel.startsWith('accounts:own:') && saved.state.mine !== true) {
+      throw new PaneError('MACHINE_ACCOUNTS_OWNER_ONLY',
+        `Pane changes accounts only on your own computers, and ${saved.state.label} isn't marked as yours. Nothing was sent.`,
+        'If it is yours, turn on "This is my computer" for it in Settings › Remote Access › Computers.');
     }
     if (machineId !== LOCAL_MACHINE_ID && invocation.channel === SESSION_GROUP_CHANNELS.assign) await this.refuseGroupsOff(machineId);
     return { machineId, data: await this.invoke(machineId, invocation, { write: true }) };
@@ -663,7 +679,7 @@ function toInvocation(command: PaneCommandValue): Invocation {
   if (!type) {
     const named = decodeOptionalBoundary(command, boundary.object({ type: boundary.string }))?.type;
     throw new PaneError('ERR_MACHINE_COMMAND_REFUSED',
-      `Pane can't run ${named ? `"${named}"` : 'that command'} on another machine: only answering Notify and permissions, pin, pause, resume, archive, rename, create, switching a Session to chat, asking a Session's agent to hand it off, machine health actions, moving a Session, putting one in a group, snoozing it, setting its triggers and copying a file for a reply are allowed. Nothing was sent.`,
+      `Pane can't run ${named ? `"${named}"` : 'that command'} on another machine: only answering Notify and permissions, pin, pause, resume, archive, rename, create, switching a Session to chat, asking a Session's agent to hand it off, machine health actions, moving a Session, putting one in a group, snoozing it, setting its triggers, copying a file for a reply and managing accounts on your own computers are allowed. Nothing was sent.`,
       'Switch to that machine to do this there.');
   }
   try {
@@ -749,6 +765,12 @@ function toInvocation(command: PaneCommandValue): Invocation {
         const { action, sessionId, request } = decodeBoundary(command, commandSchemas['session-timer']);
         return { channel: `orchestration-sessions:${action}`, args: [{ sessionId }, request] };
       }
+      case 'account': {
+        const { action, request } = decodeBoundary(command, commandSchemas.account);
+        // Shaped like `terminal:input`, so the keys arrive in order (shared/remoteInputQueue.ts).
+        if (action === 'sign-in-type') return { channel: 'accounts:own:sign-in-type', args: [request.run, request.data] };
+        return { channel: `accounts:own:${action}`, args: [request] };
+      }
       case 'upload': {
         // A file for a reply to one of that machine's approvals, copied as a chat's paste is; the host checks each call.
         const { channel, args } = decodeBoundary(command, commandSchemas.upload);
@@ -791,13 +813,17 @@ const MEMBER_READ_TIMEOUT_MS = 4_000;
 const panelOverviewSchema: BoundarySchema<OrchestrationPanelOverview> = boundary.object({
   panelId: boundary.string,
   title: boundary.string,
-  type: boundary.optional(boundary.enumeration('terminal', 'chat', 'diff', 'explorer', 'editor', 'logs', 'dashboard', 'setup-tasks', 'browser', 'notes', 'device')),
+  type: boundary.optional(boundary.enumeration('terminal', 'chat', 'diff', 'explorer', 'editor', 'logs', 'dashboard', 'setup-tasks', 'browser', 'notes', 'device', 'computer')),
   agentType: boundary.optional(configuredAgentSchema),
   state: boundary.enumeration('blocked', 'working', 'idle', 'unknown'),
   initialized: boundary.boolean,
   lastActivityAt: boundary.optional(boundary.string),
   missing: boundary.optional(boundary.boolean),
   report: boundary.optional(boundary.object({ ...agentReportFields, data: boundary.optional(boundary.jsonObject) })),
+  replacesPanelId: boundary.optional(boundary.string),
+  worker: boundary.optional(boundary.object({
+    state: boundary.enumeration(...WORKER_STATES), since: boundary.optional(boundary.string), detail: boundary.optional(boundary.string),
+  })),
 });
 /** A member's row as its machine's `runpane:panes:overview` returns it. */
 const paneOverviewResultSchema = boundary.object({
@@ -858,7 +884,7 @@ function sameKey(left: RelayKey | undefined, right: RelayKey | undefined): boole
  * the mark was proved for. On any other route (`null`: one this computer can't place, an SSH or
  * public address), it doesn't. `route` undefined: not connected.
  */
-function ownedNow(computer: RemoteComputer, route: RemoteComputer['routes'][number] | null | undefined): boolean {
+export function ownedNow(computer: RemoteComputer, route: RemoteComputer['routes'][number] | null | undefined): boolean {
   if (!isOwnComputer(computer)) return false;
   if (computer.mineOverride !== undefined || route === undefined) return true;
   if (route?.kind === 'tailscale') return true;

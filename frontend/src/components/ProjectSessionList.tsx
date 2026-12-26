@@ -38,6 +38,8 @@ import { useApprovalsNav } from './approvals/useApprovalsNav';
 import { toggleApprovals } from './approvals/approvalsNavigation';
 import { TodosNavRow } from './todos/TodosNavRow';
 import { ProfilesNavRow } from './profiles/ProfilesNavRow';
+import { SidebarSectionHeader } from './SidebarSectionHeader';
+import { SIDEBAR_NAV_ROW, SIDEBAR_ROW } from './sidebarRow';
 import { SSH_HOSTS_SESSION_ID } from '../../../shared/types/sshHosts';
 import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../hooks/useRowReorder';
 import { useErrorStore } from '../stores/errorStore';
@@ -51,13 +53,6 @@ import {
   getRepositoryName,
   groupSessionsByProject,
 } from '../utils/sessionOrdering';
-
-const SIDEBAR_ROW_BASE = 'flex w-[calc(100%-1rem)] items-center text-left transition-colors';
-const SIDEBAR_ROW_PADDING = 'mx-2 px-2';
-const SIDEBAR_ROW_GAP = 'gap-2';
-export const SIDEBAR_SECTION_ROW = 'pane-sidebar-projects-header sticky bottom-0 z-30 mt-3 flex h-8 w-full shrink-0 items-center justify-between gap-2 bg-surface-secondary pl-4 pr-3 py-1';
-export const SIDEBAR_SECTION_LABEL = 'truncate text-[10px] font-semibold uppercase tracking-wider leading-4 text-text-tertiary';
-export const SIDEBAR_SECTION_TOGGLE = 'group/section relative z-20 flex min-h-4 min-w-0 flex-1 items-center justify-between gap-2 text-left text-text-tertiary transition-colors hover:text-text-primary focus-visible:text-text-primary';
 
 interface ProjectSessionListProps {
   projects: Project[];
@@ -442,10 +437,7 @@ export function ProjectSessionList({
               navigateToPaneChat();
             }}
             className={cn(
-              SIDEBAR_ROW_BASE,
-              SIDEBAR_ROW_GAP,
-              SIDEBAR_ROW_PADDING,
-              'h-7 rounded-md text-[13px] hover:bg-surface-hover hover:text-text-primary',
+              SIDEBAR_NAV_ROW,
               activeView === 'pane-chat'
                 ? 'bg-surface-hover text-text-primary'
                 : 'text-text-secondary',
@@ -472,10 +464,7 @@ export function ProjectSessionList({
               navigateToMissionControl();
             }}
             className={cn(
-              SIDEBAR_ROW_BASE,
-              SIDEBAR_ROW_GAP,
-              SIDEBAR_ROW_PADDING,
-              'h-7 rounded-md text-[13px] hover:bg-surface-hover hover:text-text-primary',
+              SIDEBAR_NAV_ROW,
               activeView === 'mission-control'
                 ? 'bg-surface-hover text-text-primary'
                 : 'text-text-secondary',
@@ -501,7 +490,7 @@ export function ProjectSessionList({
             <button
               type="button"
               onClick={onRemoteDesktopClick}
-              className={cn(SIDEBAR_ROW_BASE, SIDEBAR_ROW_GAP, SIDEBAR_ROW_PADDING, 'h-7 rounded-md text-[13px] text-text-secondary hover:bg-surface-hover hover:text-text-primary')}
+              className={cn(SIDEBAR_NAV_ROW, 'text-text-secondary')}
             >
               <Monitor className="h-3.5 w-3.5" />
               <span>Remote Desktop</span>
@@ -521,33 +510,13 @@ export function ProjectSessionList({
 
         <SshHostsSection expanded={sshHostsSectionExpanded} onExpandedChange={onSshHostsSectionExpandedChange} />
 
-        <div className={SIDEBAR_SECTION_ROW}>
-          <button
-            type="button"
-            onClick={() => onRepositoriesSectionExpandedChange(!repositoriesSectionExpanded)}
-            data-sidebar-item
-            className={SIDEBAR_SECTION_TOGGLE}
-          >
-            <span className={SIDEBAR_SECTION_LABEL}>{inboxActive ? 'Inbox' : 'Projects'}</span>
-            <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
-              {repositoriesSectionExpanded ? (
-                <ChevronDown className="h-3.5 w-3.5 text-current" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5 text-current" />
-              )}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-testid="new-project"
-            aria-label="New project"
-            title="New project"
-            onClick={() => setShowAddProjectDialog(true)}
-            className="needs-full-access inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <SidebarSectionHeader
+          label={inboxActive ? 'Inbox' : 'Projects'}
+          expanded={repositoriesSectionExpanded}
+          onToggle={() => onRepositoriesSectionExpandedChange(!repositoriesSectionExpanded)}
+          add={{ label: 'New project', testId: 'new-project', onClick: () => setShowAddProjectDialog(true) }}
+          className="pane-sidebar-projects-header sticky bottom-0 z-30"
+        />
 
         {repositoriesSectionExpanded && inboxActive && (
           <div data-testid="attention-inbox">
@@ -617,7 +586,8 @@ export function ProjectSessionList({
               {/* Project header */}
               <div
                 className={cn(
-                  "group/project relative mx-2 flex min-h-7 items-center gap-1.5 rounded-md pl-2 pr-1 py-0.5 transition-colors hover:bg-surface-hover",
+                  SIDEBAR_ROW,
+                  "group/project relative gap-1.5 pl-2 pr-1 transition-colors hover:bg-surface-hover",
                   dragOverProjectId === project.id && dragProjectId !== project.id && "bg-interactive/20",
                   dragProjectId === project.id && "opacity-50"
                 )}
@@ -646,7 +616,7 @@ export function ProjectSessionList({
                 <span className="pointer-events-none relative z-10 flex h-4 w-3 flex-shrink-0 items-center text-text-tertiary">
                   {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                 </span>
-                <span className="pointer-events-none relative z-10 min-w-0 flex-1 truncate text-[13px] font-semibold text-text-primary">{project.name}</span>
+                <span className="pointer-events-none relative z-10 min-w-0 flex-1 truncate font-semibold text-text-primary">{project.name}</span>
                 <div
                   className="relative z-10 flex-shrink-0 opacity-0 group-hover/project:opacity-100 group-focus-within/project:opacity-100 transition-opacity ml-auto"
                 >
@@ -672,7 +642,7 @@ export function ProjectSessionList({
                     e.stopPropagation();
                     handleNewSession(project);
                   }}
-                  className="needs-full-access relative z-10 inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:text-text-primary hover:bg-surface-hover transition-colors"
+                  className="needs-full-access relative z-10 inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary opacity-0 transition-opacity hover:bg-surface-hover hover:text-text-primary group-hover/project:opacity-100 group-focus-within/project:opacity-100"
                   aria-label={`New pane in ${project.name}`}
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -767,10 +737,7 @@ export function ApprovalsNavRow() {
       title={nav.title}
       onClick={toggleApprovals}
       className={cn(
-        SIDEBAR_ROW_BASE,
-        SIDEBAR_ROW_GAP,
-        SIDEBAR_ROW_PADDING,
-        'h-[var(--pane-sidebar-row-height,1.75rem)] my-[var(--pane-sidebar-row-gap,0px)] rounded-md text-[length:var(--pane-sidebar-row-text,13px)] hover:bg-surface-hover hover:text-text-primary',
+        SIDEBAR_NAV_ROW,
         nav.open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary',
       )}
     >
@@ -812,23 +779,15 @@ function SshHostsSection({ expanded, onExpandedChange }: { expanded: boolean; on
 
   return (
     <div className="contents ph-no-capture" role="group" aria-label="SSH hosts">
-      <div data-testid="ssh-hosts-section-header" className="mt-3 flex h-8 w-full shrink-0 items-center justify-between gap-2 pl-4 pr-3 py-1">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => {
-            if (!expanded) void refresh();
-            onExpandedChange(!expanded);
-          }}
-          data-sidebar-item
-          className={SIDEBAR_SECTION_TOGGLE}
-        >
-          <span className={SIDEBAR_SECTION_LABEL}>SSH hosts</span>
-          <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
-            {expanded ? <ChevronDown className="h-3.5 w-3.5 text-current" /> : <ChevronRight className="h-3.5 w-3.5 text-current" />}
-          </span>
-        </button>
-      </div>
+      <SidebarSectionHeader
+        label="SSH hosts"
+        expanded={expanded}
+        onToggle={() => {
+          if (!expanded) void refresh();
+          onExpandedChange(!expanded);
+        }}
+        testId="ssh-hosts-section-header"
+      />
       {expanded && rows.map(alias => (
         <div key={alias} className="group/ssh-host relative">
           <button
@@ -842,10 +801,8 @@ function SshHostsSection({ expanded, onExpandedChange }: { expanded: boolean; on
               if (configured.has(alias)) open(alias, true);
             }}
             className={cn(
-              SIDEBAR_ROW_BASE,
-              SIDEBAR_ROW_GAP,
-              SIDEBAR_ROW_PADDING,
-              'h-7 rounded-md pr-8 text-[13px] hover:bg-surface-hover hover:text-text-primary',
+              SIDEBAR_NAV_ROW,
+              'pr-8',
               activeView === 'ssh' && activeHost === alias ? 'bg-surface-hover text-text-primary' : 'text-text-secondary',
             )}
           >
@@ -857,12 +814,12 @@ function SshHostsSection({ expanded, onExpandedChange }: { expanded: boolean; on
             aria-label={`New terminal on ${alias}`}
             title={`New terminal on ${alias}`}
             onClick={() => open(alias, true)}
-            className="peer absolute right-3 top-0.5 inline-flex h-6 w-6 items-center justify-center rounded text-text-tertiary opacity-0 hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-interactive group-hover/ssh-host:opacity-100"
+            className="peer absolute right-3 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded text-text-tertiary opacity-0 hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-interactive group-hover/ssh-host:opacity-100"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>}
           {/* The open-tab dot and the hover "+" share one fixed box, so neither shifts the row. */}
-          {openHosts.has(alias) && <span className={cn('pointer-events-none absolute right-3 top-0.5 flex h-6 w-6 items-center justify-center', configured.has(alias) && 'group-hover/ssh-host:invisible peer-focus-visible:invisible')}>
+          {openHosts.has(alias) && <span className={cn('pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center', configured.has(alias) && 'group-hover/ssh-host:invisible peer-focus-visible:invisible')}>
             <span data-testid="ssh-host-open-dot" role="img" aria-label="Open tab" className="h-1.5 w-1.5 rounded-full bg-interactive" />
           </span>}
         </div>
@@ -892,7 +849,7 @@ function AttentionInboxToggle({ sessions, members, showAll, onShowAllChange }: {
       data-testid="attention-inbox-toggle"
       aria-label={showAll ? 'Show only Panes that need you' : 'Show all Panes'}
       onClick={() => onShowAllChange(!showAll)}
-      className={cn(SIDEBAR_ROW_BASE, SIDEBAR_ROW_GAP, SIDEBAR_ROW_PADDING, 'h-7 rounded-md text-[12px] text-text-tertiary hover:bg-surface-hover hover:text-text-primary')}
+      className="mx-2 flex h-7 w-[calc(100%-1rem)] items-center gap-2 rounded-md px-2 text-left text-[12px] text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary"
     >
       <span className="min-w-0 flex-1 truncate tabular-nums">{showAll ? `${members.size} need you` : summary}</span>
       <span className="flex-shrink-0 font-medium">{showAll ? 'Inbox only' : 'Show all'}</span>

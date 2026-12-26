@@ -1,6 +1,6 @@
 import { Cron } from 'croner';
 import { LOOP_MIN_INTERVAL_MS, type LoopSchedulePreview } from '../../../../shared/types/loop';
-import { describeSchedule, scheduleFromCron } from '../../../../shared/utils/loopSchedule';
+import { describeCron } from '../../../../shared/utils/loopSchedule';
 
 /**
  * When a repeating trigger runs (once a loop's schedule). Cron in the host's local time zone, read by croner, which
@@ -57,24 +57,4 @@ export function previewLoopSchedule(cron: string, nowMs: number): LoopSchedulePr
     nextRunAtMs: runs[0].getTime(),
     nextRunsAtMs: runs.slice(0, 3).map(run => run.getTime()),
   };
-}
-
-/** A picker shape in the picker's words, several hours a day or an hourly step in words too, and anything else as its cron. */
-export function describeCron(cron: string): string {
-  const text = cron.trim().replace(/\s+/g, ' ');
-  const picked = describeSchedule(scheduleFromCron(text));
-  if (picked) return picked;
-  const [minute, hour, day, month, weekday] = text.split(' ');
-  const step = /^\*\/(\d{1,2})$/.exec(hour ?? '');
-  if (step && minute === '0' && day === '*' && month === '*' && weekday === '*') {
-    return step[1] === '1' ? 'Hourly, on the hour' : `Every ${step[1]} hours`;
-  }
-  // Several hours a day: the words for one of them ("Daily at 9:00 AM"), with every time.
-  const each = (hour ?? '').split(',').map(one => scheduleFromCron([minute, one, day, month, weekday].join(' '))).sort((a, b) => a.hour - b.hour);
-  if (each.length > 1 && each.every(({ repeat }) => repeat !== 'custom' && repeat !== 'hourly')) {
-    const words = each.map(one => (describeSchedule(one) ?? '').split(' at '));
-    const times = words.map(([, time]) => time);
-    return `${words[0][0]} at ${times.slice(0, -1).join(', ')} and ${times[times.length - 1]}`;
-  }
-  return `Cron ${text}`;
 }

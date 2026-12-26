@@ -22,6 +22,7 @@ import {
   type ExperimentalSwitchState,
   type SyncedExperimentalSwitch,
 } from '../../../shared/types/experimentalSwitches';
+import { isAccountId, isOriginalAccount, mergeAccountNames, type AccountNames } from '../../../shared/types/agentAccounts';
 
 const apnsSchema = boundary.object({
   teamId: boundary.nonEmptyString,
@@ -242,4 +243,28 @@ export async function applyExperimentalSwitches(configManager: ConfigManager, in
     return patch;
   });
   return { switches: readExperimentalSwitches(configManager.getConfig()), changed };
+}
+
+/** Names only: another computer's copy brings no login, folder or default, and nothing else in it is kept. */
+export const accountNamesSchema: BoundarySchema<AccountNames> = boundary.record(boundary.object({
+  name: boundary.nonEmptyString,
+  changedAt: boundary.number,
+  removed: boundary.optional(boundary.literal(true)),
+}));
+
+export function readAccountNames(config: AppConfig): AccountNames {
+  return config.agentAccounts ?? {};
+}
+
+/** Saves each account of `incoming` that beats this host's. An id becomes a folder name, so any other is dropped. */
+export async function applyAccountNames(configManager: ConfigManager, incoming: AccountNames): Promise<{ names: AccountNames; changed: boolean }> {
+  const known = Object.fromEntries(Object.entries(incoming).filter(([id]) => isAccountId(id) && !isOriginalAccount(id)));
+  let changed = false;
+  await configManager.updateConfigWith((config) => {
+    const current = readAccountNames(config);
+    const merged = mergeAccountNames(current, known);
+    changed = JSON.stringify(merged) !== JSON.stringify(current);
+    return changed ? { agentAccounts: merged } : {};
+  });
+  return { names: readAccountNames(configManager.getConfig()), changed };
 }

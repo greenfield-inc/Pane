@@ -1,6 +1,8 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { File, Folder, Sparkle, SquareSlash } from 'lucide-react';
 import { COMPOSER_MENU_TEXT, commandLabel, isMidMessageSlash, matchedParts, type ComposerTrigger } from '../../../../shared/composerMentions';
+import { usePortalContainer } from '../../contexts/PortalContainerContext';
 import { MachineMark } from '../machines/MachineMark';
 import { agentIdIcon } from '../ui/brandIconRegistry';
 import { rowId, type ComposerMenu, type ComposerRow } from './composerRows';
@@ -71,4 +73,39 @@ export function ChatComposerMenu({ id, menu, active, onHover, onPick }: {
     {rows.length === 0 && status && <p className="chat-commands-status" role="status">{status}</p>}
     {hint && rows.length > 0 && <p className="chat-commands-hint">{COMPOSER_MENU_TEXT.midMessageHint}</p>}
   </div>;
+}
+
+/**
+ * The same menu for a message box in a dialog. It lies over the box in the dialog's portal layer, so the
+ * dialog neither clips it nor scrolls, and opens above it as in a chat, or below when that side has more room.
+ */
+export function DialogComposerMenu({ input, ...menu }: { input: RefObject<HTMLElement | null> } & ComponentProps<typeof ChatComposerMenu>) {
+  const layer = usePortalContainer();
+  const frame = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      if (!frame.current || !input.current || !layer) return;
+      const box = input.current.getBoundingClientRect();
+      const over = layer.getBoundingClientRect();
+      const above = box.top - over.top;
+      const below = over.bottom - box.bottom;
+      // 18rem and the gap: the tallest the menu gets.
+      const opensBelow = above < 302 && below > above;
+      frame.current.toggleAttribute('data-below', opensBelow);
+      Object.assign(frame.current.style, { left: `${box.left - over.left}px`, top: `${above}px`, width: `${box.width}px`, height: `${box.height}px` });
+      frame.current.style.setProperty('--composer-room', `${(opensBelow ? below : above) - 14}px`);
+    };
+    place();
+    // The box grows with its text, and the dialog moves as it does.
+    const resized = new ResizeObserver(place);
+    if (input.current) resized.observe(input.current);
+    window.addEventListener('resize', place);
+    document.addEventListener('scroll', place, true);
+    return () => {
+      resized.disconnect();
+      window.removeEventListener('resize', place);
+      document.removeEventListener('scroll', place, true);
+    };
+  }, [input, layer]);
+  return layer && createPortal(<div ref={frame} className="chat-popover chat-commands-frame"><ChatComposerMenu {...menu} /></div>, layer);
 }

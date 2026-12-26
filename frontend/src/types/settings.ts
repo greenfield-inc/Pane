@@ -5,6 +5,7 @@ export type SettingsCategoryId =
   | 'links'
   | 'ai-agents'
   | 'agents'
+  | 'accounts'
   | 'usage'
   | 'worktrees-git'
   | 'machine-health'
@@ -35,6 +36,7 @@ export type SettingsSettingId =
   | 'machine-health-auto-pause'
   | 'machine-health-run-now'
   | 'automatic-updates'
+  | 'accounts'
   | 'check-updates-now'
   | 'send-feedback'
   | 'start-on-login'
@@ -142,7 +144,10 @@ export type SettingsSettingId =
   | 'chat-prompt-suggestions'
   | 'notes'
   | 'session-groups'
+  | 'session-workers'
+  | 'session-workers-existing'
   | 'remote-screen'
+  | 'remote-screen-computers'
   | 'auto-continue'
   | 'profiles'
   | 'usage-leaderboard';
@@ -151,7 +156,7 @@ export interface SettingsTarget {
   category: SettingsCategoryId;
   setting?: SettingsSettingId;
   subview?: RemoteAccessSubviewId;
-  /** Remote Access: the Tailscale machine whose password field opens. */
+  /** Remote Access: the Tailscale machine whose password field opens. Accounts: the computer whose accounts it opens at. */
   machine?: string;
 }
 

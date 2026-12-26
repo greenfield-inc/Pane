@@ -51,27 +51,27 @@ export function useSessionOverview(sessionId: string): SessionOverviewState {
   const [overview, setOverview] = useState<OrchestrationSessionOverview | null>(() => cachedOverview(sessionId) ?? null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const overviewRequestId = useRef(0);
+  /** The newest read shown. A read that started before it is out of date; a later one replaces it. */
+  const shownRequestId = useRef(0);
   const overviewRefreshTimer = useRef<number | null>(null);
   const isMounted = useRef(false);
 
   const refreshOverview = useCallback(async (required = false) => {
     const requestId = ++overviewRequestId.current;
-    const isCurrentRequest = () => isMounted.current && requestId === overviewRequestId.current;
-
     const readGeneration = sessionViewGeneration();
     try {
       const response = await API.orchestrationSessions.overview({ sessionId });
       const responseFailure = responseError(response, 'Failed to refresh Session overview');
       if (responseFailure || !response.data) throw responseFailure ?? new Error('Failed to refresh Session overview');
-      if (!isCurrentRequest()) {
-        if (required && isMounted.current) throw new Error('Session overview changed during restoration; retrying the current view.');
-        return;
-      }
+      // A newer read that only started doesn't discard this answer: a busy Session starts them faster
+      // than a slow host answers. An answer from the computer shown before never shows.
+      if (!isMounted.current || requestId <= shownRequestId.current || readGeneration !== sessionViewGeneration()) return;
+      shownRequestId.current = requestId;
       setOverview(response.data);
       rememberOverview(sessionId, response.data, readGeneration);
       setOverviewError(null);
     } catch (cause) {
-      if (!isCurrentRequest()) { if (required && isMounted.current) throw cause; return; }
+      if (!isMounted.current || requestId !== overviewRequestId.current) { if (required && isMounted.current) throw cause; return; }
       setOverviewError(cause instanceof Error ? cause.message : 'Failed to refresh Session overview');
       if (required) throw cause;
     }
@@ -89,7 +89,6 @@ export function useSessionOverview(sessionId: string): SessionOverviewState {
     isMounted.current = true;
     return () => {
       isMounted.current = false;
-      overviewRequestId.current += 1;
       if (overviewRefreshTimer.current !== null) {
         window.clearTimeout(overviewRefreshTimer.current);
         overviewRefreshTimer.current = null;
@@ -98,6 +97,8 @@ export function useSessionOverview(sessionId: string): SessionOverviewState {
   }, []);
 
   useEffect(() => {
+    // Reads of the Session shown before are out of date.
+    shownRequestId.current = overviewRequestId.current;
     void refreshOverview();
   }, [refreshOverview]);
 
@@ -439,7 +440,7 @@ const INSPECTOR_TABS = {
 /** What a tab is, shown when it has no live agent state. A terminal's title already says it; Files and Changes are their own label. */
 const PANEL_TYPE_LABELS = {
   terminal: null, chat: null, explorer: null, diff: null,
-  browser: 'Page', editor: 'File', logs: 'Logs', notes: 'Notes', dashboard: 'Dashboard', 'setup-tasks': 'Setup tasks', device: 'Device',
+  browser: 'Page', editor: 'File', logs: 'Logs', notes: 'Notes', dashboard: 'Dashboard', 'setup-tasks': 'Setup tasks', device: 'Device', computer: 'Computer',
 } satisfies Record<ToolPanelType, string | null>;
 
 /** What a remote member's row adds after its machine's name. */

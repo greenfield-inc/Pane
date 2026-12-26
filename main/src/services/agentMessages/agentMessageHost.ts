@@ -6,7 +6,11 @@ import { hasReadableComposer } from '../agents/agentScreenSignature';
 import { getChatTabManager } from '../chatTabs';
 import { panelManager } from '../panelManager';
 import { terminalPanelManager } from '../terminalPanelManager';
+import { sessionGetsEvents } from '../sessionEvents/sessionEventsHost';
+import { normalizeRemoteDaemonConfig } from '../../../../shared/types/remoteDaemon';
+import { readTailscaleStatus } from '../tailnetMachines';
 import type { AgentMessageHost, MessagePanelInfo } from './agentMessageService';
+import { movedToName } from './otherComputerSender';
 
 const panelAgentSchema = boundary.object({ agentType: boundary.optional(boundary.string) });
 const resumeResultSchema = boundary.object({ action: boundary.optional(boundary.string) });
@@ -27,8 +31,10 @@ export function createAgentMessageHost(services: AppServices, commandRegistry: P
     const name = membership?.orchestrator
       ? `the "${membership.sessionName}" Session orchestrator`
       : membership ? `${paneName} (in the "${membership.sessionName}" Session)` : paneName;
-    const agent = found.type === 'chat' || decodeOptionalBoundary(found.state.customState, panelAgentSchema)?.agentType !== undefined;
-    return { panelId, paneId: found.sessionId, sessionId: membership?.sessionId ?? null, name, orchestrator: membership?.orchestrator ?? false, agent };
+    const moved = services.orchestrationSessionManager?.movedAway(panelId);
+    // The copy a moved Session leaves here runs nothing: a message with its id comes from the tab on the other computer.
+    const agent = !moved && (found.type === 'chat' || decodeOptionalBoundary(found.state.customState, panelAgentSchema)?.agentType !== undefined);
+    return { panelId, paneId: found.sessionId, sessionId: membership?.sessionId ?? null, name, orchestrator: membership?.orchestrator ?? false, agent, moved };
   };
 
   return {
@@ -40,6 +46,8 @@ export function createAgentMessageHost(services: AppServices, commandRegistry: P
       if (!found) return false;
       return found.type === 'chat' ? getChatTabManager().isMidTurn(panelId) : terminalPanelManager.isMidTurn(panelId);
     },
+
+    typedAtPrompt: (panelId, pid) => terminalPanelManager.runpaneTypedAtPrompt(panelId, pid),
 
     async hasUnsentText(panelId: string): Promise<boolean> {
       const found = panelManager.getPanel(panelId);
@@ -76,6 +84,10 @@ export function createAgentMessageHost(services: AppServices, commandRegistry: P
       if (agentType === undefined || !await terminalPanelManager.seemsAtAgentPrompt(panelId)) return 'not-ready';
       return typeIntoLocalTab(commandRegistry, panelId, text, { wanted, foregroundUnread: true });
     },
+
+    nameOf: move => movedToName(move, normalizeRemoteDaemonConfig(services.configManager.getConfig().remoteDaemon).client.computers, readTailscaleStatus),
+
+    getsEvents: sessionId => sessionGetsEvents(services, sessionId),
 
     log(message: string, error?: Error | string): void {
       if (error) services.logger?.warn(message, error instanceof Error ? error : new Error(error));

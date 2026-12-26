@@ -1,5 +1,5 @@
 import { SessionTimers } from './sessionTimers';
-import { takeDue } from './sessionTriggers';
+import { stoppedTrigger, takeDue } from './sessionTriggers';
 import { triggerUnseen } from '../../../shared/types/sessionTrigger';
 
 const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
@@ -14,7 +14,7 @@ import type { SessionManager } from './sessionManager';
 import { SkillCacheManager } from './skillCacheManager';
 import type { Session } from '../types/session';
 import type { ChatConversationExport } from '../../../shared/types/chatTab';
-import type { ToolPanel, TerminalPanelState, TerminalRelaunch, TerminalRelaunchRollback } from '../../../shared/types/panels';
+import { pausedMarkOf, type ToolPanel, type TerminalPanelState, type TerminalPausedMark, type TerminalRelaunch, type TerminalRelaunchRollback } from '../../../shared/types/panels';
 import { AGENT_FARM_RESUME } from '../../../shared/types/customCommandResume';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { databaseService } from './database';
@@ -36,6 +36,7 @@ import { getPaneChatPanelId, PANE_CHAT_SESSION_ID, type PaneChatAgent } from '..
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { terminalPanelManager, TerminalPanelManager } from './terminalPanelManager';
 import { sessionWorkspacePath, prepareSessionWorkspace, writeSessionProfile } from './sessionWorkspace';
+import { readSessionWorkersFrom } from './sessionWorkersGuide';
 import { OrchestrationSessionManager } from './orchestrationSessionManager';
 import { normalizeAgentReport } from './agentReport';
 import { serializeJsonTransport } from '../daemon/jsonTransport';
@@ -48,6 +49,15 @@ import { agentTerminalCommand } from '../../../shared/agents';
 import { sessionIsUnread } from '../../../shared/sessionUnread';
 import { createReplyProbe, type TurnReply } from './sessionReply';
 import type { TranscriptCursor, TranscriptLocator } from './agentTranscript';
+import type { AppServices } from '../ipc/types';
+import type { SessionMoveProgress } from '../../../shared/types/sessionMove';
+import { panelManager as terminalTabs } from '../test/setup';
+import { createAgentMessageHost } from './agentMessages/agentMessageHost';
+import { AgentMessageService } from './agentMessages/agentMessageService';
+import { AgentMessageStore } from './agentMessages/agentMessageStore';
+import { MoveCoordinator } from './sessionMove/coordinator';
+import * as peers from './sessionMove/peer';
+import { releaseMoveHolds } from './sessionMove/restore';
 
 const liveStates = new Map<string, AgentState>();
 
@@ -340,11 +350,48 @@ describe('OrchestrationSessionManager', () => {
       Object.assign(fixture.configManager.getConfig(), { defaultSessionCommand: 'agent-farm run greenfield/orchestrator' });
       await expect(fixture.manager.create({ name: 'Default profile', agent: 'claude', effort: 'low' })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
       Object.assign(fixture.configManager.getConfig(), { defaultSessionCommand: undefined, chatTabsEnabled: false });
-      await expect(fixture.manager.create({ name: 'Chat tabs off', agent: 'claude', model: 'sonnet' })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
+      // A terminal takes a model on its launch command, and no effort.
+      await expect(fixture.manager.create({ name: 'Chat tabs off', agent: 'claude', model: 'sonnet', effort: 'low' })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
       expect((await fixture.manager.list()).sessions.map(session => session.name)).not.toEqual(expect.arrayContaining(['Typed profile', 'Default profile', 'Chat tabs off']));
     } finally {
       Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false, defaultSessionCommand: undefined });
     }
+  });
+
+  it('starts a terminal Session on the picked model, and again after a restart and a resume', async () => {
+    const fixture = createFixture();
+    // Pane's own additions to the default command (Codex's helper agents) stay.
+    vi.mocked(fixture.skillCacheManager.launchCommand).mockImplementation(agent => `${agentTerminalCommand(agent)}${agent === 'codex' ? ' -c agents.x=1' : ''}`);
+    const launched = async (input: { name: string; agent: 'claude' | 'codex'; model: string; launchCommand?: string }) => {
+      const created = await fixture.manager.create(input);
+      expect(created.panel.type).toBe('terminal');
+      return { command: created.panel.state.customState && 'initialCommand' in created.panel.state.customState ? created.panel.state.customState.initialCommand : undefined, created };
+    };
+    expect((await launched({ name: 'Long context', agent: 'claude', model: 'opus[1m]' })).command).toBe('claude --dangerously-skip-permissions --model "opus[1m]"');
+    expect((await launched({ name: 'Agent default', agent: 'claude', model: 'default' })).created.session.launchCommand).toBe('');
+    const { command, created } = await launched({ name: 'Codex', agent: 'codex', model: 'gpt-6-sol', launchCommand: '' });
+    expect(command).toBe('codex --yolo -c agents.x=1 --model gpt-6-sol');
+    expect(created.session.launchCommand).toBe('codex --yolo --model gpt-6-sol');
+
+    await panelManager.updatePanel(created.panel.id, { state: { ...created.panel.state, customState: { ...created.panel.state.customState, agentSessionId: 'saved-codex-thread' } } });
+    const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager,
+      fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store);
+    const reopened = await restarted.getView({ sessionId: created.session.id });
+    expect(reopened.panel.state.customState).toMatchObject({ initialCommand: command, agentSessionId: 'saved-codex-thread', preserveLaunchCommand: false });
+    type LaunchCommandAccess = { resolveCliLaunchCommand(panelId: string, initialCommand: string, customState: TerminalPanelState): { commandToRun: string } };
+    const testAccess = <Access,>(manager: TerminalPanelManager): Access => {
+      // SAFETY: LaunchCommandAccess mirrors the private resolver, following terminalPanelManager.test.ts; no PTY is started.
+      return manager as Access;
+    };
+    const terminal = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
+    expect(terminal.resolveCliLaunchCommand(reopened.panel.id, command ?? '', reopened.panel.state.customState ?? {}).commandToRun)
+      .toContain('codex --yolo -c agents.x=1 --model gpt-6-sol resume "saved-codex-thread"');
+
+    // The person's own command wins: Pane adds nothing to it.
+    for (const model of ['$(touch /tmp/x)', '`id`', 'opus"; id; "', 'opus\nid', 'a b', '%PATH%', '--help']) {
+      await expect(fixture.manager.create({ name: 'Not a model', agent: 'claude', model })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES', message: expect.stringContaining('is not a model name') });
+    }
+    await expect(fixture.manager.create({ name: 'Own command', agent: 'claude', model: 'opus', launchCommand: 'claude --model sonnet' })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
   });
 
   it('starts on the model and effort it was created with when its chat is made after an interrupted create', async () => {
@@ -1923,6 +1970,12 @@ describe('OrchestrationSessionManager', () => {
     expect((await fixture.manager.get(selector)).isPinned).toBe(true);
   });
 
+  it('keeps the accounts a Session was created with, for its first agent and every later one', async () => {
+    const fixture = createFixture();
+    const created = await fixture.manager.create({ name: 'On work', agent: 'claude', accounts: { claude: 'claude/work' } });
+    expect((await fixture.manager.get({ sessionId: created.session.id })).accounts).toEqual({ claude: 'claude/work' });
+  });
+
   it('reopens WSL Sessions with Linux paths, native commands, and durable distro choice', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     vi.spyOn(wslUtils, 'validateWSLAvailable').mockResolvedValue(null);
@@ -2674,6 +2727,33 @@ describe('OrchestrationSessionManager', () => {
     expect(restored.panel.state.customState?.initialCommand).toContain('claude');
   });
 
+  it('teaches a new Session the workers\' commands while the setting is on, and an existing one from its first next', async () => {
+    const fixture = createFixture();
+    const config = fixture.configManager.getConfig();
+    readSessionWorkersFrom(() => config);
+    try {
+      const instructions = (cwd: string) => fs.readFileSync(path.join(cwd, 'AGENTS.md'), 'utf8');
+      const existing = await fixture.manager.create({ name: 'Orders' });
+      const before = instructions(existing.cwd);
+      Object.assign(config, { sessionWorkersEnabled: true });
+      const created = await fixture.manager.create({ name: 'Search' });
+      expect(instructions(created.cwd)).toContain('## Pane essentials: running workers');
+      await fixture.manager.refreshSessionInstructions();
+      expect(instructions(existing.cwd)).toBe(before);
+      // Moved by the setting: nothing is saved in the Session, also when its orchestrator runs next, so it moves back.
+      Object.assign(config, { sessionWorkersInExistingEnabled: true });
+      expect(fixture.manager.eventSessions().map(session => session.id)).toEqual(expect.arrayContaining([existing.session.id, created.session.id]));
+      await fixture.manager.turnOnEvents(existing.session.id);
+      Object.assign(config, { sessionWorkersInExistingEnabled: false });
+      expect(fixture.manager.eventSessions().map(session => session.id)).toEqual([created.session.id]);
+      expect((await fixture.manager.get({ sessionId: existing.session.id })).events).toBeUndefined();
+      await fixture.manager.turnOnEvents(existing.session.id);
+      expect(instructions(existing.cwd)).toContain('## Pane essentials: running workers');
+    } finally {
+      readSessionWorkersFrom(() => undefined);
+    }
+  });
+
   it('snapshots the instruction mode and switches workflows without losing Session behavior', async () => {
     const fixture = createFixture();
     const config = fixture.configManager.getConfig();
@@ -3127,6 +3207,92 @@ describe('OrchestrationSessionManager', () => {
     expect(fixture.sessionManager.createSessionWithId).toHaveBeenCalledTimes(1);
   });
 
+  describe('workers', () => {
+    it('takes a name for a new worker only when it is one Pane gives, and none ever had it', async () => {
+      const fixture = createFixture();
+      const { session } = await fixture.manager.create({ name: 'Shop', agent: 'claude' });
+      const selector = { sessionId: session.id };
+      await expect(fixture.manager.nameWorker(selector, 'Search Page')).rejects.toMatchObject({ code: 'ERR_WORKER_NAME' });
+      await fixture.manager.nameWorker(selector, 'search-page', 'named-tab');
+      await fixture.manager.nameWorker(selector, 'search-page', 'named-tab');
+      await expect(fixture.manager.nameWorker(selector, 'search-page')).rejects.toMatchObject({ code: 'ERR_WORKER_NAME_TAKEN' });
+      // Two starts at once: the one that comes second gets a name of its own, and hears it.
+      expect(await fixture.manager.nameWorker(selector, 'search-page', 'late-tab')).toMatchObject({ name: 'search-page-2', problem: { code: 'ERR_WORKER_NAME_TAKEN', message: expect.stringContaining('running as search-page-2') } });
+      await expect(fixture.manager.nameWorker(selector, 'search-page-2')).rejects.toMatchObject({ code: 'ERR_WORKER_NAME_TAKEN' });
+      await fixture.manager.dropWorkerName(selector, 'named-tab');
+      expect(await fixture.manager.nameWorker(selector, 'search-page')).toEqual({ name: 'search-page' });
+    });
+
+    const agentPanel = (id: string, paneId: string, title = 'Claude') => {
+      const panel = createPanel(id, paneId, title);
+      panel.state.customState = { ...panel.state.customState, isCliPanel: true };
+      return seedPanel(panel);
+    };
+    const nameAndTab = async (fixture: ReturnType<typeof createFixture>, sessionId: string) =>
+      (await fixture.manager.workers({ sessionId })).workers.map(worker => [worker.name, worker.panelId]);
+
+    it('names each agent tab once: after a restart, a new link and a tab that takes over, the name is the same', async () => {
+      const fixture = createFixture();
+      const pane = paneFixture(fixture, 'workers-search', { name: 'Search page' });
+      await agentPanel('workers-first', pane.id);
+      await seedPanel(createPanel('workers-shell', pane.id, 'Shell'));
+      const { session } = await fixture.manager.create({ name: 'Shop', agent: 'claude' });
+      await fixture.manager.associate({ sessionId: session.id }, { paneId: pane.id });
+
+      const first = await fixture.manager.workers({ sessionId: session.id });
+      expect(first).toMatchObject({ session: { name: 'Shop' }, problems: [], workers: [{ name: 'search-page', panelId: 'workers-first', state: 'starting', since: null, agent: 'claude' }] });
+
+      await fixture.manager.associate({ sessionId: session.id }, { paneId: pane.id });
+      const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, new OrchestrationSessionStore(path.join(temporaryDirectories.at(-1) ?? '', 'orchestration-sessions.json')));
+      expect((await restarted.workers({ sessionId: session.id })).workers[0].name).toBe('search-page');
+
+      // `runpane handoff` in the Pane: the old tab stays open and is another worker from then on.
+      await agentPanel('workers-handoff', pane.id, 'Codex');
+      await restarted.replaceWorkerTab('workers-first', 'workers-handoff');
+      expect(await nameAndTab({ ...fixture, manager: restarted }, session.id)).toEqual([['search-page-claude', 'workers-first'], ['search-page', 'workers-handoff']]);
+
+      // Switch to chat, which closes the tab it replaces.
+      await agentPanel('workers-chat', pane.id, 'Codex');
+      expect(await restarted.adoptAgentPanel('workers-handoff', 'workers-chat')).toEqual({ owner: 'chat' });
+      await panelManager.deletePanel('workers-handoff');
+      expect(await nameAndTab({ ...fixture, manager: restarted }, session.id)).toEqual([['search-page-claude', 'workers-first'], ['search-page', 'workers-chat']]);
+
+      // A handoff to another Pane, once that Pane joins; then the first Pane leaves and comes back.
+      const other = paneFixture(fixture, 'workers-other', { name: 'Search page on the laptop' });
+      const handed = await agentPanel('workers-other-tab', other.id, 'Codex');
+      await panelManager.updatePanel(handed.id, { metadata: { ...handed.metadata, replacesPanelId: 'workers-chat' } });
+      await restarted.associate({ sessionId: session.id }, { paneId: other.id });
+      await restarted.workers({ sessionId: session.id });
+      await restarted.detach({ sessionId: session.id }, pane.id);
+      await restarted.associate({ sessionId: session.id }, { paneId: pane.id });
+      expect(new Map((await nameAndTab({ ...fixture, manager: restarted }, session.id)).map(([name, tab]) => [tab, name]))).toEqual(new Map([
+        ['workers-other-tab', 'search-page'], ['workers-first', 'search-page-claude'], ['workers-chat', 'search-page-codex'],
+      ]));
+    });
+
+    it('lists a worker on another computer as that computer reports it, by its last name while it is away, and says what an older Pane leaves out', async () => {
+      const fixture = createFixture();
+      const { session } = await fixture.manager.create({ name: 'Across', agent: 'claude' });
+      const machine = { id: 'devbox', label: 'devbox' };
+      await fixture.manager.associateRemote({ sessionId: session.id }, { paneId: 'far-pane', name: 'Build', machine });
+      const tab = { panelId: 'far-tab', title: 'Codex', type: 'terminal' as const, agentType: 'codex' as const, state: 'working' as const, initialized: true };
+      let answer: Awaited<ReturnType<Parameters<typeof fixture.manager.setRemoteMachines>[0] & object>['readPane']> | 'unreachable' = 'unreachable';
+      fixture.manager.setRemoteMachines({ forwardsReports: () => true, readPane: async () => answer });
+      const read = () => fixture.manager.workers({ sessionId: session.id });
+
+      expect(await read()).toMatchObject({ workers: [], problems: [expect.stringContaining("devbox can't be reached")] });
+
+      answer = { paneId: 'far-pane', name: 'Build', branch: 'build', archived: false, missing: false, panels: [{ ...tab, worker: { state: 'busy', since: '2026-12-21T10:00:00.000Z' } }] };
+      expect((await read()).workers).toMatchObject([{ name: 'build', state: 'busy', since: '2026-12-21T10:00:00.000Z', branch: 'build', machine: 'devbox' }]);
+
+      answer = { ...answer, panels: [tab] };
+      expect((await read()).workers).toMatchObject([{ name: 'build', state: 'unknown', detail: expect.stringContaining('older') }]);
+
+      answer = 'unreachable';
+      expect((await read()).workers).toMatchObject([{ name: 'build', state: 'unknown', panelId: 'far-tab' }]);
+    });
+  });
+
   it("shows a remote member with its machine, as its machine reports it or unreachable when it doesn't answer", async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Cross-machine', agent: 'claude' });
@@ -3452,6 +3618,106 @@ describe('OrchestrationSessionManager', () => {
     expect(fixture.manager.triggers()).toEqual([expect.objectContaining({ id: sessionId, triggers: [expect.objectContaining({ prompt: 'Status, please.' })] })]);
   });
 
+  it('says a tab moved away once the move is done, while the move still holds it', async () => {
+    const fixture = createFixture();
+    const { session, panel } = await fixture.manager.create({ name: 'Moving work' });
+    const panelId = panel.id;
+    const held = vi.spyOn(panelManager, 'getPanel');
+    const hold = (paused?: TerminalPausedMark) => { held.mockReturnValue({ ...panel, state: { ...panel.state, customState: { ...panel.state.customState, paused } } }); };
+    const mark = { machine: 'studio-mac', moveId: 'move-1', at: '2030-01-02T21:00:00.000Z' };
+    hold({ at: mark.at, by: 'move', machine: 'studio-mac' });
+    await fixture.manager.setMoveMark(session.id, { ...mark, state: 'moving' });
+    expect(fixture.manager.movedAway(panelId)).toBeUndefined();
+    await fixture.manager.setMoveMark(session.id, { ...mark, state: 'moved' });
+    expect(fixture.manager.movedAway(panelId)).toMatchObject({ state: 'moved', machine: 'studio-mac' });
+    // Restored here, it runs here again.
+    hold(undefined);
+    expect(fixture.manager.movedAway(panelId)).toBeUndefined();
+    held.mockRestore();
+  });
+
+  describe('terminal tabs paused before their Session moves', () => {
+    const paused: TerminalPausedMark[] = [
+      { at: '2030-01-02T09:00:00.000Z', by: 'manual', runScript: true },
+      { at: '2030-01-02T10:00:00.000Z', by: 'auto', idleHours: 48 },
+    ];
+
+    /** A Session's lead tab, paused by hand, and a worker's, auto-paused; the move is the real coordinator's, up to `end`. */
+    async function pausedSession(end: (move: { finish: () => Promise<void> }) => Promise<void>) {
+      const fixture = createFixture();
+      // Terminal tabs keep their pause mark in the real panel manager here, not the suite's stand-in.
+      terminalTabs.getPanel.mockImplementation((id: string) => panelManager.getPanel(id));
+      terminalTabs.commitPaused.mockImplementation((id: string, mark?: TerminalPausedMark) => panelManager.commitPaused(id, mark));
+      vi.spyOn(terminalPanelManager, 'isTerminalInitialized').mockReturnValue(false);
+      const computers = [{ id: 'c1', label: 'Studio', routes: [{ id: 'relay', kind: 'relay', source: 'link', baseUrl: 'https://studio.example', token: 'pane_full', relay: { computerId: 'relay-studio', fingerprint: 'f'.repeat(43) } }] }];
+      Object.assign(fixture.configManager.getConfig(), { remoteDaemon: { client: { computers } } });
+      const lead = await fixture.manager.create({ name: 'Moving work' });
+      const pane = paneFixture(fixture, `moving-pane-${lead.session.id}`);
+      const worker = await seedPanel(createPanel(`${pane.id}-claude`, pane.id));
+      await fixture.manager.associate({ sessionId: lead.session.id }, { paneId: pane.id });
+      const writer = await fixture.manager.create({ name: 'Writer' });
+
+      const started: string[] = [];
+      const commands = new PaneCommandRegistry();
+      commands.register('sessions:delete', async () => ({ success: true }));
+      commands.register('runpane:panels:resume', async request => {
+        // SAFETY: both callers send one request naming the tab.
+        started.push((request as { panelId: string }).panelId);
+        return { action: 'resumed' };
+      });
+      const services = serviceStub<AppServices>({ orchestrationSessionManager: fixture.manager, sessionManager: fixture.sessionManager, configManager: fixture.configManager });
+      const messages = new AgentMessageService(new AgentMessageStore(databaseService.getDb()), createAgentMessageHost(services, commands));
+      const tabs = [lead.panel.id, worker.id];
+      const asked = tabs.map(tab => messages.beginMessage({ callerPanelId: tab, receiverPanelId: writer.panel.id, body: 'Is the API frozen?' }));
+      for (const [index, tab] of tabs.entries()) await terminalPanelManager.pausePanels([tab], paused[index]);
+
+      vi.spyOn(peers, 'resolvePeer').mockReturnValue({ name: 'Studio', invoke: async () => { throw new Error('gone'); } });
+      const coordinator = new MoveCoordinator(services, commands);
+      // SAFETY: the coordinator's own steps, which this test runs in their order without a second computer.
+      const steps = coordinator as MoveCoordinator & { [step in 'stopTabs' | 'retire' | 'run']: (job: { progress: SessionMoveProgress }) => Promise<void> };
+      Object.assign(coordinator, {
+        check: async () => ({ target: 'Studio', ready: true, checks: [], paneCount: 1, tabCount: 2, bytes: 0 }),
+        run: async (job: { progress: SessionMoveProgress }) => {
+          await steps.stopTabs(job);
+          await end({ finish: async () => { await steps.retire(job); job.progress.phase = 'done'; } });
+        },
+      });
+      await coordinator.start({ sessionId: lead.session.id, target: 'Studio', computerId: 'c1' });
+      const ended = () => vi.waitFor(async () => expect((await coordinator.status({ sessionId: lead.session.id }))?.phase).toMatch(/done|failed/));
+      const marks = () => tabs.map(tab => pausedMarkOf(panelManager.getPanel(tab)!));
+      return { fixture, sessionId: lead.session.id, writer: writer.panel.id, paneId: pane.id, tabs, asked, messages, started, ended, marks };
+    }
+
+    afterEach(() => {
+      terminalTabs.getPanel.mockReset();
+      terminalTabs.commitPaused.mockReset();
+      vi.restoreAllMocks();
+    });
+
+    it('refuses a reply to either at once with the command that reaches it, never starts the old copy, and restores the pause here', async () => {
+      const run = await pausedSession(move => move.finish());
+      await run.ended();
+      for (const [index, tab] of run.tabs.entries()) {
+        expect(run.messages.isAgentMessage({ callerPanelId: tab, receiverPanelId: run.writer, body: 'Hello' })).toBe(false);
+        await expect(run.messages.reply({ to: run.asked[index]!.number, body: 'Yes', callerPanelId: run.writer }))
+          .rejects.toMatchObject({ code: 'ERR_SESSION_MOVED', next: expect.stringMatching(/runpane workspace studio agents send --(session|panel) \S+/) });
+      }
+      await run.messages.flush();
+      expect(run.started).toEqual([]);
+
+      await run.fixture.manager.update({ sessionId: run.sessionId }, { archived: false });
+      await releaseMoveHolds(run.paneId);
+      expect(run.marks()).toEqual(paused);
+    });
+
+    it('leaves both paused as they were when the move fails', async () => {
+      const run = await pausedSession(async () => { throw new Error('the connection dropped'); });
+      await run.ended();
+      expect(run.marks()).toEqual(paused);
+      expect(run.started).toEqual([]);
+    });
+  });
+
   it('wakes a held snooze once a move that never froze ends, without another Session changing', async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Move that failed' });
@@ -3544,6 +3810,29 @@ describe('OrchestrationSessionManager', () => {
     const { trigger: own } = await fixture.manager.saveTrigger(selector, { prompt: 'Mine.', at: hoursFromNow(5), compact: false, enabled: true }, 'user');
     expect(own.setBy?.by).toBe('person');
     expect(triggerUnseen(own)).toBe(false);
+  });
+
+  it('stops a trigger when its agent says it is done, across a restart, and takes the word during the last run too', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Supplier files' });
+    const selector = { sessionId: named.session.id };
+    const input = { prompt: 'Is the file here?', cron: '0 9 * * *', compact: false, enabled: true, limit: 1, until: 'the file is here' };
+    const { trigger } = await fixture.manager.saveTrigger(selector, { ...input, name: 'supplier-file' }, 'agent');
+    expect(trigger).toMatchObject({ limit: 1, until: 'the file is here', setBy: { by: 'agent', stops: true } });
+    // Its one allowed run went out.
+    await fixture.manager.advanceTrigger(named.session.id, trigger.id, current => stoppedTrigger({ ...current, sentRuns: 1 }, { at: '2026-12-24T17:00:00.000Z', by: 'limit' }));
+
+    const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store);
+    const now = () => Date.parse(trigger.countedTo) + 400 * 86_400_000;
+    const read = async () => (await restarted.get(selector)).triggers![0];
+    expect(await read()).toMatchObject({ enabled: false, sentRuns: 1, stopped: { by: 'limit' } });
+    expect(takeDue(await read(), now(), 'Mac')).toBeNull();
+
+    await restarted.stopTrigger(selector, trigger.id, 'agent', 'It has 212 prices');
+    expect((await read()).stopped).toEqual({ at: '2026-12-24T17:00:00.000Z', by: 'agent', agent: 'Claude', said: 'It has 212 prices' });
+    await expect(restarted.stopTrigger(selector, 'another', 'agent')).rejects.toMatchObject({ code: 'ERR_TRIGGER_GONE' });
+    const { trigger: once } = await restarted.saveTrigger(selector, { prompt: 'Later.', at: hoursFromNow(3), compact: false, enabled: true }, 'user');
+    await expect(restarted.stopTrigger(selector, once.id, 'agent')).rejects.toMatchObject({ code: 'ERR_TRIGGER_ONCE' });
   });
 
   it('keeps a Session\'s triggers across a restart, and leaves them paused after it is archived and restored', async () => {
@@ -4437,5 +4726,45 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
     // Regular and linked worktrees must NOT spawn git; only detached and reftable fall back.
     expect(execAsync).toHaveBeenCalledTimes(2);
     expect(execAsync.mock.calls.map(([, cwd]) => cwd).sort()).toEqual([detachedRepo, reftableRepo].sort());
+  });
+
+  it('reads WSL worktrees through their Windows share without a command, and never runs one for an archived Pane', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-head-wsl-'));
+    temporaryDirectories.push(root);
+    // The distribution's files live under `root`; git and Pane name them by their Linux paths.
+    const admin = path.join(root, 'repo/.git/worktrees/wt');
+    fs.mkdirSync(admin, { recursive: true });
+    fs.writeFileSync(path.join(admin, 'HEAD'), 'ref: refs/heads/feat/wsl\n', 'utf8');
+    for (const name of ['live', 'kept', 'detached']) fs.mkdirSync(path.join(root, name));
+    for (const name of ['live', 'kept']) fs.writeFileSync(path.join(root, name, '.git'), 'gitdir: /repo/.git/worktrees/wt\n', 'utf8');
+
+    const fixture = createFixture();
+    const created = await fixture.manager.create({ name: 'WSL branches', agent: 'claude' });
+    const panes = [
+      paneFixture(fixture, 'wsl-live', { worktreePath: '/live' }),
+      paneFixture(fixture, 'wsl-detached', { worktreePath: '/detached' }),
+      paneFixture(fixture, 'wsl-archived-kept', { worktreePath: '/kept' }),
+      paneFixture(fixture, 'wsl-archived-gone', { worktreePath: '/gone' }),
+    ];
+    for (const pane of panes) await fixture.manager.associate({ sessionId: created.session.id }, { paneId: pane.id });
+    panes[2].archived = true;
+    panes[3].archived = true;
+
+    const execAsync = vi.fn(async () => ({ stdout: 'from-git\n', stderr: '' }));
+    // SAFETY: The test supplies only the path and command surface exercised by readCurrentBranch.
+    vi.mocked(fixture.sessionManager.getProjectContext).mockReturnValue({
+      project: { id: 1, name: 'p', path: '/repo' },
+      pathResolver: { environment: 'wsl', toFileSystem: (stored: string) => path.join(root, stored) },
+      commandRunner: { wslContext: { enabled: true, distribution: 'Ubuntu', linuxPath: '/repo' }, execAsync },
+    } as never);
+
+    const overview = await fixture.manager.overview({ sessionId: created.session.id });
+    expect(overview.panes.map(pane => [pane.paneId, pane.branch])).toEqual([
+      ['wsl-live', 'feat/wsl'],
+      ['wsl-detached', 'from-git'],
+      ['wsl-archived-kept', 'feat/wsl'],
+      ['wsl-archived-gone', undefined],
+    ]);
+    expect(execAsync).toHaveBeenCalledOnce();
   });
 });

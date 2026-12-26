@@ -1,4 +1,4 @@
-import { appendFile, lstat, mkdir, readFile, realpath, stat } from 'fs/promises';
+import { appendFile, lstat, mkdir, readFile, realpath, rm, stat } from 'fs/promises';
 import path from 'path';
 import { withLock } from '../utils/mutex';
 import type { ConfigManager } from './configManager';
@@ -19,6 +19,9 @@ import { PANE_SCRATCH_FOLDER } from '../../../shared/constants/paneFolders';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 
 type WorktreeAuditSource = 'session-delete' | 'project-delete' | 'create-cleanup';
+
+/** A big repository on a busy computer needs minutes to check out; the file copy after it gets as long. */
+const CHECKOUT_TIMEOUT_MS = 600_000;
 
 const folderStillOnDisk = (folder: string): Promise<boolean> => lstat(folder).then(() => true, () => false);
 
@@ -219,17 +222,12 @@ export async function resolveDefaultWorktreeBase(
 // characters that need no quoting on top of Git's own ref-name rules.
 const REQUESTED_BRANCH_PATTERN = /^[A-Za-z0-9._/+,=@%-]+$/;
 
-/**
- * Checks a caller-requested branch name before a worktree is created on it.
- * The name must be a valid new branch (`git check-ref-format --branch`) that
- * does not exist yet; Pane never renames or reuses a branch that was asked for
- * by name. Returns the name exactly as requested.
- */
-export async function assertNewBranchName(
+/** Checks that a requested branch name is one Git takes (`git check-ref-format --branch`), and says whether the branch exists. */
+export async function requestedBranchExists(
   projectPath: string,
   branchName: string,
   commandRunner: CommandRunner,
-): Promise<string> {
+): Promise<boolean> {
   if (!branchName || branchName.trim() !== branchName) {
     throw new Error(`Invalid branch name '${branchName}': it must be non-empty with no surrounding whitespace.`);
   }
@@ -241,13 +239,25 @@ export async function assertNewBranchName(
   } catch {
     throw new Error(`Invalid branch name '${branchName}': git check-ref-format --branch rejected it.`);
   }
-  let exists = true;
   try {
     await commandRunner.execFile('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], projectPath);
+    return true;
   } catch {
-    exists = false;
+    return false;
   }
-  if (exists) {
+}
+
+/**
+ * Checks a caller-requested branch name before a worktree is created on it.
+ * The name must be a valid new branch that does not exist yet; Pane never renames
+ * or reuses a branch that was asked for by name. Returns the name exactly as requested.
+ */
+export async function assertNewBranchName(
+  projectPath: string,
+  branchName: string,
+  commandRunner: CommandRunner,
+): Promise<string> {
+  if (await requestedBranchExists(projectPath, branchName, commandRunner)) {
     throw new Error(`Branch '${branchName}' already exists. Choose a new --branch name, or adopt an existing worktree with \`runpane panes adopt\`.`);
   }
   return branchName;
@@ -425,7 +435,7 @@ export class WorktreeManager {
         actualBaseBranch = baseBranch || 'HEAD';
       } else if (branchExists) {
         // Use existing branch
-        await commandRunner.execFile('git', ['worktree', 'add', '--', worktreePath, branchName], projectPath, { timeout: 60000 });
+        await this.checkOutWorktree(projectPath, worktreePath, branchName, undefined, pathResolver, commandRunner);
 
         // Get the commit this branch is based on
         baseCommit = (await commandRunner.execFile('git', ['rev-parse', '--verify', '--end-of-options', branchName], projectPath)).stdout.trim();
@@ -449,7 +459,9 @@ export class WorktreeManager {
         baseCommit = (await commandRunner.execFile('git', ['rev-parse', '--verify', '--end-of-options', baseRef], projectPath)).stdout.trim();
 
         // A workspace branch must not inherit the base branch's upstream.
-        await commandRunner.execFile('git', ['worktree', 'add', '-b', branchName, '--no-track', '--', worktreePath, baseRef], projectPath, { timeout: 60000 });
+        // Made on its own, so a failed checkout knows the branch is this attempt's to delete.
+        await commandRunner.execFile('git', ['branch', '--no-track', '--', branchName, baseRef], projectPath);
+        await this.checkOutWorktree(projectPath, worktreePath, branchName, baseCommit, pathResolver, commandRunner);
       }
       
       console.log(`[WorktreeManager] Worktree created successfully at: ${worktreePath}`);
@@ -465,9 +477,41 @@ export class WorktreeManager {
       return { worktreePath, baseCommit, baseBranch: actualBaseBranch };
       } catch (error) {
         console.error(`[WorktreeManager] Failed to create worktree:`, error);
+        if (error instanceof PaneError) throw error;
         throw new Error(`Failed to create worktree: ${error instanceof Error ? error.message : String(error)}`);
       }
     }));
+  }
+
+  /**
+   * `git worktree add` for a branch that exists. A failure leaves nothing that
+   * blocks another try with the same name: the folder goes unless it was there
+   * before, and so does the branch when `newBranchAt` says this attempt made it
+   * at that commit and it still points there.
+   */
+  private async checkOutWorktree(projectPath: string, worktreePath: string, branchName: string, newBranchAt: string | undefined, pathResolver: PathResolver, commandRunner: CommandRunner): Promise<void> {
+    const folder = pathResolver.toFileSystem(worktreePath);
+    const folderWasThere = await folderStillOnDisk(folder);
+    try {
+      // Quiet: git otherwise writes a progress line per percent, and they all end up in the error.
+      await commandRunner.execFile('git', ['worktree', 'add', '--quiet', '--', worktreePath, branchName], projectPath, { timeout: CHECKOUT_TIMEOUT_MS });
+    } catch (error) {
+      const warn = (cause: Error) => console.warn(`[WorktreeManager] Cleaning up after a failed checkout of ${worktreePath}:`, cause);
+      if (!folderWasThere) {
+        await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(warn);
+        // Forced twice: a checkout that was stopped leaves its registration locked. Git may have removed it already.
+        await commandRunner.execFile('git', ['worktree', 'remove', '--force', '--force', '--', worktreePath], projectPath, { silent: true }).catch(warn);
+      }
+      if (newBranchAt) {
+        await commandRunner.execFile('git', ['update-ref', '-d', `refs/heads/${branchName}`, `${newBranchAt}^{commit}`], projectPath).catch(warn);
+      }
+      // SAFETY: execFile rejects with Node's error, which has `killed` when its timeout stopped the program.
+      if ((error as { killed?: boolean }).killed) {
+        throw new PaneError('ERR_WORKTREE_CHECKOUT_TIMEOUT',
+          `Checking out this repository's files took longer than ${CHECKOUT_TIMEOUT_MS / 60_000} minutes, so Pane stopped it; try again when the computer is less busy.`);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -476,8 +520,8 @@ export class WorktreeManager {
    * optionally checks out the specified branch.
    *
    * `branchName` names the new worktree branch exactly (for example
-   * `agents/w5a`); it must not exist yet. Without it the branch is the
-   * worktree name.
+   * `agents/w5a`); it must not exist yet, unless `existingBranch` asks for a
+   * worktree on it as it is. Without it the branch is the worktree name.
    *
    * A remote-tracking base is fetched first (capped, outside the repository
    * lock), so the worktree starts at the remote's tip. If that fails the
@@ -491,12 +535,15 @@ export class WorktreeManager {
     worktreeFolder: string | undefined,
     pathResolver: PathResolver,
     commandRunner: CommandRunner,
-    options: { branchName?: string } = {},
+    options: { branchName?: string; existingBranch?: boolean } = {},
   ): Promise<{ worktreePath: string; baseCommit: string | undefined; baseBranch: string | undefined; base?: RunpanePaneBase }> {
     if (!useWorktree && options.branchName) {
       throw new Error('A branch name can only be requested for a Pane with its own worktree.');
     }
     if (useWorktree) {
+      if (options.existingBranch && options.branchName) {
+        return this.createWorktree(projectPath, worktreeName, options.branchName, undefined, worktreeFolder, pathResolver, commandRunner);
+      }
       const requestedBranch = options.branchName
         ? await assertNewBranchName(projectPath, options.branchName, commandRunner)
         : undefined;

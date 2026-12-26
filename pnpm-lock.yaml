@@ -35,6 +35,12 @@ overrides:
 packageExtensionsChecksum: sha256-/LgJigU1txlETAZQs2DULt1lkC6nWQKuqIHDRe5/KjQ=
 
 patchedDependencies:
+  '@agentclientprotocol/claude-agent-acp@0.119.2':
+    hash: 8b804645308360ff1097b3f3d0c14a8c28bff08888d7a93bc8b6fdcf710519ba
+    path: patches/@agentclientprotocol__claude-agent-acp@0.119.2.patch
+  '@greenfieldco/agent-farm@0.3.6':
+    hash: 614e94d3321286a36aa22b60e65d31cad8a7832131e38bd9a67e6baa02494fc7
+    path: patches/@greenfieldco__agent-farm@0.3.6.patch
   '@xterm/addon-search@0.17.0-beta.299':
     hash: a635d32daffed7fac6ef9a145606b3daa1d1954f39aaf834d8ca6aa4de7b58ba
     path: patches/@xterm__addon-search@0.17.0-beta.299.patch
@@ -51,7 +57,7 @@ importers:
     dependencies:
       '@agentclientprotocol/claude-agent-acp':
         specifier: 0.119.2
-        version: 0.119.2(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)
+        version: 0.119.2(patch_hash=8b804645308360ff1097b3f3d0c14a8c28bff08888d7a93bc8b6fdcf710519ba)(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/codex-acp':
         specifier: 2.17.0
         version: 2.17.0(@modelcontextprotocol/server@2.4.0)
@@ -60,7 +66,7 @@ importers:
         version: 2.16.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@greenfieldco/agent-farm':
         specifier: 0.3.6
-        version: 0.3.6
+        version: 0.3.6(patch_hash=614e94d3321286a36aa22b60e65d31cad8a7832131e38bd9a67e6baa02494fc7)
       '@lydell/node-pty':
         specifier: 1.2.0-beta.18
         version: 1.2.0-beta.18
@@ -369,7 +375,7 @@ importers:
     dependencies:
       '@agentclientprotocol/claude-agent-acp':
         specifier: 0.119.2
-        version: 0.119.2(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)
+        version: 0.119.2(patch_hash=8b804645308360ff1097b3f3d0c14a8c28bff08888d7a93bc8b6fdcf710519ba)(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/codex-acp':
         specifier: 2.17.0
         version: 2.17.0(@modelcontextprotocol/server@2.4.0)
@@ -378,7 +384,7 @@ importers:
         version: 2.16.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@greenfieldco/agent-farm':
         specifier: 0.3.6
-        version: 0.3.6
+        version: 0.3.6(patch_hash=614e94d3321286a36aa22b60e65d31cad8a7832131e38bd9a67e6baa02494fc7)
       '@lydell/node-pty':
         specifier: 1.2.0-beta.18
         version: 1.2.0-beta.18
@@ -10418,7 +10424,7 @@ snapshots:
 
   7zip-bin@5.2.0: {}
 
-  '@agentclientprotocol/claude-agent-acp@0.119.2(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)':
+  '@agentclientprotocol/claude-agent-acp@0.119.2(patch_hash=8b804645308360ff1097b3f3d0c14a8c28bff08888d7a93bc8b6fdcf710519ba)(@modelcontextprotocol/sdk@1.32.2)(@modelcontextprotocol/server@2.4.0)':
     dependencies:
       '@agentclientprotocol/sdk': 2.15.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@anthropic-ai/claude-agent-sdk': 0.3.355(@modelcontextprotocol/sdk@1.32.2)(zod@4.6.7)
@@ -12056,7 +12062,7 @@ snapshots:
       '@types/hast': 3.0.4
       shiki: 3.23.0
 
-  '@greenfieldco/agent-farm@0.3.6':
+  '@greenfieldco/agent-farm@0.3.6(patch_hash=614e94d3321286a36aa22b60e65d31cad8a7832131e38bd9a67e6baa02494fc7)':
     dependencies:
       '@clack/prompts': 1.9.0
       smol-toml: 1.8.0

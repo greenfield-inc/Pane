@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { boundary, decodeBoundary, type BoundarySchema } from './boundaryDecoder';
 import type { ParsedArgs, RunpaneAgent } from './commands';
-import { PaneDaemonClientError, resolvePaneDirectory, invokeDaemon, invokeRemoteDaemon } from './daemonClient';
+import { PANE_CREATE_TIMEOUT_MS, PaneDaemonClientError, resolvePaneDirectory, invokeDaemon, invokeRemoteDaemon } from './daemonClient';
 import { buildPaneCreateRequest, buildPanelCreateRequest, paneCreateResultSchema, panelCreateResultSchema, paneListResultSchema, panelListResultSchema, panelScreenResultSchema, panelSubmitResultSchema, repoListResultSchema, runpaneSessionListResultSchema, runpaneSessionResultSchema } from './localControl';
 import { CURSOR_NO_FORK, forkNativeSession, isNativeAgent, lastMessageSnippet, locateNativeSession, openCodeMessagesMissing, originalChanges, screenShows, sha256, snapshotOriginal, type NativeAgent, type NativeSession, type OriginalSnapshot } from './nativeSession';
 import { RunpaneError } from './errors';
@@ -346,7 +346,7 @@ async function remoteDestination(machine: TailnetMachine): Promise<Destination> 
     shell,
     os: probe.os,
     repos: () => invokeRemoteDaemon(target, 'runpane:repos:list', [], repoListResultSchema),
-    create: (request) => invokeRemoteDaemon(target, 'runpane:panes:create', [request], paneCreateResultSchema, REPORT_TIMEOUT_MS),
+    create: (request) => invokeRemoteDaemon(target, 'runpane:panes:create', [request], paneCreateResultSchema, PANE_CREATE_TIMEOUT_MS),
     run: (argv, timeoutMs = 120_000) =>
       invokeRemoteDaemon(target, 'runpane:machine:exec', [{ command: argv.map((arg) => quote(arg, shell)).join(' '), timeoutMs }], execResultSchema, timeoutMs + 30_000),
     write: async (file, content, encoding = 'utf8') =>
@@ -359,7 +359,7 @@ function localDestination(name: string, paneDir?: string): Destination {
   return {
     name,
     repos: () => invokeDaemon('runpane:repos:list', [], repoListResultSchema, { paneDir, timeoutMs: 20_000 }),
-    create: (request) => invokeDaemon('runpane:panes:create', [request], paneCreateResultSchema, { paneDir, timeoutMs: REPORT_TIMEOUT_MS }),
+    create: (request) => invokeDaemon('runpane:panes:create', [request], paneCreateResultSchema, { paneDir, timeoutMs: PANE_CREATE_TIMEOUT_MS }),
     os: process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux',
     shell: process.platform === 'win32' ? 'powershell' : (process.env.SHELL ?? 'sh'),
     run: (command, timeoutMs = 120_000) => new Promise((resolve) => {
@@ -1169,6 +1169,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
       source: 'agent', noFocus: true, focus: false, waitReady: true, yes: true,
     });
     if (resumedId) panelRequest.resume = resumedId;
+    panelRequest.replacesPanelId = noteOrigin.originPanel;
     try {
       const panel = await invokeDaemon('runpane:panels:create', [panelRequest], panelCreateResultSchema, {
         paneDir: parsed.paneDir,
@@ -1184,7 +1185,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
       toolCommand, initialInput: prompt, source: 'agent', noFocus: true, focus: false,
       waitReady: true, yes: true, noAssociate: true, fromJson: undefined,
     });
-    if (resumedId) request.panes = request.panes.map(item => ({ ...item, resume: resumedId }));
+    request.panes = request.panes.map(item => ({ ...item, resume: resumedId, replacesPanelId: noteOrigin.originPanel }));
     let created: ReturnType<typeof paneCreateResultSchema.decode>;
     try {
       // Workspace control carries JSON directly to the reached daemon, without

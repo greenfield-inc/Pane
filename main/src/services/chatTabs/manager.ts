@@ -1,9 +1,10 @@
 import { createHash } from 'crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { mkdir, rename, writeFile } from 'fs/promises';
 import path from 'path';
 import type { ContentBlock, InitializeResponse, McpServer, NewSessionRequest, SessionInfo, SessionUpdate } from '@agentclientprotocol/sdk';
 import type { AgentState, PanelAgentStatusEvent } from '../../../../shared/types/agentStatus';
+import { looksTypedByPane } from '../../../../shared/paneNotice';
 import type { AgentChatMessage, AgentChatReceipt } from '../../../../shared/types/agentChat';
 import type { TerminalPausedMark, ToolPanel } from '../../../../shared/types/panels';
 import { CHAT_CONVERSATION_LIMIT, CHAT_FULL_ACCESS_CONTROL, type ChatComposerSettings, type ChatConversationExport, type ChatDivider, type ChatPanelState, type ChatTabRelaunch, type ChatTabConversation, type ChatTabHistoryRead, type ChatTabSwitchBanner, type ChatTabEvent, type ChatTabAnswer, type ChatTabProblem, type ChatTabQueuedPrompt, type ChatTabSend, type ChatTabStatus, type ChatTabTranscript, type ChatTabView, type ChatTurnTime } from '../../../../shared/types/chatTab';
@@ -25,11 +26,15 @@ import type { SessionAgentChoices } from '../../../../shared/types/orchestration
 import { dividerProfiles, launchProfileRef } from '../../../../shared/agentProfiles';
 import { chatPausedViewSchema, type ChatPausedView } from '../../../../shared/types/chatTabDecoders';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
-import { sessionMovingError } from '../../../../shared/types/sessionMove';
+import { moveHoldError } from '../sessionMove/moveHold';
 import { promptForAgent } from '../../../../shared/types/paneChat';
 import { CHAT_STALL_MS, chatMidTurn, isRunpaneWait } from '../agentStatus/midTurn';
+import type { ChatWorkerEvidence } from '../sessionWorkers';
 import { transcriptMarkdown, transcriptPrompt, writeTranscriptFile } from './transcriptFile';
+import { shortNameOption } from './startingModels';
 import { profilesOn } from '../agentFarm/profilesFeature';
+import type { AccountId } from '../../../../shared/types/agentAccounts';
+import type { RunningAccount } from '../agentAccounts';
 
 /** Everything the agent process needs, rebuilt at every start. Never saved. */
 export interface ResolvedLaunch {
@@ -47,6 +52,10 @@ export interface ResolvedLaunch {
   ownCli?: boolean;
   /** The installed version this launch runs, for an agent Pane installed (ACP Registry). */
   agentVersion?: string;
+  /** The agent runs on an account the person added, which a terminal tab can't sign in to once it is signed out. */
+  addedAccount?: boolean;
+  /** The Claude or ChatGPT account the agent starts on. */
+  account?: AccountId;
 }
 
 /** Events a chat tab sends to every viewer. */
@@ -77,6 +86,8 @@ export interface ChatTabManagerOptions {
   launcher: ChatTabLauncher;
   send: (channel: ChatTabChannel, payload: ChatTabEvent | ChatTabView | PanelAgentStatusEvent) => void;
   spoolDirectory: string;
+  /** Every chat tab this machine keeps, loaded this run or not. */
+  savedTabs?: () => string[];
   onStatus?: (event: HostStatusEvent) => void;
   /** The tab moved to another conversation (/clear, /resume, a profile that starts a new one): what it last said is gone from it. */
   onConversationChanged?: (panelId: string) => void;
@@ -305,6 +316,23 @@ export class ChatTabManager {
     return publishedState(this.snapshot(panelId, state, tab, 0), tab);
   }
 
+  /** What the tab's agent is doing, for `runpane workers`, without starting it. */
+  workerEvidence(panelId: string): Omit<ChatWorkerEvidence, 'report'> | undefined {
+    const state = this.options.store.state(panelId);
+    if (!state) return undefined;
+    const receipt = state.receipts?.at(-1);
+    const reply = this.lastMessage(panelId)?.parts.map(part => part.type === 'text' ? part.text : '').join('');
+    return {
+      status: this.status(state, this.tab(panelId)),
+      running: this.isRunning(panelId),
+      paused: state.paused !== undefined,
+      problem: state.problem?.message,
+      lastText: receipt?.state === 'failed' ? receipt.error : reply,
+      turnStartedAt: state.turn?.startedAt,
+      turns: state.turnTimes?.turns ?? [],
+    };
+  }
+
   /**
    * The Session icon's stricter test (midTurn.ts): a turn that is open and still sending
    * updates or running a tool, and no runpane waiting call open from this tab.
@@ -336,7 +364,8 @@ export class ChatTabManager {
 
   /**
    * The model and effort each agent offers, as its newest tab this run showed them, for a new Session's
-   * picker. An agent with no tab has none: what it offers is known only once it runs.
+   * picker; for an agent with none this run, as its newest saved tab last did. An agent that never ran
+   * a chat has none (`withStartingModels` fills those in).
    */
   agentChoices(): Partial<Record<string, SessionAgentChoices>> {
     const newest = new Map<string, { at: number; choices: SessionAgentChoices }>();
@@ -347,6 +376,17 @@ export class ChatTabManager {
       const at = tab.activeAt ?? 0;
       if ((newest.get(agent)?.at ?? -1) >= at) continue;
       const { model, effort } = arrangeComposerControls(controls);
+      if (model || effort) newest.set(agent, { at, choices: { ...(model && { model }), ...(effort && { effort }) } });
+    }
+    const saved = (this.options.savedTabs?.() ?? []).map(panelId => ({ panelId, at: statSync(this.recentFile(panelId), { throwIfNoEntry: false })?.mtimeMs }))
+      .filter((tab): tab is { panelId: string; at: number } => tab.at !== undefined).sort((a, b) => b.at - a.at);
+    for (const { panelId, at } of saved) {
+      const agent = this.options.store.state(panelId)?.agent;
+      if (!agent || newest.has(agent)) continue;
+      // Read without loading the tab.
+      const tab: Tab = { generation: 0, run: 0, loading: false, delivering: false };
+      this.loadRecent(panelId, tab);
+      const { model, effort } = arrangeComposerControls(tab.shown?.controls ?? []);
       if (model || effort) newest.set(agent, { at, choices: { ...(model && { model }), ...(effort && { effort }) } });
     }
     return Object.fromEntries([...newest].map(([agent, { choices }]) => [agent, choices]));
@@ -413,6 +453,14 @@ export class ChatTabManager {
   }
 
   runningPanelIds(): string[] { return [...this.tabs.entries()].flatMap(([panelId, tab]) => tab.runtime?.isAlive() ? [panelId] : []); }
+  /** The account each running Claude or Codex chat started on. */
+  runningAccounts(): RunningAccount[] {
+    return [...this.tabs].flatMap(([panelId, tab]) => {
+      const paneId = this.options.store.panel(panelId)?.sessionId;
+      const id = tab.launch?.account;
+      return tab.runtime?.isAlive() && paneId && id ? [{ paneId, orchestrationSessionId: this.options.store.state(panelId)?.orchestrationSessionId, id }] : [];
+    });
+  }
   processId(panelId: string): number | undefined { return this.tabs.get(panelId)?.runtime?.pid; }
   /** Each running chat tab's adapter process, with its Pane and tab. */
   getPanelPids(): Array<{ pid: number; sessionId: string; panelId: string }> {
@@ -437,7 +485,7 @@ export class ChatTabManager {
   ensure(panelId: string): Promise<void> {
     const moving = this.options.store.state(panelId)?.paused;
     // Only the move itself starts a tab it stopped (`releaseMove`).
-    if (moving?.by === 'move') return Promise.reject(sessionMovingError(moving));
+    if (moving?.by === 'move') return Promise.reject(moveHoldError(panelId, moving));
     const refusal = this.refusal(panelId);
     if (refusal) return Promise.reject(refusal);
     const tab = this.tab(panelId);
@@ -688,7 +736,7 @@ export class ChatTabManager {
     if (request.images?.some(image => !/^image\/(png|jpeg|webp|gif)$/.test(image.mimeType) || !/^[A-Za-z0-9+/]*={0,2}$/.test(image.data))) {
       throw new PaneError('CHAT_IMAGE_UNSUPPORTED', 'An attachment is not a PNG, JPEG, WebP or GIF image. Nothing was sent.', 'Attach a supported image, or send text only.');
     }
-    if (state.paused?.by === 'move') throw sessionMovingError(state.paused);
+    if (state.paused?.by === 'move') throw moveHoldError(panelId, state.paused);
     if (state.status === 'stopped') {
       throw new PaneError('CHAT_STOPPED', `This chat is stopped${state.problem ? `: ${state.problem.message}` : '.'} Nothing was sent.`, state.problem?.next ?? 'Press Restart to start it again.');
     }
@@ -1292,7 +1340,7 @@ export class ChatTabManager {
       await runtime.stop().catch(() => undefined);
       const failure = chatFailure(error, { code: 'CHAT_START_FAILED', next: 'Press Restart. If it fails again, check the agent is installed and signed in on this machine.' });
       this.discardFallback(panelId);
-      this.stopWith(panelId, problemFrom(failure, this.required(panelId), this.name));
+      this.stopWith(panelId, problemFrom(failure, this.required(panelId), this.name, launch.addedAccount));
       throw failure;
     }
   }
@@ -1348,7 +1396,8 @@ export class ChatTabManager {
       if (wanted === undefined) continue;
       // Read again for each: a model offers its own efforts.
       const control = arrangeComposerControls(runtime.controls())[role];
-      const choice = control?.options.find(option => option.value === wanted) ?? control?.options.find(option => option.name.toLowerCase() === wanted.toLowerCase());
+      const choice = control?.options.find(option => option.value === wanted) ?? control?.options.find(option => option.name.toLowerCase() === wanted.toLowerCase())
+        ?? (role === 'model' ? shortNameOption(agent, wanted, control?.options ?? []) : undefined);
       if (!control || !choice) {
         throw new PaneError('CHAT_SETTING_UNAVAILABLE', `${this.name(agent)} offers no ${role} "${wanted}", so the tab stopped before its first message was sent.`,
           control ? `Close the tab and create it again with one of: ${control.options.map(option => option.value).join(', ')}.` : `Close the tab and create it again without --${role}.`);
@@ -1422,7 +1471,7 @@ export class ChatTabManager {
         receipts: current.receipts?.map(receipt => receipt.operationId === next.operationId ? { ...receipt, state: outcome, error: error?.message } : receipt),
       }));
       if (error && isAuthRequired(error)) {
-        void this.release(tab).then(() => this.stopWith(panelId, signedOut(this.required(panelId).agent, this.name)));
+        void this.release(tab).then(() => this.stopWith(panelId, signedOut(this.required(panelId).agent, this.name, tab.launch?.addedAccount)));
         return;
       }
       this.publish(panelId);
@@ -1649,7 +1698,7 @@ export class ChatTabManager {
       ...extras(state, runtime),
     };
     const suggestion = runtime?.promptSuggestion();
-    if (suggestion && this.promptSuggestionsEnabled && view.status === 'idle' && !view.queue.length && !state.paused && !tab.clearing) {
+    if (suggestion && !looksTypedByPane(suggestion) && this.promptSuggestionsEnabled && view.status === 'idle' && !view.queue.length && !state.paused && !tab.clearing) {
       view.promptSuggestion = suggestion;
     }
     if (state.banner) view.banner = state.banner;
@@ -1859,15 +1908,21 @@ function fullAccessControl(state: ChatPanelState): AgentChatConfigOption[] {
   return [{ id: CHAT_FULL_ACCESS_CONTROL, name: 'Full access', currentValue: state.launch.fullAccess ? FULL_ACCESS_ON : 'off', options: [{ value: FULL_ACCESS_ON, name: 'On' }, { value: 'off', name: 'Off' }] }];
 }
 
-function signedOut(agent: ChatPanelState['agent'], name: (agent: string) => string): ChatTabProblem {
+const SIGN_IN_ON_COMPUTER = 'On that computer, sign in to the account in Pane\'s Settings > Accounts, then press Retry.';
+
+function signedOut(agent: ChatPanelState['agent'], name: (agent: string) => string, addedAccount = false): ChatTabProblem {
+  const message = `${name(agent)} is not signed in on this machine.`;
+  // No action: a tab for its sign-in would be refused, as its agent is. A desktop offers its sign-in dialog instead.
+  if (addedAccount) return { code: 'signed-out', message, next: SIGN_IN_ON_COMPUTER };
   const config = agentConfig(agent);
   const command = config?.chat ? ` (\`${[config.executables[0], ...config.signIn].join(' ')}\`)` : '';
-  return { code: 'signed-out', message: `${name(agent)} is not signed in on this machine.`, next: `Press Sign in to sign in${command} in a terminal tab, then press Retry.`, action: 'sign-in' };
+  return { code: 'signed-out', message, next: `Press Sign in to sign in${command} in a terminal tab, then press Retry.`, action: 'sign-in' };
 }
 
-function problemFrom(error: PaneError, state: Pick<ChatPanelState, 'agent' | 'orchestrationSessionId'>, name: (agent: string) => string): ChatTabProblem {
+function problemFrom(error: PaneError, state: Pick<ChatPanelState, 'agent' | 'orchestrationSessionId'>, name: (agent: string) => string, addedAccount = false): ChatTabProblem {
   const { agent } = state;
-  if (isAuthRequired(error)) return signedOut(agent, name);
+  if (isAuthRequired(error)) return signedOut(agent, name, addedAccount);
+  if (error.code === 'ACCOUNT_SIGNED_OUT') return { code: 'signed-out', message: error.message, next: SIGN_IN_ON_COMPUTER };
   // T-110 (D-3): only a Session's own tab can reload its profile, which takes a new snapshot.
   if (error.code === 'CHAT_PROFILE_SNAPSHOT_UNREADABLE' || error.code === 'CHAT_PROFILE_SNAPSHOT_FAILED') {
     return state.orchestrationSessionId

@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigManager } from './configManager';
-import { sharedCredentialsSchema, sharedNotifySwitchSchema } from './sharedCredentials';
+import { applyExperimentalSwitches, readExperimentalSwitches, sharedCredentialsSchema, sharedNotifySwitchSchema } from './sharedCredentials';
 import { SharedCredentialSync } from './sharedCredentialSync';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import { PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
@@ -467,6 +467,50 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     await expect(there.secrets.readLogin('bank', 'PIN')).rejects.toMatchObject({ code: 'SECRET_NOT_FOUND' });
   });
 
+  it('carries the names of accounts between two computers, and nothing about signing in', async () => {
+    const hostFor = async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-account-sync-'));
+      dirs.push(dir);
+      vi.stubEnv('PANE_DIR', dir);
+      const configManager = new ConfigManager();
+      await configManager.initialize();
+      const registry = new PaneCommandRegistry();
+      // SAFETY: These handlers read only configManager from the services bag.
+      registerSharedCredentialHandlers({ configManager } as AppServices, registry, new PaneSecretStore(configManager, keychainSecretBackend(new FakeKeychain(), 'Pane (test)'), () => 'this-mac'));
+      return { configManager, registry };
+    };
+    const here = await hostFor();
+    const there = await hostFor();
+    const carried: string[] = [];
+    const sync = new TrackedSync(here.configManager, {
+      subscribe: () => () => undefined,
+      remotes: () => [{
+        id: 'other',
+        invoke: async (channel: string, args: unknown[]) => {
+          if (channel.startsWith('accounts:')) carried.push(JSON.stringify(args));
+          const input: PaneCommandValue = JSON.parse(JSON.stringify(args[0] ?? null));
+          return overTheWire(await there.registry.invokeRemote(channel, [input, { clientId: 'paired' }]));
+        },
+      }],
+    });
+    running.push(sync);
+    sync.start();
+    await here.configManager.updateConfig({ agentAccounts: { 'claude/work': { name: 'work', changedAt: 5 } }, agentAccountDefaults: { claude: 'claude/work' }, agentAccountOriginalNames: { claude: 'personal' } });
+    await settled();
+
+    expect(there.configManager.getConfig().agentAccounts).toEqual({ 'claude/work': { name: 'work', changedAt: 5 } });
+    // The default and the original login's name belong to each computer.
+    expect(there.configManager.getConfig().agentAccountDefaults).toBeUndefined();
+    expect(there.configManager.getConfig().agentAccountOriginalNames).toBeUndefined();
+    expect(carried).toEqual(['[]', '[{"claude/work":{"name":"work","changedAt":5}}]']);
+
+    // A removal there wins here, and an id that isn't one never becomes a folder.
+    await there.registry.invokeRemote('accounts:names:apply', [{ 'claude/work': { name: 'work', changedAt: 9, removed: true }, 'claude/../../x': { name: 'x', changedAt: 9 }, 'claude/main': { name: 'x', changedAt: 9 } }, { clientId: 'paired' }]);
+    await here.configManager.updateConfig({ notify: { enabled: false, position: 'top-right' } });
+    await settled();
+    expect(here.configManager.getConfig().agentAccounts).toEqual({ 'claude/work': { name: 'work', changedAt: 9, removed: true } });
+  });
+
   it('sends a local turn-off to a machine that is behind, carrying this machine\'s time', async () => {
     const peer = machine('build-box', { enabled: true, changedAt: 0 });
     const { configManager } = await start([peer]);
@@ -532,7 +576,7 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     return { a: a.configManager, b: b.configManager };
   }
 
-  it('keeps two real machines on the same Experimental switches, newest change winning both ways, and never shares Use this Mac from your phone', async () => {
+  it('keeps two real machines on the same Experimental switches, newest change winning both ways, and never shares Use this Mac from your phone or another Mac', async () => {
     const { a, b } = await pairedMachines();
 
     await a.updateConfig({ sessionGroupsEnabled: true });
@@ -546,10 +590,31 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     expect(a.getConfig().sessionGroupsEnabled).toBe(false);
     expect(a.getConfig().notesEnabled).toBe(true);
 
-    await a.updateConfig({ remoteScreenEnabled: true });
+    await a.updateConfig({ sessionWorkersEnabled: true, sessionWorkersInExistingEnabled: true });
+    await settled();
+    expect(b.getConfig()).toMatchObject({ sessionWorkersEnabled: true, sessionWorkersInExistingEnabled: true });
+
+    await a.updateConfig({ remoteScreenEnabled: true, remoteScreenComputersEnabled: true });
     await settled();
     expect(b.getConfig().remoteScreenEnabled).toBe(false);
+    expect(b.getConfig().remoteScreenComputersEnabled).toBe(false);
     expect(a.getConfig().remoteScreenEnabled).toBe(true);
+  });
+
+  it('shares the rest with an older computer that still lists the removed Approval comments switch, and never takes that one', async () => {
+    const { configManager } = await start([]);
+    let older: ExperimentalSwitches = { approvalCommentsEnabled: { on: false, changedAt: 9_000 }, notesEnabled: { on: true, changedAt: 9_000 }, sessionGroupsEnabled: { on: false, changedAt: 0 } };
+    await configManager.updateConfig({ sessionGroupsEnabled: true });
+    const sync = () => syncExperimentalSwitches([
+      { read: async () => readExperimentalSwitches(configManager.getConfig()), apply: async switches => { await applyExperimentalSwitches(configManager, switches); } },
+      { read: async () => older, apply: async switches => { older = mergeExperimentalSwitches(older, switches); } },
+    ]);
+
+    expect(await sync()).toEqual({ reached: 2, updated: 2 });
+    expect(await sync()).toEqual({ reached: 2, updated: 0 });
+    expect(configManager.getConfig()).toMatchObject({ notesEnabled: true, sessionGroupsEnabled: true });
+    expect(configManager.getConfig()).not.toHaveProperty('approvalCommentsEnabled');
+    expect(older).toMatchObject({ approvalCommentsEnabled: { on: false, changedAt: 9_000 }, sessionGroupsEnabled: { on: true } });
   });
 
   it('leaves Auto-continue Sessions on each computer: on from before the upgrade, or turned on now, it starts nothing on the other', async () => {

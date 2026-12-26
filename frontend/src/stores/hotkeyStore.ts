@@ -9,8 +9,8 @@
  * Rules on every press:
  * - Inside `[aria-modal="true"]`, only commands with `allowInModal` run.
  * - Typing wins (D-236): in a text field, plain letters, arrows, Space, Enter
- *   and Esc belong to the field; chords with Cmd/Ctrl and function keys still
- *   reach Pane, except the field's own editing keys (select all, undo, redo,
+ *   and Esc belong to the field; chords with Cmd/Ctrl, function keys and, off
+ *   macOS, Alt+digit still reach Pane, except the field's own editing keys (select all, undo, redo,
  *   copy, cut, paste, and Cmd/Ctrl+Up and Down while it holds text).
  * - A chord bound to two enabled commands runs neither (and warns).
  * - Two-step keys (D-250): the first step arms a pending state, shown by the
@@ -35,6 +35,7 @@ import {
   bindingSteps,
   chordForPlatform,
   chordFromKeyboardEvent,
+  isAltDigitChord,
   isModifierOnlyKey,
   parseChord,
   type KeyPlatform,
@@ -62,6 +63,8 @@ export interface HotkeyDefinition {
   allowInModal?: boolean;
   /** Allow an unmodified command to run from xterm's helper textarea. */
   allowInXterm?: boolean;
+  /** Holding the key down runs this once: its automatic repeats do nothing. */
+  oncePerPress?: boolean;
 }
 
 export interface EffectiveHotkeyDefinition extends Omit<HotkeyDefinition, 'keys'> {
@@ -75,6 +78,8 @@ interface GetAllOptions {
 }
 
 interface HotkeyStore {
+  /** How many pages cover the workspace now (the New Session page). */
+  workspaceCovers: number;
   hotkeys: Map<string, EffectiveHotkeyDefinition>;
   register: (def: HotkeyDefinition) => void;
   unregister: (id: string) => void;
@@ -113,6 +118,7 @@ function interceptionInput() {
     overrides: config?.keyboardShortcutOverrides,
     terminalShortcuts: config?.terminalShortcuts,
     customCommands: config?.customCommands,
+    sessionGroupsEnabled: config?.sessionGroupsEnabled,
     keyPlatform: rendererKeyPlatform(),
   };
 }
@@ -176,21 +182,18 @@ function rebuildIndex(hotkeys: Map<string, EffectiveHotkeyDefinition>): RebuiltH
   return { next, index };
 }
 
-/** How many surfaces cover the workspace now (the New Session page). */
-let workspaceCovers = 0;
-
 /**
  * A page covering the workspace (the New Session page, T-63) turns off the
  * commands that act on what it covers: the tab, Pane and terminal commands. The
  * sidebar's and the app's own commands keep working. Returns the release.
  */
 export function coverWorkspace(): () => void {
-  workspaceCovers += 1;
+  useHotkeyStore.setState(state => ({ workspaceCovers: state.workspaceCovers + 1 }));
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    workspaceCovers -= 1;
+    useHotkeyStore.setState(state => ({ workspaceCovers: state.workspaceCovers - 1 }));
   };
 }
 
@@ -201,7 +204,7 @@ function actsOnWorkspace(id: HotkeyId): boolean {
 }
 
 function isGloballyAllowed(id: HotkeyId): boolean {
-  if (workspaceCovers > 0 && actsOnWorkspace(id)) return false;
+  if (useHotkeyStore.getState().workspaceCovers > 0 && actsOnWorkspace(id)) return false;
   const config = useConfigStore.getState().config;
   return areKeyboardShortcutsEnabled(config)
     || (id === 'open-command-palette' && isCommandPaletteShortcutEnabled(config));
@@ -274,9 +277,10 @@ export function isBoundChordForEvent(event: KeyboardEventLike): boolean {
     && chord === effectiveCatalogChord('open-command-palette');
 }
 
-export function isTuiReleasableChordForEvent(event: KeyboardEventLike): boolean {
+/** Whether the key leaves a full-screen program, or with `inAgent` an agent's interface, for Pane. */
+export function isTuiReleasableChordForEvent(event: KeyboardEventLike, inAgent = false): boolean {
   const chord = chordForEvent(event);
-  return Boolean(chord && interceptionSets.tuiReleasable.has(chord));
+  return Boolean(chord && (inAgent ? interceptionSets.agentReleasable : interceptionSets.tuiReleasable).has(chord));
 }
 
 // --- Two-step keys ---
@@ -379,7 +383,8 @@ function passesFocusRules(
   if (!xterm && !secondStep && fieldKeeps(target, pressed)) return false;
   const hasCommandModifier = /(^|\+)(mod|ctrl)\+/.test(pressed);
   const isFunctionKey = /(^|\+)F\d{1,2}$/.test(pressed);
-  if (hasCommandModifier || isFunctionKey) return true;
+  const isAltDigit = rendererKeyPlatform() === 'other' && isAltDigitChord(pressed);
+  if (hasCommandModifier || isFunctionKey || isAltDigit) return true;
   return Boolean((definition.allowInXterm || interceptionSets.bound.has(pressed)) && xterm);
 }
 
@@ -411,7 +416,7 @@ function runSingle(event: KeyboardEvent, pressed: string): boolean {
   const definition = candidates[0];
   if (!definition) return false;
   event.preventDefault();
-  definition.action();
+  if (!(definition.oncePerPress && event.repeat)) definition.action();
   return true;
 }
 
@@ -471,6 +476,7 @@ function detachListener(): void {
 
 export const useHotkeyStore = create<HotkeyStore>((set, get) => ({
   hotkeys: new Map(),
+  workspaceCovers: 0,
 
   register: (definition) => {
     set(state => {

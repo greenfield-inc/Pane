@@ -12,7 +12,6 @@ import { useTodosStore } from '../../../stores/todosStore';
 import { useOrchestrationSessionStore } from '../../../stores/orchestrationSessionStore';
 import { SessionOverviewOf } from '../../SessionOverviewPanel';
 import { ApprovalColumn } from '../../approvals/ApprovalColumn';
-import { ApprovalOrigin } from '../../approvals/ApprovalOrigin';
 import { SplitApprovalOverlay } from '../../approvals/SplitApprovalOverlay';
 import { MachineDocument } from '../../approvals/MachineContext';
 import { DocumentView, WebPage, FittedImage } from '../../documents/DocumentView';
@@ -434,10 +433,8 @@ function ApprovalOverSplit({ baseRef, detail, approval, onOpenApproval, onClose,
             itemId={approval.id}
             order={order}
             onSelect={onOpenApproval}
-            groupLabel={`${detail.todo.ref} approvals`}
             closeLabel={closeLabel}
             onClose={onClose}
-            renderOrigin={(origin) => <ApprovalOrigin item={origin} />}
           />
         </div>
       )}

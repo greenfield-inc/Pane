@@ -121,6 +121,20 @@ html[data-controller-mode][data-controller-mode] .xterm:focus-within {
   --tw-ring-shadow: 0 0 #0000 !important;
 }
 
+/* A tab never gets a box around it: keyboard focus is a thicker line along its
+   bottom in the text's color, in every row of tabs, over any ring the tab asks for.
+   The clear outline is what Windows' high contrast colors in. */
+[role="tab"]:focus-visible {
+  outline: 2px solid transparent !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tab-indicator-color: var(--color-text-primary);
+  background-image: linear-gradient(var(--color-text-primary), var(--color-text-primary));
+  background-position: bottom;
+  background-size: 100% 3px;
+  background-repeat: no-repeat;
+}
+
 /* Light surfaces read crisper with the platform's default (subpixel) smoothing. */
 body.light,
 body.light-rounded,
@@ -237,59 +251,15 @@ body.understory {
   background: transparent;
 }
 
-/* Tab indicator — default fill mode */
-.panel-tab-strip [aria-selected="true"] {
-  background-color: var(--color-bg-primary);
+/* The open tab is underlined, in the theme's own color where it names one: no fill, no box. */
+:is(.panel-tab-strip, .approval-tab-strip) [aria-selected="true"] {
+  box-shadow: inset 0 calc(-1 * var(--tab-indicator-height, 2px)) 0 0 var(--tab-indicator-color, var(--color-interactive-primary));
 }
 
-:root.haar .panel-tab-strip [aria-selected="true"] {
-  background-color: var(--color-bg-editor);
-}
-
-/* Tab indicator — Forge underline mode */
-:root.forge .panel-tab-strip [aria-selected="true"],
-:root.ember .panel-tab-strip [aria-selected="true"],
-:root.night-owl .panel-tab-strip [aria-selected="true"],
-:root.night-owl-oled .panel-tab-strip [aria-selected="true"],
-:root.terracotta .panel-tab-strip [aria-selected="true"],
-:root.synthwave .panel-tab-strip [aria-selected="true"],
-:root.acid .panel-tab-strip [aria-selected="true"],
-:root.tokyo-rain .panel-tab-strip [aria-selected="true"],
-:root.folio .panel-tab-strip [aria-selected="true"],
-:root.newsprint .panel-tab-strip [aria-selected="true"],
-:root.walnut .panel-tab-strip [aria-selected="true"],
-:root.amber-crt .panel-tab-strip [aria-selected="true"],
-:root.teletype .panel-tab-strip [aria-selected="true"],
-:root.dot-matrix .panel-tab-strip [aria-selected="true"],
-:root.abyss .panel-tab-strip [aria-selected="true"],
-:root.understory .panel-tab-strip [aria-selected="true"],
-:root.colorblind-safe .panel-tab-strip [aria-selected="true"],
-:root.low-fatigue .panel-tab-strip [aria-selected="true"],
-:root.high-legibility .panel-tab-strip [aria-selected="true"] {
-  background-color: transparent;
-  box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
-    inset 0 calc(-1 * var(--tab-indicator-height, 4px)) 0 0 var(--tab-indicator-color, #3574F0);
-}
-
-/* Quiet focus (D-237): only the focused group's active tab keeps the accent
-   while keyboard focus is in the main area; other groups' active tabs dim. */
-.panel-tab-strip-dimmed [aria-selected="true"] {
-  --tab-indicator-color: transparent;
-}
-
-/* Fill themes mark the active tab with a background, which barely reads on a
-   white strip; the focused split's active tab also takes a thin accent
-   underline, so you can see which side the split keys moved to (D-249, D-335).
-   Underline themes keep their own indicator (more specific, below). */
-.panel-tab-strip-focused [aria-selected="true"] {
-  box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
-    inset 0 -2px 0 0 var(--color-interactive-primary);
-}
-
-/* Fill themes mark the active tab with a background; an inactive split's keeps
-   it fainter, so the focused split still reads at a glance. */
-:root:not(.forge):not(.ember):not(.night-owl):not(.night-owl-oled):not(.terracotta):not(.synthwave):not(.acid):not(.tokyo-rain):not(.folio):not(.newsprint):not(.walnut):not(.amber-crt):not(.teletype):not(.dot-matrix):not(.abyss):not(.understory):not(.colorblind-safe):not(.low-fatigue):not(.high-legibility) .panel-tab-strip-dimmed [aria-selected="true"] {
-  background-color: color-mix(in srgb, var(--color-bg-primary) 45%, transparent);
+/* Quiet focus (D-237): only the focused group's open tab keeps the accent while
+   keyboard focus is in it; the other groups' open tabs are underlined in grey. */
+.panel-tab-strip-dimmed [aria-selected="true"]:not(:focus-visible) {
+  --tab-indicator-color: var(--color-text-muted);
 }
 
 /* Structural shells. Their frame padding, gap and corners come from the
@@ -394,21 +364,8 @@ body.understory {
    the scrollbar's width always, so rows keep theirs when it comes and goes. */
 .pane-sidebar-list {
   scrollbar-gutter: stable;
-  --sidebar-section-height: 2rem;
-  scroll-padding-block: calc(2 * var(--sidebar-section-height) + 0.25rem) calc(var(--sidebar-section-height) + 0.25rem);
-}
-
-/* All machines' sidebar at Claude's proportions (D-640): 14.5px names on 36px rows
-   3px apart, read by the rows' --pane-sidebar-row-* classes. Its section headers
-   are 36px (AllMachinesSidebar). Elsewhere the rows keep their 13px on 28px. */
-.pane-sidebar-roomy {
-  --pane-sidebar-row-height: 2.25rem;
-  --pane-sidebar-row-text: 14.5px;
-  --pane-sidebar-row-gap: 1.5px;
-}
-
-.pane-sidebar-roomy .pane-sidebar-list {
   --sidebar-section-height: 2.25rem;
+  scroll-padding-block: calc(2 * var(--sidebar-section-height) + 0.25rem) calc(var(--sidebar-section-height) + 0.25rem);
 }
 
 /* A short window can leave the compact rail less room than its two pinned
@@ -557,7 +514,7 @@ body.understory {
 
 /* High contrast and High Legibility: borders are drawn, and the platforms are
    already opaque. */
-:where(:root:is(.high-contrast, .high-legibility)) :is(.panel-tab-bar, .panel-group-tab-bar) {
+:where(:root:is(.high-contrast, .high-legibility)) :is(.panel-tab-bar, .panel-group-tab-bar, .session-tab-bar) {
   border-bottom: var(--border-hairline) solid var(--color-border-primary);
 }
 
@@ -1089,8 +1046,8 @@ html[data-dock-crossfade]::view-transition-new(root) {
   to { opacity: 1; }
 }
 
-/* Controls that change the shown computer, while it gives read-only access (readOnlyHostStore). */
-html[data-host-access='read'] .needs-full-access {
+/* Controls that change a computer that gives read-only access: the shown one (readOnlyHostStore), or a linked one's dialog. */
+[data-host-access='read'] .needs-full-access {
   display: none !important;
 }
 

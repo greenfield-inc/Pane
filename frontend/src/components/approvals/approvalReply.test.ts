@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
+import { submitCommand } from '../../../../shared/approvalTalk';
 import { canSendReply, notedAnswer, parseStoredDraft, partialSendLabel, pickedAnswer, standingPicks, storedDraft, withBoxWords } from '../../../../shared/approvalReply';
 
 const card = (extra: Partial<NotifyItem>): NotifyItem => ({
@@ -32,6 +33,28 @@ describe('a card never needs a pick (D-643)', () => {
     expect(partialSendLabel(several, ['Monday', 'Sales'], '')).toBeNull();
     expect(partialSendLabel(several, ['Monday'], 'Ask Sales')).toBeNull();
     expect(partialSendLabel(card({}), ['Send it'], '')).toBeNull();
+  });
+});
+
+describe('what Submit sends', () => {
+  const merge = card({ title: 'Merge it?', choices: [{ label: 'Merge' }, { label: 'Wait' }], version: 2 });
+  const talks = { ...merge, takesComments: true as const };
+  const open = { ...talks, talk: [{ id: 't1', text: 'Is CI green?', at: 1, state: 'delivered' as const }] };
+
+  it('never sends a pick as the answer while the person’s words have none', () => {
+    const submission = { type: 'comment', id: 'n-1', submit: true, picks: ['Merge'], version: 2 };
+    expect(submitCommand(talks, ['Merge'], ' Is CI green? ')).toEqual({ ...submission, text: 'Is CI green?' });
+    expect(submitCommand(open, ['Merge'])).toEqual({ ...submission, text: '' });
+  });
+
+  it('sends a pick alone as the answer, and nothing when there is nothing', () => {
+    expect(submitCommand(talks, ['Merge'])).toMatchObject({ type: 'answer', answer: { picks: ['Merge'] } });
+    expect(submitCommand(talks, [])).toBeNull();
+    expect(submitCommand({ ...open, talk: [{ ...open.talk[0], ended: 'answered' }] }, ['Merge'])).toMatchObject({ type: 'answer' });
+  });
+
+  it('sends a machine too old for comments both as one answer, as before', () => {
+    expect(submitCommand(merge, ['Merge'], 'Is CI green?')).toMatchObject({ type: 'answer', answer: { picks: ['Merge'], text: 'Is CI green?' } });
   });
 });
 

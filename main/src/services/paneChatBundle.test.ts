@@ -91,7 +91,7 @@ describe('Pane Chat skill bundle', () => {
     expect(guide).toContain('`runpane inbox ack <item> --decision <D-n>`');
     expect(guide).toContain('`correction: Q-n → <answer> (by you)`');
     expect(guide).toContain('`reply: Q-n → "<their words>" (picked: <picks>) (by you)`');
-    expect(guide).not.toContain('--took');
+    expect(guide).toContain('`--took`');
     expect(guide).toContain('`runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"`');
     expect(guide).toContain('Never post a second approval for it.');
     expect(guide).toContain('Another reply may follow at any time');
@@ -125,7 +125,7 @@ describe('Pane Chat skill bundle', () => {
     expect(text).not.toContain('## Clean up');
     expect(text).toContain('## Keep the Session tidy');
     expect(text).toContain('Keep one status document for this Session at `session/index.html` in the Session folder, and update it in place.');
-    expect(text).toContain('Link plans, PRs, mock-ups, reports and other pages from it instead of opening each one.');
+    expect(text).toContain('Open only the ones the person asked for, as soon as they are ready');
     expect(text).toContain('runpane panels close --panel <id> --yes --json');
     expect(text).toContain('runpane panes archive --pane <id> --dry-run --json');
     expect(text).toContain('runpane panes archive --session <S> --merged --closed --dry-run --json');

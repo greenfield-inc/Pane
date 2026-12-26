@@ -316,6 +316,18 @@ describe('hotkeyStore keyboard shortcut preference', () => {
     expect(warn).toHaveBeenCalledWith('[hotkeyStore] Ambiguous chord', 'mod+x', ['open-settings', 'new-session']);
   });
 
+  it('takes Alt+digit from a text field off macOS, where Option+digit types a character', () => {
+    const action = vi.fn();
+    const altOne = () => press(keyboardEvent({ key: '1', code: 'Digit1', altKey: true }, { tagName: 'TEXTAREA', isContentEditable: false, classList: { contains: () => false }, closest: () => null }, vi.fn()));
+    useConfigStore.setState({ config: { keyboardShortcutOverrides: { 'switch-group-1': 'alt+1' } } });
+    useHotkeyStore.getState().register({ id: 'switch-group-1', label: 'Switch to group 1', category: 'navigation', action });
+    altOne();
+    expect(action).toHaveBeenCalledTimes(1);
+    platform.mac = true;
+    altOne();
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps terminal interception mount-independent and follows remaps', () => {
     useConfigStore.setState({ config: { keyboardShortcutOverrides: {
       'add-tool-terminal-claude': 'mod+alt+j', 'git-push': 'mod+alt+g',

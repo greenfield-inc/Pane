@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
+import { readSessionWorkersFrom } from './sessionWorkersGuide';
 import { sessionGroupStore } from './sessionGroups';
 import { prepareSessionWorkspace, sessionWorkspacePath, isPristineSessionWorkspace, sessionGitCeiling, discardSessionScaffold, statusPageRenderer, writeSessionProfile, clearSessionProfile } from './sessionWorkspace';
 
@@ -63,6 +64,65 @@ describe('Session workspace instructions', () => {
     const { groupId: _left, ...ungrouped } = record;
     prepareSessionWorkspace(record.id, undefined, ungrouped);
     expect(await agents()).not.toContain('Session Group');
+  });
+
+  describe('with Sessions: Branches and Workers', () => {
+    const record: OrchestrationSessionRecord = {
+      id: 'shop', name: 'Shop search', agent: 'claude', internalSessionId: 'owner',
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
+      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+      associations: [], activity: [], revision: 1, createdAt: '2026-12-22', updatedAt: '2026-12-22',
+    };
+    let on = false;
+    let existing = false;
+    beforeEach(() => { on = false; existing = false; readSessionWorkersFrom(() => ({ sessionWorkersEnabled: on, sessionWorkersInExistingEnabled: existing })); });
+    afterEach(() => readSessionWorkersFrom(() => undefined));
+
+    /** Every file in the Session folder, by path. */
+    const written = async (session: OrchestrationSessionRecord) => {
+      const cwd = prepareSessionWorkspace(session.id, undefined, session);
+      const files = (await fs.readdir(cwd, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile());
+      return Object.fromEntries(await Promise.all(files.map(async entry => {
+        const file = path.join(entry.parentPath, entry.name);
+        return [path.relative(cwd, file).split(path.sep).join('/'), await fs.readFile(file, 'utf8')];
+      })));
+    };
+
+    it.each(['standard', 'minimal', 'custom'] as const)('gives a %s Session that gets events the guide alone, and its exact old folder back when the setting goes off', async instructionMode => {
+      const session = { ...record, instructionMode };
+      const before = await written(session);
+      on = true;
+      expect(await written(session)).toEqual(before);
+
+      const withEvents = { ...session, events: true as const };
+      const taught = await written(withEvents);
+      expect(taught['AGENTS.md']).toContain('## Pane essentials: running workers');
+      expect(taught['AGENTS.md']).not.toMatch(/runpane (panes create|panels (create|screen|wait|submit)|watch --|inbox --)|pane-orchestrat/);
+      expect(taught['.claude/skills/wrap-up/SKILL.md']).not.toContain('runpane');
+      expect(taught['.claude/settings.json']).toContain('"pane-orchestration": "user-invocable-only"');
+      expect(isPristineSessionWorkspace(withEvents)).toBe(true);
+
+      on = false;
+      expect(await written(withEvents)).toEqual(before);
+    });
+
+    it('moves a Session that was already there with the setting under it, only while the first is on, and gives its exact folder back', async () => {
+      const before = await written(record);
+      existing = true;
+      expect(await written(record)).toEqual(before);
+      on = true;
+      const moved = await written(record);
+      expect(await written({ ...record, events: true })).toEqual(moved);
+      existing = false;
+      expect(await written({ ...record, events: true })).toEqual(moved);
+      expect(await written(record)).toEqual(before);
+    });
+
+    it('hides only the replaced skills from a Standard Session', async () => {
+      on = true;
+      const settings = (await written({ ...record, events: true }))['.claude/settings.json'];
+      expect(Object.keys(JSON.parse(settings).skillOverrides)).toEqual(['orchestrate-sessions', 'pane-orchestration', 'runpane', 'pane-orchestrator']);
+    });
   });
 
   it.each(['runtime-context.md', '.pane-runtime/runpane', '.pane-runtime/notes.txt', 'notes.txt'])('retains failed WSL scaffolds with user content in %s', async fileName => {
@@ -153,13 +213,13 @@ describe('Session workspace instructions', () => {
     expect(() => prepareSessionWorkspace('session-a')).toThrow("markers in it don't pair up");
     await expect(fs.readFile(agentsPath, 'utf8')).resolves.toBe(broken);
   });
-  it('tells the agent to write plans as HTML, link them from the status document, and open them only when needed', async () => {
+  it('tells the agent to write plans as HTML, link them from the status document, and open the ones the user asked for', async () => {
     const cwd = prepareSessionWorkspace('plans');
     const agents = (await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8')).replace(/\s+/g, ' ');
     expect(agents).toContain('self-contained HTML file');
     expect(agents).toContain('runpane panels open --file');
     expect(agents).toContain('Link it from the Session\'s status document');
-    expect(agents).toContain('Open it beside the user only when they need to look at it now');
+    expect(agents).toContain('If the user asked for it, also open it beside the chat as soon as it is ready');
     expect(agents).not.toContain('Then show the rendered page with runpane panels open');
     expect(agents).not.toContain('progress.html');
   });
@@ -213,7 +273,7 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain('Clean up as you go, without asking. In your next message, say in one line what you closed or archived.');
     expect(agents).toContain('Keep one status document for this Session at `session/index.html` in the Session folder, and update it in place.');
     expect(agents).toContain("Pane shows it in the Session's Overview, in the right sidebar, so never open it as a tab.");
-    expect(agents).toContain('Open a page beside the person only when they need to look at it now');
+    expect(agents).toContain('When the person asks for a document, page or file, open it beside the chat as soon as it is ready; don\'t only link it');
     expect(agents).toContain('runpane panels close --panel <id> --yes --json');
     expect(agents).toContain('A tab\'s age is a signal to close it; having been viewed recently is not a reason to keep it.');
     expect(agents).toContain('Never close a tab the person opened, an agent in the middle of a turn, or a tab with text the person typed and didn\'t send.');
@@ -382,7 +442,8 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain('correction: Q-n → <answer> (by you)');
     expect(agents).toContain('reply: Q-n → "<their words>" (picked: <picks>) (by you)');
     expect(agents).toContain('Pane records it as the answer once its reader gets it. If it answers, act on it. If it\'s a question, find out, then run runpane notify --update');
-    expect(agents).not.toContain('--took');
+    expect(agents).toContain('A `comment:` line (or a result with `comment: true`) is not an answer.');
+    expect(agents).toContain('Act on it, then run its `--took`');
     expect(agents).toContain('runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"');
     expect(agents).toContain('never post a second approval for it');
     expect(agents).toContain('## Asking the person in Pane');

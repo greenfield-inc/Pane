@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUp, Check, ChevronDown, ChevronLeft, Folder, Loader2, Monitor, Pin, SlidersHorizontal, X } from 'lucide-react';
-import { CONFIGURED_AGENT_IDS, agentConfig, agentLabel, isConfiguredAgent } from '../../../../shared/agents';
+import { CONFIGURED_AGENT_IDS, agentLabel, isConfiguredAgent } from '../../../../shared/agents';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import type { AgentFarmProfileList } from '../../../../shared/types/agentFarmProfiles';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
@@ -38,9 +38,10 @@ import {
   type RepositoryOption,
 } from '../../utils/newOnMachine';
 import { openAfterSwitch, openCreatedSession } from '../../utils/openAfterSwitch';
-import { modelDisplayName, sessionChoices, type SessionChoice } from '../../../../shared/newSession/sessionChoices';
+import { sessionChoices, type SessionChoice } from '../../../../shared/newSession/sessionChoices';
 import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
+import { NewSessionAccountField, useNewSessionAccount } from '../accounts/NewSessionAccount';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { profileDisplayName } from '../../../../shared/profileAvatar';
 import { defaultLaunch } from '../CreateOrchestrationSessionDialog';
@@ -71,7 +72,9 @@ import {
   rememberedTo,
   type CreateNewMode,
 } from './createNewMemory';
+import { SessionModelMenu } from './SessionModelMenu';
 import { ToField } from './ToField';
+import { modelMenu } from '../../../../shared/newSession/modelPick';
 import { imagesBlocked, type FirstMessageTarget } from '../../../../shared/newSession/firstMessageDelivery';
 import { keepUnshownDraft } from '../chatTab/useKeptDraft';
 import { MAX_IMAGE_BYTES } from '../chatTab/chatAttachments';
@@ -205,6 +208,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const [error, setError] = useState<string | null>(null);
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
   const [runOnOpen, setRunOnOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   // Already open, the + beside Sessions switches the page to a Session and keeps the draft.
   useEffect(() => {
@@ -231,7 +235,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const creating = useRef(false);
   useLeaveMainAreaPage({
     onClose,
-    escapeBlocked: busy || branchDropdownOpen || runOnOpen,
+    escapeBlocked: busy || branchDropdownOpen || runOnOpen || accountOpen,
     // A create selects the Session it made; the page stays until that create has finished with it.
     staysOpen: () => creating.current,
     // The view that came back may have taken focus as it mounted, before it was covered.
@@ -287,8 +291,6 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     : profilesRead?.error ? `Profiles unavailable: ${profilesRead.error}`
       : profilesRead?.list?.error && !choices.some(choice => choice.group === 'profiles') ? profilesRead.list.error
         : null;
-  // Model: a profile decides its own, so only plain Claude or Codex shows one (T-63 build 17, item 2).
-  const shownModel = to && !to.profileRef ? agentConfig(to.agent)?.chat?.profileModel : undefined;
   // The last few Sessions, under the composer.
   const sessionList = useOrchestrationSessionStore(state => state.sessions);
   const recents = useMemo(() => recentSessions(sessionList), [sessionList]);
@@ -315,6 +317,15 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     here: !onOtherMachine, machineName: machine?.name ?? 'the machine', runtimes, chatTabsHere: config?.chatTabsEnabled === true, wsl, agent,
     profile: !!to?.profileRef, launchCommand: launch.launchCommand ?? shownLaunch.launchCommand, customResume: launch.customResume ?? null,
   };
+  // The model picked on this page, by agent. Left alone, another machine's launch settings are its own.
+  const [pickedModels, setPickedModels] = useState<Readonly<Record<string, string>>>({});
+  const hostDefaults = onOtherMachine && !launchEdited.current;
+  const model = to && modelMenu({
+    ...deliveryTarget, machineName: onOtherMachine ? deliveryTarget.machineName : 'this computer',
+    launchCommand: hostDefaults ? '' : deliveryTarget.launchCommand,
+    customResume: launch.customResume !== undefined || hostDefaults ? deliveryTarget.customResume : config?.defaultSessionResume ?? null,
+  }, pickedModels[agent]);
+  const account = useNewSessionAccount({ agent, wsl, other: onOtherMachine ? machine : undefined, runtimes });
   // Images go with the first message through the new Session's chat; text rides on the create.
   const attachBlocked = imagesBlocked(deliveryTarget);
   const createBlocked = createBlockedReason({
@@ -399,6 +410,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       to, startPinned: settings.startPinned, goal: settings.goal, launch, profile: settings.profile,
       instructionMode: settings.instructionMode, wslDistribution: wslDistribution || undefined,
     });
+    if (model && 'model' in model) input.model = model.model;
+    if (account?.choices) input.accounts = account.choices;
     // A message with images goes through the chat once it's open; text alone rides with the create.
     const opening = sendImages ? undefined : newSessionFirstMessagePrompt(text);
     if (opening) input.openingPrompt = opening;
@@ -577,14 +590,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   } : {};
 
   const pickTo = (choice: SessionChoice) => { setToKey(choice.key); setError(null); };
-  // Only plain agents have a known default. Profiles and custom launch commands can choose their own.
-  const modelChip = to && shownModel && (
-    <ComposerTooltip content={`${agentLabel(to.agent)} defaults to ${modelDisplayName(shownModel)}. To override it, edit the launch command in More options.`}>
-      <span data-testid="create-new-model" className="chat-chip chat-model cursor-help">
-        <span className="chat-model-name">{modelDisplayName(shownModel)}</span>
-      </span>
-    </ComposerTooltip>
-  );
+  const modelChip = model && <SessionModelMenu menu={model} disabled={busy} onPick={value => setPickedModels(current => ({ ...current, [agent]: value }))} />;
 
   const sessionMain = (
     <div className="space-y-3">
@@ -628,10 +634,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
             onChange={event => { void addImages([...(event.target.files ?? [])]); event.target.value = ''; messageRef.current?.focus(); }} />
         </div>
       </div>
-      <div className="composer-controls flex items-center gap-1 px-1" data-testid="create-new-under-row">
+      <div className="composer-controls flex flex-wrap items-center gap-1 px-1" data-testid="create-new-under-row">
         {runOn}
-        <span className="flex-1" />
-        {moreOptions}
+        {account && <NewSessionAccountField account={account} disabled={busy} onOpenChange={setAccountOpen} />}
+        <span className="ml-auto whitespace-nowrap">{moreOptions}</span>
       </div>
       {settings.startPinned && <p className="px-1 text-xs text-text-tertiary">Starts pinned. Change it in More options.</p>}
       {error ? <p role="alert" className="px-1 text-sm text-status-error">{error}</p>
@@ -749,7 +755,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // Esc leaves the page, unless an open list or menu takes it first, or a create is under way.
   const onPageKeyDown = (event: ReactKeyboardEvent) => {
     // To stops the Esc that closes its list, so a quick second Esc reaches here at once.
-    if (event.key !== 'Escape' || event.defaultPrevented || busy || branchDropdownOpen || runOnOpen) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || busy || branchDropdownOpen || runOnOpen || accountOpen) return;
     event.preventDefault();
     onClose();
   };

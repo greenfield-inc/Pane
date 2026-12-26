@@ -102,6 +102,7 @@ const daemonFrameSchema: BoundarySchema<PaneDaemonFrame> = boundary.union(
 );
 
 export const DAEMON_OWNED_CHANNEL_PREFIXES = [
+  'accounts:',
   'agent-messages:',
   'agent-usage:',
   // Only `autopilot:read-doc` and `autopilot:doc-preview` are left: linked files, named for older phones and machines.
@@ -173,6 +174,8 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   'notify:summary-page',
   // The original of an image an approval's page shows shrunk (D-680).
   'notify:page-image',
+  // Another local page a link in an approval's page names; nothing on the host changes.
+  'notify:linked-page',
   'file:copy',
   'file:delete',
   'file:duplicate',

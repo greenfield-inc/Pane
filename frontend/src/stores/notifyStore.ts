@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../../../shared/sessionTodos';
 import { isOpenForSession } from '../../../shared/approvalOpen';
 import { machineOfItem } from '../../../shared/todoKey';
+import { approvalHolder } from '../../../shared/approvalStatus';
 import { countsAsWaiting, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../shared/types/notify';
 import { restoreSentDraft } from './approvalDrafts';
 import { showActionError } from './errorStore';
@@ -204,9 +205,14 @@ export function notifyItem(snapshot: NotifySnapshot | null, id: string | null | 
 
 export { countsAsWaiting };
 
+/** What a count of approvals counts: one waits on the person, not on an agent that has their words. */
+export function waitsOnYou(item: NotifyItem): boolean {
+  return countsAsWaiting(item) && approvalHolder(item) !== 'agent';
+}
+
 /** Questions still waiting for an answer. Updates never count. */
 export function waitingCount(snapshot: NotifySnapshot | null): number {
-  return snapshot?.items.filter(countsAsWaiting).length ?? 0;
+  return snapshot?.items.filter(waitsOnYou).length ?? 0;
 }
 
 /**
@@ -216,7 +222,7 @@ export function waitingCount(snapshot: NotifySnapshot | null): number {
  */
 export function sessionWaitingCount(snapshot: NotifySnapshot | null, sessionId: string, todos: TodoApprovalScope = EMPTY_TODO_SCOPE): number {
   // The approvals of the to-dos this Session requested count too, each once (T-22).
-  return snapshot?.items.filter((item) => countsAsWaiting(item) && isOpenForSession(item) && machineOfItem(item) === todos.machineId
+  return snapshot?.items.filter((item) => waitsOnYou(item) && isOpenForSession(item) && machineOfItem(item) === todos.machineId
     && (item.source.session?.id === sessionId || inTodoScope(item, todos))).length ?? 0;
 }
 
@@ -230,14 +236,14 @@ export function todosWaitingCount(snapshot: NotifySnapshot | null, todos: TodoAp
 
 /** A Session's to-dos' approvals waiting on you (open: not dismissed or sent), from the scope's machine only (T-51). */
 export function sessionTodoApprovals(items: readonly NotifyItem[], todos: TodoApprovalScope): NotifyItem[] {
-  return items.filter((item) => countsAsWaiting(item) && isOpenForSession(item) && inTodoScope(item, todos));
+  return items.filter((item) => waitsOnYou(item) && isOpenForSession(item) && inTodoScope(item, todos));
 }
 
 /** Waiting items from machines other than the one the app is on (`local` for this computer). */
 export function waitingElsewhere(snapshot: NotifySnapshot | null, activeMachineId: string): number {
-  return snapshot?.items.filter((item) => countsAsWaiting(item) && (item.machineId ?? 'local') !== activeMachineId).length ?? 0;
+  return snapshot?.items.filter((item) => waitsOnYou(item) && (item.machineId ?? 'local') !== activeMachineId).length ?? 0;
 }
 
 export function paneHasWaitingQuestion(snapshot: NotifySnapshot | null, paneId: string): boolean {
-  return snapshot?.items.some((item) => countsAsWaiting(item) && item.source.paneId === paneId) ?? false;
+  return snapshot?.items.some((item) => waitsOnYou(item) && item.source.paneId === paneId) ?? false;
 }

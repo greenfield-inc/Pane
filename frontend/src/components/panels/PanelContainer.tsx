@@ -1,12 +1,15 @@
 import { DevicePanel } from './device/DevicePanel';
+import { ComputerPanel } from './computer/ComputerPanel';
 import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { PanelContainerProps } from '../../types/panelComponents';
 import { PanelLoadingFallback } from './PanelLoadingFallback';
 import { TerminalSkeleton } from './TerminalSkeleton';
 import { loadChatTabRoute, loadedChatTabRoute } from './chatTabRouteModule';
 import { FinishedCommandView, PausedTerminalView } from './PausedTabView';
-import { commandOf, pausedMarkOf } from '../../../../shared/types/panels';
+import { accountSignInOf, commandOf, pausedMarkOf } from '../../../../shared/types/panels';
+import { AccountSignInView } from './AccountSignInView';
 import { isNotesEnabled, useConfigStore } from '../../stores/configStore';
+import { useCardTabStore } from '../../stores/cardTabStore';
 import { renderLog } from '../../utils/console';
 
 // Lazy load panel components for better performance
@@ -60,8 +63,10 @@ export const PanelContainer: React.FC<PanelContainerProps> = React.memo(({
   panel,
   isActive,
   isMainRepo = false,
-  autoFocus
+  autoFocus,
+  card
 }) => {
+  const shownIn = useCardTabStore(state => state.cards[panel.id]?.at(-1));
   const notesEnabled = useConfigStore(s => s.config ? isNotesEnabled(s.config) : undefined);
   renderLog('[PanelContainer] Rendering panel:', panel.id, 'Type:', panel.type, 'Active:', isActive);
   
@@ -91,7 +96,10 @@ export const PanelContainer: React.FC<PanelContainerProps> = React.memo(({
         if (command?.finishedAt) return <FinishedCommandView panel={panel} command={command} finishedAt={command.finishedAt} />;
         // A paused tab never mounts its terminal, so nothing starts it: it shows its last screen.
         const paused = pausedMarkOf(panel);
-        return paused ? <PausedTerminalView panel={panel} mark={paused} /> : <TerminalHost panel={panel} isActive={isActive} autoFocus={autoFocus} />;
+        if (paused) return <PausedTerminalView panel={panel} mark={paused} />;
+        const terminal = <TerminalHost panel={panel} isActive={isActive} autoFocus={autoFocus} />;
+        const signIn = accountSignInOf(panel);
+        return signIn ? <AccountSignInView panel={panel} account={signIn}>{terminal}</AccountSignInView> : terminal;
       }
       case 'chat':
         return <ChatTabHost panel={panel} />;
@@ -112,6 +120,8 @@ export const PanelContainer: React.FC<PanelContainerProps> = React.memo(({
         return <BrowserSlot panel={panel} isActive={isActive} />;
       case 'device':
         return <DevicePanel panel={panel} isActive={isActive} />;
+      case 'computer':
+        return <ComputerPanel panel={panel} isActive={isActive} />;
       default:
         return (
           <div className="h-full w-full flex items-center justify-center p-8">
@@ -130,6 +140,10 @@ export const PanelContainer: React.FC<PanelContainerProps> = React.memo(({
         );
     }
   }, [panel, isActive, isMainRepo, autoFocus, notesEnabled]); // Include panel to catch state changes
+
+  if (shownIn !== card) {
+    return <p className="flex h-full w-full items-center justify-center p-6 text-center text-[13px] text-text-tertiary" data-testid="panel-in-card">This tab is showing in its approval.</p>;
+  }
 
   return (
     <PanelErrorBoundary panelId={panel.id}>

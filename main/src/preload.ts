@@ -1,7 +1,9 @@
 import type { DeviceInput } from '../../shared/types/devices';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
+import { MOVED_LOOPS_SEEN_EVENT, type MovedLoopsNotice } from '../../shared/types/loop';
 import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
 import type { SessionGroupInput } from '../../shared/types/sessionGroups';
+import type { AccountId, AccountVendor } from '../../shared/types/agentAccounts';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
 import type { TestNotificationResult } from '../../shared/types/notifications';
 import type { SetupFile, SetupSectionId } from '../../shared/types/setupTransfer';
@@ -54,6 +56,7 @@ import type { PanelAgentStatusEvent } from '../../shared/types/agentStatus';
 import type { NotifyCommand, NotifyNavigateTarget, NotifySnapshot, NotifyWindowSize } from '../../shared/types/notify';
 import type { RemoteScreenNoticeAction, RemoteScreenNoticeState } from '../../shared/types/remoteScreenNotice';
 import type { LinkedDocument } from '../../shared/types/linkedDocument';
+import type { ComputerScreenEvent, ComputerScreensApi } from '../../shared/types/computerScreen';
 import type { MachineCommand, MachineConnectionsEvent, MachineLatency, MachineReadChannel, MachineResult, MachineState } from '../../shared/types/machineConnections';
 import { MACHINE_MIRROR_CHANNELS, type MachineChatEvent, type MachineMirrorListing } from '../../shared/types/machineMirror';
 import type { SessionSnapshot } from '../../shared/types/sessionSnapshot';
@@ -378,6 +381,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     parseYaml: (source: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:parse-yaml', source),
     dismissRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:dismiss-recovery', id),
     openRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:open-recovery', id),
+    /** The gallery, when a registry is set: browsing, and installing exactly the version `galleryPreview` showed. */
+    galleryState: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-state'),
+    gallerySearch: (query: string, offset: number): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-search', query, offset),
+    galleryPage: (profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-page', profile),
+    galleryPreview: (profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-preview', profile),
+    galleryAccept: (command: string, profile: string, fingerprint: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-accept', command, profile, fingerprint),
+    galleryChange: (change: string, profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-change', change, profile),
+    galleryMerge: (profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-merge', profile),
     syncStatus: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-status'),
     syncNow: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-now'),
     /** Each computer's sync state, whenever a sync starts or ends (T-63 PR 6). */
@@ -568,9 +579,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     list: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:list', SESSION_LIST_SUMMARY),
     select: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:select', selector, SESSION_LIST_SUMMARY),
     create: (input: OrchestrationSessionCreateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:create', input, { chatTabs: true, chatAgents: true }),
-    get: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:get', selector, { chatTabs: true, chatAgents: true }),
-    peek: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:peek', selector, { chatTabs: true, chatAgents: true }),
-    open: (selector: OrchestrationSessionSelector, options?: { select?: boolean }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:open', selector, { chatTabs: true, chatAgents: true }, options ?? {}),
+    get: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:get', selector, { chatTabs: true, chatAgents: true, computerTabs: true }),
+    peek: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:peek', selector, { chatTabs: true, chatAgents: true, computerTabs: true }),
+    open: (selector: OrchestrationSessionSelector, options?: { select?: boolean }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:open', selector, { chatTabs: true, chatAgents: true, computerTabs: true }, options ?? {}),
     update: (selector: OrchestrationSessionSelector, input: OrchestrationSessionUpdateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:update', selector, input),
     reorder: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reorder', { sessionIds }, SESSION_LIST_SUMMARY),
     setAgent: (selector: OrchestrationSessionSelector, agent: PaneChatAgent): Promise<IPCResponse> => invokeIpc('orchestration-sessions:set-agent', selector, agent),
@@ -591,6 +602,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     seeTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:see-trigger', selector, { id }),
   },
 
+  // The one-time dialog about loops that became Session triggers: this computer's only.
+  movedLoops: {
+    get: (): Promise<IPCResponse<MovedLoopsNotice | null>> => invokeIpc('moved-loops:get'),
+    seen: (): Promise<IPCResponse> => invokeIpc('moved-loops:close'),
+    onSeen: onSignal(MOVED_LOOPS_SEEN_EVENT),
+  },
+
   // Session Groups: the tiles above the Sessions list (docs/SESSIONS.md)
   sessionGroups: {
     list: (): Promise<IPCResponse> => invokeIpc('session-groups:list'),
@@ -599,6 +617,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
     delete: (group: string): Promise<IPCResponse> => invokeIpc('session-groups:delete', { group }),
     reorder: (ids: string[]): Promise<IPCResponse> => invokeIpc('session-groups:reorder', { ids }),
     assign: (sessionIds: string[], group: string | null): Promise<IPCResponse> => invokeIpc('session-groups:assign', { sessionIds, group }),
+  },
+
+  // Claude and ChatGPT accounts: names, defaults and what each vendor's tool says; never a login.
+  accounts: {
+    list: (): Promise<IPCResponse> => invokeIpc('accounts:list'),
+    status: (id: AccountId): Promise<IPCResponse> => invokeIpc('accounts:status', { id }),
+    add: (vendor: AccountVendor, name: string): Promise<IPCResponse> => invokeIpc('accounts:add', { vendor, name }),
+    rename: (id: AccountId, name: string): Promise<IPCResponse> => invokeIpc('accounts:rename', { id, name }),
+    remove: (id: AccountId): Promise<IPCResponse> => invokeIpc('accounts:remove', { id }),
+    setDefault: (id: AccountId): Promise<IPCResponse> => invokeIpc('accounts:set-default', { id }),
+    signIn: (id: AccountId, paneId?: string): Promise<IPCResponse> => invokeIpc('accounts:sign-in', paneId ? { id, paneId } : { id }),
+    startSignIn: (id: AccountId, elsewhere: boolean): Promise<IPCResponse> => invokeIpc('accounts:sign-in-start', { id, elsewhere }),
+    readSignIn: (run: string, from: number): Promise<IPCResponse> => invokeIpc('accounts:sign-in-read', { run, from }),
+    typeInSignIn: (run: string, data: string): Promise<IPCResponse> => invokeIpc('accounts:sign-in-type', run, data),
+    stopSignIn: (run: string, keep = false): Promise<IPCResponse> => invokeIpc('accounts:sign-in-stop', { run, keep }),
+    forTab: (panelId: string): Promise<IPCResponse> => invokeIpc('accounts:for-tab', { panelId }),
+    leftBehind: (id: AccountId, sessionId?: string): Promise<IPCResponse> => invokeIpc('accounts:left-behind', sessionId ? { id, sessionId } : { id }),
   },
 
   // Token usage, cost and rate-limit reporting
@@ -987,6 +1022,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onPaneOpenLink: on<[target: PaneLinkTarget]>('pane:open-link'),
     onRemoteSettingsChanged: onSignal('remote:settings-changed'),
     onSessionGroupsChanged: onSignal('session-groups:changed'),
+    onAccountsChanged: onSignal('accounts:changed'),
     onTodosChanged: onSignal('todos:changed'),
     onAgentMessagesChanged: onSignal('agent-messages:changed'),
     onPaneFocusRequested: on<[data: RunpanePaneFocusRequestedEvent]>('pane:focus-requested'),
@@ -1089,7 +1125,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   panels: {
     createPanel: (sessionId: string, type: string, name: string, config?: JsonObject): Promise<IPCResponse> =>
       invokeIpc('panels:create', { sessionId, type, title: name, initialState: config }),
-    getSessionPanels: (sessionId: string): Promise<IPCResponse> => invokeIpc('panels:list', sessionId, { chatTabs: true, chatAgents: true }),
+    getSessionPanels: (sessionId: string): Promise<IPCResponse> => invokeIpc('panels:list', sessionId, { chatTabs: true, chatAgents: true, computerTabs: true }),
     deletePanel: (panelId: string): Promise<IPCResponse> => invokeIpc('panels:delete', panelId),
     renamePanel: (panelId: string, name: string): Promise<IPCResponse> => invokeIpc('panels:update', panelId, { title: name }),
     setActivePanel: (sessionId: string, panelId: string): Promise<IPCResponse> => invokeIpc('panels:set-active', sessionId, panelId),
@@ -1211,6 +1247,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
       };
     },
   },
+
+  // Other computers' screens shown as tabs in this window
+  computerScreens: {
+    check: machineId => ipcRenderer.invoke('computer-screen:check', machineId),
+    open: (machineId, takeOver) => ipcRenderer.invoke('computer-screen:open', machineId, takeOver),
+    close: machineId => ipcRenderer.send('computer-screen:close', machineId),
+    send: (machineId, input) => ipcRenderer.send('computer-screen:send', machineId, input),
+    keys: (machineId, keys) => ipcRenderer.send('computer-screen:keys', machineId, keys),
+    paste: machineId => ipcRenderer.send('computer-screen:paste', machineId),
+    onEvent: on<[event: ComputerScreenEvent]>('computer-screen:event'),
+  } satisfies ComputerScreensApi,
 
   // The desktop mirror of the owner's other machines (T-116 PR 6), and the one remote chat this window shows.
   machineMirror: {

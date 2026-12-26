@@ -167,6 +167,13 @@ interface Pass {
   hooks?: ReadHooks;
 }
 
+/** The approval source's folders as they really are, never a home folder or a disk's root. */
+export async function realScopes(scopes: readonly string[]): Promise<string[]> {
+  const home = await fsp.realpath(os.homedir()).catch(() => os.homedir());
+  const found = await Promise.all(scopes.map(scope => fsp.realpath(scope).catch(() => undefined)));
+  return found.flatMap(real => (!real || real === home || real === path.parse(real).root ? [] : [real]));
+}
+
 /**
  * The folder a page may load files from: the narrowest of the approval source's folders that
  * really holds the page, else the page's own folder. Never a home folder or a disk's root.
@@ -174,11 +181,8 @@ interface Pass {
 export async function pageRoot(pagePath: string, scopes: readonly string[] = []): Promise<string> {
   const page = await fsp.realpath(pagePath).catch(() => path.resolve(pagePath));
   const folder = path.dirname(page);
-  const home = await fsp.realpath(os.homedir()).catch(() => os.homedir());
   let best: string | undefined;
-  for (const scope of scopes) {
-    const real = await fsp.realpath(scope).catch(() => undefined);
-    if (!real || real === home || real === path.parse(real).root) continue;
+  for (const real of await realScopes(scopes)) {
     if (inside(real, page) && (!best || real.length > best.length)) best = real;
   }
   return best ?? folder;

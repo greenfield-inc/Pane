@@ -388,6 +388,8 @@ def run_sessions_overview(parsed: Any) -> int:
 
 # One daemon call waits at most this long; longer waits chain calls, each blocking in the daemon.
 LOCK_WAIT_PER_CALL_MS = 120_000
+# Ten minutes for git to check out a big repository, and two for the rest. Pane finishes the create either way.
+PANE_CREATE_TIMEOUT_MS = 720_000
 
 
 def run_lock_acquire(parsed: Any) -> int:
@@ -939,7 +941,7 @@ def run_panes_create(parsed: Any) -> int:
         "runpane:panes:create",
         [request],
         pane_dir=parsed.pane_dir,
-        timeout_ms=(parsed.timeout_ms or 120_000) + (parsed.ready_timeout_ms or 30_000) + 10_000,
+        timeout_ms=(parsed.timeout_ms or PANE_CREATE_TIMEOUT_MS) + (parsed.ready_timeout_ms or 30_000) + 10_000,
     )
     if parsed.wait_for_result:
         items = result.get("items") or []
@@ -1232,7 +1234,8 @@ def run_panels_open(parsed: Any) -> int:
     else:
         target = result.get("url") or result.get("filePath") or result.get("title")
         action = "Reused" if result.get("reused") else "Opened"
-        print(f"{action} {result.get('type')} panel {result.get('panelId')} in pane {result.get('paneId')} ({result.get('placement')}): {target}")
+        selected = "not selected" if parsed.no_focus else "selected"
+        print(f"{action} {result.get('type')} panel {result.get('panelId')} in pane {result.get('paneId')} ({result.get('placement')}, {selected}; Pane can't tell whether it is on screen): {target}")
     return 0
 
 

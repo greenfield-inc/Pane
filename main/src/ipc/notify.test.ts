@@ -7,6 +7,7 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
+import { getChatTabManager } from '../services/chatTabs';
 import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -140,6 +141,31 @@ describe('Notify across machines, through the registered handlers', () => {
     await flush();
     await pane.notify.run({ type: 'answer', id: 'studio:q-1', answer: { approved: true }, version: 3 });
     expect(saved.sent).toEqual([['studio', { type: 'notify', command: { type: 'answer', id: 'q-1', answer: { approved: true }, version: 3 } }]]);
+    pane.notify.dispose();
+  });
+
+  it('takes Accept on a profile update only from a Pane window, never passed on for a phone or an agent', async () => {
+    const update: NotifyItem = { id: 'u-1', ui: 'options', title: 'Night shift 1.1.0 can do more', source: { name: 'Pane', agent: 'Pane' }, state: 'waiting', createdAt: 1_000, optionsOnly: true, choices: [{ label: 'Accept 1.1.0' }, { label: 'Not now' }], profileUpdate: { accept: 'Accept 1.1.0' } };
+    const pane = await startPane();
+    const saved = savedMachines({ studio: stateOf('mac-studio', update) });
+    followSavedMachines(saved.machines);
+    void pane.notify.queue.ask({ question: update, source: update.source, id: 'u-1' });
+    await flush();
+    const answer = (id: string, choice: string, inWindow?: boolean) => [{ type: 'answer', id, answer: { choice }, inWindow }, { device: 'iPhone' }];
+    const refused = { code: 'ERR_NOTIFY_NEEDS_WINDOW' };
+
+    // An agent's own call to the daemon, then a phone, then an older Pane passing a phone's answer on.
+    await expect(pane.registry.invoke('notify:remote-command', answer('u-1', 'Accept 1.1.0', true))).rejects.toMatchObject(refused);
+    await expect(pane.registry.invokeRemote('notify:remote-command', answer('u-1', 'Accept 1.1.0', true))).rejects.toMatchObject(refused);
+    await expect(pane.registry.invokeRemote('notify:remote-command', answer('u-1', 'Accept 1.1.0'), { owner: 'own' })).rejects.toMatchObject(refused);
+    await expect(pane.registry.invokeRemote('notify:remote-command', answer('studio:u-1', 'Accept 1.1.0'))).rejects.toMatchObject(refused);
+    expect(saved.sent).toEqual([]);
+    expect(pane.notify.queue.find('u-1')?.state).toBe('waiting');
+
+    await pane.notify.run({ type: 'answer', id: 'studio:u-1', answer: { choice: 'Accept 1.1.0' } });
+    expect(saved.sent).toEqual([['studio', { type: 'notify', command: { type: 'answer', id: 'u-1', answer: { choice: 'Accept 1.1.0' }, inWindow: true } }]]);
+    await pane.registry.invokeRemote('notify:remote-command', answer('u-1', 'Accept 1.1.0', true), { owner: 'own' });
+    expect(pane.notify.queue.find('u-1')?.state).not.toBe('waiting');
     pane.notify.dispose();
   });
 
@@ -1410,6 +1436,20 @@ describe('tabTakesText', () => {
 
 describe('typeIntoLocalTab', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it('marks what it sends to a chat as sent by Pane', async () => {
+    const registry = new PaneCommandRegistry();
+    const submit = vi.fn(() => ({ ok: true }));
+    registry.register('runpane:panels:submit', submit);
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue({
+      id: 'tab', sessionId: 'pane', type: 'chat', title: 'Claude',
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    });
+    vi.spyOn(getChatTabManager(), 'isRemovedAutopilotTab').mockReturnValue(false);
+    vi.spyOn(getChatTabManager(), 'agentState').mockReturnValue('idle');
+    expect(await typeIntoLocalTab(registry, 'tab', 'news')).toBe('delivered');
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ input: 'news', operationId: expect.stringMatching(/^pane:/) }));
+  });
 
   it('delivers at a prompt with a background watch, but waits during a turn and checks the foreground agent', async () => {
     const registry = new PaneCommandRegistry();

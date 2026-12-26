@@ -48,7 +48,7 @@ export type TerminalKeyDecision =
 export interface PaneKeyClaims {
   /** An enabled Pane command answers to the key now, or the key starts or finishes a two-step key. */
   commandEnabled: boolean;
-  /** The key is a Pane key that leaves a full-screen program (the catalog's `releaseInTui`). */
+  /** The key is a Pane key that leaves the full-screen program this terminal runs (the catalog's `releaseInTui`). */
   releasableFromTui: boolean;
   /** A two-step key is waiting for its second step, which belongs to Pane. */
   sequencePending: boolean;

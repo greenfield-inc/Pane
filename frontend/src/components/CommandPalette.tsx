@@ -255,7 +255,7 @@ async function saveKeyOverride(id: string, chord: string | null | undefined): Pr
   const next = { ...overrides };
   if (chord === undefined) delete next[id];
   else next[id] = chord;
-  const sources = { terminalShortcuts: config?.terminalShortcuts, customCommands: config?.customCommands };
+  const sources = { terminalShortcuts: config?.terminalShortcuts, customCommands: config?.customCommands, sessionGroupsEnabled: config?.sessionGroupsEnabled };
   const map = buildShortcutMap({ overridesRaw: next, ...sources, environment: rendererPlatform(), keyPlatform: rendererKeyPlatform() });
   const conflicts = map.rows.find(row => row.id === id)?.conflicts ?? [];
   if (chord && conflicts.length > 0) {

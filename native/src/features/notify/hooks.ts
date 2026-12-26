@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 
-import type { NotifyCommentCommand, NotifyItem, NotifyRemoteCommand, NotifySharedState } from '@shared/types/notify';
+import type { NotifyItem, NotifyRemoteCommand, NotifySharedState } from '@shared/types/notify';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { invokeChannel, useDaemon, useDaemonEvent, useInvokeMutation, useInvokeQuery } from '@/daemon';
@@ -14,9 +14,6 @@ import { waitingQuestions } from './notifyQuestions';
 import { itemOfCard, restoreSentDraft } from './replyDrafts';
 
 const SNAPSHOT = 'notify:remote-snapshot';
-
-/** What the phone sends about an approval. A comment goes only to a computer whose card `takesComments`. */
-type PhoneCommand = NotifyRemoteCommand | NotifyCommentCommand;
 
 /** The host's Notify questions, refetched whenever any screen asks, answers or undoes one. */
 export function useNotifyShared() {
@@ -48,9 +45,9 @@ export function useItemOfCard(): (card: string) => NotifyItem | undefined {
  * pending until the snapshot refetches, so an Undo shows as pending until the host confirms it,
  * and brings back what this phone had picked and typed.
  */
-export function useNotifyCommand(onAccepted?: (command: PhoneCommand) => void) {
+export function useNotifyCommand(onAccepted?: (command: NotifyRemoteCommand) => void) {
   const { profile } = useDaemon();
-  return useInvokeMutation<[PhoneCommand]>('notify:remote-command', {
+  return useInvokeMutation<[NotifyRemoteCommand]>('notify:remote-command', {
     invalidates: [SNAPSHOT],
     onAccepted: ([command]) => {
       if (command.type === 'undo') restoreSentDraft(profile.id, command.id);
@@ -63,11 +60,11 @@ export function useNotifyCommand(onAccepted?: (command: PhoneCommand) => void) {
  * Answers and Undo for another saved machine's question, sent straight to it the way alert
  * buttons answer, so the phone stays on the machine it's on.
  */
-export function useMachineNotifyCommand(machine: RemotePaneConnectionProfile | null, onAccepted?: (command: PhoneCommand) => void) {
+export function useMachineNotifyCommand(machine: RemotePaneConnectionProfile | null, onAccepted?: (command: NotifyRemoteCommand) => void) {
   const queryClient = useQueryClient();
   const send = useMachineCommand();
   return useMutation({
-    mutationFn: async ([command]: [PhoneCommand]) => {
+    mutationFn: async ([command]: [NotifyRemoteCommand]) => {
       if (!machine) throw new Error('No machine to answer on. Nothing was sent.');
       await send(machine, 'notify:remote-command', [command], `Your answer may have reached ${machine.label}. Check the question before answering again.`);
     },

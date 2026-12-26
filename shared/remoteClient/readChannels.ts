@@ -28,6 +28,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'notify:summary-page',
   // The original of an image an approval's page shows shrunk; nothing on the host changes.
   'notify:page-image',
+  // Another local page a link in an approval's page names; nothing on the host changes.
+  'notify:linked-page',
   'runpane:update:progress',
   // Machine health (Resources) on a linked machine; nothing on the host changes.
   'resource-monitor:machine-health',
@@ -36,6 +38,11 @@ export const REMOTE_READ_CHANNELS = new Set([
   'resource-monitor:machine-relief',
   'resource-monitor:machine-cleanup-history',
   'resource-monitor:machine-apps',
+  // A computer's Claude and ChatGPT accounts and what their tools say; no account or sign-in changes.
+  'accounts:list',
+  'accounts:status',
+  'accounts:own:list',
+  'accounts:own:status',
   // A machine's usage (Usage & Limits, the leaderboard); nothing on the host changes.
   'usage:get-report',
   'usage:get-leaderboard-snapshot',

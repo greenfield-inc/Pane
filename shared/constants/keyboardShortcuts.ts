@@ -35,6 +35,8 @@ type CustomSlot = '0' | '1' | '2' | '3';
 
 export type PanelTabId = `panel-tab-${Digit1to9}`;
 export type SwitchSessionId = `switch-session-${Digit1to9}`;
+/** Picks a Session Group by its place in the tiles; `all` is the All tile. */
+export type SwitchGroupId = `switch-group-${'all' | Digit1to9}`;
 export type CustomCommandId = `add-tool-custom-${CustomSlot}`;
 /** Opens a configured agent's terminal tab; its default key lives in the agents config. */
 export type AgentTerminalShortcutId = `add-tool-terminal-${ConfiguredAgentId}`;
@@ -70,7 +72,7 @@ const STATIC_SHORTCUT_IDS = [
   'git-commit', 'git-push', 'git-soft-reset', 'git-pull',
   'git-rebase-from-main', 'git-merge-to-main', 'cycle-session-next-0',
   'cycle-session-prev-0', 'cycle-sidebar-session-next', 'cycle-sidebar-session-prev',
-  'toggle-terminal', 'toggle-detail-panel', 'open-add-tool', 'run-dev-server',
+  'toggle-terminal', 'toggle-split', 'toggle-detail-panel', 'open-add-tool', 'run-dev-server',
   'usage-download', 'usage-share', 'scroll-focused-surface-up',
   'scroll-focused-surface-down', 'page-focused-surface-up',
   'page-focused-surface-down',
@@ -88,7 +90,7 @@ const STATIC_SHORTCUT_IDS = [
 ] as const;
 
 export type StaticKeyboardShortcutId = typeof STATIC_SHORTCUT_IDS[number];
-export type KeyboardShortcutId = StaticKeyboardShortcutId | PanelTabId | SwitchSessionId | CustomCommandId | AgentTerminalShortcutId;
+export type KeyboardShortcutId = StaticKeyboardShortcutId | PanelTabId | SwitchSessionId | SwitchGroupId | CustomCommandId | AgentTerminalShortcutId;
 export type HotkeyId = KeyboardShortcutId | `terminal-shortcut-${string}`;
 
 export interface ShortcutCatalogEntry {
@@ -101,11 +103,15 @@ export interface ShortcutCatalogEntry {
   /** Windows and Linux default when it differs from the macOS one. */
   defaultChordOther?: string | null;
   platforms?: readonly string[];
-  dynamicSlot?: 'custom-command';
+  /** Offered only while its custom command exists, or while Session Groups is on. */
+  dynamicSlot?: 'custom-command' | 'session-group';
   /** In a plain shell, the key leaves the terminal for Pane while its command is enabled. */
   releaseFromTerminal: boolean;
-  /** The key leaves a full-screen terminal program (vim, an agent's interface) for Pane. */
-  releaseInTui: boolean;
+  /**
+   * The key leaves a full-screen terminal program (vim, an agent's interface) for Pane;
+   * `agents`: only an agent's interface, so vim, tmux and the rest keep it.
+   */
+  releaseInTui: boolean | 'agents';
   /** The key is taken from a focused browser-tab page and sent to Pane. */
   forwardFromWebview: boolean;
 }
@@ -204,6 +210,7 @@ const SESSION_ENTRIES: readonly ShortcutCatalogEntry[] = [
   nav({ id: 'cycle-sidebar-session-next', label: 'Next Pane in Sidebar', category: 'session', scope: 'app', defaultChord: 'mod+ArrowDown' }),
   nav({ id: 'cycle-sidebar-session-prev', label: 'Previous Pane in Sidebar', category: 'session', scope: 'app', defaultChord: 'mod+ArrowUp' }),
   nav({ id: 'toggle-terminal', label: 'Toggle Terminal', category: 'view', scope: 'app', defaultChord: 'ctrl+`' }),
+  nav({ id: 'toggle-split', label: 'Open or Close Split', category: 'view', scope: 'app', defaultChord: null }),
   nav({ id: 'toggle-detail-panel', label: 'Toggle Right Panel', category: 'view', scope: 'app', defaultChord: 'mod+alt+b' }),
 ];
 
@@ -284,6 +291,20 @@ const switchEntries = digits.map(digit => nav({
   scope: 'app',
   defaultChord: `mod+${digit}`,
 }));
+/**
+ * macOS Control+digit and, elsewhere, Alt+digit, as GNOME Terminal switches its tabs. Full-screen
+ * programs keep them (vim's Ctrl+6, tmux's and WeeChat's Alt+digit); an agent's prompt gives them up.
+ */
+const groupEntries = (['all', ...digits] as const).map(slot => nav({
+  id: `switch-group-${slot}`,
+  label: slot === 'all' ? 'Switch to all groups' : `Switch to group ${slot}`,
+  category: 'navigation',
+  scope: 'app',
+  defaultChord: `ctrl+${slot === 'all' ? '0' : slot}`,
+  defaultChordOther: `alt+${slot === 'all' ? '0' : slot}`,
+  dynamicSlot: 'session-group',
+  releaseInTui: 'agents',
+}));
 /** Custom commands take mod+alt+7, 8, 9 and 0; 3 to 6 belong to the built-in agents. */
 export const CUSTOM_COMMAND_KEYS = ['7', '8', '9', '0'] as const;
 const customSlots: readonly CustomSlot[] = ['0', '1', '2', '3'];
@@ -305,6 +326,7 @@ export const KEYBOARD_SHORTCUT_CATALOG = [
   ...TERMINAL_ENTRIES,
   ...panelEntries,
   ...switchEntries,
+  ...groupEntries,
   ...customEntries,
   entry({ id: 'open-add-tool', label: 'Open Add Tool menu', category: 'tabs', scope: 'session-panels', defaultChord: 'mod+t' }),
   entry({ id: 'run-dev-server', label: 'Run Dev Server', category: 'tools', scope: 'session-panels', defaultChord: 'mod+shift+d' }),

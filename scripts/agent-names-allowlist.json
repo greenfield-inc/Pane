@@ -23,6 +23,10 @@
     "reason": "Vendor file formats: usage parsed from each agent's own transcripts.",
     "count": 1
   },
+  "frontend/src/components/ui/AccountMark.tsx": {
+    "reason": "The brand colour of one vendor's mark.",
+    "count": 1
+  },
   "frontend/src/components/usage/UsageView.tsx": {
     "reason": "Vendor file formats: usage parsed from each agent's own transcripts.",
     "count": 2
@@ -59,9 +63,17 @@
     "reason": "Deferred terminal composer delivery evidence per agent.",
     "count": 3
   },
+  "main/src/ipc/runpaneWorkers.ts": {
+    "reason": "Deferred terminal composer delivery: the two agents whose input box Pane reads.",
+    "count": 2
+  },
   "main/src/ipc/session.ts": {
     "reason": "Persisted record shape: the legacy toolType column and Claude Code panel type store the literal.",
     "count": 3
+  },
+  "main/src/services/agentAccounts.ts": {
+    "reason": "Accounts are per vendor: each has its own sign-in command, folder variable and status answer (docs/ACCOUNTS.md).",
+    "count": 11
   },
   "main/src/services/agentStatus/manifests.ts": {
     "reason": "Deferred terminal status detection manifests, one per agent.",
@@ -89,7 +101,7 @@
   },
   "main/src/services/agents/agentScreenSignature.ts": {
     "reason": "Deferred terminal status detection: reads each agent's terminal screen.",
-    "count": 17
+    "count": 19
   },
   "main/src/services/agents/opencodeLaunch.ts": {
     "reason": "Deferred terminal launch and resume for one agent.",
@@ -193,7 +205,7 @@
   },
   "main/src/services/terminalPanelManager.ts": {
     "reason": "Deferred terminal resume capture and status detection per agent.",
-    "count": 32
+    "count": 33
   },
   "main/src/services/usage/jsonlScanner.ts": {
     "reason": "Vendor file format: parses this agent's usage logs and rate limits.",
@@ -250,6 +262,10 @@
   "packages/runpane/src/nativeSession.ts": {
     "reason": "Vendor file format: carries each agent's own session store in a handoff.",
     "count": 31
+  },
+  "shared/types/agentAccounts.ts": {
+    "reason": "Accounts are per vendor: each has its own sign-in command, folder variable and status answer (docs/ACCOUNTS.md).",
+    "count": 6
   },
   "shared/types/agentChat.ts": {
     "reason": "Persisted record shape: the legacy agent conversation record.",

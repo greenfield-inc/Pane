@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { detectAgentState } from './manifestEngine';
 import {
@@ -105,6 +106,11 @@ describe('CLAUDE_MANIFEST', () => {
     expect(r.state).toBe('blocked');
     expect(r.visibleBlocker).toBe(true);
     expect(r.matchedRuleId).toBe('workspace_trust_prompt');
+  });
+
+  it.each([['80', 'workspace_trust_prompt'], ['40', 'workspace_trust_prompt'], ['80-repository', 'repository_trust_prompt']])('classifies the trust prompt as Claude Code 2.1.355 words it: %s', (name, matchedRuleId) => {
+    const text = readFileSync(new URL(`./__fixtures__/screens/claude-trust-2.1.355-${name}.txt`, import.meta.url), 'utf8');
+    expect(detectAgentState(CLAUDE_MANIFEST, screen(text))).toMatchObject({ state: 'blocked', matchedRuleId });
   });
 
   it('stops matching the folder-trust prompt once Claude exits to the shell below it', () => {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ConfirmDialog } from '../../ConfirmDialog';
 import { Button } from '../../ui/Button';
 import { Textarea } from '../../ui/Input';
 import { Skeleton, SkeletonSwap, TextBone, LoadingStatus } from '../../ui/Skeleton';
@@ -6,6 +7,7 @@ import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
+import { hasSessionsToMove } from '../../../utils/sessionsToMove';
 import { autoContinueEnabled } from '../../../../../shared/autoContinue';
 import { isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isSessionGroupsEnabled } from '../../../stores/configStore';
 import type { Journey, JourneyTimingSummary } from '../../../../../shared/types/journeyTimings';
@@ -33,6 +35,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
   const [pathsText, setPathsText] = useState(persistedPaths.join('\n'));
   const dirty = pathsText !== persistedPaths.join('\n');
   const [journeyTimings, setJourneyTimings] = useState<JourneyTimingSummary[] | null>(null);
+  const [askingToMove, setAskingToMove] = useState(false);
 
   useEffect(() => {
     void window.electronAPI.invoke('journeys:summary')
@@ -50,6 +53,16 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
     const saved = await persistence.saveConfig('additional-paths', { additionalPaths: paths });
     if (saved) onDirtyChange(false);
   };
+
+  const saveSessionWorkers = async (value: boolean) => {
+    const saved = await persistence.saveConfig('session-workers', { sessionWorkersEnabled: value });
+    if (saved && value && config.sessionWorkersInExistingEnabled !== true) {
+      // Not awaited: a slow computer must not hold the switch.
+      void hasSessionsToMove().then(setAskingToMove, () => undefined);
+    }
+    return saved;
+  };
+  const moveExistingSessions = (value: boolean) => persistence.saveConfig('session-workers-existing', { sessionWorkersInExistingEnabled: value });
 
   return (
     <SettingsPage title="Advanced" description="Application diagnostics, terminal backend isolation, process environment, and experimental features.">
@@ -166,7 +179,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone' : ''} and Attention inbox, which stay as set on each computer.`}>
+      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone, Use this Mac from your other computers' : ''} and Attention inbox, which stay as set on each computer.`}>
         <SettingRow
           settingId="mission-control"
           label="Mission Control"
@@ -203,6 +216,43 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             onSave={(value) => persistence.saveConfig('session-groups', { sessionGroupsEnabled: value })}
           />
         </SettingRow>
+        <SettingRow
+          settingId="session-workers"
+          label="Sessions: Branches and Workers"
+          description="An early look at Sessions that run their branches and workers with Pane's own commands. New Sessions learn them; Sessions you already have keep their instructions unless you choose otherwise below."
+          saveState={persistence.saveStates['session-workers']}
+        >
+          <ImmediateToggle
+            label="Sessions: Branches and Workers"
+            value={config.sessionWorkersEnabled === true}
+            onSave={saveSessionWorkers}
+          />
+        </SettingRow>
+        {config.sessionWorkersEnabled === true && (
+          <SettingRow
+            settingId="session-workers-existing"
+            label="Use it in the Sessions I already have too"
+            description="Every open Session on your computers moves to the new commands, and archived ones when you reopen them. Work in progress carries on, and a running agent is told once. Turning this off gives those Sessions their old instructions back."
+            saveState={persistence.saveStates['session-workers-existing']}
+          >
+            <ImmediateToggle
+              label="Use Branches and Workers in the Sessions I already have too"
+              value={config.sessionWorkersInExistingEnabled === true}
+              onSave={moveExistingSessions}
+            />
+          </SettingRow>
+        )}
+        <ConfirmDialog
+          isOpen={askingToMove && config.sessionWorkersEnabled === true && config.sessionWorkersInExistingEnabled !== true}
+          onClose={() => setAskingToMove(false)}
+          onConfirm={() => void moveExistingSessions(true)}
+          title="Move the Sessions you already have too?"
+          message="They can switch to the new commands now, or you can use them only in new Sessions. Work in progress carries on, and you can change this in the setting below."
+          confirmText="Move them too"
+          cancelText="Only new Sessions"
+          variant="primary"
+          focusCancel
+        />
         {platform === 'darwin' && (
           <SettingRow
             settingId="remote-screen"
@@ -214,6 +264,20 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
               label="Use this Mac from your phone"
               value={config.remoteScreenEnabled === true}
               onSave={(value) => persistence.saveConfig('remote-screen', { remoteScreenEnabled: value })}
+            />
+          </SettingRow>
+        )}
+        {platform === 'darwin' && (
+          <SettingRow
+            settingId="remote-screen-computers"
+            label="Use this Mac from your other computers (experimental)"
+            description="Computers linked with Full access that are yours can open this Mac’s screen as a tab in Pane, and use its pointer, keyboard and copied text. Turning it off ends a screen in use. It applies to this Mac only, since it hands control of this Mac to them."
+            saveState={persistence.saveStates['remote-screen-computers']}
+          >
+            <ImmediateToggle
+              label="Use this Mac from your other computers"
+              value={config.remoteScreenComputersEnabled === true}
+              onSave={(value) => persistence.saveConfig('remote-screen-computers', { remoteScreenComputersEnabled: value })}
             />
           </SettingRow>
         )}

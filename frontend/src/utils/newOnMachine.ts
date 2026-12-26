@@ -4,7 +4,9 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, 
 import type { MachineCommand, MachineReadChannel, MachineResult, MachineState } from '../../../shared/types/machineConnections';
 import { SESSION_LIST_SUMMARY, type OrchestrationSessionCreateInput, type SessionRuntimes } from '../../../shared/types/orchestrationSession';
 import { agentFarmProfileListSchema, type AgentFarmProfileList } from '../../../shared/types/agentFarmProfiles';
+import { chatControlSchema } from '../../../shared/types/chatTabDecoders';
 import type { CreateSessionRequest } from '../../../shared/types/session';
+import { agentAccountsSchema, agentAccountStatusSchema, type AccountId, type AgentAccount, type AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import type { MachineEntry, MachineOs } from './machineList';
 import { startOwnPaneCreation } from './ownPaneCreations';
 
@@ -106,6 +108,8 @@ const runtimesSchema = boundary.object({
   distributions: boundary.array(boundary.string),
   promptAtLaunch: boundary.optional(boundary.boolean),
   chatTabs: boundary.optional(boundary.boolean),
+  chatChoices: boundary.optional(boundary.record(boundary.object({ model: boundary.optional(chatControlSchema), effort: boundary.optional(chatControlSchema) }))),
+  accountChoice: boundary.optional(boundary.boolean),
 });
 const sessionNamesSchema = boundary.object({ sessions: boundary.array(boundary.object({ name: boundary.string })) });
 const createdPaneSchema = boundary.object({ id: boundary.nonEmptyString, clientRequestId: boundary.optional(boundary.string) });
@@ -165,6 +169,16 @@ export async function readRuntimes(machine: Pick<NewMachine, 'id' | 'name'>): Pr
 /** The Agent Farm profiles a Session can start with on that machine (T-63); Pane's plain ones are marked hidden. */
 export function readProfiles(machine: Pick<NewMachine, 'id' | 'name'>): Promise<AgentFarmProfileList> {
   return readValue(machine.id, machine.name, 'chat-tab:profiles', 'profiles', agentFarmProfileListSchema);
+}
+
+/** The machine's own Claude and ChatGPT accounts. */
+export function readAccounts(machine: Pick<NewMachine, 'id' | 'name'>): Promise<AgentAccount[]> {
+  return read(machine.id, machine.name, 'accounts:list', [], agentAccountsSchema);
+}
+
+/** What the vendor's tool there says about one of them. */
+export function readAccountStatus(machine: Pick<NewMachine, 'id' | 'name'>, id: AccountId): Promise<AgentAccountStatus> {
+  return read(machine.id, machine.name, 'accounts:status', [{ id }], agentAccountStatusSchema);
 }
 
 /** The names of the machine's Sessions, so an unnamed Session gets the next free name there. */

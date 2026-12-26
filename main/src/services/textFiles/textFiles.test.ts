@@ -3,7 +3,7 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3-multiple-ciphers';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ensureFileVersionsSchema, FileVersions } from '../../database/fileVersions';
 import { TextFiles } from './textFiles';
 
@@ -87,6 +87,24 @@ describe('saving after another program changed the file', () => {
     await writer.close();
     await saving;
     expect(await disk()).toBe('typed\ntwo\nthree\nfour\nFIVE\n');
+  });
+
+  it('waits for the text of a file that a program empties just as Pane reads it', async () => {
+    const rewritten = BASE.replace('five', 'FIVE');
+    await fs.utimes(file, new Date(0), new Date(0));
+    const handle = await fs.open(file, 'r');
+    const readBytes = handle.read.bind(handle);
+    vi.spyOn(handle, 'read').mockImplementationOnce(async (...args: Parameters<typeof readBytes>) => {
+      const writer = await fs.open(file, 'w');
+      setTimeout(() => { void writer.writeFile(rewritten).then(() => writer.close()); }, 60);
+      return readBytes(...args);
+    });
+    const open = vi.spyOn(fs, 'open').mockResolvedValueOnce(handle);
+    try {
+      expect(await files.read(ref(), 'tab')).toMatchObject({ success: true, content: rewritten });
+    } finally {
+      open.mockRestore();
+    }
   });
 
   it.runIf(process.platform === 'darwin')('merges what a program wrote into the file after it was replaced', async () => {

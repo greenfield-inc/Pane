@@ -3,8 +3,8 @@ import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from './C
 import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { isProfilesEnabled, shownHostId, useConfigStore } from '../stores/configStore';
-import { Archive, ArrowRightLeft, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Sun, Terminal, Zap } from 'lucide-react';
-import { SessionApprovalsCount } from './approvals/ApprovalsCount';
+import { Archive, ArrowRightLeft, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Sun, Terminal } from 'lucide-react';
+import { SessionApprovalsCount, SessionRowCounts } from './approvals/ApprovalsCount';
 import { SessionApprovalsCountButton } from './approvals/SessionApprovals';
 import { openApprovalsFromCount } from './approvals/useSessionApprovals';
 import { useNavigationStore } from '../stores/navigationStore';
@@ -13,10 +13,11 @@ import { snoozedOrchestrationSessions, visibleOrchestrationSessions } from './or
 import { useChosenGroupId, useOffersGroups, useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { EmptyGroupNote } from './sessionGroups/EmptyGroupNote';
 import { MoveToGroupItem, MoveToGroupList } from './sessionGroups/MoveToGroup';
-import { TriggerMark } from './triggers/TriggerMark';
-import { useTriggerSheet } from './triggers/triggerView';
+import { TriggerMark, TriggerMenuItem } from './triggers/TriggerMark';
 import { useSnoozeBox } from './sessionSnooze/SnoozeBox';
 import { SnoozedSection } from './sessionSnooze/SnoozedSection';
+import { SidebarSectionHeader } from './SidebarSectionHeader';
+import { SIDEBAR_ROW } from './sidebarRow';
 import { onOpenNewSessionRequest } from '../utils/openNewSession';
 import {
   useOrchestrationSessionStore,
@@ -33,10 +34,13 @@ import { Input } from './ui/Input';
 import { LoadingStatus } from './ui/Skeleton';
 import { Tooltip } from './ui/Tooltip';
 import { UndoToast } from './ui/UndoToast';
+import { SessionAccountMenuItem } from './SessionAccountMenu';
 import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { cn } from '../utils/cn';
 import { SessionName } from './SessionName';
 import { SessionActivityDot, SessionActivitySummary, SessionWorkingSpinner } from './SessionActivity';
+import { useSessionBlockedPaneCount } from '../hooks/useAgentStatus';
+import { useSessionActivity } from '../services/sessionActivitySync';
 import { readDraggedSessionIds, showDragCount, startSessionDrag, useDraggedSessionId } from '../utils/sessionDrag';
 import { dropOrder, stepOrder, type SessionDropTarget } from '../utils/sessionReorder';
 import { useRowSelection } from '../hooks/useRowSelection';
@@ -54,7 +58,7 @@ import { resumeIfOpenResumes, runPauseAction, setPaused, type PauseTarget } from
 import { usePanelStore } from '../stores/panelStore';
 import { panePausedMark } from '../../../shared/types/panels';
 import { moveMarkLabel } from '../utils/sessionMoveView';
-import { ProfileChangedDot, SessionProfileMenuItems } from './SessionProfileMenu';
+import { SessionProfileMenuItems } from './SessionProfileMenu';
 import type { ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 import { profileChangeBlockedReason, shownProfileHost, type SessionProfileHost } from '../utils/sessionProfileHost';
 import { useMachineProfileChanges } from '../hooks/useMachineProfileChanges';
@@ -62,6 +66,13 @@ import { readProfiles } from '../utils/newOnMachine';
 import { useSessionProfileChange } from '../hooks/useSessionProfileChange';
 import { cursorFollowEnabled, sessionCursorAttributes, settleOnSession, useRowShowsInstantly, useWindowMachineId } from '../services/sessionCursor';
 import { switchMark } from '../../../shared/switchMarks';
+
+/** A row's changed-profile dot and count, from this window's stores. */
+function LocalSessionRowCounts({ session, paneIds }: { session: OrchestrationSessionSummary; paneIds: readonly string[] }) {
+  const blocked = useSessionBlockedPaneCount(paneIds);
+  const { workingPanes } = useSessionActivity(session.id);
+  return <SessionRowCounts session={session} opensApprovals blocked={blocked} working={workingPanes} panes={paneIds.length} />;
+}
 
 interface OrchestrationSessionNavProps {
   compact?: boolean;
@@ -140,6 +151,7 @@ export function OrchestrationSessionNav({
   onSessionsSectionExpandedChange,
 }: OrchestrationSessionNavProps) {
   const sessions = useOrchestrationSessionStore(state => state.sessions);
+  const readOnlyHost = useReadOnlyHost();
   // The window's chosen Session Group filters the list; snoozed Sessions wait under Snoozed.
   const chosenGroupId = useChosenGroupId();
   const chosenGroupName = useSessionGroupsStore(state => state.groups.find(group => group.id === chosenGroupId)?.name);
@@ -149,6 +161,8 @@ export function OrchestrationSessionNav({
     () => activeSessions.filter(session => session.isPinned === true),
     [activeSessions],
   );
+  // A pinned Session is listed once, under Pinned, as in All machines (D-641).
+  const restSessions = useMemo(() => activeSessions.filter(session => session.isPinned !== true), [activeSessions]);
   const selectedSessionId = useOrchestrationSessionStore(state => state.selectedSessionId);
   const availability = useOrchestrationSessionStore(state => state.availability);
   const error = useOrchestrationSessionStore(state => state.error);
@@ -166,7 +180,6 @@ export function OrchestrationSessionNav({
   // This sidebar lists the Sessions of the machine the window shows (D-20).
   const windowMachine = useWindowMachineId();
   const rowsShowInstantly = useRowShowsInstantly(windowMachine);
-  const readOnly = useReadOnlyHost();
   const setActiveSession = useSessionStore(state => state.setActiveSession);
   // Profiles on (T-63): avatar rows, and New Session opens Create New. Off: as before.
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
@@ -295,8 +308,8 @@ export function OrchestrationSessionNav({
   }, [openSessionMenu]);
 
   const listSessions = useCallback((list: SessionOrderList) => (
-    list === 'pinned' ? pinnedSessions : activeSessions
-  ), [activeSessions, pinnedSessions]);
+    list === 'pinned' ? pinnedSessions : list === 'sessions' ? restSessions : activeSessions
+  ), [activeSessions, pinnedSessions, restSessions]);
 
   /** Saves a new order; `moved` are the Sessions that moved, in list order. */
   const moveSession = useCallback(async (moved: OrchestrationSessionSummary[], order: string[]) => {
@@ -510,7 +523,6 @@ export function OrchestrationSessionNav({
     // Moving and arriving Sessions say so in place of their activity; an arriving one opens once it has arrived.
     const moveLabel = session.move && session.move.state !== 'moved' ? moveMarkLabel(session.move) : null;
     const arriving = session.move?.state === 'arriving';
-    const hasBolt = !moveLabel && Boolean(session.triggers?.length || session.checkBack);
     // Profiles on (T-63): the row's first mark (avatar or paused glyph) starts at its left padding,
     // in one 16px box, and a Session with Panes shows its expand chevron there on hover or keyboard
     // focus. Off: the mark as it was, after the chevron's own column.
@@ -540,45 +552,39 @@ export function OrchestrationSessionNav({
         onClick={event => { if (selectOnClick(event, session, placement) || arriving) return; openApprovalsFromCount(event.target, session.id); resumeChatOnOpen(session); void openSession(session.id); }}
         onContextMenu={event => handleSessionContextMenu(event, session)}
         onKeyDown={event => handleSessionKeyDown(event, session, placement)}
-        // A row with a bolt keeps the "…" button's place free (a view-only computer has none), so the bolt stays put as the button shows.
-        className={cn('flex min-w-0 flex-1 items-center gap-2 rounded pl-2 py-1 text-left focus:outline-none', !hasBolt ? 'pr-2' : readOnly ? 'pr-2.5' : 'pr-[34px]')}
+        className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded py-1 pr-1.5 text-left focus:outline-none', profiles ? 'pl-2' : 'pl-1.5')}
       >
         {moveLabel ? (
           <>
             {leading(<PausedGlyph size="sm" className="flex-shrink-0" />)}
-            <span className="min-w-0 flex-1 truncate text-[13px] text-text-muted">{label}</span>
+            <span className="min-w-0 flex-1 truncate text-text-muted">{label}</span>
             <span data-testid="session-move-label" className="max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
           </>
         ) : session.paused ? (
           <>
             {leading(<PausedGlyph size="sm" className="flex-shrink-0" />)}
-            <span className="min-w-0 flex-1 truncate text-[13px] text-text-muted">{label}</span>
-            {/* Its triggers still run while it is paused. */}
-            <TriggerMark session={session} covered />
+            <span className="min-w-0 flex-1 truncate text-text-muted">{label}</span>
           </>
         ) : profiles ? (
           <>
             {leading(<ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
             <SessionName name={label} session={session} />
-            {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
-            <ProfileChangedDot session={session} />
+            {/* The right side reads the spinner, changed-profile dot, then the approvals badge (or Pane count) (T-63). */}
             <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} />
-            <SessionApprovalsCount sessionId={session.id} opensApprovals collapseWhenEmpty otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
-            <TriggerMark session={session} covered />
+            <LocalSessionRowCounts session={session} paneIds={visiblePaneIds} />
           </>
         ) : (
           <>
             <SessionActivityDot session={session} paneIds={visiblePaneIds} />
             <SessionName name={label} session={session} />
             <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
-            <TriggerMark session={session} covered />
           </>
         )}
       </button>
     );
 
     return (
-      <div key={`${placement}-${session.id}`} className="group/orchestration-session relative" {...drag.target}>
+      <div key={`${placement}-${session.id}`} className="group/orchestration-session relative flow-root" {...drag.target}>
         {drag.indicator && (
           <div
             data-testid="session-drop-indicator"
@@ -587,17 +593,18 @@ export function OrchestrationSessionNav({
           />
         )}
         <div data-sidebar-row data-sidebar-selected={isOpen || undefined} className={cn(
-          'group/orchestration-row relative mx-2 flex h-7 w-[calc(100%-1rem)] items-center rounded-md text-[13px] transition-colors',
+          SIDEBAR_ROW,
+          'group/orchestration-row relative transition-colors',
           isSelected ? 'bg-surface-navigation-selected text-text-primary' : isOpen ? 'bg-surface-selected text-text-primary' : 'text-text-secondary hover:bg-surface-hover',
         )}>
           {!profiles && (paneRows.length > 0 ? (
             <button type="button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label} Panes`}
               aria-expanded={expanded} aria-controls={panesId}
               onClick={() => toggleSessionExpanded(session.id)}
-              className="ml-1 flex h-6 w-4 flex-shrink-0 items-center justify-center rounded hover:bg-surface-hover focus:outline-none">
+              className="ml-1 flex h-6 w-5 flex-shrink-0 items-center justify-center rounded hover:bg-surface-hover focus:outline-none">
               {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             </button>
-          ) : <span className="ml-1 h-6 w-4 flex-shrink-0" aria-hidden="true" />)}
+          ) : <span className="ml-1 h-6 w-5 flex-shrink-0" aria-hidden="true" />)}
           {session.paused && !moveLabel ? <Tooltip content={<PausedTooltipLines mark={session.paused} />} side="right">{rowButton}</Tooltip> : rowButton}
           {profiles && paneRows.length > 0 && (
             <button type="button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label} Panes`}
@@ -608,39 +615,32 @@ export function OrchestrationSessionNav({
               {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             </button>
           )}
-          {/* Same masked hover slot as Pane rows; it covers the activity summary while shown. */}
-          <div className={cn(
-            'absolute inset-y-0.5 right-2 z-10 flex items-center bg-surface-secondary pr-0.5 opacity-0 transition-opacity group-hover/orchestration-row:opacity-100 group-focus-within/orchestration-row:opacity-100',
-            isSelected
-              ? 'bg-[linear-gradient(var(--color-surface-navigation-selected),var(--color-surface-navigation-selected))]'
-              : isOpen
-              ? 'bg-[linear-gradient(var(--color-surface-selected),var(--color-surface-selected))]'
-              : 'group-hover/orchestration-row:bg-[linear-gradient(var(--color-surface-hover),var(--color-surface-hover))]',
-          )}>
-            {/* Profiles on: the row's trailing spinner sits under this slot, so the slot shows it again to hover.
-                The row's own spinner already announces the status, so this copy is decorative (T-163). */}
-            {profiles && <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} className="mr-1.5" decorative />}
+          {/* Over the row's own count, which is part of its button: the same number, as a button for hover and Tab. */}
+          <span className={cn('absolute right-8 top-1/2 z-10 flex -translate-y-1/2 justify-center opacity-0 focus-within:opacity-100 group-hover/orchestration-row:opacity-100', profiles && 'w-[18px]')}>
             <SessionApprovalsCountButton sessionId={session.id} onOpenSession={() => { resumeChatOnOpen(session); void openSession(session.id); }} />
-            {/* The bolt again, where it was, so its hover card stays reachable while this slot covers the row's right side. */}
-            <TriggerMark session={session} className="ml-1.5" />
+          </span>
+          {/* The row's end holds the bolt, and on hover or keyboard focus the "…" in its place, so nothing else on the row moves. */}
+          <span className="relative mr-2 flex h-[18px] w-[18px] flex-shrink-0">
+            {!moveLabel && <TriggerMark session={session} className={cn('relative z-10 h-[18px] w-[18px]', !readOnlyHost && 'group-hover/orchestration-row:invisible group-has-[[data-row-actions]:focus-visible]/orchestration-row:invisible')} />}
             <button
               type="button"
               aria-label={`Actions for ${label}`}
               aria-haspopup="menu"
               title="Session actions"
+              data-row-actions
               onClick={event => {
                 event.stopPropagation();
                 const bounds = event.currentTarget.getBoundingClientRect();
                 openSessionMenu(session, bounds.left, bounds.bottom, event.currentTarget);
               }}
-              className="needs-full-access inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
+              className="needs-full-access absolute inset-0 inline-flex items-center justify-center rounded text-text-muted opacity-0 hover:bg-surface-hover hover:text-text-tertiary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive group-hover/orchestration-row:opacity-100"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
-          </div>
+          </span>
         </div>
         {paneRows.length > 0 && (
-          <div id={panesId} className={cn('ml-6', !expanded && 'hidden')}>{paneRows}</div>
+          <div id={panesId} className={cn('ml-4', !expanded && 'hidden')}>{paneRows}</div>
         )}
       </div>
     );
@@ -744,26 +744,14 @@ export function OrchestrationSessionNav({
   return (
     <>
       {hasPinnedContent && (
-        <div className="mt-3" role="group" aria-label="Pinned">
-          <div data-testid="orchestration-pinned-section-header" className="group/section flex items-center justify-between gap-2 pl-4 pr-3 py-1">
-            <button
-              type="button"
-              data-sidebar-item
-              aria-expanded={isPinnedSectionExpanded}
-              aria-controls="orchestration-pinned-list"
-              onClick={() => setPinnedSectionExpanded(!isPinnedSectionExpanded)}
-              className="min-w-0 flex-1 flex items-center justify-between gap-2 text-left text-[10px] font-semibold uppercase tracking-wider leading-4 text-text-tertiary transition-colors hover:text-text-primary focus-visible:text-text-primary"
-            >
-              <span className="truncate">Pinned</span>
-              <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
-                {isPinnedSectionExpanded ? (
-                  <ChevronDown className="h-3.5 w-3.5 text-current" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5 text-current" />
-                )}
-              </span>
-            </button>
-          </div>
+        <div role="group" aria-label="Pinned">
+          <SidebarSectionHeader
+            label="Pinned"
+            expanded={isPinnedSectionExpanded}
+            onToggle={() => setPinnedSectionExpanded(!isPinnedSectionExpanded)}
+            controls="orchestration-pinned-list"
+            testId="orchestration-pinned-section-header"
+          />
           {isPinnedSectionExpanded && (
             <div id="orchestration-pinned-list">
               {pinnedSessions.map(session => renderSessionRow(session, 'pinned'))}
@@ -773,42 +761,16 @@ export function OrchestrationSessionNav({
         </div>
       )}
       {sessionsVisible && <div className="contents" role="group" aria-label="Sessions">
-        <div data-testid="sessions-section-header" className="pane-sidebar-sessions-header group/section sticky top-0 bottom-8 z-30 mt-3 flex h-8 shrink-0 items-center justify-between gap-2 bg-surface-secondary pl-4 pr-3 py-1">
-          <button
-            type="button"
-            data-sidebar-item
-            aria-expanded={sectionExpanded}
-            aria-controls="orchestration-sessions-list"
-            onClick={() => setSectionExpanded(!sectionExpanded)}
-            className="min-w-0 flex-1 flex items-center justify-between gap-2 text-left text-[10px] font-semibold uppercase tracking-wider leading-4 text-text-tertiary transition-colors hover:text-text-primary focus-visible:text-text-primary"
-          >
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate">Sessions</span>
-              {availability === 'loading' && <LoadingStatus label="Loading Sessions" />}
-            </span>
-            <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
-              {sectionExpanded ? (
-                <ChevronDown className="h-3.5 w-3.5 text-current" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5 text-current" />
-              )}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-testid="new-orchestration-session"
-            aria-label="New Session"
-            title="New Session"
-            onClick={event => {
-              event.stopPropagation();
-              if (profiles) requestOpenNewSession();
-              else setShowCreate(true);
-            }}
-            className="needs-full-access inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <SidebarSectionHeader
+          label="Sessions"
+          status={availability === 'loading' && <LoadingStatus label="Loading Sessions" />}
+          expanded={sectionExpanded}
+          onToggle={() => setSectionExpanded(!sectionExpanded)}
+          controls="orchestration-sessions-list"
+          add={{ label: 'New Session', testId: 'new-orchestration-session', onClick: () => { if (profiles) requestOpenNewSession(); else setShowCreate(true); } }}
+          className="pane-sidebar-sessions-header sticky top-0 bottom-9 z-30"
+          testId="sessions-section-header"
+        />
         <div id="orchestration-sessions-list" hidden={!sectionExpanded}>
         {sessionError && (
           <div className="mx-3 mb-1 rounded border border-status-error/40 bg-status-error/10 px-2 py-1.5 text-[11px] text-text-primary" role="alert">
@@ -828,7 +790,7 @@ export function OrchestrationSessionNav({
           <p className="px-4 py-1 text-[11px] text-text-muted">Create a Session to keep intent and discussion together.</p>
         )}
         {availability === 'ready' && activeSessions.length === 0 && chosenGroupName && <EmptyGroupNote name={chosenGroupName} />}
-        {activeSessions.map(session => renderSessionRow(session, 'sessions'))}
+        {restSessions.map(session => renderSessionRow(session, 'sessions'))}
         </div>
       </div>}
       {sessionsVisible && <SnoozedSection sessions={snoozedSessions} profiles={profiles} onOpen={sessionId => void openSession(sessionId)} onContextMenu={handleSessionContextMenu} />}
@@ -973,14 +935,7 @@ function SessionContextMenu({ menu, onClose: closeMenu, onArchive, onPin, onMove
             <span className="flex w-full items-center gap-2"><Moon className="h-4 w-4" />Snooze…<kbd className="ml-auto text-[11px] text-text-tertiary">H</kbd></span>
           </PopoverButton>
         )}
-        <PopoverButton role="menuitem" onClick={() => {
-          // The sheet gives focus back to whatever had it: the row, not this closing item.
-          menu?.returnFocusTo?.focus();
-          if (menu) useTriggerSheet.getState().open({ sessionId: menu.sessionId, triggerId: null, editing: true });
-          onClose();
-        }}>
-          <span className="flex items-center gap-2"><Zap className="h-4 w-4" />New Trigger…</span>
-        </PopoverButton>
+        {menuSession && <TriggerMenuItem session={menuSession} onClose={() => { menu?.returnFocusTo?.focus(); onClose(); }} />}
         <PopoverButton role="menuitem" onClick={() => {
           if (!menu) return;
           setRenaming(menu); setName(menu.sessionName); setError(null); onClose();
@@ -998,6 +953,7 @@ function SessionContextMenu({ menu, onClose: closeMenu, onArchive, onPin, onMove
           menu.returnFocusTo?.focus();
           setSwitching({ sessionName: menu.sessionName, preview }); onClose();
         }} onClose={() => { menu?.returnFocusTo?.focus(); onClose(); }} />
+        {menuSession && <SessionAccountMenuItem session={menuSession} onClose={onClose} />}
         <PopoverButton
           role="menuitem"
           // Focusable while unavailable, so arrow keys reach it and its reason is announced.

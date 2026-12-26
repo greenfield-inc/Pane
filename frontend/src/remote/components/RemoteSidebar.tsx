@@ -205,7 +205,7 @@ export const RemoteSidebar = memo(function RemoteSidebar({
                 </span>
               )}
             </span>
-            <SessionApprovalsCount sessionId={session.id} collapseWhenEmpty otherwise={paused ? null : <SessionActivitySummary session={session} paneIds={paneIds} />} />
+            <SessionApprovalsCount sessionId={session.id} otherwise={paused ? null : <SessionActivitySummary session={session} paneIds={paneIds} />} />
           </button>
           <span className="flex shrink-0 items-center gap-0.5 py-1.5 md:py-2">
             <button

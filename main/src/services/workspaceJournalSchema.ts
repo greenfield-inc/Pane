@@ -90,6 +90,7 @@ export const workspaceEntrySchema: BoundarySchema<RunpaneWorkspaceEntry> = bound
   source: boundary.enumeration('agent', 'exit', 'session', 'github'),
   reason: boundary.optional(boundary.nullable(boundary.string)),
   settledMs: boundary.optional(boundary.number),
+  worked: boundary.optional(boundary.literal(true)),
   idleMs: boundary.optional(boundary.number),
   idleCount: boundary.optional(boundary.number),
   heldInput: boundary.optional(boundary.string),

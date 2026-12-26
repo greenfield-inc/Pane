@@ -70,6 +70,8 @@ export interface PanelContainerProps {
   isActive: boolean;
   isMainRepo?: boolean;
   autoFocus?: boolean;
+  /** The approval card this draws the tab in (`useTabInCard`); absent in the tab's own place. */
+  card?: symbol;
 }
 
 export interface TerminalPanelProps {

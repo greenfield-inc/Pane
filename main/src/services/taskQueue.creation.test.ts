@@ -414,6 +414,28 @@ describe('pane creation name reuse', () => {
     expect((await pending).sessionId).toBe(reportedId);
   });
 
+  it('waits for a checkout that takes minutes, when its caller sets no timeout', async () => {
+    let checkedOut: () => void = () => {};
+    const resolved = { worktreePath: '/tmp/slow', baseCommit: undefined, baseBranch: 'main' };
+    vi.spyOn(WorktreeManager.prototype, 'resolveWorkingDirectory')
+      .mockImplementation(() => new Promise(resolve => { checkedOut = () => resolve(resolved); }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const settled = vi.fn();
+      const pending = queue.createSessionAndWait({
+        projectId: project.id, worktreeTemplate: 'Slow', prompt: '', toolType: 'none', baseBranch: 'main',
+      });
+      void pending.then(settled, settled);
+      await vi.advanceTimersByTimeAsync(9 * 60_000);
+      expect(settled).not.toHaveBeenCalled();
+      vi.useRealTimers();
+      await vi.waitFor(() => { checkedOut(); expect(settled).toHaveBeenCalled(); });
+      expect(database.getSession((await pending).sessionId)?.name).toBe('Slow');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('hands over a creation that outlasts the wait, and still says which Pane it made', async () => {
     withoutCheckout();
     const createSession = queueOptions.sessionManager.createSession.bind(queueOptions.sessionManager);

@@ -44,7 +44,7 @@ function stateOf(panel: ToolPanel): TerminalPanelState {
 function createTerminal() {
   let onData: (data: string) => void = () => undefined;
   const terminal = {
-    panelId: 'lead', sessionId: 's', agentType: 'claude' as const, launchCwd: '/sessions/s',
+    panelId: 'lead', sessionId: 's', agentType: 'claude' as const, launchCwd: '/sessions/s', accounts: { ids: {}, env: {} },
     pty: {
       onData: (listener: typeof onData) => { onData = listener; },
       onExit: () => undefined,

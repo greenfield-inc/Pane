@@ -202,9 +202,10 @@ export const SESSION_MOVE_TARGET_CHANNELS = {
 /** The error code a tab answers with while its Session moves. */
 export const ERR_SESSION_MOVING = 'ERR_SESSION_MOVING';
 
-/** What a tab stopped for a move says when something sends to it or tries to start it. */
-export function sessionMovingError(mark: { machine?: string; arriving?: boolean }): PaneError {
+/** What a tab stopped for a move says when something sends to it or tries to start it; `moved` once the move is done. */
+export function sessionMovingError(mark: { machine?: string; arriving?: boolean }, moved = false): PaneError {
   const machine = mark.machine ?? 'another machine';
+  if (moved) return new PaneError(ERR_SESSION_MOVING, `This tab's Session moved to ${machine}, so it takes no messages here. Nothing was sent or started.`, `Open the Session on ${machine}.`);
   return mark.arriving
     ? new PaneError(ERR_SESSION_MOVING, `This tab's Session is arriving from ${machine} and hasn't started here yet, so nothing was sent or started.`, 'Wait for the move to finish; the tab starts on its own.')
     : new PaneError(ERR_SESSION_MOVING, `This tab's Session is moving to ${machine}, so it takes no messages until the move is done. Nothing was sent or started.`, `Open the Session on ${machine} once the move finishes, or cancel the move to keep it here.`);

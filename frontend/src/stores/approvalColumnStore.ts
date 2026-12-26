@@ -10,7 +10,7 @@ export type ApprovalSurface = `session:${string}` | `todo:${number}` | `session-
 
 interface OpenApproval {
   itemId: string;
-  /** The column's tab: `qa`, `summary`, `origin` or a link's key. */
+  /** The column's tab: `qa`, `summary` or a link's key. */
   tab: string;
   /** Another approval opened in place from a link: Back returns to `itemId`. */
   nested?: string;
@@ -28,6 +28,9 @@ interface ApprovalColumnState {
    */
   advanced: Partial<Record<ApprovalSurface, string>>;
   noteAdvanced(surface: ApprovalSurface, itemId: string | null): void;
+  /** The reply last seen on each card (its `readyAgain`): another card's column offers one not seen yet. */
+  seenReplies: Record<string, number>;
+  noteReplySeen(itemId: string, at: number): void;
   /** Cards dismissed from a chat's dock (Q-389): chat → item id → the `dockKey` it was dismissed at. */
   docked: Record<string, Record<string, string>>;
   dismissDocked(chat: string, itemId: string, key: string): void;
@@ -66,6 +69,8 @@ export const useApprovalColumnStore = create<ApprovalColumnState>((set) => ({
     else delete advanced[surface];
     return { advanced };
   }),
+  seenReplies: {},
+  noteReplySeen: (itemId, at) => set((state) => (state.seenReplies[itemId] === at ? state : { seenReplies: { ...state.seenReplies, [itemId]: at } })),
   docked: {},
   dismissDocked: (chat, itemId, key) => set((state) => ({ docked: { ...state.docked, [chat]: { ...state.docked[chat], [itemId]: key } } })),
   statusDismissed: {},

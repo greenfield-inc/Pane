@@ -1,4 +1,3 @@
-import { create } from 'zustand';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { usePanelStore } from '../../stores/panelStore';
@@ -40,8 +39,6 @@ interface ReturnPlace {
   scroll: ScrollMark[];
   /** The browser page's own scroll, read from the guest. */
   page: { x: number; y: number } | null;
-  /** Short words for the back hint: the Pane or Session name and the tab. */
-  label: string | null;
   /** The sidebar row the cursor was on (its `data-sidebar-key`), found again after a re-render. */
   sidebarKey: string | null;
 }
@@ -84,9 +81,6 @@ function bringBack(fronts: readonly FrontTab[]): boolean {
 
 let pendingReturn: ReturnPlace | null = null;
 let returnSessionId: string | undefined;
-
-/** What the Approvals title bar names as "back" (D-239). */
-export const useApprovalsBackStore = create<{ label: string | null }>(() => ({ label: null }));
 
 function childPath(root: Element, target: Element): number[] | null {
   const path: number[] = [];
@@ -168,9 +162,6 @@ function captureReturnPlace(): CapturedReturn {
       return path ? [{ path, top: element.scrollTop, left: element.scrollLeft }] : [];
     })
     : [];
-  const tabLabel = tabPanel ? document.getElementById(tabPanel.getAttribute('aria-labelledby') ?? '')?.getAttribute('aria-label') ?? null : null;
-  const where = document.querySelector('[data-testid="window-title-bar-label"]')?.textContent?.trim() ?? null;
-  const label = [where?.split('·').pop()?.trim() || where, tabLabel].filter(Boolean).join(' · ') || null;
   const place: ReturnPlace = {
     groupId: group?.getAttribute('data-panel-group-id') ?? null,
     tabPanelId: tabPanel?.id ?? null,
@@ -179,7 +170,6 @@ function captureReturnPlace(): CapturedReturn {
     focusKind: focusKindOf(active),
     scroll,
     page: null,
-    label,
     sidebarKey: active?.closest('[data-sidebar-key]')?.getAttribute('data-sidebar-key') ?? null,
   };
   const guest = tabPanel?.querySelector('webview') ?? null;
@@ -271,7 +261,6 @@ export function openApprovals(itemId?: string): void {
     // Read the place before the view changes; the guest page's scroll arrives a moment later.
     const { place, page } = captureReturnPlace();
     pendingReturn = place;
-    useApprovalsBackStore.setState({ label: place.label });
     void page.then(scroll => { if (pendingReturn === place) place.page = scroll; });
   }
   navigation.navigateToNotify({ itemId, returnPaneId: useSessionStore.getState().activeSessionId });
@@ -294,7 +283,6 @@ export async function leaveApprovalsFor({ restorePlace = true }: { restorePlace?
   const sessionId = returnSessionId;
   pendingReturn = null;
   returnSessionId = undefined;
-  useApprovalsBackStore.setState({ label: null });
   const back = navigation.leaveApprovals();
   const sessions = useSessionStore.getState();
   // Selecting a worker's item shows its Pane; going back restores the Pane you were on.

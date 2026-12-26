@@ -1,4 +1,4 @@
-import { AppWindow, Copy, ExternalLink, FolderOpen, RotateCw, X } from 'lucide-react';
+import { AppWindow, Copy, ExternalLink, FolderOpen, RotateCw } from 'lucide-react';
 import { isTabLink, type NotifyLink } from '../../../../shared/types/notify';
 import type { DropdownItem } from '../ui/Dropdown';
 
@@ -24,24 +24,19 @@ export interface ApprovalTabMenuContext {
   revealLabel: string;
   /** Reloads the page this tab shows; only a page shown in the column has one. */
   refresh?: () => void;
-  /** Takes the tab off the column's tab bar; its reference opens it again. */
-  close?: () => void;
 }
 
 /**
  * A reference tab's right-click menu (T-153), like Pane's other tab menus: copy what it points
- * at, Refresh a page, open it outside Pane or in a Pane tab, then Close past a divider. A link to
- * another approval, or to a Pane tab, only closes.
+ * at, Refresh a page, open it outside Pane or in a Pane tab. A link to another approval, or to a
+ * Pane tab, has none.
  */
 export function approvalTabMenu(link: NotifyLink, context: ApprovalTabMenuContext, actions: ApprovalTabActions): DropdownItem[] {
   const items: DropdownItem[] = [];
   const { paneId } = context;
   const { openInPane, reveal, openExternal } = actions;
-  // A Pane tab has its own menu in its Pane; here it only closes.
-  if (isTabLink(link)) {
-    if (context.close) items.push({ id: 'close', label: 'Close tab', icon: X, onClick: context.close });
-    return items;
-  }
+  // A Pane tab has its own menu in its Pane.
+  if (isTabLink(link)) return items;
   if ('url' in link) {
     items.push({ id: 'copy', label: 'Copy URL', icon: Copy, onClick: () => actions.copy(link.url) });
     if (context.refresh) items.push({ id: 'refresh', label: 'Refresh', icon: RotateCw, onClick: context.refresh });
@@ -71,6 +66,5 @@ export function approvalTabMenu(link: NotifyLink, context: ApprovalTabMenuContex
       });
     }
   }
-  if (context.close) items.push({ id: 'close', label: 'Close tab', icon: X, separatorBefore: items.length > 0, onClick: context.close });
   return items;
 }

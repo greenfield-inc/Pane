@@ -31,6 +31,8 @@ const ENTER = '\r';
 // a newline. It takes about 15 ms plus 0.35 ms per character (measured on 0.172), so a bare Enter
 // goes no sooner than this after the text before it, with room to spare.
 const enterAfterTextMs = (length: number) => Math.min(30 + length / 2, 2_000);
+/** Each takes where to type, then the keys. */
+const INPUT_CHANNELS: ReadonlySet<string> = new Set(['terminal:input', 'panels:send-terminal-input', 'accounts:sign-in-type', 'accounts:own:sign-in-type']);
 const inputSchema = boundary.object({ panelId: boundary.nonEmptyString, data: boundary.string });
 
 /** Serializes remote input per terminal, batching only while a request is in flight. */
@@ -46,7 +48,7 @@ export class RemoteInputQueue<Result> {
   ) {}
 
   invoke(channel: string, args: unknown[]): Promise<Result> {
-    if (channel !== 'terminal:input' && channel !== 'panels:send-terminal-input') {
+    if (!INPUT_CHANNELS.has(channel)) {
       return this.send(channel, args);
     }
     const { panelId, data } = decodeBoundary({ panelId: args[0], data: args[1] }, inputSchema);

@@ -55,9 +55,10 @@ export function ShortcutsSettings({ persistence, platform, onDirtyChange, onShow
     overridesRaw: overridesDraft,
     terminalShortcuts: shortcuts,
     customCommands,
+    sessionGroupsEnabled: config.sessionGroupsEnabled,
     environment: resolveShortcutEnvironment(projectEnvironment, platform),
     keyPlatform: rendererKeyPlatform(),
-  }), [overridesDraft, shortcuts, customCommands, projectEnvironment, platform]);
+  }), [overridesDraft, shortcuts, customCommands, config.sessionGroupsEnabled, projectEnvironment, platform]);
   const conflicted = shortcutMap.conflicts.length > 0;
   const snippetConflicts = new Set(
     shortcutMap.rows.flatMap((row) => row.origin === 'snippet' && row.conflicts.length > 0 ? [row.id] : []),

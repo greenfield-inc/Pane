@@ -404,7 +404,7 @@ shell tab, `--source user`) gets no reply line.
 - **Decidable on its own**: the person reads it in Approvals and may never have seen your Session. Name each item by what it is, not only its id or number ("staging's access to production Spanner", not "item 141"). Give the current state, what each option does and the risk of waiting. Name the system or document it changes, and link the source.
 - **Title**: what you need, about 80 to 100 characters on one line. Pane refuses a title over 160 characters or with a line break.
 - **Subtitle** (`--context`, or `why` in `needs_you`): one or two sentences on why it matters, up to 240 characters. It shows under the title everywhere and opens the Explainer.
-- **Options**: 2 to 4, each with a consequence (`detail`), and exactly one recommended. Several questions go in `--questions` (in `needs_you`, one entry each); each gets its own buttons. Pane refuses two recommended options in one question.
+- **Options**: 2 to 4, each with a consequence (`detail`), and exactly one recommended. Several questions go in `--questions` (in `needs_you`, one entry each); each gets its own buttons. Pane refuses two recommended options in one question. An option can carry a picture of it, `"image": "<path to an image file>"`, shown beside it and opened full screen: use one when the choice is about how something looks.
 - **An option that needs the person's words**, such as "Change something": name it by what it does, and say in its `detail` that it needs their words and what happens to the work meanwhile ("Nothing goes out. Say what to change in the reply."). The person types the words in the card's reply box, and they come back as the reply's text with the pick. The pick can also come back alone: then ask what to change.
 - **Phone text**: on a card that waits (not `ui info`), phones, widgets, the Watch and the Live Activity show a headline, a subhead and a word per button in place of the title, subtitle and labels. Give a headline (`--headline`, up to 40 characters: what you need, starting with the verb), a subhead (`--subhead`, up to 80: why, in plain words) and a button word on each choice whose label is longer (`short`, up to 12). In `needs_you` they are `"compact": {"headline": "…", "subhead": "…"}` and an option written as `{"label": "…", "short": "…"}`. Never put a Q-number, #123, a commit hash, a file path or a secret in them: they show on a locked phone. Pane refuses one that is empty, past its limit or with a line break, and a word that is another choice's word or label; without them it cuts the text down from the title and warns.
 - **References**: files, PRs, pages and other approvals (`{"label":"Q-12","approval":"<id|Q-n>"}`) in `--links` (`files` in `needs_you`), never bare paths in the text. A Pane tab the person must act in (a sign-in page, a prompt in a terminal) is linked as `{"label":"Sign-in tab","panel":"<panel-id>"}` and opens beside the card, so they never hunt for it; a worker names it with `runpane report --state blocked --act-in <panel-id>`, which shows it as the main action on the card (in `needs_you.files`, write the tab as its `pane://open?pane=…&panel=…` link). Use `path` for local files and `url` only for http(s) pages: `--links '[{"label":"Mock-ups","path":"/abs/path/index.html"},{"label":"PR #1611","url":"https://github.com/org/repo/pull/1611"}]'`. A file the title, subtitle or an option names but no link opens is attached for you, and a card naming a file that isn't there is refused. Attach what the person reviews: PRs, HTML pages, mock-ups and screenshots. Leave agent-facing files (Markdown briefs, status JSON, logs, handoff notes, review findings) off unless the person needs one for this decision.
@@ -419,8 +419,10 @@ shell tab, `--source user`) gets no reply line.
 
 ### Replies
 
-- Pane records a typed reply as the answer once its reader gets it. The answered card takes no more replies: when you misread a reply, the person corrects it in your tab.
+- Pane records a typed reply as the answer once its reader gets it, unless the line carries a command in brackets (below). The answered card takes no more replies: when you misread a reply, the person corrects it in your tab.
 - When the reply asks a question instead: find out, then `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links`. That reopens the card, which shows "Updated · ready again" and waits for the answer. Don't post a second card.
+- A `comment:` line (or a result with `comment: true`) is not an answer. The card stays open and the person is waiting for your reply: run `runpane notify --update <id|Q-n> --what-changed "<your answer>"`, adding `--choices`, `--context` or `--links` only if they change.
+- A `reply:` line with a command in brackets was submitted with words, and the person moved on. Act on it, then run its `--took`; or reply with its `--update`, and the card goes back to them. When it says not to act on the pick (a merge, a release, a payment, a card posted with `--hard-to-undo`), reply first: they submit again.
 <!-- approvals-rules:end -->
 
 ## What waits on the person: Approvals
@@ -594,8 +596,11 @@ the lid or choosing Sleep still does.
 ## Show pages beside the person
 
 ```sh
-runpane panels open --url file://<absolute path> --title <short name> --split --source agent --yes --json
+runpane panels open --url file://<absolute path> --title <short name> --source agent --yes --json
 ```
+
+When the person asks for a document, page or file, open it beside the chat as
+soon as it is ready; don't only link it. Never pass `--tab` for these.
 
 `--url` takes http, https and file URLs, and HTML and images render. `--file
 <path>` opens a file from the Pane's worktree in an editor tab. The tab opens
@@ -604,9 +609,8 @@ beside the conversation in the calling Pane (or Session) unless you pass
 
 In a Session, keep one status document at `session/index.html` in the Session
 folder: the Session's Overview in the right sidebar has it behind Show status page, so don't open it. Link plans, PRs,
-mock-ups and reports from it rather than opening each one. Open another page only when the person
-needs to look at it now, and close it once that's done (see Keep the Session
-tidy below).
+mock-ups and reports from it, and don't open the ones the person didn't ask for.
+Close a page once they're done with it (see Keep the Session tidy below).
 
 ## Shared checkout and ports
 
@@ -762,11 +766,9 @@ dry run and offer it.
 Keep one status document for this Session at `session/index.html` in the
 Session folder, and update it in place. The Session's Overview in the right sidebar has it
 behind Show status page, so never open it as a tab. Link plans, PRs, mock-ups, reports and other
-pages from it instead of opening each one. Open a page beside the person only
-when they need to look at it now: a question's files, a PR waiting for their
-look, a visual tweak (`runpane panels open --url file://<path> --source agent
---yes --json`; reopening the same URL reuses its tab). Close it once that's
-done. When Approvals is on, a question's files go on its card as links.
+pages from it. Open only the ones the person asked for, as soon as they are ready
+(see Show pages beside the person above), and close each once they're done with
+it. When Approvals is on, a question's files go on its card as links.
 
 Close a tab you opened (`runpane panels close --panel <id> --yes --json`;
 `--dry-run` checks without closing) once it no longer matters:

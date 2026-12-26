@@ -1,5 +1,6 @@
 import type { ReadOnlyMark } from './accessLevel';
 import type { JsonObject, JsonValue } from '../validation/boundaryDecoder';
+import type { AccountAction } from './agentAccounts';
 import type { TodoAction, TodoCreateInput } from './todos';
 import type { NotifyRemoteCommand } from './notify';
 import type { OrchestrationSessionCreateInput, OrchestrationSessionProfileReloadRequest, OrchestrationSessionProfileSwitchRequest } from './orchestrationSession';
@@ -80,10 +81,14 @@ export const MACHINE_READ_CHANNELS = [
   'notify:summary-page',
   // The original of an image an approval's page shows shrunk to send (D-680).
   'notify:page-image',
+  // Another local page a link in an approval's page names; nothing on the host changes.
+  'notify:linked-page',
   'panels:agent-statuses',
   'orchestration-sessions:activity-list',
   // Host snapshots (T-116): the owner's other machines keep each chat Session ready ahead of opening.
   'orchestration-sessions:snapshots',
+  // A trigger's next runs and time zone there; it changes nothing.
+  'orchestration-sessions:preview-schedule',
   // One Session's view, tabs, layout and newest 200 messages, read-only (T-87): the arrow keys show a
   // Session the mirror lacks, and fill a mirrored one's full window behind its first paint (T-116 PR 6).
   'orchestration-sessions:peek',
@@ -100,16 +105,22 @@ export const MACHINE_READ_CHANNELS = [
   'resource-monitor:machine-relief',
   'resource-monitor:machine-cleanup-history',
   'resource-monitor:machine-apps',
+  // The owner's Claude and ChatGPT accounts there, and what is left of each, for New Session. It refuses a teammate.
+  'accounts:list',
+  'accounts:status',
+  // The same with who each is signed in as, for Settings > Accounts. That computer answers only its owner's own computers.
+  'accounts:own:list',
+  'accounts:own:status',
   // Usage & Limits: one machine's usage report, accounts and provider limits.
   'usage:get-report',
 ] as const;
 export type MachineReadChannel = typeof MACHINE_READ_CHANNELS[number];
 
 /**
- * Reads that copy a chat's content ahead of opening it (T-116 PR 6): served only from the person's own
- * machines (`MachineState.mine`), as the mirror is. A teammate's machine is refused before anything is sent.
+ * Reads that copy a chat's content ahead of opening it (T-116 PR 6), or name the person's accounts: served only from
+ * the person's own machines (`MachineState.mine`), as the mirror is. A teammate's machine is refused before anything is sent.
  */
-export const OWNER_ONLY_MACHINE_READS: ReadonlySet<string> = new Set<MachineReadChannel>(['orchestration-sessions:peek', 'chat-tab:history']);
+export const OWNER_ONLY_MACHINE_READS: ReadonlySet<string> = new Set<MachineReadChannel>(['orchestration-sessions:peek', 'chat-tab:history', 'accounts:own:list', 'accounts:own:status']);
 
 /** The events forwarded on `machines:event`: lists, statuses, permissions, Notify and settings, never terminal output. */
 export const MACHINE_EVENT_CHANNELS = [
@@ -137,6 +148,8 @@ export const MACHINE_EVENT_CHANNELS = [
   // A profile changed there (a save, or one that arrived), so this desktop syncs again (T-63 PR 6).
   'profiles:changed',
   'workspace:entry',
+  // Its Claude and ChatGPT accounts changed; carries nothing.
+  'accounts:changed',
   'resource-monitor:machine-health-changed',
   'resource-monitor:machine-inventory-changed',
 ] as const;
@@ -181,7 +194,9 @@ export type MachineCommand =
   | { type: 'machine-health'; action: MachineHealthAction; request: object }
   /** To-dos (D-409): the person's action on that machine's to-do (Stop, Resume, Start anyway…), or a new to-do there. */
   | { type: 'todo-act'; action: TodoAction }
-  | { type: 'todo-create'; input: TodoCreateInput };
+  | { type: 'todo-create'; input: TodoCreateInput }
+  /** Settings › Accounts on one of the person's own machines (`accounts:own:<action>` there); any other is refused before anything is sent. */
+  | { type: 'account'; action: AccountAction; request: JsonObject };
 
 /** What All machines can do to a Session's snooze and triggers on another machine; each is `orchestration-sessions:<action>` there. */
 export const SESSION_TIMER_ACTIONS = ['snooze', 'wake', 'save-trigger', 'delete-trigger', 'run-trigger', 'see-trigger'] as const;

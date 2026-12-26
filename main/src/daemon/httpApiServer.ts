@@ -29,7 +29,7 @@ import { isPaneDaemonEventChannel } from './server';
 import { readingMachines } from './readingMachines';
 import { remoteEventStreams } from './remoteEventStreams';
 import { getRemoteScreenHost } from '../services/remoteScreen/remoteScreenHost';
-import { REMOTE_SCREEN_COMMANDS, REMOTE_SCREEN_PATH } from '../../../shared/types/remoteScreen';
+import { fromComputerSchema, REMOTE_SCREEN_COMMANDS, REMOTE_SCREEN_PATH } from '../../../shared/types/remoteScreen';
 import { mayInvoke, mayReceive, readableEvent, readableResult, readOnlyAnswer, readOnlyRefusal, type CallerAccess } from './accessLevel';
 import {
   glassesKeyInput, glassesSubmitInput,
@@ -380,9 +380,7 @@ export class PaneRemoteHttpApiServer {
   private voiceDeepgramWss: WebSocketServer | null = null;
   private portStreamWss: WebSocketServer | null = null;
   /** Open port and glasses voice streams and who opened them; each one closes when its caller loses access. */
-  private readonly admittedSockets = new Map<WebSocket, AdmittedIdentity>();
-  /** Who each unused screen ticket was given to, so the stream it opens closes when they lose access. */
-  private readonly screenTicketOwners = new Map<string, AdmittedIdentity>();
+  private readonly admittedSockets = new Map<WebSocket, { remoteClientId: string | null; allowed: () => boolean }>();
   private admittedSocketCheckTimer: NodeJS.Timeout | null = null;
   private readonly eventClients = new Map<string, ConnectedRemoteEventClient>();
   /** Per remote client/runtime visibility map: clientPrefix -> viewerId -> visible panel IDs. */
@@ -500,7 +498,7 @@ export class PaneRemoteHttpApiServer {
     }
 
     const streams = [...this.admittedSockets.entries()]
-      .filter(([, identity]) => !clientIdSet || (identity.remoteClientId !== null && clientIdSet.has(identity.remoteClientId)))
+      .filter(([, { remoteClientId }]) => !clientIdSet || (remoteClientId !== null && clientIdSet.has(remoteClientId)))
       .map(([stream]) => stream);
     for (const stream of streams) {
       stream.terminate();
@@ -706,7 +704,7 @@ export class PaneRemoteHttpApiServer {
     const glassesClient = glasses?.client;
     const identity = glassesClient ? glassesIdentity(glassesClient) : auth?.ok ? this.admittedIdentity(request, auth, url) : null;
     wss.handleUpgrade(request, socket, head, (client) => {
-      if (identity) this.trackAdmittedSocket(client, identity);
+      if (identity) this.trackAdmittedSocket(client, identity.remoteClientId, () => this.isStillAdmitted(identity));
       relayDeepgramLive(client, deepgramApiKey, { endpoint: this.deepgramListenEndpoint, language: dictationLanguageOf(config) });
     });
   }
@@ -764,7 +762,7 @@ export class PaneRemoteHttpApiServer {
     }
     const identity = this.admittedIdentity(request, auth, url);
     wss.handleUpgrade(request, socket, head, (client) => {
-      this.trackAdmittedSocket(client, identity);
+      this.trackAdmittedSocket(client, identity.remoteClientId, () => this.isStillAdmitted(identity));
       // By name, so a service on either IPv4 or IPv6 loopback answers.
       const upstream = net.connect({ host: 'localhost', port });
       const stream = createWebSocketStream(client);
@@ -777,55 +775,71 @@ export class PaneRemoteHttpApiServer {
   }
 
   /**
-   * A phone's screen stream. The WebSocket carries a single-use ticket from `remote-screen:open`
-   * instead of the phone's token, which a web view can't put in a header.
+   * The screen stream. The WebSocket carries a single-use ticket from `remote-screen:open` instead
+   * of the device's token, which a phone's web view can't put in a header.
    */
   private handleScreenUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, url: URL): void {
     const ticket = url.searchParams.get('ticket');
-    const owner = ticket ? this.screenTicketOwners.get(ticket) : undefined;
-    if (ticket) this.screenTicketOwners.delete(ticket);
     const host = getRemoteScreenHost();
-    const phone = host?.redeem(ticket);
+    const device = host?.redeem(ticket);
     const wss = this.portStreamWss;
-    if (!host || !phone || !owner || !wss || !this.isStillAdmitted(owner)) {
-      writeRawHttpError(socket, 403, 'This screen link is used or too old. Open the screen again from the phone.', 'ERR_REMOTE_SCREEN_TICKET');
+    if (!host || !device || !wss) {
+      writeRawHttpError(socket, 403, 'This screen link is used or too old. Open the screen again.', 'ERR_REMOTE_SCREEN_TICKET');
       return;
     }
     wss.handleUpgrade(request, socket, head, (client) => {
-      this.trackAdmittedSocket(client, owner);
-      host.attach(client, phone);
+      this.trackAdmittedSocket(client, device.id, device.allowed);
+      host.attach(client, device);
     });
   }
 
-  /** `remote-screen:open`: a phone with full access gets a ticket for its screen stream. */
-  private async openRemoteScreen(request: IncomingMessage, response: ServerResponse, auth: Extract<RemoteRequestAuthResult, { ok: true }>): Promise<void> {
+  /**
+   * `remote-screen:open`: a phone, or the person's own linked computer, with full access gets a ticket for
+   * its screen stream. `remote-screen:check` has the same callers and gives none.
+   */
+  private async openRemoteScreen(request: IncomingMessage, response: ServerResponse, auth: Extract<RemoteRequestAuthResult, { ok: true }>, invoked: RemoteInvokeRequest): Promise<void> {
     const host = getRemoteScreenHost();
     // 409, not 403: clients take a 403 on /invoke to mean their sign-in was rejected.
     if (accessOf(auth) !== 'full') {
       this.writeJson(response, 409, { ok: false, error: readOnlyRefusal('this computer\'s screen') } satisfies RemoteInvokeErrorPayload);
       return;
     }
-    // Only a phone paired with its own token: not a linked computer, glasses, or a caller with no client record
+    // Only a device with its own token, a phone or a linked computer: not glasses, or a caller with no client record
     // (the Tailscale workspace listener admits other computers and, with tailnet visibility, other people).
-    if (!auth.client || auth.client.kind !== undefined) {
-      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_PHONES_ONLY', message: 'Only a phone shows this computer\'s screen; a linked computer can\'t.', next: 'Open it from the Pane app on your phone.' } } satisfies RemoteInvokeErrorPayload);
+    // Pane on a computer says so itself, since a link made with a connection code doesn't.
+    const computer = auth.client?.kind === 'computer' || decodeOptionalBoundary(invoked.args[0], fromComputerSchema) !== undefined;
+    if (!auth.client || auth.client.kind === 'glasses') {
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_PHONES_ONLY', message: 'Only your phone or your own linked computer shows this computer\'s screen.', next: 'Open it from Pane on one of them.' } } satisfies RemoteInvokeErrorPayload);
+      return;
+    }
+    // A linked computer must be the person's own: someone else's, or one nobody marked, never sees the screen.
+    if (computer && this.ownerOf(request, auth) !== 'own') {
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_NOT_YOURS', message: 'This computer doesn\'t know the one asking as its owner\'s, so its screen stays closed.', next: 'On this computer, open Settings › Remote Access › Computers, expand the one asking and turn on This is my computer. If it isn\'t listed, link the two computers again there.' } } satisfies RemoteInvokeErrorPayload);
+      return;
+    }
+    // runpane and the MCP name the agent they call for; the screen is for the person.
+    if (invoked.caller) {
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_AGENT', message: 'An agent can\'t open a computer\'s screen.', next: 'Ask the person to open it from the plus menu in Pane.' } } satisfies RemoteInvokeErrorPayload);
       return;
     }
     if (!host) {
-      this.writeJson(response, 200, { ok: true, result: { ok: false, reason: 'unsupported', message: 'Showing this computer’s screen on a phone works on a Mac for now.' } } satisfies RemoteInvokeSuccessPayload);
+      this.writeJson(response, 200, { ok: true, result: { ok: false, reason: 'unsupported', message: 'Showing this computer’s screen on another device works on a Mac for now.' } } satisfies RemoteInvokeSuccessPayload);
       return;
     }
-    if (!host.enabled) {
-      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_OFF', message: 'Using this Mac from a phone is turned off on it.', next: 'On the Mac, turn on Settings › Advanced › Use this Mac from your phone.' } } satisfies RemoteInvokeErrorPayload);
+    const kind = computer ? 'computer' : 'phone';
+    if (!host.enabledFor(kind)) {
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_OFF', message: `Using this Mac from ${computer ? 'another computer' : 'a phone'} is turned off on it.`, next: `On the Mac, turn on Settings › Advanced › Use this Mac from your ${computer ? 'other computers' : 'phone'}.` } } satisfies RemoteInvokeErrorPayload);
       return;
     }
-    const result = await host.open(auth.client.label ?? 'Your phone');
-    if (result.ok) {
-      const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
-      this.screenTicketOwners.set(result.ticket, this.admittedIdentity(request, auth, url));
-      // An unused ticket is forgotten with the host's own (30 s).
-      setTimeout(() => this.screenTicketOwners.delete(result.ticket), 60_000).unref();
+    if (invoked.channel === REMOTE_SCREEN_COMMANDS.check) {
+      this.writeJson(response, 200, { ok: true, result: await host.check() } satisfies RemoteInvokeSuccessPayload);
+      return;
     }
+    const { id, tokenHash, label } = auth.client;
+    const identity = this.admittedIdentity(request, auth, new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`));
+    // Asked again when the ticket is used, when a setting changes and on each heartbeat.
+    const allowed = () => this.isStillAdmitted(identity) && this.hasClient(id, tokenHash) && (!computer || this.ownerOf(request, auth) === 'own');
+    const result = await host.open({ id, label: label ?? (computer ? 'Your computer' : 'Your phone'), kind, allowed });
     this.writeJson(response, 200, { ok: true, result } satisfies RemoteInvokeSuccessPayload);
   }
 
@@ -854,11 +868,11 @@ export class PaneRemoteHttpApiServer {
    * A removed pairing code, narrower visibility, a new password, a revoked glasses device or a
    * removed glasses origin closes the socket within one heartbeat.
    */
-  private trackAdmittedSocket(client: WebSocket, identity: AdmittedIdentity): void {
-    this.admittedSockets.set(client, identity);
+  private trackAdmittedSocket(client: WebSocket, remoteClientId: string | null, allowed: () => boolean): void {
+    this.admittedSockets.set(client, { remoteClientId, allowed });
     this.admittedSocketCheckTimer ??= setInterval(() => {
       for (const [stream, admitted] of this.admittedSockets) {
-        if (!this.isStillAdmitted(admitted)) stream.terminate();
+        if (!admitted.allowed()) stream.terminate();
       }
     }, this.heartbeatIntervalMs);
     this.admittedSocketCheckTimer.unref?.();
@@ -1092,8 +1106,8 @@ export class PaneRemoteHttpApiServer {
       this.writeJson(response, auth.statusCode, auth);
       return;
     }
-    if (invokeRequest.channel === REMOTE_SCREEN_COMMANDS.open) {
-      await this.openRemoteScreen(request, response, auth);
+    if (invokeRequest.channel === REMOTE_SCREEN_COMMANDS.open || invokeRequest.channel === REMOTE_SCREEN_COMMANDS.check) {
+      await this.openRemoteScreen(request, response, auth, invokeRequest);
       return;
     }
     // A computer linked with full access (QR pairing) is the owner's own device, so it runs machine commands as
@@ -2015,7 +2029,7 @@ export class PaneRemoteHttpApiServer {
         'Sign in to Tailscale as this computer\'s owner, or keep your notes on your own computer.',
       );
     }
-    if (invokeRequest.channel.startsWith('notify:switch:') || invokeRequest.channel.startsWith('experimental:switches:')) return this.notifySwitchArgs(args, auth, request);
+    if (invokeRequest.channel.startsWith('notify:switch:') || invokeRequest.channel.startsWith('experimental:switches:') || invokeRequest.channel.startsWith('accounts:names:')) return this.notifySwitchArgs(args, auth, request);
     // Secret leases take the same owner-only, paired-device gate as key sharing.
     if (invokeRequest.channel === GLASSES_COMMANDS.createPairingSecret) {
       // Server-owned: the paired device the glasses will go with, or none for the owner's own Tailscale login.

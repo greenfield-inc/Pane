@@ -1,8 +1,11 @@
 import { Suspense, lazy, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import type { BrowserPanelState, ToolPanel } from '../../../../../shared/types/panels';
+import { useCardTabStore } from '../../../stores/cardTabStore';
+import { useHotkeyStore } from '../../../stores/hotkeyStore';
 import { usePanelStore } from '../../../stores/panelStore';
 import { panelApi } from '../../../services/panelApi';
 import { PanelErrorBoundary } from '../PanelErrorBoundary';
+import { useMainAreaHost } from '../../createNew/mainAreaHostStore';
 import { drawnFromHost, mountsThisComputersTabs, reportShownTabs, type WatchedTab } from './browserWatch';
 import { StreamedBrowserPanel } from './stream/StreamedBrowserPanel';
 import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';
@@ -54,6 +57,8 @@ function setInertUnder(id: string | null): void {
   const slot = slots.get(panelId)?.element;
   if (page && slot) inertUnder = { id, undo: inertBackground(page, slot) };
 }
+/** A page in an approval card: over the card, which can lie over a split at z-30 (SplitApprovalOverlay). */
+const CARD_PAGE_Z_INDEX = 31;
 /** The tab this render draws expanded, if any. */
 interface DrawnExpanded { expanded: string | null }
 /** How long an expanded tab may take to come into view (its tab is selected first) before it collapses. */
@@ -94,6 +99,7 @@ export function BrowserSlot({ panel, isActive }: { panel: ToolPanel; isActive: b
 export const BrowserLayer = memo(function BrowserLayer() {
   useSyncExternalStore(subscribe, () => version);
   const panelsBySession = usePanelStore(state => state.panels);
+  const inCards = useCardTabStore(state => state.cards);
   const [, relayout] = useState(0);
   // On a desktop showing another computer's Pane, tabs stream from that computer (S3).
   const runtime = useRemoteRuntimeState();
@@ -106,6 +112,10 @@ export const BrowserLayer = memo(function BrowserLayer() {
   // An expanded tab's page is drawn over its view's main content instead of its slot (T-161). Only its rect and
   // stacking change: the page element stays where it is, so its webview never reloads.
   const expandedId = useExpandedTabStore(state => state.expandedId);
+  // A page over the main area (New, a Session Group, a trigger) hides the browser pages under it. Stacking can't:
+  // while the workspace is dimmed its opacity holds the covering page below this layer.
+  const mainArea = useMainAreaHost(state => state.host)?.parentElement;
+  const covered = useHotkeyStore(state => state.workspaceCovers > 0);
   const drawnNow: DrawnExpanded = { expanded: null };
 
   useEffect(() => {
@@ -201,7 +211,7 @@ export const BrowserLayer = memo(function BrowserLayer() {
         if (!panel) return null;
         lastPanels.set(id, panel);
         // A slot inside something hidden (Settings over the Pane) is not on screen, whatever its tab says.
-        const measured = slot?.active && slot.element.isConnected && slot.element.checkVisibility() ? slot.element.getBoundingClientRect() : undefined;
+        const measured = slot?.active && !(covered && mainArea?.contains(slot.element)) && slot.element.isConnected && slot.element.checkVisibility() ? slot.element.getBoundingClientRect() : undefined;
         const visible = measured !== undefined && measured.width > 0 && measured.height > 0;
         const slotRect = visible ? { left: measured.left, top: measured.top, width: measured.width, height: measured.height } : lastRects.get(id) ?? { left: 0, top: 0, width: 1280, height: 800 };
         lastRects.set(id, slotRect);
@@ -223,7 +233,7 @@ export const BrowserLayer = memo(function BrowserLayer() {
           position: 'fixed',
           ...rect,
           // Above the panel area it covers, below every popover, dropdown and dialog.
-          zIndex: expanded ? EXPANDED_Z_INDEX : visible ? 1 : 0,
+          zIndex: expanded ? EXPANDED_Z_INDEX : !visible ? 0 : inCards[id]?.length ? CARD_PAGE_Z_INDEX : 1,
           visibility: painting ? 'visible' : 'hidden',
           opacity: visible ? 1 : 0,
           pointerEvents: visible ? 'auto' : 'none',

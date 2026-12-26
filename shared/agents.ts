@@ -60,7 +60,6 @@ export interface AgentNamingConfig {
 
 interface AgentConfigBase {
   naming?: AgentNamingConfig;
-  models?: { flag: string };
   title: string;
   label: string;
   icon: string;
@@ -87,6 +86,8 @@ interface AgentConfigBase {
   compact?: 'message' | 'plain';
   /** Per-session temp folders: `{tmp}` is /tmp on macOS and Linux, the OS temp folder on Windows; `{uid}` the user id. */
   tempDirs?: readonly string[];
+  /** How the CLI takes a model, the names it always accepts, and the command that lists what it offers. */
+  models?: { flag: string; aliases?: readonly string[]; list?: { args: readonly string[]; format: string } };
   onboarding?: boolean;
   onboardingPanelId?: string;
 }

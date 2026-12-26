@@ -15,6 +15,8 @@ import { usePanelFind } from './usePanelFind';
 
 export const FIND_FRAME_ATTRIBUTE = 'data-find-frame';
 export const FIND_WEBVIEW_ATTRIBUTE = 'data-find-webview';
+/** A page kept behind the one on screen (an approval page's Back and Forward): find passes over it. */
+export const FIND_SKIP_ATTRIBUTE = 'data-find-skip';
 const FRAME_STYLE_ATTRIBUTE = 'data-pane-find-style';
 /** Re-check what the surface shows this long after it stops changing. */
 const SWITCH_DELAY_MS = 150;
@@ -26,7 +28,7 @@ interface FoundInPageEvent extends Event {
 }
 
 function shown<E extends Element = HTMLElement>(root: Element, attribute: string): E | null {
-  const element = root.querySelector<E>(`[${attribute}]`);
+  const element = [...root.querySelectorAll<E>(`[${attribute}]`)].find(candidate => !candidate.closest(`[${FIND_SKIP_ATTRIBUTE}]`));
   return element && element.getClientRects().length > 0 ? element : null;
 }
 
@@ -132,10 +134,11 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
       if (switchTimer) clearTimeout(switchTimer);
       switchTimer = setTimeout(() => {
         switchTimer = null;
-        if (sourceOf(getRoot()) !== active) refreshFind(findId);
+        const kind = sourceOf(getRoot());
+        if (kind !== active || (kind === 'web' && webviewOf() !== listening)) refreshFind(findId);
       }, SWITCH_DELAY_MS);
     });
-    watcher.observe(root, { childList: true, subtree: true });
+    watcher.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: [FIND_SKIP_ATTRIBUTE] });
   };
 
   const clear = () => {

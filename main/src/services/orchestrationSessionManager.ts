@@ -6,6 +6,7 @@ import { CLI_AGENT_TYPES, resolveAgentTypeFromCommand, tokenizeShellCommand } fr
 import { shellCommandLine } from './agents/shellWord';
 import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
 import { assertDirectOpenCodeLaunchCommand, openCodeSessionLaunchError } from './agents/opencodeLaunch';
+import { usesWorkersGuide } from './sessionWorkersGuide';
 import { prepareSessionWorkspace, sessionInstructionsNow, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace, clearSessionProfile } from './sessionWorkspace';
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { EventEmitter } from 'events';
@@ -13,12 +14,13 @@ import { randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import { withLock } from '../utils/mutex';
+import type { PathResolver } from '../utils/pathResolver';
 import { mapWithConcurrency } from '../utils/concurrency';
 import { getAppDirectory } from '../utils/appDirectory';
 import { panelManager } from './panelManager';
 import { decodeChatPanelState } from './chatTabs/state';
 import { getChatTabManager } from './chatTabs';
-import { computedTrigger, pausedTrigger, savedTrigger, type SessionWithTriggers } from './sessionTriggers';
+import { computedTrigger, pausedTrigger, savedTrigger, stoppedTrigger, type SessionWithTriggers } from './sessionTriggers';
 import { TRIGGER_SENT_KEPT, triggerNameFrom, type SessionTrigger, type SessionTriggerInput, type SessionTriggerSent, type SessionTriggerSetBy } from '../../../shared/types/sessionTrigger';
 import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
 import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness, panePluginProblem } from './agentFarm/bundledAgentFarm';
@@ -37,6 +39,8 @@ export interface SessionChatTabs {
   ensure(panelId: string): Promise<void>;
   isRunning(panelId: string): boolean;
   agentState(panelId: string): AgentState;
+  /** What the tab's agent is doing (`runpane workers`), without starting it. */
+  workerEvidence(panelId: string): Omit<ChatWorkerEvidence, 'report'> | undefined;
   /** Saves the Session's folder on its chat, which a chat that came from a terminal lacks. */
   setSessionFolder(panelId: string, folder: string): void;
   /** Reload or Switch profile: restart on a new launch once the agent's reply ends (T-63). */
@@ -96,7 +100,7 @@ import type { Session } from '../types/session';
 import type { SkillCacheManager } from './skillCacheManager';
 import type { PaneChatManager } from './paneChatManager';
 import type { GitStatusManager } from './gitStatusManager';
-import type { TerminalAgentReport, ToolPanel, TerminalPanelState, TerminalPausedMark, TerminalRelaunchFailure, TerminalRelaunchRequest, TerminalRelaunchRollback } from '../../../shared/types/panels';
+import { chatPausedMarkOf, pausedMarkOf, type TerminalAgentReport, type ToolPanel, type TerminalPanelState, type TerminalPausedMark, type TerminalRelaunchFailure, type TerminalRelaunchRequest, type TerminalRelaunchRollback } from '../../../shared/types/panels';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import {
   LEGACY_ORCHESTRATION_SESSION_ID,
@@ -131,6 +135,9 @@ import {
   type OrchestrationSessionUpdateInput,
   type OrchestrationSessionView,
   type SessionEffectiveProfile,
+  type SessionWorker,
+  type SessionWorkers,
+  type WorkerStatus,
 } from '../../../shared/types/orchestrationSession';
 import {
   DEFAULT_PANE_CHAT_AGENT,
@@ -146,6 +153,8 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { openAppStore, type RemoteJournalCursor, type RemoteMemberRecord } from './orchestrationSessionStore';
 import { SessionActivityService, type SessionActivityMembers } from './sessionActivity';
 import type { WorkspaceSessionMembership } from './workspaceJournal';
+import { chatWorkerStatus, freeName, isWorkerName, moveWorker, nameWorkers, terminalWorkerStatus, type ChatWorkerEvidence, type NamedWorker } from './sessionWorkers';
+import type { RunpaneWorkspaceEntry } from '../../../shared/types/runpaneOrchestration';
 import { agentReportData, readPanelAgentReport } from './agentReport';
 import { paneChatFirstPrompt } from './paneChatMigrateOffer';
 import { readOnlyPaneCaller } from '../daemon/commandRegistry';
@@ -201,6 +210,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     },
   });
   private remoteMachines: RemoteMachineAccess | undefined;
+  private journalOf: ((paneId: string) => readonly RunpaneWorkspaceEntry[]) | undefined;
   private pullRequestOf: ((paneId: string) => OrchestrationPanePr | undefined) | undefined;
   /** When each Session was open before the visit it is on now, by its chat Pane's id. */
   private readonly previousVisits = new Map<string, string>();
@@ -420,7 +430,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (input.id && !previous) throw triggerGone(current.name);
       const why = input.why?.replace(/\s+/g, ' ').trim();
       const setBy: SessionTriggerSetBy = source === 'agent'
-        ? { by: 'agent', at: new Date().toISOString(), agent: agentConfig(current.agent)?.label ?? 'The agent', ...(why && { why }) }
+        ? { by: 'agent', at: new Date().toISOString(), agent: agentConfig(current.agent)?.label ?? 'The agent', ...(why && { why }), ...((input.limit || input.until) && { stops: true }) }
         : { by: 'person', at: new Date().toISOString() };
       const trigger = savedTrigger(id, input, previous, current, Date.now(), setBy);
       const next = { ...current, triggers: previous ? triggers.map(item => item.id === id ? trigger : item) : [...triggers, trigger] };
@@ -439,6 +449,26 @@ export class OrchestrationSessionManager extends EventEmitter {
       const { triggers = [], ...rest } = current;
       const left = triggers.filter(item => item.id !== id);
       return { next: left.length > 0 ? { ...rest, triggers: left } : rest, message: `Deleted trigger ${trigger.name}.`, source };
+    });
+  }
+
+  /**
+   * The Session's agent (or a person, on the command line) says a repeating trigger is done. One its limit just
+   * stopped takes the word too: the agent says so during that last run.
+   */
+  async stopTrigger(selector: OrchestrationSessionSelector, id: string, source: 'user' | 'agent', why?: string): Promise<OrchestrationSessionRecord> {
+    return this.changeTimers(selector, current => {
+      const trigger = current.triggers?.find(item => item.id === id);
+      if (!trigger) throw triggerGone(current.name);
+      if (trigger.cron === undefined) throw new PaneError('ERR_TRIGGER_ONCE', `The trigger ${trigger.name} runs once, so there is nothing to stop. Nothing was changed.`, 'To cancel it, delete it with `runpane sessions remove-trigger`.');
+      if (trigger.stopped && trigger.stopped.by !== 'limit') return null;
+      const said = why?.replace(/\s+/g, ' ').trim();
+      const stopped = {
+        at: trigger.stopped?.at ?? new Date().toISOString(),
+        ...(source === 'agent' ? { by: 'agent' as const, agent: agentConfig(current.agent)?.label ?? 'The agent' } : { by: 'person' as const }),
+        ...(said && { said }),
+      };
+      return { next: { ...current, triggers: current.triggers?.map(item => item.id === id ? stoppedTrigger(item, stopped) : item) }, message: `Stopped trigger ${trigger.name}.`, source };
     });
   }
 
@@ -556,15 +586,15 @@ export class OrchestrationSessionManager extends EventEmitter {
   /**
    * Rewrites Pane's section of every open Session folder's AGENTS.md, so a changed setting reaches
    * Sessions already open. Only the marked section changes; the person's own lines stay. `only` picks
-   * which folders by what their AGENTS.md says now.
+   * which folders, by what their AGENTS.md says now and their record.
    */
-  async refreshSessionInstructions(only?: (instructions: string) => boolean): Promise<void> {
+  async refreshSessionInstructions(only?: (instructions: string, record: OrchestrationSessionRecord) => boolean): Promise<void> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       for (const record of this.store.read().sessions) {
         if (record.archived === true) continue;
         try {
-          if (only && !only(sessionInstructionsNow(record.id))) continue;
+          if (only && !only(sessionInstructionsNow(record.id), record)) continue;
           prepareSessionWorkspace(record.id, record.profile, record);
         } catch (error) {
           console.warn(`[Sessions] Could not rewrite the instructions in Session ${record.id}'s folder:`, error);
@@ -748,6 +778,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         isPinned: input.isPinned ?? false,
         todoNumber: input.todoNumber,
         groupId: input.groupId,
+        accounts: input.accounts,
         agent: sessionAgent,
         launchCommand: sessionLaunchCommand,
         customResume: sessionResume,
@@ -756,6 +787,8 @@ export class OrchestrationSessionManager extends EventEmitter {
         instructionMode: input.instructionMode ?? config.defaultSessionInstructionMode,
         profile: input.profile ?? config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
         internalSessionId,
+        // A new Session is taught the workers' commands, and gets events from its first worker on.
+        events: config.sessionWorkersEnabled === true ? true : undefined,
         panelIds: {
           // A promoted terminal keeps its own panel as its agent's orchestrator.
           // SAFETY: built from every configured agent id, so it has exactly the PaneChatAgent keys.
@@ -781,18 +814,21 @@ export class OrchestrationSessionManager extends EventEmitter {
       const choices = { ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }) };
       if (Object.keys(choices).length) {
         const launch = !terminal(record.agent) && started && 'launch' in started && agentConfig(record.agent)?.chat ? started.launch : undefined;
-        if (!launch) {
-          throw new PaneError('ERR_SESSION_CHOICES', `This Session would start ${configuredAgent(record.agent).title} in a terminal, where Pane can't set its model or effort. No Session was created.`,
-            'Turn on Chat tabs in Settings > AI & Agents, or create the Session without model and effort.');
+        const command = launch || input.effort ? undefined : commandWithModel(record, choices.model);
+        if (!launch && command === undefined) {
+          throw new PaneError('ERR_SESSION_CHOICES', `This Session would start ${configuredAgent(record.agent).title} in a terminal, where Pane can set only a model, and only on ${configuredAgent(record.agent).title}'s own launch command. No Session was created.`,
+            'Turn on Chat tabs in Settings > AI & Agents, name the model in the launch command, or create the Session without model and effort.');
         }
         // A profile can also come from the launch command, this computer's default one included; only Pane's plain profile takes a model.
-        const profile = record.agentProfile?.ref ?? (launch.kind === 'profile' ? launch.profile : undefined);
+        const profile = record.agentProfile?.ref ?? (launch?.kind === 'profile' ? launch.profile : undefined);
         if (profile && !plainProfileAgent(profile)) {
           throw new PaneError('ERR_SESSION_CHOICES', `This Session would start the profile ${profile}, which brings its own model and effort. No Session was created.`,
             'Create the Session without model and effort, or change the launch command in Session options.');
         }
         // Kept until the Session's chat is made, so a create cut short and repaired later still starts on them.
-        record.openingChoices = { agent: record.agent, ...choices };
+        // A terminal has it in its launch command instead, which every restart and resume runs again.
+        if (command !== undefined) record.launchCommand = command;
+        else record.openingChoices = { agent: record.agent, ...choices };
       }
       // T-110 (D-4): every Profiles-on Session gets one snapshot, before its lead first starts.
       if (this.profilesOn()) {
@@ -879,6 +915,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         name,
         archived: input.archived ?? current.archived === true,
         isPinned: input.isPinned ?? current.isPinned === true,
+        accounts: input.accounts ?? current.accounts,
         agent,
         launchCommand,
         customResume,
@@ -1560,7 +1597,10 @@ export class OrchestrationSessionManager extends EventEmitter {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
       const record = data.sessions.find(session => session.panelIds[session.agent] === fromPanelId);
-      if (!record) return { owner: 'chat' };
+      if (!record) {
+        this.moveWorkerName(data, fromPanelId, toPanelId);
+        return { owner: 'chat' };
+      }
       const target = panelManager.getPanel(toPanelId);
       if (!target) return { owner: 'terminal', chatReleased: true, reason: `chat tab ${toPanelId} is missing` };
       const release = async (reason: string): Promise<SessionAdoption> => {
@@ -1595,6 +1635,112 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
+  /** A handoff opened tab `toPanelId` to take over from `fromPanelId`: it is the worker of that name now. */
+  async replaceWorkerTab(fromPanelId: string, toPanelId: string): Promise<void> {
+    await withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      this.moveWorkerName(this.store.read(), fromPanelId, toPanelId);
+    });
+  }
+
+  /**
+   * Gives tab `panelId` the name `runpane start` was asked for, or a free one when another start took it
+   * first; without a tab, only checks that the Session can give it.
+   */
+  async nameWorker(selector: OrchestrationSessionSelector, name: string, panelId?: string): Promise<NamedWorker> {
+    return withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      const data = this.store.read();
+      const current = this.findSession(data, selector);
+      if (!isWorkerName(name)) {
+        throw new PaneError('ERR_WORKER_NAME', `"${name}" can't name a worker. Nothing was changed.`, 'Use up to 40 lowercase letters, digits and single dashes, such as search-page.');
+      }
+      const holder = Object.entries(current.workerNames ?? {}).find(([, held]) => held === name)?.[0];
+      const lost = holder !== undefined && holder !== panelId;
+      if (lost && !panelId) {
+        throw new PaneError('ERR_WORKER_NAME_TAKEN', `${current.name} has, or had, a worker named ${name}. Nothing was changed.`, `Send it work with \`runpane send ${name} "…"\`, or start the new worker under another name.`);
+      }
+      if (!panelId || holder === panelId) return { name };
+      const given = lost ? current.workerNames?.[panelId] ?? freeName(name, new Set(Object.values(current.workerNames ?? {}))) : name;
+      this.store.write(replaceSession(data, { ...current, workerNames: { ...current.workerNames, [panelId]: given } }));
+      return lost ? { name: given, problem: {
+        code: 'ERR_WORKER_NAME_TAKEN',
+        message: `Another worker took the name ${name} first, so this one is running as ${given}.`,
+        next: `Send it work with \`runpane send ${given} "…"\`. Do not start it again.`,
+      } } : { name };
+    });
+  }
+
+  /** Frees the name of a tab `runpane start` took back. */
+  async dropWorkerName(selector: OrchestrationSessionSelector, panelId: string): Promise<void> {
+    await withLock('orchestration-sessions', async () => {
+      const data = this.store.read();
+      const current = this.findSession(data, selector);
+      const { [panelId]: dropped, ...workerNames } = current.workerNames ?? {};
+      if (dropped) this.store.write(replaceSession(data, { ...current, workerNames }));
+    });
+  }
+
+  /** The Session gets events from now on, and its folder the instructions that go with them. */
+  async turnOnEvents(sessionId: string): Promise<void> {
+    if (usesWorkersGuide(this.store.membership(sessionId))) return;
+    await withLock('orchestration-sessions', async () => {
+      const data = this.store.read();
+      const record: OrchestrationSessionRecord = { ...this.findSession(data, { sessionId }), events: true };
+      this.store.write(replaceSession(data, record));
+      try { prepareSessionWorkspace(record.id, record.profile, record); }
+      catch (error) { console.warn(`[Sessions] Could not rewrite the instructions in Session ${record.id}'s folder; Pane tries again when its agent starts:`, error); }
+    });
+  }
+
+  /** Open Sessions that get events now, with their orchestrator's tab. Reads the in-memory store without the lock. */
+  eventSessions(): Array<{ id: string; orchestratorPanelId: string | null }> {
+    return this.store.memberships().filter(session => !session.archived && usesWorkersGuide(session))
+      .map(session => ({ id: session.id, orchestratorPanelId: session.agentPanelId }));
+  }
+
+  /** The name `runpane send` takes for a tab, or for a Pane's first worker; one that has none yet gets one. */
+  async workerName(sessionId: string, paneId: string, panelId?: string): Promise<string | undefined> {
+    const find = () => {
+      const record = this.store.read().sessions.find(session => session.id === sessionId);
+      const tabs = panelId ? [panelId] : record?.associations.find(association => association.paneId === paneId)?.workerTabs
+        ?? panelManager.getPanelsForSession(paneId).map(panel => panel.id);
+      return tabs.flatMap(tab => record?.workerNames?.[tab] ?? [])[0];
+    };
+    return find() ?? await this.workers({ sessionId }).then(find, () => undefined);
+  }
+
+  /** Sessions a Pane works for, or that a tab of it does. */
+  workedForBy(paneId: string, panelId?: string): string[] {
+    if (panelId) return this.memberSessionIds(paneId, panelId);
+    return this.store.memberships().filter(session => session.associations.some(association => association.paneId === paneId)).map(session => session.id);
+  }
+
+  /** What a tab of this computer is doing, as `runpane workers` says it. */
+  async workerStatusOf(panelId: string): Promise<WorkerStatus | undefined> {
+    const panel = panelManager.getPanel(panelId);
+    return panel && this.workerStatus(panel, this.journalOf?.(panel.sessionId) ?? []);
+  }
+
+  /** Never fails what replaced the tab: a name that can't be moved is only given again. */
+  private moveWorkerName(data: OrchestrationSessionStoreData, fromPanelId: string, toPanelId: string): void {
+    const paneId = panelManager.getPanel(toPanelId)?.sessionId;
+    if (!paneId || panelManager.getPanel(fromPanelId)?.sessionId !== paneId) return;
+    const record = data.sessions.find(session => session.associations.some(association => association.paneId === paneId));
+    if (!record) return;
+    try {
+      this.store.write(replaceSession(data, {
+        ...record,
+        workerNames: record.workerNames && moveWorker(record.workerNames, fromPanelId, toPanelId),
+        // A link that names its tabs has the new one too.
+        associations: record.associations.map(association => association.paneId === paneId && association.panelIds.includes(fromPanelId) && !association.panelIds.includes(toPanelId)
+          ? { ...association, panelIds: [...association.panelIds, toPanelId] } : association),
+      }));
+    } catch (error) {
+      console.warn(`[OrchestrationSessionManager] Tab ${toPanelId} did not take over the worker name of ${fromPanelId}: ${reasonOf(error)}`);
+    }
+  }
+
   /** The launch a Session saved for its agent tab `panelId` (its template's when none was set); undefined for any other tab. */
   agentLaunchCommand(panelId: string): string | undefined {
     const record = this.store.look().sessions.find(session => session.panelIds[session.agent] === panelId);
@@ -1626,7 +1772,8 @@ export class OrchestrationSessionManager extends EventEmitter {
           );
         }
       }
-      const joined = !current.associations.some(item => item.paneId === input.paneId);
+      const linked = current.associations.find(item => item.paneId === input.paneId);
+      const joined = !linked;
       const association: OrchestrationAssociation = {
         paneId: input.paneId,
         panelIds,
@@ -1673,13 +1820,15 @@ export class OrchestrationSessionManager extends EventEmitter {
           `Pane ${member.name} on ${member.machine.label} is already associated with Session ${owner.name}`,
           `It stays with ${owner.name}. To move it, detach it there first with \`runpane sessions detach --session ${owner.id} --pane ${member.paneId}\`, then associate it.`);
       }
-      const joined = !current.associations.some(item => item.paneId === member.paneId);
+      const linked = current.associations.find(item => item.paneId === member.paneId);
+      const joined = !linked;
       const association: OrchestrationAssociation = {
         paneId: member.paneId,
         panelIds: [...new Set(member.panelIds ?? [])],
         attachedAt: new Date().toISOString(),
         machine: { id: member.machine.id, label: member.machine.label },
         name: member.name,
+        workerTabs: linked?.workerTabs,
       };
       const nextRecord = {
         ...current,
@@ -1747,6 +1896,11 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
+  /** Reads a Pane's entries in the watch journal; set once the journal exists. */
+  setJournal(journalOf: (paneId: string) => readonly RunpaneWorkspaceEntry[]): void {
+    this.journalOf = journalOf;
+  }
+
   /** Reads a member Pane's pull request; set once the PR watch exists. */
   setPullRequests(pullRequestOf: (paneId: string) => OrchestrationPanePr | undefined): void {
     this.pullRequestOf = pullRequestOf;
@@ -1802,6 +1956,57 @@ export class OrchestrationSessionManager extends EventEmitter {
     const terminalReason = this.terminalReason(record);
     if (terminalReason) result.terminalReason = terminalReason;
     return result;
+  }
+
+  /** `runpane workers`: the Session's agent tabs by name, each with what it is doing. A tab without a name gets one here. */
+  async workers(selector: OrchestrationSessionSelector): Promise<SessionWorkers> {
+    const record = await withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      return clone(this.findSession(this.store.read(), selector));
+    });
+    const read = await Promise.all(record.associations.map(association => this.readPaneOverview(association, true)));
+    const panes = read.filter(pane => !pane.archived && !pane.missing).map(pane => ({
+      pane,
+      name: pane.name,
+      reached: !pane.machine || pane.machine.state === 'online',
+      // A computer with a Pane from before this one lists its agent tabs without what they are doing.
+      tabs: pane.panels.filter(panel => panel.worker !== undefined || (pane.machine !== undefined && panel.agentType !== undefined)),
+    }));
+    const { names, associations } = await withLock('orchestration-sessions', async () => {
+      const data = this.store.read();
+      const current = this.findSession(data, { sessionId: record.id });
+      const before = current.workerNames ?? {};
+      const names = nameWorkers(before, panes);
+      const associations = current.associations.map(association => {
+        const read = association.machine && panes.find(({ pane, reached }) => reached && pane.paneId === association.paneId);
+        const workerTabs = read?.tabs.map(tab => tab.panelId);
+        return workerTabs && workerTabs.join() !== association.workerTabs?.join() ? { ...association, workerTabs } : association;
+      });
+      if (names !== before || associations.some((association, index) => association !== current.associations[index])) {
+        this.store.write(replaceSession(data, { ...current, workerNames: names, associations }));
+      }
+      return { names, associations };
+    });
+    const workers: SessionWorker[] = [];
+    const problems: string[] = [];
+    for (const { pane, reached, tabs } of panes) {
+      const older = `Pane on ${pane.machine?.label} is older and can't say; update it there`;
+      const unread = pane.machine?.state === 'older-pane' ? older : `${pane.machine?.label} can't be reached`;
+      if (!reached) problems.push(`Pane ${pane.name} was not read: ${unread}.`);
+      const pr = pane.pr ?? (pane.git?.prNumber === undefined ? undefined : { number: pane.git.prNumber, url: pane.git.prUrl, state: pane.git.prState });
+      for (const panelId of reached ? tabs.map(tab => tab.panelId) : associations.find(association => association.paneId === pane.paneId)?.workerTabs ?? []) {
+        const name = names[panelId];
+        if (!name) continue;
+        const tab = tabs.find(candidate => candidate.panelId === panelId);
+        const status: WorkerStatus = tab?.worker ?? { state: 'unknown', detail: reached ? older : unread };
+        workers.push({
+          name, state: status.state, since: status.since ?? null, detail: status.detail, agent: tab?.agentType, branch: pane.branch,
+          pr: pr && { number: pr.number, url: pr.url, state: pr.state },
+          machine: pane.machine?.label, paneId: pane.paneId, panelId,
+        });
+      }
+    }
+    return { session: { id: record.id, name: record.name }, workers, problems };
   }
 
   /**
@@ -1866,6 +2071,15 @@ export class OrchestrationSessionManager extends EventEmitter {
     if (own) return { sessionId: own.id, sessionName: own.name, orchestrator: own.panelIds.includes(panelId), ownPane: true, agent: own.agent };
     const member = paneId === undefined ? undefined : sessions.find(session => session.associations.some(association => association.paneId === paneId));
     return member ? { sessionId: member.id, sessionName: member.name, orchestrator: false, ownPane: false, agent: member.agent } : undefined;
+  }
+
+  /** The finished move that took this tab to another computer; its copy here can't run until it is restored, which lifts the move's hold. */
+  movedAway(panelId: string): SessionMoveMark | undefined {
+    const panel = panelManager.getPanel(panelId);
+    const hold = panel && (pausedMarkOf(panel) ?? chatPausedMarkOf(panel));
+    if (!panel || hold?.by !== 'move') return undefined;
+    return this.store.look().sessions.find(session => session.move?.state === 'moved' && session.move.machine === hold.machine
+      && (session.internalSessionId === panel.sessionId || session.associations.some(association => association.paneId === panel.sessionId)))?.move;
   }
 
   /**
@@ -2626,7 +2840,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       snapshotHashes: snapshotPluginHashes,
       // One cache for the life of the host: a plugin is reread only when its files change on disk (review F-4).
       receiptHash: plugin => (this.receiptHashCache ??= new ReceiptHashes(agentFarmConfigRoot(getAppDirectory()))).hash(plugin),
-      explain: (ref, snapshot, cwd) => explainPaneAgentFarmLaunch(getAppDirectory(), ref, snapshot, cwd),
+      explain: (ref, snapshot, cwd) => explainPaneAgentFarmLaunch(getAppDirectory(), snapshot ? [ref, '--snapshot', snapshot] : [ref], cwd),
       pluginProblem: plugin => panePluginProblem(getAppDirectory(), plugin),
     };
   }
@@ -2812,8 +3026,10 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   private buildTerminalState(record: OrchestrationSessionRecord): TerminalPanelState {
     const command = record.launchCommand?.trim() || agentTerminalCommand(record.agent);
-    const initialCommand = record.launchCommand?.trim()
-      || (record.runtime === 'wsl' ? command : this.skillCacheManager?.launchCommand(record.agent)) || command;
+    // The default command, with or without a picked model, gets what Pane adds to it (Codex's helper agents).
+    const picked = record.launchCommand?.trim() ? pickedModel(command, record.agent) : '';
+    const own = record.runtime === 'wsl' || picked === undefined ? undefined : this.skillCacheManager?.launchCommand(record.agent);
+    const initialCommand = own ? `${own}${picked}` : command;
     const effectiveAgent = launchAgent(initialCommand, record.customResume);
     const resolvedAgent = record.agent === 'opencode' || effectiveAgent === 'opencode'
       ? resolveSessionAgent(record.agent, initialCommand, record.customResume)
@@ -2900,7 +3116,30 @@ export class OrchestrationSessionManager extends EventEmitter {
     };
   }
 
-  private async readPaneOverview(association: OrchestrationAssociation): Promise<OrchestrationPaneOverview> {
+  /** What the agent in a tab on this machine is doing now; undefined for no such tab, or one with no agent. */
+  async agentTabStatus(panelId: string): Promise<WorkerStatus | undefined> {
+    const panel = panelManager.getPanel(panelId);
+    return panel ? this.workerStatus(panel, []) : undefined;
+  }
+
+  /** What an agent tab is doing; undefined for a tab with no agent. */
+  private async workerStatus(panel: ToolPanel, journal: readonly RunpaneWorkspaceEntry[]): Promise<WorkerStatus | undefined> {
+    const report = readPanelAgentReport(panel);
+    if (panel.type === 'chat') {
+      const evidence = this.chatTabs().workerEvidence(panel.id);
+      return evidence ? chatWorkerStatus({ ...evidence, report }) : { state: 'unknown' };
+    }
+    if (panel.type !== 'terminal') return undefined;
+    // SAFETY: terminal panels persist TerminalPanelState as their custom state.
+    const state = (panel.state.customState ?? {}) as TerminalPanelState;
+    if (!state.isCliPanel && !isAgentFarmLaunchCommand(state.initialCommand)) return undefined;
+    const evidence = await terminalPanelManager.workerEvidence(panel.id);
+    // A new tab whose terminal hasn't been made yet, such as one that waits for its Pane's setup.
+    if (!evidence.terminal && !state.isInitialized) evidence.absent = 'starting';
+    return terminalWorkerStatus(panel.id, { ...evidence, paused: pausedMarkOf(panel) !== undefined, report, askedAt: state.askedAt, journal });
+  }
+
+  private async readPaneOverview(association: OrchestrationAssociation, withWorkers = false): Promise<OrchestrationPaneOverview> {
     if (association.machine) return this.readRemotePaneOverview(association, association.machine);
     const pane = this.sessionManager.getSession(association.paneId);
     if (!pane) {
@@ -2937,8 +3176,14 @@ export class OrchestrationSessionManager extends EventEmitter {
       };
       const report = panelOverviewReport(panel);
       if (report) overview.report = report;
+      // A chat takes over in its own Pane, where the name moved as it was switched.
+      if (withWorkers && panel.type === 'terminal') overview.replacesPanelId = panel.metadata.replacesPanelId;
       return overview;
     });
+    if (withWorkers) {
+      const journal = this.journalOf?.(pane.id) ?? [];
+      await Promise.all(allPanels.map(async (panel, index) => { panels[index].worker = await this.workerStatus(panel, journal); }));
+    }
     const panelIds = new Set(allPanels.map(panel => panel.id));
     for (const panelId of association.panelIds) {
       if (!panelIds.has(panelId)) panels.push(missingPanel(panelId));
@@ -2974,7 +3219,7 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** A Pane's own row, as its machine reports it to a Session on another computer. */
   async paneOverview(paneId: string): Promise<OrchestrationPaneOverview> {
-    return this.readPaneOverview({ paneId, panelIds: [], attachedAt: new Date().toISOString() });
+    return this.readPaneOverview({ paneId, panelIds: [], attachedAt: new Date().toISOString() }, true);
   }
 
   private async readRemotePaneOverview(association: OrchestrationAssociation, machine: OrchestrationMemberMachine): Promise<OrchestrationPaneOverview> {
@@ -2998,10 +3243,9 @@ export class OrchestrationSessionManager extends EventEmitter {
   private async readCurrentBranch(pane: Session): Promise<string | undefined> {
     const context = this.sessionManager.getProjectContext(pane.id);
     if (!context || !pane.worktreePath) return undefined;
-    if (!context.commandRunner.wslContext) {
-      const fastBranch = await readBranchFromGitHead(pane.worktreePath);
-      if (fastBranch) return fastBranch;
-    }
+    const fastBranch = await readBranchFromGitHead(pane.worktreePath, context.pathResolver);
+    // An archived Pane's worktree is usually gone, and each command on a WSL host starts wsl.exe.
+    if (fastBranch || pane.archived) return fastBranch;
     try {
       const result = await context.commandRunner.execAsync('git branch --show-current', pane.worktreePath, { silent: true });
       const branch = result.stdout.trim();
@@ -3116,6 +3360,31 @@ function withoutSnapshot(command: string): string {
 
 function switchProfileCommand(sessionId: string, ref: string): string {
   return `runpane sessions switch-profile --session ${sessionId} --profile ${ref}`;
+}
+
+/**
+ * The launch command of a Session whose terminal starts on `model`: its agent's own command with the
+ * model added. Undefined when the Session brings a command or resume of its own, or its agent isn't
+ * one whose model Pane knows how to name. "default" is the agent's own choice, so it adds nothing.
+ */
+function commandWithModel({ agent, launchCommand, customResume }: Pick<OrchestrationSessionRecord, 'agent' | 'launchCommand' | 'customResume'>, model: string | undefined): string | undefined {
+  const own = agentTerminalCommand(agent);
+  if (!model || customResume || !agentConfig(agent)?.chat?.profileModel || (launchCommand?.trim() || own) !== own) return undefined;
+  if (model === 'default') return launchCommand ?? '';
+  // It goes on a shell's command line, so only what model names are made of, never $(…) or a backtick.
+  if (!/^\w[\w.:/[\]-]*$/.test(model)) {
+    throw new PaneError('ERR_SESSION_CHOICES', `${JSON.stringify(model)} is not a model name Pane can put on a launch command. No Session was created.`,
+      'Use only letters, digits and . _ : / - [ ] in the model name.');
+  }
+  // Quoted because the shell reads brackets: Claude's long-context models end in [1m].
+  return `${own} --model ${/[[\]]/.test(model) ? `"${model}"` : model}`;
+}
+
+/** What `commandWithModel` added to the agent's own command; undefined for any other command. */
+function pickedModel(command: string, agent: PaneChatAgent): string | undefined {
+  const own = agentTerminalCommand(agent);
+  const added = command.startsWith(own) ? command.slice(own.length) : undefined;
+  return added !== undefined && /^ --model (?:"[\w.:/[\]-]+"|[\w.:/-]+)$/.test(added) ? added : undefined;
 }
 
 function launchAgent(command: string, resume?: CustomCommandResume | null): PaneChatAgent | undefined {
@@ -3438,25 +3707,28 @@ function triggerGone(name: string): PaneError {
  * Fast-path reading the checked-out branch directly from `<worktreePath>/.git/HEAD`
  * (or the linked worktree's `gitdir:` target). Returns undefined on detached HEAD,
  * reftable (`.invalid`), or any read error so callers fall back to `git branch --show-current`.
+ * A WSL worktree and its `gitdir:` target are Linux paths, read through the distribution's Windows share.
  */
-async function readBranchFromGitHead(worktreePath: string): Promise<string | undefined> {
-  const dotGitPath = path.join(worktreePath, '.git');
+async function readBranchFromGitHead(worktreePath: string, resolver: PathResolver): Promise<string | undefined> {
+  const paths = resolver.environment === 'wsl' ? path.posix : path;
+  const readText = (file: string) => fs.readFile(resolver.environment === 'wsl' ? resolver.toFileSystem(file) : file, 'utf8');
+  const dotGitPath = paths.join(worktreePath, '.git');
   let headPath: string;
   try {
-    const pointer = (await fs.readFile(dotGitPath, 'utf8')).trim();
+    const pointer = (await readText(dotGitPath)).trim();
     if (!pointer.startsWith('gitdir:')) return undefined;
     const gitDir = pointer.slice('gitdir:'.length).trim();
     if (!gitDir) return undefined;
-    headPath = path.resolve(worktreePath, gitDir, 'HEAD');
+    headPath = paths.resolve(worktreePath, gitDir, 'HEAD');
   } catch (error) {
     // SAFETY: Node filesystem errors carry the optional errno code.
     const code = (error as NodeJS.ErrnoException)?.code;
     if (code !== 'EISDIR' && code !== 'EPERM') return undefined;
-    headPath = path.join(dotGitPath, 'HEAD');
+    headPath = paths.join(dotGitPath, 'HEAD');
   }
 
   try {
-    const head = (await fs.readFile(headPath, 'utf8')).trim();
+    const head = (await readText(headPath)).trim();
     if (!head.startsWith('ref: refs/heads/')) return undefined;
     const branch = head.slice('ref: refs/heads/'.length).trim();
     if (!branch || branch === '.invalid') return undefined;

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import { PaneError } from '../../../../shared/paneError';
+import { keptUnread } from '../../../../shared/approvalTalk';
 import type { NotifyChoice, NotifyItem, NotifyLink, NotifyResult, NotifySubQuestion, NotifySummarySection, NotifyTodoLink } from '../../../../shared/types/notify';
 import {
   MOVING_TODO_STATES, TODO_AGENT_REPLY_MAX, TODO_ATTACHMENT_KINDS, TODO_SNOOZE_MAX_MS, TODO_SNOOZE_OVERDUE_MS, isOpenTodoState, parseTodoRef, todoRef,
@@ -1042,7 +1043,7 @@ export class TodoService extends EventEmitter {
     const todo = this.store.get(number);
     if (!todo) return;
     // An answer is progress; Pane's own cards log theirs where they're handled.
-    if (item.state === 'answered' && !this.answered.has(item.id) && (item.resolvedAt ?? 0) >= this.startedAt && item.todo?.kind === undefined) {
+    if (item.state === 'answered' && !keptUnread(item) && !this.answered.has(item.id) && (item.resolvedAt ?? 0) >= this.startedAt && item.todo?.kind === undefined) {
       this.answered.add(item.id);
       this.progress(todo);
       const qn = /^Q-\d+/.exec(item.title)?.[0];

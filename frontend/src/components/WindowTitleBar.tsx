@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type CSSProperties } from 'react';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import { useAccountsRefresh } from '../stores/accountsStore';
+import { SessionAccountChips, useSessionAccountChips } from './SessionAccountMenu';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
@@ -9,10 +11,6 @@ import { APP_WINDOW_TITLE, formatPaneTitle, formatSessionPaneTitle, resolvePaneS
 import { isMac } from '../utils/platformUtils';
 import { SIDEBAR_RAIL_WIDTH } from '../utils/sidebarDock';
 import { isWindowControlsOverlayEnabled } from '../utils/titleBarOverlay';
-import { useApprovalsBackStore } from './approvals/approvalsNavigation';
-import { Kbd } from './ui/Kbd';
-import { useNotifyStore } from '../stores/notifyStore';
-import { shortcutLabel } from './notify/notifyFormat';
 import { Badge } from './ui/Badge';
 import { RenameDialog } from './CompactSessionMenu';
 import { isProfilesEnabled, useConfigStore } from '../stores/configStore';
@@ -161,6 +159,9 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
     ));
     return owners.find(session => session.id === state.selectedSessionId) ?? owners[0];
   });
+  const shownSession = useOrchestrationSessionStore(state => activeView === 'pane-chat' ? state.sessions.find(session => session.id === state.selectedSessionId) : parentSession);
+  useAccountsRefresh();
+  const accountChips = useSessionAccountChips(shownSession);
   const setActiveSession = useSessionStore(state => state.setActiveSession);
   const navigateToPaneChat = useNavigationStore(state => state.navigateToPaneChat);
   const selectOrchestrationSession = useOrchestrationSessionStore(state => state.select);
@@ -239,7 +240,6 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
         style={{ ...NO_DRAG, ...(isMac() ? MAC_CONTROLS_RIGHT : OVERLAY_CONTROLS_RIGHT) }}
         data-testid="window-title-bar-trailing-controls"
       />
-      {activeView === 'notify' && !offlineNotice && <ApprovalsBackHint />}
       {offlineNotice && (
         <div className="relative flex min-w-0 items-center gap-1.5 text-xs" data-testid="window-title-bar-label">
           <span className="truncate font-medium text-text-secondary">{offlineNotice.title}</span>
@@ -295,7 +295,7 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
             )}
             {machineName && <span className="flex-shrink-0 text-text-tertiary" data-testid="window-title-bar-machine">on {machineName}</span>}
           </div>
-          {pills.length > 0 && (
+          {(pills.length > 0 || accountChips.length > 0) && (
             // Anchored past the end of the title rather than laid out after it, so a
             // pill appearing or clearing never nudges the centered name sideways.
             <div
@@ -303,6 +303,7 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
               className="absolute left-full top-1/2 flex -translate-y-1/2 items-center gap-1 pl-2"
               data-testid="window-title-bar-pills"
             >
+              {shownSession && accountChips.length > 0 && <div className="flex items-center gap-1" style={NO_DRAG}><SessionAccountChips key={shownSession.id} session={shownSession} chips={accountChips} /></div>}
               {pills.map(pill => (
                 <Badge
                   key={pill.key}
@@ -324,24 +325,6 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
         <RenameDialog noun="Session" initialName={renaming.name} onClose={() => setRenaming(null)} selectOnOpen
           save={async name => { await useOrchestrationSessionStore.getState().update({ sessionId: renaming.sessionId }, { name }); }} />
       )}
-    </div>
-  );
-}
-
-/**
- * Approvals' title bar names where "back" goes (D-239): Esc, or the Notify
- * shortcut again (D-251).
- */
-function ApprovalsBackHint() {
-  const label = useApprovalsBackStore(state => state.label);
-  const shortcut = useNotifyStore(state => state.snapshot?.settings.enabled ? state.snapshot.settings.shortcut : null);
-  if (!label) return null;
-  return (
-    <div className="relative flex min-w-0 items-center gap-1.5 rounded-md border border-border-primary bg-surface-primary px-2 py-0.5 text-xs text-text-secondary" data-testid="approvals-back-hint" style={NO_DRAG}>
-      <Kbd size="xs" variant="muted">esc</Kbd>
-      {shortcut && <><span className="text-text-tertiary">or</span><Kbd size="xs" variant="muted">{shortcutLabel(shortcut, isMac())}</Kbd></>}
-      <span className="flex-shrink-0 text-text-tertiary">back to</span>
-      <span className="min-w-0 truncate font-medium text-text-primary">{label}</span>
     </div>
   );
 }

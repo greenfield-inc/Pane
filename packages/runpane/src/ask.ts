@@ -306,7 +306,7 @@ interface AskResult {
 
 export async function runAsk(parsed: ParsedArgs): Promise<number> {
   const agent = parsed.agent;
-  if (!agent) throw new RunpaneError('ERR_ASK_AGENT_REQUIRED', 'runpane ask needs --agent.', `Pick one with ${AGENTS.filter(id => agentEntry(id).ask).map(id => `--agent ${id}`).join(', ')}.`);
+  if (!agent) throw new RunpaneError('ERR_ASK_AGENT_REQUIRED', 'runpane ask needs --agent to ask an agent, or --title to ask the person with a card. Nothing was asked.', `Add --title "<question>" for the person, or pick an agent with ${AGENTS.filter(id => agentEntry(id).ask).map(id => `--agent ${id}`).join(', ')}.`);
   const entry = agentEntry(agent);
   if (!entry.ask) {
     throw new RunpaneError('ERR_ASK_UNSUPPORTED', `${entry.label} can't answer runpane ask: Pane has no read-only headless mode for it that refuses both edits and shell commands.`,

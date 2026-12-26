@@ -45,6 +45,7 @@ import { SessionSnapshotService } from '../services/sessionSnapshots';
 import { hostSnapshotSources } from '../services/sessionSnapshotSources';
 import { TaskQueue } from '../services/taskQueue';
 import { registerIpcHandlers } from '../ipc';
+import { startGalleryCards } from '../ipc/profiles';
 import { isLockOwnerLive } from '../ipc/runpane';
 import { isPaneDaemonListening, PaneDaemonServer } from './server';
 import { decideInstanceDuties, type InstanceDuties } from './instanceDuties';
@@ -113,12 +114,18 @@ import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { TodoService } from '../services/todos/todoService';
 import { TodoStore } from '../services/todos/todoStore';
 import { createTodoHost } from '../services/todos/todoHost';
+import { SessionEvents } from '../services/sessionEvents/sessionEvents';
+import { SessionEventRecorder } from '../services/sessionEvents/sessionEventRecorder';
+import { createSessionEventRecorderHost, createSessionEventsHost } from '../services/sessionEvents/sessionEventsHost';
 import { AgentMessageService } from '../services/agentMessages/agentMessageService';
+import { bindMovedAway } from '../services/sessionMove/moveHold';
 import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
 import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
+import { MOVED_LOOPS_SEEN_EVENT } from '../../../shared/types/loop';
 import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
 import { autoContinueEnabled } from '../../../shared/autoContinue';
 import { readAutoContinueFrom } from '../services/autoContinue/autoContinueFeature';
+import { readSessionWorkersFrom, usesWorkersGuide } from '../services/sessionWorkersGuide';
 import { SessionWaker } from '../services/autoContinue/sessionWaker';
 import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
 import { SessionTimers } from '../services/sessionTimers';
@@ -221,6 +228,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       return type === 'chat' || type === 'terminal' ? type : undefined;
     },
   });
+  readSessionWorkersFrom(() => configManager.getConfig());
   // Outside edits to config.json (by hand, a script, an agent) reload at once.
   configManager.startWatching();
   installPaneRuntime(rendererEventSink, configManager, options.getPtyHostRuntime, getWebviewContextMap);
@@ -429,6 +437,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     paneChatManager,
     gitStatusManager,
   );
+  bindMovedAway(panelId => orchestrationSessionManager.movedAway(panelId));
   orchestrationSessionManager.liveActivity.start();
   // A terminal lead's restart on a new profile that fails puts its Session back, including one applied after a quit (T-171 PR B).
   orchestrationSessionManager.attachTerminals(hostSessionTerminals());
@@ -493,6 +502,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     },
     resolveSessionMembership: sessionId => orchestrationSessionManager.workspaceMembership(sessionId),
   });
+  orchestrationSessionManager.setJournal(paneId => workspaceJournal.paneEntries(paneId));
   for (const session of sessionManager.getAllSessions()) {
     const project = sessionManager.getProjectForSession(session.id);
     workspaceJournal.rememberPane({
@@ -654,6 +664,10 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   services.agentMessageService = agentMessageService;
   daemonServices.agentMessageService = agentMessageService;
   let agentMessagesChangedTimer: ReturnType<typeof setTimeout> | undefined;
+  const sessionEvents = new SessionEvents(new AgentMessageStore(databaseService.getDb()), createSessionEventsHost(services, commandRegistry, orchestrationSessionManager), () => { agentMessageService.emit('changed'); });
+  services.sessionEvents = sessionEvents;
+  daemonServices.sessionEvents = sessionEvents;
+  agentMessageService.on('changed', () => sessionEvents.arrived());
   agentMessageService.on('changed', () => {
     if (agentMessagesChangedTimer) return;
     agentMessagesChangedTimer = setTimeout(() => {
@@ -664,10 +678,14 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   let agentMessageTimer: ReturnType<typeof setInterval> | undefined;
   if (duties.housekeeping) {
     agentMessageService.start();
-    const flushMessages = () => { void agentMessageService.flush().catch(error => logger.warn('[Messages] reply delivery failed', error instanceof Error ? error : undefined)); };
+    const flushMessages = () => { void agentMessageService.flush().catch(error => logger.warn('[Messages] reply delivery failed', error instanceof Error ? error : undefined)); void sessionEvents.flush().catch(error => logger.warn('[Events] delivery failed', error instanceof Error ? error : undefined)); };
     agentMessageTimer = setInterval(flushMessages, 3_000);
     terminalPanelManager.on('agent-status', (change: { state: string }) => { if (change.state === 'idle') flushMessages(); });
   }
+  const wakerHost = createSessionWakerHost(services, commandRegistry, orchestrationSessionManager);
+  const eventRecorder = duties.housekeeping
+    ? new SessionEventRecorder(workspaceJournal, sessionEvents, createSessionEventRecorderHost(services, orchestrationSessionManager, wakerHost))
+    : undefined;
   // Auto-continue Sessions: starts an orchestrator's next turn when its workers or their PRs have news.
   const sessionWaker = duties.housekeeping && services.sessionInbox && services.workspaceWatchLeases
     ? new SessionWaker({
@@ -675,7 +693,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       cursors: workspaceCursorStore,
       leases: services.workspaceWatchLeases,
       inbox: services.sessionInbox,
-      host: createSessionWakerHost(services, commandRegistry, orchestrationSessionManager),
+      host: wakerHost,
     })
     : undefined;
   sessionWaker?.start();
@@ -685,7 +703,25 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     return autoContinueEnabled(config) ? `on:${config.usePtyHost === true}` : 'off';
   };
   let sessionFoldersSay = sessionTextState();
+  const workersGuideFor = () => ({ marked: usesWorkersGuide({ events: true }), others: usesWorkersGuide({}) });
+  let foldersHaveWorkers = workersGuideFor();
   configManager.on('config-updated', () => {
+    // Sessions: Branches and Workers, and its setting for the Sessions already there, pick these instructions; no other folder is touched.
+    const before = foldersHaveWorkers;
+    const now = workersGuideFor();
+    if (now.marked !== before.marked || now.others !== before.others) {
+      foldersHaveWorkers = now;
+      const moved: string[] = [];
+      void orchestrationSessionManager.refreshSessionInstructions((_instructions, session) => {
+        if (session.events !== true && now.others !== before.others) moved.push(session.id);
+        return session.events === true ? now.marked !== before.marked : now.others !== before.others;
+      }).then(() => {
+        // Only now is the old text back for an orchestrator whose waiting `next` ends.
+        sessionEvents.arrived();
+        return duties.housekeeping ? sessionEvents.tellCommandsChanged(moved) : undefined;
+      })
+        .catch(error => logger.warn('[Sessions] Could not rewrite Session folders after Branches and Workers changed', error instanceof Error ? error : undefined));
+    }
     const next = sessionTextState();
     if (next === sessionFoldersSay) return;
     sessionFoldersSay = next;
@@ -828,11 +864,12 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       return tailnet && workspaceHost.getAccess().visibility !== 'off' ? { dnsName: tailnet.dnsName, machineName: tailnet.machineName, port: WORKSPACE_HTTPS_PORT } : null;
     },
   });
-  // A phone with full access may show this Mac's screen (docs/REMOTE_SCREEN.md).
+  // A phone, or the person's own computer, with full access may show this Mac's screen (docs/REMOTE_SCREEN.md).
   if (mode === 'desktop' && process.platform === 'darwin') {
     const appearanceArguments = () => buildWindowAppearanceOptions(normalizeAppearance(configManager.getConfig()).appearance, false, {}).additionalArguments;
-    const screenHost = new RemoteScreenHost(macScreenPlatform(line => logger.info(line)), screenNoticeWindow(appearanceArguments), Date.now, configManager.getConfig().remoteScreenEnabled === true);
-    configManager.on('config-updated', (config: { remoteScreenEnabled?: boolean }) => screenHost.setEnabled(config.remoteScreenEnabled === true));
+    const screenSwitches = (config: AppConfig) => ({ phone: config.remoteScreenEnabled === true, computer: config.remoteScreenComputersEnabled === true });
+    const screenHost = new RemoteScreenHost(macScreenPlatform(line => logger.info(line)), screenNoticeWindow(appearanceArguments), Date.now, screenSwitches(configManager.getConfig()));
+    configManager.on('config-updated', (config: AppConfig) => screenHost.settingsChanged(screenSwitches(config)));
     setRemoteScreenHost(screenHost);
   }
   if (relayHost) {
@@ -898,9 +935,9 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
 
   gitStatusManager.startPolling();
   sessionPrMonitor.start();
-  // Loops became Session triggers: each loop not yet moved becomes one, once, and a card in Approvals
-  // says where, at each start until the person clicks Got it.
-  void moveLoopsToTriggers({
+  // Loops became Session triggers: each loop not yet moved becomes one, once, and a dialog and a card in
+  // Approvals say where, at each start until the person closes either one.
+  services.movedLoops = moveLoopsToTriggers({
     db: databaseService.getDb(),
     sessions: async () => (await orchestrationSessionManager.list()).sessions,
     createSession: async input => (await orchestrationSessionManager.create(input, undefined, { select: false })).session,
@@ -911,17 +948,22 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       await fs.promises.writeFile(file, content);
     },
     project: id => databaseService.getProject(id),
-    tell: question => askUntilAnswered(
-      () => services.notifyService?.queue.ask({ question, source: { name: 'Pane', agent: 'Pane' }, id: MOVED_LOOPS_CARD_ID }) ?? Promise.resolve({ unavailable: 'Approvals are not running.', next: 'Restart Pane.' }),
-      () => services.notifyService?.settings().enabled === true,
-      listener => {
-        configManager.on('config-updated', listener);
-        return () => { configManager.off('config-updated', listener); };
-      },
-    ),
-  }).then(({ failed, told }) => {
+    tell: (question, seen) => {
+      seen.addEventListener('abort', () => services.notifyService?.queue.settle(MOVED_LOOPS_CARD_ID, 'Got it'), { once: true });
+      return askUntilAnswered(
+        () => services.notifyService?.queue.ask({ question, source: { name: 'Pane', agent: 'Pane' }, id: MOVED_LOOPS_CARD_ID }) ?? Promise.resolve({ unavailable: 'Approvals are not running.', next: 'Restart Pane.' }),
+        () => services.notifyService?.settings().enabled === true,
+        listener => {
+          configManager.on('config-updated', listener);
+          return () => { configManager.off('config-updated', listener); };
+        },
+        seen,
+      );
+    },
+  });
+  services.movedLoops.then(({ failed, told }) => {
     for (const { loop, reason } of failed) logger.warn(`[Loops] The loop "${loop}" did not move to a Session trigger: ${reason}`);
-    told.catch(error => logger.warn("[Loops] Pane could not note that the person saw the moved loops", error instanceof Error ? error : undefined));
+    told.then(gotIt => { if (gotIt) rendererEventSink.send(MOVED_LOOPS_SEEN_EVENT); }).catch(error => logger.warn("[Loops] Pane could not note that the person saw the moved loops", error instanceof Error ? error : undefined));
   }, error => logger.warn('[Loops] Pane could not move loops to Session triggers', error instanceof Error ? error : undefined));
   // Snooze and triggers: the host that runs a Session wakes it and sends its messages.
   const laterTabs = createAgentMessageHost(services, commandRegistry);
@@ -1147,6 +1189,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       if (snapshot) healthCards.onFinished(list, snapshot);
     });
   }
+  const stopGalleryCards = duties.housekeeping ? startGalleryCards() : undefined;
   finishedPanes.on('finished', list => getPaneEventSink().send(MACHINE_HEALTH_FINISHED_CHANGED_EVENT, list));
   machineHealth.start();
   // Delete archived folders past their retention, keeping their agent logs; deferred so startup stays fast.
@@ -1197,11 +1240,15 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       sessionTimers.stop();
       claudeCheckBacks.stop();
       clearInterval(agentMessageTimer);
+      // Before terminals stop: their exits during shutdown are no events.
+      eventRecorder?.dispose();
+      sessionEvents.dispose();
       machineHealth.stop();
       finishedPanes.stop();
       autoPauser.stop();
       clearTimeout(archiveExpiryTimer);
       stopArchiveExpiry?.();
+      stopGalleryCards?.();
       await archiveCleanupManager.stop();
       // Before terminals stop: their exits during shutdown must not release locks.
       namedLockService.dispose();

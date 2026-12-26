@@ -19,6 +19,8 @@ import { adapterEntry, checkAgentCli } from '../agentChat/adapterSetup';
 import { hostCommand, npmShimScript } from '../agentChat/hostCommand';
 import { agentConfig, agentLabel, type AgentConfig, type AgentChatConfig } from '../../../../shared/agents';
 import { panePortFor } from '../panePort';
+import { agentAccountVendor, originalAccount } from '../../../../shared/types/agentAccounts';
+import { claudeMcpServersFile, requireTabAccount, tabAccounts } from '../agentAccounts';
 import type { ChatTabLauncher, ResolvedLaunch } from './manager';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { claudeSessionFolderSettings, isSessionFolderSettings } from '../agents/sessionFolderAccess';
@@ -135,6 +137,11 @@ export class AgentChatLauncher implements ChatTabLauncher {
     const env = chatTabEnv(panel, state, project.env);
     const scratch = await this.options.context.scratchDirectory?.(panel);
     if (scratch) env.PANE_SCRATCH_DIR = scratch;
+    const accounts = tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: sessionId });
+    const accountVendor = agentAccountVendor(state.agent);
+    const addedAccount = !!accountVendor && !!accounts.ids[accountVendor];
+    const account = accountVendor && (accounts.ids[accountVendor] ?? originalAccount(accountVendor));
+    Object.assign(env, accounts.env);
     const agent = agentConfig(state.agent);
     if (!agent?.chat) return this.registryLaunch(state, env);
     const chat = agent.chat;
@@ -145,19 +152,24 @@ export class AgentChatLauncher implements ChatTabLauncher {
     }
     // Chat tabs always run the person's installed, unmodified CLI.
     if (chat.adapter) env[chat.adapter.executableEnv] = npmShimScript(executable, chat.adapter.npmShimScript) ?? executable;
-    // The owner's key is a Pane secret: a tab a teammate opened signs in on its own.
-    const key = panel.metadata?.teammate ? undefined : this.options.secrets.apiKey(state.agent);
+    // The owner's key is a Pane secret: a tab a teammate opened signs in on its own. It would also replace a chosen account.
+    const key = panel.metadata?.teammate || addedAccount ? undefined : this.options.secrets.apiKey(state.agent);
     if (key) for (const name of chat.apiKeyEnv ?? []) env[name] = key;
+    // A chat's agent starts without a shell, so only this environment can bring another login.
+    await requireTabAccount(accounts, accountVendor, env, { interactive: false, cwd: state.cwd });
     if (state.launch.kind === 'profile') {
       if (!this.options.profiles) throw new PaneError('CHAT_PROFILE_UNSUPPORTED', 'This Pane cannot start Agent Farm profiles in chat tabs yet.', 'Start the profile in a terminal tab.');
       const launch = await this.options.profiles.resolve(panel, state, env);
+      launch.addedAccount = addedAccount;
+      launch.account = account;
+      launch.meta = withOwnMcpServers(launch.meta, chat.adapter?.sessionFolderSettingsMeta, claudeMcpServersFile(accounts.ids.claude));
       // Only here is it known where this profile keeps its conversations.
       if (state.acpSessionId) await bringConversation(state.agent, state.acpSessionId, state.cwd, launch.command.env).catch(error => console.warn(`[ChatTabs] ${panel.id}'s conversation wasn't brought to its profile's store:`, error));
       return launch;
     }
     // The CLI is checked in the folder and environment it will run in (#1236).
     await checkAgentCli(state.agent, executable, { cwd: state.cwd, env });
-    const launch: ResolvedLaunch = { command: chatCommand(agent, chat, executable, state, env) };
+    const launch: ResolvedLaunch = { command: chatCommand(agent, chat, executable, state, env), addedAccount, account };
     // Pane's tools over HTTP, for an agent that puts a session server in place of its user-level `pane`. The
     // token goes only into the agent's environment: the request names it as a variable (paneMcpChatServer).
     const paneMcp = chat.paneMcpHttp ? grantPaneMcp({ panelId: panel.id, env: { ...env }, cwd: state.cwd, agentLabel: agent.label }) : undefined;
@@ -168,7 +180,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     if (!chat.adapter) launch.ownCli = true;
     Object.assign(launch, fullAccessLaunch(chat, state.launch));
     const meta = withPaneMcpPluginDenied(sessionFolderMeta(state), paneMcp ? chat.adapter?.sessionFolderSettingsMeta : undefined);
-    if (meta) launch.meta = meta;
+    launch.meta = withOwnMcpServers(meta, chat.adapter?.sessionFolderSettingsMeta, claudeMcpServersFile(accounts.ids.claude));
     return launch;
   }
 
@@ -389,6 +401,14 @@ function withPaneMcpPluginDenied(meta: JsonObject | undefined, namespace: string
   const options = decodeOptionalBoundary(meta?.[namespace], boundary.object({ options: boundary.object({ settings: boundary.jsonObject }) }));
   const settings = options?.options.settings ?? {};
   return { ...meta, [namespace]: { options: { settings: { ...settings, ...PANE_MCP_PLUGIN_DENY_SETTINGS } } } };
+}
+
+/** On an added account Claude doesn't read the person's own MCP servers; `file` names them, and nothing changes without one. */
+function withOwnMcpServers(meta: JsonObject | undefined, namespace: string | undefined, file: string | undefined): JsonObject | undefined {
+  const options = decodeOptionalBoundary(meta?.[namespace ?? ''], boundary.object({ options: boundary.jsonObject }))?.options;
+  // A strict launch keeps only its own servers, whichever account it runs on.
+  if (!namespace || !file || options?.strictMcpConfig === true) return meta;
+  return { ...meta, [namespace]: { ...decodeOptionalBoundary(meta?.[namespace], boundary.jsonObject), options: { ...options, extraArgs: { ...decodeOptionalBoundary(options?.extraArgs, boundary.jsonObject), 'mcp-config': file } } } };
 }
 
 export function sessionFolderMeta(state: Pick<ChatPanelState, 'agent' | 'cwd' | 'sessionFolder'>, platform: NodeJS.Platform = process.platform): JsonObject | undefined {

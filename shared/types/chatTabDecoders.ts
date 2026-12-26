@@ -44,7 +44,8 @@ const conversation: BoundarySchema<ChatTabConversation> = boundary.object({
   sessionId: boundary.string, title: boundary.optional(boundary.string), updatedAt: boundary.optional(boundary.string),
   current: boundary.optional(boundary.literal(true)), openIn: boundary.optional(boundary.object({ panelId: boundary.string, title: boundary.string })),
 });
-const controls: BoundarySchema<ChatTabView['controls']> = boundary.array(boundary.object({ id: boundary.string, name: boundary.string, category: boundary.optional(boundary.string), currentValue: boundary.string, options: boundary.array(boundary.object({ value: boundary.string, name: boundary.string })) }));
+export const chatControlSchema: BoundarySchema<ChatTabView['controls'][number]> = boundary.object({ id: boundary.string, name: boundary.string, category: boundary.optional(boundary.string), currentValue: boundary.string, options: boundary.array(boundary.object({ value: boundary.string, name: boundary.string })) });
+const controls: BoundarySchema<ChatTabView['controls']> = boundary.array(chatControlSchema);
 const commands: BoundarySchema<ChatTabView['commands']> = boundary.array(boundary.object({ name: boundary.string, description: boundary.optional(boundary.string), hint: boundary.optional(boundary.string), skill: boundary.optional(boundary.literal(true)) }));
 const transcript: BoundarySchema<ChatTabTranscript> = boundary.object({ panelId: boundary.string, generation: boundary.number, revision: boundary.number, start: boundary.number, messages: boundary.array(chatMessageSchema) });
 const view: BoundarySchema<ChatTabView> = boundary.object({

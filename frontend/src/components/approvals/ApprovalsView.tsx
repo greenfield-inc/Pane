@@ -1,33 +1,26 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Archive, ArrowUp, ChevronDown, ChevronRight, CircleCheck, CircleHelp, ExternalLink, Folder, GitBranch, Inbox, MessageSquare, MessagesSquare, MoreHorizontal, Navigation, Send, ShieldAlert, WifiOff } from 'lucide-react';
+import { Archive, ArrowUp, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Folder, GitBranch, Inbox, MessageSquare, MessagesSquare, MoreHorizontal, Navigation, Send, ShieldAlert, WifiOff } from 'lucide-react';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
-import { archiveApprovals, runNotify, sendArchived, sendNotify, countsAsWaiting, undoArchive, useNotifyStore } from '../../stores/notifyStore';
+import { archiveApprovals, runNotify, sendArchived, sendNotify, waitsOnYou, undoArchive, useNotifyStore } from '../../stores/notifyStore';
 import { canClose } from '../../../../shared/approvalReceipts';
 import { Tooltip } from '../ui/Tooltip';
 import { UndoToast } from '../ui/UndoToast';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { useNavigationStore } from '../../stores/navigationStore';
-import { useSessionStore } from '../../stores/sessionStore';
-import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
-import { usePanelStore } from '../../stores/panelStore';
-import { showActionError } from '../../stores/errorStore';
-import { openOnMachine } from '../../utils/machineRowActions';
 import { MachineMark } from '../machines/MachineMark';
 import { Dropdown } from '../ui/Dropdown';
 import { relativeAge, withMachineLabels } from '../notify/notifyFormat';
 import { useNow } from '../notify/useNow';
-import { SessionBeside } from '../PaneChatView';
 import { ApprovalColumn, ApprovalChip, ApprovalKeyTip } from './ApprovalColumn';
 import { advanceApproval } from './approvalAdvance';
 import { noteSwitchIntent, type ApprovalDone } from './approvalMotion';
 import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { cardChip } from './approvalCard';
+import { approvalTime } from '../../../../shared/approvalOrder';
 import { approvalStatus } from '../../../../shared/approvalStatus';
-import { APPROVALS_SORTS, approvalIdsInListOrder, approvalRowLines, besideOf, connectedOf, groupApprovals, groupCountText, offlineRowText, readApprovalsSort, saveApprovalsSort, type ApprovalGroup, type ApprovalsSort, type ApprovalsTab, type Beside, type OfflineRow } from './approvalGroups';
-import { MachineContext } from './MachineContext';
+import { APPROVALS_SORTS, approvalIdsInListOrder, approvalRowLines, groupApprovals, groupCountText, offlineRowText, readApprovalsSort, saveApprovalsSort, type ApprovalGroup, type ApprovalsSort, type ApprovalsTab, type OfflineRow } from './approvalGroups';
 import { handleApprovalsEscape } from './approvalsNavigation';
 import { openApprovals, toggleApprovals } from './approvalsNavigation';
 import { useApprovalSentToastStore } from '../../stores/approvalSentToastStore';
@@ -159,7 +152,7 @@ function ItemRow({ item, now, underSession = false, selected = false, tabbable, 
       {/* The chip may name a long reader: it gives way to the title, never the other way round. */}
       <span className="flex min-w-0 max-w-[45%] shrink-0 flex-col items-end gap-1">
         {/* Archive takes the age's place on hover or key focus: the same box, so nothing around it moves. */}
-        <span className={cn('flex h-[18px] items-center text-[12px] tabular-nums text-text-tertiary', onArchive && 'group-hover/row:invisible group-has-[:focus-visible]/row:invisible')}>{relativeAge(item.resolvedAt ?? item.createdAt, now)}</span>
+        <span className={cn('flex h-[18px] items-center text-[12px] tabular-nums text-text-tertiary', onArchive && 'group-hover/row:invisible group-has-[:focus-visible]/row:invisible')}>{item.resolvedAt === undefined ? approvalTime(item, (at) => relativeAge(at, now)) : relativeAge(item.resolvedAt, now)}</span>
         {chip && chip.tone !== 'success' && <ApprovalChip chip={chip} testId="approvals-row-chip" />}
         {taken?.kind === 'taken' && <ApprovalChip chip={{ tone: 'success', text: 'Taken as your answer' }} testId="approvals-row-chip" />}
       </span>
@@ -210,59 +203,10 @@ function OfflineMachineRow({ row }: { row: OfflineRow }) {
   );
 }
 
-function BesideHeader({ beside, mark, onOpen }: { beside: Beside; mark: ReactNode; onOpen?: () => void }) {
-  if (beside.kind === 'machine') {
-    const { connected, machine } = beside;
-    return (
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border-primary px-4 text-[13px]" data-testid="approvals-machine-header">
-        {connected.kind === 'session' ? <MessageSquare className="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" /> : connected.kind === 'pane' ? <GitBranch className="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" /> : null}
-        {connected.kind === 'session' && <span className="text-text-tertiary">Session</span>}
-        {connected.kind === 'pane' && <span className="text-text-tertiary">Pane</span>}
-        <span className="min-w-0 truncate font-semibold text-text-primary">{connected.name}</span>
-        <span className="inline-flex shrink-0 items-center gap-1 text-text-tertiary">{mark}{machine}</span>
-        {onOpen && (
-          <button type="button" onClick={onOpen} className="ml-auto inline-flex shrink-0 items-center gap-1 text-text-tertiary hover:text-text-primary">
-            Open on {machine} <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        )}
-      </div>
-    );
-  }
-  if (beside.kind !== 'session' && beside.kind !== 'pane') return null;
-  return (
-    <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border-primary px-4 text-[13px]">
-      {beside.kind === 'session' ? <MessageSquare className="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" /> : <GitBranch className="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />}
-      <span className="text-text-tertiary">{beside.kind === 'session' ? 'Session' : 'Pane'}</span>
-      <span className="min-w-0 truncate font-semibold text-text-primary">{beside.name}</span>
-      {mark}
-      {onOpen && (
-        <button type="button" onClick={onOpen} className="ml-auto inline-flex shrink-0 items-center gap-1 text-text-tertiary hover:text-text-primary">
-          Open in Pane <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      )}
-    </div>
-  );
-}
-
-/** Makes another machine the one the app is on, with nothing to open there; says so when it can't. */
-async function switchToMachine(machineId: string, name: string): Promise<boolean> {
-  const { switchMachine } = useAllMachinesStore.getState();
-  if (!switchMachine) return false;
-  try {
-    const outcome = await switchMachine(machineId);
-    if (outcome.ok) return true;
-    showActionError(`Could not open ${name}`, outcome.needsPassword ? `${name} needs its password. Enter it in Remote Access settings, then try again.` : outcome.error);
-  } catch (error) {
-    showActionError(`Could not open ${name}`, error);
-  }
-  return false;
-}
-
 /**
- * Approvals: what waits on you, newest first or in groups, beside the selected item's live Session
- * or Pane. `paneView` is the active Pane's own shell (SessionView's), shown for a Pane's item.
+ * Approvals: what waits on you, newest first or in groups, beside the selected one.
  */
-export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
+export function ApprovalsView() {
   const snapshot = useNotifyStore((state) => state.snapshot);
   // Approvals turned off (here, or saved off and restored on launch): back to the view you left, as the row would.
   const turnedOff = snapshot?.settings.enabled === false;
@@ -288,8 +232,6 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
   const listSized = listResize.separatorVisible;
   const selectedId = useNavigationStore((state) => state.selectedApprovalId);
   const selectApproval = useNavigationStore((state) => state.selectApproval);
-  const activePaneId = useSessionStore((state) => state.activeSessionId);
-  const activeMachineId = useAllMachinesStore((state) => state.entries.find((entry) => entry.active)?.id ?? LOCAL_MACHINE_ID);
   const machineMark = useMachineMark();
   const now = useNow();
   const machines = useAllMachinesStore((state) => state.entries);
@@ -372,53 +314,6 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
     if (!listElement) return;
     const top = listElement.getBoundingClientRect().top;
     setRowsAbove([...listElement.querySelectorAll(APPROVALS_ROW)].filter((row) => row.getBoundingClientRect().bottom <= top + 1).length);
-  };
-
-  const beside: Beside = selected ? besideOf(selected, activeMachineId) : { kind: 'none' };
-  const besidePaneId = beside.kind === 'pane' ? beside.paneId : undefined;
-  const besidePanelId = beside.kind === 'pane' ? beside.panelId : undefined;
-  // A Session's item is about its orchestrator: show the orchestrator's tab (the asking one,
-  // or for a fallback item the Session's current orchestrator tab), not the last tab opened there.
-  const orchestratorPanelId = useOrchestrationSessionStore((state) => {
-    if (beside.kind !== 'session' || !selected) return undefined;
-    // An old Autopilot item about a Session was asked from Autopilot's own tab, not one of the Session's.
-    if (!selected.relay && !selected.source.autopilot && selected.source.panelId) return selected.source.panelId;
-    const record = state.sessions.find((session) => session.id === beside.sessionId);
-    return record ? record.panelIds[record.agent] : undefined;
-  });
-  const sessionPaneId = beside.kind === 'session' ? beside.paneId : undefined;
-  const shownItemId = selected?.id;
-
-  // A Pane's item shows that Pane's own shell on the right, on the asking tab. The shell applies
-  // an activation request once its layout has loaded, so it wins over the tab the Pane remembers;
-  // re-run per selection, since a link opened since then may have taken the front.
-  useEffect(() => {
-    if (!besidePaneId) return;
-    if (besidePanelId) usePanelStore.getState().requestActivation({ sessionId: besidePaneId, panelId: besidePanelId });
-    if (useSessionStore.getState().activeSessionId !== besidePaneId) void useSessionStore.getState().setActiveSession(besidePaneId);
-  }, [besidePaneId, besidePanelId, selected?.id]);
-
-  useEffect(() => {
-    if (!sessionPaneId || !orchestratorPanelId) return;
-    // The Session workspace follows activation requests, as for a tab an agent opens.
-    // Re-run per selection: a link opened since then may have taken the front.
-    usePanelStore.getState().requestActivation({ sessionId: sessionPaneId, panelId: orchestratorPanelId });
-  }, [sessionPaneId, orchestratorPanelId, shownItemId]);
-
-  const openConnected = (item: NotifyItem) => {
-    const connected = connectedOf(item);
-    const machineId = item.machineId ?? activeMachineId;
-    if (connected.kind === 'session' || connected.kind === 'pane') {
-      void openOnMachine(machineId, { kind: connected.kind, id: connected.id, name: connected.name });
-    } else if (machineId !== activeMachineId) {
-      void switchToMachine(machineId, item.machine ?? 'that machine');
-    }
-  };
-  const openInPane = (item: NotifyItem, target: Beside) => {
-    const machineId = item.machineId ?? activeMachineId;
-    if (target.kind === 'session') void openOnMachine(machineId, { kind: 'session', id: target.sessionId, name: target.name });
-    else if (target.kind === 'pane') void openOnMachine(machineId, { kind: 'pane', id: target.paneId, name: target.name });
-    else if (target.kind === 'machine') openConnected(item);
   };
 
   const tabButton = (id: ApprovalsTab, label: string, count: number) => (
@@ -568,18 +463,6 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
   };
   // A page of the open card expanded to fill the window (its expand ids all start with this).
   const columnExpanded = useExpandedTabStore((state) => !!selected && !!state.expandedId?.startsWith(approvalExpandId('approvals', selected.id, '')));
-  const origin = (
-    <div className="absolute inset-0 flex flex-col" data-testid="approvals-origin">
-      <BesideHeader
-        beside={beside}
-        mark={selected ? machineMark(selected.machineId) : null}
-        onOpen={selected ? () => openInPane(selected, beside) : undefined}
-      />
-      {beside.kind === 'session' && <SessionBeside key={beside.sessionId} sessionId={beside.sessionId} />}
-      {beside.kind === 'pane' && (activePaneId === beside.paneId ? paneView : null)}
-      {beside.kind === 'machine' && selected && <MachineContext key={selected.id} item={selected} machine={beside.machine} connectedName={beside.connected.name} />}
-    </div>
-  );
   const chooseSort = (next: ApprovalsSort) => {
     setSort(next);
     saveApprovalsSort(next);
@@ -661,7 +544,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
                   return (
                   // The list column has no platform of its own (glass D2): a group is its header and its rows, on the base.
                   <div key={group.key} data-testid="approvals-group-box">
-                    <GroupHeader group={group} mark={machineMark(group.machineId)} count={tab === 'waiting' && group.holder !== 'agent' ? group.items.filter(countsAsWaiting).length : group.items.length} countLabel={groupCountText(group, tab)}
+                    <GroupHeader group={group} mark={machineMark(group.machineId)} count={tab === 'waiting' && group.holder !== 'agent' ? group.items.filter(waitsOnYou).length : group.items.length} countLabel={groupCountText(group, tab)}
                       archiveLabel={toArchive.length === group.items.length ? 'Archive all' : `Archive ${toArchive.length}`}
                       onArchiveAll={toArchive.length > 1 ? () => archive(toArchive) : undefined} />
                     <div className="p-1">{group.items.map((item) => renderItem(item, group.session !== undefined && !group.project))}</div>
@@ -705,7 +588,6 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
             order={order}
             onSelect={(id) => selectApproval(id)}
             onDone={(done) => { advanceFrom(selected.id, done, order); }}
-            groupLabel={tab === 'waiting' ? 'Approvals' : 'Done today'}
             // Dismiss answers nothing: the item stays in the list (and leaves the floating strip).
             closeLabel="Dismiss"
             onClose={() => {
@@ -725,8 +607,6 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
               selectApproval(null);
               if (hadFocus) whenShown(() => listRef.current?.querySelector<HTMLElement>(`[data-testid="approvals-row"][data-item-id="${CSS.escape(id)}"]`) ?? null, (row) => row.focus());
             }}
-            inChat={undefined}
-            renderOrigin={() => origin}
           />
         )}
         {!selected && (

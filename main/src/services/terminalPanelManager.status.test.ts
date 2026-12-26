@@ -3,6 +3,7 @@ import { ArchiveProcessTracker } from './archiveProcessTracker';
 import { TerminalPanelManager } from './terminalPanelManager';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import { AgentStatusMonitor } from './agentStatus/agentStatusMonitor';
+import { terminalWorkerStatus } from './sessionWorkers';
 import { WorkspaceJournal } from './workspaceJournal';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import type { PaneEventArgument } from '../core/eventSink';
@@ -650,6 +651,54 @@ describe('terminal status events', () => {
       expect(customState.initialInputError).toBeUndefined();
       expect(fixture.terminal.pty.write).not.toHaveBeenCalled();
     });
+  });
+
+  // An agent a shell script runs shows as that shell; only the process group tells it from Pane's own.
+  describe.skipIf(process.platform === 'win32')('a worker whose agent is run by a shell script', () => {
+    it.each([
+      ['a zsh script', 'zsh', 'zsh', true], ['a bash script', 'bash', 'bash', true], ['a bash script in zsh', 'zsh', 'bash', true],
+      ['a zsh script started by hand', 'zsh', 'zsh', false], ['a bash script started by hand', 'bash', 'bash', false],
+    ])('%s: works, rests and quits', async (_name, shell, script, launched) => {
+      let foregroundGroup = process.pid + 1;
+      manager = new TerminalPanelManager(undefined, undefined, async () => foregroundGroup);
+      // SAFETY: This seam mirrors the private members used by these PTY fixtures, as `access` does above.
+      access = manager as StatusAccess;
+      // SAFETY: the snapshot reads only the panel's custom state.
+      panelManager.getPanel.mockReturnValue({ id: 'p', sessionId: 's', type: 'terminal', state: { customState: { isCliPanel: true, isCliReady: true } } } as ToolPanel);
+      const fixture = attach('claude');
+      Object.assign(fixture.terminal, { isPtyHost: false, shellProcessName: shell, launchCommandWrittenAt: launched ? Date.now() - 60_000 : undefined });
+      fixture.terminal.pty.process = script;
+      const state = async () => {
+        await pollAgentStatus();
+        return terminalWorkerStatus('p', { ...await manager.workerEvidence('p'), paused: false, journal: [] }).state;
+      };
+      const rule = '─'.repeat(80);
+      const draw = (title: string, ...above: string[]) => fixture.data(`\x1b]0;${title}\x07\x1b[H\x1b[2J${[...above, '', rule, '❯ ', rule, '  ? for shortcuts'].join('\r\n')}`);
+
+      draw('⠐ shop', '✢ Germinating… (3s · ↓ 102 tokens · esc to interrupt)');
+      expect(await state()).toBe('busy');
+      draw('✳ shop', '⏺ Done.');
+      expect(await state()).toBe('idle');
+      // It quits and leaves its last screen and title behind.
+      foregroundGroup = process.pid;
+      fixture.terminal.pty.process = shell;
+      expect(await state()).toBe('exited');
+    });
+  });
+
+  it('is starting while its brief waits, and busy on its first turn once the brief went out with the launch', async () => {
+    let initialInputSentAt: string | undefined;
+    // SAFETY: the snapshot reads only the panel's custom state.
+    panelManager.getPanel.mockImplementation(() => ({ id: 'p', sessionId: 's', type: 'terminal', state: { customState: { isCliPanel: true, isCliReady: true, initialInput: 'Build it.', initialInputSentAt } } } as ToolPanel));
+    const fixture = attach('claude');
+    Object.assign(fixture.terminal, { heldInitialInput: { since: Date.now() }, launchCommandWrittenAt: Date.now() - 60_000 });
+    const rule = '─'.repeat(80);
+    fixture.data(`\x1b]0;⠐ shop\x07\x1b[H\x1b[2J${['✢ Germinating… (3s · esc to interrupt)', '', rule, '❯ ', rule].join('\r\n')}`);
+    await pollAgentStatus();
+    const state = async () => terminalWorkerStatus('p', { ...await manager.workerEvidence('p'), paused: false, journal: [] }).state;
+    expect(await state()).toBe('starting');
+    initialInputSentAt = new Date().toISOString();
+    expect(await state()).toBe('busy');
   });
 
   // Windows terminals cannot report their foreground, so Pane never claims an exit there.

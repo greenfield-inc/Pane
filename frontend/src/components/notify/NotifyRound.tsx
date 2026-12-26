@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, CornerDownLeft, X } from 'lucide-react';
+import { approvalTime } from '../../../../shared/approvalOrder';
 import { notifyAnswerCommand, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../../shared/types/notify';
 import { setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
@@ -52,7 +53,7 @@ export function NotifyRound({ snapshot, startId, onCommand }: NotifyRoundProps) 
       position={position}
       total={snapshot.queue.length}
       onCommand={(command) => {
-        if (command.type === 'answer' || command.type === 'skip') setPinnedId(undefined);
+        if (command.type === 'answer' || command.type === 'comment' || command.type === 'skip') setPinnedId(undefined);
         return onCommand(command);
       }}
     />
@@ -118,6 +119,8 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   const picked = reply.picks[0];
   const selected = ask ? rows.findIndex((row) => row.label === reply.text) : picked ? labels.indexOf(picked) : -1;
   const several = Boolean(item.questions?.length);
+  // Pane asks about a profile update itself, so no agent would read a note.
+  const takesNote = !ask && !lease && !item.profileUpdate;
   const [noteOpen, setNoteOpen] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const setSelected = (index: number) => {
@@ -150,10 +153,10 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
       return;
     }
     if (reply.finishDictation()) return;
-    const { answer, sent } = reply.read();
-    if (!answer) return;
+    const { command, sent } = reply.read();
+    if (!command) return;
     // A refused answer keeps the words; only what was sent is cleared.
-    void Promise.resolve(onCommand(notifyAnswerCommand(item, answer))).then((accepted) => { if (accepted !== false) reply.clear(sent); });
+    void Promise.resolve(onCommand(command)).then((accepted) => { if (accepted !== false) reply.clearAfter(command, sent); });
   };
   // Read the latest state from the key handler without re-binding it each render.
   const sendRef = useRef(send);
@@ -177,7 +180,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
         if (!event.repeat) sendRef.current();
         return;
       }
-      if (event.key === 'Tab' && !ask && !lease) {
+      if (event.key === 'Tab' && takesNote) {
         event.preventDefault();
         setNoteOpen((open) => !open);
         return;
@@ -205,7 +208,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [approval, ask, item.id, lease, onCommand, rows.length]);
+  }, [approval, ask, item.id, lease, onCommand, rows.length, takesNote]);
 
   const canSend = !item.unreachable && (secret ? text.trim().length > 0 : lease ? selected >= 0 : reply.canSend);
   const action = canSend ? (secret ? 'Save securely' : `Send to ${item.source.agent}`)
@@ -235,10 +238,13 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
           <span className={cn('h-[7px] w-[7px] rounded-full', NOTIFY_KIND_DOT[item.ui])} aria-hidden="true" />
           {NOTIFY_KIND_LABEL[item.ui]}
         </span>
-        <span className="truncate">{askedBy(item)} · {relativeAge(item.createdAt, now)}</span>
+        <span className="truncate">{askedBy(item)} · {approvalTime(item, at => relativeAge(at, now))}</span>
       </div>
       {item.unreachable && <UnreachableNotice item={item} className="px-[26px] pt-2" />}
-      {item.context && <ClampedText text={item.context} className="px-[26px] py-1.5 text-[14.5px] text-text-tertiary" />}
+      {/* What a profile update can do is read whole before it is accepted. */}
+      {item.context && (item.profileUpdate
+        ? <div className="mx-[26px] my-1.5 max-h-[360px] overflow-y-auto whitespace-pre-line text-[14.5px] text-text-tertiary">{item.context}</div>
+        : <ClampedText text={item.context} className="px-[26px] py-1.5 text-[14.5px] text-text-tertiary" />)}
       {item.lease && (
         <div className="space-y-1 px-[26px] pt-1.5 text-[13px]" data-testid="notify-round-lease">
           <LeaseRows item={item} />
@@ -305,12 +311,12 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
           ))}
         </div>
       )}
-      {!ask && !lease && noteOpen && replyBox('Note', approval ? `Reason for ${item.source.agent}, or a reply on its own` : `Add a note for ${item.source.agent}, or reply on its own`)}
+      {takesNote && noteOpen && replyBox('Note', approval ? `Reason for ${item.source.agent}, or a reply on its own` : `Add a note for ${item.source.agent}, or reply on its own`)}
 
       <div className="flex items-center gap-[22px] border-t border-border-secondary px-[26px] py-3.5 text-[13.5px] text-text-tertiary">
         <FooterKey label="Close" cap="Esc" onClick={() => onCommand({ type: 'close-round' })} />
         <FooterKey label="Skip" cap={<ArrowRight className="inline h-3 w-3" />} onClick={() => onCommand({ type: 'skip', id: item.id })} />
-        {!ask && !lease && <FooterKey label="Note" cap="Tab" onClick={() => setNoteOpen((open) => !open)} />}
+        {takesNote && <FooterKey label="Note" cap="Tab" onClick={() => setNoteOpen((open) => !open)} />}
         {secret && (
           <button type="button" onClick={() => { setText(''); onCommand(notifyAnswerCommand(item, { approved: false })); }} className="hover:text-text-primary">
             Decline

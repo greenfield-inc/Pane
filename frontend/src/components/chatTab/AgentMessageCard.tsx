@@ -1,8 +1,10 @@
 import { useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Check, Clock, CornerUpLeft, ListChecks, ArrowDownLeft, ArrowUp, ArrowUpRight, Zap, AlertCircle, ChevronDown, ChevronRight, MessageSquareReply } from 'lucide-react';
+import { Check, Clock, CornerUpLeft, ListChecks, ArrowDownLeft, ArrowUp, ArrowUpRight, Bell, Zap, AlertCircle, ChevronDown, ChevronRight, MessageSquareReply } from 'lucide-react';
 import type { AgentMessageRecord } from '../../../../shared/types/agentMessages';
 import { messageStatus, ownWorkerExchange, senderInitials, senderOfName, sentGroupOf, sentGroupSummary, sentRuns, threadReplies, threadRoot, type ChatAgentLine, type ChatSender, type MessageStatus } from '../../../../shared/agentMessagePresentation';
+import type { ApprovalLineSaid } from '../../../../shared/notifyTabLines';
 import { messageTime } from '../../../../shared/chatTabPresentation';
+import { newsText } from '../../../../shared/paneNotice';
 import { ChatCopyButton } from './ChatCopyButton';
 import { AgentMessagesContext } from './agentMessagesContext';
 import { setAgentMessageGroupOpen, setAgentMessageOpen, useAgentMessageGroupOpen, useAgentMessageOpen } from './agentMessageOpenState';
@@ -350,9 +352,29 @@ function RelayedBubble({ line, anchorId, text, title }: { line: Extract<ChatAgen
 }
 
 /**
- * Pane's own line about an approval (`answer: Q-4 → … (by you)`, `reply:`, `closed:`, `correction:`),
- * which its record vouches for: one quiet system line, not the person's bubble (T-133). The text stays as typed.
+ * What the person did on an approval (commented, replied, answered, closed, corrected), from the line
+ * Pane typed to tell the agent: a quiet line with the card's title, and their words under it. Copy
+ * takes the line as the agent got it.
  */
+function ApprovalSaid({ said, anchorId, text, title, onOpen }: { said: ApprovalLineSaid; anchorId: string; text: string; title?: string; onOpen?: (itemId: string) => void }) {
+  const { itemId } = said;
+  return <div className="chat-approval-said" data-pane-part="chat-message" data-anchor-id={anchorId} data-testid="pane-approval-said" title={title}>
+    <div className="chat-approval-said-head">
+      <span className="chat-step-icon" aria-hidden="true"><MessageSquareReply /></span>
+      <span className="chat-approval-said-lead">{said.lead}</span>
+      {itemId && onOpen
+        ? <button type="button" className="chat-approval-said-title" title={said.title} aria-label={`Open approval: ${said.title}`} onClick={() => onOpen(itemId)}>{said.title}</button>
+        : <span className="chat-approval-said-title" title={said.title}>{said.title}</span>}
+      <span className="chat-message-actions"><ChatCopyButton label="Copy message" text={() => text} /></span>
+    </div>
+    {(said.words || said.picked) && <div className="chat-approval-said-body">
+      {said.words && <p className="whitespace-pre-wrap">{said.words}</p>}
+      {said.picked && <p className="chat-approval-said-picked">Picked {said.picked}</p>}
+    </div>}
+  </div>;
+}
+
+/** A line about an approval that its record vouches for, but not in every part: as typed, not the person's bubble (T-133). */
 function PaneLine({ anchorId, text, title }: { anchorId: string; text: string; title?: string }) {
   return <div className="chat-pane-line" data-pane-part="chat-message" data-anchor-id={anchorId} data-testid="pane-approval-line" title={title}>
     <span className="chat-pane-line-icon" aria-hidden="true"><MessageSquareReply /></span>
@@ -362,13 +384,23 @@ function PaneLine({ anchorId, text, title }: { anchorId: string; text: string; t
   </div>;
 }
 
+/** Pane's notice that events wait, in words for the person: the agent got other text (shared/paneNotice.ts). */
+export function NewsLine({ anchorId, agent = 'the agent', startedAt }: { anchorId: string; agent?: string; startedAt?: string }) {
+  return <div className="chat-pane-line" data-pane-part="chat-message" data-anchor-id={anchorId} data-testid="pane-news-line" title={messageTime(startedAt)?.full}>
+    <span className="chat-pane-line-icon" aria-hidden="true"><Bell /></span>
+    <span className="chat-pane-line-text"><span className="chat-pane-line-who">Pane</span> {newsText(agent)}</span>
+  </div>;
+}
+
 /** A message Pane or another agent typed into this tab, drawn by what it is. */
-export function AgentLineView({ line, anchorId, startedAt, text, renderText }: { line: ChatAgentLine; anchorId: string; startedAt?: string; text: string; renderText: (text: string) => ReactNode }) {
+export function AgentLineView({ line, anchorId, startedAt, text, renderText, onOpenApproval }: { line: ChatAgentLine; anchorId: string; startedAt?: string; text: string; renderText: (text: string) => ReactNode; onOpenApproval?: (itemId: string) => void }) {
   switch (line.type) {
     case 'message': return <IncomingCard line={line} anchorId={anchorId} startedAt={startedAt} text={text} renderText={renderText} />;
     case 'reply': return <ReplyArrival line={line} anchorId={anchorId} startedAt={startedAt} text={text} renderText={renderText} />;
     case 'unverified': return <UnverifiedLine line={line} anchorId={anchorId} text={text} />;
     case 'relayed': return <RelayedBubble line={line} anchorId={anchorId} text={text} title={messageTime(startedAt)?.full} />;
-    case 'pane': return <PaneLine anchorId={anchorId} text={text.trim()} title={messageTime(startedAt)?.full} />;
+    case 'pane': return line.said
+      ? <ApprovalSaid said={line.said} anchorId={anchorId} text={text.trim()} title={messageTime(startedAt)?.full} onOpen={onOpenApproval} />
+      : <PaneLine anchorId={anchorId} text={text.trim()} title={messageTime(startedAt)?.full} />;
   }
 }

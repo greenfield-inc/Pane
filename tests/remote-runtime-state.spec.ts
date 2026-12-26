@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
+import { dismissStartupDialogs, installSessionsFixture, sessionFixture } from './orchestrationSessionsFixture';
 import type { RemotePaneConnectionState } from '../shared/types/remoteDaemon';
 
 declare global {
@@ -103,4 +104,49 @@ test('a read-only computer is watched: no create, close, git or typing, until it
   await page.locator('.xterm').first().click();
   await page.keyboard.type('ls');
   await expect.poll(typed).toBeGreaterThan(0);
+});
+
+type RestoreTestWindow = Window & {
+  __paneTestElectronMock: { emitRemoteDaemonResyncRequested(event: { hostChanged: boolean; restoreId: number }): void };
+  __restore: { reports: Array<string | undefined>; overview: 'answers' | 'fails'; stop: () => void };
+};
+
+test('a restore finishes once while a busy Session keeps changing and its overview is slow, and a failed read still reports a failure', async ({ page }) => {
+  await installSessionsFixture(page, [sessionFixture('busy', 'Busy work', '', '', at)], [], { listDelayMs: 150 });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-busy').click();
+  await expect(page.getByTestId('orchestration-session-busy')).toHaveAttribute('aria-current', 'page');
+
+  await page.evaluate(() => {
+    // SAFETY: the Sessions fixture installs the mock before the app loads; __restore is this test's own.
+    const testWindow = window as RestoreTestWindow;
+    const read = window.electronAPI.orchestrationSessions.overview;
+    // Changes arrive faster than either read answers, so every read is overtaken by a newer one.
+    const changes = window.setInterval(() => window.dispatchEvent(new Event('orchestration-sessions-changed')), 40);
+    testWindow.__restore = { reports: [], overview: 'answers', stop: () => window.clearInterval(changes) };
+    window.electronAPI.orchestrationSessions.overview = async selector => {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      return testWindow.__restore.overview === 'fails' ? { success: false, error: 'Remote connection interrupted' } : read(selector);
+    };
+    Object.assign(window.electronAPI.remoteDaemon, { restoreComplete: async (_id: number, error?: string) => { testWindow.__restore.reports.push(error); } });
+  });
+  // SAFETY: set up above.
+  const restore = (restoreId: number) => page.evaluate(id => (window as RestoreTestWindow).__paneTestElectronMock.emitRemoteDaemonResyncRequested({ hostChanged: false, restoreId: id }), restoreId);
+  // SAFETY: set up above. A restore without an error reads as null.
+  const reports = () => page.evaluate(() => (window as RestoreTestWindow).__restore.reports.map(error => error ?? null));
+
+  await restore(1);
+  await expect.poll(reports).toEqual([null]);
+  await page.waitForTimeout(600);
+  expect(await reports()).toEqual([null]);
+
+  await page.evaluate(() => {
+    // SAFETY: set up above.
+    (window as RestoreTestWindow).__restore.overview = 'fails';
+  });
+  await restore(2);
+  await expect.poll(reports).toEqual([null, 'Workspace restoration failed']);
+  // SAFETY: set up above.
+  await page.evaluate(() => (window as RestoreTestWindow).__restore.stop());
 });

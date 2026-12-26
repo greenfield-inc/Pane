@@ -10,6 +10,7 @@ import { describeChatContent } from '@shared/agentChatPresentation';
 import { pictureBox, picturesOf, sentParts, type ChatPicture } from '@shared/chatPictures';
 import { planEntryKeys } from '@shared/chatTabPresentation';
 import { userMarkdown } from '@shared/chatTabMarkdown';
+import type { ApprovalLineSaid } from '@shared/notifyTabLines';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
@@ -19,7 +20,6 @@ import { Icon, pressedOpacity, SelectableText, Skeleton, Text } from '@/ui';
 
 import { MessageLongPress, SidewaysScroll, useLinkRenderer } from '../links/LinkMenu';
 
-import type { ApprovalLineSaid } from './approvalLines';
 import { CHAT_LINE_HEIGHT, MARKDOWN_LINES } from './chatLine';
 import { fingerMoved } from './fingerMoved';
 import { messageMenu } from './messageMenu';

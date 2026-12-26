@@ -16,15 +16,15 @@ import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestr
 import * as pty from '@lydell/node-pty';
 import { EventEmitter } from 'events';
 import { filterSyncBlockClears, SYNC_END } from './syncBlockClearFilter';
-import { sessionMovingError } from '../../../shared/types/sessionMove';
-import { ToolPanel, TerminalPanelState, commandOf, pausedMarkOf, type TerminalCommand, type TerminalConversationReport, type TerminalPausedMark, type TerminalRelaunch, type TerminalRelaunchFailure, type TerminalRelaunchRequest } from '../../../shared/types/panels';
+import { moveHoldError } from './sessionMove/moveHold';
+import { ToolPanel, TerminalPanelState, accountSignInOf, commandOf, pausedMarkOf, type TerminalCommand, type TerminalConversationReport, type TerminalPausedMark, type TerminalRelaunch, type TerminalRelaunchFailure, type TerminalRelaunchRequest } from '../../../shared/types/panels';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
 import { getPaneDaemonEventSink, getPaneEventSink, getPtyHostRuntime, getRuntimeConfigManager, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
 import { panelManager } from './panelManager';
 import { resolveTerminalPanelKind } from './terminalPanelKind';
 import { isAgentTypedIntoShell } from '../../../shared/utils/terminalDock';
 import * as path from 'path';
-import { closeSync, constants, openSync, promises as fs } from 'fs';
+import { promises as fs } from 'fs';
 import * as os from 'os';
 import { randomUUID } from 'crypto';
 import { getShellPath, warmShellPath } from '../utils/shellPath';
@@ -54,6 +54,7 @@ import { sharedEmulatorThread, type RemoteTerminalEmulator, type TerminalEmulato
 import type { ScreenState } from './terminalEmulatorHost';
 import { AgentStatusMonitor } from './agentStatus/agentStatusMonitor';
 import { runpaneWaits, terminalMidTurn, terminalRestsWithBackgroundWork } from './agentStatus/midTurn';
+import type { TerminalWorkerEvidence } from './sessionWorkers';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
 import { getManifestForAgent } from './agentStatus/manifests';
 import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
@@ -205,8 +206,9 @@ import {
   resolveAgentTypeFromExecutablePath,
   resolveAgentTypeFromProcessName,
 } from './agents/agentIdentity';
+import { readPanelAgentReport } from './agentReport';
 import { agentFrameOnScreen, claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen, showsCodexSecurityBanner } from './agents/agentScreenSignature';
-import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, readShellsWithJobs, type ForegroundGroup } from '../utils/foregroundProcess';
+import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, readShellsWithJobs, type ForegroundGroup, typedAtPrompt } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
 import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, openCodeSessionLaunchError, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
 import {
@@ -224,7 +226,10 @@ import { agentConfig, agentLabel } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
 import { forgetTab } from './tabListener';
-import { grantPaneMcp, paneMcpConfigEnv, paneMcpTabSettings, terminalUsesPaneMcp, withPaneMcpConfig } from './paneMcpEndpoint';
+import { grantPaneMcp, paneMcpConfigEnv, paneMcpTabSettings, terminalUsesPaneMcp, withMcpConfigFile, withPaneMcpConfig } from './paneMcpEndpoint';
+import { holdOpenUntilExit } from '../utils/holdTerminalOpen';
+import { agentAccountVendor, originalAccount } from '../../../shared/types/agentAccounts';
+import { accountEnv, accountShellPrefix, claudeMcpServersFile, refuseUnreachableAccount, requireTabAccount, tabAccounts, type RunningAccount, type TabAccounts } from './agentAccounts';
 import { PANE_MCP_TOKEN_ENV, PANE_MCP_URL_ENV } from './paneMcpNames';
 import {
   bracketedPaste,
@@ -424,23 +429,6 @@ function currentSize({ pty }: TerminalProcess) {
   return { cols, rows };
 }
 
-/**
- * macOS and Linux drop a terminal's unread output when its last program exits, so a Pane too busy to
- * read at that moment would lose it. With the terminal open here too, node-pty reads the rest before
- * it reports the exit (200 ms later).
- */
-function holdOpenUntilExit(terminal: pty.IPty): void {
-  // SAFETY: node-pty's Unix terminal has ptsName, the terminal's device path; its types leave it out.
-  const { ptsName } = terminal as pty.IPty & { ptsName?: string };
-  if (!ptsName) return;
-  try {
-    const held = openSync(ptsName, constants.O_RDWR | constants.O_NOCTTY);
-    terminal.onExit(() => closeSync(held));
-  } catch (error) {
-    console.warn('[TerminalPanelManager] Could not hold a command\'s terminal open; its last output may be cut:', error);
-  }
-}
-
 /** One teardown of a terminal, and what it learns on the way. Only a terminal being destroyed has one. */
 interface TerminalTeardown {
   /** Settles when the terminal is destroyed. Every `destroyTerminal` caller gets this one. */
@@ -564,6 +552,9 @@ interface TerminalProcess {
   screenChangedAt?: number;
   /** A native Claude Session's own folder, whose trust menu the status poll answers until Claude is first ready. */
   claudeTrustFolder?: string;
+  /** The accounts the shell started with, and the environment an agent in it inherits (agentAccounts.ts). */
+  accounts: TabAccounts;
+  spawnEnv: Record<string, string>;
   /** The screen Pane last answered the trust menu on, so one frame gets one key. */
   claudeTrustAnsweredScreen?: ScreenState;
   /** The CLI came up with typed initial input still to send; the status poll sends it. */
@@ -572,6 +563,8 @@ interface TerminalProcess {
   launchCommandWrittenAt?: number;
   /** The command line Pane last wrote to launch the panel's program, after resume rewriting. */
   launchedCommand?: string;
+  /** Text was typed or pasted since the last Enter; the screen can be behind it. */
+  typedSinceEnter?: boolean;
   /** Set only for direct OpenCode launches; status detection calls it on the idle composer frame. */
   onOpenCodeReady?: () => void;
   /**
@@ -806,6 +799,9 @@ export class TerminalPanelManager extends EventEmitter {
     }
     // Only a tab that holds a live token gets the flag: a relaunch in a shell spawned without one stays on stdio.
     if (direct) resolution.commandToRun = withPaneMcpConfig(panelId, state.agentType, resolution.commandToRun, shellType);
+    // On an added account Claude doesn't read the person's own MCP servers. They go first, so Pane's file wins a shared name.
+    const ownServers = direct ? claudeMcpServersFile(this.terminals.get(panelId)?.accounts.ids.claude) : undefined;
+    if (ownServers) resolution.commandToRun = withMcpConfigFile(state.agentType, resolution.commandToRun, shellType, ownServers);
     return resolution;
   }
 
@@ -2178,11 +2174,17 @@ export class TerminalPanelManager extends EventEmitter {
     if (!terminal || terminal.destroying || !initialCommand) {
       throw new Error(`Panel ${panelId} has no live shell with a launch command to run again`);
     }
+    // The account can have changed since the shell started; the agent takes the one chosen now.
+    const accounts = terminal.isWSL || !panel ? terminal.accounts : tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: terminalCustomState(panel.state).orchestrationSessionId });
+    const accountPrefix = accountShellPrefix(terminal.accounts, accounts, terminal.shellProcessName);
+    if (accountPrefix === undefined) throw new PaneError('ACCOUNT_SHELL', `Panel ${panelId}'s shell can't take the folder of its account, so the agent was not started again.`, 'Close the tab and open it again.');
+    await requireTabAccount(accounts, agentAccountVendor(terminal.agentType ?? resolveAgentTypeFromCommand(initialCommand)), { ...terminal.spawnEnv, ...accounts.env }, { interactive: true, cwd: terminal.launchCwd });
+    terminal.accounts = accounts;
     const launch = await this.resolveLaunchInShell(panelId, initialCommand);
     if (this.terminals.get(panelId) !== terminal || terminal.destroying) {
       throw new Error(`Panel ${panelId} closed before its launch command could run again`);
     }
-    this.writeToTerminal(panelId, `${this.bindRelaunch(terminal, launch, launch.commandToRun)}\r`);
+    this.writeToTerminal(panelId, `${accountPrefix}${this.bindRelaunch(terminal, launch, launch.commandToRun)}\r`);
     terminal.launchCommandWrittenAt = Date.now();
     terminal.launchedCommand = launch.commandToRun;
     this.watchRelaunch(terminal);
@@ -2380,7 +2382,7 @@ export class TerminalPanelManager extends EventEmitter {
     this.commandStarts.add(panelId);
     try {
       const paused = pausedMarkOf(panel);
-      if (paused) throw sessionMovingError(paused);
+      if (paused) throw moveHoldError(panelId, paused);
       await this.launchTerminal(panelManager.getPanel(panelId) ?? panel, cwd, wslContext);
     } catch (error) {
       await panelManager.updateCommand(panelId, current => {
@@ -2442,6 +2444,7 @@ export class TerminalPanelManager extends EventEmitter {
       console.error(`[TerminalPanelManager] Failed to save the output of panel ${panelId}:`, error);
     }
     await this.recordCommandEnd(terminal, exit, lost);
+    this.emit('command-ended', panelId);
     if (this.terminals.get(panelId) !== terminal) return;
     // Asked to stop: whatever it left running ends too. One that ended by itself may leave a server up.
     if (terminal.stopTracker && terminal.destroying) terminal.destroying.reaped = this.reapStoppedProcesses(panelId, terminal.stopTracker);
@@ -2521,7 +2524,7 @@ export class TerminalPanelManager extends EventEmitter {
       await panelManager.updatePanel(panel.id, { state });
       panel = { ...panel, state };
     }
-    if (heldState.paused?.by === 'move') throw sessionMovingError(heldState.paused);
+    if (heldState.paused?.by === 'move') throw moveHoldError(panel.id, heldState.paused);
     if (heldState.paused) {
       throw new PaneError('ERR_PANEL_PAUSED', `Tab ${panel.title} is paused, so it was not started.`, `Resume it from the tab, or run \`runpane panels resume --panel ${panel.id} --yes\`.`);
     }
@@ -2649,6 +2652,15 @@ export class TerminalPanelManager extends EventEmitter {
       launchStatePersistedBeforeSpawn = true;
     }
     const panelCustomState = launchResolution?.customState ?? existingState;
+    const signIn = accountSignInOf(panel);
+    const accounts: TabAccounts = signIn ? { ids: {}, env: accountEnv(signIn) }
+      : panelCustomState.sshHost ? { ids: {}, env: {} }
+        : tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: panelCustomState.orchestrationSessionId });
+    const accountVendor = agentAccountVendor(panelCustomState.agentType ?? commandAgent);
+    if (isWSL) {
+      refuseUnreachableAccount(accounts, accountVendor, 'WSL');
+      accounts.env = {};
+    }
     const updateResumeNonce = updateOperationId ? randomUUID() : undefined;
     const wslEnvVars: Record<string, string> = isWSL
       ? {
@@ -2709,6 +2721,7 @@ export class TerminalPanelManager extends EventEmitter {
       // The project's variables override the inherited environment; Pane's
       // own PATH, WORKTREE_PATH and PANE_* below always win.
       ...projectEnv.env,
+      ...accounts.env,
       PATH: enhancedPath,
       WORKTREE_PATH: cwd,
       PANE_SESSION_ID: panel.sessionId,
@@ -2738,6 +2751,10 @@ export class TerminalPanelManager extends EventEmitter {
       : withRunpaneOnPath({ name: shellType, args: shellArgs }, roleEnv);
     shellArgs = launch.args;
     const spawnEnv = launch.env;
+    if (!command && !isWSL) {
+      await requireTabAccount(accounts, accountVendor, spawnEnv, { interactive: true, cwd });
+      if (!panelManager.getPanel(panel.id) || this.terminals.has(panel.id)) return;
+    }
     // A tab whose agent reaches Pane's tools over HTTP gets a token; Pane knows the tab by it alone, and tools
     // run with this environment and folder. WSL and SSH agents can't reach this machine's loopback, and
     // wrapped or preserved commands run as saved, so those keep `runpane mcp` over stdio.
@@ -2862,6 +2879,8 @@ export class TerminalPanelManager extends EventEmitter {
       launchId: randomUUID(),
       heldInput: process.platform === 'win32' && !wslContext && !command ? [] : undefined,
       claudeTrustFolder,
+      accounts,
+      spawnEnv,
       programResume: programResumeToken
         ? new ProgramResumeRecords(programResumeToken, process.platform === 'win32' && !wslContext ? 'windows' : 'posix')
         : undefined,
@@ -3282,6 +3301,7 @@ export class TerminalPanelManager extends EventEmitter {
         console.warn(`[TerminalPanelManager] Failed to flush output before input for ${panelId}:`, err);
       }
     }
+    this.noteAsked(terminal, data);
     try {
       const writeStarted = terminalTiming ? performance.now() : 0;
       terminal.pty.write(data);
@@ -3301,6 +3321,35 @@ export class TerminalPanelManager extends EventEmitter {
     terminal.lastActivity = new Date();
   }
   
+  /**
+   * A message sent to an agent that had reported done: `runpane workers` stops calling it done. Kept on
+   * the panel, because a follow-up can join the last turn in the journal and a restart empties it.
+   */
+  private noteAsked(terminal: TerminalProcess, data: string): void {
+    if (!data.endsWith('\r') && !(data === '\t' && terminal.agentType === 'codex')) {
+      if (data.startsWith('\x1b[200~') || /^[^\p{Cc}]/u.test(data)) terminal.typedSinceEnter = true;
+      return;
+    }
+    const typed = terminal.typedSinceEnter;
+    terminal.typedSinceEnter = false;
+    const panel = panelManager.getPanel(terminal.panelId);
+    const report = readPanelAgentReport(panel);
+    if (!panel || report?.state !== 'done') return;
+    const customState = terminalCustomState(panel.state);
+    if (!customState.isCliReady || (customState.askedAt ?? '') > report.reportedAt) return;
+    const composer = detectAgentComposer(terminal.screenEmulator?.state.screenText ?? '', terminal.agentType, {
+      typedText: this.getInputScreenText(terminal.panelId),
+      ghostText: this.getGhostScreenText(terminal.panelId),
+    });
+    // Enter alone sends what the box holds; with nothing in it, or in a menu, it asks nothing.
+    const alone = data === '\r' || data === '\t' || data === CODEX_SUBMIT_SEQUENCE;
+    if (!composer.isPresent || (alone && !typed && !composer.hasUndeliveredText)) return;
+    panel.state.customState = { ...customState, askedAt: new Date().toISOString() };
+    void panelManager.updatePanel(panel.id, { state: panel.state }).catch(error => {
+      console.warn(`[TerminalPanelManager] Failed to record the message sent to panel ${panel.id}:`, error);
+    });
+  }
+
   /**
    * A screen reports the size it would like. The terminal takes it only when that screen owns the
    * terminal's size (`TerminalSizeOwners`); the answer says which size it has and whose.
@@ -3746,6 +3795,34 @@ export class TerminalPanelManager extends EventEmitter {
     // A composer read may already show a new turn that the status poll has yet to see.
     if (terminal.screenEmulator?.state !== screen) return false;
     return terminalRestsWithBackgroundWork({ screenText: screen.screenText, agentType: terminal.agentType, detection, screenChangedAt: terminal.screenChangedAt }, now);
+  }
+
+  /** What a running agent tab shows, for `runpane workers`; undefined when its terminal isn't running. */
+  async workerEvidence(panelId: string): Promise<Pick<TerminalWorkerEvidence, 'terminal' | 'absent'>> {
+    const terminal = this.terminals.get(panelId);
+    if (this.terminalInitializations.has(panelId) && !terminal) return { absent: 'starting' };
+    if (!terminal || terminal.destroying) return { absent: this.launchedPanels.has(panelId) ? undefined : 'restarted' };
+    const snapshot = this.getTerminalSnapshot(panelId);
+    const writtenAt = terminal.launchCommandWrittenAt;
+    const atShell = await this.isOwnShellInForeground(terminal);
+    // Held until the agent is first idle, also when its brief went out with the launch: that one is at work.
+    const panel = panelManager.getPanel(panelId);
+    const briefWaits = terminal.heldInitialInput !== undefined && !(panel && terminalCustomState(panel.state).initialInputSentAt);
+    const launching = briefWaits
+      || (snapshot?.isCliPanel === true && snapshot.isCliReady !== true)
+      || (writtenAt !== undefined && Date.now() - writtenAt < LAUNCH_EXIT_GRACE_MS);
+    return { terminal: {
+      agentType: snapshot?.agentType,
+      status: this.getAgentStatus(panelId),
+      detection: terminal.lastStatusScan?.detection,
+      screenText: snapshot?.screenText ?? '',
+      rests: this.restsWithBackgroundWork(panelId),
+      inputBox: this.showsInputBox(terminal),
+      // By process group, never by name: an agent run by a shell script shows as a shell while it works.
+      exited: writtenAt === undefined ? atShell && !launching : await this.hasLaunchCommandExited(panelId),
+      programRuns: !atShell && this.getForegroundProcess(panelId) !== undefined,
+      launching,
+    } };
   }
 
   private emitActivityStatus(terminal: TerminalProcess): void {
@@ -4200,6 +4277,12 @@ export class TerminalPanelManager extends EventEmitter {
       || (terminal.agentType !== undefined && isVersionedExecutableName(member)));
   }
 
+  /** Whether the person typed this runpane at the tab's own prompt; false where that can't be told (Windows, WSL). */
+  async runpaneTypedAtPrompt(panelId: string, runpanePid: number): Promise<boolean> {
+    const terminal = this.terminals.get(panelId);
+    return terminal !== undefined && !terminal.isWSL && typedAtPrompt(runpanePid, terminal.pty.pid);
+  }
+
   /**
    * For a terminal whose foreground can't be read (readForegroundAgent is undefined): whether an agent still seems
    * to be at its prompt. Its input box is on screen, empty or not, and, where Pane can tell, it hasn't quit: outside Windows it has
@@ -4258,8 +4341,22 @@ export class TerminalPanelManager extends EventEmitter {
 
   /** Tabs with an agent open, idle ones included. Reads no process table, so on Windows an agent that exited back to its shell still counts. */
   openAgentCount(): number {
+    return this.openAgents().length;
+  }
+
+  private openAgents(): TerminalProcess[] {
     return [...this.terminals.values()].filter(terminal =>
-      terminal.agentType !== undefined && !terminal.destroying && this.getForegroundProcess(terminal.panelId)?.isShell !== true).length;
+      terminal.agentType !== undefined && !terminal.destroying && this.getForegroundProcess(terminal.panelId)?.isShell !== true);
+  }
+
+  /** The account each open Claude or Codex agent started on. One in WSL has its own login. */
+  runningAccounts(): RunningAccount[] {
+    return this.openAgents().flatMap(terminal => {
+      const vendor = agentAccountVendor(terminal.agentType);
+      const panel = panelManager.getPanel(terminal.panelId);
+      if (!vendor || !panel || terminal.isWSL) return [];
+      return [{ paneId: panel.sessionId, orchestrationSessionId: terminalCustomState(panel.state).orchestrationSessionId, id: terminal.accounts.ids[vendor] ?? originalAccount(vendor) }];
+    });
   }
 
   private readShellsWithJobs: () => Promise<Set<number>> = readShellsWithJobs;
@@ -4912,6 +5009,7 @@ export class TerminalPanelManager extends EventEmitter {
    * Ctrl+C twice lets an agent exit cleanly (Claude releases its session-id lock); then the
    * state is saved, the terminal destroyed and its processes reaped. Returns the tabs this call paused.
    * A `runpane run` command is stopped but its tab gets no mark, except for a move: there is nothing to resume.
+   * A move also holds a tab that was already paused, so its copy here can't start; `endMoveHold` puts the pause back.
    */
   async pausePanels(panelIds: readonly string[], mark: TerminalPausedMark): Promise<PauseOutcome> {
     const failed: PauseOutcome['failed'] = [];
@@ -4924,14 +5022,15 @@ export class TerminalPanelManager extends EventEmitter {
     for (const panelId of panelIds) {
       const panel = panelManager.getPanel(panelId);
       if (panel?.type !== 'terminal') continue;
-      if (terminalCustomState(panel.state).paused) {
+      const before = terminalCustomState(panel.state).paused;
+      if (before && (mark.by !== 'move' || before.by === 'move')) {
         if (this.terminals.has(panelId)) targets.push(panel);
         continue;
       }
       const marked = !commandOf(panel) || mark.by === 'move';
       if (!marked && !this.isCommandLive(panelId)) continue;
       try {
-        if (marked) await panelManager.commitPaused(panelId, mark);
+        if (marked) await panelManager.commitPaused(panelId, before ? { ...mark, before } : mark);
         targets.push(panel);
       } catch (error) {
         fail(panelId, reasonOf(error));
@@ -4995,6 +5094,19 @@ export class TerminalPanelManager extends EventEmitter {
       this.emit('pause-changed', { panelIds: paused, paneIds, paused: false });
     }
     return paused;
+  }
+
+  /** Ends a move's hold without starting the tab. Returns whether it stays paused, as it was before the move. */
+  async endMoveHold(panelId: string): Promise<boolean> {
+    const panel = panelManager.getPanel(panelId);
+    const before = panel && pausedMarkOf(panel)?.before;
+    if (!before) {
+      await this.clearPaused([panelId]);
+      return false;
+    }
+    await panelManager.commitPaused(panelId, before);
+    this.emit('pause-changed', { panelIds: [], paneIds: [panel.sessionId], paused: true });
+    return true;
   }
 
   /** Quit: asks every running terminal's program to stop. Returns the tabs that were asked. */

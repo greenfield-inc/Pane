@@ -34,6 +34,8 @@ export interface ProfilePlugin {
   bundled: boolean;
   /** Ships with Pane and was changed here, so Pane updates no longer replace it (A-3). */
   edited: boolean;
+  /** `@publisher/name` when it was installed from the gallery: its text is a stranger's. */
+  gallery?: string;
   profiles: ProfileSummary[];
   /** Every file in the plugin's sections and plugin.yaml, relative with `/`, sorted. */
   files: string[];
@@ -201,6 +203,7 @@ export const profilePluginSchema: BoundarySchema<ProfilePlugin> = boundary.objec
   description: boundary.optional(boundary.string),
   bundled: boundary.boolean,
   edited: boundary.boolean,
+  gallery: boundary.optional(boundary.string),
   profiles: boundary.array(profileSummarySchema),
   files: boundary.array(boundary.string),
 });

@@ -6,6 +6,9 @@
 
 import { agentConfig } from '../agents';
 
+/** The daemon feature of a Pane whose triggers can stop by themselves; an older one would drop the limit. */
+export const TRIGGER_STOPS_FEATURE = 'trigger-stops';
+
 /** Runs kept per trigger, newest first. */
 export const TRIGGER_KEPT_RUNS = 10;
 export const TRIGGER_NAME_MAX_LENGTH = 80;
@@ -32,6 +35,13 @@ export interface SessionTriggerInput {
   compact: boolean;
   /** Added after `/compact`: how to compact. */
   compactMessage?: string;
+  /**
+   * Stops by itself after this many sent runs, or when the agent says `until` is so (shared/utils/triggerStops.ts);
+   * a repeating trigger's only. Null removes one. Left out, a saved trigger keeps its own: a client from
+   * before these doesn't know of them.
+   */
+  limit?: number | null;
+  until?: string | null;
   enabled: boolean;
 }
 
@@ -42,6 +52,8 @@ export interface SessionTriggerSetBy {
   /** The agent's name, as the chat shows it: "Claude". */
   agent?: string;
   why?: string;
+  /** The agent also set when it stops, and nobody changed that since. */
+  stops?: true;
   /** The person pointed at it or opened the Session since. */
   seen?: true;
 }

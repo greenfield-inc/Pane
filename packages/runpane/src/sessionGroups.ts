@@ -65,9 +65,23 @@ interface SessionTimerRequest {
   compactMessage?: string;
   trigger?: string;
   why?: string;
+  limit?: number;
+  until?: string;
 }
 
-/** `runpane sessions snooze|wake|send-later|add-trigger|remove-trigger`: the host reads --until and --at in this machine's zone and says the exact time. send-later is add-trigger --at. */
+const doctorSchema = boundary.object({
+  app: boundary.object({ version: boundary.string }),
+  daemon: boundary.object({ features: boundary.optional(boundary.array(boundary.string)) }),
+});
+
+/** A Pane from before triggers could stop drops the limit and would run the trigger forever, so it is refused first. */
+async function assertHostStopsTriggers(parsed: ParsedArgs): Promise<void> {
+  const doctor = await invokeDaemon('runpane:doctor', [], doctorSchema, { paneDir: parsed.paneDir });
+  if (doctor.daemon.features?.includes('trigger-stops')) return;
+  throw new RunpaneError('ERR_RUNPANE_TRIGGER_STOPS_UNSUPPORTED', `Pane ${doctor.app.version} is too old for triggers that stop by themselves. Nothing was changed.`, 'Update Pane with `runpane update` and restart it, then run this again.');
+}
+
+/** `runpane sessions snooze|wake|send-later|add-trigger|remove-trigger|stop-trigger`: the host reads --until and --at in this machine's zone and says the exact time. send-later is add-trigger --at. */
 export async function runSessionTimer(parsed: ParsedArgs): Promise<number> {
   const verb = parsed.command.split(' ')[1];
   const sessionId = parsed.sessionId?.trim() || getPaneOrchestrationSessionId();
@@ -97,9 +111,17 @@ export async function runSessionTimer(parsed: ParsedArgs): Promise<number> {
     request.why = parsed.groupFlags?.why;
     request.compact = parsed.groupFlags?.compact;
     request.compactMessage = parsed.groupFlags?.compactMessage;
-  } else if (verb === 'remove-trigger') {
-    if (!parsed.groupFlags?.trigger?.trim()) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions remove-trigger needs --trigger. Nothing was deleted.', 'Run `runpane sessions get` for its triggers, then pass --trigger <id|name>.');
+    const times = parsed.groupFlags?.times?.trim();
+    if (times !== undefined && !/^\d+$/.test(times)) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions add-trigger --times takes a whole number of runs. Nothing was scheduled.', 'Pass a number such as --times 4.');
+    request.limit = times === undefined ? undefined : Number(times);
+    request.until = parsed.snoozeUntil;
+    if (at && (request.limit !== undefined || request.until !== undefined)) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions add-trigger takes --times and --until only with --cron: --at runs once. Nothing was scheduled.', usage);
+    if (request.limit !== undefined || request.until !== undefined) await assertHostStopsTriggers(parsed);
+  } else if (verb === 'remove-trigger' || verb === 'stop-trigger') {
+    if (!parsed.groupFlags?.trigger?.trim()) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', `runpane sessions ${verb} needs --trigger. Nothing was ${verb === 'stop-trigger' ? 'stopped' : 'deleted'}.`, 'Run `runpane sessions get` for its triggers, then pass --trigger <id|name>.');
     request.trigger = parsed.groupFlags.trigger;
+    request.why = parsed.groupFlags.why;
+    if (verb === 'stop-trigger') await assertHostStopsTriggers(parsed);
   }
   const result = await invokeDaemon(`runpane:sessions:${verb}`, [request], timerResultSchema, { paneDir: parsed.paneDir });
   if (parsed.json) {

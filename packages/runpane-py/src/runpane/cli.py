@@ -180,15 +180,16 @@ FLAG_OWNERS = {
     "--variant": ("sessions switch-profile",),
     "--new-conversation": ("sessions switch-profile",),
     "--expect-revision": ("sessions switch-profile",),
-    "--relays": ("notify",),
-    "--questions": ("notify", "report", "todos ask", "todos comment"),
+    "--relays": ("notify", "ask"),
+    "--questions": ("notify", "ask", "report", "todos ask", "todos comment"),
+    "--hard-to-undo": ("notify", "ask"),
     "--took": ("notify",),
     "--took-as": ("notify",),
     "--close": ("notify",),
     "--status": ("notify", "update", "todos list"),
-    "--update": ("notify",),
-    "--asked": ("notify",),
-    "--what-changed": ("notify",),
+    "--update": ("notify", "ask"),
+    "--asked": ("notify", "ask"),
+    "--what-changed": ("notify", "ask"),
     "--decision": ("inbox ack",),
     "--reason": ("secrets request", "secrets lease", "todos drop"),
     "--id": ("secrets lease end",),
@@ -204,12 +205,13 @@ FLAG_OWNERS = {
     "--await-reply": ("panels submit",),
     "--no-attachments": ("todos review",),
     "--person-said": ("todos done",),
-    "--until": ("todos snooze", "sessions snooze"),
+    "--until": ("todos snooze", "sessions snooze", "sessions add-trigger"),
+    "--times": ("sessions add-trigger",),
     "--at": ("sessions send-later", "sessions add-trigger"),
-    "--why": ("sessions send-later", "sessions add-trigger"),
+    "--why": ("sessions send-later", "sessions add-trigger", "sessions stop-trigger"),
     "--compact": ("sessions add-trigger",),
     "--compact-message": ("sessions add-trigger",),
-    "--trigger": ("sessions remove-trigger",),
+    "--trigger": ("sessions remove-trigger", "sessions stop-trigger"),
     "--description": ("groups create", "groups edit"),
     "--icon": ("groups create", "groups edit"),
     "--color": ("groups create", "groups edit"),
@@ -218,7 +220,7 @@ FLAG_OWNERS = {
     "--position": ("groups move",),
     "--instructions": ("groups show",),
     "--remind-me": ("todos snooze",),
-    "--todo": ("notify", "report", "agents start"),
+    "--todo": ("notify", "ask", "report", "agents start"),
     "--conversation": ("panels conversation",),
     "--hook": ("panels conversation",),
     "--web": ("links create",),
@@ -237,7 +239,7 @@ HEAD_PATTERN = re.compile(r"[0-9a-fA-F]{7,40}")
 GROUP_VALUE_FLAGS = {
     "--at": "at", "--why": "why", "--description": "description", "--icon": "icon", "--color": "color",
     "--instructions-file": "instructionsFile", "--before": "before", "--position": "position",
-    "--compact-message": "compactMessage", "--trigger": "trigger",
+    "--compact-message": "compactMessage", "--trigger": "trigger", "--times": "times",
 }
 
 
@@ -419,6 +421,7 @@ class ParsedArgs:
     notify_links: Optional[str] = None
     # `notify --check`: check the card and print it as Pane would post it, posting nothing.
     notify_check: Optional[bool] = None
+    notify_hard_to_undo: Optional[bool] = None
     notify_relays: Optional[str] = None
     notify_questions: Optional[str] = None
     # `notify --took <id|Q-n> answer|question`: the approval, and the word after it (or `--took-as`).
@@ -765,8 +768,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         parsed.exec_command = take_exec_command(args, parsed.command)
     if parsed.command == "secrets lease":
         parsed.secret_names = take_secret_names(args)
-    if parsed.command == "relay":
-        # Every word after `relay` is pane-relay's; this package points to npx instead.
+    if parsed.command in {"relay", "start", "send", "next"}:
+        # This package points to npx instead, whatever the words were.
         del args[:]
     if parsed.command == "link" and args and not args[0].startswith("-"):
         parsed.pairing_link = args.pop(0)
@@ -1145,6 +1148,8 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
         elif parsed.command == "notify" and arg == "--check":
             # `todos update --check <n,...>` takes a value; on notify `--check` is a switch.
             parsed.notify_check = True
+        elif is_local_command and arg == "--hard-to-undo":
+            parsed.notify_hard_to_undo = True
         elif parsed.command == "notify" and arg == "--took":
             # `notify --took <id|Q-n> answer|question`: the word after the id says how the reply was taken.
             index += 1
@@ -2085,6 +2090,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "sessions send-later": lambda parsed, context: run_session_timer(parsed),
     "sessions add-trigger": lambda parsed, context: run_session_timer(parsed),
     "sessions remove-trigger": lambda parsed, context: run_session_timer(parsed),
+    "sessions stop-trigger": lambda parsed, context: run_session_timer(parsed),
     "groups list": lambda parsed, context: run_groups(parsed),
     "groups show": lambda parsed, context: run_groups(parsed),
     "groups create": lambda parsed, context: run_groups(parsed),
@@ -2198,6 +2204,10 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "agents start": lambda parsed, context: run_unsupported_contract(parsed, context),
     "agents status": lambda parsed, context: run_unsupported_contract(parsed, context),
     "agents send": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "workers": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "start": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "send": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "next": lambda parsed, context: run_unsupported_contract(parsed, context),
 }
 _contract_commands = {command["name"] for command in RUNPANE_CONTRACT["commands"]}
 _missing_handlers = _contract_commands - COMMAND_HANDLERS.keys()

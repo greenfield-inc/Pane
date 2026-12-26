@@ -202,7 +202,7 @@ createRoot(document.getElementById('root')!).render(
         </div>
         <div className="relative flex min-w-0 flex-1" data-testid="split-right">
           {surface === 'approval'
-            ? <ApprovalColumn surface="approvals" itemId={item.id} order={[item.id]} onSelect={() => undefined} groupLabel="To-dos approvals" items={[item]} />
+            ? <ApprovalColumn surface="approvals" itemId={item.id} order={[item.id]} onSelect={() => undefined} items={[item]} />
             : surface === 'todo'
               ? <TodoSplit detail={todoDetail} split={{ all: [todoItem], extras: [], closed: [], items: [todoItem], active: 0, hidden: false, reveal: null, todoShown: false }} dispatch={() => undefined} approval={null} onOpenApproval={() => undefined} onCloseApproval={() => undefined} onAttached={() => undefined} idBase="fixture" />
               : <Slot />}

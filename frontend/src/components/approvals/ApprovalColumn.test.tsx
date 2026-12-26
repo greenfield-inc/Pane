@@ -32,7 +32,7 @@ function show(item: NotifyItem, order: string[] = [item.id], closeLabel?: string
   };
   useNotifyStore.setState({ snapshot });
   return renderToStaticMarkup(
-    <ApprovalColumn surface="session:s1" itemId={item.id} order={order} onSelect={() => undefined} groupLabel="Doozy approvals" closeLabel={closeLabel} onClose={() => undefined} items={[item]} />,
+    <ApprovalColumn surface="session:s1" itemId={item.id} order={order} onSelect={() => undefined} closeLabel={closeLabel} onClose={() => undefined} items={[item]} />,
   );
 }
 
@@ -47,15 +47,30 @@ function text(markup: string): string {
 describe('ApprovalColumn', () => {
   beforeEach(() => useApprovalColumnStore.setState({ open: {}, advanced: {} }));
 
+  it('draws an agent\'s words as Markdown, and the person\'s exactly as typed', () => {
+    const talk = [
+      { id: 'a', text: '**Why** not?', at: 1 },
+      { id: 'b', at: 2, by: 'doozy-overhaul', text: 'First line\nSecond **bold** <b>raw</b> ![Chart](https://tracker.example/p.png)\n- [site](https://example.com)\n- [run](file:///etc/hosts) [js](javascript:x) [near](./a.md)' },
+    ];
+    const markup = show({ ...q20, takesComments: true, talk });
+    expect(markup).toContain('>**Why** not?</p>');
+    expect(markup).toMatch(/<p>First line<\/p>\s*<p>Second <strong>bold<\/strong> &lt;b&gt;raw&lt;\/b&gt; Chart<\/p>/);
+    const words = markup.slice(markup.indexOf('chat-markdown'), markup.indexOf('approval-add-comment'));
+    expect(words).toMatch(/^chat-markdown" data-link-pane="wp"/);
+    expect([...words.matchAll(/<a href="([^"]*)"/g)].map(match => match[1])).toEqual(['https://example.com']);
+    expect(words).not.toContain('<img');
+    expect(words).toContain('run js near');
+  });
+
   it('waiting: the pager, tabs in order, both questions and one reply box', () => {
     const visible = text(show(q20, ['a', 'q20', 'b'], 'Back to doozy-overhaul'));
     expect(visible).toContain('2 of 3');
     expect(visible).toContain('Back to doozy-overhaul');
-    expect(visible).toMatch(/Decide Explainer PR #2480 doozy-overhaul's tab/);
-    expect(visible).toContain('Question 1 of 2');
-    expect(visible).toContain('Question 2 of 2');
+    expect(visible).toMatch(/Decide Explainer PR #2480 Go to Pane Back to/);
+    expect(visible).toContain('1 May I turn the switch on?');
+    expect(visible).toContain('2 One train?');
     expect(visible).toContain('Recommended');
-    expect(visible).toContain('1 – 9 picks · Send sends');
+    expect(visible).toContain('1 – 9 picks');
     expect(visible).not.toContain('J K');
   });
 
@@ -66,7 +81,7 @@ describe('ApprovalColumn', () => {
     expect(text(renderToStaticMarkup(<ApprovalSentBefore item={{ ...sent, state: 'answered' }} left={2} onUndo={() => undefined} />))).toBe('Sent “Ship it” to doozy-overhaul 2 left');
   });
 
-  it('T-154: a review card lists its References and a +N more chip, with only the summary as its subtitle', () => {
+  it('T-154: a review card counts all its files in Files, with only the summary as its subtitle', () => {
     const review: NotifyItem = {
       ...q20, id: 'r1', title: 'Review T-116: Plan', context: 'Switching is instant on every machine.\nTry it: arrow to the other Mac.\nAccept means: the switching PR merges.', questions: undefined,
       choices: [{ label: 'Accept', recommended: true }, { label: 'Ask for changes' }],
@@ -79,16 +94,15 @@ describe('ApprovalColumn', () => {
     expect(markup).toContain('<span class="font-semibold text-text-primary">Try it:</span> arrow to the other Mac.');
     expect(markup).toContain('<span class="font-semibold text-text-primary">Accept means:</span> the switching PR merges.');
     expect(text(markup)).not.toContain('Attachments:');
-    expect(text(markup)).toContain('References T-116-plan.html PR #1781 +84 more');
-    expect(markup).toContain('data-testid="approval-references-more"');
-    expect(text(show({ ...review, todo: { number: 116, title: 'Plan', kind: 'review' } }))).not.toContain('more');
+    expect(text(markup)).toContain('Files 86');
+    expect(text(show({ ...review, todo: { number: 116, title: 'Plan', kind: 'review' } }))).toContain('Files 2');
   });
 
-  it('T-152: the reply box is the chat composer, its Send the chat’s round arrow', () => {
+  it('T-152: the reply box is the chat composer, with one Send', () => {
     const markup = show(q20);
     expect(markup).toContain('data-testid="approval-composer"');
     expect(markup).toMatch(/<textarea[^>]*class="chat-input"[^>]*data-testid="approval-reply-box"/);
-    expect(markup).toMatch(/<button[^>]*aria-label="Send"[^>]*class="chat-send[^"]*"[^>]*data-testid="approval-send"/);
+    expect(markup).toMatch(/<button[^>]*class="chat-send[^"]*"[^>]*data-testid="approval-send"[^>]*>Send</);
   });
 
   it('T-88: each option shows the number key that picks it', () => {
@@ -126,7 +140,7 @@ describe('ApprovalColumn', () => {
     expect(visible).not.toContain('It was a question');
   });
 
-  it('Updated · ready again: your question, What changed, NEW, REMOVED and the earlier version', () => {
+  it('an update reads as a conversation under the options, with no marks on them', () => {
     const v2: NotifyItem = {
       ...q20,
       version: 2,
@@ -135,21 +149,31 @@ describe('ApprovalColumn', () => {
         { title: 'May I turn the switch on?', choices: [{ label: 'Yes, turn it on', detail: 'The reverse UPDATE turns it off.' }, { label: 'Yes, and turn it off after my test' }, { label: 'Not yet' }] },
         { title: 'One train?', choices: [{ label: 'One train', recommended: true }] },
       ],
-      versions: [{ version: 1, title: q20.title, context: q20.context, questions: q20.questions, at: q20.createdAt }],
-      revision: { asked: 'Can the switch be turned off again?', whatChanged: ['Reworded “Yes, turn it on”', 'Added “Yes, and turn it off after my test”'], by: 'doozy-overhaul', at: Date.now() },
+      versions: [{ version: 1, title: q20.title, context: q20.context, questions: q20.questions, links: q20.links, at: q20.createdAt }],
+      revision: { asked: 'Can it be undone?', replied: 'can i turn it off again??', whatChanged: ['Reworded “Yes, turn it on”', 'Added “Yes, and turn it off after my test”'], by: 'doozy-overhaul', at: Date.now() },
     };
-    const markup = show(v2);
-    const visible = text(markup);
-    expect(visible).toContain('Updated · ready again');
-    expect(visible).toContain('Updated after your question · ready again');
-    expect(visible).toContain('v2');
-    expect(visible).toContain('You asked “Can the switch be turned off again?”');
-    expect(visible).toContain('What changed · doozy-overhaul');
-    expect(markup).not.toContain('data-mark="reworded"');
-    expect(markup).toContain('data-mark="new"');
-    expect(visible).not.toContain('was: One UPDATE on dev QA only.');
-    expect(visible).toContain('Removed Gate each lower PR');
-    expect(visible).toContain('Earlier version · v1, as first asked');
+    const visible = text(show(v2));
+    expect(visible).toContain('You can i turn it off again?? Claude now Reworded');
+    expect(visible).toContain('Changed 3 options · See what changed');
+    // The person's own words are there, so the asker's wording isn't.
+    expect(visible).not.toContain('Can it be undone?');
+    for (const gone of ['ready again', 'Removed', 'Earlier version', 'v2']) expect(visible).not.toContain(gone);
+    expect(visible).not.toMatch(/\bNew\b/);
+    // Pane never kept their words (an older card): the asker's wording is the asker's, and in no quotation marks.
+    const older = show({ ...v2, revision: { ...v2.revision!, replied: undefined } });
+    expect(text(older)).toContain('On your question, as the agent put it: Can it be undone?');
+    expect(text(older)).not.toContain('“Can it be undone?”');
+    expect(older).not.toContain('data-testid="approval-said"');
+  });
+
+  it('a card nobody replied to or changed has no conversation; ten versions show the last six and offer the rest', () => {
+    expect(show(q20)).not.toContain('approval-conversation');
+    const revisionAt = (at: number) => ({ asked: `Question ${at}`, whatChanged: [`Answer ${at}`], by: 'doozy-overhaul', at });
+    const versions = Array.from({ length: 9 }, (_, at) => ({ version: at + 1, title: q20.title, at, revision: at ? revisionAt(at) : undefined }));
+    const visible = text(show({ ...q20, version: 10, versions, revision: { asked: '', whatChanged: ['Answer 9'], by: 'doozy-overhaul', at: 9 } }));
+    expect(visible).toContain('Show 3 earlier comments');
+    expect(visible).toContain('Answer 4');
+    expect(visible).not.toContain('Answer 3');
   });
 
   it('Sent to the agent, for a built-in question', () => {
@@ -167,13 +191,10 @@ describe('ApprovalColumn: a link to a Pane tab (#1975)', () => {
   const blocked: NotifyItem = { ...q20, id: 'q23', title: 'Q-23: Sign in to Stripe so I can read the invoices?', links: [signIn, staging, { label: 'PR #2480', url: 'https://github.com/x/y/pull/2480' }] };
   const button = (markup: string, testId: string) => markup.match(new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>.*?</button>`, 'u'))?.[0] ?? '';
 
-  it('shows the tab the worker says to act in as the main action under the title, and every tab link among its tabs', () => {
+  it('shows the tab the worker says to act in as the main action under the title, and counts every link in Files', () => {
     const markup = show(blocked);
     expect(text(button(markup, 'approval-act-in'))).toBe('Open Stripe sign-in');
-    expect(text(markup)).toMatch(/Decide Explainer Open Stripe sign-in Staging logs PR #2480/u);
-    // A tab link is a tab of its own kind, never the page its pane:// address would load.
-    expect(markup).toContain('data-link-panel="signin-tab"');
-    expect(markup).not.toContain('data-link-url="pane://');
+    expect(text(markup)).toContain('Decide Explainer Files 3');
   });
 
   it('has no main action once answered, or when no link is marked as the one to act in', () => {
@@ -189,7 +210,7 @@ describe('ApprovalColumn: a link to a Pane tab (#1975)', () => {
   });
 
   it("names the tab by its own title, Pane and machine, and the asker's label only when it differs", () => {
-    const header = (title: string, machine?: string) => renderToStaticMarkup(<TabLinkHeader link={signIn} pane={{ name: 'api-fix' }} panel={{ title }} machine={machine} />);
+    const header = (title: string, machine?: string) => renderToStaticMarkup(<TabLinkHeader link={signIn} name="api-fix" panel={{ title }} machine={machine} />);
     const misleading = header('Terminal (zsh)', 'mac-studio');
     expect(text(misleading)).toBe('Terminal (zsh) · in api-fix on mac-studio Linked as “Open Stripe sign-in” Open in Pane');
     expect(text(header('Open Stripe sign-in'))).toBe('Open Stripe sign-in · in api-fix Open in Pane');

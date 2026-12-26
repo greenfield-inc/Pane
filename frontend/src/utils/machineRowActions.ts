@@ -45,7 +45,8 @@ export async function runOnMachine(machineId: string, command: MachineCommand, f
   }
 }
 
-function openHere(target: MachineTarget): void {
+/** Opens a row of the machine the app is on. */
+export function openHere(target: MachineTarget): void {
   const navigation = useNavigationStore.getState();
   if (target.kind === 'pane') {
     navigation.setSidebarNavigationScope('repositories');

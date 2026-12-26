@@ -28,6 +28,13 @@ const PROFILES = { profiles: [
   profile('acme/support'),
 ] };
 
+/** The models each agent's chat last offered; the current ones are that chat's, not a new Session's. */
+const modelControl = (...options: Array<[string, string]>) => ({ model: { id: 'model', name: 'Model', category: 'model', currentValue: options[1][0], options: options.map(([value, name]) => ({ value, name })) } });
+const MODELS = {
+  claude: modelControl(['default', 'Default (recommended)'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 5.5']),
+  codex: modelControl(['gpt-6.3-astra', 'GPT-6.3 Astra'], ['gpt-6-sol', 'GPT-6 Sol']),
+};
+
 const createInputs = (page: Page) => page.evaluate(() => {
   // SAFETY: installSessionsFixture adds this control before the app loads.
   const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationCreateInputs: () => JsonObject[] } };
@@ -444,14 +451,14 @@ test('a Session row shows its profile\'s avatar at the row\'s padding, and a spi
   await expect(row('plain').getByTestId('profile-avatar')).toHaveAttribute('aria-label', 'Codex, no profile');
   // A Session from before profiles shows its agent's logo.
   await expect(row('older').getByTestId('profile-avatar')).toHaveAttribute('aria-label', 'Claude, no profile');
-  // No reserved left slot: the avatar starts at the row's 8px padding and the name 8px after it.
+  // No reserved left slot: the avatar starts at the row's 8px padding and the name 6px after it, as in All machines.
   for (const id of ['profiled', 'plain', 'older']) {
     const button = await layoutBox(row(id));
     const name = await layoutBox(row(id).locator('span.truncate').first());
     const avatar = await layoutBox(row(id).getByTestId('profile-avatar'));
     expect(avatar.x - button.x).toBe(8);
     expect(avatar.width).toBe(16);
-    expect(name.x - button.x).toBe(8 + 16 + 8);
+    expect(name.x - button.x).toBe(8 + 16 + 6);
   }
   await expect(row('profiled').getByTestId('session-activity-icon')).toHaveAttribute('data-state', 'working');
   await expect(row('plain').getByTestId('session-activity-icon')).toHaveCount(0);
@@ -905,6 +912,53 @@ test('New covers a Session\'s open approval column too, so it never paints over 
   expect(await onTop(main.x + main.width - 40, main.y + main.height / 2)).toBe(true);
 });
 
+// A browser tab's page is drawn outside the workspace, whose dimming while it reconnects put the page over New.
+for (const dimmed of [false, true]) {
+  test(`New covers an open browser tab ${dimmed ? 'while the workspace is dimmed' : 'while connected'}, and the page comes back without reloading`, async ({ page }, testInfo) => {
+    const at = new Date(0).toISOString();
+    const pane = '__orchestration_session_plansterminal__';
+    const chat = '__orchestration_panel_plans_claude';
+    await openApp(page, {
+      sessions: [sessionFixture('plans', 'Plan demo', '', '', '2026-11-30T12:00:00.000Z')],
+      initialPanels: [{ id: 'plan-page', sessionId: pane, type: 'browser', title: 'plan.html', state: { isActive: true, hasBeenViewed: true, customState: { currentUrl: 'about:blank' } }, metadata: { createdAt: at, lastActiveAt: at, position: 5 } }],
+      initialLayout: { version: 1, focusedGroupId: 'g1', root: { type: 'split', id: 's1', direction: 'row', sizes: [60, 40], children: [
+        { type: 'group', id: 'g1', panelIds: [chat], activePanelId: chat }, { type: 'group', id: 'g2', panelIds: ['plan-page'], activePanelId: 'plan-page' },
+      ] } },
+    });
+    await page.getByTestId('orchestration-session-plans').click();
+    const browserPage = page.locator('[data-browser-page="plan-page"]');
+    await expect(browserPage).toHaveCSS('opacity', '1');
+    const area = await layoutBox(browserPage);
+    if (dimmed) {
+      await page.evaluate(() => {
+        // SAFETY: the Sessions fixture installs the Electron mock before the app loads.
+        const mock = (window as typeof window & { __paneTestElectronMock: { setConnectionState: (updates: JsonObject) => void } }).__paneTestElectronMock;
+        mock.setConnectionState({ mode: 'remote', status: 'reconnecting', activeProfileId: 'desk', activeProfileLabel: 'desk' });
+      });
+      await expect(page.locator('[data-pane-part="main"]')).toHaveCSS('opacity', '0.5');
+    }
+
+    const content = await browserPage.locator('> *').first().elementHandle();
+    await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+    await expect(dialog(page)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('new.png') });
+    // Inert views take no hit tests, so what paints on top is read with them lifted for the moment.
+    const onTop = () => page.evaluate(([x, y]) => {
+      const inert = [...document.querySelectorAll('[inert]')];
+      inert.forEach(element => element.removeAttribute('inert'));
+      const top = document.elementFromPoint(x, y);
+      inert.forEach(element => element.setAttribute('inert', ''));
+      return top?.closest('[data-testid="create-new-page"], [data-browser-page]')?.getAttribute('data-testid') ?? 'the browser page';
+    }, [area.x + area.width / 2, area.y + area.height / 2]);
+    expect(await onTop()).toBe('create-new-page');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(browserPage).toHaveAttribute('data-browser-page-visible', 'true');
+    expect(await content?.evaluate(element => element.isConnected)).toBe(true);
+  });
+}
+
 // Build 17, item 1: New with Approvals open left the approval panel over the window.
 test('New leaves Approvals, as going anywhere else does, and shows the page over the whole main area (build 17)', async ({ page }) => {
   await openApp(page, { notifySnapshot: notifyFixture(), sessions: [sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z')] });
@@ -1104,7 +1158,7 @@ test('clicking the To picker\'s chevron opens and closes its list and keeps focu
   await expect(to(page)).toHaveValue('Claude');
 });
 
-test('a profile hides the model, which it decides; plain Claude and Codex show theirs (build 17)', async ({ page }) => {
+test('a profile says it sets the model; plain Claude and Codex show theirs, with the reason when it can\'t be picked', async ({ page }) => {
   await openApp(page, { agentFarmProfiles: { profiles: [
     ...PROFILES.profiles,
     profile('greenfield/researcher', 'claude', { title: 'Researcher', model: 'claude-opus-5-5', defaultVariant: 'deep', variants: [{ name: 'deep', model: 'claude-opus-5-5' }, { name: 'quick', model: 'claude-haiku-5-5' }] }),
@@ -1115,21 +1169,107 @@ test('a profile hides the model, which it decides; plain Claude and Codex show t
   await page.keyboard.type('researcher');
   await page.keyboard.press('Enter');
   await expect(to(page)).toHaveValue('Researcher');
-  await expect(model).toHaveCount(0);
+  await expect(model).toHaveText('Set by profile');
   await expect(dialog(page).getByRole('combobox', { name: 'Model' })).toHaveCount(0);
   await to(page).fill('codex');
   await to(page).press('Enter');
   await expect(to(page)).toHaveValue('Codex');
   await expect(model).toBeVisible();
   await model.hover();
-  await expect(page.getByRole('tooltip')).toContainText('More options');
+  await expect(page.getByRole('tooltip')).toContainText('Update Pane on this computer');
   await to(page).fill('researcher');
   await to(page).press('Enter');
-  await expect(model).toHaveCount(0);
+  await expect(model).toHaveText('Set by profile');
   await dialog(page).getByTestId('create-new-submit').click();
   await expect(dialog(page)).toHaveCount(0);
   // The profile's own default runs: no variant rides on its ref.
   expect((await createInputs(page))[0]).toMatchObject({ agentProfile: 'greenfield/researcher' });
+});
+
+const modelButton = (page: Page) => page.getByRole('button', { name: 'Conversation configuration' });
+/** What the button shows; its hidden summary is for screen readers. */
+const shownModel = (page: Page) => modelButton(page).locator('.chat-model-name');
+const pickModel = async (page: Page, name: string) => {
+  await modelButton(page).click();
+  await page.getByRole('radiogroup', { name: 'Model' }).getByRole('radio', { name, exact: true }).click();
+  await page.keyboard.press('Escape');
+};
+
+test('the model is picked in the composer\'s own menu, by agent, and reaches the create; a launch command of your own wins', async ({ page }) => {
+  await openApp(page, { chatChoices: MODELS });
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(shownModel(page)).toHaveText('Default');
+  await modelButton(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('radio', { name: 'Default (recommended)' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toBeVisible();
+  await expect(shownModel(page)).toHaveText('Sonnet 5.5');
+  await to(page).fill('codex');
+  await to(page).press('Enter');
+  await expect(shownModel(page)).toHaveText('GPT-6.3 Astra');
+  await to(page).fill('claude');
+  await to(page).press('Enter');
+  await expect(shownModel(page)).toHaveText('Sonnet 5.5');
+  await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
+  await dialog(page).getByLabel('Custom command and arguments').fill('claude --model haiku');
+  await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(modelButton(page)).toHaveCount(0);
+  await expect(dialog(page).getByTestId('create-new-model')).toHaveText('Set by launch command');
+  await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
+  await dialog(page).getByLabel('Custom command and arguments').fill('');
+  await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await createInputs(page))[0]).toMatchObject({ agent: 'claude', model: 'sonnet' });
+});
+
+test('a linked computer offers its own models, and an older Pane there says to update it', async ({ page }) => {
+  const remote = (id: string) => ({ id, label: id, kind: 'remote' as const, status: 'online' as const, offlineSince: null });
+  const reads = (runtimes: JsonObject) => ({ 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:list': { success: true, data: { sessions: [] } }, 'orchestration-sessions:runtimes': { success: true, data: { distributions: [], chatTabs: true, ...runtimes } } });
+  await openApp(page, {
+    chatChoices: MODELS,
+    machineConnections: {
+      machines: [{ id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null }, remote('build-box'), remote('old-box')],
+      reads: { 'build-box': reads({ chatChoices: { claude: { model: { ...MODELS.claude.model, options: [{ value: 'default', name: 'Default' }, { value: 'haiku', name: 'Haiku 5.5' }] } } } }), 'old-box': reads({}) },
+    },
+    machines: { machineRunAnswers: { 'build-box': { 'create-session': { success: true, data: { session: { id: 'remote-session' } } } } } },
+  });
+  await page.getByTestId('new-orchestration-session').click();
+  await pickModel(page, 'Sonnet 5.5');
+  await pickRunOn(page, 'old-box');
+  const label = dialog(page).getByTestId('create-new-model');
+  await expect(label).toHaveText('Opus 5.6');
+  await label.hover();
+  await expect(page.getByRole('tooltip')).toContainText('Update Pane on old-box');
+  await pickRunOn(page, 'build-box');
+  // Sonnet isn't offered there.
+  await expect(shownModel(page)).toHaveText('Default');
+  await pickModel(page, 'Haiku 5.5');
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  const runs = await page.evaluate(() => {
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getMachineRuns: () => Array<{ machineId: string; command: JsonObject }> } };
+    return mockWindow.__paneTestElectronMock.getMachineRuns();
+  });
+  expect(runs).toContainEqual({ machineId: 'build-box', command: { type: 'create-session', input: expect.objectContaining({ agent: 'claude', model: 'haiku' }) } });
+});
+
+test('with Profiles off, the Create Session dialog has the same model menu', async ({ page }) => {
+  await installSessionsFixture(page, [], [], { chatChoices: MODELS });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('new-orchestration-session').click();
+  const classic = page.getByRole('dialog', { name: 'Create Session', exact: true });
+  await pickModel(page, 'Sonnet 5.5');
+  await expect(classic).toBeVisible();
+  await expect(shownModel(page)).toHaveText('Sonnet 5.5');
+  await classic.getByRole('button', { name: 'Create Session', exact: true }).click();
+  await expect(classic).toHaveCount(0);
+  expect((await createInputs(page))[0]).toMatchObject({ agent: 'claude', model: 'sonnet' });
 });
 
 test('going elsewhere from the sidebar leaves the page, and a recent Session opens from it', async ({ page }) => {

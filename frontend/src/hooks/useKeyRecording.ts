@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { parseChord, type ChordParseFailureReason } from '../../../shared/utils/keyboardChords';
-import { chordForEvent } from '../stores/hotkeyStore';
+import { isAltDigitChord, parseChord, type ChordParseFailureReason } from '../../../shared/utils/keyboardChords';
+import { chordForEvent, rendererKeyPlatform } from '../stores/hotkeyStore';
 import { formatKeyDisplay } from '../utils/hotkeyUtils';
 import { isRecordableChord } from '../utils/shortcutMap';
 
@@ -111,6 +111,10 @@ export function useKeyRecording(options: KeyRecordingOptions): void {
         return;
       }
       const parsed = parseChord(pressed);
+      if (rendererKeyPlatform() === 'mac' && isAltDigitChord(pressed)) {
+        setStatus(RECORDER_COPY['bare-printable']);
+        return;
+      }
       if (!parsed.ok) {
         setStatus(RECORDER_COPY[parsed.reason]);
         return;

@@ -52,6 +52,7 @@ function setup(ids: string[]) {
         suspend: vi.fn(),
         resume: vi.fn(),
         openPortStream: vi.fn(),
+        openScreenStream: vi.fn(),
         measureLatency: vi.fn(async () => 4),
         lastHeardAt: vi.fn<MachineClient['lastHeardAt']>(() => null),
         profile: { ...saved, baseUrl: `https://${saved.id}.tail1234.ts.net:8443` },
@@ -588,6 +589,7 @@ describe('MachineConnections: which saved computers are yours (D-500)', () => {
     const checks: string[] = [];
     const probes: string[] = [];
     const clients = new Map<string, ClientOptions>();
+    const invokes = new Map<string, ReturnType<typeof vi.fn>>();
     const machines = new MachineConnections({
       configManager,
       invokeLocal: vi.fn(async () => ({ success: true })),
@@ -598,6 +600,7 @@ describe('MachineConnections: which saved computers are yours (D-500)', () => {
           if (channel !== 'computers:routes-report' || !key) return undefined;
           return { machineId: `${saved.id}-install`, name: saved.id, relay: { id: key.computerId, address: 'https://relay.example', fingerprint: key.fingerprint, local: [] } };
         });
+        invokes.set(saved.id, invoke);
         return { invoke, connect: vi.fn(async () => undefined), disconnect: vi.fn(async () => undefined), retryNow: vi.fn(async () => undefined), suspend: vi.fn(), resume: vi.fn(), openPortStream: vi.fn(), measureLatency: vi.fn(async () => 4), lastHeardAt: vi.fn(() => null) };
       },
       ownership: {
@@ -622,8 +625,27 @@ describe('MachineConnections: which saved computers are yours (D-500)', () => {
       clients.get(id)?.onConnectionStateChange?.('connected', null, route ? { routeId: route } : undefined);
     };
     const drop = (id: string) => clients.get(id)?.onConnectionStateChange?.('reconnecting');
-    return { machines, mine, connect, drop, checks, probes, keys, reached, change, saved: (id: string) => config.remoteDaemon?.client.computers.find(computer => computer.id === id), logins };
+    return { machines, invokes, mine, connect, drop, checks, probes, keys, reached, change, saved: (id: string) => config.remoteDaemon?.client.computers.find(computer => computer.id === id), logins };
   }
+
+  it('sends account reads and changes only to a computer that is yours', async () => {
+    const { machines, invokes, mine, connect } = own([
+      { id: 'studio', label: 'studio', routes: [tailscaleRoute('studio')] },
+      { id: 'teammate', label: 'teammate', routes: [tailscaleRoute('teammate')] },
+    ], { studio: true, teammate: false });
+    connect('studio');
+    connect('teammate');
+    await vi.waitFor(() => expect(mine('studio')).toBe(true));
+    const typed = { type: 'account', action: 'sign-in-type', request: { run: 'run-1', data: 'made-up-code' } };
+    await machines.run('studio', typed);
+    expect(invokes.get('studio')).toHaveBeenCalledWith('accounts:own:sign-in-type', ['run-1', 'made-up-code']);
+    await machines.run('studio', { type: 'account', action: 'rename', request: { id: 'claude/work', name: 'job' } });
+    expect(invokes.get('studio')).toHaveBeenCalledWith('accounts:own:rename', [{ id: 'claude/work', name: 'job' }]);
+    await expect(machines.run('teammate', typed)).rejects.toMatchObject({ code: 'MACHINE_ACCOUNTS_OWNER_ONLY' });
+    await expect(machines.read('teammate', 'accounts:own:status', [{ id: 'claude/work' }])).rejects.toMatchObject({ code: 'MACHINE_READ_OWNER_ONLY' });
+    expect(invokes.get('teammate')?.mock.calls.filter(([channel]) => String(channel).startsWith('accounts:'))).toEqual([]);
+    await expect(machines.run('studio', { type: 'account', action: 'for-tab', request: {} })).rejects.toMatchObject({ code: 'ERR_MACHINE_COMMAND_INVALID' });
+  });
 
   it('marks a saved computer yours once it connects over its Tailscale route and Tailscale names this computer\'s login as its owner', async () => {
     const { mine, saved, connect, checks } = own([{ id: 'studio', label: 'studio', routes: [tailscaleRoute('studio')] }], { studio: true });

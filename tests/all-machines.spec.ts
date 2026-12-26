@@ -5,7 +5,7 @@ import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { ProfilesOverview } from '../shared/types/profileEditor';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import { notifyFixture } from './fixtures/notifySnapshot';
-import { layoutBox } from './orchestrationSessionsFixture';
+import { expectEvenRows, layoutBox, ROW_MARK_VIEWS, rowMarkColumns, sessionRowParts, triggerFixture, waitingApprovals } from './orchestrationSessionsFixture';
 
 /** Profiles on (T-63): avatar rows. */
 const PROFILES_ON = { appearanceMode: 'system', sessionProfilesEnabled: true };
@@ -599,9 +599,132 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(spinnerBox.x + spinnerBox.width).toBeLessThanOrEqual(actionsBox.x);
     expect(countBox.x + countBox.width).toBeLessThanOrEqual(actionsBox.x);
     // The count stays readable on hover: nothing fades it out.
-    await expect(row.locator('.pane-row-trailing')).toHaveCSS('opacity', '1');
+    await expect(row.getByTestId('session-approvals-slot')).toHaveCSS('opacity', '1');
   });
 }
+
+for (const profilesOn of [false, true]) {
+  test(`hovering a Session row in All machines moves nothing, and its … never overlaps a visible bolt, Profiles ${profilesOn ? 'on' : 'off'}`, async ({ page }) => {
+    const triggers = [{ ...triggerFixture('t1', 'weekly-notes') }];
+    const long = 'A Session whose name is far too long for the sidebar';
+    const local = lists([project(1, 'acme-web', [pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), pane('a2', 'add-dark-mode', 1, '2026-10-30T09:00:00Z')])], [
+      { ...session('s1', 'Spring sale launch', ['a1', 'a2']), triggers, isPinned: true },
+      { ...session('s2', long, []), triggers, readState: { clock: 2, viewed: 1, replied: 2 } },
+      { ...session('s3', 'Loose ends', []), triggers },
+      session('s4', 'No trigger', ['a1']),
+    ]);
+    const working = { ...local, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's3', state: 'working', workingPanes: 0 }] } };
+    await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: { ...reads, local: working } }, initialConfig: { ...PROFILES_ON, sessionProfilesEnabled: profilesOn } } });
+    // The offline machine's line takes focus on load, which scrolls the list; measure from its top.
+    await page.locator('.pane-sidebar-list').evaluate((el) => { el.scrollTop = 0; });
+    for (const name of ['Spring sale launch', long, 'Loose ends', 'No trigger']) {
+      const row = sessionRows(page).filter({ hasText: name });
+      const bolt = row.getByTestId('session-trigger');
+      const actions = row.getByTestId('all-machines-row-actions');
+      await page.mouse.move(900, 600);
+      await expect(actions).toHaveCSS('opacity', '0');
+      const parts = await sessionRowParts(row);
+      const slot = await layoutBox(actions);
+      await row.hover({ position: { x: 60, y: 10 } });
+      await expect(actions).toHaveCSS('opacity', '1');
+      expect(await sessionRowParts(row), name).toEqual(parts);
+      if (name === 'No trigger') continue;
+      // Profiles on, the … takes the machine mark's place and the bolt stays; off, it takes the bolt's.
+      if (profilesOn) {
+        const box = await layoutBox(bolt);
+        expect(box.x + box.width).toBeLessThanOrEqual(slot.x);
+        // With no count between them, the bolt sits right beside the machine mark.
+        if (name !== 'Spring sale launch') expect(slot.x - (box.x + box.width)).toBe(6);
+      } else {
+        await expect(bolt).toBeHidden();
+        expect(await layoutBox(bolt)).toEqual(slot);
+      }
+    }
+    await sessionRows(page).filter({ hasText: 'Loose ends' }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+    await expect(page.getByTestId('trigger-list')).toContainText('weekly-notes');
+  });
+}
+
+test('a linked computer\'s triggers list, save there and read times in its time zone', async ({ page }) => {
+  const nextRun = Date.parse('2099-01-05T00:00:00Z');
+  const remote = { ...reads.build,
+    'orchestration-sessions:list': { success: true, data: { sessions: [{ ...session('s1', 'Backup rotation', ['b2']), triggers: [triggerFixture('t1', 'weekly-notes')] }] } },
+    'orchestration-sessions:preview-schedule': { success: true, data: { ok: true, scheduleText: '', nextRunAtMs: nextRun, nextRunsAtMs: [nextRun], zone: 'Asia/Tokyo' } },
+  };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: { ...reads, build: remote } } } });
+  await sessionRows(page).filter({ hasText: 'Backup rotation' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Times are in Tokyo time, where this Session runs.');
+  await dialog.getByRole('button', { name: 'New trigger' }).click();
+  await dialog.getByTestId('trigger-message').fill('Rotate the backups.');
+  await dialog.getByLabel('When').fill('jan 5 at 9am');
+  await expect(dialog).toContainText('January 5 at 9:00 AM');
+  await dialog.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await expect(dialog.getByTestId('trigger-list')).toBeVisible();
+  const runs = await page.evaluate(() => {
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getMachineRuns: () => Array<{ machineId: string; command: MachineCommand }> } };
+    return mockWindow.__paneTestElectronMock.getMachineRuns();
+  });
+  // 9:00 AM in Tokyo is midnight UTC.
+  expect(runs.at(-1)).toMatchObject({ machineId: 'build', command: { type: 'session-timer', action: 'save-trigger', sessionId: 's1', request: { at: expect.stringMatching(/-01-05T00:00:00\.000Z$/) } } });
+});
+
+test('a linked computer that can\'t preview a schedule still takes the trigger, and its refusal shows', async ({ page }) => {
+  const older = { ...reads.build,
+    'orchestration-sessions:list': { success: true, data: { sessions: [{ ...session('s1', 'Backup rotation', ['b2']), triggers: [triggerFixture('t1', 'weekly-notes')] }] } },
+    'orchestration-sessions:preview-schedule': { success: false, error: 'No Pane daemon command registered for channel: orchestration-sessions:preview-schedule' },
+  };
+  await openAllMachines(page, 'light', { extra: {
+    machineConnections: { machines, reads: { ...reads, build: older } },
+    machineRunAnswers: { build: { 'session-timer': { success: false, error: 'Triggers are full on this computer.' } } },
+  } });
+  await sessionRows(page).filter({ hasText: 'Backup rotation' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'New trigger' }).click();
+  await dialog.getByTestId('trigger-message').fill('Rotate the backups.');
+  await dialog.getByLabel('When').fill('weekdays at 9am');
+  const schedule = dialog.getByRole('button', { name: 'Schedule', exact: true });
+  await expect(schedule).toBeEnabled();
+  // Past the moment the preview is asked: still no next runs, no error, and still open to save.
+  await expect.poll(() => page.evaluate(() => {
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getMachineReads: () => Array<{ channel: string }> } };
+    return mockWindow.__paneTestElectronMock.getMachineReads().filter(({ channel }) => channel === 'orchestration-sessions:preview-schedule').length;
+  })).toBeGreaterThanOrEqual(2);
+  await expect(dialog.getByTestId('trigger-when-reading')).toContainText('Every weekday at 9:00 AM');
+  await expect(dialog.getByTestId('trigger-when-reading')).not.toContainText(/next|registered/);
+  await expect(schedule).toBeEnabled();
+  // It would drop a limit, so one is refused here rather than lost.
+  await dialog.getByLabel('When').fill('weekdays at 9am, 4 times');
+  await expect(dialog.getByRole('alert')).toContainText('Update Pane there first.');
+  await expect(schedule).toBeDisabled();
+  await dialog.getByLabel('When').fill('weekdays at 9am');
+  await schedule.click();
+  await expect(dialog.getByRole('alert')).toHaveText('Triggers are full on this computer.');
+});
+
+test('a read-only linked computer\'s triggers can be read, and Enter sends nothing', async ({ page }) => {
+  const watched = machines.map(machine => machine.id === 'build' ? { ...machine, access: 'read' as const } : machine);
+  const build = { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [{ ...session('s1', 'Backup rotation', ['b2']), triggers: [triggerFixture('t1', 'weekly-notes')] }] } } };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines: watched, reads: { ...reads, build } } } });
+  await sessionRows(page).filter({ hasText: 'Backup rotation' }).getByTestId('session-trigger').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('switch')).toBeHidden();
+  await dialog.getByRole('button', { name: /^weekly-notes/ }).click();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeHidden();
+  await dialog.getByLabel('When').fill('jan 5 at 9am');
+  await dialog.getByLabel('When').press('Enter');
+  await expect(dialog.getByTestId('trigger-form')).toBeVisible();
+  expect(await page.evaluate(() => {
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getMachineRuns: () => Array<{ command: MachineCommand }> } };
+    return mockWindow.__paneTestElectronMock.getMachineRuns().filter(({ command }) => command.type === 'session-timer' && command.action === 'save-trigger');
+  })).toEqual([]);
+});
 
 test('on hover, a row\'s actions button sits after its changed-profile dot, never over it (T-63)', async ({ page }) => {
   const changed = { ...reads, build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [
@@ -618,6 +741,61 @@ test('on hover, a row\'s actions button sits after its changed-profile dot, neve
   const actionsBox = await layoutBox(actions);
   expect(dotBox.x + dotBox.width).toBeLessThanOrEqual(actionsBox.x);
 });
+
+for (const { zoom, sidebar } of ROW_MARK_VIEWS) {
+  test(`Session rows' changed-profile dots and counts line up, and a row without a count keeps no space for one (zoom ${zoom}, sidebar ${sidebar})`, async ({ browser }, testInfo) => {
+    const page = await browser.newPage({ viewport: { width: Math.round(1280 / zoom), height: Math.round(1000 / zoom) }, deviceScaleFactor: 2 * zoom });
+    await page.addInitScript(width => localStorage.setItem('pane-sidebar-width', String(width)), sidebar);
+    const triggers = [triggerFixture('t1', 'weekly-notes')];
+    const paneIds = Array.from({ length: 17 }, (_, index) => `w${index}`);
+    const panes = paneIds.map(id => pane(id, `task-${id}`, 1, '2026-10-30T09:00:00Z'));
+    const row = (id: string, name: string, paneCount = 0, rest: JsonObject = {}) => ({ ...session(id, name, paneIds.slice(0, paneCount)), ...onOrchestrator, ...rest });
+    const local = { ...lists([project(1, 'acme-web', panes)], [
+      row('m1', 'Spring sale launch', 3, { isPinned: true }),
+      row('m2', 'Checkout copy'),
+      row('m3', 'Search tuning', 17, { triggers }),
+      row('m4', 'Invoice export', 3),
+      row('m5', 'Price import'),
+      row('m6', 'Login page', 2, { triggers }),
+      row('m7', 'Release notes', 0, { triggers }),
+    ]), 'orchestration-sessions:activity-list': { success: true, data: ['m5', 'm6'].map(sessionId => ({ sessionId, state: 'working', workingPanes: 0 })) } };
+    const build = lists([project(2, 'infra', [pane('b2', 'terraform-upgrade', 2, '2026-10-30T08:40:00Z')])], [{ ...session('r1', 'Backup rotation', ['b2']), ...onOrchestrator }]);
+    const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
+      ...waitingApprovals({ id: 'm4', name: 'Invoice export' }, 1), ...waitingApprovals({ id: 'm5', name: 'Price import' }, 12), ...waitingApprovals({ id: 'm6', name: 'Login page' }, 2, true),
+    ] };
+    // build-box is read-only here, so its row also has the pill that says so.
+    const watched = machines.map(machine => machine.id === 'build' ? { ...machine, access: 'read' as const } : machine);
+    await openAllMachines(page, 'light', { open: false, extra: { machineConnections: { machines: watched, reads: { ...reads, local, build } }, notifySnapshot, initialConfig: PROFILES_ON } });
+    const rows = sessionRows(page);
+    await expect(rows).toHaveCount(8);
+    await expect(rows.getByTestId('session-approvals-count')).toHaveText(['1', '12', '2']);
+    await expect(rows.getByTestId('session-approvals-ready-dot')).toHaveCount(1);
+    await expect(rows.locator('[data-testid="session-activity-icon"][data-state="working"]')).toHaveCount(2);
+    await expect(rows.getByTestId('session-trigger')).toHaveCount(3);
+    await page.locator('.pane-sidebar-list').evaluate((el) => { el.scrollTop = 0; });
+    await page.mouse.move(900, 600);
+    await page.screenshot({ path: testInfo.outputPath('row-marks.png'), clip: { x: 0, y: 0, width: sidebar + 8, height: 800 } });
+    const { dots, dotsAlone, counts } = await rowMarkColumns(rows);
+    expect(dots).toHaveLength(6);
+    expect(new Set(dots), `dots at ${dots.join(', ')}`).toHaveProperty('size', 1);
+    // With no count, the dot takes the count's place at the end: no empty 18 px column and its 6 px gap.
+    expect(dotsAlone).toHaveLength(2);
+    for (const dot of dotsAlone) expect(dot - dots[0]).toBeCloseTo(18 + 6, 0);
+    expect(counts).toHaveLength(6);
+    expect(new Set(counts), `counts at ${counts.join(', ')}`).toHaveProperty('size', 1);
+    await page.close();
+  });
+}
+
+for (const profilesOn of [false, true]) {
+  test(`New, the rows under it and the Sessions are evenly spaced, with the same edges, in All machines (Profiles ${profilesOn ? 'on' : 'off'})`, async ({ page }) => {
+    const local = lists([project(1, 'acme-web', [])], ['Spring sale launch', 'Checkout copy', 'Search tuning', 'Invoice export', 'Price import'].map((name, index) => ({ ...session(`e${index}`, name, []), isPinned: index < 2 })));
+    await openAllMachines(page, 'light', { open: false, extra: { machineConnections: { machines, reads: { ...reads, local } }, notifySnapshot: { ...notifyFixture(), items: [] }, initialConfig: { ...PROFILES_ON, sessionProfilesEnabled: profilesOn } } });
+    await expect(sessionRows(page)).toHaveCount(6);
+    await expect(page.getByTestId('approvals-nav')).toBeVisible();
+    await expectEvenRows(page);
+  });
+}
 
 // D-526: with Profiles on, a Session row has no machine bar and names its machine with its mark at the right
 // end, as in build 19; with Profiles off it has the faint machine bar (D-122).

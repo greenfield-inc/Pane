@@ -2,6 +2,7 @@ import { fileURLToPath } from 'url';
 import type { NotifyItem, NotifyLink } from '../../../../shared/types/notify';
 import { hasFileProtocol } from '../../../../shared/utils/browserUrl';
 import { PaneError } from '../../../../shared/paneError';
+import { keepingPictures } from '../notify/choicePictures';
 import type { MovedApproval } from '../notify/notifyService';
 import { relativeInside } from './filePreviews';
 
@@ -20,7 +21,7 @@ export interface ApprovalScope {
 /** Fields that route a card to other tabs, cards or machines, or record what already happened to it on the source. */
 const SOURCE_ONLY_FIELDS = [
   'relay', 'relayedBy', 'reply', 'summaryOf', 'rewrittenFrom', 'rewrittenAs', 'todo', 'machineId', 'elsewhere', 'unreachable',
-  'delivered', 'undelivered', 'answeredBy', 'answeredOn', 'answerSummary', 'corrections', 'reopened', 'resolvedAt', 'closed', 'pushed', 'decision',
+  'delivered', 'undelivered', 'answeredBy', 'answeredOn', 'answerSummary', 'corrections', 'reopened', 'resolvedAt', 'closed', 'pushed', 'decision', 'takesComments', 'talkStatus',
 ] as const;
 
 function inRoots(scope: ApprovalScope, file: string): boolean {
@@ -56,7 +57,9 @@ export function bindMovedApprovals(approvals: readonly MovedApproval[], scope: A
     if (report && (report.sessionId !== scope.sessionId || report.panelId !== panelId || report.paneId !== paneId)) {
       throw new PaneError('ERR_MOVE_APPROVAL_ASKER', `Approval “${item.title}” came with another Session's or tab's question.`, 'Nothing was set up here. Answer it on the other machine, then move again.');
     }
-    const bound: NotifyItem = { ...item, state: 'waiting', source: { ...item.source, paneId } };
+    const bound: NotifyItem = { ...keepingPictures(item, file => inRoots(scope, file)), state: 'waiting', source: { ...item.source, paneId } };
+    // Words nobody had read yet go out again from here, to the tab that moved.
+    if (item.talk) bound.talk = item.talk.map(said => (said.by || said.state === 'delivered' ? { ...said, reader: undefined } : { ...said, reader: undefined, state: 'unread' }));
     for (const field of SOURCE_ONLY_FIELDS) delete bound[field];
     bound.source.session = { ...item.source.session, id: scope.sessionId, name: scope.sessionName, paneId: scope.ownerPaneId };
     bound.connected = { kind: 'session', id: scope.sessionId, name: scope.sessionName, paneId: scope.ownerPaneId };

@@ -1,9 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Check, Copy, Loader2, RotateCw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BrowserPanelState, ToolPanel } from '../../../../../../shared/types/panels';
 import type { BrowserInput } from '../../../../../../shared/types/browserStream';
 import type { JsonValue } from '../../../../../../shared/validation/boundaryDecoder';
-import { cn } from '../../../../utils/cn';
 import { normalizeUrl } from '../browserUrl';
 import { isHostLocalUrl } from '../../../../../../shared/utils/browserUrl';
 import { BROWSER_NAVIGATE_EVENT, navigateRequestAction, type BrowserNavigateRequest } from '../browserNavigation';
@@ -12,9 +10,9 @@ import { streamClient } from './streamClient';
 import { useBrowserStream } from './useBrowserStream';
 import { useStreamWatch } from './useStreamWatch';
 import { useStreamChoice } from './useStreamChoice';
-import { BrowserZoomControls, useBrowserZoomKeys } from '../BrowserZoom';
+import { useBrowserZoomKeys } from '../BrowserZoom';
+import { BrowserBar } from '../BrowserBar';
 import { LiveChip } from './LiveChip';
-import { ExpandButton } from '../../../expand/ExpandButton';
 import { registerExpandTarget } from '../../../expand/expandTargets';
 import { browserExpandId } from '../../../../stores/expandedTabStore';
 
@@ -63,15 +61,8 @@ function HostStreamPanel({ panel, isActive, ownCopy, onBack, onInput }: { panel:
   }), [expandId, panel.id]);
   useStreamWatch(invokeHost, panel.id, 'desktop', rootRef, isActive && stream.stop !== 'older');
   const view = stream.view;
-  const [typed, setTyped] = useState<string | null>(null);
   const [error, setError] = useState('');
   const host = view?.host ?? 'the host';
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1_500);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
   // An editor's preview or a project's run URL asks this tab to load a page: it loads on the host.
   const shownUrl = useRef(view?.url);
   useEffect(() => { shownUrl.current = view?.url; }, [view?.url]);
@@ -98,7 +89,7 @@ function HostStreamPanel({ panel, isActive, ownCopy, onBack, onInput }: { panel:
     : !view || view.stopped ? ''
     : view.size?.mobile ? 'A phone controls this page. Take over to zoom it here.'
     : `${host} runs an older Pane, which can't zoom a page for another computer. Update Pane there.`;
-  useBrowserZoomKeys(rootRef, panel.id, step => { if (zoomUnavailable === undefined) act({ kind: 'zoom', step }); });
+  const zoomKeyFocus = useBrowserZoomKeys(panel.id, step => { if (zoomUnavailable === undefined) act({ kind: 'zoom', step }); });
 
   if (stream.stop === 'older' && ownCopy) {
     return (
@@ -109,49 +100,42 @@ function HostStreamPanel({ panel, isActive, ownCopy, onBack, onInput }: { panel:
     );
   }
 
-  const go = (event: FormEvent) => {
-    event.preventDefault();
-    const url = normalizeUrl(typed ?? view?.url ?? '');
+  const go = (text: string): boolean => {
+    const url = normalizeUrl(text);
     try {
       const parsed = new URL(url);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('not web');
     } catch {
       setError('Enter a valid http or https URL');
-      return;
+      return false;
     }
     setError('');
-    setTyped(null);
     act({ kind: 'navigate', url });
+    return true;
   };
   const history = (to: 'back' | 'forward' | 'reload') => act({ kind: 'history', go: to });
-  const button = 'p-1 rounded enabled:hover:bg-surface-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed';
 
   return (
-    <div ref={rootRef} className="flex h-full flex-col bg-bg-primary" data-browser-streamed={panel.id}>
-      <div className="flex flex-shrink-0 flex-wrap items-center gap-1.5 border-b border-border-primary bg-bg-chrome px-2 py-1.5">
-        <button type="button" className={button} disabled={!view?.canGoBack} onClick={() => history('back')} title="Back"><ArrowLeft className="h-3.5 w-3.5" /></button>
-        <button type="button" className={button} disabled={!view?.canGoForward} onClick={() => history('forward')} title="Forward"><ArrowRight className="h-3.5 w-3.5" /></button>
-        <button type="button" className={button} disabled={!view?.url} onClick={() => history('reload')} title="Refresh">
-          {view?.loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCw className="h-3.5 w-3.5" />}
-        </button>
-        <form onSubmit={go} className={cn('flex min-w-36 flex-1 items-center rounded border border-border-primary bg-bg-primary focus-within:border-border-focus', error && 'border-status-error')}>
-          <input
-            type="text"
-            value={typed ?? view?.url ?? ''}
-            onChange={event => { setTyped(event.target.value); setError(''); }}
-            onBlur={() => { if (typed === (view?.url ?? '')) setTyped(null); }}
-            placeholder="Enter a URL"
-            className="min-w-0 flex-1 bg-transparent px-2.5 py-1 text-sm text-text-primary placeholder-text-tertiary focus:outline-none"
-          />
-        </form>
-        <button type="button" className={button} disabled={!view?.url} onClick={() => { if (view?.url) void navigator.clipboard.writeText(view.url).then(() => setCopied(true), () => undefined); }} title="Copy URL">
-          {copied ? <Check className="h-3.5 w-3.5 text-status-success" /> : <Copy className="h-3.5 w-3.5" />}
-        </button>
-        <div className="ml-auto flex flex-shrink-0 items-center gap-1.5">
-          <BrowserZoomControls zoom={view?.zoom ?? 1} onZoom={step => act({ kind: 'zoom', step })} unavailable={zoomUnavailable} />
-          <ExpandButton id={expandId} />
-        </div>
-      </div>
+    <div ref={rootRef} {...zoomKeyFocus} className="flex h-full flex-col bg-bg-primary" data-browser-streamed={panel.id}>
+      <BrowserBar
+        shown={isActive}
+        address={view?.url ?? ''}
+        placeholder="Enter a URL"
+        addressInvalid={error !== ''}
+        onNavigate={go}
+        onEditAddress={() => setError('')}
+        canGoBack={view?.canGoBack ?? false}
+        canGoForward={view?.canGoForward ?? false}
+        loading={view?.loading ?? false}
+        onBack={() => history('back')}
+        onForward={() => history('forward')}
+        onRefresh={() => history('reload')}
+        copyText={() => view?.url ?? ''}
+        zoom={view?.zoom ?? 1}
+        zoomUnavailable={zoomUnavailable}
+        onZoom={step => act({ kind: 'zoom', step })}
+        expandId={expandId}
+      />
       {onBack && <LiveChip host={host} onBack={onBack} />}
       {error && <div className="border-b border-border-primary bg-bg-primary px-2 py-1 text-xs text-status-error">{error}</div>}
       <BrowserStreamView client={client} panelId={panel.id} stream={stream} hostName={host} onPersonInput={onInput} openOutside={url => { void window.electronAPI.openExternal(url).then(result => { if (!result.success) setError(result.error || 'Pane could not open your browser.'); }); }} />

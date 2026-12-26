@@ -411,7 +411,7 @@ print(json.dumps(refused))
   const expected = names.filter(name => !documented(name));
   assert.deepEqual(refused, expected);
   // Python leaves these to the npm CLI, and says so when they run.
-  assert.deepEqual(pythonRefused, expected.filter(name => !/^(browser|devices) /.test(name)));
+  assert.deepEqual(pythonRefused, expected.filter(name => !/^((browser|devices) |(start|send|next)$)/.test(name)));
   for (const name of ['panes push', 'groups delete', 'sessions pause', 'secrets delete', 'run']) assert.ok(expected.includes(name), name);
 });
 

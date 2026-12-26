@@ -6,6 +6,9 @@ import { PROFILE_SYNC_CHANGED_EVENT, PROFILE_SYNC_CHANNELS } from '../../../shar
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { getPaneEventSink } from '../core/runtime';
 import { ProfileEditor, parseYaml } from '../services/agentFarm/profileEditor';
+import { GalleryCards } from '../services/agentFarm/galleryCards';
+import { ProfileGallery } from '../services/agentFarm/profileGallery';
+import { MACHINE_HEALTH_ASK_AGENT_CHANNEL } from '../../../shared/types/machineHealth';
 import { ProfileSyncHost, profilesOffError, runProfileSyncCommand } from '../services/agentFarm/profileSync';
 import { ProfileSyncCoordinator, type ProfileSyncPeer } from '../services/agentFarm/profileSyncCoordinator';
 import { profilesOn } from '../services/agentFarm/profilesFeature';
@@ -47,6 +50,16 @@ interface ProfileSyncService {
 }
 
 let profileSyncService: ProfileSyncService | null = null;
+
+/** Which update of each gallery profile the person put off, by card id. */
+const PUT_OFF_PREFERENCE = 'profile_gallery_put_off';
+
+let galleryCardsStart: (() => () => void) | null = null;
+
+/** Raises the cards for gallery updates that wait, now and whenever a launch's check finds one; returns the stop. */
+export function startGalleryCards(): () => void {
+  return galleryCardsStart?.() ?? (() => undefined);
+}
 
 /** The profile sync registerProfileHandlers set up; null before it. */
 export function profileSync(): ProfileSyncService | null {
@@ -213,6 +226,57 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     const folder = await editor.recoveryFolder(decodeBoundary(id, text));
     const { openLocalFolder } = await import('../utils/openExternalUrl');
     await openLocalFolder(folder);
+  }));
+  // The gallery: the window's own channels only. None is a daemon command, so no agent, phone or page can call one,
+  // and an install takes only the version this window was shown.
+  const gallery = new ProfileGallery({
+    paneDir,
+    onChanged: () => {
+      recheckSessions();
+      getPaneEventSink().send(PROFILE_SYNC_CHANGED_EVENT);
+    },
+  });
+  const askToMerge = async (prompt: string) => {
+    if (!commandRegistry) throw new PaneError('GALLERY_NO_AGENT', 'Sessions aren\'t running here, so no agent was asked.', 'Restart Pane, then try again.');
+    return commandRegistry.invoke(MACHINE_HEALTH_ASK_AGENT_CHANNEL, [{ name: 'Merge profile update', prompt }]);
+  };
+  const cards = new GalleryCards({
+    gallery,
+    queue: () => services.notifyService?.queue,
+    on: profilesOn,
+    readPutOff: () => {
+      try { return decodeBoundary(JSON.parse(services.databaseService.getUserPreference(PUT_OFF_PREFERENCE) ?? '{}'), boundary.record(text)); }
+      catch { return {}; }
+    },
+    writePutOff: putOff => services.databaseService.setUserPreference(PUT_OFF_PREFERENCE, JSON.stringify(putOff)),
+    askAgent: async prompt => { await askToMerge(prompt); },
+  });
+  galleryCardsStart = () => {
+    void cards.refresh();
+    return gallery.watch(() => {
+      // A launch in a terminal can update, switch off or hold back a profile too.
+      getPaneEventSink().send(PROFILE_SYNC_CHANGED_EVENT);
+      void cards.refresh();
+    });
+  };
+  ipcMain.handle('profiles:gallery-state', () => respond(() => gallery.state()));
+  ipcMain.handle('profiles:gallery-search', (_event, query: PaneCommandValue, offset: PaneCommandValue) => respond(() => gallery.search(decodeBoundary(query, text), decodeBoundary(offset, boundary.number))));
+  ipcMain.handle('profiles:gallery-page', (_event, profile: PaneCommandValue) => respond(() => gallery.page(decodeBoundary(profile, text))));
+  ipcMain.handle('profiles:gallery-preview', (_event, profile: PaneCommandValue) => respond(() => gallery.preview(decodeBoundary(profile, text))));
+  ipcMain.handle('profiles:gallery-accept', (_event, command: PaneCommandValue, profile: PaneCommandValue, fingerprint: PaneCommandValue) =>
+    respond(() => gallery.accept(decodeBoundary(command, boundary.enumeration('install', 'subscribe', 'update')), decodeBoundary(profile, text), decodeBoundary(fingerprint, text))));
+  ipcMain.handle('profiles:gallery-change', (_event, change: PaneCommandValue, profile: PaneCommandValue) => respond(async () => {
+    const id = decodeBoundary(profile, text);
+    const wanted = decodeBoundary(change, boundary.enumeration('pin', 'unpin', 'remove', 'put-off'));
+    if (wanted !== 'put-off') return gallery.change(wanted, id);
+    const item = (await gallery.state()).installed.find(entry => entry.profile === id);
+    if (item) cards.putOff(item);
+  }));
+  ipcMain.handle('profiles:gallery-merge', (_event, profile: PaneCommandValue) => respond(async () => {
+    const answer = await askToMerge(await gallery.mergeRequest(decodeBoundary(profile, text)));
+    const item = (await gallery.state()).installed.find(entry => entry.profile === profile);
+    if (item) cards.putOff(item);
+    return answer;
   }));
   ipcMain.handle('profiles:sync-status', () => respond(() => coordinator.status()));
   ipcMain.handle('profiles:sync-now', () => respond(() => coordinator.syncNow()));

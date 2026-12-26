@@ -432,12 +432,15 @@ composer marks it in amber like a mode that never asks.
   without a chevron per reply. The choice is kept with the own-worker cards'
   choices, per tab and `M-n`, and a jump up to the card opens it. A card with
   no `M-n` (a To-dos line) keeps its choice only while it is shown.
-- **Pane's approval lines** (`answer: Q-4 → … (by you)`, `reply:`, `closed:`,
-  `correction:`) that Pane typed into this tab show as one quiet *Pane* line
-  with the text as typed, not the person's bubble. They count only when an
-  approval this tab asked, reads or relayed has that Q-n and, for `answer:`
-  and `reply:`, exactly that text (the line formats live in
-  `shared/notifyTabLines.ts`); anything else stays the person's own.
+- **What the person did on an approval** (`comment: Q-4 → "…" (by you)`,
+  `reply:`, `answer:`, `closed:`, `correction:`, typed into this tab by Pane)
+  shows as a quiet line, "You commented on" and the card's title, with their
+  words under it. In a Session's chat the title opens the approval. The parts
+  come from the approval's record, never cut out of the line, and only when
+  they make up the whole line (`paneApprovalLine` in
+  `shared/notifyTabLines.ts`, where the line formats live too). A line the
+  record vouches for but can't give in parts shows as typed, as *Pane*'s;
+  anything else stays the person's own. Copy gives the line as the agent got it.
 - **Approvals** dock above the composer with exactly the choices the agent
   sent; keys 1 to 9 answer while the composer is empty. Typing a message
   instead sends it and, once Pane has it, declines the request. ExitPlanMode shows the
@@ -483,10 +486,10 @@ composer marks it in amber like a mode that never asks.
   **✓** stand where the mic was. ✕ throws the words away. ✓, the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on
   Windows and Linux) or Esc ends the recording, and the cleaned-up text joins the draft, unsent. Send, Queue or Enter pressed while it listens or cleans up the text
   ends the recording, and the message goes once its words are in the box; the button spins until then. When
-  no words come back, nothing is sent and the line above the box says why. With no voice key the mic reads **Set up dictation** and opens
-  Settings › Integrations; its **×** hides it on this device for good
+  no words come back, nothing is sent and the line above the box says why. With no voice key the mic has an amber dot and opens
+  Settings › Integrations; **Hide on this device** in its right-click menu takes it away
   (`pane-dictation-setup-hidden:v1` in local storage), and the mic comes back by itself once this
-  computer has a voice key. Where that label doesn't fit, it is the plain mic with an amber dot and no **×**. A message about the microphone or the voice service shows on a line above
+  computer has a voice key. A message about the microphone or the voice service shows on a line above
   the box, with the button that fixes it before **Dismiss**: **Open Settings** for a voice key, or the
   system's own settings for a microphone that did not open
   ([Microphone permission](CONTROLLERS.md#microphone-permission)). Right-click the mic for Live or Recorded and **Send when I stop** (off by default). Switching
@@ -571,7 +574,7 @@ composer marks it in amber like a mode that never asks.
 - **Copying**: message text can be selected and copied like any page. Each
   message and each finished response has a copy button (on hover with a mouse,
   always on touch) that copies what was written, as Markdown, without the
-  agent's activity. **Copy conversation** above the thread copies the whole
+  agent's activity. **Copy conversation** in the tab's right-click menu (desktop) copies the whole
   conversation, including messages scrolled out of the window, under **You:**
   and the agent's name, with each tool step as one short line and no raw output. Code blocks have their own copy button. On the
   phone app, a long press on a message offers **Copy** and **Select text**,
@@ -660,7 +663,8 @@ resumes many), loads its conversation (the adapter replays the history) and
 shows it. A turn that was running when Pane closed is
 marked *Stopped when Pane closed*; a message sent then continues the same
 conversation. If the agent exits, the tab shows why with **Restart**, which
-loads the same conversation. An agent saves a conversation with its first
+loads the same conversation. Claude's adapter exits when the `claude` it runs
+does ([patches/README.md](../patches/README.md)). An agent saves a conversation with its first
 message, so a tab that never had one starts a new conversation instead.
 
 **An unsent message is kept** (desktop and web app): its text, picked @Sessions and
@@ -999,6 +1003,34 @@ off, Agent Farm's receipt alone decides, as before), and Restore restores
 Pane's version everywhere. The calls answer only your own machines, never a
 teammate on a shared tailnet. Two dev instances on one computer sync through
 `PANE_MOVE_TEST_PEERS`, as a Session move does (CONTRIBUTING.md).
+
+### The profile gallery
+
+Profiles other people published. It shows only while `<PANE_DIR>/agent-farm/settings.json`
+names a registry (`"registry": {"url", "public_key"}`, Agent Farm's CONFIGURATION.md);
+Pane has no default address, and without one nothing here runs. It needs an Agent Farm with
+`--preview --json` and `installed --json`. Pane reads the registry's public answers only to
+browse. The bundled Agent Farm does the rest (`ProfileGallery` in
+`main/src/services/agentFarm/profileGallery.ts`): `subscribe`, `install`, `update`, `pin`,
+`unpin` and `remove`, and it decides what a version can do and what waits.
+
+- **The yes.** Before an install, the window lists everything the version can do. The yes
+  sends the fingerprint that was shown, main refuses any other, and Agent Farm installs
+  exactly that version (`--accept`). The `profiles:gallery-*` channels are the window's own,
+  not daemon commands. While a registry is set, `agent-farm` in Pane's terminals refuses
+  `--accept` and doesn't ask there. Showing a version installs nothing, but Agent Farm
+  first saves the newest list of pulled versions and switches off a pulled profile.
+- **Updates.** Agent Farm looks for them at launches, at most daily, and takes one a day
+  after its release by itself unless it can do more or clashes with your edits. Pane adds no
+  clock: it watches `.plugins`, and an update that waits raises one approval card
+  (`galleryCards.ts`; [PANE_NOTIFY.md](PANE_NOTIFY.md#other-screens-and-your-phone) says who
+  can accept it). Not now is kept per version in the `profile_gallery_put_off` preference.
+- **A stranger's text.** Every word is shown as text, with hidden and lookalike characters
+  written out (`shared/visibleText.ts`); a gallery profile's files have no HTML or Markdown
+  preview, so no link or picture in one loads. It goes by its name, not the title or picture
+  it came with, unless you set your own.
+- **Your other computers.** Profile sync skips a gallery profile: each computer installs its
+  own.
 
 ### A Session's Agent Farm profile
 

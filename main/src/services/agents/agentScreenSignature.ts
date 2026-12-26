@@ -285,27 +285,29 @@ export function detectAgentBackgroundWork(text: string, agentType: CliAgentType 
 
 // Each agent's folder-trust prompt names the agent and offers its own answer,
 // so a wrapper that starts the agent in an untrusted folder is identified there.
-const CLAUDE_TRUST_PROMPT = /Claude\s+Code'll\s+be\s+able\s+to\s+read[\s\S]*Yes,\s+I\s+trust\s+this\s+folder/u;
+const CLAUDE_TRUST_PROMPT = /(?:Claude\s+Code'll\s+be\s+able\s+to\s+read|Trust\s+this\s+(?:folder|repository)\?[\s\S]*Files\s+here\s+can\s+run\s+code)[\s\S]*Yes,\s+I\s+trust\s+this\s+(?:folder|repository)/u;
 const CODEX_TRUST_PROMPT = /Codex\s+can\s+read,\s+edit,\s+and\s+run\s+files\s+here[\s\S]*Trust\s+and\s+continue/u;
 
 /**
- * The folder Claude's trust menu names under "Accessing workspace:", rows joined
- * as Claude wrapped them. Undefined unless it is certain: every row starts with
- * the menu's indent and holds no whitespace, and every row but the last reaches
- * the wrap edge, so no space can hide at a line break.
+ * The folder Claude's trust menu names under "Accessing workspace:", or since
+ * 2.1.354 under "Trust this folder?" with a bar before each row of a wrapped path,
+ * rows joined as Claude wrapped them. Undefined unless it is certain: every row
+ * starts with the menu's indent and holds no whitespace, and every row but the last
+ * reaches the wrap edge, so no space can hide at a line break.
  */
 function claudeTrustMenuFolder(text: string, columns: number): string | undefined {
   const lines = text.split('\n');
-  const header = lines.findIndex(line => /^\s*Accessing workspace:\s*$/u.test(line));
+  const header = lines.findIndex(line => /^\s*(?:Accessing workspace:|Trust this folder\?)\s*$/u.test(line));
   if (header < 0) return undefined;
-  const indent = /^[ ]*/u.exec(lines[header])?.[0] ?? '';
+  const margin = /^[ ]*/u.exec(lines[header])?.[0] ?? '';
   const rest = lines.slice(header + 1);
   const start = rest.findIndex(line => line.trim());
   const end = rest.findIndex((line, index) => index > start && !line.trim());
   if (start < 0 || end < 0) return undefined;
   const rows = rest.slice(start, end);
-  // Claude keeps the menu's indent as a margin on both sides.
-  const edge = columns - indent.length;
+  const indent = rows[0].startsWith(`${margin}│ `) ? `${margin}│ ` : margin;
+  // Claude keeps the menu's margin on both sides.
+  const edge = columns - margin.length;
   const certain = rows.every((row, index) => row.startsWith(indent)
     && /^\S+$/u.test(row.slice(indent.length))
     && (index === rows.length - 1 ? row.length < edge : row.length === edge));
@@ -356,4 +358,45 @@ export function detectAgentFromScreen(text: string | undefined): CliAgentType | 
   if (CLAUDE_TRUST_PROMPT.test(text)) return 'claude';
   if (CODEX_TRUST_PROMPT.test(text)) return 'codex';
   return undefined;
+}
+
+// What each vendor prints when a turn stops at a usage limit, as Claude Code 2.1 and Codex 0.166 draw it.
+const CLAUDE_LIMIT_MENU = /^\s*(?:❯\s*)?\d+\.\s+Stop and wait for limit to reset\s*$/u;
+/** The vendors' own words for it, from the installed programs: a limit, credits or a spend cap used up. */
+export const USAGE_LIMIT_WORDS = /^(?:You['’]ve hit your (?:[\w'’-]+ )*limit|(?:You['’]re|The organization you['’]re using is|Your (?:organization|workspace) is) out of (?:usage credits|extra usage|credits)|You hit your spend cap)\b/u;
+const CLAUDE_LIMIT_NOTICE = /^\s*⎿\s+(.*)$/u;
+const CODEX_LIMIT_NOTICE = /^■\s+(.*)$/u;
+/** Anything the agent or the person said after the notice: the notice is history then. A reply's lines are indented by two, a notice's own by five. */
+const CLAUDE_LATER = /^(?:⏺ (?!Automatic continue)|❯ \S| {2}[^\s⎿])/u;
+const CODEX_LATER = /^• /u;
+
+/** The vendor's own usage-limit notice when it is the last thing on the screen; undefined otherwise. */
+export function usageLimitNotice(screenText: string, agentType: CliAgentType | undefined): string | undefined {
+  // Indents kept: an agent's own words are indented under its bullet, and a vendor's notice isn't.
+  const lines = screenText.trimEnd().split(/\r?\n/u).map(line => line.trimEnd());
+  if (agentType === 'codex') return lastNotice(lines, CODEX_LIMIT_NOTICE, CODEX_LATER);
+  if (agentType !== 'claude') return undefined;
+  if (lines.at(-1)?.trim() === 'Enter to confirm · Esc to cancel') {
+    // The menu itself, open now. The notice above it can be off a short screen.
+    const menu = lines.map(line => /^▔{10,}$/u.test(line)).lastIndexOf(true);
+    if (!lines.slice(menu + 1).some(line => CLAUDE_LIMIT_MENU.test(line))) return undefined;
+    return lastNotice(lines.slice(0, Math.max(menu, 0)), CLAUDE_LIMIT_NOTICE, CLAUDE_LATER) ?? 'You\'ve hit your usage limit';
+  }
+  // Otherwise its input box is back below the notice, and may hold unsent text.
+  const box = findClaudeComposerBox(lines.map(line => line.trim()));
+  if (!box) return undefined;
+  const above = lines.slice(0, box.rows.start - 1);
+  // A hint ("new task? /clear …") sits right on the box; what Claude says is always a blank line above it.
+  if (/^ {2}[^\s⎿]/u.test(above.at(-1) ?? '')) above.pop();
+  return lastNotice(above, CLAUDE_LIMIT_NOTICE, CLAUDE_LATER);
+}
+
+function lastNotice(lines: readonly string[], notice: RegExp, later: RegExp): string | undefined {
+  const words = lines.map(line => notice.exec(line)?.[1] ?? '');
+  const index = words.map(text => USAGE_LIMIT_WORDS.test(text)).lastIndexOf(true);
+  if (index < 0 || lines.slice(index + 1).some(line => later.test(line))) return undefined;
+  // The first `⎿` under a `⏺ Bash(…)` call is that command's output.
+  const above = lines.slice(0, index).reverse().find(line => /^(?:\S|\s*⎿|$)/u.test(line));
+  if (above && /^⏺ [\w ]+\(/u.test(above)) return undefined;
+  return words[index];
 }

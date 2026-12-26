@@ -73,6 +73,8 @@ const READS_FOR_EVENT = {
   'profiles:changed': [],
   // A Session member's report, for the main process's Session journal; nothing to refresh here.
   'workspace:entry': [],
+  // Settings > Accounts reads them itself while it is open.
+  'accounts:changed': [],
   // Machine health is read by the Resources page itself; the sidebar lists need nothing.
   'resource-monitor:machine-health-changed': [],
   'resource-monitor:machine-inventory-changed': [],

@@ -25,6 +25,7 @@ import {
   type OrchestrationSessionStoreData,
   type SessionLaterMessage,
 } from '../../../shared/types/orchestrationSession';
+import { accountChoicesSchema } from '../../../shared/types/agentAccounts';
 import { triggerNameFrom, type SessionTrigger } from '../../../shared/types/sessionTrigger';
 import { getPaneChatPanelId, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { CONFIGURED_AGENT_IDS, agentLabel, configuredAgentSchema, type ConfiguredAgentId } from '../../../shared/agents';
@@ -71,6 +72,7 @@ const associationSchema: BoundarySchema<OrchestrationAssociation> = boundary.obj
   attachedAt: timestampSchema,
   machine: boundary.optional(boundary.object({ id: boundary.nonEmptyString, label: boundary.nonEmptyString })),
   name: boundary.optional(boundary.nonEmptyString),
+  workerTabs: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
 
 /** Remote members by Session id, in their own file so a Pane from before remote members never reads or rewrites them. */
@@ -114,6 +116,7 @@ const setBySchema = boundary.object({
   agent: boundary.optional(boundary.nonEmptyString),
   why: boundary.optional(boundary.string),
   seen: boundary.optional(boundary.literal(true)),
+  stops: boundary.optional(boundary.literal(true)),
 });
 const triggerSchema: BoundarySchema<SessionTrigger> = boundary.object({
   id: boundary.nonEmptyString,
@@ -123,6 +126,12 @@ const triggerSchema: BoundarySchema<SessionTrigger> = boundary.object({
   at: boundary.optional(timestampSchema),
   compact: boundary.optional(boundary.literal(true)),
   compactMessage: boundary.optional(boundary.string),
+  limit: boundary.optional(boundary.number),
+  until: boundary.optional(boundary.nonEmptyString),
+  sentRuns: boundary.optional(boundary.number),
+  stopped: boundary.optional(boundary.object({
+    at: timestampSchema, by: boundary.enumeration('limit', 'agent', 'person'), agent: boundary.optional(boundary.nonEmptyString), said: boundary.optional(boundary.nonEmptyString),
+  })),
   enabled: boundary.boolean,
   countedTo: timestampSchema,
   waiting: boundary.optional(boundary.object({
@@ -171,6 +180,9 @@ const sessionSchema = boundary.object({
   archived: boundary.optional(boundary.boolean),
   archivedAt: boundary.optional(boundary.string),
   isPinned: boundary.optional(boundary.boolean),
+  workerNames: boundary.optional(boundary.record(boundary.nonEmptyString)),
+  events: boundary.optional(boundary.literal(true)),
+  accounts: boundary.optional(accountChoicesSchema),
   snooze: boundary.optional(snoozeSchema),
   triggers: boundary.optional(boundary.array(triggerSchema)),
   triggerSent: boundary.optional(boundary.array(triggerSentSchema)),
@@ -236,6 +248,8 @@ export interface OrchestrationSessionMembership {
   /** The tab of the Session's own agent (its orchestrator), if it has one. */
   agentPanelId: string | null;
   panelIds: string[];
+  /** It gets events (`runpane next`), while the switch is on. */
+  events: boolean;
   associations: Array<{ paneId: string; panelIds: string[]; machine?: OrchestrationAssociation['machine'] }>;
 }
 
@@ -626,6 +640,7 @@ function sanitizeSession(value: JsonValue | OrchestrationSessionRecord, index: n
     const carried = later.map(item => laterAsTrigger(decodeBoundary(item, laterSchema)));
     if (carried.length > 0) fields.triggers = [...(Array.isArray(fields.triggers) ? fields.triggers : []), ...carried];
   }
+  if (fields.accounts !== undefined && !decodes(fields.accounts, accountChoicesSchema, `${label} accounts`, problems)) delete fields.accounts;
   if (fields.groupId !== undefined && !decodes(fields.groupId, boundary.nonEmptyString, `${label} group`, problems)) delete fields.groupId;
   // A snapshot path that can't be read is dropped: the Session runs as one from before T-110 until its next Reload.
   if (fields.agentFarmSnapshot !== undefined && !decodes(fields.agentFarmSnapshot, SNAPSHOT_PATH, `${label} Agent Farm snapshot`, problems)) delete fields.agentFarmSnapshot;
@@ -681,6 +696,7 @@ function membershipOf(session: OrchestrationSessionRecord): OrchestrationSession
     agent: session.agent,
     agentPanelId: session.panelIds[session.agent] ?? null,
     panelIds: Object.values(session.panelIds),
+    events: session.events === true,
     associations: session.associations.map(association => {
       const member: OrchestrationSessionMembership['associations'][number] = { paneId: association.paneId, panelIds: [...association.panelIds] };
       if (association.machine) member.machine = { ...association.machine };

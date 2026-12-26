@@ -278,8 +278,9 @@ const READ_ONLY_RESULTS = {
  * answers, by MagicDNS name (with a port for a second Pane there), each with its install id, or null for
  * a Pane too old to give one; the others do not resolve. `closed` leaves this machine's Pane closed, with the computers in its config file, where a
  * Pane older than computers has its `profiles` too. `tailscale` replaces the fake command's script.
+ * `here` and `there` answer more channels on this machine's Pane and on the computer's.
  */
-async function withComputer({ computers, tailnet = null, relay = null, peers = {}, closed = false, tailscale }, check) {
+async function withComputer({ computers, tailnet = null, relay = null, peers = {}, closed = false, tailscale, here = () => undefined, there = () => undefined }, check) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-computer-'));
   const peerAnswers = path.join(home, 'peers.js');
   fs.writeFileSync(peerAnswers, `
@@ -348,6 +349,8 @@ https.request = (url, options, callback) => {
       if (channel === 'runpane:workspaces:describe') return reply(200, { ok: true, result: { machineName: 'travel-laptop', visibility: 'owner', passwordProtected: false, machineId: 'install-7f3a2c' } });
       if (channel === 'runpane:machine:exec') return reply(200, { ok: true, result: { os: 'Linux', shell: 'bash', cwd: '/', exitCode: 0, signal: null, timedOut: false, stdout: 'ran on the laptop\n', stderr: '' } });
       if (channel === 'runpane:machine:read') return reply(200, { ok: true, result: { path: '/home/ana/notes.md', encoding: 'utf8', content: 'from the laptop\n', bytes: 16 } });
+      const result = there(channel, JSON.parse(body).args);
+      if (result) return reply(200, { ok: true, result });
       return reply(404, { ok: false, error: { code: 'ERR_UNKNOWN_CHANNEL', message: 'unknown channel' } });
     });
   });
@@ -363,11 +366,11 @@ https.request = (url, options, callback) => {
   const listed = computers(addresses);
   // With the byte order mark Windows PowerShell writes.
   if (closed || listed.profiles) fs.writeFileSync(path.join(home, 'config.json'), `\uFEFF${JSON.stringify({ remoteDaemon: { client: listed } })}`);
-  const pane = closed ? { close: async () => {} } : await fakeLocalPane(home, (channel) => {
+  const pane = closed ? { close: async () => {} } : await fakeLocalPane(home, (channel, args) => {
     if (channel === 'computers:list') return listed.computers ?? listed.failure ?? UNKNOWN_CHANNEL;
     if (channel === 'relay:linked-computers') return listed.linkedComputers ?? UNKNOWN_CHANNEL;
     if (channel === 'relay:status') return relay ?? UNKNOWN_CHANNEL;
-    return { enabled: false, state: 'off', reason: 'Tailscale is signed out' };
+    return here(channel, args) ?? { enabled: false, state: 'off', reason: 'Tailscale is signed out' };
   });
   const run = (...args) => new Promise((resolve) => {
     const started = Date.now();
@@ -854,6 +857,46 @@ test('a read-only computer\'s refusal keeps its code and next step, and no other
     }
     const text = await run('workspace', 'travel-laptop', 'exec', '--', 'ls');
     assert.match(text.output, /Next: Ask the computer's owner for full access\./);
+  });
+});
+
+test('a worker on another computer is started there and named here, then messaged by name alone', posixOnly, async () => {
+  const at = { here: [], there: [] };
+  const workers = [{ name: 'search-page', state: 'idle', since: null, machine: 'Travel Laptop', paneId: 'pane-9', panelId: 'tab-9' }];
+  const here = (channel, [request]) => {
+    if (!channel.startsWith('runpane:sessions:')) return undefined;
+    at.here.push([channel, request]);
+    if (channel === 'runpane:sessions:workers') return { ok: true, session: { id: 's-1', name: 'Shop' }, workers, problems: [] };
+    if (channel === 'runpane:sessions:name-worker') return { ok: true, name: request.name, ...(request.panelId ? at.lost : undefined) };
+    return { ok: true, machine: { id: 'relay-k3x9linked0000aa', label: 'Travel Laptop' } };
+  };
+  const there = (channel, [request]) => {
+    if (!channel.startsWith('runpane:workers:')) return undefined;
+    at.there.push([channel, request]);
+    return channel === 'runpane:workers:start'
+      ? { ok: true, name: 'search-page', paneId: 'pane-9', panelId: 'tab-9', branch: 'search', warnings: [] }
+      : { ok: true, delivered: true, restarted: false };
+  };
+  await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }), here, there }, async (run) => {
+    const start = ['workspace', 'travel-laptop', 'start', 'search-page', '--agent', 'claude', '--repo', 'shop', '--branch', 'search', '--brief', cli, '--session', 's-1', '--json'];
+    const started = await run(...start);
+    assert.equal(started.status, 0, started.output);
+    assert.equal(JSON.parse(started.output).machine, 'Travel Laptop');
+    assert.equal(at.there[0][1].associateSession, undefined);
+    assert.deepEqual(at.here.map(([channel]) => channel), ['runpane:sessions:name-worker', 'runpane:sessions:associate-remote', 'runpane:sessions:name-worker']);
+    assert.equal(at.here[1][1].paneId, 'pane-9');
+    assert.deepEqual(at.here[2][1], { sessionId: 's-1', name: 'search-page', panelId: 'tab-9' });
+
+    const sent = await run('send', 'search-page', 'Sort by date.', '--session', 's-1', '--json');
+    assert.equal(sent.status, 0, sent.output);
+    assert.equal(JSON.parse(sent.output).machine, 'Travel Laptop');
+    assert.deepEqual(at.there[1], ['runpane:workers:send', { panelId: 'tab-9', input: 'Sort by date.', expectReply: false }]);
+
+    at.lost = { name: 'search-page-2', problem: { code: 'ERR_WORKER_NAME_TAKEN', message: 'It is running as search-page-2.', next: 'Send it work.' } };
+    const lost = await run(...start);
+    assert.equal(lost.status, 1, lost.output);
+    assert.match(lost.output, /"name": "search-page-2"/);
+    assert.match(lost.output, /ERR_WORKER_NAME_TAKEN/);
   });
 });
 

@@ -15,6 +15,8 @@ import type {
 } from '../../../shared/types/orchestrationSession';
 import type { Session } from '../types/session';
 import { getChatTabManager } from '../services/chatTabs';
+import { withStartingModels } from '../services/chatTabs/startingModels';
+import { accountChoicesSchema } from '../../../shared/types/agentAccounts';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { previewLoopSchedule } from '../services/loops/loopSchedule';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
@@ -65,6 +67,7 @@ const createSchema = boundary.object({
   nameFromFirstMessage: boundary.optional(boundary.boolean),
   isPinned: boundary.optional(boundary.boolean),
   groupId: boundary.optional(boundary.nonEmptyString),
+  accounts: boundary.optional(accountChoicesSchema),
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
@@ -86,6 +89,7 @@ const updateSchema = boundary.object({
   name: boundary.optional(orchestrationTextSchema),
   archived: boundary.optional(boundary.boolean),
   isPinned: boundary.optional(boundary.boolean),
+  accounts: boundary.optional(accountChoicesSchema),
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
@@ -124,6 +128,8 @@ const saveTriggerSchema = boundary.object({
   at: boundary.optional(boundary.string),
   compact: boundary.boolean,
   compactMessage: boundary.optional(boundary.string),
+  limit: boundary.optional(boundary.nullable(boundary.number)),
+  until: boundary.optional(boundary.nullable(boundary.string)),
   enabled: boundary.boolean,
 });
 const triggerIdSchema = boundary.object({ id: boundary.nonEmptyString });
@@ -158,7 +164,9 @@ export function registerOrchestrationSessionHandlers(
     promptAtLaunch: terminalPanelManager.launchShellIsPosix(),
     chatTabs: services.configManager.getConfig().chatTabsEnabled === true,
     // Its presence says Session create takes a model and effort (a phone ships before this computer's Pane).
-    chatChoices: services.configManager.getConfig().chatTabsEnabled === true ? getChatTabManager().agentChoices() : {},
+    // Listed with chat tabs off too: a terminal Session takes a model.
+    chatChoices: await withStartingModels(getChatTabManager().agentChoices()),
+    accountChoice: true,
   })));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:runtimes');
   const requireManager = () => {
@@ -282,9 +290,9 @@ export function registerOrchestrationSessionHandlers(
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:save-trigger');
 
-  // A repeating trigger's cron in words and its next runs, for the repeat picker.
+  // A repeating trigger's next runs, the time zone they are in, and that this Pane's triggers can stop, for the trigger dialog.
   commandRegistry.register('orchestration-sessions:preview-schedule', async (cron: PaneCommandValue) =>
-    invokeSafely(async () => previewLoopSchedule(decodeBoundary(cron, boundary.string), Date.now())));
+    invokeSafely(async () => ({ ...previewLoopSchedule(decodeBoundary(cron, boundary.string), Date.now()), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, stops: true })));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:preview-schedule');
 
   commandRegistry.register('orchestration-sessions:delete-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {

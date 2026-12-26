@@ -42,7 +42,7 @@ export function WorkingPaneNames({ names }: { names: readonly string[] }) {
  * spinner's tooltip and accessible name carry it, with `names` (the working Panes) under it (T-163).
  * Profiles-on desktop rows draw it `neutral` (grey, as the T-63 design draws it).
  */
-export function SessionActivityIcon({ state, working = 0, names, className, neutral = false, decorative = false, onClick }: {
+export function SessionActivityIcon({ state, working = 0, names, className, neutral = false, onClick }: {
   state: SessionActivity['state'];
   /** Working Panes, as the host counts them. */
   working?: number;
@@ -50,8 +50,6 @@ export function SessionActivityIcon({ state, working = 0, names, className, neut
   names?: ReactNode;
   className?: string;
   neutral?: boolean;
-  /** A second copy of a row's spinner (its hover slot): hidden from screen readers, so each row announces one status. */
-  decorative?: boolean;
   /** Where the spinner sits above its row's open button (All machines): a click on it opens the row. */
   onClick?: () => void;
 }) {
@@ -60,9 +58,8 @@ export function SessionActivityIcon({ state, working = 0, names, className, neut
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard users open the row with its own button; onClick only keeps a click on the spinner opening the row too.
     <span
       className={cn('inline-flex items-center justify-center w-3 h-3 flex-shrink-0', className)}
-      role={decorative ? undefined : 'status'}
-      aria-hidden={decorative || undefined}
-      aria-label={decorative ? undefined : isWorking ? sessionWorkingLabel(working) : 'Session idle'}
+      role="status"
+      aria-label={isWorking ? sessionWorkingLabel(working) : 'Session idle'}
       title={isWorking ? undefined : 'Idle'}
       data-testid="session-activity-icon"
       data-state={state}
@@ -122,10 +119,10 @@ export function SessionActivityDot({ session, paneIds }: SessionActivityProps) {
  * the row's trailing slot, before the approvals count. Idle shows nothing. Its count and working Panes
  * show on hover, as on every Session row (T-163).
  */
-export function SessionWorkingSpinner({ session, paneIds = [], className, decorative }: { session: OrchestrationSessionSummary; paneIds?: readonly string[]; className?: string; decorative?: boolean }) {
+export function SessionWorkingSpinner({ session, paneIds = [] }: { session: OrchestrationSessionSummary; paneIds?: readonly string[] }) {
   const { state, workingPanes } = useSessionActivity(session.id);
   return state === 'working'
-    ? <SessionActivityIcon state={state} working={workingPanes} names={<LocalWorkingPaneNames paneIds={paneIds} />} neutral className={className} decorative={decorative} />
+    ? <SessionActivityIcon state={state} working={workingPanes} names={<LocalWorkingPaneNames paneIds={paneIds} />} neutral />
     : null;
 }
 
@@ -144,5 +141,5 @@ export function SessionActivityCount({ blocked, working, panes }: { blocked: num
   if (blocked > 0) return <span className="pr-1 text-[10px] tabular-nums text-status-error">{blocked} need{blocked === 1 ? 's' : ''} input</span>;
   if (working > 0) return null;
   if (panes === 0) return null;
-  return <span className="pr-1 text-[10px] tabular-nums text-text-muted">{panes}</span>;
+  return <span className="text-[12px] tabular-nums text-text-tertiary">{panes}</span>;
 }

@@ -20,6 +20,9 @@ import { ProfileAvatar } from './ProfileAvatar';
 import { PROFILES_FIND_ID, ProfileFilePane } from './ProfileFilePane';
 import { useSurfaceFind } from '../find/surfaceFind';
 import { ProfileTree } from './ProfileTree';
+import { GalleryBrowse, GalleryProfilePage, InstalledPill, InstalledStrip, SwitchedOff, useGalleryChange } from './GalleryView';
+import { useGalleryInstalled, useGalleryStore } from '../../stores/galleryStore';
+import { galleryName, type GalleryInstalled } from '../../../../shared/types/profileGallery';
 import { isPinned, splitPinned, togglePinnedProfile, usePinnedProfiles } from './profilePins';
 import { PHOTO_ACCEPT, PHOTO_SAMPLES, readSvgPhoto } from './profilePhotos';
 import { leaveProfiles } from './profilesNavigation';
@@ -177,6 +180,15 @@ export function ProfilesView() {
   const syncOn = useSyncOn();
 
   useEffect(() => { void load(); }, [load]);
+  // The gallery shows only when Agent Farm has a registry to read.
+  const gallery = useGalleryStore(state => state.on);
+  const galleryError = useGalleryStore(state => state.error);
+  const loadGallery = useGalleryStore(state => state.load);
+  const openGallery = useProfilesStore(state => state.openGallery);
+  useEffect(() => {
+    void loadGallery();
+    return window.electronAPI?.profiles?.onChanged?.(() => { void loadGallery(); });
+  }, [loadGallery]);
   // Saves sync to your other computers: the footer follows each sync, and saves that arrive show here.
   useEffect(() => {
     if (!syncOn) return undefined;
@@ -211,7 +223,8 @@ export function ProfilesView() {
       // Esc in the editor cancels the edit first (ProfileFilePane); typing elsewhere keeps its keys.
       if (isTypingTarget(event.target)) return;
       event.preventDefault();
-      if (useProfilesStore.getState().place.level === 'profile') back();
+      const { level } = useProfilesStore.getState().place;
+      if (level === 'profile' || level === 'gallery-profile') back();
       else leaveProfiles();
     };
     window.addEventListener('keydown', onKey);
@@ -222,10 +235,18 @@ export function ProfilesView() {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg-primary text-[14px] text-text-primary" data-testid="profiles-view">
       {plugin && profile && place.level === 'profile'
         ? <ProfileDetail key={profile.ref} plugin={plugin} profile={profile} file={place.file} notify={notify} />
-        : (
+        : place.level === 'gallery-profile' ? <GalleryProfilePage key={place.id} id={place.id} notify={notify} /> : (
           <>
             <div className="flex h-[50px] shrink-0 items-center gap-2 border-b border-border-primary px-4">
               <h1 className="shrink-0 whitespace-nowrap text-[15px] font-semibold">Profiles</h1>
+              {gallery && (
+                <div className="flex shrink-0 gap-0.5 rounded-lg bg-surface-secondary p-0.5" role="group" aria-label="Profiles">
+                  {([['list', `Installed ${overview?.plugins.reduce((total, item) => total + item.profiles.length, 0) ?? ''}`, back], ['gallery', 'Gallery', openGallery]] as const).map(([level, label, go]) => (
+                    <button key={level} type="button" aria-pressed={place.level === level} onClick={go} data-testid={`profiles-tab-${level}`}
+                      className={cn('h-[26px] rounded-md px-3 text-[12.5px] focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive', place.level === level ? 'bg-surface-primary font-medium text-text-primary shadow-sm' : 'text-text-secondary hover:text-text-primary')}>{label}</button>
+                  ))}
+                </div>
+              )}
               {overview && <span className="truncate text-[12px] text-text-tertiary" data-testid="profiles-machine">on {overview.machine}</span>}
               <span className="flex-1" />
               {syncOn && (
@@ -247,8 +268,14 @@ export function ProfilesView() {
               {error && <p role="alert" className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-status-error">{error}</p>}
               {overview?.recovered?.map(recovery => <RecoveryNotice key={recovery.id} recovery={recovery} />)}
               {overview?.error && <p role="alert" className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-status-warning">{overview.error}</p>}
-              {!overview && loading && <p className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-text-tertiary">Reading profiles…</p>}
-              {overview && <ProfileList plugins={overview.plugins} />}
+              {place.level === 'list' && !overview && loading && <p className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-text-tertiary">Reading profiles…</p>}
+              {place.level === 'gallery' ? <GalleryBrowse /> : (
+                <>
+                  {gallery && galleryError && <p role="alert" className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-status-warning">Pane couldn&apos;t read what is installed from the gallery: {galleryError}</p>}
+                  <SwitchedOff notify={notify} />
+                  {overview && <ProfileList plugins={overview.plugins} />}
+                </>
+              )}
             </div>
           </>
         )}
@@ -262,6 +289,7 @@ export function ProfilesView() {
 
 function ProfileRow({ plugin, profile, pinned, sessions, first }: { plugin: ProfilePlugin; profile: ProfileSummary; pinned: boolean; sessions: number; first: boolean }) {
   const open = useProfilesStore(state => state.open);
+  const installed = useGalleryInstalled(plugin.gallery);
   const subagents = subagentCount(profile);
   const meta = [subagents ? `${subagents} subagent${subagents === 1 ? '' : 's'}` : '', sessions ? `${sessions} Session${sessions === 1 ? '' : 's'}` : '', runsOn(profile)].filter(Boolean).join(' · ');
   return (
@@ -280,8 +308,10 @@ function ProfileRow({ plugin, profile, pinned, sessions, first }: { plugin: Prof
           <span className="flex min-w-0 items-center gap-2">
             <span className="truncate text-[13.5px] font-medium text-text-primary">{titleOf(profile)}</span>
             {plugin.edited && <span className="shrink-0 rounded-full border border-status-warning px-1.5 text-[10.5px] text-status-warning" data-testid={`profiles-edited-${plugin.name}`}>Edited</span>}
+            {installed && <InstalledPill item={installed} />}
+            {installed?.waiting && <span className="shrink-0 rounded-full border border-status-warning px-1.5 text-[10.5px] text-status-warning-on-tint">{installed.waiting.version} waits for you</span>}
           </span>
-          <span className="truncate text-[12px] text-text-tertiary">{profile.ref}{profile.description ? ` · ${profile.description}` : ''}</span>
+          <span className="truncate text-[12px] text-text-tertiary">{plugin.gallery ?? profile.ref}{profile.description ? ` · ${profile.description}` : ''}</span>
         </span>
         <span className="max-w-[40%] shrink-0 text-right text-[12.5px] text-text-secondary">{meta}</span>
       </button>
@@ -355,6 +385,7 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
   const back = useProfilesStore(state => state.back);
   const openFile = useProfilesStore(state => state.openFile);
   const pins = usePinnedProfiles();
+  const installed = useGalleryInstalled(plugin.gallery);
   const [newKind, setNewKind] = useState<ProfileNewFileKind | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [details, setDetails] = useState(false);
@@ -401,11 +432,12 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
         <span className="flex min-w-0 flex-col leading-tight">
           <span className="truncate text-[15px] font-semibold" data-testid="profiles-title">{titleOf(profile)}</span>
           <span className="truncate text-[11.5px] text-text-tertiary" data-testid="profiles-subtitle">
-            {profile.ref}{profile.description ? ` · ${profile.description}` : ` · ${runsOn(profile)}`}{plugin.bundled ? ` · ships with Pane${plugin.edited ? ', edited' : ''}` : ''}
+            {plugin.gallery ?? profile.ref}{profile.description ? ` · ${profile.description}` : ` · ${runsOn(profile)}`}{plugin.bundled ? ` · ships with Pane${plugin.edited ? ', edited' : ''}` : ''}
           </span>
         </span>
         <PinButton profile={profile} pinned={isPinned(pins, profile.ref)} />
         <span className="flex-1" />
+        {installed && <GalleryMenu item={installed} notify={notify} />}
         <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-edit-details" onClick={() => setDetails(true)}>
           <Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit details
         </button>
@@ -430,6 +462,7 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
           </button>
         )}
       </div>
+      {installed && <InstalledStrip item={installed} />}
       <div ref={findRoot} className="flex min-h-0 flex-1">
         {/* Round 5, layout (a): the file in the middle, the profile's files and subagents in a right sidebar. */}
         <ProfileFilePane plugin={plugin} profile={profile} file={file} notify={notify} onShow={show} onOpenTab={openTab} searchRef={findSearch} />
@@ -444,6 +477,44 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
         title={`Restore Pane’s ${plugin.name}?`}
         message={`Your edits to ${plugin.name} are replaced by the version that ships with this Pane (${plugin.version}). Your photos, titles and descriptions stay.`}
         confirmText="Restore"
+        variant="danger"
+      />
+    </>
+  );
+}
+
+/** What you can do with a profile from the gallery: pin it, see it there, or remove it. */
+function GalleryMenu({ item, notify }: { item: GalleryInstalled; notify: (text: string) => void }) {
+  const change = useGalleryChange(notify);
+  const view = useProfilesStore(state => state.openGalleryProfile);
+  const [removing, setRemoving] = useState(false);
+  const name = galleryName(item.profile);
+  return (
+    <>
+      <Dropdown
+        trigger={(
+          <button type="button" className={TODOS_HEADER_BUTTON} data-testid="gallery-menu">
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />{item.pinned ? 'Pinned' : item.follows ? 'Subscribed' : 'Copy'}<ChevronDown className="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />
+          </button>
+        )}
+        items={[
+          item.pinned
+            ? { id: 'unpin', label: 'Unpin', icon: Pin, onClick: () => { void change('unpin', item.profile, `${name} is no longer pinned.`); } }
+            : { id: 'pin', label: `Pin to ${item.version}`, icon: Pin, description: 'No updates until you unpin it', onClick: () => { void change('pin', item.profile, `Pinned to ${item.version}. No updates until you unpin it.`); } },
+          { id: 'view', label: 'View in Gallery', icon: Sparkles, onClick: () => view(item.profile) },
+          { id: 'remove', label: 'Remove…', icon: X, onClick: () => setRemoving(true) },
+        ]}
+        position="bottom-right"
+        width="md"
+        menuLabel="From the gallery"
+      />
+      <ConfirmDialog
+        isOpen={removing}
+        onClose={() => setRemoving(false)}
+        onConfirm={() => { void change('remove', item.profile, `Removed ${name}.`); }}
+        title={`Remove ${name}?`}
+        message={`${item.profile} is removed from this computer.${item.edited.length ? ' The files you changed stay in its folder.' : ''}`}
+        confirmText="Remove"
         variant="danger"
       />
     </>

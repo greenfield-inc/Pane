@@ -15,6 +15,7 @@ const CI_CHROMIUM_ARGS = ['--disable-gpu', '--disable-dev-shm-usage', '--disable
 // terminal-blur-recovery.spec.ts runs in its own lane (playwright.ci.webgl.config.ts).
 const BROWSER_SPECS = [
   'accessibility.spec.ts',
+  'accounts.spec.ts',
   'add-project-dialog.spec.ts',
   'agent-status.spec.ts',
   'agent-usage.spec.ts',
@@ -22,9 +23,10 @@ const BROWSER_SPECS = [
   'analytics-consent.spec.ts',
   'appearance-bootstrap.spec.ts',
   'approval-copy-text.spec.ts',
+  'approval-page-links-browser.spec.ts',
+  'approval-tab-link.spec.ts',
   'approvals-system.spec.ts',
   'archive-cleanup.spec.ts',
-  'browser-ports.spec.ts',
   'browser-saved-logins.spec.ts',
   'changes-list-perf.spec.ts',
   'changes-list.spec.ts',
@@ -35,6 +37,7 @@ const BROWSER_SPECS = [
   'controller.spec.ts',
   'create-new.spec.ts',
   'commit-dialog.spec.ts',
+  'computer-tab.spec.ts',
   'desktop-notifications.spec.ts',
   'discord-presence.spec.ts',
   'dropdown-keyboard-nav.spec.ts',
@@ -60,6 +63,7 @@ const BROWSER_SPECS = [
   'mission-control.spec.ts',
   'motion-remote.spec.ts',
   'motion.spec.ts',
+  'moved-loops-dialog.spec.ts',
   'native-mobile.spec.ts',
   'notify.spec.ts',
   'orchestration-sessions.spec.ts',
@@ -118,6 +122,7 @@ const BROWSER_SPECS = [
 // `/src/` requests, which only Vite's dev server serves. The chat composer specs (CHAT_PROJECTS) do too.
 const SOURCE_SPECS = [
   'adaptive-panel-layout.spec.ts',
+  'browser-ports.spec.ts',
   'device-tab.spec.ts',
   'dictation.spec.ts',
   'file-preview-lifecycle.spec.ts',

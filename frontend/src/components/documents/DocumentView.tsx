@@ -41,9 +41,10 @@ function scrollbarCss(): string {
 /**
  * A live page (an HTML document or the app's URL) in the stack. `partition`: the browser session it
  * loads in (an approval's page loads walled off in its own, D-680). `onGuestMessage`: what the page's
- * Pane preload reports (`ipc-message`), where its session gives it one.
+ * Pane preload reports (`ipc-message`), where its session gives it one. `onWebview`: the page's own
+ * element, for a caller that drives its history.
  */
-export function WebPage({ src, title, partition, onGuestMessage }: { src: string; title: string; partition?: string; onGuestMessage?: (channel: string, args: unknown[]) => void }) {
+export function WebPage({ src, title, partition, onGuestMessage, onWebview }: { src: string; title: string; partition?: string; onGuestMessage?: (channel: string, args: unknown[]) => void; onWebview?: (webview: Electron.WebviewTag | null) => void }) {
   const ref = useRef<Electron.WebviewTag>(null);
   // Shown in an expandable region (an approval's page, T-161): Esc the page leaves alone collapses it.
   const [webview, setWebview] = useState<Electron.WebviewTag | null>(null);
@@ -51,7 +52,8 @@ export function WebPage({ src, title, partition, onGuestMessage }: { src: string
   const attach = useCallback((element: Electron.WebviewTag | null) => {
     ref.current = element;
     setWebview(element);
-  }, []);
+    onWebview?.(element);
+  }, [onWebview]);
   useEffect(() => {
     const webview = ref.current;
     if (!webview) return;

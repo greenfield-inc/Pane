@@ -9,6 +9,7 @@ import { AppearanceSettings } from './settings/categories/AppearanceSettings';
 import { TerminalSettings } from './settings/categories/TerminalSettings';
 import { LinksSettings } from './settings/categories/LinksSettings';
 import { AIAgentsSettings } from './settings/categories/AIAgentsSettings';
+import { AccountsSettings } from './settings/categories/AccountsSettings';
 import { AgentsSettings } from './settings/categories/AgentsSettings';
 import { WorktreesGitSettings } from './settings/categories/WorktreesGitSettings';
 import { MachineHealthSettings } from './settings/categories/MachineHealthSettings';
@@ -71,6 +72,8 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
   const [usageTab, setUsageTab] = useState<UsageTab>('usage');
   // Remote Access › Machine details: the machine shown, while open.
   const [remoteMachineId, setRemoteMachineId] = useState<string>();
+  /** Accounts opens at this computer; `Manage accounts…` in a Session's menu names it. */
+  const [accountsAt, setAccountsAt] = useState<string>();
   const [passwordRequest, setPasswordRequest] = useState<{ machine: string; nonce: number }>();
   const passwordNonce = useRef(0);
   // A request opens its field once; leaving the page drops it so coming back starts closed.
@@ -124,7 +127,8 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
       const { category: requestedCategory, setting } = openRequest.target;
       setRemoteSettingRequest(requestedCategory === 'remote-access' && setting ? { setting, nonce: openRequest.nonce } : undefined);
       setUsageTab(openRequest.target.setting === 'usage-leaderboard' ? 'leaderboard' : 'usage');
-      if (openRequest.target.machine) askMachinePassword(openRequest.target.machine);
+      setAccountsAt(requestedCategory === 'accounts' ? openRequest.target.machine : undefined);
+      if (requestedCategory === 'remote-access' && openRequest.target.machine) askMachinePassword(openRequest.target.machine);
       // A machine's password field takes focus itself once its row is listed.
       if (!openRequest.target.machine) focusSetting(openRequest.target.setting);
     });
@@ -138,6 +142,7 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
       setRemoteMachineId(undefined);
       clearRemoteRequests();
       setUsageTab('usage');
+      setAccountsAt(undefined);
       onCategoryChange(nextCategory);
     });
   }, [category, clearRemoteRequests, onCategoryChange, remoteMachineId, remoteSubview, requestTransition]);
@@ -200,6 +205,8 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
         return <AIAgentsSettings persistence={persistence} {...sharedDirtyProps} />;
       case 'agents':
         return <AgentsSettings />;
+      case 'accounts':
+        return <AccountsSettings openAt={accountsAt} />;
       case 'usage':
         return <UsageView key={usageTab} initialTab={usageTab} />;
       case 'worktrees-git':

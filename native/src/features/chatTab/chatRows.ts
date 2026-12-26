@@ -1,3 +1,4 @@
+import type { ApprovalLineSaid, PaneApprovalLine } from '@shared/notifyTabLines';
 import { responseText } from '@shared/chatTabMarkdown';
 import { isEventsNotice, newsText } from '@shared/paneNotice';
 import { messageTime, stoppedText, turnDisplay, workerNotes, type ChatTurn, type ChatWorkerLine, type WorkerNote, type PlanEntry, type StepGroup, type TurnItem } from '@shared/chatTabPresentation';
@@ -5,8 +6,6 @@ import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
-
-import type { ApprovalLineSaid, PaneApprovalLine } from './approvalLines';
 
 /** One row of the phone's chat list. Rows are flat so Legend List can recycle and window them. */
 export type ChatRow =

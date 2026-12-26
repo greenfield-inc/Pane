@@ -22,9 +22,14 @@ export function browserLoginLine({ agent, login, site }: BrowserLoginUse): strin
 /**
  * A sign-in a tab stopped, and the page (`url`) to open in the person's own browser instead. With
  * `passkey`, the site asked for a passkey, which Pane's browser can't reach; without it, the site
- * refuses to run inside apps.
+ * refuses to run inside apps. With `blocked`, the site's bot check refused the page itself.
  */
-export interface StoppedSignIn { site: string; url: string; passkey?: boolean }
+export interface StoppedSignIn { site: string; url: string; passkey?: boolean; blocked?: boolean }
+
+/** "Google won't sign in here.", or "shop.example won't open here.": the line beside Open this page in your browser. */
+export function refusedLine({ site, blocked }: StoppedSignIn): string {
+  return `${site} won't ${blocked ? 'open' : 'sign in'} here.`;
+}
 
 /** What main tells a browser tab to show under its address bar (`BROWSER_TAB_NOTICE_CHANNEL`). */
 export type BrowserTabNotice =

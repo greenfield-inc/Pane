@@ -81,6 +81,7 @@ const STRIP_GROUP: Record<ToolPanelType, number> = {
   dashboard: 4,
   'setup-tasks': 4,
   device: 1,
+  computer: 1,
 };
 
 /**

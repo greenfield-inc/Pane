@@ -22,7 +22,7 @@ export function PlaceholderTab({ panel }: { panel: ToolPanel }) {
   const { colors } = theme;
   const { profile } = useDaemon();
   const current = useMachines().find(machine => machine.current);
-  const about = ABOUT[panel.type] ?? { title: panel.title, message: 'This tab shows on the computer.' };
+  const about = ABOUT[panel.type] ?? (panel.type === 'computer' ? { title: panel.title, message: 'This computer’s screen shows in Pane on your Mac.' } : { title: panel.title, message: 'This tab shows on the computer.' });
   const type = TAB_TYPES[panel.type];
   return (
     <View testID="tab-placeholder" style={[styles.fill, { backgroundColor: colors.background }]}>

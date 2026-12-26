@@ -91,6 +91,8 @@ const FRAME_DELIMITER = '\n';
 const UNIX_SOCKET_BASE_DIRECTORY = '/tmp';
 const DAEMON_SOCKET_FILENAME = 'daemon.sock';
 const DEFAULT_TIMEOUT_MS = 130_000;
+/** How long a create waits: ten minutes for git to check out a big repository, and two for the rest. Pane finishes the create either way. */
+export const PANE_CREATE_TIMEOUT_MS = 720_000;
 
 const paneDaemonFrameSchema: BoundarySchema<PaneDaemonFrame> = boundary.union(
   boundary.object({
@@ -239,6 +241,8 @@ export const READ_ONLY_ACCESS_CODE = 'ERR_READ_ONLY_ACCESS';
 /** Another machine's Pane (see `runpane workspace`), with its routes in the order they are tried. */
 export interface RemoteDaemonTarget {
   machine: string;
+  /** The id it is saved in Pane under; none for a Tailscale machine Pane has not saved. */
+  savedId?: string;
   /** What Pane here knows it by: the id it is saved under, or its MagicDNS name. */
   id: string;
   routes: RemoteRoute[];
@@ -379,6 +383,23 @@ export function routeDaemonCallsTo(target: RemoteDaemonTarget | null, self = fal
 /** The other machine daemon calls go to, or null when they stay on this one (this machine named by its own name included). */
 export function routedOtherMachine(): string | null {
   return routedTarget && !routedToSelf ? routedTarget.machine : null;
+}
+
+const messageSenderSchema = boundary.object({ agent: boundary.boolean, from: boundary.optional(boundary.json) });
+
+/**
+ * Who a message comes from, for the computer it goes to. `from`: an agent's tab here, asked of this computer's
+ * Pane, and only when it sends to another of the person's own computers. `unknown`: the message arrives as if
+ * the person typed it, though Pane can't say they did.
+ */
+export async function messageSender(paneDir?: string, source?: string): Promise<{ from?: JsonValue; unknown: boolean }> {
+  if (source === 'user') return { unknown: false };
+  if (!getPanePanelId()) return { unknown: true };
+  if (!routedTarget || routedToSelf) return { unknown: false };
+  const target = { name: routedTarget.machine, savedId: routedTarget.savedId, pid: process.pid };
+  // A Pane from before this can't answer.
+  const sender = await invokeDaemon('runpane:messages:sender', [target], messageSenderSchema, { paneDir, thisMachine: true }).catch(() => undefined);
+  return { from: sender?.from, unknown: !sender || (sender.agent && sender.from === undefined) };
 }
 
 /** The id Pane here knows that machine by; its name can be another computer's too. */

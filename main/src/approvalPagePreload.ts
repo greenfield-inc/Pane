@@ -4,7 +4,7 @@
  * so they can't reach `ipcRenderer` or forge what it reports. It reports two things to the
  * <webview> in Pane's window (`ipc-message` on APPROVAL_PAGE_HOST_CHANNEL):
  * - a click on an image the page left alone opens Pane's image viewer at it;
- * - a click on a link that leaves the page opens it the way Settings > Links say.
+ * - a click on a link to another page, local or on the web, opens it in place, with Back.
  * A `#` link stays in the page, which is served from a real address, so it scrolls as in a browser.
  *
  * Bundled on its own (esbuild, `--external:electron`): a sandboxed preload may require only electron.

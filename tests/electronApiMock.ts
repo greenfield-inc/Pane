@@ -188,6 +188,8 @@ export type ElectronApiMockOptions = {
   machineConnections?: { machines: MachineState[]; reads: Record<string, Record<string, JsonValue>> };
   /** machines:latency answers by machine, in ms, over the route its machine state names; `pending` never answers. Absent: null (no answer). */
   machineLatency?: Record<string, number | null | 'pending'>;
+  /** sessions.get answers by Pane id, as main gives them: the Pane, or why there is none. Others keep the generic empty answer. */
+  sessionReads?: Record<string, { data: JsonObject } | { error: string } | { throws: string }>;
   /** machines:run answers by machine, then command type. Absent: `{ success: true }`. */
   machineRunAnswers?: Record<string, Record<string, JsonValue>>;
   /** Phone access (QR pairing). Absent: off; turning it on reaches `ready` at once with 10-minute codes. */
@@ -2064,6 +2066,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         saveImages: (_draftId: string, files: Array<{ name: string }>) => Promise.resolve(files.map((file) => `/tmp/pane-images/${file.name}`)),
         // The SSH view's hidden Session; other ids keep the generic empty answer.
         get: (sessionId: string) => {
+          const read = mockOptions.sessionReads?.[sessionId];
+          if (read && 'throws' in read) return Promise.reject(new Error(read.throws));
+          if (read) return Promise.resolve(clone('data' in read ? { success: true, data: read.data } : { success: false, error: read.error }));
           if (sessionId !== '__ssh_hosts_session__') return success();
           if (sshSessionReadFailures-- > 0) return Promise.resolve({ success: false, error: 'Remote Pane did not answer' });
           return success({ ...clone(paneChatSession), id: sessionId, name: 'SSH' });
@@ -2613,8 +2618,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           emit('permission:request', request);
         },
         // Stands in for `runpane panes focus`.
-        emitPaneFocusRequested(paneId: string) {
-          emit('pane:focus-requested', { paneId });
+        emitPaneFocusRequested(paneId: string, panelId?: string) {
+          emit('pane:focus-requested', { paneId, panelId });
         },
         // Names the host that host-keyed ui state reads and writes, as main's active profile does.
         /** The connected computer, as main reports it. */

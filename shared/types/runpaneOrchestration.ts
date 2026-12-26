@@ -1,3 +1,4 @@
+import type { JsonValue } from '../validation/boundaryDecoder';
 import type { ProjectEnvVar } from './projectEnvVars';
 import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
 import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalCommand, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
@@ -224,6 +225,8 @@ export interface RunpaneWorkspaceEntry {
   source: 'agent' | 'exit' | 'session' | 'github';
   reason?: string | null;
   settledMs?: number;
+  /** On `agent.ready`: the agent showed itself working since its last idle, not only output. */
+  worked?: true;
   idleMs?: number;
   idleCount?: number;
   heldInput?: string;
@@ -379,7 +382,7 @@ export interface RunpaneRepoListResult {
  * `chat-settings`: panels create applies a chat tab's `fullAccess`, `mode`, `model` and `effort`
  * before the first prompt; runpane refuses those flags for a Pane without it.
  */
-export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings', 'file-versions', 'session-move-linked'] as const;
+export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings', 'file-versions', 'session-move-linked', 'trigger-stops'] as const;
 
 export interface RunpaneDoctorResult {
   ok: true;
@@ -557,6 +560,8 @@ export interface RunpanePaneCreateItem {
   worktreeName?: string;
   /** Exact new branch name for the Pane's worktree; defaults to the worktree name. */
   branch?: string;
+  /** `runpane start`: `branch` exists without a worktree, and the Pane's worktree is made on it. */
+  existingBranch?: boolean;
   baseBranch?: string;
   sessionPrompt?: string;
   pinned?: boolean;
@@ -566,6 +571,8 @@ export interface RunpanePaneCreateItem {
    * resume for this id and records it as the tab's id, so a restart resumes the same conversation.
    */
   resume?: string;
+  /** The tab a handoff came from: the new Pane's agent takes over its worker name. */
+  replacesPanelId?: string;
 }
 
 export interface RunpanePaneCreateRequest {
@@ -574,6 +581,8 @@ export interface RunpanePaneCreateRequest {
   dryRun?: boolean;
   timeoutMs?: number;
   waitReady?: boolean;
+  /** `runpane start`: wait for a setup that is in line too, up to timeoutMs, instead of returning its place. */
+  waitSetup?: boolean;
   readyTimeoutMs?: number;
   concurrency?: number;
   noFocus?: boolean;
@@ -941,6 +950,8 @@ export interface RunpanePaneArchiveRequest {
   dryRun?: boolean;
   /** Also check and remove an adopted (externally owned) worktree. Pane-managed worktrees are always removed. */
   removeWorktree?: boolean;
+  /** Keep the Pane, also when forced, while a terminal or chat tab is in it. */
+  unlessInUse?: boolean;
 }
 
 /** Archives every Pane associated with a named Session whose work is safe to discard locally. */
@@ -1325,6 +1336,8 @@ export interface RunpanePanelCreateRequest {
   readyTimeoutMs?: number;
   /** The sender waits for a `runpane report`: journal `agent.report.missing` if the agent goes ready or exits without one. */
   expectReport?: boolean;
+  /** `handoff`: the tab this one takes over from, whose worker name it gets. */
+  replacesPanelId?: string;
 }
 
 export interface RunpanePanelCreateResult {
@@ -1588,6 +1601,10 @@ export interface RunpanePanelSubmitRequest {
   agentOnly?: boolean;
   /** Pane's own line (an owed answer, a to-do message, a reply): never an agent-to-agent message, so it gets no M-n reply line. */
   fromPane?: boolean;
+  /** The agent on another of the person's computers that sent this (`OtherComputerSender`); its line ends the text. */
+  from?: JsonValue;
+  /** False (`runpane send`): the reply line says none is needed. */
+  expectReply?: boolean;
 }
 
 export type RunpanePanelVerification = 'observed' | 'unverifiable';

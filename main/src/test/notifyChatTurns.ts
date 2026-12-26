@@ -160,6 +160,8 @@ export async function startPane({ archiveCleanup = false } = {}) {
     archivePane: () => commands.invoke('sessions:delete', [created.internalSession.id]),
     /** The tabs end after `archivePane` returns, on the archive route that has an archiveCleanupManager. */
     archived: () => archiveCleanupManager?.stop(),
+    /** The tab's agent asks from its shell, as `runpane notify` does: Pane works out who it is. */
+    shellAsk: (title: string) => { void commands.invoke('runpane:notify', [{ ui: 'ask', title, context: 'Nothing else waits.', caller: { paneId: created.internalSession.id, panelId } }]); },
     /** The tab's agent asks with a `notify` call that is still open; `resume` is its next `--resume`. */
     call: (id: string) => notify.queue.ask({ question: { ui: 'ask', title: `${id}: go on?` }, source, id }),
     resume: (id: string) => notify.queue.ask({ resume: id, source }),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { approvalIdsInListOrder, approvalRowLines, besideOf, connectedOf, groupApprovals, groupCountText, offlineRows, offlineRowText, parseApprovalsSort, readApprovalsSort, relayReadOnlyLine, saveApprovalsSort, sidebarSessionKeys } from './approvalGroups';
+import { approvalIdsInListOrder, approvalPlace, approvalRowLines, connectedOf, groupApprovals, groupCountText, offlineRows, offlineRowText, parseApprovalsSort, readApprovalsSort, relayReadOnlyLine, saveApprovalsSort, sidebarSessionKeys } from './approvalGroups';
 
 const launch = { id: 'session-1', name: 'Pane Fixes', paneId: 'session-pane' };
 const infra = { id: 'session-2', name: 'Infra', paneId: 'infra-pane' };
@@ -256,50 +256,27 @@ describe('the sort, remembered on this computer', () => {
   });
 });
 
-describe('besideOf', () => {
+describe('approvalPlace', () => {
   const worker = item('q', 1, { source: { paneId: 'pane-1', panelId: 'tab-a', name: 'api-fix', agent: 'Claude', session: launch } });
+  const lead = item('o', 1, { source: { name: 'Launch', agent: 'Claude', paneId: 'session-pane', panelId: 'orch', session: { ...launch, orchestrator: true } } });
 
-  it("shows this machine's item beside its Pane, on the asking tab", () => {
-    expect(besideOf(worker, 'local')).toEqual({ kind: 'pane', paneId: 'pane-1', panelId: 'tab-a', name: 'api-fix' });
-    expect(besideOf({ ...worker, machineId: 'local', machine: 'macbook' }, 'local')).toMatchObject({ kind: 'pane' });
+  it("is a worker's Pane on the asking tab, from this machine or another", () => {
+    const pane = { kind: 'pane', id: 'pane-1', name: 'api-fix', paneId: 'pane-1', panelId: 'tab-a' };
+    expect(approvalPlace(worker)).toEqual(pane);
+    expect(approvalPlace({ ...worker, machineId: 'studio', machine: 'studio' })).toEqual(pane);
   });
 
-  it('offers to switch for an item from any other machine, this computer included while another is active', () => {
-    const connected = { kind: 'session', id: 'session-1', name: 'Pane Fixes', paneId: 'session-pane' };
-    expect(besideOf({ ...worker, machineId: 'local', machine: 'macbook' }, 'studio')).toEqual({ kind: 'machine', machineId: 'local', machine: 'macbook', connected });
-    expect(besideOf({ ...worker, machineId: 'studio', machine: 'studio' }, 'local')).toEqual({ kind: 'machine', machineId: 'studio', machine: 'studio', connected });
-    expect(besideOf({ ...worker, machineId: 'studio', machine: 'studio' }, 'studio')).toMatchObject({ kind: 'pane' });
+  it("is the Session for an orchestrator's item, another tab of the Session's own, and an older machine's mirror", () => {
+    expect(approvalPlace(lead)).toEqual({ kind: 'session', id: 'session-1', name: 'Pane Fixes', paneId: 'session-pane', panelId: 'orch' });
+    expect(approvalPlace({ ...worker, source: { ...worker.source, paneId: 'session-pane' } })).toMatchObject({ kind: 'session', panelId: 'tab-a' });
+    expect(approvalPlace({ ...worker, relay: { inboxItemId: 'in-1', worker: 'api-fix', question: 'q' } })).toMatchObject({ kind: 'session', panelId: undefined });
   });
 
-  it("shows the Session for an orchestrator's item and for a fallback item", () => {
-    expect(besideOf(item('o', 1, { source: { name: 'Launch', agent: 'Claude', session: { ...launch, orchestrator: true } } }), 'local')).toMatchObject({ kind: 'session', sessionId: 'session-1' });
-    expect(besideOf({ ...worker, relay: { inboxItemId: 'in-1', worker: 'api-fix', question: 'q' } }, 'local')).toMatchObject({ kind: 'session', paneId: 'session-pane' });
-  });
-
-  it("shows the Session an old Autopilot item is about, or only its name: Autopilot was removed (D-770)", () => {
-    const own = { name: 'Autopilot', agent: 'Claude', paneId: '__autopilot_owner', panelId: 'owner-tab', autopilot: true };
-    expect(besideOf(item('a', 1, { source: own }), 'local')).toEqual({ kind: 'none', name: 'Autopilot' });
-    expect(besideOf(item('a', 1, { source: own, connected: { kind: 'autopilot', id: 'autopilot', name: 'Autopilot' } }), 'local')).toEqual({ kind: 'none', name: 'Autopilot' });
-    expect(besideOf(item('a', 1, { source: own, connected: { kind: 'session', id: 's9', name: 'Sales', paneId: 'p9' } }), 'local'))
-      .toEqual({ kind: 'session', sessionId: 's9', paneId: 'p9', name: 'Sales' });
-  });
-
-  it('shows a connected Session when the asking Pane is unknown, a connected Pane, and only the name for a machine', () => {
-    const session = { kind: 'session', id: 's9', name: 'Sales', paneId: 'p9' } as const;
-    expect(besideOf(item('s', 1, { connected: session }), 'local')).toMatchObject({ kind: 'session', sessionId: 's9' });
-    expect(besideOf(item('p', 1, { connected: { kind: 'pane', id: 'p3', name: 'docs' } }), 'local')).toEqual({ kind: 'pane', paneId: 'p3', name: 'docs' });
-    expect(besideOf(item('m', 1, { connected: { kind: 'machine', id: 'm', name: 'my-folder' } }), 'local')).toEqual({ kind: 'none', name: 'my-folder' });
-  });
-
-  it('mounts nothing for an item Pane closed because its asker is gone', () => {
-    expect(besideOf({ ...worker, state: 'expired', closed: { by: 'pane', reason: 'Session archived', at: 1 } }, 'local')).toEqual({ kind: 'none', name: 'Pane Fixes' });
-    expect(besideOf({ ...worker, state: 'expired', closed: { by: 'you', reason: '', at: 1 } }, 'local')).toMatchObject({ kind: 'pane' });
-  });
-
-  it("names the Session on another machine's item, and never the local kinds that mount a terminal", () => {
-    const away = besideOf({ ...worker, machineId: 'studio', machine: 'Mac mini' }, 'local');
-    expect(away.kind).toBe('machine');
-    expect(away).toMatchObject({ machine: 'Mac mini', connected: { kind: 'session', name: 'Pane Fixes' } });
+  it('is nowhere when no tab asked, Autopilot did, or its asker is gone', () => {
+    expect(approvalPlace(item('c', 1, { source: { name: 'my-folder', agent: 'Claude' } }))).toBeUndefined();
+    expect(approvalPlace(item('a', 1, { source: { name: 'Autopilot', agent: 'Claude', paneId: '__autopilot_owner', panelId: 'owner-tab', autopilot: true } }))).toBeUndefined();
+    expect(approvalPlace({ ...worker, state: 'expired', closed: { by: 'pane', reason: 'Session archived', at: 1 } })).toBeUndefined();
+    expect(approvalPlace({ ...worker, state: 'expired', closed: { by: 'you', reason: '', at: 1 } })).toMatchObject({ kind: 'pane' });
   });
 });
 
@@ -402,6 +379,6 @@ describe('a to-do’s approval (D-408)', () => {
     expect(queue.groups.map(group => group.label)).toContain('T-14 · Build the sheet and approval keys');
     expect(queue.groups.map(group => group.label)).not.toContain('T-12 · Keyboard shortcut sheet');
     expect(approvalRowLines(asked).origin).toBe('orchestrator in T-14 · Build the sheet and approval keys');
-    expect(besideOf(asked, 'local')).toMatchObject({ kind: 'session', sessionId: 'todo-14', name: 'T-14 · Build the sheet and approval keys' });
+    expect(approvalPlace({ ...asked, source: { ...asked.source, panelId: 'orch' } })).toMatchObject({ kind: 'session', id: 'todo-14', name: 'T-14 · Build the sheet and approval keys' });
   });
 });

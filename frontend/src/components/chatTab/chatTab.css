@@ -192,27 +192,10 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-dictation-live { width:9px; height:9px; border-radius:999px; background:var(--chat-muted-foreground); }
 .chat-dictation-live[data-on] { background:var(--color-status-error); }
 .chat-dictation-time { font-size:14px; font-variant-numeric:tabular-nums; color:var(--chat-muted-foreground); }
-/* No voice key: "Set up dictation" in a pill with its ×; a narrow box has the plain mic with an amber dot. */
 .chat-anchor-dictation { display:flex; flex:0 0 auto; }
-.chat-dictation-setup { display:inline-flex; align-items:center; flex-shrink:0; gap:6px; height:28px; padding:0 4px 0 0; border:1px solid var(--chat-border); border-radius:999px; font-size:13px; color:var(--chat-muted-foreground); }
-.chat-dictation-setup-open { position:relative; display:inline-flex; align-items:center; gap:6px; height:26px; padding-left:10px; border-radius:999px 0 0 999px; }
-.chat-dictation-setup-hide { position:relative; display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; border-radius:999px; background:var(--chat-muted); color:var(--chat-foreground); }
-.chat-dictation-setup-hide svg { width:11px; height:11px; }
-.chat-dictation-setup :is(.chat-dictation-setup-open,.chat-dictation-setup-hide):hover:not(:disabled) { color:var(--chat-foreground); }
-.chat-dictation-setup-hide:hover { background:color-mix(in oklab,var(--chat-foreground) 18%,var(--chat-background)); }
 .chat-dictation-glyph { position:relative; display:inline-flex; flex-shrink:0; }
-.chat-dictation-dot { display:none; position:absolute; top:-2px; right:-3px; width:7px; height:7px; border-radius:999px; background:var(--color-status-warning); }
-.chat-dictation-mic .chat-dictation-dot { display:block; }
-@container chat-composer (max-width:560px) {
-  .chat-dictation-setup { height:auto; padding:0; border:0; color:var(--chat-foreground); }
-  .chat-dictation-setup-open { justify-content:center; width:28px; height:28px; padding:0; border-radius:8px; }
-  .chat-dictation-setup-open:hover:not(:disabled) { background:var(--chat-muted); }
-  .chat-dictation-setup :is(.chat-chip-label,.chat-dictation-setup-hide) { display:none; }
-  .chat-dictation-setup .chat-chip-icon { width:16px; height:16px; }
-  .chat-dictation-dot { display:block; }
-}
+.chat-dictation-dot { position:absolute; top:-2px; right:-3px; width:7px; height:7px; border-radius:999px; background:var(--color-status-warning); }
 .chat-composer-actions[data-layout=phone] .chat-dictation-recording { height:44px; }
-.chat-composer-actions[data-layout=phone] .chat-dictation-setup-open { width:44px; height:44px; border-radius:999px; }
 /* While listening, the box shows the draft and the words heard so far; the text area keeps focus underneath, read-only. */
 .chat-input-box[data-dictating] > textarea { position:absolute; inset:0; height:100% !important; opacity:0; pointer-events:none; }
 .chat-dictation-preview { overflow-y:auto; white-space:pre-wrap; overflow-wrap:break-word; }
@@ -272,22 +255,14 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
   .chat-turn:hover .chat-turn-time,.chat-response-actions:focus-within .chat-turn-time,
   .chat-user-row:hover .chat-copy,.chat-turn:hover .chat-response-actions .chat-copy,.chat-message-actions .chat-copy:focus-visible,.chat-message-actions .chat-copy[data-state=copied],.chat-message-actions .chat-copy[data-state=failed] { opacity:1; }
 }
-.chat-header-bar { display:flex; flex-shrink:0; justify-content:flex-end; padding:4px 12px 0; }
 /*
  * The agent's photo (T-63 round 5): a chat pane at least 800 px wide (the 44rem column and room on
- * its left) shows it beside each reply; a narrower one shows it with the name at the top instead.
+ * its left) shows it beside each reply; a narrower one has no room for it.
  */
 .chat-tab[data-photo] { container:chat-pane / inline-size; }
-.chat-header-who { display:flex; flex:1 1 auto; align-items:center; gap:8px; min-width:0; padding-left:4px; font-size:13px; }
-.chat-header-who-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; color:var(--chat-foreground); }
-.chat-header-who-ref { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--chat-muted-foreground); }
-/* The name gives way before Clear and Copy conversation do; the ref goes first in a tight chat. */
-.chat-tab[data-photo] .chat-header-bar .chat-copy-all { flex-shrink:0; white-space:nowrap; }
-@container chat-pane (max-width:480px) { .chat-header-who-ref { display:none; } }
 .chat-divider-text { display:inline-flex; align-items:center; gap:6px; }
 .chat-reply-photo { display:none; }
 @container chat-pane (min-width:800px) {
-  .chat-header-who { display:none; }
   /* In the flow at the reply's first line, taking no room: the next gap is cancelled. */
   .chat-reply-photo { display:block; position:relative; height:0; margin-bottom:-10px; }
   .chat-reply-photo-mark { position:absolute; top:0; left:-46px; display:flex; }
@@ -469,7 +444,20 @@ a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-ex
 .chat-agent-toggle:hover { background:var(--chat-muted); }
 .chat-agent-attempts { display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--chat-muted-foreground); }
 .chat-agent-attempts svg { width:12px; height:12px; color:var(--chat-destructive); }
-/* T-133: Pane's own approval line (answer:, reply:, closed:, correction:) as a quiet system line, not the person's bubble. */
+/* What the person did on an approval: a quiet line like the tool rows, and their words under a rule, as a group's rows are. */
+.chat-approval-said { align-self:stretch; min-width:0; font-size:14px; line-height:1.5; }
+.chat-approval-said-head { display:flex; align-items:center; gap:8px; min-width:0; min-height:28px; font-size:13px; color:var(--chat-muted-foreground); }
+.chat-approval-said-head svg { width:14px; height:14px; }
+.chat-approval-said-lead { flex-shrink:0; }
+.chat-approval-said-title { min-width:0; margin-left:-3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; font-weight:500; }
+button.chat-approval-said-title { border-radius:4px; }
+button.chat-approval-said-title:hover { color:var(--chat-foreground); text-decoration:underline; }
+button.chat-approval-said-title:focus-visible { outline:2px solid var(--chat-primary); outline-offset:-2px; }
+.chat-approval-said-head .chat-message-actions { margin-left:auto; flex-shrink:0; }
+.chat-approval-said-body { margin-left:7px; padding:0 0 2px 16px; border-left:1px solid var(--chat-border); color:color-mix(in oklab,var(--chat-foreground) 85%,var(--chat-background)); overflow-wrap:anywhere; }
+.chat-approval-said-picked { font-size:13px; color:var(--chat-muted-foreground); }
+@media (hover:hover) { .chat-approval-said:hover .chat-copy { opacity:1; } }
+/* T-133: an approval line its record doesn't give in parts (answer:, reply:, closed:, correction:), as typed; not the person's bubble. */
 .chat-pane-line { align-self:stretch; display:flex; align-items:baseline; gap:6px; min-width:0; padding:2px 4px; font-size:12px; line-height:1.5; color:var(--chat-muted-foreground); }
 .chat-pane-line-icon { display:inline-flex; width:14px; height:14px; flex-shrink:0; align-self:center; }
 .chat-pane-line-icon svg { width:14px; height:14px; }
@@ -486,7 +474,9 @@ a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-ex
 .chat-commands li.chat-command-group { display:block; padding:0; cursor:default; }
 .chat-command-heading { padding:4px 10px; color:var(--chat-muted-foreground); font-size:12px; font-weight:600; }
 .chat-command-machine { display:flex; align-items:center; gap:5px; margin-left:auto; color:var(--chat-muted-foreground); font-size:11px; }
-.session-goal .chat-commands { top:calc(100% + 4px); bottom:auto; }
+.chat-commands-frame { position:absolute; pointer-events:none; color:var(--chat-foreground); font-size:var(--chat-message-font-size); line-height:var(--chat-message-line-height); }
+.chat-commands-frame .chat-commands { pointer-events:auto; max-height:min(18rem,45vh,var(--composer-room)); }
+.chat-commands-frame[data-below] .chat-commands { --composer-offset:-4px; top:calc(100% + 6px); bottom:auto; transform-origin:top left; }
 .session-goal .session-goal-text { margin:0; vertical-align:top; }
 .session-goal .chat-input-highlight { position:absolute; inset:0 auto auto 0; border-color:transparent; overflow:hidden; white-space:pre-wrap; overflow-wrap:break-word; pointer-events:none; background:transparent; color:transparent; }
 .session-goal:has(.chat-input-highlight) textarea { position:relative; background:transparent; }
@@ -497,4 +487,4 @@ a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-ex
   --chat-muted-foreground:var(--color-text-secondary);
   --chat-border:var(--color-border-primary);
 }
-.session-goal:has(.chat-input-highlight) { background:var(--color-bg-primary); border-radius:var(--radius-input); }
+.session-goal:has(.chat-input-highlight) { background:var(--color-field); border-radius:var(--input-radius); }

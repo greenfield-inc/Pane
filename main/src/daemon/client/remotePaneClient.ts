@@ -1,4 +1,5 @@
 import { tokenAccess } from '../../../../shared/types/accessLevel';
+import { REMOTE_SCREEN_PATH } from '../../../../shared/types/remoteScreen';
 import { READ_ONLY_HOST_ANSWERS } from '../../../../shared/remoteClient/readOnlyHost';
 import { decodeUpdateIntent } from '../../../../shared/remoteClient/updateIntent';
 import { pinnedServerIdentity } from '../relay/keyPinning';
@@ -727,6 +728,11 @@ export class RemotePaneClient {
   /** The host's live dictation stream: audio in, Deepgram's frames back, with the key the host holds. */
   openVoiceStream(): WebSocket {
     return this.openStream('voice/deepgram-stream');
+  }
+
+  /** The host's screen, for the ticket its `remote-screen:open` gave. */
+  openScreenStream(ticket: string): WebSocket {
+    return this.openStream(`${REMOTE_SCREEN_PATH.slice(1)}?ticket=${encodeURIComponent(ticket)}`);
   }
 
   private openStream(path: string): WebSocket {

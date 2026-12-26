@@ -166,7 +166,7 @@ describe('config IPC handlers', () => {
     try {
       const registry = new PaneCommandRegistry();
       const services = createServicesStub([]);
-      await services.configManager.updateConfig({ remoteScreenEnabled: on });
+      await services.configManager.updateConfig({ remoteScreenEnabled: on, remoteScreenComputersEnabled: true });
       // SAFETY: The stub implements the IpcMain handle surface exercised by registerConfigHandlers.
       registerConfigHandlers(createIpcMainStub() as IpcMain, services, registry);
       // SAFETY: remote:pwa-affordances returns RemotePwaAffordances.

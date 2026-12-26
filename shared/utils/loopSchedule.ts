@@ -1,15 +1,11 @@
 /**
- * A repeating trigger's cron as the picker shows it, and the one sentence every
- * surface (the trigger sheet, the bolt, `runpane sessions get`) uses for a schedule.
+ * A repeating trigger's cron as the shapes Pane has words for, and the one sentence every
+ * surface (the trigger list, `runpane sessions get`) uses for a schedule.
  */
 
-/** How often a loop repeats, as the form's picker shows it. */
+/** How often a trigger repeats; `custom` is a cron none of the others say. */
 export type LoopRepeat = 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'custom';
 
-/**
- * The picker's state. Every field is kept while the repeat changes, so
- * switching from Weekly to Daily and back keeps the chosen days.
- */
 export interface LoopSchedule {
   repeat: LoopRepeat;
   minute: number;
@@ -40,7 +36,7 @@ function weekdayList(field: string): number[] | null {
   return [...days].sort((a, b) => a - b);
 }
 
-/** Opens a saved cron in the picker mode it matches, or in Custom cron. */
+/** The shape a saved cron matches, or custom. */
 export function scheduleFromCron(cron: string): LoopSchedule {
   const custom: LoopSchedule = { ...DEFAULTS, repeat: 'custom', cron };
   const fields = cron.trim().split(/\s+/);
@@ -77,7 +73,7 @@ export function cronFromSchedule(schedule: LoopSchedule): string {
   }
 }
 
-/** Monday first, the way the picker lists them; `day` is the cron number. */
+/** Monday first; `day` is the cron number. */
 export const WEEKDAYS = [
   { day: 1, short: 'Mon', name: 'Monday' },
   { day: 2, short: 'Tue', name: 'Tuesday' },
@@ -88,14 +84,14 @@ export const WEEKDAYS = [
   { day: 0, short: 'Sun', name: 'Sunday' },
 ] as const;
 
-/** `Monday`, or `Mon, Wed, Fri` for several days, in picker order. */
+/** `Monday`, or `Mon, Wed, Fri` for several days, Monday first. */
 function weekdayNames(weekdays: number[]): string {
   const chosen = WEEKDAYS.filter(({ day }) => weekdays.includes(day));
   return chosen.length === 1 ? chosen[0].name : chosen.map(({ short }) => short).join(', ');
 }
 
-/** A Repeat option's name, worded like Google Calendar's Repeat field. */
-export function repeatLabel(repeat: LoopRepeat, schedule: LoopSchedule): string {
+/** How often it repeats, worded like Google Calendar's Repeat field. */
+function repeatLabel(repeat: LoopRepeat, schedule: LoopSchedule): string {
   switch (repeat) {
     case 'hourly': return 'Hourly';
     case 'daily': return 'Daily';
@@ -118,4 +114,24 @@ export function describeSchedule(schedule: LoopSchedule): string | null {
     return schedule.minute === 0 ? 'Hourly, on the hour' : `Hourly at ${schedule.minute} minutes past the hour`;
   }
   return `${repeatLabel(schedule.repeat, schedule)} at ${clockTime(schedule.hour, schedule.minute)}`;
+}
+
+/** A schedule in words: a shape Pane knows, several hours of one, or an hourly step; anything else as its cron. */
+export function describeCron(cron: string): string {
+  const text = cron.trim().replace(/\s+/g, ' ');
+  const picked = describeSchedule(scheduleFromCron(text));
+  if (picked) return picked;
+  const [minute, hour, day, month, weekday] = text.split(' ');
+  const step = /^\*\/(\d{1,2})$/.exec(hour ?? '');
+  if (step && minute === '0' && day === '*' && month === '*' && weekday === '*') {
+    return step[1] === '1' ? 'Hourly, on the hour' : `Every ${step[1]} hours`;
+  }
+  // Several hours a day: the words for one of them ("Daily at 9:00 AM"), with every time.
+  const each = (hour ?? '').split(',').map(one => scheduleFromCron([minute, one, day, month, weekday].join(' '))).sort((a, b) => a.hour - b.hour);
+  if (each.length > 1 && each.every(({ repeat }) => repeat !== 'custom' && repeat !== 'hourly')) {
+    const words = each.map(one => (describeSchedule(one) ?? '').split(' at '));
+    const times = words.map(([, time]) => time);
+    return `${words[0][0]} at ${times.slice(0, -1).join(', ')} and ${times[times.length - 1]}`;
+  }
+  return `Cron ${text}`;
 }
