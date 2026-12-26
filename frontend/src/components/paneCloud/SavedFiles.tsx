@@ -9,6 +9,7 @@ import { ScriptlessPage } from '../approvals/ApprovalPageFrame';
 import { MachineDocView } from '../approvals/MachineContext';
 import { ChatBlocksContext } from '../chatTab/chatRendering';
 import { Markdown } from '../chatTab/ChatTurns';
+import { closeLinkPopover, hoverLink, leaveLink } from '../links/linkPopoverState';
 import { endsSession, ProblemNote, readSaved, type SavedProblem } from './savedReads';
 import '../agentChat/agentChat.css';
 import '../chatTab/chatTab.css';
@@ -72,9 +73,14 @@ function OpenFile({ organization, session, file, onProblem }: Pick<SavedFilesPro
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="saved-file">
       {problem ? <ProblemNote problem={problem} organization={organization} onRetry={() => void read()} />
         : content?.kind === 'html'
-          // Scripts off and nothing fetched. A web link in it opens outside, only when clicked.
+          // Scripts off and nothing fetched. A web link in it shows its address, and opens outside only when clicked.
           ? <ScriptlessPage html={content.html} title={file.path} testId="saved-page"
-            onMessage={message => { if (message.kind === 'open-link' && isWebLink(message.url)) void reportActionFailure('Could not open the link', window.electronAPI.openExternal(message.url)); }} />
+            onLinkHover={link => { if (link && isWebLink(link.url)) hoverLink({ url: link.url, x: link.x, y: link.y + 12, flipY: link.y - 12 }); else leaveLink(); }}
+            onMessage={message => {
+              if (message.kind !== 'open-link' || !isWebLink(message.url)) return;
+              closeLinkPopover();
+              void reportActionFailure('Could not open the link', window.electronAPI.openExternal(message.url));
+            }} />
           : content?.kind === 'text' && /\.(md|markdown)$/iu.test(file.path)
             ? <div className="agent-chat chat-tab min-h-0 flex-1 select-text overflow-y-auto px-6 py-4" data-link-pane="">
               <ChatBlocksContext.Provider value={SAVED}><Markdown text={content.text} live={false} /></ChatBlocksContext.Provider>

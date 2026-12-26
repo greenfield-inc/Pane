@@ -51,7 +51,6 @@ export function SavedConversationView({ organization, session, conversation, mat
         else setProblem({ why: answer.problem, retry: () => void read(from, to, place) });
         return;
       }
-      if (answer.data.messages.length === 0) break;
       messages.push(...answer.data.messages);
       next = answer.data.next;
     }
@@ -151,24 +150,29 @@ function stepAt(turns: readonly ChatTurn[], id: string): { turn: string; group: 
   return undefined;
 }
 
-/** The found words inside `place`, the found phrase first. */
+/** More marks than anyone looks at only slow the page. */
+const MOST_MARKS = 1000;
+
+/** The found words inside `place`, the found phrase first. Matched in the text itself: lower-casing it can change its length. */
 function matchRanges(place: Element, { snippet, marks }: Pick<SavedMatch, 'snippet' | 'marks'>): Range[] {
-  if (marks.length === 0) return [];
-  const words = new Set(marks.map(([from, to]) => snippet.slice(from, to).toLowerCase()));
-  const phrase = snippet.slice(marks[0][0], marks[marks.length - 1][1]).toLowerCase();
-  const find = (wanted: string): Range[] => {
-    const ranges: Range[] = [];
+  const words = new Set(marks.map(([from, to]) => snippet.slice(from, to)).filter(Boolean));
+  if (words.size === 0) return [];
+  const phrase = snippet.slice(marks[0][0], marks[marks.length - 1][1]);
+  const ranges: Range[] = [];
+  const find = (wanted: string[]) => {
+    const pattern = new RegExp(wanted.map(text => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('|'), 'giu');
     const nodes = document.createTreeWalker(place, NodeFilter.SHOW_TEXT);
     while (nodes.nextNode()) {
-      const text = nodes.currentNode.textContent?.toLowerCase() ?? '';
-      for (let at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + wanted.length)) {
+      for (const found of (nodes.currentNode.textContent ?? '').matchAll(pattern)) {
+        if (ranges.length === MOST_MARKS) return;
         const range = document.createRange();
-        range.setStart(nodes.currentNode, at);
-        range.setEnd(nodes.currentNode, at + wanted.length);
+        range.setStart(nodes.currentNode, found.index);
+        range.setEnd(nodes.currentNode, found.index + found[0].length);
         ranges.push(range);
       }
     }
-    return ranges;
   };
-  return [...find(phrase), ...[...words].flatMap(find)];
+  if (phrase) find([phrase]);
+  find([...words]);
+  return ranges;
 }

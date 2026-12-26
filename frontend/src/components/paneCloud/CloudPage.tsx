@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { MessagesSquare, Search } from 'lucide-react';
+import { ErrorBoundary } from 'react-error-boundary';
 import { organizationLabel, SAVED_PROBLEMS, type SavedMatch, type SavedSession } from '../../../../shared/types/paneCloud';
 import { useObservedContentBox } from '../../hooks/useObservedContentBox';
 import { useOuterPanelResize } from '../../hooks/useOuterPanelResize';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { usePaneCloudStore } from '../../stores/paneCloudStore';
 import { cn } from '../../utils/cn';
+import { Button } from '../ui/Button';
 import { OUTER_PANEL_CONFIGS } from '../../utils/outerPanelSizing';
 import { isTypingTarget } from '../../utils/typingTarget';
 import { OPEN_MENU_OR_DIALOG } from '../approvals/approvalDom';
@@ -138,10 +140,22 @@ function OrganizationPage({ organization }: { organization: string }) {
       </section>
       <section aria-label="Saved Session" className={cn('pane-approvals-beside relative min-h-0 min-w-0 flex-1 flex-col', opened ? 'flex' : 'hidden min-[1100px]:flex')}>
         {opened
-          ? <SavedSessionView key={`${opened.session.id} ${JSON.stringify(opened.match)}`} organization={organization} session={opened.session} match={opened.match}
-            onProblem={failure => readerFailed(failure, opened.session.id)} onDeleted={() => { drop(opened.session.id); setOpened(null); }} />
+          // What others wrote is drawn here: if that fails, only this part does.
+          ? <ErrorBoundary key={`${opened.session.id} ${JSON.stringify(opened.match)}`} fallback={<CantShow onClose={() => setOpened(null)} />}>
+            <SavedSessionView organization={organization} session={opened.session} match={opened.match}
+              onProblem={failure => readerFailed(failure, opened.session.id)} onDeleted={() => { drop(opened.session.id); setOpened(null); }} />
+          </ErrorBoundary>
           : rows.length > 0 && <div className="m-auto flex flex-col items-center gap-2 text-[13px] text-text-tertiary"><MessagesSquare className="h-5 w-5" aria-hidden="true" />Pick a Session to read it here.</div>}
       </section>
+    </div>
+  );
+}
+
+function CantShow({ onClose }: { onClose: () => void }) {
+  return (
+    <div role="alert" className="m-auto flex max-w-sm flex-col items-center gap-3 p-4 text-center text-[13px] text-text-secondary">
+      <p>Pane can’t show this Session. The others still open.</p>
+      <Button type="button" variant="secondary" size="sm" onClick={onClose}>Close it</Button>
     </div>
   );
 }
@@ -162,12 +176,15 @@ function SessionRow({ row: { session, match }, selected, tabbable, onOpen }: { r
 
 /** Words kept before the first match, so it isn't cut off at the row's end. */
 const LEAD = 24;
+/** More than any row has room for. */
+const ROW_LENGTH = 500;
 
 /** The matching line, with what matched in bold. */
 function Snippet({ match }: { match: SavedMatch }) {
-  const { snippet, marks } = match;
+  const { marks } = match;
   const first = marks[0]?.[0] ?? 0;
-  const start = first > LEAD ? snippet.indexOf(' ', first - LEAD) + 1 : 0;
+  const start = first > LEAD ? match.snippet.indexOf(' ', first - LEAD) + 1 : 0;
+  const snippet = match.snippet.slice(0, start + ROW_LENGTH);
   const parts: Array<{ text: string; bold: boolean }> = [];
   let at = start;
   for (const [from, to] of marks) {

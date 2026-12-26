@@ -122,10 +122,12 @@ const savedSessionSchema = boundary.object({
 });
 export type SavedSession = ReturnType<typeof savedSessionSchema.decode>;
 
+/** At most this many words of a snippet matched; the service sends about 30. */
+const marksSchema = boundary.refine(boundary.array(boundary.array(boundary.number)), marks => marks.length <= 200, 'expected at most 200 marks');
 const savedMatchSchema = boundary.union(
-  boundary.object({ kind: boundary.literal('message'), conversation: boundary.string, number: boundary.number, snippet: boundary.string, marks: boundary.array(boundary.array(boundary.number)) }),
-  boundary.object({ kind: boundary.literal('file'), file: boundary.string, path: boundary.string, snippet: boundary.string, marks: boundary.array(boundary.array(boundary.number)) }),
-  boundary.object({ kind: boundary.literal('name'), snippet: boundary.string, marks: boundary.array(boundary.array(boundary.number)) }),
+  boundary.object({ kind: boundary.literal('message'), conversation: boundary.string, number: boundary.number, snippet: boundary.string, marks: marksSchema }),
+  boundary.object({ kind: boundary.literal('file'), file: boundary.string, path: boundary.string, snippet: boundary.string, marks: marksSchema }),
+  boundary.object({ kind: boundary.literal('name'), snippet: boundary.string, marks: marksSchema }),
 );
 export type SavedMatch = ReturnType<typeof savedMatchSchema.decode>;
 
@@ -149,8 +151,10 @@ export const savedSessionDetailSchema = boundary.object({
 });
 export type SavedSessionDetail = ReturnType<typeof savedSessionDetailSchema.decode>;
 
+/** The service keeps 100,000 characters of a message, each at most two units here. */
+const savedText = boundary.refine(boundary.string, value => value.length <= 200_000, 'expected at most 200,000 units');
 export const savedMessagesSchema = boundary.object({
-  messages: boundary.array(boundary.object({ number: boundary.number, role: boundary.enumeration('user', 'assistant', 'tool'), at: boundary.string, text: boundary.string })),
+  messages: boundary.array(boundary.object({ number: boundary.number, role: boundary.enumeration('user', 'assistant', 'tool'), at: boundary.string, text: savedText })),
   next: boundary.number,
 });
 export type SavedMessages = ReturnType<typeof savedMessagesSchema.decode>;

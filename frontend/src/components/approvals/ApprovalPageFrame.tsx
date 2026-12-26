@@ -9,7 +9,7 @@ import { FIND_FRAME_ATTRIBUTE } from '../find/surfaceFind';
 import { isWebLink, openLink } from '../../utils/openLink';
 import { noteShownPage, openImageViewer } from './imageViewer/imageViewerStore';
 import { PageTrailContext, type PageTrailLayer } from './pageTrail';
-import { watchScriptlessPage } from './scriptlessPage';
+import { watchScriptlessPage, type ScriptlessPageHover } from './scriptlessPage';
 
 /**
  * An approval's page (its Explainer or a linked `.html`), on any machine's approval (D-680).
@@ -137,11 +137,13 @@ function WalledOffPage({ html, hash, title, testId, onMessage }: ShownPageProps 
 }
 
 /** The web app, and a file saved to Pane Cloud: the page with scripts off, same-origin so Pane's find and its clicks reach it. */
-export function ScriptlessPage({ html, title, testId, onMessage }: ShownPageProps) {
+export function ScriptlessPage({ html, title, testId, onMessage, onLinkHover }: ShownPageProps & { onLinkHover?: ScriptlessPageHover }) {
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const report = useRef(onMessage);
   report.current = onMessage;
-  useEffect(() => (frame ? watchScriptlessPage(frame, (message) => report.current(message)) : undefined), [frame]);
+  const hover = useRef(onLinkHover);
+  hover.current = onLinkHover;
+  useEffect(() => (frame ? watchScriptlessPage(frame, (message) => report.current(message), (link) => hover.current?.(link)) : undefined), [frame]);
   return (
     // Sandboxed: no scripts, no forms, no navigation; the page's own policy blocks the network. Same origin (never
     // with scripts) only so Pane's find, and its image and link clicks, can reach the page.

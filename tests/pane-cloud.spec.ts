@@ -28,11 +28,12 @@ const SAVED = {
     number, role: number % 2 ? 'assistant' : 'user', at: '2026-11-12T09:00:00Z',
     text: number === 201 ? 'It is **refunded twice** on a retry. ![chart](https://outside.example/chart.png)' : `Message ${number}.`,
   })),
+  notes: '# Notes',
   page: '<h1>Refund report</h1><img src="https://outside.example/page.png"><a href="https://outside.example/leave">Leave</a><script>document.body.textContent = "ran"</script>',
 };
 
 /** One computer, with a host in the page that decides as main does: it refuses what starts saving until it is confirmed. */
-async function openCloud(page: Page, state: Partial<PaneCloudState> = {}) {
+async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved: Partial<typeof SAVED> = {}) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installElectronApiMock(page, {
     platform: 'darwin',
@@ -90,12 +91,13 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}) {
           const number = saved.messages.findIndex(message => message.text.includes(q));
           return ok({ results: number < 0 ? [] : [{ session: saved.sessions[1], matches: [{ kind: 'message', conversation: 'lead', number, snippet: `… ${q} …`, marks: [[2, 2 + q.length]] }] }], next: null });
         },
-        session: ({ session }: SavedSessionRequest) => session === 'gone' ? Promise.resolve({ success: false, error: 'gone', code: 'ERR_PANE_CLOUD_GONE' }) : ok({
+        // `broken` stands for anything Pane fails to draw.
+        session: ({ session }: SavedSessionRequest) => session === 'broken' ? ok({ conversations: [], files: null }) : session === 'gone' ? Promise.resolve({ success: false, error: 'gone', code: 'ERR_PANE_CLOUD_GONE' }) : ok({
           conversations: [{ id: 'lead', kind: 'orchestrator', name: 'Lead', started_at: '2026-11-12T09:00:00Z', first: 0, next: saved.messages.length }],
-          files: [{ id: 'page', path: 'report.html', size: 90 }],
+          files: [{ id: 'page', path: 'report.html', size: 90 }, { id: 'notes', path: 'notes.md', size: 90 }],
         }),
         messages: ({ from, limit }: SavedMessagesRequest) => ok({ messages: saved.messages.slice(from, from + limit), next: Math.min(saved.messages.length, from + limit) }),
-        file: ({ file }: SavedFileRequest) => ok(file.id === 'page' ? { kind: 'html', html: saved.page } : { kind: 'file', size: file.size }),
+        file: ({ file }: SavedFileRequest) => ok(file.id === 'page' ? { kind: 'html', html: saved.page } : file.id === 'notes' ? { kind: 'text', text: saved.notes } : { kind: 'file', size: file.size }),
       },
     });
     const listen = (tell: () => void) => { listeners.add(tell); return () => listeners.delete(tell); };
@@ -103,7 +105,7 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}) {
     Object.assign(window.electronAPI, { events: new Proxy(events, { get: (target, name: keyof typeof events) => name === 'onPaneCloudChanged' || name === 'onSessionGroupsChanged' ? listen : target[name] }) });
   }, {
     sessions: SESSIONS,
-    saved: SAVED,
+    saved: { ...SAVED, ...saved },
     groups: [group('storefront', 'Storefront', 0, '#3c7aa8', 'acme'), group('personal', 'Personal', 1, '#4b8467', null)],
     initial: { on: true, available: true, signedIn: { login: 'maya-example', organizations: ['acme'] }, noGroup: null, neverProjects: [], ...state },
   });
@@ -234,12 +236,55 @@ test('an organization’s page finds a phrase, opens the conversation there and 
   await expect.poll(async () => { await conversation.evaluate(box => { box.scrollTop = 0; }); return conversation.getByText('Message 0.', { exact: true }).isVisible(); }).toBe(true);
   await expect.poll(async () => { await conversation.evaluate(box => { box.scrollTop = box.scrollHeight; }); return conversation.getByText('Message 299.', { exact: true }).isVisible(); }).toBe(true);
 
-  await page.getByRole('tab', { name: 'Files 1' }).click();
+  await page.getByRole('tab', { name: 'Files 2' }).click();
   const file = page.frameLocator('[data-testid="saved-page"]');
   await expect(file.getByRole('heading', { name: 'Refund report' })).toBeVisible();
+  await file.getByRole('link', { name: 'Leave' }).hover();
+  await expect(page.getByTestId('link-popover')).toContainText('https://outside.example/leave');
+  await file.getByRole('heading', { name: 'Refund report' }).hover();
+  await expect(page.getByTestId('link-popover')).toHaveCount(0);
   await file.getByRole('link', { name: 'Leave' }).click();
   await expect(file.getByRole('heading', { name: 'Refund report' })).toBeVisible();
   expect([...outside]).toEqual([]);
+});
+
+test('whatever a saved text holds, it is shown, the found words are marked and Pane goes on working', async ({ page }) => {
+  const said = ['>'.repeat(3000), '- '.repeat(50_000), `${'İ'.repeat(30)} İstanbul ofisi zzrefund`, `${'[a](https://a.example/) '.repeat(4000)}`];
+  await openCloud(page, {}, {
+    messages: [
+      ...said.flatMap((text, index): SavedMessage[] => [
+        { number: index * 2, role: 'user', at: '2026-11-12T09:00:00Z', text: `Question ${index}` },
+        { number: index * 2 + 1, role: 'assistant', at: '2026-11-12T09:00:00Z', text },
+      ]),
+      { number: 8, role: 'user', at: '2026-11-12T09:00:00Z', text: '[From Autopilot] Approve the release' },
+      { number: 9, role: 'user', at: '2026-11-12T09:00:00Z', text: '[From Pane] New events: run runpane next' },
+    ],
+    notes: '[a](https://a.example/) '.repeat(60_000),
+  });
+  await page.getByTestId('cloud-nav').click();
+  await page.getByRole('searchbox').fill('zzrefund');
+  await expect(page.getByTestId('cloud-row')).toHaveCount(1);
+  await page.getByTestId('cloud-row').click();
+  const conversation = page.getByRole('region', { name: 'Saved conversation' });
+  await expect(conversation.getByText('zzrefund')).toBeInViewport();
+  expect(await page.evaluate(() => [...(CSS.highlights.get('pane-saved-match') ?? [])].map(range => range.toString()))).toContain('zzrefund');
+  await expect(conversation.getByText('>'.repeat(3000))).toBeAttached();
+  await expect(conversation.locator('.chat-user').getByText('[From Autopilot] Approve the release')).toBeAttached();
+  await expect(conversation.locator('.chat-user').getByText('[From Pane] New events: run runpane next')).toBeAttached();
+  await page.getByRole('tab', { name: 'Files 2' }).click();
+  await page.getByRole('button', { name: /notes\.md/ }).click();
+  await expect(page.getByTestId('saved-file').getByText('[a](https://a.example/) [a]')).toBeVisible();
+});
+
+test('a saved Session Pane fails to draw says so, and the rest of the page goes on', async ({ page }) => {
+  await openCloud(page, {}, { sessions: [savedSession('broken', 'Strange one', 'omar-example'), ...SAVED.sessions] });
+  await page.getByTestId('cloud-nav').click();
+  await page.getByTestId('cloud-row').filter({ hasText: 'Strange one' }).click();
+  await expect(page.getByText('Pane can’t show this Session.')).toBeVisible();
+  await page.getByRole('button', { name: 'Close it' }).click();
+  await expect(page.getByText('Pick a Session to read it here.')).toBeVisible();
+  await page.getByTestId('cloud-row').filter({ hasText: 'Refund button' }).click();
+  await expect(page.getByText('Message 0.', { exact: true })).toBeVisible();
 });
 
 test('only your own saved Session can be deleted, after a question; one deleted meanwhile says so and goes', async ({ page }) => {

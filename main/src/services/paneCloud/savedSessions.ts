@@ -9,12 +9,15 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, 
 import type { PaneCloud } from './paneCloud';
 
 const READ_LIMIT_MS = 30_000;
+/** The most Pane takes in one answer: a file it can show, or more than the service puts in one answer. */
+const ANSWER_BYTES_LIMIT = DOCUMENT_BYTES_LIMIT;
 /** More text than this is a card to download, as for a file from another computer. */
 const TEXT_LIMIT_BYTES = 2 * 1024 * 1024;
 type SearchBody = Pick<SavedSearchRequest, 'q' | 'before'>;
 const refusal = boundary.object({ error: boundary.string });
 
 const offline = () => new PaneError(SAVED_PROBLEMS.offline, 'Pane Cloud can’t be reached.', 'Check the connection, then try again.');
+const strange = () => new PaneError('ERR_PANE_CLOUD_ANSWER', 'Pane Cloud answered in a way this Pane doesn’t know.', 'Update Pane, then try again.');
 
 /**
  * Reads what an organization saved (docs/SESSIONS.md, "Pane Cloud"), with this computer's sign-in,
@@ -23,20 +26,27 @@ const offline = () => new PaneError(SAVED_PROBLEMS.offline, 'Pane Cloud can’t 
 export class SavedSessionReader {
   constructor(private readonly cloud: Pick<PaneCloud, 'signIn' | 'state' | 'readAccount'>) {}
 
-  sessions({ organization, before }: SavedSessionsRequest): Promise<SavedSessions> {
-    return this.json(organization, `sessions${before ? `?before=${encodeURIComponent(before)}` : ''}`, savedSessionsSchema);
+  async sessions({ organization, before }: SavedSessionsRequest): Promise<SavedSessions> {
+    const page = await this.json(organization, `sessions${before ? `?before=${encodeURIComponent(before)}` : ''}`, savedSessionsSchema);
+    checkPage(page.sessions.length, page.next, before);
+    return page;
   }
 
-  search({ organization, q, before }: SavedSearchRequest): Promise<SavedSearch> {
-    return this.json(organization, 'search', savedSearchSchema, { q, before });
+  async search({ organization, q, before }: SavedSearchRequest): Promise<SavedSearch> {
+    const page = await this.json(organization, 'search', savedSearchSchema, { q, before });
+    checkPage(page.results.length, page.next, before);
+    return page;
   }
 
   session({ organization, session }: SavedSessionRequest): Promise<SavedSessionDetail> {
     return this.json(organization, `sessions/${session}`, savedSessionDetailSchema);
   }
 
-  messages({ organization, session, conversation, from, limit }: SavedMessagesRequest): Promise<SavedMessages> {
-    return this.json(organization, `sessions/${session}/conversations/${conversation}/messages?from=${from}&limit=${limit}`, savedMessagesSchema);
+  /** Always at least one message further, so reading to an end takes at most as many answers as messages. */
+  async messages({ organization, session, conversation, from, limit }: SavedMessagesRequest): Promise<SavedMessages> {
+    const piece = await this.json(organization, `sessions/${session}/conversations/${conversation}/messages?from=${from}&limit=${limit}`, savedMessagesSchema);
+    if (piece.messages.length === 0 || piece.messages.length > limit || piece.next <= from) throw strange();
+    return piece;
   }
 
   async file({ organization, session, file }: SavedFileRequest): Promise<SavedFileContent> {
@@ -46,7 +56,7 @@ export class SavedSessionReader {
 
   private async json<Value>(organization: string, route: string, schema: BoundarySchema<Value>, body?: SearchBody): Promise<Value> {
     const value = decodeOptionalBoundary(parsed(await this.read(organization, route, body)), schema);
-    if (value === undefined) throw new PaneError('ERR_PANE_CLOUD_ANSWER', 'Pane Cloud answered in a way this Pane doesn’t know.', 'Update Pane, then try again.');
+    if (value === undefined) throw strange();
     return value;
   }
 
@@ -56,7 +66,7 @@ export class SavedSessionReader {
     const signedOut = () => new PaneError(SAVED_PROBLEMS.signedOut, 'This computer is signed out of Pane Cloud.', 'Sign in under Settings › Privacy.');
     if (!signIn) throw signedOut();
     let status: number;
-    let bytes: Buffer;
+    let bytes: Buffer | undefined;
     try {
       const response = await fetch(`${signIn.registry}/v1/organizations/${organization}/${route}`, {
         method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(READ_LIMIT_MS),
@@ -64,10 +74,11 @@ export class SavedSessionReader {
         ...(body && { body: JSON.stringify(body) }),
       });
       status = response.status;
-      bytes = Buffer.from(await response.arrayBuffer());
+      bytes = await upTo(ANSWER_BYTES_LIMIT, response);
     } catch {
       throw offline();
     }
+    if (!bytes) throw strange();
     if (status === 200) return bytes;
     if (status === 401) {
       await this.cloud.readAccount();
@@ -81,8 +92,30 @@ export class SavedSessionReader {
       throw new PaneError(SAVED_PROBLEMS.gone, 'This is no longer saved: someone deleted it.', 'Pick another Session.');
     }
     const words = decodeOptionalBoundary(parsed(bytes), refusal)?.error;
-    throw new PaneError('ERR_PANE_CLOUD_REFUSED', words ? `Pane Cloud answered: ${words.replace(/\.$/, '')}.` : `Pane Cloud answered with an error (${status}).`, 'Try again in a minute.');
+    throw new PaneError('ERR_PANE_CLOUD_REFUSED', words ? `Pane Cloud answered: ${words.slice(0, 300).replace(/\.$/, '')}.` : `Pane Cloud answered with an error (${status}).`, 'Try again in a minute.');
   }
+}
+
+/** A page says there is more only when it holds something, and never points at itself. */
+const PAGE_LIMIT = 200;
+function checkPage(length: number, next: string | null, before: string | undefined): void {
+  if (length > PAGE_LIMIT || (next !== null && (length === 0 || next === before))) throw strange();
+}
+
+/** The answer's bytes, or undefined once there are more than `limit`: the rest isn't read. */
+async function upTo(limit: number, response: Response): Promise<Buffer | undefined> {
+  const reader = response.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (let part = await reader?.read(); part?.value; part = await reader?.read()) {
+    size += part.value.length;
+    if (size > limit) {
+      await reader?.cancel();
+      return undefined;
+    }
+    chunks.push(part.value);
+  }
+  return Buffer.concat(chunks);
 }
 
 function parsed(bytes: Buffer): JsonValue | undefined {

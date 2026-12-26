@@ -3,6 +3,7 @@ import { ChatBlocksContext, type ChatPhoto } from './chatRendering';
 import { AlertCircle, Brain, ChevronDown, ChevronRight, Circle, CircleCheck, Eye, LoaderCircle, Pencil, Smartphone, Terminal, Wrench, XCircle, Zap } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import type { ChatRendering } from './chatRendering';
+import { formattableBlocks } from './formatLimit';
 import { markdownBlocks } from './markdownBlocks';
 import remarkGfm from 'remark-gfm';
 import { describeChatContent } from '../../../../shared/agentChatPresentation';
@@ -115,9 +116,11 @@ function parsedMarkdown(text: string, components: Components): ReactElement {
  * written is never cached: each token would add an entry.
  */
 export const Markdown = memo(({ text, live }: { text: string; live: boolean }) => {
-  const components = markdownComponents(useContext(ChatBlocksContext));
+  const rendering = useContext(ChatBlocksContext);
+  const components = markdownComponents(rendering);
   const split = useRef(live).current;
-  const parts = split ? markdownBlocks(text) : [text];
+  const parts = useMemo(() => rendering.saved ? formattableBlocks(text) : split ? markdownBlocks(text) : [text], [rendering.saved, split, text]);
+  if (!parts) return <div className="chat-markdown whitespace-pre-wrap">{text}</div>;
   return <div className="chat-markdown">{parts.map((block, index) => <MarkdownBlock key={index} text={block} components={components} cache={!live || index < parts.length - 1} />)}</div>;
 });
 Markdown.displayName = 'Markdown';
@@ -306,14 +309,15 @@ function SteeredMessage({ id, message, actions }: { id: string; message: AgentCh
 }
 
 function UserMessage({ turn, actions }: { turn: ChatTurn; actions: ChatTurnActions }) {
-  const { userMessage, fromTrigger, agent } = useContext(ChatBlocksContext);
+  const { userMessage, fromTrigger, agent, saved } = useContext(ChatBlocksContext);
   const text = turn.user ? messageText(turn.user) : '';
   // T-105: a message Pane or another agent typed here is drawn with its sender, not as the person's own.
-  const line = useChatLine(text);
+  const chatLine = useChatLine(text);
+  const line = saved ? undefined : chatLine;
   if (!turn.user) return null;
   const custom = userMessage?.(text);
   if (custom !== undefined) return <>{custom}</>;
-  if (isEventsNotice(turn.user)) return <NewsLine anchorId={turn.user.id} agent={agent} startedAt={turn.startedAt} />;
+  if (!saved && isEventsNotice(turn.user)) return <NewsLine anchorId={turn.user.id} agent={agent} startedAt={turn.startedAt} />;
   if (line && textOnly(turn.user)) return <AgentLineView line={line} anchorId={turn.user.id} startedAt={turn.startedAt} text={text} renderText={renderAgentText} onOpenApproval={actions.onOpenApproval} />;
   return <div className="chat-user-row" title={messageTime(turn.startedAt)?.full}>
     <div className="chat-user" data-pane-part="chat-message" data-anchor-id={turn.user.id}><UserParts message={turn.user} actions={actions} /></div>

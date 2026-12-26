@@ -1,6 +1,6 @@
 import http from 'http';
 import type { AddressInfo } from 'net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAVED_PROBLEMS, type PaneCloudState } from '../../../../shared/types/paneCloud';
 import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { fileContent, SavedSessionReader } from './savedSessions';
@@ -30,7 +30,7 @@ beforeEach(async () => {
   const state = (): PaneCloudState => ({ on, available: true, signedIn: { login: 'maya-example', organizations }, noGroup: null, neverProjects: [] });
   reader = new SavedSessionReader({ signIn: { registry: `http://127.0.0.1:${port}`, token: 'made-up' }, state, readAccount: async () => undefined });
 });
-afterEach(() => { server.close(); });
+afterEach(() => { vi.restoreAllMocks(); server.closeAllConnections(); server.close(); });
 
 const says = (status: number, body: JsonValue) => { answer = { status, body: JSON.stringify(body) }; };
 const code = (request: Promise<object>) => request.then(() => 'answered', (error: { code?: string }) => error.code);
@@ -61,6 +61,39 @@ describe('reading what an organization saved', () => {
     expect(await code(reader.session(session))).toBe(SAVED_PROBLEMS.signedOut);
     server.closeAllConnections();
     await new Promise(resolve => { server.close(resolve); });
+    expect(await code(reader.session(session))).toBe(SAVED_PROBLEMS.offline);
+  });
+
+  it('refuses an answer that would fill or stall Pane', async () => {
+    const wrong = 'ERR_PANE_CLOUD_ANSWER';
+    const message = (number: number, text = 'x') => ({ number, role: 'assistant', at: '2026-11-12T09:00:00Z', text });
+    const messages = { ...session, conversation: 'lead', from: 10, limit: 2 };
+    says(200, { messages: [message(10), message(11)], next: 12 });
+    expect(await code(reader.messages(messages))).toBe('answered');
+    // Never moving on, more than was asked, or nothing where there should be something.
+    for (const [given, next] of [[[message(10)], 10], [[message(10), message(11), message(12)], 13], [[], 12], [[message(10, 'x'.repeat(200_001))], 11]] as const) {
+      says(200, { messages: [...given], next });
+      expect(await code(reader.messages(messages))).toBe(wrong);
+    }
+    // A page with nothing on it, or the same one, that says there is more.
+    says(200, { sessions: [], next: 'more' });
+    expect(await code(reader.sessions({ organization: 'acme' }))).toBe(wrong);
+    says(200, { results: [], next: 'more' });
+    expect(await code(reader.search({ organization: 'acme', q: 'refund' }))).toBe(wrong);
+    says(200, { sessions: [], next: null });
+    expect(await code(reader.sessions({ organization: 'acme' }))).toBe('answered');
+    answer = { status: 200, body: `{"sessions":[],"next":null}${' '.repeat(9 * 1024 * 1024)}` };
+    expect(await code(reader.sessions({ organization: 'acme' }))).toBe(wrong);
+    expect(await code(reader.file({ ...session, file: { id: 'f1', path: 'notes.md', size: 90 } }))).toBe(wrong);
+  });
+
+  it('gives up on an answer that keeps trickling in', async () => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout(200));
+    server.removeAllListeners('request').on('request', (_request, response: http.ServerResponse) => {
+      const drip = setInterval(() => response.write(' '), 20);
+      response.on('close', () => clearInterval(drip));
+    });
     expect(await code(reader.session(session))).toBe(SAVED_PROBLEMS.offline);
   });
 

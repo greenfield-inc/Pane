@@ -1428,8 +1428,10 @@ searched, with its agents to pick from and its files. You can delete a Session o
 yours there, for everyone. Pane reads with this computer's sign-in and keeps nothing
 it read. Only the owner can read, in Pane's own window, as for the changes above; the
 rows are hidden while the window shows another computer. What others wrote is shown
-as text: pictures it names on the web aren't loaded, and a saved HTML file opens
-with its scripts and network off.
+as text: pictures it names on the web aren't loaded, text too heavy to format stays
+plain, and nothing in it becomes one of Pane's or an agent's message cards. A saved
+HTML file opens with its scripts and network off, and a link in it shows its address.
+Pane takes at most 8 MiB and 30 seconds for one answer.
 
 Pane keeps what it needs in `<PANE_DIR>/pane-cloud.json` and tells Agent Farm what
 to send in `<PANE_DIR>/agent-farm/session-history.json`. If the first can't be read,

@@ -5,8 +5,9 @@ const CONTINUES = /^(\s|[-*+](\s|$)|\d{1,9}[.)](\s|$))/;
 /**
  * Keeps a message whole: link reference definitions and footnotes resolve across it, and
  * these raw HTML blocks (comments, <pre>, <script>, <style>, <textarea>, <?, <!) can span blank lines.
+ * A definition's name is at most 999 characters.
  */
-const WHOLE = /^ {0,3}(\[[^\]]+\]:|<([!?]|(pre|script|style|textarea)\b))/im;
+const WHOLE = /^ {0,3}(\[[^\]]{1,999}\]:|<([!?]|(pre|script|style|textarea)\b))/im;
 
 /**
  * Splits a message into top-level markdown blocks that render the same alone as together,

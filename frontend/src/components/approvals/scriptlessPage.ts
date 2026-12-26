@@ -39,17 +39,20 @@ function bigEnough(image: Element): boolean {
   return box.width >= SMALLEST_IMAGE_PX && box.height >= SMALLEST_IMAGE_PX;
 }
 
+/** The link's address where the event happened. An image map's area and an SVG's link navigate too. */
+function linkUnder(event: MouseEvent): string | undefined {
+  const link = closestElement(event.target, 'a, area');
+  return (link?.getAttribute('href') ?? link?.getAttribute('xlink:href'))?.trim();
+}
+
 /** What a click in the page asks Pane for, or undefined when it is the page's own or does nothing. */
 /** The page a click happened in: only its address bar's fragment is used. */
 export interface ScriptlessPageWindow { location: { hash: string } }
 
 export function scriptlessClick(event: MouseEvent, page: ScriptlessPageWindow): ApprovalPageMessage | undefined {
   if (event.button !== 0) return undefined;
-  // An image map's area and an SVG's link navigate too.
-  const anchor = closestElement(event.target, 'a, area');
-  const target = anchor?.getAttribute('href') ?? anchor?.getAttribute('xlink:href');
-  if (target !== null && target !== undefined) {
-    const href = target.trim();
+  const href = linkUnder(event);
+  if (href !== undefined) {
     // Nothing in the page navigates the frame: a fragment is set from here, anything else isn't followed.
     event.preventDefault();
     if (href.startsWith('#')) {
@@ -80,11 +83,14 @@ function markImages(doc: Document): void {
   }
 }
 
+/** The link under the pointer, and where the pointer is in Pane's window; null once it leaves. */
+export type ScriptlessPageHover = (link: { url: string; x: number; y: number } | null) => void;
+
 /** Listens to the frame's page (each one it loads) until the returned undo. */
-export function watchScriptlessPage(frame: HTMLIFrameElement, report: (message: ApprovalPageMessage) => void): () => void {
-  let attached: { doc: Document; onClick: (event: MouseEvent) => void } | null = null;
+export function watchScriptlessPage(frame: HTMLIFrameElement, report: (message: ApprovalPageMessage) => void, hover: ScriptlessPageHover): () => void {
+  let attached: { doc: Document; stop: () => void } | null = null;
   const detach = () => {
-    attached?.doc.removeEventListener('click', attached.onClick);
+    attached?.stop();
     attached = null;
   };
   const attach = () => {
@@ -96,8 +102,23 @@ export function watchScriptlessPage(frame: HTMLIFrameElement, report: (message: 
       const message = scriptlessClick(event, page);
       if (message) report(message);
     };
+    const onOver = (event: MouseEvent) => {
+      const link = pageLink(linkUnder(event) ?? '');
+      const { left, top } = frame.getBoundingClientRect();
+      hover(link?.kind === 'open-link' ? { url: link.url, x: left + event.clientX, y: top + event.clientY } : null);
+    };
+    const onLeave = () => hover(null);
     doc.addEventListener('click', onClick);
-    attached = { doc, onClick };
+    doc.addEventListener('mouseover', onOver);
+    doc.addEventListener('mouseout', onLeave);
+    doc.addEventListener('scroll', onLeave, { capture: true, passive: true });
+    attached = { doc, stop: () => {
+      doc.removeEventListener('click', onClick);
+      doc.removeEventListener('mouseover', onOver);
+      doc.removeEventListener('mouseout', onLeave);
+      doc.removeEventListener('scroll', onLeave, { capture: true });
+      hover(null);
+    } };
     if (doc.readyState === 'complete') markImages(doc);
     else page.addEventListener('load', () => markImages(doc), { once: true });
   };
