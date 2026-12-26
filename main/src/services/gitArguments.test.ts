@@ -84,13 +84,13 @@ it('counts commits against a branch whose name looks like a git option', async (
   expect(existsSync(join(directory, 'written...HEAD'))).toBe(false);
 }, gitSteps(12));
 
-// The reader is the machine's own `cat` and `wc`, which Windows has only with Git's tools on the PATH.
-it.skipIf(process.platform === 'win32' && !process.env.PATH?.split(';').some(folder => folder && existsSync(join(folder, 'cat.exe'))))('reads a new file whose name a shell would expand', async () => {
-  const name = '%OS% $HOME $(echo expanded).txt';
-  writeFileSync(join(directory, name), 'one\ntwo\n');
+it('reads new files whose names a shell would change', async () => {
+  const names = ["it's {a,b} [id].txt", "it's.txt", '%OS% $HOME $(echo expanded).txt', '{a,b}.txt'];
+  for (const name of names) writeFileSync(join(directory, name), 'one\ntwo\n');
   const diff = await new GitDiffManager().captureWorkingDirectoryDiff(directory, new CommandRunner({ path: directory }));
-  expect(diff.diff).toContain('+two');
-  expect(diff).toMatchObject({ changedFiles: [name], stats: { additions: 2, filesChanged: 1 } });
+  for (const name of names) expect(diff.diff).toContain(`+++ b/${name}\n@@ -0,0 +1,3 @@\n+one\n+two\n`);
+  expect([...diff.changedFiles].sort()).toEqual([...names].sort());
+  expect(diff.stats).toMatchObject({ additions: 8, filesChanged: 4 });
 }, gitSteps(12));
 
 it('creates a worktree from a non-origin remote without inheriting its upstream', async () => {
