@@ -195,6 +195,31 @@ describe('PaneWorkspaceHostController', () => {
     }
   });
 
+  it('republishes 8443 when the handler still exists but points at a dead listener', async () => {
+    const tailscale = createFakeTailscale({ tailnet: TAILNET_A });
+    const host = new PaneWorkspaceHostController(
+      new PaneCommandRegistry(),
+      { getConfig: () => ({ workspaces: { enabled: true } }), on: () => ({}), off: () => ({}) },
+      { kind: 'allowed', onByDefault: true },
+      tailscale.run,
+    );
+    try {
+      await host.start();
+      const live = tailscale.serveCalls().at(-1)?.args.at(-1);
+      expect(live).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]+$/);
+      tailscale.serveWorkspaceOnly(55555);
+      const before = tailscale.serveCalls().length;
+
+      await host.sync();
+
+      expect(tailscale.serveCalls().slice(before).map(call => call.args.at(-1))).toEqual([live]);
+      await host.sync();
+      expect(tailscale.serveCalls().slice(before)).toHaveLength(1);
+    } finally {
+      await host.shutdown();
+    }
+  });
+
   it('comes on within 15 seconds of Tailscale starting right after the computer did', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const tailscale = createFakeTailscale({ tailnet: TAILNET_A });
