@@ -29,72 +29,22 @@ jobs:
     name: Detect changed areas
     runs-on: ubuntu-latest
     outputs:
-      runpane: ${{ steps.filter.outputs.runpane }}
-      main: ${{ steps.filter.outputs.main }}
-      relay: ${{ steps.filter.outputs.relay }}
       # The jobs this run may skip, each with its reason (scripts/ci-gate.mjs).
       # Skippable jobs read it in their `if:`, and CI result allows only these skips.
       skip: ${{ steps.manifest.outputs.skip }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v7
-
-    # A merge group selects nothing, so it never diffs paths (the manifest
-    # below skips jobs only on pull requests).
-    - name: Filter changed paths
-      id: filter
-      if: github.event_name != 'merge_group'
-      uses: dorny/paths-filter@v3
       with:
-        # Each list ends with this workflow and the shared actions its
-        # skippable jobs run, so a change to either runs them.
-        filters: |
-          runpane:
-            - 'packages/runpane/**'
-            - 'packages/runpane-py/**'
-            - 'contracts/runpane/**'
-            - 'shared/types/runpaneOrchestration.ts'
-            - 'scripts/generate-runpane-contract.js'
-            - 'scripts/sync-runpane-package-versions.js'
-            - 'scripts/test-runpane-contract.js'
-            - 'scripts/test-runpane-node-runtime.js'
-            - 'scripts/test-runpane-mcp.js'
-            - 'scripts/test-runpane-package-smoke.js'
-            - 'scripts/test-runpane-workspace.js'
-            - 'scripts/test-runpane-handoff.js'
-            - 'scripts/test-runpane-ask.js'
-            - 'scripts/test-runpane-managed-cli.js'
-            - 'scripts/test-runpane-submit.js'
-            - 'scripts/runpane-test-shard.js'
-            - 'scripts/test-runpane-release-cache.js'
-            - 'scripts/fixtures/**'
-            - '.github/workflows/quality.yml'
-            - '.github/actions/setup-pnpm/**'
-          relay:
-            - 'relay/**'
-            - 'packages/runpane/src/relay*.ts'
-            - 'scripts/test-runpane-relay.js'
-            - 'direct/**'
-            - 'main/src/daemon/relay/**'
-            - '.github/workflows/quality.yml'
-            - '.github/actions/setup-pnpm/**'
-          main:
-            - 'main/**'
-            - 'shared/**'
-            - 'package.json'
-            - 'pnpm-lock.yaml'
-            - 'pnpm-workspace.yaml'
-            - '.github/workflows/quality.yml'
-            - '.github/actions/setup-pnpm/**'
-            - '.github/actions/fetch-electron/**'
+        # A PR checkout is a merge commit. Its first parent is the base; two
+        # parents also let the selector distinguish a missing base from no diff.
+        fetch-depth: 2
 
-    - name: Declare the jobs this run may skip
+    # The map/reference guard runs first. Selection runs every lane for a
+    # non-PR event, main, a release, an unknown path or an unreadable diff.
+    - name: Select affected lanes
       id: manifest
-      env:
-        CHANGED_RUNPANE: ${{ steps.filter.outputs.runpane }}
-        CHANGED_MAIN: ${{ steps.filter.outputs.main }}
-        CHANGED_RELAY: ${{ steps.filter.outputs.relay }}
-      run: node scripts/ci-gate.mjs manifest >> "$GITHUB_OUTPUT"
+      run: node scripts/ci-affected.mjs manifest >> "$GITHUB_OUTPUT"
 
   quality-checks:
     name: Quality Checks
@@ -161,6 +111,8 @@ jobs:
   # matrix entry rebalances the suite instead of dropping part of it.
   main-tests:
     name: Main Process Tests (ubuntu-latest, ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: changes
+    if: ${{ !fromJSON(needs.changes.outputs.skip)['main-tests'] }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -241,7 +193,7 @@ jobs:
     # result, which runs it every time at the end of the critical path.
     - name: Test the CI result gate and the pre-push hook
       if: ${{ !cancelled() }}
-      run: node --test scripts/ci-gate.test.mjs scripts/ci-timings.test.mjs scripts/pre-push.test.mjs scripts/ci-test-inventory.test.mjs scripts/playwright-shard.test.mjs scripts/todo-key-lint.test.mjs scripts/lint-disable-hygiene.test.mjs scripts/pane-lint-rules.test.mjs scripts/check-repo-budgets.test.mjs scripts/ci-asc-build-number.test.mjs scripts/ci-asc-testflight.test.mjs scripts/ci-asc-app-store.test.mjs scripts/ci-ios-release-plan.test.mjs scripts/ci-asc-key-check.test.mjs scripts/verify-chat-adapters.test.mjs scripts/electron-sqlite.test.mjs
+      run: node --test scripts/ci-affected.test.mjs scripts/ci-gate.test.mjs scripts/ci-timings.test.mjs scripts/pre-push.test.mjs scripts/ci-test-inventory.test.mjs scripts/playwright-shard.test.mjs scripts/todo-key-lint.test.mjs scripts/lint-disable-hygiene.test.mjs scripts/pane-lint-rules.test.mjs scripts/check-repo-budgets.test.mjs scripts/ci-asc-build-number.test.mjs scripts/ci-asc-testflight.test.mjs scripts/ci-asc-app-store.test.mjs scripts/ci-ios-release-plan.test.mjs scripts/ci-asc-key-check.test.mjs scripts/verify-chat-adapters.test.mjs scripts/electron-sqlite.test.mjs
 
     # The authored AGENTS.md stays within its size budget and this workflow
     # keeps the settings that make it fast (shards, cache saves on main only).
@@ -305,6 +257,8 @@ jobs:
   # install browser dependencies for. Move back once Playwright supports it.
   functional-smoke-browser:
     name: Functional Smoke (browser ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: changes
+    if: ${{ !fromJSON(needs.changes.outputs.skip)['functional-smoke-browser'] }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -430,6 +384,8 @@ jobs:
   # in the browser lane they all landed in one shard and set the run's time.
   functional-smoke-webgl:
     name: Functional Smoke (WebGL ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: changes
+    if: ${{ !fromJSON(needs.changes.outputs.skip)['functional-smoke-webgl'] }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -456,6 +412,8 @@ jobs:
   # 4-vCPU runner took as long as one. fullyParallel lets --shard split files.
   renderer-selection:
     name: Renderer Selection Races (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: changes
+    if: ${{ !fromJSON(needs.changes.outputs.skip)['renderer-selection'] }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -487,6 +445,8 @@ jobs:
   # scripts/ci-gate.test.mjs checks each suite's shards are 1/n to n/n.
   functional-smoke-electron:
     name: Functional Smoke (Electron ${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.of }})
+    needs: changes
+    if: ${{ !fromJSON(needs.changes.outputs.skip)['functional-smoke-electron'] }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -656,8 +616,9 @@ jobs:
         path: node_modules/.pnpm/better-sqlite3-multiple-ciphers@*/node_modules/better-sqlite3-multiple-ciphers/build/Release/better_sqlite3.node
         key: ${{ steps.sqlite.outputs.key }}
 
-  # Published wrapper CLIs (npm + PyPI). Runs only when wrapper/contract files
-  # change on a PR; always runs on pushes to main. Linux is tested at the
+  # Published wrapper CLIs (npm + PyPI). Its affected-lane inputs include the
+  # wrappers, contracts, shared generated types and bundled docs; it always
+  # runs on pushes to main. Linux is tested at the
   # runtime floors (Node 22.23.4 / Python 3.8) and at current (Node 24.22.1 /
   # Python 3.13); Windows at the floors only, since every Windows defect it has
   # caught failed both Windows legs. No macOS leg: its one catch (#939) failed
@@ -955,6 +916,8 @@ jobs:
   # catches a build that needs another package's dependencies.
   pwa-build:
     name: Remote PWA Build
+    needs: changes
+    if: ${{ !fromJSON(needs.changes.outputs.skip)['pwa-build'] }}
     runs-on: ubuntu-latest
 
     steps:

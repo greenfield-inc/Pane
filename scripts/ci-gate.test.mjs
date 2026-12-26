@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { EXPECTED_JOBS, REPORTED_ONLY_JOBS, SKIP_WHEN_UNCHANGED, evaluate, skipManifest, workflowJobIds } from './ci-gate.mjs';
+import { EXPECTED_JOBS, REPORTED_ONLY_JOBS, SKIPPABLE_JOBS, evaluate, workflowJobIds } from './ci-gate.mjs';
 
 const WORKFLOW = readFileSync(new URL('../.github/workflows/quality.yml', import.meta.url), 'utf8');
 const ALL_JOBS = [...EXPECTED_JOBS, ...Object.keys(REPORTED_ONLY_JOBS), 'ci-result'];
-const PR_SKIP = skipManifest({ event: 'pull_request', changed: { runpane: 'false', main: 'true', relay: 'false' } });
+const PR_SKIP = { 'relay-tests': 'no changed path is in the relay-tests lane' };
 
 function needsWith(overrides = {}, skip = PR_SKIP) {
   const needs = Object.fromEntries(EXPECTED_JOBS.map((job) => [job, { result: 'success', outputs: {} }]));
@@ -28,7 +28,7 @@ test('every job succeeding passes', () => {
 test('a skip the manifest declares passes, with its reason', () => {
   const verdict = evaluate({ needs: needsWith({ 'relay-tests': { result: 'skipped' } }), workflowJobs: ALL_JOBS });
   assert.equal(verdict.ok, true);
-  assert.match(verdict.rows.find((row) => row.job === 'relay-tests').reason, /no relay files changed/);
+  assert.match(verdict.rows.find((row) => row.job === 'relay-tests').reason, /relay-tests lane/);
 });
 
 for (const result of ['failure', 'cancelled']) {
@@ -86,11 +86,40 @@ test('an unreadable manifest allows no skip', () => {
   assert.match(verdict.problems[0], /skip manifest is not JSON/);
 });
 
-test('pushes, merge groups and manual runs skip nothing; pull requests skip only unchanged areas', () => {
-  assert.deepEqual(skipManifest({ event: 'push', changed: {} }), {});
-  assert.deepEqual(skipManifest({ event: 'merge_group', changed: {} }), {});
-  assert.deepEqual(skipManifest({ event: 'workflow_dispatch', changed: {} }), {});
-  assert.deepEqual(Object.keys(PR_SKIP).sort(), ['relay-rust', 'relay-tests', 'runpane-wrapper-tests']);
+test('a non-object skip manifest allows no skip', () => {
+  for (const raw of ['null', '[]']) {
+    const verdict = evaluate({
+      needs: needsWith({ changes: { result: 'success', outputs: { skip: raw } } }),
+      workflowJobs: ALL_JOBS,
+    });
+    assert.equal(verdict.ok, false);
+    assert.match(verdict.problems[0], /skip manifest is not JSON/);
+  }
+});
+
+test('a forged skip reason cannot skip an always-run job', () => {
+  const verdict = evaluate({
+    needs: needsWith({ 'quality-checks': { result: 'skipped' } }, { 'quality-checks': 'forged' }),
+    workflowJobs: ALL_JOBS,
+  });
+  assert.equal(verdict.ok, false);
+  assert.match(verdict.problems.join('\n'), /quality-checks: the skip manifest names a job that must always run/);
+});
+
+test('the selector maps every skippable gate job and no other expected job', () => {
+  assert.deepEqual([...SKIPPABLE_JOBS].sort(), [
+    'cross-os-main-tests',
+    'functional-smoke-browser',
+    'functional-smoke-electron',
+    'functional-smoke-webgl',
+    'main-tests',
+    'pwa-build',
+    'relay-rust',
+    'relay-tests',
+    'renderer-selection',
+    'runpane-wrapper-tests',
+  ]);
+  for (const job of SKIPPABLE_JOBS) assert.ok(EXPECTED_JOBS.includes(job), job);
 });
 
 // The contract with the real workflow file.
@@ -116,11 +145,37 @@ test('CI result runs even when jobs fail or the run is cancelled', () => {
   assert.match(block, /^ {4}if: \$\{\{ always\(\) \}\}$/m);
 });
 
-test('each skippable job skips only through the manifest', () => {
+test('each skippable job needs changes and skips only through the manifest', () => {
   const text = WORKFLOW.replace(/\r\n/g, '\n');
-  for (const job of Object.keys(SKIP_WHEN_UNCHANGED)) {
+  for (const job of SKIPPABLE_JOBS) {
     const block = text.split(new RegExp(`^ {2}${job}:\\n`, 'm'))[1].split(/^ {2}\S/m)[0];
+    assert.match(block, /^ {4}needs: changes$/m, job);
     assert.match(block, new RegExp(`^ {4}if: \\$\\{\\{ !fromJSON\\(needs\\.changes\\.outputs\\.skip\\)\\['${job}'\\] \\}\\}$`, 'm'), job);
+  }
+});
+
+test('no always-run or reported-only job reads the skip manifest', () => {
+  const text = WORKFLOW.replace(/\r\n/g, '\n');
+  for (const job of ALL_JOBS.filter((job) => !SKIPPABLE_JOBS.includes(job))) {
+    const block = text.split(new RegExp(`^ {2}${job}:\\n`, 'm'))[1].split(/^ {2}\S/m)[0];
+    assert.doesNotMatch(block, /fromJSON\(needs\.changes\.outputs\.skip\)/, job);
+  }
+});
+
+test('main, browser, WebGL and renderer-selection keep every current shard', () => {
+  const text = WORKFLOW.replace(/\r\n/g, '\n');
+  const counts = {
+    'main-tests': 5,
+    'cross-os-main-tests': 6,
+    'functional-smoke-browser': 24,
+    'functional-smoke-webgl': 3,
+    'renderer-selection': 2,
+  };
+  for (const [job, count] of Object.entries(counts)) {
+    const block = text.split(new RegExp(`^ {2}${job}:\\n`, 'm'))[1].split(/^ {2}\S/m)[0];
+    const shards = /^ {8}shard: \[([^\]]+)\]$/m.exec(block);
+    assert.ok(shards, `${job} has a one-line shard list`);
+    assert.deepEqual(shards[1].split(',').map((shard) => Number(shard.trim())), Array.from({ length: count }, (_, index) => index + 1), job);
   }
 });
 

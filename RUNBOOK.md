@@ -335,18 +335,38 @@ and logged as `kept <plugin> because it was changed here`.
 
 `CI result` is the check branch protection requires. It runs even when the
 run is cancelled, and passes only when every `Code Quality` job named in
-`scripts/ci-gate.mjs` `EXPECTED_JOBS` succeeded, or skipped with a reason from
-the manifest that Detect changed areas writes (a pull request that changes no
-wrapper, main or relay files skips those jobs). A job that fails, is
-cancelled, is skipped without a reason, or is missing from the workflow or
-from `CI result`'s needs fails it, and so does a `Code Quality` job the list
-does not name. Add a new job to `EXPECTED_JOBS` and to `CI result`'s needs in
-the same change, or to `REPORTED_ONLY_JOBS` with its reason for a job that
-reports without gating (the Functional Smoke (stabilizing) lanes); `scripts/ci-gate.test.mjs` (run by Type Check and Lint, and
-by `node --test scripts/ci-gate.test.mjs` locally) checks they match the
-workflow. It is the only check a merge waits for; how
-to merge a pull request or a stack is in
-[CONTRIBUTING.md](CONTRIBUTING.md#merging).
+`scripts/ci-gate.mjs` `EXPECTED_JOBS` succeeded, or a skippable job skipped
+with a reason from the manifest that Detect changed areas writes. A job that
+fails, is cancelled, is skipped without a reason, or is missing from the
+workflow or from `CI result`'s needs fails it, and so does a `Code Quality`
+job the list does not name. Add a new job to `EXPECTED_JOBS` and to `CI
+result`'s needs in the same change, or to `REPORTED_ONLY_JOBS` with its
+reason for a job that reports without gating (the Functional Smoke
+(stabilizing) lanes); `scripts/ci-gate.test.mjs` (run by Type Check and Lint,
+and by `node --test scripts/ci-gate.test.mjs` locally) checks they match the
+workflow. It is the only check a merge waits for; how to merge a pull request
+or a stack is in [CONTRIBUTING.md](CONTRIBUTING.md#merging).
+
+On a normal pull request, `node scripts/ci-affected.mjs manifest` selects only
+lanes a changed path reaches. The Main Process Tests (five Linux and six
+Windows shards) read main, shared, Runpane and frontend code and their other
+declared fixtures. The browser (24), WebGL (3), renderer-selection (2) and PWA
+lanes cover the renderer and browser specs; Electron's journeys (4), switch
+(3), remote (3) and checks (1) cover the desktop build and both groups' code.
+Runpane Wrapper covers the wrappers, contracts and bundled docs; Relay Rust
+Checks covers `relay/` and `direct/`; Relay Tests also covers main and Runpane.
+Quality Checks, Type Check and Lint, Markdown Links and the reported-only
+stabilizing jobs always run. `scripts/ci-affected.mjs` has the exact inputs.
+
+An unknown path, root config or lockfile, anything under `scripts/`, a
+workflow or shared action, an empty or unreadable diff, or a selection error
+runs every lane. So does every event except a normal pull request, including
+pushes to `main`, merge groups, manual runs and releases. Renames are diffed
+with `--no-renames`, so both old and new paths select their lanes. The same
+script's `guard` command (also in `pnpm check:fast`) validates the map against
+the gate, workflow and test inventory, and fails on a source read into
+another lane or a `LANE_FREE` path that the map does not declare. A path no
+lane maps is safe to read because changing it runs everything.
 
 Main Process Tests give each shard about the same seconds of tests, from
 `main/src/test/testDurations.json`. When one shard runs much longer than the

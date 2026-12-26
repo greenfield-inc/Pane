@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 const hook = path.join(scripts, 'pre-push.mjs');
 // No global or system git config (hooks paths, commit signing) reaches the tests.
-const env = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' };
+// Git for Windows rejects Node 24's device-form os.devNull (\\.\nul).
+const env = { ...process.env, GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : os.devNull, GIT_CONFIG_NOSYSTEM: '1' };
 const ZERO = '0'.repeat(40);
 let repo;
 
@@ -182,7 +183,7 @@ test('a worktree without node_modules pushes with a note that it was not checked
   assert.match(output, /skipped: this worktree has no node_modules/);
 });
 
-function installHook(globalConfig = os.devNull) {
+function installHook(globalConfig = env.GIT_CONFIG_GLOBAL) {
   for (const file of ['install-git-hooks.mjs', 'git-hooks/pre-push']) {
     write(`scripts/${file}`, fs.readFileSync(path.join(scripts, file), 'utf8'));
   }
@@ -193,10 +194,11 @@ function installHook(globalConfig = os.devNull) {
 
 test('the installer writes the hook into the clone, and the hook runs only a script with the marker', () => {
   assert.equal(installHook().status, 0);
-  const installed = path.join(repo, '.git/hooks/pre-push');
+  const installed = '.git/hooks/pre-push';
+  assert.ok(fs.existsSync(path.join(repo, installed)), 'installer wrote the hook');
   write('scripts/pre-push.mjs', "console.log('ran'); process.exit(1);\n");
   const unmarked = spawnSync('sh', [installed], { cwd: repo, encoding: 'utf8', env, input: '' });
-  assert.equal(unmarked.status, 0);
+  assert.equal(unmarked.status, 0, unmarked.stderr);
   assert.equal(unmarked.stdout, '');
 
   write('scripts/pre-push.mjs', "// pane-pre-push\nconsole.log('ran'); process.exit(1);\n");
