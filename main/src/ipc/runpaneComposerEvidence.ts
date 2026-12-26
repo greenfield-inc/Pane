@@ -1,4 +1,5 @@
 import type { TerminalPanelState } from '../../../shared/types/panels';
+import { isRule } from '../services/agents/agentScreenSignature';
 
 export type ComposerEvidenceVerdict = 'staged' | 'cleared' | 'unknown';
 
@@ -13,16 +14,24 @@ const COMPOSER_TAIL_LINES = 3;
 /**
  * Codex 0.160 reserves a status row between its composer gap and shortcut row.
  * StartupDraft leaves it empty during daemon/trust checks; ChatWidget fills it.
+ * Codex 0.177 frames its composer: the frame's lower rule stands where the gap
+ * was, and a status too long for the terminal wraps between it and the shortcuts.
  * Require that exact bottom surface, not model names inside a multiline draft.
  * Custom/hidden footers without these markers remain unverified.
  */
 function configuredCodexFooterStart(lines: readonly string[]): number | undefined {
   const last = lines.map(line => line.length > 0).lastIndexOf(true);
-  if (last < 2 || !/^(?:← for agents · )?\? for shortcuts\b/iu.test(lines[last]) || lines[last - 2] !== '') return undefined;
-  const status = lines[last - 1];
+  if (last < 2 || !/^(?:← for agents · )?\? for shortcuts\b/iu.test(lines[last])) return undefined;
+  let start = last - 1;
+  if (lines[start - 1] !== '') {
+    // Only the frame's rule shows where a wrapped status begins.
+    while (start > 0 && lines[start] !== '' && !isRule(lines[start - 1])) start -= 1;
+    if (!isRule(lines[start - 1])) return undefined;
+  }
+  const status = lines[start];
   const configured = /^(?:gpt[-\s]\d[\w.-]*|o\d(?:[-.][\w.-]+)?)(?:\s|$)/iu.test(status)
     || /^\d+% context left\b/iu.test(status);
-  return configured ? last - 1 : undefined;
+  return configured ? start : undefined;
 }
 
 export function hasConfiguredCodexScreen(text: string): boolean {

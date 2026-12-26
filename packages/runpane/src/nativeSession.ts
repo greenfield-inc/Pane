@@ -47,6 +47,17 @@ export function nativeStoreRoot(agent: FileStoreAgent, env: NodeJS.ProcessEnv = 
   return storeRoot(agent, env).root;
 }
 
+/**
+ * This environment, once for each store on this machine that may hold the agent's conversations. Codex
+ * has several: its own, and one for each Agent Farm profile it runs, in a folder Agent Farm names.
+ */
+export function nativeStoreEnvs(agent: FileStoreAgent, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv[] {
+  if (agent !== 'codex') return [env];
+  const profiles = path.join(homeDirectory(env), '.cache', 'agent-farm', 'native-proof');
+  const own = env.AGENT_FARM_NATIVE_CODEX_HOME || (env.CODEX_HOME && path.dirname(env.CODEX_HOME) !== profiles ? env.CODEX_HOME : '');
+  return [own, ...entries(profiles).filter(entry => entry.isDirectory()).map(entry => path.join(profiles, entry.name))].map(home => ({ ...env, CODEX_HOME: home }));
+}
+
 export function isNativeAgent(value: string | undefined): value is NativeAgent {
   return value === 'claude' || value === 'codex' || value === 'cursor' || value === 'opencode';
 }

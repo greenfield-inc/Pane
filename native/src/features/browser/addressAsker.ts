@@ -5,7 +5,7 @@ export interface AddressFailure {
 }
 
 /**
- * Asks the computer for each port's phone address once. A failed ask is not sent again on its
+ * Asks the computer for each port's phone address once while a page waits for it. A failed ask is not sent again on its
  * own, since the computer may have made the address anyway; it waits for the person's Try again.
  */
 export class AddressAsker {
@@ -21,6 +21,11 @@ export class AddressAsker {
     if (this.asked.has(port)) return;
     this.asked.add(port);
     this.send(port).catch((error: unknown) => this.onFailure({ port, error }));
+  }
+
+  /** No address is needed any more. A page that loses its address later, as when its server restarts, asks afresh. */
+  settled(): void {
+    this.asked.clear();
   }
 
   /** The person's Try again: sends the ask for `port` once more. */

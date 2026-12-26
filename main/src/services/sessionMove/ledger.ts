@@ -48,7 +48,7 @@ export interface CommitPlan {
   movedLine: string;
   /** Archived Panes a move back set aside, deleted for good once the move commits. */
   setAside: string[];
-  /** Previous conversation copies kept for undo, removed once the move commits. */
+  /** Previous conversation copies, and folders of kept ignored files, kept for undo and removed once the move commits. */
   leftovers: string[];
   approvals: number;
   leftBehind: string[];

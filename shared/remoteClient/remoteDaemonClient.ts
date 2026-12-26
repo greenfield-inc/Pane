@@ -438,6 +438,15 @@ export class RemoteDaemonClient {
   }
 
   /**
+   * Sends one action now or not at all, as REMOTE_SEND_ONCE_CHANNELS are sent: refused while the
+   * host is away, never resent, and given up on after `timeoutMs`. For what a person presses or says
+   * at what they see, which must not reach what shows there later.
+   */
+  async invokeOnce<T = unknown>(channel: string, args: unknown[], { timeoutMs }: { timeoutMs: number }): Promise<T> {
+    return this.invokeRequest<T>(channel, args, undefined, timeoutMs, true);
+  }
+
+  /**
    * Sends one reviewed read, connected or not, and fails once `timeoutMs` passes without an answer.
    * It never retries: a caller that polls several hosts retries on its next poll, so one slow or
    * offline host never holds up the others.
@@ -449,13 +458,13 @@ export class RemoteDaemonClient {
     return this.invokeRequest<T>(channel, args, undefined, timeoutMs);
   }
 
-  private async invokeRequest<T = unknown>(channel: string, args: unknown[], inputSignal?: AbortSignal, attemptTimeoutMs?: number): Promise<T> {
+  private async invokeRequest<T = unknown>(channel: string, args: unknown[], inputSignal?: AbortSignal, attemptTimeoutMs?: number, once = REMOTE_SEND_ONCE_CHANNELS.has(channel)): Promise<T> {
     const deduplicated = REMOTE_DEDUPLICATED_CHANNELS.has(channel);
     const mutation = !REMOTE_READ_CHANNELS.has(channel) && !REMOTE_RESTORE_CHANNELS.has(channel) && !REMOTE_STREAMLESS_CHANNELS.has(channel) && !deduplicated;
     // A host that runs each id once makes every write safe to resend, so a write waits out a drop.
     // One issued while restoring is still refused: restore steps rely on that.
-    // Live browser input is sent once and never waits out a drop (REMOTE_SEND_ONCE_CHANNELS).
-    const requestId = ((mutation && !REMOTE_SEND_ONCE_CHANNELS.has(channel)) || deduplicated) && this.hostDeduplicates && this.state.status !== 'restoring'
+    // What is sent once never waits out a drop (invokeOnce, REMOTE_SEND_ONCE_CHANNELS).
+    const requestId = ((mutation && !once) || deduplicated) && this.hostDeduplicates && this.state.status !== 'restoring'
       ? `${this.requestIdPrefix}:${(this.nextRequestNumber++).toString(36)}`
       : undefined;
     if (this.state.status !== 'connected' && (mutation || deduplicated) && !requestId) {
@@ -532,8 +541,8 @@ export class RemoteDaemonClient {
         const message = payload?.ok
           ? `Remote request failed with ${response.status}`
           : paneErrorText({ message: failure?.message ?? 'Remote request failed', next: failure?.next });
-        // A de-duplicating host's own error envelope is the write's answer; a repeat would replay it.
-        if (!isRetryableResponse(response.status) || (requestId !== undefined && payload?.ok === false && failure?.code !== REMOTE_WRITES_BUSY_CODE)) {
+        // A de-duplicating host's own error envelope is the write's answer; a repeat would replay it. So is one to invokeOnce, which never repeats.
+        if (!isRetryableResponse(response.status) || ((requestId !== undefined || (once && attemptTimeoutMs !== undefined)) && payload?.ok === false && failure?.code !== REMOTE_WRITES_BUSY_CODE)) {
           throw new RemoteRequestError(message, response.status, failure?.code ?? null);
         }
         lastError = new Error(message);

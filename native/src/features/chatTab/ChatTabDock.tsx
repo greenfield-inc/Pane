@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
@@ -15,7 +15,7 @@ import { monoFontFamily, scaleType, useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
-import { queuedLabel } from './chatComposer';
+import { queuedLabel, sendNowEffect } from './chatComposer';
 
 /**
  * A 44pt target in the chat palette. `busy` dims it and spins beside the label, as ui/Button's
@@ -84,17 +84,32 @@ function QuestionInput({ field, value, disabled, heading, onChange }: { field: Q
   </View>;
 }
 
+/** A question's answers so far, and the step the person was on. */
+export interface BegunAnswer {
+  values: Readonly<Record<string, JsonValue>>;
+  index: number;
+}
+
 /**
  * An agent's question (ACP form elicitation) as a docked form. Several questions are taken
  * one at a time (D-230): "1 of 2", Next and Back, Skip passes over one, and the last step
  * reviews the answers beside Answer.
  */
-export function QuestionCard({ question, disabled, onAnswer }: { question: ChatTabQuestion; disabled: boolean; onAnswer: (answer: ChatTabAnswer) => void }) {
+export function QuestionCard({ question, begun, onBegun, disabled, onAnswer }: {
+  question: ChatTabQuestion;
+  /** The answers given before the person looked at another tab, and what to keep of these. */
+  begun?: BegunAnswer;
+  onBegun?: (begun: BegunAnswer) => void;
+  disabled: boolean;
+  onAnswer: (answer: ChatTabAnswer) => void;
+}) {
   const theme = useTheme();
   const fields = questionFields(question.schema);
   const steps = questionSteps(fields);
-  const [values, setValues] = useState<Record<string, JsonValue>>({});
-  const [index, setIndex] = useState(0);
+  const [values, setValues] = useState(begun?.values ?? {});
+  const [index, setIndex] = useState(begun?.index ?? 0);
+  const keep = useEffectEvent(() => onBegun?.({ values, index }));
+  useEffect(() => keep(), [values, index]);
   const set = (key: string, value: JsonValue) => setValues(current => ({ ...current, [key]: value }));
   const unshown = unshownRequiredFields(question.schema);
   const stepped = steps.length > 1 && !unshown.length;
@@ -144,19 +159,66 @@ export function QuestionCard({ question, disabled, onAnswer }: { question: ChatT
   </View>;
 }
 
-/** Messages waiting for the agent: not in the conversation yet, so each says when it goes above its words. */
-export function QueueList({ queue, sending, agent, onRemove, label }: { /** The agent's name. */ agent: string; queue: ChatTabQueuedPrompt[]; /** The operation ID of one the computer doesn't have yet. */ sending?: string; onRemove: (operationId: string) => void; label?: (text: string) => string | undefined }) {
+/** The host sends this many characters of a queued message. */
+const QUEUE_PREVIEW = 500;
+
+/**
+ * Messages waiting for the agent: not in the conversation yet, so each says when it goes above its words.
+ * While a turn runs each can be sent now, as on desktop. Where that stops the turn, a line says so first.
+ */
+export function QueueList({ queue, sending, agent, working, steers, sendingNow, takingBack, disabled, onSendNow, onRemove, onEdit, label }: {
+  /** The agent's name. */
+  agent: string;
+  queue: ChatTabQueuedPrompt[];
+  /** The operation ID of one the computer doesn't have yet. */
+  sending?: string;
+  /** A turn is running, so Send now is offered. */
+  working: boolean;
+  /** Send now delivers into the running turn instead of stopping it. */
+  steers?: boolean;
+  /** The operation ID of one being sent now; the others wait for it. */
+  sendingNow?: string;
+  /** The operation IDs of those on their way to the message box: a second press would put the words in twice. */
+  takingBack: readonly string[];
+  /** Send now can't be pressed. */
+  disabled: boolean;
+  onSendNow: (operationId: string) => void;
+  onRemove: (operationId: string) => void;
+  /** Takes the message off the queue and puts its words in the message box. */
+  onEdit: (operationId: string, text: string) => void;
+  label?: (text: string) => string | undefined;
+}) {
   const theme = useTheme();
-  return <View style={styles.queue}>{queue.map((item, index) => <View key={item.operationId} testID="chat-queued" style={[styles.queued, { backgroundColor: theme.chat.muted }]}>
-    <View style={styles.queuedText}>
-      <View style={styles.queuedWhen}>
-        <Icon ios="clock" android="schedule" size={13} color={theme.chat.mutedForeground} />
-        <Text variant="rowDetail" style={{ color: theme.chat.mutedForeground, fontWeight: '600' }}>{item.operationId === sending ? 'Sending' : index === 0 ? 'Sends next' : 'Queued'}</Text>
-      </View>
-      <Text variant="subhead" numberOfLines={2} style={{ color: theme.chat.foreground }}>{isQueuedEventsNotice(item) ? `Pane ${newsText(agent)}` : label?.(item.text) ?? queuedLabel(item)}</Text>
-    </View>
-    <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" disabled={item.operationId === sending} onPress={() => onRemove(item.operationId)} style={[styles.icon, item.operationId === sending ? { opacity: 0.5 } : null]}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
-  </View>)}</View>;
+  // The box can't get back a message's images, or the end of a long one: the queue has only its start. Pane's own notice isn't the person's to edit.
+  const editable = (item: ChatTabQueuedPrompt) => item.operationId !== sending && !item.imageCount && !isQueuedEventsNotice(item) && item.text.length < QUEUE_PREVIEW && label?.(item.text) === undefined;
+  const effect = sendNowEffect(steers);
+  return <View style={styles.queue}>
+    {working && !steers && <Text testID="chat-send-now-effect" variant="footnote" style={[styles.effect, { color: theme.chat.mutedForeground }]}>Send now {effect}.</Text>}
+    {queue.map((item, index) => {
+      const going = item.operationId === sendingNow;
+      const leaving = going || item.operationId === sending;
+      const back = takingBack.includes(item.operationId);
+      // Its words go to the agent or to the box, never to both.
+      const nowOff = disabled || !!sendingNow || leaving || back;
+      return <View key={item.operationId} testID="chat-queued" style={[styles.queued, { backgroundColor: theme.chat.muted }]}>
+        <View style={styles.queuedText}>
+          <View style={styles.queuedWhen}>
+            <Icon ios="clock" android="schedule" size={13} color={theme.chat.mutedForeground} />
+            <Text variant="rowDetail" style={{ color: theme.chat.mutedForeground, fontWeight: '600' }}>{going ? 'Sending now' : item.operationId === sending ? 'Sending' : index === 0 ? 'Sends next' : 'Queued'}</Text>
+          </View>
+          <Text variant="subhead" numberOfLines={2} style={{ color: theme.chat.foreground }}>{isQueuedEventsNotice(item) ? `Pane ${newsText(agent)}` : label?.(item.text) ?? queuedLabel(item)}</Text>
+        </View>
+        {working && <Pressable testID="chat-send-now" accessibilityRole="button" accessibilityLabel="Send now" accessibilityHint={effect} accessibilityState={{ disabled: nowOff, busy: going }} disabled={nowOff}
+          onPress={() => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onSendNow(item.operationId); }}
+          style={({ pressed }) => [styles.now, { backgroundColor: theme.chat.card, borderColor: theme.chat.border, opacity: nowOff && !going ? 0.5 : pressed ? 0.75 : 1 }]}>
+          <View style={styles.nowIcon}>{going ? <ActivityIndicator size="small" color={theme.chat.mutedForeground} /> : <Icon ios="bolt.fill" android="bolt" size={14} color={theme.chat.foreground} />}</View>
+          <Text variant="subhead" maxScale={1.3} style={{ color: theme.chat.foreground, fontWeight: '600' }}>Send now</Text>
+        </Pressable>}
+        {editable(item) && <Pressable testID="chat-edit-queued" accessibilityRole="button" accessibilityLabel="Edit queued message" disabled={leaving || back} onPress={() => onEdit(item.operationId, item.text)} style={[styles.icon, leaving || back ? { opacity: 0.5 } : null]}><Icon ios="pencil" android="edit" size={14} color={theme.chat.mutedForeground} /></Pressable>}
+        <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" disabled={leaving} onPress={() => onRemove(item.operationId)} style={[styles.icon, leaving ? { opacity: 0.5 } : null]}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
+      </View>;
+    })}
+  </View>;
 }
 
 const styles = StyleSheet.create({
@@ -175,5 +237,8 @@ const styles = StyleSheet.create({
   queued: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 16, paddingLeft: 14 },
   queuedText: { flex: 1, paddingVertical: 8, gap: 1 },
   queuedWhen: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  effect: { paddingHorizontal: 14 },
+  now: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingLeft: 10, paddingRight: 14, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth },
+  nowIcon: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

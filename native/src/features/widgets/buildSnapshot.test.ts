@@ -107,7 +107,7 @@ describe('buildWidgetSnapshot', () => {
   it('lists what waits: approvals with up to three choices and their own link, then Panes waiting in a terminal', () => {
     expect(build().waiting).toEqual([
       { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge now that CI result is green?', title: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], options: ['Merge', 'Wait', 'Ask', 'Later'].map(label => ({ label, value: `choice:${label}::v1` })), reply: false, headline: 'Merge now that CI result is green?', subhead: null, words: ['Merge', 'Wait', 'Ask', 'Later'], open: 'Open · 4 choices', revision: 1, answerable: false, link: 'pane://approval/q-1?host=devbox' },
-      { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', title: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], options: [], reply: false, headline: 'Waiting in its terminal', subhead: null, words: [], open: null, revision: 1, answerable: false, link: 'pane://pane/apk?host=devbox' },
+      { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', title: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], options: [], reply: false, headline: 'Waiting in its terminal', subhead: null, words: [], open: null, revision: 1, answerable: false, link: 'pane://pane/apk?host=devbox&panel=tab-apk' },
     ]);
   });
 
@@ -129,6 +129,15 @@ describe('buildWidgetSnapshot', () => {
   it('turns a permission request into a row that opens its Pane', () => {
     const feed: MachineFeed = { ...devbox, snapshot: { ...devboxSnapshot, notify: undefined, permissions: [{ id: 'perm-1', sessionId: 'mockups', toolName: 'Bash', input: {}, timestamp: NOW - 60_000 }] } };
     expect(build({ computers: [{ feed, color: violet, history: null }] }).waiting[0]).toMatchObject({ kind: 'terminal', from: 'widget-mockups', question: 'Allow Bash?', link: 'pane://pane/mockups?host=devbox' });
+  });
+
+  it('names the tab that waits in a permission request\'s link, but none in a Session\'s chat, whose link opens the Session', () => {
+    const feed: MachineFeed = { ...devbox, snapshot: {
+      ...devboxSnapshot, notify: undefined, statuses: statuses({ mockups: 'blocked', 'chat-s-1': 'blocked' }),
+      permissions: ['mockups', 'chat-s-1'].map(sessionId => ({ id: `perm-${sessionId}`, sessionId, toolName: 'Bash', input: {}, timestamp: NOW - 60_000 })),
+    } };
+    const links = build({ computers: [{ feed, color: violet, history: null }] }).waiting.map(row => row.link);
+    expect(links).toEqual(['pane://pane/mockups?host=devbox&panel=tab-mockups', 'pane://pane/chat-s-1?host=devbox']);
   });
 
   it('gives each computer a line: what needs you in amber, or since when it is offline', () => {
@@ -172,7 +181,7 @@ describe('buildWidgetSnapshot', () => {
       const onLines = snapshot.machines.reduce((sum, machine) => sum + Number.parseInt(machine.label, 10), 0);
       expect(onLines).toBe(snapshot.counts.needs);
       // Each question opens on its own computer.
-      expect(snapshot.waiting.map(row => row.link.split('?host=')[1])).toEqual(['devbox', 'macbook', 'macbook', 'macbook', 'devbox']);
+      expect(snapshot.waiting.map(row => new URL(row.link).searchParams.get('host'))).toEqual(['devbox', 'macbook', 'macbook', 'macbook', 'devbox']);
     });
 
     it('says a computer is not up to date, never Idle, when its statuses and approvals could not be read', () => {
@@ -201,6 +210,28 @@ describe('buildWidgetSnapshot', () => {
       const snapshot = both({ ...devboxSnapshot, notify: undefined, missed: ['statuses'] });
       expect(snapshot.machines[0]?.label).toBe('Not up to date');
     });
+  });
+
+  it('counts zero as needing you only when every computer answered with what waits on it', () => {
+    const asksNothing = { ...devboxSnapshot, statuses: undefined, notify: undefined };
+    const macQuiet: WidgetComputer = { feed: { key: 'macbook', name: 'Parsas-MacBook-Pro', snapshot: { projects: [] } }, color: cyan, history: null };
+    const withMac = (feed: Partial<WidgetComputer['feed']>) => build({ computers: [{ feed: { ...devbox, snapshot: asksNothing }, color: violet, history: null }, { ...macQuiet, feed: { ...macQuiet.feed, ...feed } }] });
+    expect(withMac({}).counts.needs).toBe(0);
+    expect(withMac({}).menu[0]).toMatchObject({ icon: 'counts', title: 'Nothing needs you' });
+
+    // Away: a question may have come since. The other counts stand, and the menu names the computer.
+    const away = withMac({ offlineSince: Date.parse('2026-11-30T09:40:00Z') });
+    expect(away.counts).toMatchObject({ needs: null, pinned: 2 });
+    expect(away.menu[0]).toMatchObject({ icon: 'offline', title: 'Parsas-MacBook-Pro is offline', subtitle: expect.stringMatching(/^0 working · 2 pinned · \d+ all$/u) });
+    // It never answered, or its approvals could not be read.
+    const never = withMac({ snapshot: undefined });
+    expect(never.counts.needs).toBeNull();
+    expect(never.menu[0]).toMatchObject({ icon: 'offline', title: 'Parsas-MacBook-Pro is offline' });
+    const unread = withMac({ snapshot: { projects: [], missed: ['notify'] } });
+    expect(unread.counts.needs).toBeNull();
+    expect(unread.menu[0]).toMatchObject({ icon: 'offline', title: 'Needs you: not up to date', label: 'Needs you: not up to date' });
+    // What is known to wait is still counted.
+    expect(build({ computers: [{ feed: devbox, color: violet, history: null }, { ...macQuiet, feed: { ...macQuiet.feed, offlineSince: 1 } }] }).counts.needs).toBe(2);
   });
 
   it('cannot vouch for the counts when the computer most rows are on stops answering', () => {

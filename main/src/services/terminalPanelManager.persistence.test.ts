@@ -243,6 +243,15 @@ describe('terminal panel persistence', () => {
     return { manager, handle: ptyHost.latest() };
   }
 
+  it('starts a plain shell where the person had typed an agent before Pane restarted', async () => {
+    const panel = makePanel('typed-agent');
+    panel.state.customState = { cwd: tempDir, agentType: 'claude', agentDetection: 'screen', isCliPanel: true, launchMode: 'wrapped', agentSessionId: 'conversation-1' };
+    await startTerminal(panel);
+    expect(panel.state.customState).toMatchObject({ agentType: undefined, agentDetection: undefined, isCliPanel: undefined, agentSessionId: undefined });
+    // SAFETY: the test wrote this terminal panel's state above.
+    expect(databaseService.getPanel(panel.id)?.state.customState as TerminalPanelState).not.toHaveProperty('agentType');
+  });
+
   it('does not spawn a panel closed during PATH warmup', async () => {
     const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
     let finishProbe: () => void = () => {};

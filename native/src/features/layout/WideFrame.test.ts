@@ -10,6 +10,7 @@ const frame = vi.hoisted(() => ({
   flight: undefined as undefined | { to: number; done: (finished: boolean) => void },
   insets: { left: 20, right: 0, top: 0, bottom: 0 },
   duo: { item: null, sideHidden: false },
+  page: { panelId: null as string | null },
   /** iOS's announcement of the window's size. */
   announce: undefined as undefined | ((change: { window: { width: number; height: number } }) => void),
 }));
@@ -44,6 +45,7 @@ vi.mock('@/features/home/HomeScreen', () => ({ HomeScreen: 'HomeScreen' }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ radius: { hero: 24 }, colors: { grouped: 'grouped', shadow: 'shadow' } }) }));
 vi.mock('@/ui', () => ({ GLASS_MOTION: { dock: { in: 1, out: 1 }, crossfade: 1 }, SPRING: { move: {}, thrown: {} }, pageStyle: () => ({}) }));
 vi.mock('./ColumnHandle', () => ({ ColumnHandle: 'ColumnHandle' }));
+vi.mock('@/features/browser/pageFull', () => ({ usePageFull: (select: (state: object) => unknown) => select(frame.page) }));
 vi.mock('@/features/duo/DuoLayer', () => ({ DuoLayer: 'DuoLayer', duoTiming: () => ({}) }));
 vi.mock('@/features/duo/DuoSidebar', () => ({ DuoSidebar: 'DuoSidebar' }));
 vi.mock('@/features/duo/duoStore', () => ({
@@ -96,6 +98,7 @@ beforeEach(() => {
   Object.assign(frame.state, { wide: true, rail: false, window: { width: 1000, height: 800 } });
   frame.insets = { left: 20, right: 0, top: 0, bottom: 0 };
   frame.duo = { item: null, sideHidden: false };
+  frame.page = { panelId: null };
 });
 
 it('opens a screen at the rail’s edge after Home shrank to it, whatever old place Reanimated kept', () => {
@@ -178,4 +181,23 @@ it('brings the Duo’s sidebar back after an approval beside the chat closes, wh
   frame.duo = { item: null, sideHidden: false };
   land();
   expect(sidebar(away)).toBe(0);
+});
+
+it('gives a page in full screen the whole window, and puts the frame back after', () => {
+  frame.insets = { left: 0, right: 84, top: 0, bottom: 0 };
+  const box = miniReact.create();
+  const render = () => miniReact.render(box, () => WideFrame({ children: createElement('Screen') }));
+  const layout = (drawn: ReactNode) => {
+    const { style } = find(drawn, 'stack')!.props;
+    const own = Object.assign({}, ...flat(style).filter(part => !('animated' in part))) as { width: number };
+    return { left: stack(drawn).resting(), moving: stack(drawn).moving, width: own.width, thumbs: flat(find(drawn, 'duo')!.props.style) };
+  };
+  const before = layout(render());
+  frame.page = { panelId: 'page' };
+  const full = render();
+  expect(layout(full)).toEqual({ left: 0, moving: 0, width: 1000, thumbs: [{ display: 'none' }] });
+  // Hidden, not gone: what is open beside the chat keeps its typing.
+  expect(find(full, 'home')).toBeDefined();
+  frame.page = { panelId: null };
+  expect(layout(render())).toEqual(before);
 });

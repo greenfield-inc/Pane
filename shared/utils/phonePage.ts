@@ -60,7 +60,7 @@ export function phonePage(url: string, ports: ListeningPortsSnapshot | null, pan
   if (ports?.phone?.state !== 'on') return off(address);
   const listening = ports.ports.find(candidate => candidate.port === port);
   if (!listening) return unavailable(address, `Nothing on ${host} listens on port ${port}.`, 'refused', port);
-  if (listening.kind !== 'web') return unavailable(address, `localhost:${port} does not answer HTTP, so it opens only on desktops.`, 'not-web', port);
+  if (listening.kind !== 'web' && !listening.unasked) return unavailable(address, `localhost:${port} does not answer HTTP, so it opens only on desktops.`, 'not-web', port);
   if (!listening.phoneUrl) return { ...unavailable(address, `Pane is giving localhost:${port} a phone address…`, 'starting', port), request: port };
   return { kind: 'frame', src: `${listening.phoneUrl}${path}`, address, host };
 }
