@@ -17,6 +17,7 @@ const tempDirs: string[] = [];
 const paired = { clientId: 'phone-1' };
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   await Promise.all(tempDirs.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })));
 });
@@ -47,6 +48,9 @@ describe('shared credentials on a host', () => {
   it('reads a key set on this host with when and where it was set, and leaves env-only keys out', async () => {
     vi.stubEnv('FAL_KEY', 'fal-env-only-fake');
     const { registry, read } = await registerHost();
+    // Windows can adjust the wall clock between Date.now() and new Date().
+    // Keep this assertion on one fixed clock instead of depending on their order.
+    vi.useFakeTimers({ toFake: ['Date'] });
     const before = Date.now();
 
     await registry.invokeRemote('remote:settings:update', [{ deepgramApiKey: 'dg-fake-0123456789abcdef' }]);
@@ -54,7 +58,7 @@ describe('shared credentials on a host', () => {
     const credentials = await read();
     expect(credentials.deepgramApiKey?.value).toBe('dg-fake-0123456789abcdef');
     expect(credentials.deepgramApiKey?.source).toEqual(expect.any(String));
-    expect(Date.parse(credentials.deepgramApiKey?.updatedAt ?? '')).toBeGreaterThanOrEqual(before);
+    expect(credentials.deepgramApiKey?.updatedAt).toBe(new Date(before).toISOString());
     expect(credentials.falApiKey).toBeUndefined();
   });
 

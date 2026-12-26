@@ -320,6 +320,7 @@ const tempDirs: string[] = [];
 const registryServices: AppServices[] = [];
 afterEach(() => {
   for (const services of registryServices.splice(0)) {
+    services.archiveProgressManager?.clearAll();
     services.expectedReportTracker?.dispose();
     services.sessionInbox?.dispose();
     services.workspaceJournal?.dispose();
