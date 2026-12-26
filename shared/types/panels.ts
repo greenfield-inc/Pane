@@ -145,6 +145,8 @@ export interface TerminalPausedMark {
   arriving?: boolean;
   /** `move` only: the agent was mid-turn when Stop now interrupted it. */
   interrupted?: boolean;
+  /** `move` only: the pause a terminal tab had before, put back when the move's hold ends here. */
+  before?: TerminalPausedMark;
 }
 
 /** The pause mark of a terminal tab, if Pause stopped it. */
