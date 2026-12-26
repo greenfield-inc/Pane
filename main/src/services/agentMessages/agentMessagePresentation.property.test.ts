@@ -66,6 +66,16 @@ function oneCharacterOff(rng: Rng, text: string): string {
 const credited = (line: ReturnType<typeof classifyChatLine>) => line !== undefined && line.type !== 'unverified';
 
 describe('messages and replies as Pane types them, around any text', () => {
+  it('reads conditional and final replies as well as the legacy reply line', () => {
+    const bodies = [
+      'reply: M-1 → "A" (from Billing) [M-2; answer it with runpane reply M-2 "…"] — if a waiting command already returned this reply, act on it once.',
+      'reply: M-1 → "A" (from Billing) [M-2; reply only if more is needed: runpane reply M-2 "…" — do not acknowledge a final answer] — if a waiting command already returned this reply, act on it once.',
+      'reply: M-1 → "A" (from Billing) [M-2; final answer, no reply needed] — if a waiting command already returned this reply, act on it once.',
+    ];
+    for (const text of bodies) expect(classifyChatLine(text)).toEqual({ type: 'reply', replyTo: 'M-1', body: 'A', sender: { name: 'Billing', kind: 'agent' }, ref: 'M-2' });
+    expect(replyLine(1, 2, 'A', 'Billing', true)).toBe(bodies[2]);
+  });
+
   it('reads back a message\'s id, sender and text', async () => {
     await forAll({
       runs: 400,
@@ -148,7 +158,7 @@ describe('messages and replies as Pane types them, around any text', () => {
 });
 
 // Each of Pane's lines as one pattern: the definition the reader is held to on text of any shape.
-const REPLY_LINE = /^reply: (M-[0-9]+) → "([\s\S]*)" \(from ([^\n]+?)\) \[(M-[0-9]+); answer it with runpane reply M-[0-9]+ "…"\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
+const REPLY_LINE = /^reply: (M-[0-9]+) → "([\s\S]*)" \(from ([^\n]+?)\) \[(M-[0-9]+); (?:answer it with runpane reply M-[0-9]+ "…"|reply only if more is needed: runpane reply M-[0-9]+ "…" — do not acknowledge a final answer|final answer, no reply needed)\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
 const REPLY_ROUTE = /\n*Reply with runpane reply (M-[0-9]+) "…": it reaches ([^\n]+), who never sees your own chat\.\s*$/u;
 const PANE_IN_SESSION = /^(.+) \(in the "(.+)" Session\)$/u;
 

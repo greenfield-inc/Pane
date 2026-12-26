@@ -95,10 +95,45 @@ describe('AgentMessageService', () => {
     service.finishMessage(1, { ok: true });
     const result = await service.reply({ to: 1, body: 'Yes, until Friday.', callerPanelId: 'b' });
     expect(result.delivery).toBe('delivered');
-    expect(host.typed).toEqual([{ panelId: 'a', text: 'reply: M-1 → "Yes, until Friday." (from the "Billing" Session orchestrator) [M-2; answer it with runpane reply M-2 "…"] — if a waiting command already returned this reply, act on it once.' }]);
+    expect(host.typed).toEqual([{ panelId: 'a', text: 'reply: M-1 → "Yes, until Friday." (from the "Billing" Session orchestrator) [M-2; reply only if more is needed: runpane reply M-2 "…" — do not acknowledge a final answer] — if a waiting command already returned this reply, act on it once.' }]);
+    expect(host.typed[0]?.text).not.toContain('answer it with');
     const shown = service.show(1);
     expect(shown.message).toMatchObject({ state: 'answered', replies: ['M-2'] });
     expect(shown.replies[0]).toMatchObject({ ref: 'M-2', kind: 'reply', replyTo: 'M-1', state: 'delivered', deliveredVia: 'tab' });
+  });
+
+  it('delivers legitimate follow-up questions through a multi-turn reply chain', async () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Is the API frozen?' });
+    await service.reply({ to: 1, body: 'Yes. Which release should use it?', callerPanelId: 'b' });
+    await service.reply({ to: 2, body: 'Release 42. Shall I update its manifest?', callerPanelId: 'a' });
+    await service.reply({ to: 3, body: 'Yes, please.', callerPanelId: 'b' });
+
+    expect(host.typed).toEqual([
+      { panelId: 'a', text: expect.stringContaining('reply: M-1 → "Yes. Which release should use it?"') },
+      { panelId: 'b', text: expect.stringContaining('reply: M-2 → "Release 42. Shall I update its manifest?"') },
+      { panelId: 'a', text: expect.stringContaining('reply: M-3 → "Yes, please."') },
+    ]);
+    for (const entry of host.typed) expect(entry.text).toContain('reply only if more is needed: runpane reply');
+    expect(service.show(2).message).toMatchObject({ ref: 'M-2', state: 'answered', replies: ['M-3'], deliveredVia: 'tab' });
+    expect(service.show(3).message).toMatchObject({ ref: 'M-3', state: 'answered', replies: ['M-4'], deliveredVia: 'tab' });
+  });
+
+  it('keeps a final reply terminal across a queued restart and still guards duplicate delivery', async () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Is the API frozen?' });
+    host.busy.add('a');
+    const waiting = service.waitForReply(1, 1000);
+    await service.reply({ to: 1, body: 'Yes, until Friday.', callerPanelId: 'b', final: true });
+    await expect(waiting).resolves.toMatchObject({ ref: 'M-2', state: 'queued' });
+    expect(host.typed).toEqual([]);
+
+    const restarted = new AgentMessageService(new AgentMessageStore(db), host, () => clock);
+    host.busy.delete('a');
+    restarted.start();
+    await restarted.flush();
+    expect(host.typed).toEqual([{ panelId: 'a', text: 'reply: M-1 → "Yes, until Friday." (from the "Billing" Session orchestrator) [M-2; final answer, no reply needed] — if a waiting command already returned this reply, act on it once.' }]);
+    expect(host.typed[0]?.text).not.toContain('runpane reply');
+    await restarted.flush();
+    expect(host.typed).toHaveLength(1);
   });
 
   it("waits while the sender's tab is mid-turn, then types it when it is at its prompt", async () => {

@@ -30,7 +30,8 @@ const AGENT_MESSAGES_SCHEMA_SQL = [
     operation_id TEXT,
     request_key TEXT,
     prompt_file TEXT,
-    prompt_attachments TEXT
+    prompt_attachments TEXT,
+    reply_final INTEGER NOT NULL DEFAULT 0
   )`,
   'CREATE INDEX IF NOT EXISTS idx_agent_messages_reply_to ON agent_messages(reply_to)',
   'CREATE INDEX IF NOT EXISTS idx_agent_messages_sender ON agent_messages(sender_panel_id)',
@@ -51,5 +52,6 @@ export function ensureAgentMessagesSchema(db: Database.Database): void {
   for (const column of ['operation_id', 'request_key', 'prompt_file', 'prompt_attachments']) {
     if (!columns.includes(column)) db.prepare(`ALTER TABLE agent_messages ADD COLUMN ${column} TEXT`).run();
   }
+  if (!columns.includes('reply_final')) db.prepare('ALTER TABLE agent_messages ADD COLUMN reply_final INTEGER NOT NULL DEFAULT 0').run();
   db.prepare('CREATE INDEX IF NOT EXISTS idx_agent_messages_operation ON agent_messages(operation_id)').run();
 }

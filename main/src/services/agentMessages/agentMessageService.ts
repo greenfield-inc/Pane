@@ -147,8 +147,8 @@ export class AgentMessageService extends EventEmitter {
     this.changed();
   }
 
-  /** `runpane reply M-n "…"`: records the reply, marks the original answered, and sends it to the original's sender. */
-  async reply(input: { to: number; body: string; callerPanelId: string | undefined }): Promise<{ reply: AgentMessageRecord; delivery: 'delivered' | 'queued' | 'undelivered'; next?: string }> {
+  /** `runpane reply M-n "…" [--final]`: records the reply, marks the original answered, and sends it to the original's sender. */
+  async reply(input: { to: number; body: string; callerPanelId: string | undefined; final?: boolean }): Promise<{ reply: AgentMessageRecord; delivery: 'delivered' | 'queued' | 'undelivered'; next?: string }> {
     const original = this.store.get(input.to);
     if (!original) {
       throw new PaneError('ERR_MESSAGE_NOT_FOUND', `There is no message ${messageRef(input.to)} on this computer, so nothing was sent.`, 'See recent messages with `runpane messages list`, then reply to one of those.');
@@ -161,7 +161,7 @@ export class AgentMessageService extends EventEmitter {
     const caller = input.callerPanelId ? this.host.panel(input.callerPanelId) : null;
     // The reply goes back to whoever sent the original; its sender is whoever answers it (the person when no tab ran the command).
     const replier = caller ? party(caller) : input.callerPanelId ? original.receiver : PERSON;
-    const reply = this.store.create({ kind: 'reply', replyTo: original.number, sender: replier, receiver: original.sender, body, state: 'queued', now: this.now() });
+    const reply = this.store.create({ kind: 'reply', replyTo: original.number, sender: replier, receiver: original.sender, body, state: 'queued', now: this.now(), final: input.final });
     this.store.markAnswered(original.number, this.now());
     this.outbox.push(reply.number);
     this.changed();
@@ -311,7 +311,7 @@ export class AgentMessageService extends EventEmitter {
       const now = this.store.get(reply.number);
       return now?.state === 'queued' && this.targetOf(now) === panelId;
     };
-    const result = await this.host.typeIntoTab(panelId, replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name), wanted);
+    const result = await this.host.typeIntoTab(panelId, replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name, reply.final), wanted);
     if (result === 'busy') return undefined;
     if (result === 'not-ready') {
       const since = waited?.panelId === panelId ? waited.since : this.now();

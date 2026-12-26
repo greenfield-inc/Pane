@@ -97,7 +97,8 @@ def run_messages(parsed: Any) -> int:
     command = parsed.command
     if command == "reply":
         ref = message_ref_from(parsed)
-        result = invoke_daemon("runpane:reply", [{"message": ref, "text": reply_text(parsed, ref), **caller_fields()}], pane_dir=parsed.pane_dir)
+        final = {"final": True} if parsed.reply_final else {}
+        result = invoke_daemon("runpane:reply", [{"message": ref, "text": reply_text(parsed, ref), **caller_fields(), **final}], pane_dir=parsed.pane_dir)
         if parsed.json:
             print_json(result)
             # `ok` only says the reply was recorded.
