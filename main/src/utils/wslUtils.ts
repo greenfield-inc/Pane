@@ -48,12 +48,10 @@ export async function getWSLHome(distro: string): Promise<string | null> {
 /**
  * Escape a value for bash single quotes — always uses Unix-style escaping.
  *
- * This is intentionally NOT using escapeShellArg() from shellEscape.ts because
- * that function is platform-aware (uses double quotes on win32). When building
- * commands for WSL, the target shell is always Linux bash regardless of the host
- * OS, so we must always use single-quote escaping to prevent $VAR / backtick
- * expansion. Safe on Windows because the escaped string goes inside a bash -c
- * argument passed to wsl.exe — it never touches cmd.exe or PowerShell.
+ * When building commands for WSL, the target shell is always Linux bash
+ * regardless of the host OS. Safe on Windows because the escaped string goes
+ * inside a bash -c argument passed to `wsl.exe --exec` — it never touches
+ * cmd.exe, PowerShell or the distribution's default shell.
  */
 export function escapeForBash(value: string): string {
   if (!value) return "''";
@@ -133,6 +131,8 @@ export function posixJoin(...segments: string[]): string {
  * Build args array for invoking wsl.exe directly via execFileSync/execFile.
  * Bypasses cmd.exe entirely, avoiding all cmd.exe escaping issues (%, ^, &, etc.).
  * If cwd provided, cd to it first inside the bash -c command.
+ * --exec runs bash directly; `--` would pass the command line through the
+ * user's default shell first, which re-parses the quoting.
  */
 export function getWSLExecArgs(command: string, distro: string, cwd?: string): WSLCommand {
   let bashCommand = command;
@@ -141,7 +141,7 @@ export function getWSLExecArgs(command: string, distro: string, cwd?: string): W
   }
   return {
     file: 'wsl.exe',
-    args: ['-d', distro, '--', 'bash', '-c', bashCommand],
+    args: ['-d', distro, '--exec', 'bash', '-c', bashCommand],
   };
 }
 

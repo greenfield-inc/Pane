@@ -224,8 +224,8 @@ function globMatchesAny(patterns: string[], relativePath: string): boolean {
  * the repository cannot run anything, whatever characters it holds. Windows work that `cmd`
  * builtins used to do (`copy`, `md`) goes through Node's file APIs for the same reason.
  *
- * A WSL project is the exception: `wsl.exe` hands the command to the distribution's shell as
- * text, so names are checked by `assertSafeForWsl` before they get here.
+ * A WSL project is the exception: the command is one line for bash there, so names are quoted by
+ * `CommandRunner` and checked by `assertSafeForWsl` before they get here.
  */
 function runFile(
   run: Pick<SyncRun, 'commandRunner'>,
@@ -372,8 +372,7 @@ async function pnpmWorkspaceFolders(run: SyncRun): Promise<ReadonlySet<string>> 
     if (run.environment === 'windows') {
       importerLines = importerKeyLines(await fs.promises.readFile(lockPath, 'utf8'));
     } else {
-      // Only the importer keys come back: a lockfile can run to megabytes. No `$` in the
-      // program, because a WSL command's first shell would expand it.
+      // Only the importer keys come back: a lockfile can run to megabytes.
       // A CRLF lockfile's blank lines are a lone carriage return, which must not end the section.
       const program = '/^importers:/{f=1;next} /^[^ \\r]/{f=0} f&&/^  [^ \\r]/';
       const { stdout } = await runFile(run, 'awk', [program, lockPath], run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
@@ -606,11 +605,10 @@ function failureReason(err: Error): string {
 }
 
 /**
- * Refuses, for a WSL project, a file or folder name that the distribution's shell would rewrite
- * or run. `wsl.exe` passes the command to that shell as text inside double quotes, where
- * `$(...)`, backticks and `$name` are expanded whatever quoting the command itself uses. A name
- * from the repository must never run as a command, so such a path is not copied and is reported
- * instead. The other platforms need no check: see `runFile`.
+ * Refuses, for a WSL project, a file or folder name with a character that means something to a
+ * shell. `CommandRunner` quotes names for bash; this is a second guard, so that a name from the
+ * repository never runs as a command. Such a path is not copied and is reported instead. The
+ * other platforms need no check: see `runFile`.
  */
 function assertSafeForWsl(environment: ProjectEnvironment, relativePath: string): void {
   if (environment !== 'wsl') return;
@@ -623,8 +621,8 @@ function assertSafeForWsl(environment: ProjectEnvironment, relativePath: string)
  * Copies a root folder's children, leaving out generated ones (nested worktrees).
  *
  * `! -exec cp ... ; -exec false {} +` makes find exit 1 when any cp failed, after it has
- * tried the rest: a plain `-exec cp ... ;` would report nothing. find does the looping because
- * a shell loop needs variables, which a WSL command's first shell expands to nothing.
+ * tried the rest: a plain `-exec cp ... ;` would report nothing. find does the looping, so no
+ * shell reads the names.
  */
 async function copyRootDirectoryExcludingGeneratedChildren(
   srcPath: string,

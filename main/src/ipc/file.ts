@@ -981,17 +981,7 @@ export function registerFileHandlers(
       console.log('[git:execute-project] Project path:', project.path);
       console.log('[git:execute-project] Git command:', 'git', request.args.join(' '));
 
-      // Build the git command with properly escaped arguments
-      const command = `git ${request.args.map(arg => {
-        // Properly escape arguments for shell
-        if (arg.includes(' ') || arg.includes('\n') || arg.includes('"')) {
-          return `"${arg.replace(/"/g, '\\"')}"`;
-        }
-        return arg;
-      }).join(' ')}`;
-
-      // Execute git command using CommandRunner
-      const result = (await commandRunner.execAsync(command, project.path)).stdout;
+      const result = (await commandRunner.execFile('git', request.args, project.path)).stdout;
 
       console.log('[git:execute-project] Command successful');
       return { success: true, output: result };

@@ -11,7 +11,6 @@ import type { DatabaseService } from '../database/database';
 import { GitStatusLogger } from './gitStatusLogger';
 import { GitFileWatcher } from './gitFileWatcher';
 import { fastCheckWorkingDirectory, fastGetAheadBehind, fastGetDiffStats } from './gitPlumbingCommands';
-import { escapeShellArg } from '../utils/shellEscape';
 import { lastBaseFetchedAt, recordFetchHead } from './worktreeBaseRefresh';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { BRANCH_PR_LIST_LIMIT, selectBranchPullRequest } from './branchPullRequest';
@@ -736,8 +735,9 @@ export class GitStatusManager extends EventEmitter {
     }
 
     try {
-      const result = await commandRunner.execAsync(
-        `gh pr list --head ${escapeShellArg(branchName)} --state all --json number,url,title,state,isDraft,body,headRefOid --limit ${BRANCH_PR_LIST_LIMIT}`,
+      const result = await commandRunner.execFile(
+        'gh',
+        ['pr', 'list', '--head', branchName, '--state', 'all', '--json', 'number,url,title,state,isDraft,body,headRefOid', '--limit', String(BRANCH_PR_LIST_LIMIT)],
         projectPath,
         { timeout: 5000 }
       );
@@ -1074,7 +1074,7 @@ export class GitStatusManager extends EventEmitter {
       if (ahead > 0) {
         // Use git diff --shortstat for commit statistics
         try {
-          const statLine = (await ctx.commandRunner.execFile('git', ['diff', '--shortstat', `${comparisonBranch}...HEAD`, '--'], session.worktreePath, { silent: true })).stdout.trim();
+          const statLine = (await ctx.commandRunner.execFile('git', ['diff', '--shortstat', '--end-of-options', `${comparisonBranch}...HEAD`, '--'], session.worktreePath, { silent: true })).stdout.trim();
           if (statLine) {
             const filesMatch = statLine.match(/(\d+) files? changed/);
             const additionsMatch = statLine.match(/(\d+) insertions?\(\+\)/);
