@@ -104,4 +104,16 @@ describe('ConfigManager per-agent Session launch commands (#2023)', () => {
     expect(onDisk.defaultModel).toBe('opus');
     warn.mockRestore();
   });
+
+  it('files a legacy command under its own agent when the update explicitly clears the saved resume', async () => {
+    const resume = { mode: 'claude', initialTemplate: '{command} {sessionId}', resumeTemplate: '{command} --resume {sessionId}' };
+    const manager = new ConfigManager();
+    await manager.initialize();
+    await manager.updateConfig({ defaultSessionCommand: 'agent-farm run acme/orchestrator', defaultSessionResume: resume });
+    expect(manager.getConfig().defaultSessionCommands).toEqual({ claude: 'agent-farm run acme/orchestrator' });
+
+    const saved = await manager.updateConfig({ defaultSessionCommand: 'codex --yolo', defaultSessionResume: null });
+    expect(saved.defaultSessionCommands).toEqual({ claude: 'agent-farm run acme/orchestrator', codex: 'codex --yolo' });
+    expect(saved.defaultSessionResume).toBeNull();
+  });
 });

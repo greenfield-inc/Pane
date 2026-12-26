@@ -115,9 +115,16 @@ function normalizeSessionCommands(config: AppConfig): boolean {
  * runs, into the per-agent defaults (#2023). A command no agent can be named for stays global.
  */
 function legacySessionCommandUpdate(updates: Partial<AppConfig>, current: AppConfig): Partial<AppConfig> {
-  const legacy = updates.defaultSessionCommand;
-  if (legacy === undefined) return updates;
-  const agent = sessionCommandAgent(legacy, updates.defaultSessionResume ?? current.defaultSessionResume);
+  if (updates.defaultSessionCommand === undefined) return updates;
+  const legacy = decodeOptionalBoundary(updates.defaultSessionCommand, boundary.string);
+  if (legacy === undefined) {
+    const withoutMalformed = { ...updates };
+    delete withoutMalformed.defaultSessionCommand;
+    return withoutMalformed;
+  }
+  // An explicit null clears the saved resume; only an omitted key falls back to the current one.
+  const resume = 'defaultSessionResume' in updates ? updates.defaultSessionResume : current.defaultSessionResume;
+  const agent = sessionCommandAgent(legacy, resume);
   if (!agent) return updates;
   const commands = { ...current.defaultSessionCommands, ...updates.defaultSessionCommands, [agent]: legacy };
   const translated: Partial<AppConfig> = { ...updates, defaultSessionCommands: commands };
