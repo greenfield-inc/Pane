@@ -92,7 +92,13 @@ function normalizeSessionCommands(config: AppConfig): boolean {
       Object.assign(commands, decoded);
     }
   }
-  const legacy = config.defaultSessionCommand;
+  const legacyValue = config.defaultSessionCommand;
+  const legacy = decodeOptionalBoundary(legacyValue, boundary.string);
+  if (legacyValue !== undefined && legacy === undefined) {
+    console.warn('[ConfigManager] defaultSessionCommand: ignored a malformed value in config.json. The Session launch command is saved from Settings › AI & Agents › Session defaults.');
+    delete config.defaultSessionCommand;
+    changed = true;
+  }
   const legacyAgent = legacy !== undefined ? sessionCommandAgent(legacy, config.defaultSessionResume) : undefined;
   if (legacyAgent) {
     if (commands[legacyAgent] === undefined) commands[legacyAgent] = legacy;
