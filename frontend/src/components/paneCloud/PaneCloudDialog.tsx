@@ -39,7 +39,7 @@ function SaveQuestion({ question: { ask, what, answer } }: { question: Of<'save'
       <h2 aria-hidden="true" className="text-[16px] font-semibold text-text-primary">{title}</h2>
       <p className={TEXT}>
         Everyone in {to} will be able to read {names.length === 1 ? 'it' : 'them'}: the conversations, the workers’ too, and the files.
-        {names.length > 0 && ' Everything said before is included.'}
+        {names.length > 0 && ' Everything said before is included.'} An older conversation resumed there is saved from its start.
       </p>
       {names.length === 1 && what.is === 'rule' && <p className={TEXT}>This starts with “{names[0]}”.</p>}
       {names.length > 1 && <p className={TEXT}>These start being saved{names.some(name => name.endsWith(' (archived)')) ? ', archived ones once restored' : ' now'}:</p>}

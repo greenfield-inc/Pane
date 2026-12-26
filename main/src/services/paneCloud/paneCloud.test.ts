@@ -568,6 +568,23 @@ describe('a Pane that joins a Session', () => {
     cloud.apply();
     expect(launches()).toEqual(['launch-lead', 'launch-worker']);
   });
+
+  it('saves a chat that was moved into a Session of its own, though Pane last saw it in the Pane it came from', () => {
+    const { world, start, listed } = setup();
+    const at = (minute: number) => `2026-12-20T10:0${minute}:00.000Z`;
+    world.sessions = [session('moved', { promoted: true, panes: [{ paneId: 'moved-own', panelIds: [] }, { paneId: 'p', panelIds: [], joinedAt: at(5) }] })];
+    const chat = { openedAt: at(1), conversation: 'chat' };
+    const cloud = start();
+    world.tabs = [tab('chat', 'p', chat), tab('neighbour', 'p', { openedAt: at(2) })];
+    agree(cloud, { kind: 'rule', group: null, to: 'acme' });
+    const launches = () => listed()[0].agents.map(agent => agent.launch);
+    expect(launches()).toEqual([]);
+    world.tabs = [tab('chat', 'moved-own', chat), tab('neighbour', 'p', { openedAt: at(2) })];
+    cloud.apply();
+    // The other tab of the Pane that joined stays out.
+    expect(launches()).toEqual(['launch-chat']);
+    expect(cloud.markOf('moved')?.missing?.join()).toMatch(/^[^,]*neighbour \(its tab was open before[^,]*$/);
+  });
 });
 
 describe('deleting what was saved', () => {
