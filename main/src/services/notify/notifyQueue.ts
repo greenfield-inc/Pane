@@ -113,8 +113,6 @@ interface Entry {
   remindOnPaneFocus?: boolean;
   /** A secret card's value is being written to the store; a second answer waits for it. */
   saving?: boolean;
-  /** Saved from before this start: its call is gone, so an answer goes to its tab. */
-  restored?: boolean;
   /**
    * Its Session is moving to another machine (T-44): its tab stopping or its call ending no longer
    * ends it, so the move can carry it. Cleared when the move takes it or lets it go.
@@ -392,11 +390,11 @@ export class NotifyQueue extends EventEmitter {
     if (!store) return;
     const now = Date.now();
     store.prune(now);
-    for (const item of store.recentItems(now - HISTORY_MS)) this.entries.set(item.id, { item, resumeLoop: false, restored: true });
+    for (const item of store.recentItems(now - HISTORY_MS)) this.entries.set(item.id, { item, resumeLoop: false });
     for (const item of store.openItems()) {
       // To-dos is removed: its own cards stay in the table as they were, so nothing here ends or prunes them.
       if (this.env.todosOff?.() && isTodosOwnCard(item)) continue;
-      const entry: Entry = { item, resumeLoop: false, restored: true };
+      const entry: Entry = { item, resumeLoop: false };
       this.entries.set(item.id, entry);
       // A prompt's hook and a call from outside Pane can't come back, and nothing could tell them the answer.
       if (item.agentPrompt || (!item.source.panelId && !item.summaryOf)) {
@@ -534,7 +532,6 @@ export class NotifyQueue extends EventEmitter {
       Object.assign(again.item, question);
       // A card sent well formed this time is no longer one Pane tidied.
       if (!question.asSent) delete again.item.asSent;
-      again.restored = false;
       this.save(again);
       const result = this.wait(again, request.returnAfterMs, signal);
       this.changed();
@@ -1017,7 +1014,7 @@ export class NotifyQueue extends EventEmitter {
   }
 
   /** One conditional row write: false means another answer or close got there first, and the row's version is back in memory. */
-  private claimRow(entry: Entry, _before: NotifyItem): boolean {
+  private claimRow(entry: Entry): boolean {
     const { store } = this.env;
     if (!store) return true;
     let claimed: boolean;
@@ -1163,7 +1160,6 @@ export class NotifyQueue extends EventEmitter {
     const reply = item.reply;
     if (!reply) return;
     const summary = replySummary(reply);
-    const before = { ...item };
     item.reply = { ...reply, state: 'answer' };
     item.state = 'answered';
     item.resolvedAt = Date.now();
@@ -1173,7 +1169,7 @@ export class NotifyQueue extends EventEmitter {
     item.quiet = undefined;
     // Its reader already has the words; the asker hears it here if someone else read it.
     if (reply.reader?.kind === 'asker') item.delivered = { via: reply.reader.panelId ? 'tab' : 'call', at: Date.now() };
-    if (!this.claimRow(entry, before)) throw this.alreadyEnded(entry.item);
+    if (!this.claimRow(entry)) throw this.alreadyEnded(entry.item);
     this.queue = this.queue.filter(other => other !== item.id);
     this.hidden.delete(item.id);
     clearEntryTimers(entry);
@@ -1440,7 +1436,6 @@ export class NotifyQueue extends EventEmitter {
     entry.item.dismissedAt = undefined;
     entry.item.reopened = { by: 'you', at: Date.now(), closedBy: previous.by, closedReason: previous.reason };
     if (device) entry.item.reopened.device = device;
-    entry.restored = true;
     this.queue = [id, ...this.queue];
     this.skipped.delete(id);
     // A close its busy tab hasn't heard of yet is taken back with it.
@@ -1716,11 +1711,6 @@ export class NotifyQueue extends EventEmitter {
     return null;
   }
 
-  /** Each saved machine this screen follows, and whether it answers. */
-  savedMachines(): Array<{ machineId: string; machine: string; online: boolean }> {
-    return [...this.remotes.values()].map(({ machineId, machine, online }) => ({ machineId, machine, online }));
-  }
-
   /** This screen is sending (or failed to send) an answer for another machine's question; its card reads "Sent to". */
   startSendingHere(key: string): void {
     const machineId = this.remoteTarget(key)?.machineId;
@@ -1977,14 +1967,13 @@ export class NotifyQueue extends EventEmitter {
         stayed.push({ id, title: entry.item.title, answer: entry.item.answerSummary });
         continue;
       }
-      const before = { ...entry.item };
       const card: NotifyItem = JSON.parse(JSON.stringify(entry.item));
       clearEntryTimers(entry);
       entry.item.state = 'expired';
       entry.item.resolvedAt = Date.now();
       entry.item.quiet = undefined;
       entry.item.closed = { by: 'pane', reason: `it moved with its Session to ${target}`, at: Date.now() };
-      if (!this.claimRow(entry, before)) {
+      if (!this.claimRow(entry)) {
         stayed.push({ id, title: entry.item.title, answer: entry.item.answerSummary });
         continue;
       }
@@ -2013,7 +2002,7 @@ export class NotifyQueue extends EventEmitter {
       const item: NotifyItem = { ...JSON.parse(JSON.stringify(moved)), state: 'waiting', machine: this.env.machine };
       delete item.resolvedAt;
       delete item.closed;
-      const entry: Entry = { item, resumeLoop: false, restored: true };
+      const entry: Entry = { item, resumeLoop: false };
       this.entries.set(item.id, entry);
       this.save(entry);
       this.queue.push(item.id);
@@ -2258,7 +2247,6 @@ export class NotifyQueue extends EventEmitter {
       return;
     }
     const result = toResult(entry.item, answer);
-    const before = { ...entry.item };
     // A built-in question in a chat tab: the paused turn resumes with the person's words (J12).
     if ('picks' in answer && typed && entry.item.replyIsAnswer) {
       entry.item.reply = { id: randomUUID(), text: typed, at: Date.now(), state: 'sent', reader: { kind: 'asker', name: entry.item.source.agent }, deliveredAt: Date.now() };
@@ -2270,7 +2258,7 @@ export class NotifyQueue extends EventEmitter {
     entry.item.answeredOn = device;
     entry.item.answeredBy = { by: 'you' };
     entry.item.quiet = undefined;
-    if (!this.claimRow(entry, before)) throw this.alreadyEnded(entry.item);
+    if (!this.claimRow(entry)) throw this.alreadyEnded(entry.item);
     this.queue = this.queue.filter(other => other !== id);
     this.hidden.delete(id);
     endReminder(entry);

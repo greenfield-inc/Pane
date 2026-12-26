@@ -2683,14 +2683,6 @@ export class DatabaseService {
     const project = this.db
       .prepare("SELECT * FROM projects WHERE active = 1 LIMIT 1")
       .get() as Project | undefined;
-    if (project) {
-      console.log(`[Database] Retrieved active project:`, {
-        id: project.id,
-        name: project.name,
-        build_script: project.build_script,
-        run_script: project.run_script,
-      });
-    }
     return project;
   }
 
@@ -2879,13 +2871,6 @@ export class DatabaseService {
 
     const id = `folder-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 
-    console.log("[Database] Creating folder:", {
-      id,
-      name,
-      projectId,
-      parentFolderId,
-    });
-
     // Get the max display_order - if this is a root-level folder (no parent),
     // we need to consider both folders and sessions since they share the same space
     let displayOrder: number;
@@ -2943,7 +2928,6 @@ export class DatabaseService {
     stmt.run(id, name, projectId, parentFolderId || null, displayOrder);
 
     const folder = this.getFolder(id);
-    console.log("[Database] Created folder:", folder);
 
     return folder!;
   }
@@ -2955,7 +2939,6 @@ export class DatabaseService {
 
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
     const folder = stmt.get(id) as Folder | undefined;
-    console.log(`[Database] Getting folder by id ${id}:`, folder);
     return folder;
   }
 
@@ -2968,10 +2951,6 @@ export class DatabaseService {
 
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
     const folders = stmt.all(projectId) as Folder[];
-    console.log(
-      `[Database] Getting folders for project ${projectId}:`,
-      folders,
-    );
     return folders;
   }
 
@@ -3381,10 +3360,6 @@ export class DatabaseService {
       .run(sessionId);
   }
 
-  clearSessionGitStatusCache(): void {
-    this.db.prepare("DELETE FROM session_git_status_cache").run();
-  }
-
   getAllSessionsIncludingArchived(options?: { includeHidden?: boolean }): Session[] {
     const hiddenClause = options?.includeHidden ? "" : " AND (is_hidden = 0 OR is_hidden IS NULL)";
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
@@ -3460,8 +3435,6 @@ export class DatabaseService {
   }
 
   updateSession(id: string, data: UpdateSessionData): Session | undefined {
-    console.log(`[Database] Updating session ${id} with data:`, data);
-
     const updates: string[] = [];
     const values: (string | number | boolean | null)[] = [];
 
@@ -3482,7 +3455,6 @@ export class DatabaseService {
       values.push(data.worktree_path);
     }
     if (data.folder_id !== undefined) {
-      console.log(`[Database] Setting folder_id to: ${data.folder_id}`);
       updates.push("folder_id = ?");
       values.push(data.folder_id);
     }
@@ -3526,9 +3498,6 @@ export class DatabaseService {
       updates.push("skip_continue_next = ?");
       const boolValue = data.skip_continue_next ? 1 : 0;
       values.push(boolValue);
-      console.log(
-        `[Database] Setting skip_continue_next to ${boolValue} (from ${data.skip_continue_next}) for session ${id}`,
-      );
     }
     if (data.pr_renamed !== undefined) {
       updates.push("pr_renamed = ?");
@@ -3557,12 +3526,9 @@ export class DatabaseService {
     values.push(id);
 
     const sql = `UPDATE sessions SET ${updates.join(", ")} WHERE id = ?`;
-    console.log("[Database] Executing SQL:", sql);
-    console.log("[Database] With values:", values);
 
     try {
       this.db.prepare(sql).run(...values);
-      console.log("[Database] Update successful");
     } catch (error) {
       console.error("[Database] Update failed:", error);
       throw error;
@@ -3814,35 +3780,6 @@ export class DatabaseService {
       .all(sessionId) as SessionOutput[];
   }
 
-  getSessionOutputsForPanel(panelId: string, limit?: number): SessionOutput[] {
-    const effectiveLimit = limit ?? Number.NaN;
-    if (Number.isFinite(effectiveLimit) && effectiveLimit > 0) {
-      // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-      const rows = this.db
-        .prepare(
-          `
-        SELECT * FROM session_outputs 
-        WHERE panel_id = ? 
-        ORDER BY timestamp DESC, id DESC
-        LIMIT ?
-      `,
-        )
-        .all(panelId, effectiveLimit) as SessionOutput[];
-      return rows.reverse();
-    }
-
-    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return this.db
-      .prepare(
-        `
-      SELECT * FROM session_outputs 
-      WHERE panel_id = ? 
-      ORDER BY timestamp ASC, id ASC
-    `,
-      )
-      .all(panelId) as SessionOutput[];
-  }
-
   getRecentSessionOutputs(sessionId: string, since?: Date): SessionOutput[] {
     if (since) {
       // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
@@ -3969,12 +3906,6 @@ export class DatabaseService {
       .all(sessionId) as ConversationMessage[];
   }
 
-  clearConversationMessages(sessionId: string): void {
-    this.db
-      .prepare("DELETE FROM conversation_messages WHERE session_id = ?")
-      .run(sessionId);
-  }
-
   // Claude panel conversation message operations - use panel_id for Claude-specific data
   addPanelConversationMessage(
     panelId: string,
@@ -4046,13 +3977,6 @@ export class DatabaseService {
     outputIndex: number,
     outputLine?: number,
   ): number {
-    console.log("[Database] Adding prompt marker:", {
-      sessionId,
-      promptText,
-      outputIndex,
-      outputLine,
-    });
-
     try {
       // Use datetime('now') to ensure UTC timestamp
       const result = this.db
@@ -4064,10 +3988,6 @@ export class DatabaseService {
         )
         .run(sessionId, promptText, outputIndex, outputLine);
 
-      console.log(
-        "[Database] Prompt marker added successfully, ID:",
-        result.lastInsertRowid,
-      );
       // SAFETY: SQLite row ids for these tables are configured as numeric INTEGER PRIMARY KEY values.
       return result.lastInsertRowid as number;
     } catch (error) {
@@ -4143,44 +4063,24 @@ export class DatabaseService {
       .run(outputLine, id);
   }
 
-  updatePromptMarkerCompletion(sessionId: string, timestamp?: string): void {
+  updatePromptMarkerCompletion(sessionId: string, timestamp: string): void {
     // Update the most recent prompt marker for this session with completion timestamp
     // Use datetime() to ensure proper UTC timestamp handling
-    if (timestamp) {
-      // If timestamp is provided, use datetime() to normalize it
-      this.db
-        .prepare(
-          `
-        UPDATE prompt_markers 
-        SET completion_timestamp = datetime(?) 
+    this.db
+      .prepare(
+        `
+      UPDATE prompt_markers 
+      SET completion_timestamp = datetime(?) 
+      WHERE session_id = ? 
+      AND id = (
+        SELECT id FROM prompt_markers 
         WHERE session_id = ? 
-        AND id = (
-          SELECT id FROM prompt_markers 
-          WHERE session_id = ? 
-          ORDER BY timestamp DESC 
-          LIMIT 1
-        )
-      `,
-        )
-        .run(timestamp, sessionId, sessionId);
-    } else {
-      // If no timestamp, use current UTC time
-      this.db
-        .prepare(
-          `
-        UPDATE prompt_markers 
-        SET completion_timestamp = datetime('now') 
-        WHERE session_id = ? 
-        AND id = (
-          SELECT id FROM prompt_markers 
-          WHERE session_id = ? 
-          ORDER BY timestamp DESC 
-          LIMIT 1
-        )
-      `,
-        )
-        .run(sessionId, sessionId);
-    }
+        ORDER BY timestamp DESC 
+        LIMIT 1
+      )
+    `,
+      )
+      .run(timestamp, sessionId, sessionId);
   }
 
   // Claude panel prompt marker operations - use panel_id for Claude-specific data
@@ -4316,14 +4216,6 @@ export class DatabaseService {
       .all(sessionId) as ExecutionDiffRow[];
 
     return rows.map(this.convertDbExecutionDiff.bind(this));
-  }
-
-  getExecutionDiff(id: number): ExecutionDiff | undefined {
-    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const row = this.db
-      .prepare("SELECT * FROM execution_diffs WHERE id = ?")
-      .get(id) as ExecutionDiffRow | undefined;
-    return row ? this.convertDbExecutionDiff(row) : undefined;
   }
 
   getNextExecutionSequence(sessionId: string): number {
@@ -5277,9 +5169,6 @@ export class DatabaseService {
       this.db
         .prepare("UPDATE sessions SET closed_panel_types = ? WHERE id = ?")
         .run(JSON.stringify(currentClosed), sessionId);
-      console.log(
-        `[Database] Added ${panelType} to closed panel types for session ${sessionId}`,
-      );
     }
   }
 
@@ -5295,9 +5184,6 @@ export class DatabaseService {
       this.db
         .prepare("UPDATE sessions SET closed_panel_types = ? WHERE id = ?")
         .run(JSON.stringify(currentClosed), sessionId);
-      console.log(
-        `[Database] Removed ${panelType} from closed panel types for session ${sessionId}`,
-      );
     }
   }
 

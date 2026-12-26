@@ -594,16 +594,7 @@ export type PanelEventType =
   | 'git:operation_completed'    // When a git operation succeeds
   | 'git:operation_failed'        // When a git operation fails
 
-export interface PanelEventSubscription {
-  panelId: string;
-  eventTypes: PanelEventType[];
-  callback: (event: PanelEvent) => void;
-}
-
 export interface PanelCapabilities {
-  canEmit: PanelEventType[];      // Events this panel type can produce
-  canConsume: PanelEventType[];   // Events this panel type listens to
-  requiresProcess?: boolean;       // Whether panel needs a background process
   singleton?: boolean;             // Only one instance allowed per session
   permanent?: boolean;             // Cannot be closed (for diff panel)
   canAppearInProjects?: boolean;  // Whether panel can appear in project view
@@ -627,79 +618,52 @@ interface PanelCapabilityRegistry {
 // Panel Registry - Currently only terminal is implemented
 export const PANEL_CAPABILITIES: PanelCapabilityRegistry = {
   /** A phone simulator or emulator's live screen (docs/DEVICES.md); one per platform per Pane. */
-  device: { canEmit: [], canConsume: [], singleton: false, canAppearInProjects: true, canAppearInWorktrees: true },
-  notes: { canEmit: [], canConsume: [], singleton: true, canAppearInProjects: true, canAppearInWorktrees: true },
+  device: { singleton: false, canAppearInProjects: true, canAppearInWorktrees: true },
+  notes: { singleton: true, canAppearInProjects: true, canAppearInWorktrees: true },
   terminal: {
-    canEmit: ['terminal:exit'],
-    canConsume: [], // Terminal doesn't consume events in Phase 1-2
-    requiresProcess: true,
     singleton: false,
     canAppearInProjects: true,       // Terminal can appear in projects
     canAppearInWorktrees: true       // Terminal can appear in worktrees
   },
   chat: {
-    canEmit: [],
-    canConsume: [],
-    requiresProcess: true,           // The host runs the agent's ACP adapter
     singleton: false,
     canAppearInProjects: true,
     canAppearInWorktrees: true,
   },
   diff: {
-    canEmit: ['diff:refreshed'],
-    canConsume: ['git:operation_completed'],
-    requiresProcess: false,           // No background process
     singleton: true,                  // Only one diff panel
     permanent: true,                  // Cannot be closed
     canAppearInProjects: false,       // Diff not available in projects (no worktree)
     canAppearInWorktrees: true        // Diff only in worktrees
   },
   explorer: {
-    canEmit: ['explorer:file_saved', 'explorer:file_changed'],
-    canConsume: [],
-    requiresProcess: false,          // No background process needed
     singleton: false,                // Multiple explorers allowed
     canAppearInProjects: true,       // Explorer can appear in projects
     canAppearInWorktrees: true       // Explorer can appear in worktrees
   },
   editor: {
-    canEmit: ['explorer:file_saved', 'explorer:file_changed'],
-    canConsume: ['git:operation_completed', 'diff:refreshed'],
-    requiresProcess: false,
     singleton: false,                // One tab per open file
     canAppearInProjects: true,
     canAppearInWorktrees: true
   },
   logs: {
-    canEmit: ['process:started', 'process:output', 'process:ended'],
-    canConsume: [],                  // Logs doesn't listen to other panels
-    requiresProcess: true,           // Manages script processes
     singleton: true,                 // ONLY ONE logs panel per session
     canAppearInProjects: true,       // Logs can appear in projects
     canAppearInWorktrees: true       // Logs can appear in worktrees
   },
   dashboard: {
-    canEmit: [],                     // Dashboard doesn't emit events
-    canConsume: [],
-    requiresProcess: false,          // No background process
     singleton: true,                 // Only one dashboard panel
     permanent: true,                 // Cannot be closed (like diff panel)
     canAppearInProjects: true,       // Dashboard ONLY in projects
     canAppearInWorktrees: false      // Dashboard NOT in worktrees
   },
   'setup-tasks': {
-    canEmit: [],                     // Setup tasks doesn't emit events
-    canConsume: [],
-    requiresProcess: false,          // No background process
     singleton: true,                 // Only one setup tasks panel
     permanent: true,                 // Cannot be closed (like dashboard)
     canAppearInProjects: true,       // Setup tasks ONLY in projects
     canAppearInWorktrees: false      // Setup tasks NOT in worktrees
   },
   browser: {
-    canEmit: [],
-    canConsume: [],
-    requiresProcess: false,
     singleton: false,
     permanent: false,                // NOT permanent in capabilities — auto-created default gets permanent via metadata
     canAppearInProjects: false,      // Browser panels only make sense in worktree sessions

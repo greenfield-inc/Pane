@@ -133,14 +133,6 @@ export class RpcDispatcher {
     }
     this.pending.clear();
   }
-
-  /**
-   * Inspect-only view of how many RPCs are in flight. Useful for telemetry
-   * and tests; not part of the hot path.
-   */
-  pendingCount(): number {
-    return this.pending.size;
-  }
 }
 
 /**

@@ -157,7 +157,6 @@ export function setupEventListeners(services: AppServices): void {
   // Wire up analytics manager to panel managers
   if (analyticsManager) {
     panelManager.setAnalyticsManager(analyticsManager);
-    terminalPanelManager.setAnalyticsManager(analyticsManager);
   }
 
 
@@ -197,8 +196,6 @@ export function setupEventListeners(services: AppServices): void {
   });
 
   sessionManager.on('session-updated', (session) => {
-    console.log(`[Main] session-updated event received for ${session.id} with status ${session.status}`);
-    console.log(`[Main] Sending session:updated to renderer for ${session.id}`);
     sendRendererEvent('session:updated', session);
   });
 

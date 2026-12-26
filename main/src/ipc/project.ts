@@ -285,17 +285,6 @@ export function registerProjectHandlers(
         }
       }
 
-      // Always detect the main branch - never use projectData.mainBranch
-      let mainBranch: string | undefined;
-      if (isGitRepo) {
-        try {
-          mainBranch = await worktreeManager.getProjectMainBranch(actualPath, commandRunner);
-          console.log('[Main] Detected main branch:', mainBranch);
-        } catch (error) {
-          console.log('[Main] Could not detect main branch, skipping:', error);
-        }
-      }
-
       const project = databaseService.createProject(
         projectData.name,
         actualPath,  // Use actualPath (Linux path for WSL, original for non-WSL)

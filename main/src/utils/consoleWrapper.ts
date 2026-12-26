@@ -2,10 +2,7 @@
 // This follows the existing pattern in the codebase
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
-const runtimeGlobal = decodeBoundary(global, boundary.object({
-  isPackaged: boundary.optional(boundary.boolean),
-}));
-const isDevelopment = process.env.NODE_ENV !== 'production' && !runtimeGlobal.isPackaged;
+const isDevelopment = process.env.NODE_ENV !== 'production';
 
 // Store original console methods
 const originalConsole = {
@@ -51,20 +48,11 @@ function shouldLog(level: 'log' | 'info' | 'debug', args: unknown[]): boolean {
     // Skip verbose logging from these components in both dev and production
     if (message.includes('[CommandExecutor]')) return false;
     if (message.includes('[ShellPath]')) return false;
-    if (message.includes('[Database] Getting folders')) return false;
-    if (message.includes('[WorktreeManager]') && message.includes('called with')) return false;
     // Skip git status polling logs
     if (message.includes('[GitStatus]') && !message.includes('error') && !message.includes('failed')) return false;
-    if (message.includes('[Git]') && message.includes('Refreshing git status')) return false;
     // Skip individual git status updates from frontend
     if (message.includes('Git status updated:')) return false;
     if (message.includes('Git status:') && message.includes('→')) return false;
-    // Skip verbose git status manager logs
-    if (message.includes('Polling git status for')) return false;
-    if (message.includes('Using cached status for')) return false;
-    if (message.includes('[IPC:git] Getting commits')) return false;
-    if (message.includes('[IPC:git] Project path:')) return false;
-    if (message.includes('[IPC:git] Using main branch:')) return false;
     
     // In development, log everything else
     if (isDevelopment) {
@@ -104,5 +92,3 @@ export function setupConsoleWrapper() {
   };
 }
 
-// Export original console for critical logging
-export { originalConsole };

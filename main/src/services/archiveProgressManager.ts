@@ -92,7 +92,6 @@ export class ArchiveProgressManager extends EventEmitter {
       if (task.executeCallback) {
         this.executingTasks.add(task.sessionId);
         try {
-          console.log(`[ArchiveProgressManager] Starting archive for session ${task.sessionId}`);
           await task.executeCallback();
         } catch (error) {
           console.error(`[ArchiveProgressManager] Error processing archive for session ${task.sessionId}:`, error);
@@ -182,10 +181,6 @@ export class ArchiveProgressManager extends EventEmitter {
 
   getActiveTaskCount(): number {
     return this.getActiveTasks().length;
-  }
-
-  getQueuedTaskCount(): number {
-    return this.taskQueue.length;
   }
 
   getProgress(): ArchiveProgressSnapshot {

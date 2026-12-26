@@ -21,7 +21,6 @@ export interface RuntimeExit { expected: boolean; message: string; stderr: strin
 export interface ChatTabRuntimeOptions {
   command: AgentCommand;
   generation: number;
-  requestTimeoutMs?: number;
   onUpdate: (update: SessionUpdate) => void;
   onState: () => void;
   /** The agent started or ended a turn of its own; ending says how. */
@@ -165,9 +164,7 @@ export class ChatTabRuntime {
     this.process = new AgentProcess(options.command);
   }
 
-  get generation(): number { return this.options.generation; }
   get pid(): number | undefined { return this.process.pid; }
-  get session(): string | undefined { return this.sessionId; }
   isRunning(): boolean { return this.running; }
   /** The agent is working on a turn of its own, for example after a background task finished. */
   isWorkingAlone(): boolean { return this.ownTurn !== undefined; }
@@ -276,9 +273,6 @@ export class ChatTabRuntime {
     }
     return this.initialization;
   }
-
-  /** The agent's reply to initialize: its capabilities, sign-in methods and name. */
-  get initialized(): InitializeResponse | undefined { return this.initialization; }
 
   /** The agent's terminal sign-in (ACP terminal auth method): arguments for its own command. */
   terminalSignIn(): TerminalSignIn | undefined {
@@ -452,8 +446,6 @@ export class ChatTabRuntime {
     }
   }
 
-  stderr(): string { return this.process.stderrTail(); }
-
   /** Whether the adapter process ends within `ms`: a turn that fails as its process dies stopped because it exited. */
   async exitsWithin(ms: number): Promise<boolean> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -545,8 +537,7 @@ export class ChatTabRuntime {
     if (changed) this.options.onState();
   }
 
-
-  private async bounded<T>(operation: Promise<T>, ms = this.options.requestTimeoutMs ?? 60_000): Promise<T> {
+  private async bounded<T>(operation: Promise<T>, ms = 60_000): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([operation, new Promise<never>((_resolve, reject) => {
