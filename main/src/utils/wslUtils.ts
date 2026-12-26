@@ -1,6 +1,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
+import { windowsSystemProgram } from './windowsProgram';
 
 const execFileAsync = promisify(execFile);
 
@@ -212,7 +213,8 @@ export function getWSLShellSpawn(distro: string, cwd?: string, windowsRcFile?: s
   } else {
     args.push('--login');
   }
-  return { path: 'wsl.exe', name: 'wsl', args };
+  // By full path: node-pty finds no program for a bare name that is also a file in Pane's working folder.
+  return { path: windowsSystemProgram('wsl.exe'), name: 'wsl', args };
 }
 
 /**
