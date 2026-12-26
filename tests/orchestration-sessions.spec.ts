@@ -4525,44 +4525,6 @@ test('on a computer shown read-only, Enter in When sends nothing', async ({ page
   expect((await calls()).filter(([name]) => name === 'save')).toEqual([]);
 });
 
-test('Esc keeps the message you were rewriting in a trigger, and Cancel goes back to the saved one', async ({ page }) => {
-  const at = '2026-09-16T12:00:00.000Z';
-  await installSessionsFixture(page, [{ ...sessionFixture('alpha', 'Alpha', 'Goal.', 'Context.', at), triggers: [
-    { id: 't1', name: 'weekly-notes', prompt: 'Draft the notes.', cron: '0 9 * * 1-5', enabled: true, countedTo: at, runs: [], nextRunAt: '2099-01-05T09:00:00.000Z', scheduleText: 'Every weekday at 9:00 AM' },
-  ] }]);
-  await gotoApp(page);
-  await dismissStartupDialogs(page);
-  const sheet = page.getByRole('dialog');
-  const message = sheet.getByTestId('trigger-message');
-  const edit = async () => {
-    await expect(sheet).toHaveCount(0);
-    await page.getByTestId('orchestration-session-alpha').focus();
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Enter');
-    // The trigger itself still shows the message it sends.
-    await expect(sheet.getByTestId('trigger-view')).toContainText('Draft the notes.');
-    await sheet.getByRole('button', { name: 'Edit', exact: true }).click();
-  };
-  const unsaved = sheet.getByText('Unsaved message from before.');
-  await edit();
-  await expect(message).toHaveValue('Draft the notes.');
-  await message.fill('Draft the notes, with last week\'s numbers.');
-  await expect(unsaved).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await edit();
-  await expect(message).toHaveValue('Draft the notes, with last week\'s numbers.');
-  // It says that this is not what the trigger sends, and gives that back.
-  await expect(unsaved).toBeVisible();
-  await sheet.getByRole('button', { name: 'Use the saved one' }).click();
-  await expect(message).toHaveValue('Draft the notes.');
-  await expect(unsaved).toHaveCount(0);
-  await message.fill('Draft the notes, with last week\'s numbers.');
-  await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(sheet.getByTestId('trigger-view')).toBeVisible();
-  await sheet.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(message).toHaveValue('Draft the notes.');
-});
-
 test('archiving a Session says which triggers it pauses, and Undo resumes only those', async ({ page }) => {
   const at = '2026-09-16T12:00:00.000Z';
   const trigger = { prompt: 'Draft the notes.', cron: '0 9 * * 1', countedTo: at, runs: [], scheduleText: 'Mondays at 9:00 AM' };

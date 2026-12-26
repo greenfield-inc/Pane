@@ -142,7 +142,7 @@ for (const [list, url] of [['the list of a new tab', ''], ['the open Ports menu'
     await answerConnectionState(page, 'local');
     await answerPortsList(page, snapshot(5173));
     if (url) {
-      await page.getByRole('button', { name: /Ports/ }).click();
+      await openAllPorts(page);
       await answerPortsList(page, snapshot(5173));
     }
     await expect(page.getByTitle('Open localhost:5173')).toBeVisible();

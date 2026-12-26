@@ -316,6 +316,16 @@ async function pressApprovalsKey(page: Page): Promise<void> {
   });
 }
 
+/** Something asks for this tab of the Pane, as opening a link to it does. */
+async function bringForward(page: Page, panelId: string): Promise<void> {
+  await page.evaluate(async id => {
+    const modulePath = ['/src/stores', 'panelStore.ts'].join('/');
+    // SAFETY: Vite serves this known application module, whose exported store shape is declared here for the browser callback.
+    const { usePanelStore } = await import(modulePath) as { usePanelStore: { getState(): { requestActivation(request: { sessionId: string; panelId: string }): void } } };
+    usePanelStore.getState().requestActivation({ sessionId: 'nav-a', panelId: id });
+  }, panelId);
+}
+
 test('the Approvals key goes to Approvals and returns to the same split and tab', async ({ page }) => {
   await openFixture(page, { approvals: true });
   await page.keyboard.press('ControlOrMeta+0');
@@ -358,10 +368,10 @@ test('going back from an approval of the Pane you were in shows the tab you had 
   await expect.poll(() => focusPlace(page)).toMatchObject({ group: 'g-right' });
   await expect(left.getByRole('tab', { name: 'Gamma', exact: true })).toHaveAttribute('aria-selected', 'true');
 
-  // The approval's own tab shows the Pane, with the agent that asked in front.
+  // The agent that asked comes to the front while you are in Approvals.
   await terminalIn('g-left').focus();
   await pressApprovalsKey(page);
-  await page.getByRole('tab', { name: 'auth-refactor\'s tab', exact: true }).click();
+  await bringForward(page, 'alpha');
   await expect(left.getByRole('tab', { name: 'Alpha', exact: true })).toHaveAttribute('aria-selected', 'true');
   await pressApprovalsKey(page);
   await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
@@ -381,7 +391,7 @@ test('going back from Approvals leaves a tab alone that was moved to another spl
     },
   });
   await pressApprovalsKey(page);
-  await page.getByRole('tab', { name: 'auth-refactor\'s tab', exact: true }).click();
+  await bringForward(page, 'alpha');
   await expect(page.locator('[data-panel-group-id="g-left"]').getByRole('tab', { name: 'Alpha', exact: true })).toHaveAttribute('aria-selected', 'true');
   // Gamma goes to the right split, as dropping its tab there does.
   await page.evaluate(async moved => {
