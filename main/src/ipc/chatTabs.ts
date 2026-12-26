@@ -270,7 +270,7 @@ async function chatTabFiles(services: AppServices, id: string, query: string): P
   const roots = await Promise.all([worktree, state.cwd].map(folder => fs.realpath(pathResolver.toFileSystem(folder)))).catch(() => undefined);
   if (!roots || !contains(roots[0], roots[1])) return [];
   const commandRunner = new QuietGitRunner(context?.project ?? { path: worktree });
-  const found = fileSearch.search({ storedPath: state.cwd, pathResolver, commandRunner, walk }, query, CHAT_FILES_LIMIT);
+  const found = fileSearch.search({ storedPath: state.cwd, pathResolver, commandRunner, walk }, query, CHAT_FILES_LIMIT, { scope: 'chat-tab' });
   if (query.trim() || walk || !context) return found;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const changes = services.gitDiffManager.getDiffManifest(worktree, { kind: 'session' }, commandRunner, {
