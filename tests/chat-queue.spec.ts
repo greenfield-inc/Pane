@@ -4,7 +4,6 @@ import path from 'node:path';
 // D-211: while a turn runs, Enter queues and Cmd/Ctrl+Enter sends now; queued messages can be
 // edited, removed or sent now; /clear starts a fresh conversation, asking first mid-turn.
 const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
-const shots = process.env.PANE_VERIFY_DIR;
 
 async function open(page: Page, query: string) {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
