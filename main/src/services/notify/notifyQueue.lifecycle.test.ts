@@ -831,6 +831,32 @@ describe('NotifyQueue with its store', () => {
     expect(item(queue, id)?.state).toBe('sent');
   });
 
+  it('an updated card older than three days stays waiting for three days from the update', async () => {
+    const queue = queueWith();
+    void queue.ask({ question: ask('Q-2: old?'), source: orchestrator });
+    const [{ id }] = queue.snapshot().items;
+    await vi.advanceTimersByTimeAsync(4 * DAY);
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBeDefined();
+
+    queue.update({ panelId: 'orch' }, id, { asked: '', whatChanged: 'Reworded it' });
+    expect(item(queue, id)?.staleSince).toBeUndefined();
+    expect(item(queue, id)?.revision).toMatchObject({ whatChanged: ['Reworded it'] });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBeUndefined();
+    expect(queue.snapshot().queue).toEqual([id]);
+
+    await vi.advanceTimersByTimeAsync(2 * DAY);
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(DAY);
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBeDefined();
+  });
+
   it('J24: closing tells an open call, or a tab with no call', async () => {
     const queue = queueWith();
     const call = queue.ask({ question: ask('Q-2: x?'), source: orchestrator });
