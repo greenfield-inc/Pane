@@ -1,13 +1,19 @@
+import { execFile } from 'child_process';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import { parse as parseToml } from 'smol-toml';
+import { promisify } from 'util';
 import { afterEach, describe, expect, it } from 'vitest';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { clearShellPathCache } from '../utils/shellPath';
 import {
   syncPaneMcpForApp,
   syncMcpRegistration,
   type McpRegistrationTarget,
   type PaneMcpServerEntry,
 } from './paneMcpRegistration';
+import { installRunpaneShim } from './runpaneShim';
 
 const tempDirs: string[] = [];
 
@@ -22,6 +28,18 @@ const server: PaneMcpServerEntry = {
   args: ['/Users/me/.pane/mcp/runpane/dist/cli.js', 'mcp'],
   env: { ELECTRON_RUN_AS_NODE: '1' },
 };
+
+/** Pane's runpane copy: an entry whose first argument it is was written by Pane. */
+const ownedPaths = ['/Users/me/.pane/mcp/runpane/dist/cli.js'];
+
+/** A shim file at `dir`/runpane: Pane's own (with its marker) or a script the user wrote. */
+async function shimFile(dir: string, owner: 'pane' | 'user'): Promise<string> {
+  const shimPath = path.join(dir, 'runpane');
+  await fs.writeFile(shimPath, owner === 'pane'
+    ? '#!/bin/sh\n# pane-managed-runpane-shim v1: Pane rewrites this file at startup; edits are lost.\nexec node runpane.cjs "$@"\n'
+    : '#!/bin/sh\nexec npx --yes runpane@latest "$@"\n');
+  return shimPath;
+}
 
 const userCodexConfig = [
   'model = "gpt-5"',
@@ -64,7 +82,7 @@ describe('syncMcpRegistration', () => {
   it('adds a Codex entry once, keeps the rest of config.toml, and removes it cleanly', async () => {
     const configPath = path.join(await tempDir(), 'config.toml');
     await fs.writeFile(configPath, userCodexConfig);
-    const target: McpRegistrationTarget = { label: 'test', server, codex: { configPath } };
+    const target: McpRegistrationTarget = { label: 'test', server, ownedPaths, codex: { configPath } };
 
     expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Codex', action: 'added' }]);
     const registered = await fs.readFile(configPath, 'utf8');
@@ -96,7 +114,7 @@ describe('syncMcpRegistration', () => {
       'url = "https://example.test/mcp"',
       '',
     ].join('\n'));
-    const target: McpRegistrationTarget = { label: 'test', server, codex: { configPath } };
+    const target: McpRegistrationTarget = { label: 'test', server, ownedPaths, codex: { configPath } };
 
     expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Codex', action: 'updated' }]);
     const text = await fs.readFile(configPath, 'utf8');
@@ -114,7 +132,7 @@ describe('syncMcpRegistration', () => {
     const configPath = path.join(await tempDir(), 'config.toml');
     const original = 'developer_instructions = """first\n\n\n\nlast"""\n';
     await fs.writeFile(configPath, original);
-    const target: McpRegistrationTarget = { label: 'test', server, codex: { configPath } };
+    const target: McpRegistrationTarget = { label: 'test', server, ownedPaths, codex: { configPath } };
 
     await syncMcpRegistration(target, true);
     expect(await fs.readFile(configPath, 'utf8')).toContain('"""first\n\n\n\nlast"""');
@@ -132,7 +150,7 @@ describe('syncMcpRegistration', () => {
   ])('leaves %s alone when enabling and disabling', async (_form, userWritten) => {
     const configPath = path.join(await tempDir(), 'config.toml');
     await fs.writeFile(configPath, userWritten);
-    const target: McpRegistrationTarget = { label: 'test', server, codex: { configPath } };
+    const target: McpRegistrationTarget = { label: 'test', server, ownedPaths, codex: { configPath } };
 
     const [enabled] = await syncMcpRegistration(target, true);
     const [disabled] = await syncMcpRegistration(target, false);
@@ -147,7 +165,7 @@ describe('syncMcpRegistration', () => {
     const broken = 'model = "gpt-5\n';
     await fs.writeFile(configPath, broken);
 
-    const [outcome] = await syncMcpRegistration({ label: 'test', server, codex: { configPath } }, true);
+    const [outcome] = await syncMcpRegistration({ label: 'test', server, ownedPaths, codex: { configPath } }, true);
 
     expect(outcome.action).toBe('skipped');
     expect(await fs.readFile(configPath, 'utf8')).toBe(broken);
@@ -160,7 +178,7 @@ describe('syncMcpRegistration', () => {
     await fs.writeFile(realPath, userCodexConfig);
     await fs.symlink(realPath, configPath);
 
-    await syncMcpRegistration({ label: 'test', server, codex: { configPath } }, true);
+    await syncMcpRegistration({ label: 'test', server, ownedPaths, codex: { configPath } }, true);
 
     expect((await fs.lstat(configPath)).isSymbolicLink()).toBe(true);
     expect(await fs.readFile(realPath, 'utf8')).toContain('[mcp_servers.pane]');
@@ -177,7 +195,7 @@ describe('syncMcpRegistration', () => {
     const configPath = path.join(await tempDir(), 'mcp.json');
     const original = { inputs: [{ id: 'token' }], mcpServers: { docs: { url: 'https://example.test/mcp' } } };
     await fs.writeFile(configPath, JSON.stringify(original));
-    const target: McpRegistrationTarget = { label: 'test', server, cursor: { configPath } };
+    const target: McpRegistrationTarget = { label: 'test', server, ownedPaths, cursor: { configPath } };
     const readConfig = async () => JSON.parse(await fs.readFile(configPath, 'utf8'));
 
     expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Cursor', action: 'added' }]);
@@ -197,11 +215,11 @@ describe('syncMcpRegistration', () => {
     const dir = await tempDir();
     const emptyPath = path.join(dir, 'empty.json');
     await fs.writeFile(emptyPath, '  \n');
-    expect(await syncMcpRegistration({ label: 'test', server, cursor: { configPath: emptyPath } }, true)).toEqual([{ client: 'Cursor', action: 'added' }]);
+    expect(await syncMcpRegistration({ label: 'test', server, ownedPaths, cursor: { configPath: emptyPath } }, true)).toEqual([{ client: 'Cursor', action: 'added' }]);
     expect(JSON.parse(await fs.readFile(emptyPath, 'utf8')).mcpServers.pane).toEqual(cursorEntry(server));
 
     const configPath = path.join(dir, '.cursor', 'mcp.json');
-    const target: McpRegistrationTarget = { label: 'test', server, cursor: { configPath } };
+    const target: McpRegistrationTarget = { label: 'test', server, ownedPaths, cursor: { configPath } };
     expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Cursor', action: 'added' }]);
     expect(JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers.pane).toEqual(cursorEntry(server));
 
@@ -221,7 +239,7 @@ describe('syncMcpRegistration', () => {
       JSON.stringify({ mcpServers: [] }),
     ]) {
       await fs.writeFile(configPath, content);
-      const target: McpRegistrationTarget = { label: 'test', server, cursor: { configPath } };
+      const target: McpRegistrationTarget = { label: 'test', server, ownedPaths, cursor: { configPath } };
       expect((await syncMcpRegistration(target, true))[0].action).toBe('skipped');
       expect((await syncMcpRegistration(target, false))[0].action).toBe('skipped');
       expect(await fs.readFile(configPath, 'utf8')).toBe(content);
@@ -233,7 +251,7 @@ describe('syncMcpRegistration', () => {
     const other = { type: 'http', url: 'https://example.test/mcp' };
     await fs.writeFile(configPath, JSON.stringify({ numStartups: 3, mcpServers: { docs: other } }));
     const claude = fakeClaudeCli(configPath);
-    const target: McpRegistrationTarget = { label: 'test', server, claude: { configPath, run: claude.run } };
+    const target: McpRegistrationTarget = { label: 'test', server, ownedPaths, claude: { configPath, run: claude.run } };
     const readConfig = async () => JSON.parse(await fs.readFile(configPath, 'utf8'));
 
     expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Claude Code', action: 'added' }]);
@@ -255,7 +273,7 @@ describe('syncMcpRegistration', () => {
     const configPath = path.join(dir, '.claude.json');
     const settingsPath = path.join(dir, 'settings.json');
     const claude = fakeClaudeCli(configPath);
-    const target: McpRegistrationTarget = { label: 'test', server, claude: { configPath, settingsPath, run: claude.run } };
+    const target: McpRegistrationTarget = { label: 'test', server, ownedPaths, claude: { configPath, settingsPath, run: claude.run } };
     const registered = async () => Object.keys(JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers);
     const plugins = (enabledPlugins: Record<string, boolean>) => fs.writeFile(settingsPath, JSON.stringify({ model: 'opus', enabledPlugins }));
 
@@ -277,7 +295,7 @@ describe('syncMcpRegistration', () => {
     const handAdded = { type: 'stdio', command: 'npx', args: ['--yes', 'runpane@latest', 'mcp'], env: {} };
     await fs.writeFile(configPath, JSON.stringify({ mcpServers: { pane: handAdded } }));
     const claude = fakeClaudeCli(configPath);
-    const target: McpRegistrationTarget = { label: 'test', server, claude: { configPath, run: claude.run } };
+    const target: McpRegistrationTarget = { label: 'test', server, ownedPaths, claude: { configPath, run: claude.run } };
 
     expect((await syncMcpRegistration(target, true))[0].action).toBe('skipped');
     expect((await syncMcpRegistration(target, false))[0].action).toBe('skipped');
@@ -295,7 +313,7 @@ describe('syncMcpRegistration', () => {
       await claude.run(args);
     };
 
-    const [outcome] = await syncMcpRegistration({ label: 'test', server: moved, claude: { configPath, run } }, true);
+    const [outcome] = await syncMcpRegistration({ label: 'test', server: moved, ownedPaths, claude: { configPath, run } }, true);
 
     expect(outcome).toEqual({ client: 'Claude Code', action: 'skipped', detail: 'claude: add failed' });
     expect(JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers.pane).toEqual({ type: 'stdio', ...server });
@@ -306,6 +324,7 @@ describe('syncMcpRegistration', () => {
     const target: McpRegistrationTarget = {
       label: 'test',
       server,
+      ownedPaths,
       claude: { configPath: path.join(dir, '.claude.json'), run: async () => { throw new Error('claude: command failed'); } },
       codex: { configPath: path.join(dir, 'codex', 'config.toml') },
     };
@@ -316,6 +335,113 @@ describe('syncMcpRegistration', () => {
       { client: 'Claude Code', action: 'skipped', detail: 'claude: command failed' },
       { client: 'Codex', action: 'added' },
     ]);
+  });
+
+  it('moves a registration of the Pane binary to the runpane shim in every client', async () => {
+    const dir = await tempDir();
+    const claudePath = path.join(dir, '.claude.json');
+    const codexPath = path.join(dir, 'config.toml');
+    const cursorPath = path.join(dir, 'mcp.json');
+    await fs.writeFile(claudePath, JSON.stringify({ mcpServers: { pane: { type: 'stdio', ...server } } }));
+    await fs.writeFile(codexPath, [
+      '[mcp_servers.pane]',
+      '# Managed by Pane (Settings > AI & Agents). Pane rewrites this table on launch.',
+      'command = "/Applications/Pane.app/Contents/MacOS/Pane"',
+      'args = ["/Users/me/.pane/mcp/runpane/dist/cli.js", "mcp"]',
+      'env = { ELECTRON_RUN_AS_NODE = "1" }',
+      '',
+    ].join('\n'));
+    await fs.writeFile(cursorPath, JSON.stringify({ mcpServers: { pane: cursorEntry(server) } }));
+    const shimPath = await shimFile(dir, 'pane');
+    const shim = { command: shimPath, args: ['mcp'], env: {} };
+    const claude = fakeClaudeCli(claudePath);
+    const target: McpRegistrationTarget = {
+      label: 'test',
+      server: shim,
+      ownedPaths,
+      shimPath,
+      claude: { configPath: claudePath, run: claude.run },
+      codex: { configPath: codexPath },
+      cursor: { configPath: cursorPath },
+    };
+
+    expect((await syncMcpRegistration(target, true)).map(({ action }) => action)).toEqual(['updated', 'updated', 'updated']);
+
+    expect(JSON.parse(await fs.readFile(claudePath, 'utf8')).mcpServers.pane)
+      .toEqual({ type: 'stdio', command: shimPath, args: ['mcp'], env: {} });
+    const codex = await fs.readFile(codexPath, 'utf8');
+    expect(codex).toContain(`command = ${JSON.stringify(shimPath)}\nargs = ["mcp"]\nenv = {}\n`);
+    expect(JSON.parse(await fs.readFile(cursorPath, 'utf8')).mcpServers.pane).toEqual({
+      type: 'stdio',
+      command: shimPath,
+      args: ['mcp'],
+      env: { PANE_SESSION_ID: '${env:PANE_SESSION_ID}', PANE_PANEL_ID: '${env:PANE_PANEL_ID}' },
+    });
+    expect((await syncMcpRegistration(target, true)).map(({ action }) => action)).toEqual(['unchanged', 'unchanged', 'unchanged']);
+  });
+
+  it('leaves an entry alone when the file at the shim path is the user\'s own script', async () => {
+    const dir = await tempDir();
+    const shimPath = await shimFile(dir, 'user');
+    const claudePath = path.join(dir, '.claude.json');
+    const cursorPath = path.join(dir, 'mcp.json');
+    const handAdded = { type: 'stdio', command: shimPath, args: ['mcp', '--read-only'], env: {} };
+    await fs.writeFile(claudePath, JSON.stringify({ mcpServers: { pane: handAdded } }));
+    await fs.writeFile(cursorPath, JSON.stringify({ mcpServers: { pane: handAdded } }));
+    const claude = fakeClaudeCli(claudePath);
+    const target: McpRegistrationTarget = {
+      label: 'test', server, ownedPaths, shimPath, claude: { configPath: claudePath, run: claude.run }, cursor: { configPath: cursorPath },
+    };
+
+    expect((await syncMcpRegistration(target, true)).map(({ action }) => action)).toEqual(['skipped', 'skipped']);
+    expect((await syncMcpRegistration(target, false)).map(({ action }) => action)).toEqual(['skipped', 'skipped']);
+    expect(claude.calls).toEqual([]);
+    expect(JSON.parse(await fs.readFile(claudePath, 'utf8')).mcpServers.pane).toEqual(handAdded);
+    expect(JSON.parse(await fs.readFile(cursorPath, 'utf8')).mcpServers.pane).toEqual(handAdded);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('packaged Pane on macOS and Linux', () => {
+  const savedEnv = { ...process.env };
+  afterEach(async () => {
+    process.env = { ...savedEnv };
+    clearShellPathCache();
+    await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
+  });
+
+  it('registers the runpane shim, which starts runpane mcp as Node when the client drops the entry env', async () => {
+    const root = await tempDir();
+    const paneDir = path.join(root, 'pane-data');
+    const codexHome = path.join(root, 'home', '.codex');
+    await fs.mkdir(codexHome, { recursive: true });
+    // Stands in for the bundled runpane: reports how it was started.
+    const cli = path.join(root, 'cli.cjs');
+    await fs.writeFile(cli, 'process.stdout.write(JSON.stringify({ args: process.argv.slice(2), runAsNode: process.env.ELECTRON_RUN_AS_NODE, paneDir: process.env.PANE_DIR }))');
+    // Startup installs the shim before the registration sync runs.
+    installRunpaneShim({ appDirectory: paneDir, bundledCliPath: cli, execPath: process.execPath });
+    // Agent detection reads the login-shell PATH: keep this machine's claude, codex, and cursor out of it.
+    Object.assign(process.env, {
+      PANE_DIR: paneDir, HOME: path.join(root, 'home'), CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: path.join(root, 'home', '.claude'),
+      PATH: '/usr/bin:/bin', SHELL: '/bin/sh',
+    });
+    clearShellPathCache();
+
+    await syncPaneMcpForApp({
+      isPackaged: true,
+      config: { agentContext: { registerMcp: true, mcpToolsets: ['all'] }, claudeExecutablePath: undefined },
+      getProjects: () => [],
+    });
+
+    const entry = decodeBoundary(
+      JSON.parse(JSON.stringify(parseToml(await fs.readFile(path.join(codexHome, 'config.toml'), 'utf8')))),
+      boundary.object({ mcp_servers: boundary.object({ pane: boundary.object({ command: boundary.string, args: boundary.array(boundary.string) }) }) }),
+    ).mcp_servers.pane;
+    expect(entry.command).toBe(path.join(paneDir, 'bin', 'runpane'));
+    const clientEnv = { ...savedEnv };
+    delete clientEnv.ELECTRON_RUN_AS_NODE;
+    delete clientEnv.PANE_DIR;
+    const { stdout } = await promisify(execFile)(entry.command, entry.args, { env: clientEnv });
+    expect(JSON.parse(stdout)).toEqual({ args: ['mcp', '--toolsets', 'all'], runAsNode: '1', paneDir });
   });
 });
 
