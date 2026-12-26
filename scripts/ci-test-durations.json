@@ -4,7 +4,6 @@
     "tests/accessibility.spec.ts": 4.5,
     "tests/adaptive-panel-layout.spec.ts": 8.6,
     "tests/add-project-dialog.spec.ts": 3.5,
-    "tests/agent-chat-lifecycle.spec.ts": 5.1,
     "tests/agent-chat-remote.spec.ts": 7.3,
     "tests/agent-messages.spec.ts": 22,
     "tests/agent-status.spec.ts": 4.2,

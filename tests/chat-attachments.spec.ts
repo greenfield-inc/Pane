@@ -57,6 +57,18 @@ test('dropped photos and files attach as chips, and send as an image and a path'
   expect(sent.images).toEqual([{ mimeType: 'image/png', data: PNG }]);
 });
 
+test('Ctrl+U or Cmd+U opens the file picker from the message box', async ({ page }) => {
+  await open(page, 'files=1');
+  for (const key of ['Control+u', 'Meta+u']) {
+    const picker = page.waitForEvent('filechooser');
+    await page.getByRole('textbox', { name: 'Message Claude' }).press(key);
+    await (await picker).setFiles({ name: 'drawing.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
+    await expect(chips(page)).toHaveCount(1);
+    await chips(page).getByRole('button', { name: 'Remove attachment' }).click();
+    await expect(chips(page)).toHaveCount(0);
+  }
+});
+
 test('a chip can be removed before sending, and send waits while a file is still copying', async ({ page }) => {
   await open(page, 'files=1&holdCopies=1');
   await drop(page, [{ name: 'diagram.png', type: 'image/png' }, { name: 'log.txt', type: 'text/plain' }]);
