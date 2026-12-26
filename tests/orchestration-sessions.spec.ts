@@ -3916,7 +3916,7 @@ for (const profilesOn of [false, true]) {
 }
 
 for (const { zoom, sidebar } of ROW_MARK_VIEWS) {
-  test(`one computer's Session rows keep the changed-profile dot in one column, whatever else they show (zoom ${zoom}, sidebar ${sidebar})`, async ({ browser }, testInfo) => {
+  test(`one computer's Session rows line up their changed-profile dots and counts, and a row without a count keeps no space for one (zoom ${zoom}, sidebar ${sidebar})`, async ({ browser }, testInfo) => {
     const page = await browser.newPage({ viewport: { width: Math.round(1280 / zoom), height: Math.round(1000 / zoom) }, deviceScaleFactor: 2 * zoom });
     await page.addInitScript(width => localStorage.setItem('pane-sidebar-width', String(width)), sidebar);
     const at = '2026-09-16T12:00:00.000Z';
@@ -3954,15 +3954,18 @@ for (const { zoom, sidebar } of ROW_MARK_VIEWS) {
     await expect(rows.getByTestId('session-approvals-ready-dot')).toHaveCount(1);
     await page.mouse.move(900, 600);
     await page.screenshot({ path: testInfo.outputPath('row-marks.png'), clip: { x: 0, y: 0, width: sidebar + 8, height: 800 } });
-    const { dots, counts } = await rowMarkColumns(rows);
-    expect(dots).toHaveLength(7);
+    const { dots, dotsAlone, counts } = await rowMarkColumns(rows);
+    expect(dots).toHaveLength(5);
     expect(new Set(dots), `dots at ${dots.join(', ')}`).toHaveProperty('size', 1);
+    // With no count, the dot takes the count's place at the end: no empty 18 px column and its 6 px gap.
+    expect(dotsAlone).toHaveLength(2);
+    for (const dot of dotsAlone) expect(dot - dots[0]).toBeCloseTo(18 + 6, 0);
     expect(counts).toHaveLength(5);
     expect(new Set(counts), `counts at ${counts.join(', ')}`).toHaveProperty('size', 1);
     // Hovering a row, which swaps its bolt for the …, moves no dot.
     for (const hovered of await rows.all()) {
       await hovered.hover({ position: { x: 60, y: 10 } });
-      expect((await rowMarkColumns(rows)).dots).toEqual(dots);
+      expect(await rowMarkColumns(rows)).toEqual({ dots, dotsAlone, counts });
     }
     // On hover the badge becomes a button, in the same place.
     const wide = rows.filter({ hasText: 'Price import' });

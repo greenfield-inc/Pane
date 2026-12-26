@@ -59,9 +59,9 @@ export function SessionApprovalsCount({ sessionId, machineId, otherwise, opensAp
 }
 
 /**
- * Profiles on: the end of a Session row's marks, the same in every list. The changed-profile dot and the
- * count each keep one column on every row, the count's even when it is empty, so whatever else a row shows
- * goes to their left. The count's column is as wide as a one-digit badge; a wider one overflows it evenly.
+ * Profiles on: the end of a Session row's marks, the same in every list. A mark that shows nothing takes
+ * no space, so what a row does show sits together at its end. A count that shows keeps one column, as wide
+ * as a one-digit badge (a wider one overflows it evenly), so badges and the marks beside them line up from row to row.
  */
 export function SessionRowCounts({ session, machineId, opensApprovals = false, blocked = 0, working, panes }: {
   session: OrchestrationSessionSummary;
@@ -77,7 +77,7 @@ export function SessionRowCounts({ session, machineId, opensApprovals = false, b
     {count > 0 && ready > 0 && <ReadyDot ready={ready} />}
     {needsInput && <span className="min-w-0 truncate"><SessionActivityCount blocked={blocked} working={working} panes={panes} /></span>}
     {!session.paused && <ProfileChangedDot session={session} />}
-    <span className="pointer-events-none flex h-[18px] w-[18px] shrink-0 items-center justify-center" data-testid="session-approvals-slot">
+    <span className="pointer-events-none flex h-[18px] w-[18px] shrink-0 items-center justify-center empty:hidden" data-testid="session-approvals-slot">
       {count > 0
         ? <ApprovalsBadge sessionId={session.id} count={count} opensApprovals={opensApprovals} />
         : !needsInput && <SessionActivityCount blocked={0} working={working} panes={panes} />}

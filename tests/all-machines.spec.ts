@@ -633,6 +633,8 @@ for (const profilesOn of [false, true]) {
       if (profilesOn) {
         const box = await layoutBox(bolt);
         expect(box.x + box.width).toBeLessThanOrEqual(slot.x);
+        // With no count between them, the bolt sits right beside the machine mark.
+        if (name !== 'Spring sale launch') expect(slot.x - (box.x + box.width)).toBe(6);
       } else {
         await expect(bolt).toBeHidden();
         expect(await layoutBox(bolt)).toEqual(slot);
@@ -741,7 +743,7 @@ test('on hover, a row\'s actions button sits after its changed-profile dot, neve
 });
 
 for (const { zoom, sidebar } of ROW_MARK_VIEWS) {
-  test(`every Session row's changed-profile dot sits in one column, whatever else the row shows (zoom ${zoom}, sidebar ${sidebar})`, async ({ browser }, testInfo) => {
+  test(`Session rows' changed-profile dots and counts line up, and a row without a count keeps no space for one (zoom ${zoom}, sidebar ${sidebar})`, async ({ browser }, testInfo) => {
     const page = await browser.newPage({ viewport: { width: Math.round(1280 / zoom), height: Math.round(1000 / zoom) }, deviceScaleFactor: 2 * zoom });
     await page.addInitScript(width => localStorage.setItem('pane-sidebar-width', String(width)), sidebar);
     const triggers = [triggerFixture('t1', 'weekly-notes')];
@@ -773,9 +775,12 @@ for (const { zoom, sidebar } of ROW_MARK_VIEWS) {
     await page.locator('.pane-sidebar-list').evaluate((el) => { el.scrollTop = 0; });
     await page.mouse.move(900, 600);
     await page.screenshot({ path: testInfo.outputPath('row-marks.png'), clip: { x: 0, y: 0, width: sidebar + 8, height: 800 } });
-    const { dots, counts } = await rowMarkColumns(rows);
-    expect(dots).toHaveLength(8);
+    const { dots, dotsAlone, counts } = await rowMarkColumns(rows);
+    expect(dots).toHaveLength(6);
     expect(new Set(dots), `dots at ${dots.join(', ')}`).toHaveProperty('size', 1);
+    // With no count, the dot takes the count's place at the end: no empty 18 px column and its 6 px gap.
+    expect(dotsAlone).toHaveLength(2);
+    for (const dot of dotsAlone) expect(dot - dots[0]).toBeCloseTo(18 + 6, 0);
     expect(counts).toHaveLength(6);
     expect(new Set(counts), `counts at ${counts.join(', ')}`).toHaveProperty('size', 1);
     await page.close();
