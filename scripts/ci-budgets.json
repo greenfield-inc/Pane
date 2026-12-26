@@ -204,6 +204,20 @@
         "Setup Node.js and pnpm",
         "Install dependencies"
       ]
+    },
+    "repeat-changed-tests": {
+      "ceilings": {
+        "setup": 120,
+        "running": 900
+      },
+      "setupSteps": [
+        "Checkout code",
+        "Setup Node.js and pnpm",
+        "Install dependencies",
+        "Fetch Electron",
+        "Rebuild native modules for Node tests",
+        "Install Playwright browsers"
+      ]
     }
   }
 }

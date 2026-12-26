@@ -413,7 +413,12 @@ happened, why, what changed, and what to do next.
 CI runs typecheck, lint, a markdown link check, unit tests on Linux and
 Windows, and the Playwright smoke suite. CI retries nothing: a test, link
 check or download that fails once fails the run. A flaky test is a bug to fix
-in its own PR. React Doctor also comments on new React
+in its own PR. `Repeat Changed Tests` runs the test files your PR adds or
+changes 10 times (fewer when 10 would take over 12 minutes; the job summary
+says how many), so a new flaky test fails on your PR. It leaves out specs that
+launch Electron. To run it on your branch's commits:
+`REPEAT_BASE=origin/main node scripts/repeat-changed-tests.mjs unit` (or
+`browser`). React Doctor also comments on new React
 findings in `frontend/`; it is advisory. To see its findings before you push:
 
 ```bash
