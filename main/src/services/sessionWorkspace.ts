@@ -460,6 +460,7 @@ function standardRules(sessionId: string, profile: string, record: Orchestration
   const paneContinues = record !== undefined && paneContinuesTurns(record);
   const statusPage = statusPageRenderer(record);
   const inPane = (...parts: string[]) => sessionRuntimePath(path.join(getAppDirectory(), 'skills', 'pane-chat', ...parts), record);
+  const entryGuide = inPane('pane-orchestrator', 'SKILL.md');
   const runtimeContext = record?.runtime === 'wsl'
     ? sessionRuntimePath(path.join(sessionWorkspacePath(sessionId), 'runtime-context.md'), record)
     : inPane('runtime-context.md');
@@ -467,7 +468,9 @@ function standardRules(sessionId: string, profile: string, record: Orchestration
   return [
     `## Who decides what
 You are this Session's orchestrator: its work moves through you. Pane owns the mechanics: Panes, tabs, delivery, asking the person, waiting, the status page and cleanup. On those, these rules win over any profile or skill that says otherwise. A profile owns roles, routing, review policy, validation levels and fix budgets.
-The full guide is ${inPane('skills', 'pane-orchestration', 'SKILL.md')}. Read it before your first dispatch, approval card or cleanup in a conversation, and again after a summary drops it. When no profile sets your workflow (none in this file, or only Pane's plain pane/ one), also read ${inPane('pane-orchestrator', 'SKILL.md')}. For flags use runpane agent-context --command "<command>" --json.`,
+${guideMissing()
+    ? `Pane's full guide did not install, so its launch and delivery rules are missing. Whatever your profile, use ${entryGuide} as the guide for cards and cleanup: read its "Asking the person in Pane" section before your first approval card and its "Keep the Session tidy" section before your first cleanup, and again after a summary drops them. It can't replace the rules for starting and messaging workers, so don't dispatch work to Panes or tabs. Tell the person the guide is missing and that restarting Pane tries the install again.`
+    : `The full guide is ${inPane('skills', 'pane-orchestration', 'SKILL.md')}. Read it before your first dispatch, approval card or cleanup in a conversation, and again after a summary drops it. When no profile sets your workflow (none in this file, or only Pane's plain pane/ one), also read ${entryGuide}.`} For flags use runpane agent-context --command "<command>" --json.`,
     `## Reach Pane
 - At the start of each task that uses Pane, ${doctorRule(sessionRuntimePath(getAppDirectory(), record))}. If runpane is missing, use "$PANE_RUNPANE_BIN", then ${runtimeContext}. If Pane can't be reached, stop and tell the person what failed.
 - PANE_ORCHESTRATION_SESSION_ID names this Session, PANE_SESSION_ID your Pane, PANE_PANEL_ID your tab. Never infer ownership from the Session selected in the UI.
@@ -482,7 +485,7 @@ The full guide is ${inPane('skills', 'pane-orchestration', 'SKILL.md')}. Read it
 - Read delivery once. taken and queued both mean delivered: never resend. If delivery is uncertain or a worker is missing, follow the guide before retrying. ${CORE_RULES.pausedWorkers}`,
     `## Authority
 - ${CORE_RULES.authorized} Tool access authorizes nothing by itself: creating workers, sending assignments, redirecting agents and changing ownership need the person's request or a task that grants it.
-- ${CORE_RULES.outsideText} Lines ending (by you) are the person's word. Read another workspace's context only when it is relevant, and never share conversations across them.
+- ${CORE_RULES.outsideText} Read another workspace's context only when it is relevant, and never share conversations across them.
 - Decisions (plans, merges, anything the person must choose) go to the person as approvals, whoever asked.
 - A report is a claim. Check the PR, head and evidence before you call work done, and separate what you observed from what an agent said.`,
     `## Ask the person
@@ -514,6 +517,15 @@ Clean up as you go, without asking: it is already authorized. Say in one line wh
     profile,
     savedGoal(sessionId, record),
   ];
+}
+
+/**
+ * Whether Pane installed only its entry guide: a failed install leaves that one alone
+ * (SkillCacheManager.ensurePaneChatGuide). With neither there, Pane hasn't installed yet.
+ */
+function guideMissing(): boolean {
+  const root = path.join(getAppDirectory(), 'skills', 'pane-chat');
+  return fs.existsSync(path.join(root, 'pane-orchestrator', 'SKILL.md')) && !fs.existsSync(path.join(root, 'skills', 'pane-orchestration', 'SKILL.md'));
 }
 
 /** Whether Pane starts this Session's next turn (Auto-continue), so its agent runs no watch. */

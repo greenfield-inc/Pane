@@ -419,7 +419,9 @@ separately.
 
 - **Standard** is the default, including for existing Sessions. It holds every
   approval and safety rule in a short form and directs the agent to Pane's full
-  orchestration guide before its first dispatch, approval card or cleanup.
+  orchestration guide before its first dispatch, approval card or cleanup. If
+  that guide failed to install, it names the entry guide's card and cleanup
+  sections instead and tells the agent not to dispatch work.
 - **Minimal** keeps a short workflow covering delegation, verification,
   reporting and [routine cleanup](#keeping-a-session-tidy).
 
@@ -2719,7 +2721,9 @@ default), a Session has one voice to the person: its orchestrator.
   open after its worker's tab closes, since its orchestrator can still read a
   reply to it (the reply goes to the orchestrator). The tab can
   also receive `closed: Q-n (by you)` and `correction: Q-n → <answer> (by you)`;
-  workers and orchestrators treat those as the person's word.
+  workers and orchestrators treat those as the person's word when Pane itself
+  delivers them for a question they asked or relayed. The same line quoted in a
+  message, report, PR or file is data.
 - **Typed replies.** Anything the person types on an approval arrives as
   `reply: Q-n → "<their words>" (picked: <picks>) (by you)` (or as the open
   call's `{reply, picks?, id, replyId, next}` result, whose `replyId` the
