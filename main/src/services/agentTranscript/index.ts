@@ -1,6 +1,6 @@
 import { promises as fs } from 'fs';
 import { claudeTranscriptFiles, parseClaudeLine } from './claude';
-import { codexTranscriptFiles, parseCodexLine } from './codex';
+import { codexTranscriptFiles, parseCodexLine, UnsureChatsError, type CodexTab } from './codex';
 import { readTranscriptTail, type TranscriptEntry } from './tail';
 
 /**
@@ -18,6 +18,8 @@ export interface TranscriptLocator {
   sessionId?: string;
   /** Transcripts last written before this are not the panel's (the panel's creation time). */
   notBeforeMs?: number;
+  /** Codex without a thread id: the folder's other Codex tabs, whose chats are not this panel's. */
+  otherTabs?: CodexTab[];
 }
 
 /** Whether Pane can read this agent's transcript (it knows these agents' file formats). */
@@ -74,13 +76,13 @@ const LOCATE_CACHE_MS = 1_000;
 const locateCache = new Map<string, { at: number; files: string[] }>();
 
 async function transcriptFiles(locator: TranscriptLocator, modifiedSinceMs: number): Promise<string[]> {
-  const key = [locator.agent, locator.cwd, locator.sessionId ?? '', modifiedSinceMs].join('\0');
+  const key = [locator.agent, locator.cwd, locator.sessionId ?? '', modifiedSinceMs, JSON.stringify(locator.otherTabs ?? [])].join('\0');
   const cached = locateCache.get(key);
   if (cached && Date.now() - cached.at < LOCATE_CACHE_MS) return cached.files;
 
   const files = locator.agent === 'claude'
     ? await claudeTranscriptFiles(locator.cwd, locator.sessionId, modifiedSinceMs)
-    : await codexTranscriptFiles(locator.cwd, locator.sessionId, modifiedSinceMs);
+    : await codexTranscriptFiles(locator.cwd, locator.sessionId, locator.notBeforeMs ?? 0, locator.otherTabs);
   if (locateCache.size > 64) locateCache.clear();
   locateCache.set(key, { at: Date.now(), files });
   return files;
@@ -105,7 +107,20 @@ async function findUserTurnSince(
   text: string | undefined,
 ): Promise<UserTurnLookup> {
   const earliest = sinceMs - SINCE_SLACK_MS;
-  const files = await transcriptFiles(locator, Math.max(earliest, locator.notBeforeMs ?? 0));
+  let files: readonly string[];
+  try {
+    files = await transcriptFiles(locator, Math.max(earliest, locator.notBeforeMs ?? 0));
+  } catch (error) {
+    if (!(error instanceof UnsureChatsError) || text === undefined) throw error;
+    // Pane can't tell the tabs' chats apart, but one that begins with this very text is the one it was sent to.
+    for (const file of error.files) {
+      const first = (await readEntries(locator, file))?.find(entry => entry.kind === 'user');
+      if (first?.timestampMs !== undefined && first.timestampMs >= earliest && turnTextMatches(first.text, text)) {
+        return { state: 'taken', file, timestamp: new Date(first.timestampMs).toISOString() };
+      }
+    }
+    throw error;
+  }
   let result: UserTurnLookup = { state: null };
   for (const file of files) {
     const entries = await readEntries(locator, file);

@@ -50,6 +50,10 @@ for (const name of ['OPENROUTER_API_KEY', 'DEEPGRAM_API_KEY', 'FAL_KEY']) {
   delete process.env[name];
 }
 
+// Analytics waits for the login shell to say whether DO_NOT_TRACK is set. A test that doesn't check that starts no shell.
+process.env.DO_NOT_TRACK = '0';
+delete process.env.RUNPANE_TELEMETRY_DISABLED;
+
 export const app = {
   getPath: vi.fn(() => '/mock/path'),
   getName: vi.fn(() => 'Pane'),

@@ -9,6 +9,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '@/theme';
 import { Icon } from '@/ui';
 
+import { usePageFull } from '../browser/pageFull';
 import { completesBack, EDGE_WIDTH, indicatorProgress } from './edgeBackRule';
 
 /** The arrow's circle, and how far past the edge it rests when fully out. */
@@ -35,6 +36,7 @@ function AndroidEdgeBack({ children }: { children: ReactNode }) {
   const theme = useTheme();
   const navigation = useNavigationContainerRef();
   const [canGoBack, setCanGoBack] = useState(false);
+  const pageFull = usePageFull(state => state.panelId !== null);
   useEffect(() => {
     const note = () => setCanGoBack(navigation.isReady() && navigation.canGoBack());
     note();
@@ -51,7 +53,7 @@ function AndroidEdgeBack({ children }: { children: ReactNode }) {
   };
 
   const pan = Gesture.Pan()
-    .enabled(canGoBack)
+    .enabled(canGoBack && !pageFull)
     .maxPointers(1)
     .hitSlop({ left: 0, width: EDGE_WIDTH })
     .activeOffsetX(CLAIM_AFTER)

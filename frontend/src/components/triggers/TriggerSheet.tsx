@@ -11,7 +11,7 @@ import { cn } from '../../utils/cn';
 import { isImeComposing } from '../../utils/ime';
 import { ChatComposerMenu } from '../chatTab/ChatComposerMenu';
 import { ComposerHighlight } from '../chatTab/ComposerHighlight';
-import { menuCommands } from '../chatTab/chatCommands';
+import { menuCommands } from '../../../../shared/chatCommands';
 import { preventComposerMenuEscape, useComposerMenu } from '../chatTab/useComposerMenu';
 import { SegmentedControl } from '../settings/SettingsControls';
 import { Button } from '../ui/Button';
@@ -20,7 +20,7 @@ import { Modal, ModalBody, ModalFooter, ModalHeader } from '../ui/Modal';
 import { Textarea } from '../ui/Textarea';
 import { RepeatPicker, useSchedulePreview } from './RepeatPicker';
 import { TriggerNext } from './TriggerMark';
-import { RUN_CLASS, deleteTrigger, forgetNewTriggerDraft, formatRunTime, newTriggerDraft, runTrigger, saveTrigger, setTriggerOn, usePlacedSession, useTriggerSheet, type TriggerPlace } from './triggerView';
+import { RUN_CLASS, deleteTrigger, forgetTriggerDraft, formatRunTime, runTrigger, saveTrigger, setTriggerOn, triggerDraft, usePlacedSession, useTriggerSheet, type TriggerPlace } from './triggerView';
 
 /** The message box grows with the text up to this, then scrolls. */
 const MESSAGE_MAX_HEIGHT = 240;
@@ -144,10 +144,12 @@ function TriggerForm({ session, place, trigger, onDone, onClose }: { session: Or
   /** The reading picked from the suggestions, or the trigger's own time until something is typed. */
   const [picked, setPicked] = useState<number | null>(trigger?.at ? Date.parse(trigger.at) : null);
   const [alternate, setAlternate] = useState(0);
-  // A new trigger's message stays when Esc or a click outside closes the sheet. Cancel drops it.
-  const [draft] = useState(() => trigger ? undefined : newTriggerDraft(place));
-  const [prompt, setShownPrompt] = useState(trigger?.prompt ?? draft?.prompt ?? '');
-  const setPrompt = (text: string) => { if (draft) draft.prompt = text; setShownPrompt(text); };
+  // The message stays when Esc or a click outside closes the sheet. Cancel drops it.
+  const [draft] = useState(() => triggerDraft(place, trigger));
+  /** The form opened on a rewrite that was left unsaved, not on the message the trigger sends. */
+  const [leftUnsaved] = useState(trigger !== undefined && draft.prompt !== draft.saved);
+  const [prompt, setShownPrompt] = useState(draft.prompt);
+  const setPrompt = (text: string) => { draft.prompt = text; setShownPrompt(text); };
   const [name, setName] = useState(trigger?.cron !== undefined || trigger?.name !== triggerNameFrom(trigger?.prompt ?? '') ? trigger?.name ?? '' : '');
   const [schedule, setSchedule] = useState(() => scheduleFromCron(trigger?.cron ?? '0 9 * * 1-5'));
   const [compact, setCompact] = useState(trigger?.compact === true);
@@ -166,7 +168,9 @@ function TriggerForm({ session, place, trigger, onDone, onClose }: { session: Or
   const readings = useMemo(() => typed.trim() ? readSessionWhen(typed, whenOptions) : [], [typed, whenOptions]);
   const suggestions = useMemo(() => sessionWhenSuggestions(whenOptions), [whenOptions]);
   const reading = readings[Math.min(alternate, readings.length - 1)];
-  const at = typed.trim() ? reading?.at ?? null : picked;
+  // A time that has passed sends nothing, so it has to be picked again; a run still waiting for its agent keeps its time.
+  const kept = picked !== null && (picked > now || trigger?.waiting) ? picked : null;
+  const at = typed.trim() ? reading?.at ?? null : kept;
 
   const cron = cronFromSchedule(schedule);
   const preview = useSchedulePreview(mode === 'repeats' ? cron : '0 9 * * *');
@@ -206,7 +210,7 @@ function TriggerForm({ session, place, trigger, onDone, onClose }: { session: Or
     setBusy(false);
     setError(failure);
     if (failure) return;
-    if (draft) forgetNewTriggerDraft(place);
+    forgetTriggerDraft(place, trigger);
     onDone();
   };
 
@@ -228,7 +232,7 @@ function TriggerForm({ session, place, trigger, onDone, onClose }: { session: Or
     <div className="flex flex-col gap-1.5">
       <label htmlFor="trigger-when" className="text-label font-medium text-text-primary">When</label>
       <Input ref={whenRef} id="trigger-when" value={typed} autoFocus={!trigger} fullWidth className="h-9"
-        placeholder={picked !== null ? sessionWhenExact(picked, now, zone()) : 'tomorrow, 4h, fri 2pm'}
+        placeholder={kept !== null ? sessionWhenExact(kept, now, zone()) : 'tomorrow, 4h, fri 2pm'}
         onChange={event => { setTyped(event.target.value); setAlternate(0); setError(null); }} onKeyDown={onWhenKey} />
       <div className="min-h-6 text-sm" aria-live="polite" data-testid="trigger-when-reading">
         {at !== null ? (
@@ -270,6 +274,12 @@ function TriggerForm({ session, place, trigger, onDone, onClose }: { session: Or
           onKeyDown={onMessageKey} />
         {composer.menu && <ChatComposerMenu id={composer.listId} menu={composer.menu} active={composer.active} onHover={composer.hover} onPick={composer.pick} />}
       </div>
+      {leftUnsaved && prompt !== draft.saved && (
+        <p className="flex gap-2 text-xs text-text-secondary">
+          Unsaved message from before.
+          <button type="button" className="text-text-primary hover:underline" onClick={() => { setPrompt(draft.saved); messageRef.current?.focus(); }}>Use the saved one</button>
+        </p>
+      )}
     </div>
   );
 
@@ -327,7 +337,7 @@ function TriggerForm({ session, place, trigger, onDone, onClose }: { session: Or
         )}
         {!confirmingDelete && (
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={() => { if (draft) forgetNewTriggerDraft(place); if (trigger?.cron !== undefined) onDone(); else onClose(); }}>Cancel</Button>
+            <Button size="sm" variant="secondary" onClick={() => { forgetTriggerDraft(place, trigger); if (trigger?.cron !== undefined) onDone(); else onClose(); }}>Cancel</Button>
             <Button size="sm" disabled={busy || (repeats && preview?.ok === false)} title={missing ?? undefined} onClick={() => void save()}>{trigger ? 'Save' : 'Schedule'}</Button>
           </div>
         )}

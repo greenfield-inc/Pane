@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AnalyticsManager } from './analyticsManager';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { AnalyticsEnvironment } from '../../../shared/types/analyticsEnvironment';
+import * as optOut from '../utils/environmentOptOut';
 
 const environment: AnalyticsEnvironment = {
   ci: true, ci_provider: 'github_actions', container: true, display: 'virtual',
@@ -35,6 +36,33 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   send.mockReset().mockResolvedValue(new Response());
+});
+
+describe('before the login shell has said whether DO_NOT_TRACK is set', () => {
+  it.each([['allows it', 'allowed', 3], ['says no', 'opted-out', 0]] as const)('sends nothing, and once the shell %s: %s', async (_name, answer, expected) => {
+    let state: ReturnType<typeof optOut.environmentOptOut> = 'asking';
+    let answered!: () => void;
+    const asked = new Promise<void>((resolve) => { answered = resolve; });
+    vi.spyOn(optOut, 'environmentOptOut').mockImplementation(() => state);
+    vi.spyOn(optOut, 'askEnvironmentOptOut').mockReturnValue(asked);
+    const { config, analytics } = setup();
+    config.isAnalyticsEnabled.mockImplementation(() => state === 'allowed');
+    try {
+      analytics.track('runpane_local_control_failed', { action: 'panels:input', status: 'failure' });
+      analytics.captureException(new Error('early'), 'main-uncaught');
+      analytics.startHeartbeat();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(send).not.toHaveBeenCalled();
+
+      state = answer;
+      answered();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(send).toHaveBeenCalledTimes(expected);
+    } finally {
+      analytics.stopHeartbeat();
+      vi.restoreAllMocks();
+    }
+  });
 });
 
 describe('app error telemetry', () => {

@@ -6,6 +6,7 @@ import * as os from 'os';
 import { failureDetails, FailureLimiter } from '../utils/failureTelemetry';
 import { isPackagedOnDefaultDirectory } from '../utils/appDirectory';
 import { analyticsEnvironment } from '../utils/analyticsEnvironment';
+import { askEnvironmentOptOut, environmentOptOut } from '../utils/environmentOptOut';
 import type { AnalyticsEnvironment } from '../../../shared/types/analyticsEnvironment';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 
@@ -39,10 +40,20 @@ export class AnalyticsManager extends EventEmitter {
     this.mainWindow = window;
   }
 
+  /** Holds what happens before the login shell has said whether anything may be sent; each send still checks isEnabled. */
+  private onceEnvironmentIsKnown(send: () => void): void {
+    if (environmentOptOut() === 'asking') void askEnvironmentOptOut().then(send);
+    else send();
+  }
+
   /**
    * Track an event by forwarding to renderer via IPC
    */
   track(eventName: string, properties?: Record<string, string | number | boolean | string[] | undefined>): void {
+    this.onceEnvironmentIsKnown(() => this.trackNow(eventName, properties));
+  }
+
+  private trackNow(eventName: string, properties?: Record<string, string | number | boolean | string[] | undefined>): void {
     if (!this.isEnabled()) return;
     if (eventName === 'runpane_local_control_failed') {
       // Avoid renderer SDK enrichment with URLs and account properties.
@@ -88,6 +99,10 @@ export class AnalyticsManager extends EventEmitter {
    * Never await this at a crash boundary: delivery during process exit is best effort.
    */
   captureException(cause: unknown, source: AppExceptionSource): void {
+    this.onceEnvironmentIsKnown(() => this.captureExceptionNow(cause, source));
+  }
+
+  private captureExceptionNow(cause: unknown, source: AppExceptionSource): void {
     try {
       if (!this.isEnabled()) return;
       const details = failureDetails(cause);
@@ -129,6 +144,7 @@ export class AnalyticsManager extends EventEmitter {
 
   private async sendHeartbeat(): Promise<void> {
     try {
+      if (environmentOptOut() === 'asking') await askEnvironmentOptOut();
       if (!this.isEnabled()) return;
       const installId = await this.configManager.getOrCreateAnalyticsInstallId();
       await this.postCapture('app_heartbeat', `install:${installId}`, {

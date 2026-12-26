@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ListeningPortsSnapshot } from '@shared/types/listeningPorts';
 
-import { browserPage, handOffSrc, htmlFromBase64, relayBrowserPage, reloadFile, splitAddress } from './browserPage';
+import { browserPage, handOffSrc, htmlFromBase64, onTailnet, openingSrc, relayBrowserPage, reloadFile, splitAddress } from './browserPage';
 
 const on: ListeningPortsSnapshot = {
   host: 'studio-mac',
@@ -14,6 +14,10 @@ const on: ListeningPortsSnapshot = {
   phone: { state: 'on', filesUrl: 'https://studio-mac.tail1.ts.net:44300' },
 };
 const off: ListeningPortsSnapshot = { ...on, phone: { state: 'off', reason: 'a password protects this computer' } };
+
+it('knows an address on a tailnet by its host, not by what else is in it', () => {
+  expect(['https://studio-mac.tail1.ts.net:44301/', 'https://example.com/?from=a.ts.net', 'https://a.ts.net.example.com/', 'no address'].map(onTailnet)).toEqual([true, false, false, false]);
+});
 
 describe('browserPage', () => {
   it('loads a dev server through its phone address, and opens the same address in Safari', () => {
@@ -124,6 +128,11 @@ describe('relayBrowserPage', () => {
       .toEqual({ kind: 'web', src: ticket, address: 'report.html' });
   });
 
+  it('opens a port the computer has not checked yet', () => {
+    const unasked: ListeningPortsSnapshot = { ...on, ports: [{ port: 9000, pid: 4, process: 'docker', group: 'other', kind: 'tcp', unasked: true }] };
+    expect(relayBrowserPage('http://localhost:9000/', { ports: unasked }, 'panel-1', 'Studio Mac', null)).toMatchObject({ kind: 'loading' });
+  });
+
   it('says nothing listens before asking for an address', () => {
     expect(relayBrowserPage('http://localhost:4000/', { ports: off }, 'panel-1', 'Studio Mac', null))
       .toMatchObject({ kind: 'refused', port: 4000 });
@@ -149,5 +158,23 @@ describe('handOffSrc', () => {
   it('opens the tab’s page when the view has left the computer’s name', () => {
     expect(handOffSrc(FRESH, preview, 'https://accounts.example.com/login')).toBe('https://p5173.abc.runpane.net/checkout?pane-ticket=T2&step=2');
     expect(handOffSrc(FRESH, preview, null)).toBe('https://p5173.abc.runpane.net/checkout?pane-ticket=T2&step=2');
+  });
+});
+
+describe('openingSrc', () => {
+  const tab = { tab: 'http://localhost:5173/checkout', reopenedAt: undefined };
+  const src = 'https://studio-mac.tail1.ts.net:44301/checkout';
+  const left = { ...tab, src, url: 'https://studio-mac.tail1.ts.net:44301/cart' };
+
+  it('opens a dev server at the page it was left on, unless its phone address changed since', () => {
+    expect(openingSrc(src, tab, left, null)).toBe(left.url);
+    expect(openingSrc('https://studio-mac.tail1.ts.net:44302/checkout', tab, left, null)).toBe('https://studio-mac.tail1.ts.net:44302/checkout');
+  });
+
+  it('opens a relay computer’s page where it was left, with the fresh one-time address', () => {
+    const preview = { ask: { port: 5173 }, address: 'localhost:5173/checkout', pathname: '/checkout', search: '', hash: '' };
+    const relay = { ticketUrl: 'https://p5173.abc.runpane.net/?pane-ticket=T2', preview };
+    const before = { ...left, src: 'https://p5173.abc.runpane.net/checkout?pane-ticket=T1', url: 'https://p5173.abc.runpane.net/cart' };
+    expect(openingSrc('https://p5173.abc.runpane.net/checkout?pane-ticket=T2', tab, before, relay)).toBe('https://p5173.abc.runpane.net/cart?pane-ticket=T2');
   });
 });

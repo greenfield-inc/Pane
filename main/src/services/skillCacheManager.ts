@@ -300,7 +300,9 @@ Auto-resume:
   the composer (\`delivery.state: "in-composer"\`), run \`runpane panels submit-composer --panel <panel-id> --yes --json\`
   once, and if it is still held after that, report to the user. If
   \`blocked.kind\` is \`composer-unknown\`, Pane found no composer and typed
-  nothing; read the screen and report to the user instead of retrying.
+  nothing; read the screen and report to the user instead of retrying. If it is
+  \`agent-prompt\`, the agent asks a question or shows a menu and Pane typed
+  nothing: get that answered first, then send the message again.
 - Run the whole sequence in one pass, so it finishes inside a short wake
   window.
 

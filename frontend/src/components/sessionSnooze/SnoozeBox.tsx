@@ -6,6 +6,7 @@ import { useConfigStore } from '../../stores/configStore';
 import { Modal } from '../ui/Modal';
 import { sessionTimerCall } from '../triggers/triggerView';
 import { cn } from '../../utils/cn';
+import { isImeComposing } from '../../utils/ime';
 
 /** The Session to snooze; `machineId` names its computer in All machines. */
 export interface SnoozeBoxRequest { sessionId: string; sessionName: string; machineId?: string }
@@ -75,6 +76,7 @@ function SnoozeForm({ request, onClose }: { request: SnoozeBoxRequest; onClose: 
   };
 
   const onTimeKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(event)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (readings.length === 0) return;
@@ -90,6 +92,7 @@ function SnoozeForm({ request, onClose }: { request: SnoozeBoxRequest; onClose: 
   };
 
   const onMessageKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(event)) return;
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       void submit(chosen);

@@ -50,6 +50,8 @@ export interface ChatTabRuntimeOptions {
 const AUTH_REQUIRED = RequestError.authRequired().code;
 /** ACP's JSON-RPC code for "resource not found": a load of a conversation the agent doesn't have. */
 const RESOURCE_NOT_FOUND = RequestError.resourceNotFound().code;
+/** ACP's JSON-RPC code for "invalid params": a mode the agent does not offer in this session. */
+const INVALID_PARAMS = RequestError.invalidParams().code;
 const terminalSignIn = boundary.object({ args: boundary.optional(boundary.array(boundary.string)), env: boundary.optional(boundary.record(boundary.string)) });
 const rpcError = boundary.object({ code: boundary.number, message: boundary.optional(boundary.string), data: boundary.optional(boundary.json) });
 
@@ -413,7 +415,8 @@ export class ChatTabRuntime {
   async setMode(modeId: string): Promise<void> {
     if (!this.sessionId) throw new PaneError('CHAT_NOT_READY', 'The conversation has not started yet. The mode was not set.', 'Wait for the tab to finish starting.');
     await this.bounded(this.agent().request(methods.agent.session.setMode, { sessionId: this.sessionId, modeId })).catch(error => {
-      throw chatFailure(error, { code: 'CHAT_MODE_REFUSED', next: 'Press Restart. If it fails again, check the profile\'s permission mode.' });
+      const unavailable = decodeOptionalBoundary(error, rpcError)?.code === INVALID_PARAMS;
+      throw chatFailure(error, { code: unavailable ? 'CHAT_MODE_UNAVAILABLE' : 'CHAT_MODE_REFUSED', next: 'Press Restart. If it fails again, check the profile\'s permission mode.' });
     });
     this.options.onState();
   }

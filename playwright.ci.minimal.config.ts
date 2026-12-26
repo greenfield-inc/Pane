@@ -77,6 +77,7 @@ const BROWSER_SPECS = [
   'panel-detail-parity.spec.ts',
   'pause.spec.ts',
   'pdf-document.spec.ts',
+  'phone-terminal-page.spec.ts',
   'profiles.spec.ts',
   'project-dashboard-refresh.spec.ts',
   'remote-errors.spec.ts',

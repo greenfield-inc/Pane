@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { dropRemoteConnection, openConnectedRemotePwa, reloadRemotePwa, restoreRemoteConnection } from './remotePwaMock';
+import { dropRemoteConnection, emitRemoteHostEvent, openConnectedRemotePwa, reloadRemotePwa, restoreRemoteConnection } from './remotePwaMock';
 
 // The Remote Pane PWA sidebar has Pinned, Sessions, Repositories and Archived
 // sections over the connected host's state.
@@ -79,6 +79,33 @@ test('a phone opens a Session by tapping its icon, not only its name', async ({ 
   await expect(page.getByRole('tab', { name: 'Claude', exact: true })).toHaveAttribute('aria-selected', 'true');
 });
 
+test('a phone shows that a Session has a question waiting, before and after its list opens', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openConnectedRemotePwa(page, { orchestrationSessionNames: ['Release prep', 'Billing'] });
+  await expect(page.getByRole('button', { name: 'Open remote panes', exact: true })).toBeVisible();
+
+  const asked = { id: 'q-1', ui: 'approve', title: 'Ship the release?', state: 'waiting', createdAt: 1 };
+  const session = { id: '__orchestration_session_mock-0__', name: 'Release prep', paneId: '__orchestration_session_mock-0__' };
+  const items = [
+    { ...asked, source: { name: 'Release prep', agent: 'Claude', session } },
+    // From a Pane in no Session: no Session's row shows it, so the button doesn't count it.
+    { ...asked, id: 'q-2', source: { name: 'docs', agent: 'Claude' } },
+  ];
+  await page.route('http://anim-pane.test/**', async route => {
+    if (route.request().postDataJSON()?.channel !== 'notify:remote-snapshot') { await route.fallback(); return; }
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ ok: true, result: { machine: 'studio', epoch: 'e-1', revision: 1, enabled: true, items, queue: items.map(item => item.id), hidden: [] } }),
+    });
+  });
+  await emitRemoteHostEvent(page, 'notify:shared-changed');
+
+  await page.getByRole('button', { name: 'Open remote panes, 1 approval waiting' }).click();
+  const sessions = page.getByRole('group', { name: 'Sessions' });
+  await expect(sessions.getByLabel('1 approval waiting')).toHaveCount(1);
+  await expect(sessions.getByRole('button', { name: 'Open Session Release prep' }).locator('xpath=..').getByLabel('1 approval waiting')).toBeVisible();
+});
+
 const archiveSession = async (page: Page, name: string) => {
   await page.getByRole('button', { name: `More actions for ${name}` }).click();
   await page.getByRole('menuitem', { name: 'Archive Session' }).click();
@@ -108,6 +135,24 @@ test('the Diff tab shows the branch\'s changes read-only, each file opening to i
   await expect(diff).toContainText('+const answer = 42;');
   await expect(diff).toContainText('-const answer = 41;');
   await expect(page.getByText('panels are visible in desktop Pane')).toHaveCount(0);
+
+  // The file is still open after a look at another tab.
+  await page.getByRole('tab', { name: 'claude', exact: true }).click();
+  await expect(diff).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Diff', exact: true }).click();
+  await expect(diff).toContainText('+const answer = 42;');
+});
+
+test('a phone\'s list of panes opens where it was scrolled to', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await openConnectedRemotePwa(page, { sessionNames: Array.from({ length: 30 }, (_, pane) => `pane-${pane}`) });
+  const row = page.getByRole('dialog').getByRole('button', { name: /pane-25/ }).first();
+  await page.getByRole('button', { name: 'Open remote panes' }).click();
+  await row.scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'Close remote panes' }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open remote panes' }).click();
+  await expect(row).toBeInViewport();
 });
 
 test('archiving a Session from its row menu asks first and can be undone from the toast', async ({ page }) => {
@@ -116,7 +161,7 @@ test('archiving a Session from its row menu asks first and can be undone from th
   await page.getByRole('button', { name: 'Open remote panes' }).click();
 
   // Dismissing the confirm keeps the Session.
-  page.once('dialog', dialog => { expect(dialog.message()).toBe('Archive Session "Release prep"?'); void dialog.dismiss(); });
+  page.once('dialog', dialog => { expect(dialog.message()).toBe('Archive Session "Release prep"? Its Panes are archived too, except ones with work in progress. Undo brings back only the Session.'); void dialog.dismiss(); });
   await archiveSession(page, 'Release prep');
   await expect(page.getByRole('group', { name: 'Sessions' }).getByRole('button', { name: 'Open Session Release prep' })).toBeVisible();
 

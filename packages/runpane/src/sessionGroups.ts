@@ -192,6 +192,8 @@ function output(parsed: ParsedArgs, json: GroupOutput, text: () => void): number
   return 0;
 }
 
+const GROUPS_OFF_NOTE = 'Pane does not show it yet, because Session Groups is off. Turn it on in Settings › Advanced › Experimental › Session Groups.';
+
 /** `runpane groups <verb>`. */
 export async function runGroups(parsed: ParsedArgs): Promise<number> {
   const verb = parsed.command.split(' ')[1];
@@ -214,7 +216,10 @@ export async function runGroups(parsed: ParsedArgs): Promise<number> {
     }
     case 'create': {
       const group = await call(parsed, 'session-groups:create', [groupInput(parsed)], groupSchema);
-      return output(parsed, { group, message: `Made Session Group ${group.name}.` }, () => console.log(`Made Session Group ${group.name} (${group.id}).`));
+      // The group is made either way, so a Pane that can't say whether the switch is on adds nothing.
+      const shown = await call(parsed, 'session-groups:enabled', [], boundary.boolean).catch(() => true);
+      const hidden = shown ? '' : ` ${GROUPS_OFF_NOTE}`;
+      return output(parsed, { group, message: `Made Session Group ${group.name}.${hidden}` }, () => console.log(`Made Session Group ${group.name} (${group.id}).${hidden}`));
     }
     case 'edit': {
       const [name] = words(parsed, 1, '<group>');

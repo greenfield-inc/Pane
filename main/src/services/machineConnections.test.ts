@@ -108,6 +108,24 @@ describe('MachineConnections', () => {
     expect(machines.machineState('studio-mac')).toBeDefined();
   });
 
+  it('waits up to 2 seconds for a command on its way before it closes the connections', async () => {
+    for (const answers of [true, false]) {
+      const { machines, client, connect } = setup(['build-box']);
+      connect('build-box');
+      let answer = () => {};
+      client('build-box').invoke.mockReturnValue(new Promise(resolve => { answer = () => resolve({ success: true }); }));
+      void machines.run('build-box', { type: 'notify', command: { type: 'close', id: 'q1' } });
+      void machines.stop();
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(client('build-box').disconnect).not.toHaveBeenCalled();
+
+      if (answers) answer();
+      await vi.advanceTimersByTimeAsync(answers ? 0 : 1);
+      expect(client('build-box').disconnect).toHaveBeenCalledOnce();
+      answer();
+    }
+  });
+
   it('never forwards terminal output', () => {
     const { events, client } = setup(['build-box']);
     events.length = 0;
