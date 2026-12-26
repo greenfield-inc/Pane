@@ -895,8 +895,6 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:get-or-create-main-repo', async (projectId: number) => {
     try {
-      console.log('[IPC] sessions:get-or-create-main-repo handler called with projectId:', projectId);
-
       // Get or create the main repo session
       const session = await sessionManager.getOrCreateMainRepoSession(projectId);
 
@@ -1857,8 +1855,6 @@ export function registerSessionHandlers(
   // Session statistics handler
   commandRegistry.register('sessions:get-statistics', async (sessionId: string) => {
     try {
-      console.log('[IPC] sessions:get-statistics called for sessionId:', sessionId);
-      
       // Get session details
       const session = await sessionManager.getSession(sessionId);
       if (!session) {

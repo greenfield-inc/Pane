@@ -61,18 +61,15 @@ export function registerScriptHandlers(
 
         // Stop the script based on its type
         if (runningScript.type === 'session') {
-          console.log('[Script] Stopping session script via logs panel');
           // Find and stop the logs panel for this session
           const sessionScriptId = decodeBoundary(runningScript.id, boundary.string);
           const panels = await panelManager.getPanelsForSession(sessionScriptId);
           const logsPanel = panels?.find((p: { type: string }) => p.type === 'logs');
           if (logsPanel) {
-            console.log('[Script] Found logs panel, stopping:', logsPanel.id);
             await logsManager.stopScript(logsPanel.id);
           }
           // Ensure tracker is updated
           scriptExecutionTracker.stop('session', runningScript.id);
-          console.log('[Script] Session script stopped and tracker updated');
         } else if (runningScript.type === 'project') {
           // Stop project script through logs panel
           if (runningScript.sessionId) {

@@ -51,10 +51,7 @@ const mcpStorage: Record<string, string | undefined> = {};
 interface PtyLike {
   readonly pid: number;
   write(data: string | Buffer): void | Promise<void>;
-  resize(columns: number, rows: number): void | Promise<void>;
   kill(signal?: string): void | Promise<void>;
-  pause(): void | Promise<void>;
-  resume(): void | Promise<void>;
   onData(listener: (data: string) => void): { dispose(): void };
   onExit(listener: (event: { exitCode: number; signal?: number }) => void): { dispose(): void };
 }
@@ -863,19 +860,10 @@ export class ClaudeCodeManager extends EventEmitter {
       write(data: string | Buffer): Promise<void> {
         return handle.write(Buffer.isBuffer(data) ? data.toString('utf8') : data);
       },
-      resize(columns: number, rowsValue: number): Promise<void> {
-        return handle.resize(columns, rowsValue);
-      },
       kill(signal?: string): Promise<void> {
         // SAFETY: PtyLike callers use Node signal names; this adapter merely
         // narrows the legacy string signature for the typed ptyHost handle.
         return handle.kill(signal as NodeJS.Signals | undefined);
-      },
-      pause(): Promise<void> {
-        return handle.pause();
-      },
-      resume(): Promise<void> {
-        return handle.resume();
       },
       onData(listener: (data: string) => void) {
         return handle.onData(listener);
@@ -993,39 +981,12 @@ export class ClaudeCodeManager extends EventEmitter {
         if (jsonMessage.session_id) {
           console.log(`[ClaudeCodeManager] Claude session ID detected: ${jsonMessage.session_id} for panel ${panelId}`);
         }
-
-        if (jsonMessage.tools && Array.isArray(jsonMessage.tools)) {
-          const hasSlashCommandTool = jsonMessage.tools.includes('SlashCommand');
-          console.log(`[slash-debug] SlashCommand tool ${hasSlashCommandTool ? 'IS' : 'IS NOT'} available in this session`);
-        }
-
-        if (jsonMessage.slash_commands) {
-          const slashCommands = jsonMessage.slash_commands;
-          console.log(`[slash-debug] Claude Code initialized with slash commands:`, slashCommands);
-          console.log(`[slash-debug] Available commands: ${Array.isArray(slashCommands) ? slashCommands.join(', ') : 'none'}`);
-        }
       }
 
       // INTERACTIVE MODE: Detect response completion (ready for next input)
       if (jsonMessage.type === 'result') {
         this.emit('ready-for-input', { panelId, sessionId });
         console.log(`[ClaudeCodeManager] Response complete (result message) for panel ${panelId}`);
-      }
-
-      // Check for SlashCommand tool usage in assistant messages
-      if (jsonMessage.type === 'assistant' && jsonMessage.message?.content) {
-        const content = jsonMessage.message.content;
-        if (Array.isArray(content)) {
-          const slashCommandTools = content.filter((item: { type?: string; name?: string; input?: { command?: string } }) =>
-            item.type === 'tool_use' && item.name === 'SlashCommand'
-          );
-
-          slashCommandTools.forEach((tool: { input?: { command?: string } }) => {
-            const command = tool.input?.command || 'unknown';
-            console.log(`[slash-debug] Detected SlashCommand in assistant message: ${command}`);
-            console.log(`[slash-debug] Full tool data:`, JSON.stringify(tool, null, 2));
-          });
-        }
       }
     } catch {
       // If not valid JSON, treat as regular output

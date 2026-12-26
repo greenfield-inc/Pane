@@ -896,7 +896,6 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const { logsManager } = await import('../services/panels/logPanel/logsManager');
   logsManager.setAnalyticsManager(analyticsManager);
 
-  gitStatusManager.startPolling();
   sessionPrMonitor.start();
   // Loops became Session triggers: each loop not yet moved becomes one, once, and a card in Approvals
   // says where, at each start until the person clicks Got it.

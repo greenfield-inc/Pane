@@ -8,9 +8,8 @@ The tool panel system consists of several key components:
 
 1. **Panel Manager** (`main/src/services/panelManager.ts`): Central coordinator for panel lifecycle management
 2. **Terminal Panel Manager** (`main/src/services/terminalPanelManager.ts`): Specialized handler for terminal panel processes
-3. **Panel Event Bus** (`main/src/services/panelEventBus.ts`): Event communication system between panels
-4. **Panel Store** (`frontend/src/stores/panelStore.ts`): Frontend state management with Zustand
-5. **Panel Components**: React components for rendering different panel types
+3. **Panel Store** (`frontend/src/stores/panelStore.ts`): Frontend state management with Zustand
+4. **Panel Components**: React components for rendering different panel types
 
 ## Key Implementation Principles
 
@@ -111,15 +110,12 @@ The tool panel system supports 11 panel types (`ToolPanelType` in `shared/types/
 
 Each panel type has specific capabilities defined in `PANEL_CAPABILITIES`:
 
-- **requiresProcess**: Whether panel needs background process (terminal, logs)
 - **singleton**: Only one instance per session (diff, logs, dashboard, setup-tasks)
 - **permanent**: Cannot be closed by user (diff, dashboard, setup-tasks)
 - **canAppearInProjects**: Available in project view (all except diff and browser)
 - **canAppearInWorktrees**: Available in worktree sessions (all except dashboard, setup-tasks)
-- **canEmit**: Events this panel can produce
-- **canConsume**: Events this panel listens to
 
-Example: Diff panels are singleton + permanent + worktree-only, consuming `files:changed` and `terminal:command_executed` events to auto-refresh.
+Example: Diff panels are singleton + permanent + worktree-only.
 
 ### Named custom commands
 

@@ -594,17 +594,6 @@ function acquireSingleInstanceLock(): boolean {
 // falls through to the legacy in-main `pty.spawn` path.
 let ptyHostSupervisor: PtyHostSupervisor | null = null;
 
-/**
- * Getter for the ptyHost supervisor. Managers route spawn/write/resize/kill
- * through this when `configManager.getUsePtyHost()` returns true and the
- * supervisor fork succeeded. Returns null when the setting is off OR when
- * fork failed — callers must handle the null case and fall back to the
- * legacy `pty.spawn` path.
- */
-export function getPtyHostSupervisor(): PtyHostSupervisor | null {
-  return ptyHostSupervisor;
-}
-
 // Store app start time for session duration tracking
 let appStartTime: number;
 
@@ -645,11 +634,6 @@ if (!launchHeadlessDaemon && !launchRemoteSetup) {
 
   // Migrate data directory from ~/.foozol to ~/.pane (one-time migration for existing users)
   migrateDataDirectory();
-}
-
-// Install Devtron in development
-if (isDevelopment) {
-  // Devtron can be installed manually in DevTools console with: require('devtron').install()
 }
 
 /**
@@ -2203,8 +2187,6 @@ if (launchRemoteSetup) {
 
     console.log(`[Main] Graceful shutdown: found ${interruptedPanels.size} session(s) with interrupted terminals`);
 
-    console.log(`[Main] Graceful shutdown: marked ${interruptedPanels.size} session${interruptedPanels.size !== 1 ? 's' : ''} as interrupted`);
-
     // After terminal states are saved, so slow devices never cost agents their resume: device_run
     // jobs stop, the devices Pane booted shut down (here and on linked Macs), then the device helpers
     // stop; devices the person booted keep running.
@@ -2302,9 +2284,4 @@ if (launchRemoteSetup) {
     app.exit(0);
   }
   });
-}
-
-// Export getter function for mainWindow
-export function getMainWindow(): BrowserWindow | null {
-  return mainWindow;
 }

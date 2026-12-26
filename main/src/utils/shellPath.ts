@@ -73,7 +73,6 @@ interface ShellPathProbePlan {
 
 function getProbePlan(): ShellPathProbePlan {
   if (process.platform === 'win32') {
-    console.log('Getting Windows PATH using cmd.exe');
     return {
       probes: [{ command: 'echo %PATH%', options: { timeout: 5000, shell: windowsCommandShell() } }],
       // Also try to get PATH from PowerShell for more complete results
@@ -94,9 +93,6 @@ function getProbePlan(): ShellPathProbePlan {
     ? `${shell} -c 'echo $PATH'`  // Fast non-interactive mode for Linux
     : `${shell} -l -i -c 'echo $PATH'`;  // Keep login shell for macOS
   const loginTimeout = isLinux ? 3000 : 10000;  // Shorter timeout for Linux
-
-  console.log(`[ShellPath] Unix/Linux PATH detection - Shell: ${shell}, isLinux: ${isLinux}`);
-  console.log(`[ShellPath] Shell command: ${shellCommand}`);
 
   // For packaged apps, ALWAYS use login shell to get the user's real PATH
   const isPackaged = process.env.NODE_ENV === 'production' || 'pkg' in process || app?.isPackaged;
@@ -236,24 +232,14 @@ async function probeShellPath(plan: ShellPathProbePlan): Promise<string> {
   return shellPath;
 }
 
-function logDetectionStart(): void {
-  console.log('[ShellPath] Starting PATH detection...');
-  console.log(`[ShellPath] Platform: ${process.platform}`);
-  console.log(`[ShellPath] Current process PATH: ${process.env.PATH ? process.env.PATH.substring(0, 200) + '...' : 'not set'}`);
-  console.log(`[ShellPath] Shell environment: ${process.env.SHELL || 'not set'}`);
-  console.log(`[ShellPath] Home directory: ${os.homedir()}`);
-}
-
 /**
  * Get the user's shell PATH by executing their shell. Blocks on the first call
  * unless warmShellPath() has already filled the cache.
  */
 export function getShellPath(): string {
   if (cachedPath) {
-    console.log('[ShellPath] Using cached PATH');
     return cachedPath;
   }
-  logDetectionStart();
   try {
     return cacheShellPath(probeShellPathSync(getProbePlan()));
   } catch (error) {
@@ -272,7 +258,6 @@ export async function warmShellPath(): Promise<void> {
   if (pendingWarmup) return pendingWarmup;
   const generation = pathGeneration;
   const warmup = (async () => {
-    logDetectionStart();
     try {
       const shellPath = await probeShellPath(getProbePlan());
       // Cache invalidation while probing must not restore the old PATH.
@@ -307,7 +292,6 @@ function cacheShellPath(shellPath: string): string {
   
   // Combine with current process PATH to ensure we don't lose anything
   const currentPath = process.env.PATH || '';
-  console.log(`[ShellPath] Current process PATH has ${currentPath.split(pathSep).length} entries`);
   
   const additionalPaths: string[] = [];
   const isLinux = process.platform === 'linux';
@@ -410,11 +394,6 @@ function cacheShellPath(shellPath: string): string {
   ]);
   
   cachedPath = Array.from(combinedPaths).filter(p => p).join(pathSep);
-  const pathEntries = cachedPath.split(pathSep);
-  console.log(`[ShellPath] Final combined PATH has ${pathEntries.length} entries`);
-  console.log(`[ShellPath] Added ${additionalPaths.length} additional paths`);
-  console.log(`[ShellPath] First few PATH entries: ${pathEntries.slice(0, 5).join(', ')}`);
-  console.log(`[ShellPath] PATH loading completed successfully`);
   
   return cachedPath;
 }
@@ -520,14 +499,11 @@ export function windowsExecutableNames(executable: string, pathext: string | und
  * Find an executable in the shell PATH
  */
 export function findExecutableInPath(executable: string): string | null {
-  console.log(`[ShellPath] Finding executable: ${executable}`);
   const shellPath = getShellPath();
   const pathSep = getPathSeparator();
   const paths = shellPath.split(pathSep);
   const isWindows = process.platform === 'win32';
-  
-  console.log(`[ShellPath] Searching in ${paths.length} PATH directories`);
-  
+
   // On Windows, try the launchable PATHEXT extensions before the bare name, as cmd.exe does: npm
   // installs an extensionless sh script beside npm.cmd, and Node cannot start that script.
   const executableNames = isWindows
@@ -543,7 +519,6 @@ export function findExecutableInPath(executable: string): string | null {
         // A file check: a `test -x` shell per PATH directory blocked the main process
         // on every agent start. Windows has no execute bit.
         fs.accessSync(fullPath, isWindows ? fs.constants.F_OK : fs.constants.X_OK);
-        console.log(`[ShellPath] Found executable at: ${fullPath}`);
         return fullPath;
       } catch {
         // Not found in this directory

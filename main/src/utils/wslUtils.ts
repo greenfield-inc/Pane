@@ -82,10 +82,6 @@ export function parseWSLPath(windowsPath: string): WSLPathInfo | null {
   };
 }
 
-export function isWSLUNCPath(pathStr: string): boolean {
-  return parseWSLPath(pathStr) !== null;
-}
-
 /**
  * Convert a Linux path back to a Windows UNC path for fs module access.
  * Example: linuxToUNCPath('/home/user/project', 'Ubuntu')
@@ -239,10 +235,6 @@ export function getWSLContextFromProject(project: {
  */
 export async function bumpWSLInotifyLimits(distros: string[]): Promise<void> {
   if (process.platform !== 'win32' || distros.length === 0) return;
-
-  const { execFile } = await import('child_process');
-  const { promisify } = await import('util');
-  const execFileAsync = promisify(execFile);
 
   const unique = [...new Set(distros)];
   await Promise.allSettled(

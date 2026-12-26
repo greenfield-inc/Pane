@@ -231,15 +231,6 @@ export class GitStatusManager extends EventEmitter {
   }
   
   /**
-   * Start git status manager (initializes file watching)
-   */
-  startPolling(): void {
-    // File watching is started per-session in setActiveSession
-    // This method is kept for backward compatibility
-    this.gitLogger.logPollStart(1);
-  }
-
-  /**
    * Stop git status manager
    */
   stopPolling(): void {
@@ -368,7 +359,6 @@ export class GitStatusManager extends EventEmitter {
     // Check cache first
     const cached = this.cache[sessionId];
     if (cached && Date.now() - cached.lastChecked < this.CACHE_TTL_MS) {
-      this.gitLogger.logSessionFetch(sessionId, true);
       return cached.status;
     }
 
@@ -896,47 +886,6 @@ export class GitStatusManager extends EventEmitter {
   }
 
   /**
-   * Refresh git status for all active sessions (called manually, not on a timer)
-   */
-  async refreshAllSessions(): Promise<void> {
-    try {
-      const sessions = await this.sessionManager.getAllSessions();
-      const activeSessions = sessions.filter(s => 
-        !s.archived && s.status !== 'error' && s.worktreePath
-      );
-
-      this.gitLogger.logPollStart(activeSessions.length);
-      
-      // Immediately show loading for all sessions so user sees refresh happening
-      activeSessions.forEach(session => {
-        this.emitThrottled(session.id, 'loading');
-      });
-
-      // Process sessions with concurrent limiting
-      let successCount = 0;
-      let errorCount = 0;
-      
-      const results = await Promise.allSettled(
-        activeSessions.map(session => 
-          this.executeWithLimit(() => this.refreshSessionGitStatus(session.id, false)) // false = not user initiated
-        )
-      );
-      
-      results.forEach((result) => {
-        if (result.status === 'fulfilled' && result.value) {
-          successCount++;
-        } else {
-          errorCount++;
-        }
-      });
-      
-      this.gitLogger.logPollComplete(successCount, errorCount);
-    } catch (error) {
-      this.logger?.error('[GitStatus] Critical error during refresh:', error instanceof Error ? error : new Error(String(error)));
-    }
-  }
-
-  /**
    * Cancel git status operations for a session
    */
   cancelSessionGitStatus(sessionId: string): void {
@@ -1034,8 +983,6 @@ export class GitStatusManager extends EventEmitter {
       if (abortController.signal.aborted) {
         return null;
       }
-      
-      this.gitLogger.logSessionFetch(sessionId, false);
 
       const ctx = this.sessionManager.getProjectContext(sessionId);
       if (!ctx) {
@@ -1150,7 +1097,6 @@ export class GitStatusManager extends EventEmitter {
       
       // Check if this was a cancellation
       if (abortController.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
-        this.gitLogger.logSessionFetch(sessionId, true); // cancelled
         return null;
       }
       
@@ -1262,20 +1208,6 @@ export class GitStatusManager extends EventEmitter {
     // L3: stop the file watcher for this session. No-op for
     // non-active sessions (they never had a watcher started).
     this.fileWatcher.stopWatching(sessionId);
-  }
-
-  /**
-   * Clear all cached status
-   */
-  clearAllCache(): void {
-    this.cache = {};
-    this.prEnrichmentTimers.forEach(timer => clearTimeout(timer));
-    this.prEnrichmentTimers.clear();
-    try {
-      this.databaseService?.clearSessionGitStatusCache();
-    } catch (error) {
-      this.logger?.error('[GitStatus] Failed to clear persisted status cache:', error instanceof Error ? error : new Error(String(error)));
-    }
   }
 
   /**

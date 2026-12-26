@@ -933,17 +933,6 @@ export class SessionManager extends EventEmitter {
     }));
   }
 
-  getSessionOutputsForPanel(panelId: string, limit?: number): SessionOutput[] {
-    const dbOutputs = this.db.getSessionOutputsForPanel(panelId, limit);
-    return dbOutputs.map(dbOutput => ({
-      sessionId: dbOutput.session_id,
-      panelId: dbOutput.panel_id,
-      type: normalizeDbOutputType(dbOutput.type),
-      data: (dbOutput.type === 'json' || dbOutput.type === 'error') ? JSON.parse(dbOutput.data) : dbOutput.data,
-      timestamp: new Date(dbOutput.timestamp)
-    }));
-  }
-
   getArchiveProcessPids(id: string): number[] {
     return this.terminalSessionManager.getArchiveProcessPids(id);
   }
@@ -1005,18 +994,6 @@ export class SessionManager extends EventEmitter {
     }
 
     this.updateSession(id, { status: 'stopped' });
-  }
-
-  setSessionPid(id: string, pid: number): void {
-    this.db.updateSession(id, { pid });
-    const session = this.activeSessions.get(id);
-    if (session) {
-      session.pid = pid;
-    }
-  }
-
-  setSessionExitCode(id: string, exitCode: number): void {
-    this.db.updateSession(id, { exit_code: exitCode });
   }
 
   addConversationMessage(id: string, messageType: 'user' | 'assistant', content: string): void {
@@ -1250,15 +1227,7 @@ export class SessionManager extends EventEmitter {
       // Get current output count to use as index
       const outputCount = this.db.getSessionOutputCount(id);
       this.db.addPromptMarker(id, userMessage, outputCount);
-      
-      // Emit event for the Claude Code manager to handle
-      this.emit('conversation-continue', { sessionId: id, message: userMessage });
     });
-  }
-
-  clearConversation(id: string): void {
-    this.db.clearConversationMessages(id);
-    this.db.clearSessionOutputs(id);
   }
 
   /** Drops a Pane from memory only; its saved rows stay (a move back sets an archived Pane aside). */
@@ -1333,10 +1302,6 @@ export class SessionManager extends EventEmitter {
     return this.db.getExecutionDiffs(sessionId);
   }
 
-  getExecutionDiff(id: number): ExecutionDiff | undefined {
-    return this.db.getExecutionDiff(id);
-  }
-
   getNextExecutionSequence(sessionId: string): number {
     return this.db.getNextExecutionSequence(sessionId);
   }
@@ -1348,18 +1313,6 @@ export class SessionManager extends EventEmitter {
       if (project?.run_script) {
         // Split by newlines to get array of commands
         return project.run_script.split('\n').filter(cmd => cmd.trim());
-      }
-    }
-    return null;
-  }
-
-  getProjectBuildScript(sessionId: string): string[] | null {
-    const dbSession = this.getDbSession(sessionId);
-    if (dbSession?.project_id) {
-      const project = this.getProjectById(dbSession.project_id);
-      if (project?.build_script) {
-        // Split by newlines to get array of commands
-        return project.build_script.split('\n').filter(cmd => cmd.trim());
       }
     }
     return null;
@@ -1546,14 +1499,6 @@ export class SessionManager extends EventEmitter {
       }
       throw error;
     }
-  }
-
-  async closeTerminalSession(sessionId: string): Promise<void> {
-    await this.terminalSessionManager.closeTerminalSession(sessionId);
-  }
-
-  hasTerminalSession(sessionId: string): boolean {
-    return this.terminalSessionManager.hasSession(sessionId);
   }
 
   resizeTerminal(sessionId: string, cols: number, rows: number): void {

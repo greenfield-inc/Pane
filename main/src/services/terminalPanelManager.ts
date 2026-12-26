@@ -34,7 +34,6 @@ import { databaseService } from './database';
 import { paneScratchDirectory } from './paneScratch';
 import { ProjectEnvService } from './projectEnvVars';
 import { ShellDetector } from '../utils/shellDetector';
-import type { AnalyticsManager } from './analyticsManager';
 import { getWSLShellSpawn, buildWSLENV, WSLContext } from '../utils/wslUtils';
 import { getGitAttributionEnv } from '../utils/attribution';
 import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
@@ -683,8 +682,6 @@ export class TerminalPanelManager extends EventEmitter {
   private stopForgetting: (() => void) | undefined;
   /** The size and owner each terminal's screens were last told. */
   private readonly announcedSizes = new Map<string, TerminalSizeEvent>();
-  private readonly MAX_SCROLLBACK_LINES = 10000;
-  private analyticsManager: AnalyticsManager | null = null;
 
   // Spawn concurrency limiter — prevents CPU spikes when many terminals init at once
   private activeSpawns = 0;
@@ -1707,10 +1704,6 @@ export class TerminalPanelManager extends EventEmitter {
     console.log(`[TerminalPanelManager] Captured ${agentType ?? (firstLineOnly ? 'Agent Farm' : 'reported')} session id for panel ${terminal.panelId}: ${agentSessionId}`);
   }
 
-  setAnalyticsManager(analyticsManager: AnalyticsManager): void {
-    this.analyticsManager = analyticsManager;
-  }
-
   private sendRendererEvent(channel: string, ...args: PaneEventArgument[]): void {
     getPaneEventSink().send(channel, ...args);
   }
@@ -2007,10 +2000,6 @@ export class TerminalPanelManager extends EventEmitter {
     this.settleTerminalSize(panelId);
   }
 
-  clearVisibilityViewer(viewerId: string): void {
-    this.clearVisibilityViewers((candidate) => candidate === this.normalizeVisibilityViewerId(viewerId));
-  }
-
   clearVisibilityViewersByPrefix(prefix: string): void {
     this.clearVisibilityViewers((candidate) => this.visibilityViewerMatchesPrefix(candidate, prefix));
     for (const panelId of this.sizeOwners.goneByPrefix(prefix)) this.settleTerminalSize(panelId);
@@ -2159,11 +2148,6 @@ export class TerminalPanelManager extends EventEmitter {
     if (process.platform !== 'win32' || !terminal || terminal.destroying || terminal.launchCommandWrittenAt === undefined) return false;
     return Date.now() - terminal.launchCommandWrittenAt >= LAUNCH_EXIT_GRACE_MS
       && endsAtShellPrompt(terminal.screenEmulator?.state.screenText ?? '') && this.isShellBackAtPrompt(terminal);
-  }
-
-  /** The command line Pane last launched in a live panel's shell; undefined when none is live. */
-  launchedCommand(panelId: string): string | undefined {
-    return this.terminals.get(panelId)?.launchedCommand;
   }
 
   /**

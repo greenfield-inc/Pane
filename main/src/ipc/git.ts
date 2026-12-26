@@ -6,7 +6,6 @@ import type { AppServices } from './types';
 import type { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { commitGitMessage } from '../utils/gitCommit';
 import { getPaneEventSink } from '../core/runtime';
-import { panelEventBus } from '../services/panelEventBus';
 import { PanelEventType, PanelEvent } from '../../../shared/types/panels';
 import type { Session } from '../types/session';
 import type { GitCommit, GitGraphCommit } from '../services/gitDiffManager';
@@ -146,11 +145,7 @@ export function registerGitHandlers(
         timestamp: new Date().toISOString()
       };
       
-      // Emit the event once to the panel event bus
-      // All Claude panels that have subscribed will receive it
-      panelEventBus.emitPanelEvent(event);
-
-      // Also forward to renderer so UI components listening for window 'panel:event' receive it
+      // Forward to renderer so UI components listening for window 'panel:event' receive it
       try {
         getPaneEventSink().send('panel:event', event);
       } catch (ipcError) {

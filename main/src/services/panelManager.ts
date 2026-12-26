@@ -5,7 +5,6 @@ import { ToolPanel, CreatePanelRequest, PanelEventType, PanelActivationRequest, 
 import { getPaneEventSink, getPaneWebviewContextMap } from '../core/runtime';
 import { databaseService } from './database';
 import { splitPanelBufferState } from '../database/panelBuffers';
-import { panelEventBus } from './panelEventBus';
 import { withLock } from '../utils/mutex';
 import type { AnalyticsManager } from './analyticsManager';
 import type { PaneEventArgument } from '../core/eventSink';
@@ -314,9 +313,6 @@ class PanelManager {
       const now = new Date();
       const lifetimeSeconds = Math.floor((now.getTime() - createdAt.getTime()) / 1000);
 
-      // Clean up event subscriptions
-      panelEventBus.unsubscribePanel(panelId);
-
       // If this was the active panel, activate another one
       const activePanelId = databaseService.getActivePanel(panel.sessionId)?.id;
       if (activePanelId === panelId) {
@@ -622,10 +618,7 @@ class PanelManager {
       timestamp: new Date().toISOString()
     };
     
-    // Emit through event bus
-    panelEventBus.emitPanelEvent(event);
-    
-    // Also emit to frontend via IPC
+    // Emit to frontend via IPC
     this.sendRendererEvent('panel:event', event);
   }
   
@@ -653,9 +646,6 @@ class PanelManager {
     const panels = this.getPanelsForSession(sessionId);
 
     for (const panel of panels) {
-      // Unsubscribe from events
-      panelEventBus.unsubscribePanel(panel.id);
-
       // Remove from cache
       this.panels.delete(panel.id);
     }
@@ -668,8 +658,7 @@ class PanelManager {
   }
 
   /**
-   * Archive-safe cleanup. Clears in-memory state and unsubscribes
-   * panelEventBus. Does NOT hard-delete DB rows (archive keeps DB rows alive).
+   * Archive-safe cleanup. Clears in-memory state. Does NOT hard-delete DB rows (archive keeps DB rows alive).
    * Also sweeps webviewContextMap for any entries owned by this session.
    */
   async cleanupSessionPanelsInMemory(sessionId: string): Promise<void> {
@@ -685,16 +674,7 @@ class PanelManager {
     //    will not cache them.
     const panelsForSession = this.getPanelsForSession(sessionId);
 
-    // 3. Unsubscribe panelEventBus for each panel.
-    for (const panel of panelsForSession) {
-      try {
-        panelEventBus.unsubscribePanel(panel.id);
-      } catch (err) {
-        console.error(`[PanelManager] unsubscribePanel failed for ${panel.id}`, err);
-      }
-    }
-
-    // 4. Drop any in-memory panels Map entries that survived from
+    // 3. Drop any in-memory panels Map entries that survived from
     //    before the archive (e.g. created while the session was
     //    active). Keyed by panel.id, not sessionId.
     for (const panel of panelsForSession) {

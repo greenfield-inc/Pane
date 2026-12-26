@@ -363,8 +363,6 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
    * `missed`, the page did not take it, and the window's next report asks again, up to FILL_TRIES.
    */
   const filledTabs = new Map<string, { key: string; tries: number; missed: boolean }>();
-  /** Tabs the person took over with the chip: they hold them until Hand to agent. */
-  const chipHeld = new Set<string>();
   /** How each live page was last set up for its watchers, so a report that changes nothing touches nothing. */
   const applied = new Map<number, string>();
 
@@ -745,8 +743,6 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
 
   /** The person pressed Take over or Hand to agent in the tab's chip, on the screen `viewerId`. */
   async function setDriverFromChip(tabId: string, who: 'person' | 'agent', viewerId: string | undefined): Promise<void> {
-    if (who === 'person') chipHeld.add(tabId);
-    else chipHeld.delete(tabId);
     clearTimeout(touchTimers.get(tabId));
     touchTimers.delete(tabId);
     const page = host.page(tabId);

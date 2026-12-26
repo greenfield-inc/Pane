@@ -63,14 +63,8 @@ interface WatchedSession {
   lastStatusSnapshot?: string; // last `git status --porcelain` output
   watcherErrorLogged: boolean; // rate-limits the fallback warn
   nonFatalErrorLogged?: boolean; // rate-limits log-only watcher errors (separate from the degrade warn)
-  lastModified: number;
   pendingRefresh: boolean;
   pollInFlight?: boolean;
-}
-
-interface GitFileWatcherStats {
-  totalWatched: number;
-  sessionsNeedingRefresh: number;
 }
 
 /**
@@ -202,7 +196,6 @@ export class GitFileWatcher extends EventEmitter {
           gitWatcher,
           selfHealTimer: this.startSelfHeal(sessionId),
           watcherErrorLogged: false,
-          lastModified: Date.now(),
           pendingRefresh: false,
         });
 
@@ -284,7 +277,6 @@ export class GitFileWatcher extends EventEmitter {
         gitWatcher,
         selfHealTimer: this.startSelfHeal(sessionId),
         watcherErrorLogged: false,
-        lastModified: Date.now(),
         pendingRefresh: false,
       });
 
@@ -424,7 +416,6 @@ export class GitFileWatcher extends EventEmitter {
       mode: 'wsl',
       wslWatcher: child,
       watcherErrorLogged: false,
-      lastModified: Date.now(),
       pendingRefresh: false,
     });
 
@@ -484,8 +475,6 @@ export class GitFileWatcher extends EventEmitter {
     if (!session) return;
     if (!/(^|[\\/])\.git[\\/]/u.test(filename)) this.noteChangedFile(sessionId, filename || null);
 
-    // Update last modified time
-    session.lastModified = Date.now();
     session.pendingRefresh = true;
 
     // Debounce the refresh to batch rapid changes
@@ -709,7 +698,6 @@ export class GitFileWatcher extends EventEmitter {
       pollTimer,
       watcherErrorLogged: true,
       lastStatusSnapshot: undefined,
-      lastModified: session?.lastModified ?? Date.now(),
       pendingRefresh: false,
     });
     // Seed the baseline NOW (pollStatusSnapshot only records, never emits, when
@@ -803,23 +791,6 @@ export class GitFileWatcher extends EventEmitter {
       );
       return undefined;
     }
-  }
-
-  /**
-   * Get statistics about watched sessions
-   */
-  getStats(): GitFileWatcherStats {
-    let sessionsNeedingRefresh = 0;
-    for (const session of this.watchedSessions.values()) {
-      if (session.pendingRefresh) {
-        sessionsNeedingRefresh++;
-      }
-    }
-
-    return {
-      totalWatched: this.watchedSessions.size,
-      sessionsNeedingRefresh,
-    };
   }
 }
 
