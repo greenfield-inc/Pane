@@ -39,7 +39,7 @@ export function SavedSessionView({ organization, session, match, onProblem, onDe
     const answer = await readSaved(window.electronAPI?.paneCloud?.session({ organization, session: session.id }));
     if ('problem' in answer) { fail(answer.problem); return; }
     // Whoever led it comes first.
-    setDetail({ ...answer.data, conversations: answer.data.conversations.toSorted((first, second) => Number(first.kind === 'worker') - Number(second.kind === 'worker')) });
+    setDetail({ ...answer.data, conversations: [...answer.data.conversations].sort((first, second) => Number(first.kind === 'worker') - Number(second.kind === 'worker')) });
   }, [organization, session.id, fail]);
   useEffect(() => { void read(); }, [read]);
 
