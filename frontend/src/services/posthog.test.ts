@@ -105,6 +105,29 @@ describe('$create_alias payloads', () => {
   });
 });
 
+describe('events captured before Pane knows whether it may send any', () => {
+  it.each([
+    ['go out once the answer is yes', true, ['onboarding_started']],
+    ['are thrown away when it is no, also if analytics is turned on later', false, []],
+  ])('%s', async (_name, allowed, expected) => {
+    vi.resetModules();
+    const fresh = await import('./posthog');
+    const sent: string[] = [];
+    vi.spyOn(fresh.posthog, 'capture').mockImplementation((event) => {
+      sent.push(event);
+      return undefined;
+    });
+
+    fresh.capture('onboarding_started');
+    expect(sent).toEqual([]);
+
+    fresh.initPostHog({ enabled: allowed }, { flushPendingEvents: false });
+    if (!allowed) fresh.initPostHog({ enabled: true }, { flushPendingEvents: false });
+    fresh.flushPendingEvents();
+    expect(sent.filter((event) => event === 'onboarding_started')).toEqual(expected);
+  });
+});
+
 describe('environment tags', () => {
   const tags = {
     ci: true, ci_provider: 'github_actions', container: true, display: 'virtual' as const,

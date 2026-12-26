@@ -5,6 +5,7 @@ import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSess
 
 import { sessionKey } from '@/features/approvals/approvals';
 import { sessionWaiting } from '@/features/home/statusBoard';
+import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 
 import { buildAllMachinesList, feedsAnswered, recentlyOpened, sinceLabel, type MachineFeed } from './allMachinesList';
 
@@ -74,6 +75,13 @@ describe('buildAllMachinesList', () => {
     expect(fromStudio?.type === 'pane' && fromStudio.pane).toMatchObject({ repository: 'acme-web', session: { name: 'Spring sale launch' }, status: 'blocked' });
     const fromBuild = recent.find(row => row.key === 'profile-build:pane:pane-1');
     expect(fromBuild?.type === 'pane' && fromBuild.pane).toMatchObject({ repository: 'infra', status: 'blocked' });
+  });
+
+  it('names the tab whose agent waits, on its Pane\'s row and on its permission request', () => {
+    const statuses = { agentStatus: { shell: 'working', chat: 'blocked' }, agentStatusSession: { shell: 'pane-1', chat: 'pane-1' }, agentType: {}, unseen: {} } satisfies AgentStatusSnapshot;
+    const { waiting, recent } = buildAllMachinesList([{ ...build, snapshot: { ...build.snapshot!, statuses } }], '');
+    expect(recent.map(row => row.type === 'pane' && row.pane.waitingTab)).toEqual(['chat']);
+    expect(waiting.map(row => row.type === 'permission' && row.waitingTab)).toEqual([false, 'chat']);
   });
 
   it('searches every machine\'s rows, its machine name included', () => {

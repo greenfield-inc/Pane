@@ -73,7 +73,7 @@ async function main(): Promise<void> {
     if (gesture.type === 'foreground') display.invalidate();
     if (gesture.type !== 'audio') console.info(`[ambient] gesture ${gesture.type}`);
     app.handle(gesture);
-  }, () => display.lastWriteAt);
+  }, display);
   bridge.onEvenHubEvent((event) => input.handle(event));
   display.onPage = (page) => console.info(`[ambient] page ${page.boxes.map((box) => (box.kind === 'list' ? box.items.join(' | ') : box.kind === 'text' ? box.lines.join(' / ') : `[logo ${box.key}]`)).join(' ‖ ')}`);
 

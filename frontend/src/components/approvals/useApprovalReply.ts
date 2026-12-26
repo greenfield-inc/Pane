@@ -24,8 +24,8 @@ export interface ApprovalReply {
   finishDictation: () => boolean;
   /** The answer as it stands now, and how to clear what was sent once it is accepted. */
   read: () => { answer: NotifyAnswer | null; sent: ApprovalDraft };
-  /** Whether the draft was still what was sent, and so is gone. */
-  clear: (sent: ApprovalDraft) => boolean;
+  /** Whether the draft was still what was sent, and so is gone. `text` is the reply as it went, when files were added to it. */
+  clear: (sent: ApprovalDraft, text?: string) => boolean;
 }
 
 /** The person's unsent reply to a card, the same on every screen that shows it. */
@@ -54,7 +54,7 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
       const going = standingPicks(item, sent);
       return { answer: answerOf(item, going, sent.text), sent };
     },
-    clear: (sent) => clearSentDraft(card, sent),
+    clear: (sent, text) => clearSentDraft(card, sent, text),
   };
 }
 

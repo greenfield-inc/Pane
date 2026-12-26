@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { chatTurns, waitingToolIds } from '@shared/chatTabPresentation';
-import { answerLine, paneApprovalLine } from '@shared/notifyTabLines';
+import { answerLine } from '@shared/notifyTabLines';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
+import { paneApprovalLine } from './approvalLines';
 import { chatRows, splitFencedBlocks, whileLive } from './chatRows';
 
 const messages: AgentChatMessage[] = [
@@ -27,6 +28,9 @@ describe('phone chat rows', () => {
     expect(folded1).toMatchObject({ open: false, running: false });
     const opened = chatRows(turns, { open: new Set([turns[0].id]) });
     expect(opened.map(row => row.kind)).toEqual(['user', 'fold', 'steps', 'steps', 'text']);
+    // A step opens on its own, by its row.
+    const step = opened[3].key;
+    expect(chatRows(turns, { open: new Set([turns[0].id, step]) }).filter(row => row.kind === 'steps' && row.open).map(row => row.key)).toEqual([step]);
     // D-182: a finished response copies as the agent's text only, not its activity lines.
     const copy = opened.at(-1);
     expect(copy?.kind === 'text' && copy.copy).toBe('Three rebased cleanly.');
@@ -175,12 +179,12 @@ describe("Pane's own lines about an approval", () => {
   // SAFETY: only the fields paneApprovalLine reads.
   const item = { id: 'a1', title: 'Refresh the help pages?', answerSummary: 'Yes', answeredBy: { by: 'person' }, state: 'answered', source: { panelId: 'p' } } as unknown as NotifyItem;
   const line = answerLine(item);
-  const paneLine = (text: string) => paneApprovalLine(text, 'p', [item]) !== undefined;
+  const paneLine = (text: string) => paneApprovalLine(text, 'p', [item]);
   const say = (text: string) => chatRows(chatTurns([{ id: 'u1', role: 'user', parts: [{ type: 'text', text }] }], { running: false }), { open: new Set(), paneLine })[0];
 
   it('shows an answer as a quiet line, not as the person\'s message', () => {
     expect(line).toBe('answer: "Refresh the help pages?" → Yes [id a1] (by you)');
-    expect(say(line)).toMatchObject({ kind: 'pane', text: line });
+    expect(say(line)).toMatchObject({ kind: 'pane', text: line, said: { lead: 'You answered', title: item.title, words: 'Yes', itemId: 'a1' } });
   });
 
   it('keeps what the person typed, even shaped like one', () => {
@@ -190,9 +194,16 @@ describe("Pane's own lines about an approval", () => {
 
   it('turns the line quiet once the approvals are read', () => {
     const turns = chatTurns([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: line }] }], { running: false });
-    expect(chatRows(turns, { open: new Set(), paneLine: () => false })[0].kind).toBe('user');
+    expect(chatRows(turns, { open: new Set(), paneLine: () => undefined })[0].kind).toBe('user');
     expect(chatRows(turns, { open: new Set(), paneLine })[0].kind).toBe('pane');
   });
+});
+
+it('says in words that Pane told the agent there is news, and keeps the same words from the person', () => {
+  const say = (id: string) => chatRows(chatTurns([{ id, role: 'user', parts: [{ type: 'text', text: '[From Pane] New events: run runpane next' }] }], { running: false }), { open: new Set(), agent: 'Claude' })[0];
+  expect(say('user:pane:1')).toMatchObject({ kind: 'news', text: 'told Claude there\'s news' });
+  expect(say('user:2:7')).toMatchObject({ kind: 'news' });
+  expect(say('user:5a1e')).toMatchObject({ kind: 'user' });
 });
 
 describe('files in the chat', () => {

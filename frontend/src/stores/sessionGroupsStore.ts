@@ -145,6 +145,13 @@ export function useChosenGroupId(): string | null {
   return on ? chosen : null;
 }
 
+/** Whether a Session's menu offers Move to group: Session Groups is on and there is a group. */
+export function useOffersGroups(): boolean {
+  const on = useConfigStore(state => isSessionGroupsEnabled(state.config));
+  const any = useSessionGroupsStore(state => state.groups.length > 0);
+  return on && any;
+}
+
 /** The same, read once outside React. */
 export function chosenGroupIdNow(): string | null {
   return isSessionGroupsEnabled(useConfigStore.getState().config) ? useSessionGroupsStore.getState().chosenGroupId : null;

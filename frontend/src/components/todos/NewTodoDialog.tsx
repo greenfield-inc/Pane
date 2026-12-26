@@ -13,6 +13,7 @@ import { THIS_MACHINE_LABEL, useTodosStore, type CreatedTodo } from '../../store
 import { showActionError } from '../../stores/errorStore';
 import { visibleAgentPresets } from '../../utils/agentPresets';
 import { cn } from '../../utils/cn';
+import { isImeComposing } from '../../utils/ime';
 import { isMac } from '../../utils/platformUtils';
 import type { Project } from '../../types/project';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
@@ -155,6 +156,7 @@ export function NewTodoDialog({ onClose, onCreated }: NewTodoDialogProps) {
   };
 
   const onLineKey = (event: KeyboardEvent<HTMLInputElement>, line: DraftLine) => {
+    if (isImeComposing(event)) return;
     if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       if (line.text.trim()) addLine(line.kind, line.id);
@@ -291,7 +293,7 @@ export function NewTodoDialog({ onClose, onCreated }: NewTodoDialogProps) {
               ref={titleRef}
               value={title}
               onChange={event => setTitle(event.target.value)}
-              onKeyDown={event => { if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) { event.preventDefault(); summaryRef.current?.focus(); } }}
+              onKeyDown={event => { if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !isImeComposing(event)) { event.preventDefault(); summaryRef.current?.focus(); } }}
               placeholder="To-do title"
               aria-label="Title"
               autoComplete="off"

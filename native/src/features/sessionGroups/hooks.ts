@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { create } from 'zustand';
 
-import type { OrchestrationSessionListResult } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionListResult, OrchestrationSessionSummary } from '@shared/types/orchestrationSession';
 import { SESSION_GROUP_CHANNELS, SESSION_GROUPS_CHANGED_EVENT, type SessionGroup } from '@shared/types/sessionGroups';
 
 import { useDaemonEvent, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
@@ -63,7 +63,7 @@ export function useAssignGroup() {
   const assign = useInvokeMutation<[{ sessionIds: string[]; group: string | null }]>(SESSION_GROUP_CHANNELS.assign, { invalidates: [LIST] });
   return async (sessionId: string, groupId: string | null) => {
     await queryClient.cancelQueries({ queryKey: listKey });
-    queryClient.setQueryData<OrchestrationSessionListResult>(listKey, list => list && {
+    queryClient.setQueryData<OrchestrationSessionListResult<OrchestrationSessionSummary>>(listKey, list => list && {
       ...list,
       sessions: list.sessions.map(session => session.id === sessionId ? { ...session, groupId: groupId ?? undefined } : session),
     });

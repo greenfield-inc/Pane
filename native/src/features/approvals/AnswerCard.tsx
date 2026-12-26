@@ -7,25 +7,24 @@ import type { NotifyItem } from '@shared/types/notify';
 import { useDaemon } from '@/daemon';
 import { Focusable } from '@/features/controller/Focusable';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
-import { ReplyStatusLines, RevisionLines } from '@/features/notify/QuestionForm';
-import { useApprovalReply } from '@/features/notify/replyDrafts';
+import { ReplyStatusLines } from '@/features/notify/QuestionForm';
+import { carried, useApprovalReply } from '@/features/notify/replyDrafts';
 import { RowTouch } from '@/features/panes/RowTouch';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
-import { monoFontFamily, useTheme, withAlpha } from '@/theme';
+import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { answersInPlace, approvalCount, LEFT_LINE, placedQuestions, recommendedPicks, sendLabel, stillToAnswer, takesReply, type PlacedQuestion } from './answerInPlace';
+import { answersInPlace, approvalCount, LEFT_LINE, placedQuestions, recommendedPicks, sendState, stillToAnswer, takesReply, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
+import { AddComment, ApprovalConversation } from './ApprovalConversation';
 import { CloseWithMessage, TrashButton, useClosing } from './CloseWithMessage';
 import { isWithAgent } from './approvals';
+import { OptionRow } from './OptionRow';
 import { useReplyUploads } from './ReplyUploads';
 import { useCardVoice, usePicksWithWords } from './ReplyVoice';
 import { openSessionApproval } from './SessionApprovalsPill';
 import { useGuardedPress } from './tapGuard';
 import { useSendAnswer } from './useSendAnswer';
-
-/** Fixed-height controls stop growing here; questions and options grow with the person's text size. */
-const MAX_TEXT_SCALE = 1.5;
 
 const DISABLED_OPACITY = 0.4;
 
@@ -83,8 +82,8 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
             <Icon ios="chevron.right" android="chevron_right" size={13} color={colors.accentText} />
           </Pressable>
         ) : null}
-        <RevisionLines item={item} />
-        <ReplyStatusLines item={item} />
+        {inPlace ? null : <ApprovalConversation item={item} latest />}
+        {item.readyAgain ? null : <ReplyStatusLines item={item} />}
       </View>
       {body}
       </Pressable>
@@ -121,7 +120,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   /** Sends the draft as it is now, dictated words included, or says which question it still lacks. */
   const deliver = () => {
     const { sent } = reply.read();
-    const left = stillToAnswer(item, placedQuestions(item, standingPicks(item, sent), sent));
+    const left = stillToAnswer(item, placedQuestions(item, standingPicks(item, carried(item, sent)), sent), sent.text);
     if (!left) return answer.send();
     // The question itself says so, above its options; a toast would cover some of them.
     AccessibilityInfo.announceForAccessibility(left.message);
@@ -137,13 +136,14 @@ function AnswerForm({ item }: { item: NotifyItem }) {
     );
   }
   const questions = placedQuestions(item, reply.picks, reply.draft);
-  const { title, ready } = sendLabel(questions, uploads.copying);
+  const { line, ready } = sendState(item, reply.picks, reply.text, uploads.copying);
   const replies = item.ui === 'ask' || takesReply(item);
+  const write = () => setTarget({ itemId: item.id, at: Math.max(0, questions.length - 1), box: 'reply' });
   const typed = item.ui === 'ask' && item.suggestions?.includes(reply.text) ? '' : reply.text.trim();
   const dictating = voice.phase !== 'idle';
   const typing = (box: string) => target?.itemId === item.id && target.box === box;
   // The composer shows the files of the box it is typing into.
-  const receipts = uploads.receipts.filter(receipt => !typing(receipt.target?.box ?? ''));
+  const receipts = uploads.receipts.filter(receipt => !typing(receipt.target.box));
   const pick = (question: PlacedQuestion, label: string, on: boolean) => {
     if (item.ui === 'ask') {
       reply.suggest(on ? '' : label);
@@ -170,32 +170,35 @@ function AnswerForm({ item }: { item: NotifyItem }) {
           {!question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`answer-left-${question.at}`} variant="footnote" tone="accent" style={styles.bold}>{LEFT_LINE}</Text> : null}
           <View accessibilityRole="radiogroup" accessibilityLabel={question.title ?? item.title} style={styles.options}>
             {question.options.map((option, index) => (
-              <OptionPill key={option.label} testID={`answer-option-${question.at}-${index}`} label={option.label} detail={option.detail} recommended={option.recommended} on={option.on} disabled={answer.busy} onPress={() => pick(question, option.label, option.on)} />
+              <OptionRow key={option.label} testID={`answer-option-${question.at}-${index}`} approval={item.id} choice={option} on={option.on} last={index === question.options.length - 1} disabled={answer.sending} onPress={() => pick(question, option.label, option.on)} />
             ))}
           </View>
-          {question.pickedDetail ? <Text testID={`answer-detail-${question.at}`} selectable variant="footnote" tone="muted">{question.pickedDetail}</Text> : null}
         </View>
       ))}
-      {replies ? (
-        <View style={[styles.section, rule]}>
-          <OptionPill
+      {replies && !item.takesComments ? (
+        <View style={[styles.reply, rule]}>
+          <OptionRow
             testID={`answer-reply-${item.id}`}
-            label={typed ? `“${typed}”` : item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'}
-            detail="Opens the composer"
+            approval={item.id}
+            choice={{ label: typed ? `“${typed}”` : item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it' }}
             own
-            on={Boolean(typed)}
-            typing={typing('reply')}
-            disabled={answer.busy}
-            onPress={() => setTarget({ itemId: item.id, at: Math.max(0, questions.length - 1), box: 'reply' })}
+            on={Boolean(typed) || typing('reply')}
+            last
+            disabled={answer.sending}
+            onPress={write}
           />
         </View>
       ) : null}
+      <View style={styles.conversation}>
+        <ApprovalConversation item={item} add={replies && item.takesComments ? <AddComment testID={`answer-comment-${item.id}`} item={item} draft={typed} open={typing('reply')} disabled={answer.sending} onPress={write} /> : undefined} />
+      </View>
       <View style={styles.send}>
         <UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {live ? (
           <PillButton
             testID={`answer-send-${item.id}`}
-            title={title}
+            title={item.takesComments ? 'Submit' : 'Send'}
+            under={line}
             primary={ready && reply.canSend}
             quiet={!ready}
             hint={!ready && !dictating ? 'Shows the question left to answer' : undefined}
@@ -214,60 +217,22 @@ function OfflineLine({ machine }: { machine: string }) {
   return <Text testID="answer-offline" variant="subhead" tone="muted">{`You can answer when ${machine} is back online.`}</Text>;
 }
 
-/** One option as a pill: a tap picks it, or takes the pick back. `own` is the card's reply box. */
-function OptionPill({ label, detail, recommended = false, on, own = false, typing = false, disabled, onPress, testID }: {
-  label: string;
-  detail?: string;
-  recommended?: boolean;
-  on: boolean;
-  own?: boolean;
-  typing?: boolean;
-  disabled: boolean;
-  onPress: () => void;
-  testID: string;
-}) {
-  const theme = useTheme();
-  const { colors } = theme;
-  const stacked = useStacked();
-  const press = useGuardedPress(onPress);
-  return (
-    <Focusable enabled={!disabled} onActivate={onPress}>
-      <Pressable
-        testID={testID}
-        accessibilityRole={own ? 'button' : 'radio'}
-        accessibilityLabel={own ? (on ? `Your reply: ${label}` : label) : recommended ? `${label}, recommended` : label}
-        accessibilityHint={detail}
-        accessibilityState={own ? { selected: on, disabled } : { checked: on, disabled }}
-        disabled={disabled}
-        {...press}
-        style={({ pressed }) => [styles.option, stacked && recommended && styles.wrap, {
-          borderColor: on || typing ? colors.accentText : colors.border,
-          backgroundColor: on ? withAlpha(colors.accent, 0.12) : pressed ? colors.surfacePressed : colors.background,
-        }]}
-      >
-        {own ? <Icon ios="pencil" android="edit" size={14} color={on ? colors.accentText : colors.textMuted} /> : on ? <Icon ios="checkmark" android="check" size={14} color={colors.accentText} /> : null}
-        <Text variant="callout" tone={on ? 'accent' : own ? 'muted' : 'primary'} numberOfLines={own ? 2 : undefined} style={styles.shrink}>{label}</Text>
-        {recommended ? <View style={[styles.tag, { backgroundColor: withAlpha(colors.success, 0.14) }]}><Text variant="caption" maxScale={MAX_TEXT_SCALE} style={{ color: colors.success }}>Recommended</Text></View> : null}
-      </Pressable>
-    </Focusable>
-  );
-}
-
 /** `quiet`: it can be pressed, but there is something to do first. */
-function PillButton({ title, hint, primary = false, quiet = false, disabled = false, busy = false, large = false, onPress, testID }: { title: string; hint?: string; primary?: boolean; quiet?: boolean; disabled?: boolean; busy?: boolean; large?: boolean; onPress: () => void; testID: string }) {
+function PillButton({ title, under, hint, primary = false, quiet = false, disabled = false, busy = false, large = false, onPress, testID }: { title: string; /** A line under it, which keeps its place while it is empty. */ under?: string; hint?: string; primary?: boolean; quiet?: boolean; disabled?: boolean; busy?: boolean; large?: boolean; onPress: () => void; testID: string }) {
   const { colors } = useTheme();
   const inactive = disabled || busy;
   const press = useGuardedPress(onPress);
   return (
     <View style={large ? styles.large : styles.button}>
       <Focusable enabled={!inactive} onActivate={onPress}>
-        <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={hint} accessibilityState={{ disabled: inactive, busy }} disabled={inactive} {...press}
+        <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={[title, under].filter(Boolean).join(', ')} accessibilityHint={hint} accessibilityState={{ disabled: inactive, busy }} disabled={inactive} {...press}
           style={({ pressed }) => [styles.pill, large && styles.largePill, { backgroundColor: primary ? colors.accent : colors.skeleton, opacity: disabled ? DISABLED_OPACITY : pressedOpacity(pressed) }]}>
           {/* The label keeps its place while the answer is on its way. */}
           <Text variant="callout" tone={primary ? 'onAccent' : quiet ? 'muted' : 'primary'} style={[styles.bold, styles.center, busy && styles.hidden]}>{title}</Text>
           {busy ? <ActivityIndicator style={StyleSheet.absoluteFill} color={primary ? colors.onAccent : colors.textMuted} /> : null}
         </Pressable>
       </Focusable>
+      {under === undefined ? null : <Text variant="footnote" tone="muted" numberOfLines={2} style={styles.under}>{under || ' '}</Text>}
     </View>
   );
 }
@@ -294,7 +259,6 @@ function AnsweredCard({ item, onOpen }: { item: NotifyItem; onOpen: () => void }
 const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
   shrink: { flexShrink: 1 },
-  wrap: { flexWrap: 'wrap' },
   bold: { fontWeight: '600' },
   center: { textAlign: 'center' },
   hidden: { opacity: 0 },
@@ -313,8 +277,10 @@ const styles = StyleSheet.create({
   largePill: { minHeight: 50, borderRadius: 25 },
   section: { paddingHorizontal: 14, paddingVertical: 12, gap: 8, borderTopWidth: StyleSheet.hairlineWidth },
   question: { fontSize: 15, fontWeight: '600' },
-  options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  option: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%', minHeight: 44, borderRadius: 22, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8 },
-  tag: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 },
+  // The rows run the card's full width.
+  options: { marginHorizontal: -14, marginBottom: -12 },
+  reply: { borderTopWidth: StyleSheet.hairlineWidth },
+  conversation: { paddingHorizontal: 14, paddingBottom: 12 },
+  under: { textAlign: 'center', marginTop: 5 },
   send: { paddingHorizontal: 14, paddingTop: 2, paddingBottom: 14, gap: 8 },
 });

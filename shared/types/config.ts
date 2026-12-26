@@ -34,6 +34,12 @@ export interface CustomCommand {
 
 type TerminalPowerMode = 'performance' | 'batterySaver';
 
+/**
+ * What the person's environment says about analytics. 'opted-out': DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED is set.
+ * 'asking': the login shell, which may set them, hasn't answered yet; 'unanswered': it never did. Only 'allowed' sends.
+ */
+export type EnvironmentOptOut = 'opted-out' | 'allowed' | 'asking' | 'unanswered';
+
 export interface AnalyticsIdentity {
   distinctId: string;
   // The desktop id stored before this launch, when one was stored.
@@ -60,6 +66,15 @@ export type HtmlFileOpenMode = 'preview' | 'source';
 
 /** Settings > General > When I quit Pane. */
 export type QuitBehavior = 'ask' | 'keep-running' | 'stop-agents';
+
+/** Why config.json can't be read now. */
+export interface SettingsFileProblem {
+  path: string;
+  /** The error text, such as where the JSON stops making sense. */
+  reason: string;
+  /** Pane has not read the file since it started, so it runs with default settings. */
+  neverRead: boolean;
+}
 
 /**
  * The settings both processes read: the renderer's whole view of the config.
@@ -220,11 +235,13 @@ export interface AppConfig {
   pinnedProfiles?: string[];
   // What a click on an .html file in Explorer opens: the browser preview (default when absent) or its source
   htmlFileOpenMode?: HtmlFileOpenMode;
+  // Set only on config sent to the renderer: config.json can't be read. Never saved.
+  settingsFileProblem?: SettingsFileProblem;
   // PostHog analytics settings
   analytics?: {
     enabled: boolean;
-    // Set only on config sent to the renderer: DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED turned analytics off. Never saved.
-    disabledByEnvironment?: boolean;
+    // Set only on config sent to the renderer: the environment holds analytics off. Never saved.
+    disabledByEnvironment?: Exclude<EnvironmentOptOut, 'allowed'>;
     posthogApiKey?: string;
     posthogHost?: string;
     installId?: string;

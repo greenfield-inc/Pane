@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -6,10 +5,11 @@ import { BOARD_STEP_LABEL, BOARD_WAITS_LABEL, boardActivity, boardDoneDetail, bo
 import { SESSION_BOARD_STEPS, type OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
 
 import { useDaemonEvent, useInvokeQuery } from '@/daemon';
+import { openOnce } from '@/features/app/openOnce';
 import { openSessionApproval } from '@/features/approvals/SessionApprovalsPill';
 import { sessionOpenApprovals } from '@/features/approvals/sessionApprovals';
 import { useSessionTodoScope } from '@/features/approvals/useSessionTodoScope';
-import { openOutside } from '@/features/links/openOutside';
+import { useOpenLink } from '@/features/links/LinkPane';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme, withAlpha } from '@/theme';
 import { Button, ErrorState, Icon, pressedOpacity, Skeleton, SkeletonSwap, Text } from '@/ui';
@@ -130,7 +130,7 @@ export function SessionOverviewTab({ sessionId }: { sessionId: string }) {
 }
 
 function openPane(target: BoardRow['opens']) {
-  if (target) router.push({ pathname: '/pane/[paneId]', params: target.panelId ? { paneId: target.paneId, panelId: target.panelId } : { paneId: target.paneId } });
+  if (target) openOnce({ pathname: '/pane/[paneId]', params: target.panelId ? { paneId: target.paneId, panelId: target.panelId } : { paneId: target.paneId } });
 }
 
 /** The current time, for "waited 12 min" labels. */
@@ -262,9 +262,10 @@ function Fold({ title, hint, children }: { title: string; hint?: string; childre
 
 function FoldLine({ text, note, link }: { text: string; note?: string; link?: string }) {
   const target = linkTarget(link);
+  const { openLink } = useOpenLink();
   const open = () => {
     if (target?.kind === 'pane') openPane(target);
-    else if (target) openOutside(target.url);
+    else if (target) openLink(target.url);
   };
   return (
     <Text variant="subhead" selectable={!target} accessibilityRole={target ? 'link' : undefined} tone={target ? 'accent' : 'primary'} onPress={target ? open : undefined}>

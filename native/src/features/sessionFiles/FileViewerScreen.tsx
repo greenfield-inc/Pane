@@ -1,5 +1,5 @@
 import * as Linking from 'expo-linking';
-import { router, Stack, useIsFocused } from 'expo-router';
+import { router, Stack, useIsFocused, useNavigationContainerRef } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { createContext, use, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { BackHandler, Platform, Pressable, StyleSheet, View } from 'react-native';
@@ -9,6 +9,7 @@ import type { RunpanePanelOpenRequest, RunpanePanelOpenResult } from '@shared/ty
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
+import { isHostLocalUrl } from '@shared/utils/browserUrl';
 
 import { useDaemon, useInvokeMutation, useReadOnlyHost } from '@/daemon';
 import { useTheme, viewerColors } from '@/theme';
@@ -16,6 +17,7 @@ import { ErrorState, Icon, pressedOpacity, Text, toastFailure } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
 import { showToast } from '@/ui/toast';
 
+import { nearestIs } from '../app/reopenScreen';
 import { goBack } from '../app/goBack';
 import { useOwnsBack } from '../app/backOwner';
 import { addToChatDraft } from '../chatTab/chatDraftAdditions';
@@ -31,6 +33,7 @@ import { useHeldVoice } from '../approvals/ReplyVoice';
 import { useVoiceReply, VoiceReplyExtras, VoiceReplyRow } from '../approvals/VoiceReply';
 import { BesideColumn } from '../layout/BesideColumn';
 import { useWideLayout } from '../layout/wideLayout';
+import { LinkPane } from '../links/LinkPane';
 import { useMachines } from '../machines/useMachines';
 import { useNotifyShared } from '../notify/hooks';
 import { useApprovalReply } from '../notify/replyDrafts';
@@ -133,6 +136,8 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
           <Text variant="headline" maxScale={MAX_TEXT_SCALE} numberOfLines={1} style={styles.text}>{shown?.label ?? ''}</Text>
           {shown ? <FactsText facts={viewerFacts(shown, now)} maxScale={MAX_TEXT_SCALE} style={styles.muted} /> : null}
         </View>
+        {/* Leaving full size to reach these would draw the page again from its top. */}
+        {shown && full ? <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} /> : null}
         {shown ? <Place at={at} files={files} onAt={show} /> : null}
       </View>
       </BesideColumn>
@@ -192,19 +197,26 @@ function VoiceActions({ item, full, children }: { item: NotifyItem; full: boolea
   );
 }
 
-function Actions({ file, sessionId, mic, onFull }: { file: SessionFile; sessionId: string | undefined; mic?: ReactNode; onFull: () => void }) {
+/** The actions of a file at full size: Share and Ask about it alone, small, in the bar at the top. */
+const InBar = createContext(false);
+
+/** What can be done with a file, in a row under it with Full size, or without `onFull` in the bar over one at full size. */
+function Actions({ file, sessionId, mic, onFull }: { file: SessionFile; sessionId: string | undefined; mic?: ReactNode; onFull?: () => void }) {
   const machine = useFileMachine(file);
   const { profile } = useDaemon();
   // The page's own read. The phone can't share a file it can't have; an agent can still read one that is only too large.
   const { data: read } = useDoc(docSource(file, machine, profile), file.path !== undefined && machine !== null);
   const missing = read?.kind === 'missing';
+  const share = missing ? null : <ShareAction file={file} />;
+  const ask = sessionId && (!missing || isTooLargeToSend(read)) ? <AskAction sessionId={sessionId} file={file} /> : null;
+  if (!onFull) return <InBar value>{share}{ask}</InBar>;
   return (
     <View style={styles.actions}>
       {mic}
-      {missing ? null : <ShareAction file={file} />}
+      {share}
       <OpenOnComputer file={file} />
       <OpenInBrowser url={file.url} />
-      {sessionId && (!missing || isTooLargeToSend(read)) ? <AskAction sessionId={sessionId} file={file} /> : null}
+      {ask}
       <Action testID="viewer-full" label="Full size" icon={{ ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full' }} onPress={onFull} />
     </View>
   );
@@ -237,7 +249,13 @@ export function FilePage({ file, open, near, offline, onZoomed, viewer }: { file
     return <Plain><StateScreen testID="viewer-elsewhere" icon={{ ios: 'desktopcomputer', android: 'desktop_windows' }} title={`It is on ${file.machine}`} message={machine ? `This page runs on ${file.machine}. Connect this phone to ${file.machine} to see it.` : `This phone isn’t paired with ${file.machine}. Pair it to see the file here, or open it in Pane there.`} /></Plain>;
   }
   if (file.path ? !near : !open) return <Plain><View style={styles.waiting}><Icon {...fileIcon(file)} size={40} color={colors.textMuted} /></View></Plain>;
-  if (file.path) return <Plain><FileDoc {...docSource(file, machine, profile)} offline={offline} onZoomed={onZoomed} viewer={viewer} /></Plain>;
+  if (file.path) {
+    return (
+      <LinkPane value={file.elsewhere ? { elsewhere: file.machine } : { paneId: file.paneId }}>
+        <Plain><FileDoc {...docSource(file, machine, profile)} offline={offline} onZoomed={onZoomed} viewer={viewer} /></Plain>
+      </LinkPane>
+    );
+  }
   return <Plain><UrlDoc url={file.url ?? ''} offline={offline} /></Plain>;
 }
 
@@ -272,9 +290,9 @@ function OpenOnComputer({ file }: { file: SessionFile }) {
   return <Action testID="viewer-open-on-computer" label={openOnLabel(os)} busy={opening.isPending} icon={{ ios: 'desktopcomputer', android: 'desktop_windows' }} onPress={open} />;
 }
 
-/** A web page or pull request in the phone's own browser, signed in as the person is there. */
+/** A web page or pull request in the phone's own browser, signed in as the person is there. A page on the computer isn't there. */
 function OpenInBrowser({ url }: { url: string | undefined }) {
-  if (!url) return null;
+  if (!url || isHostLocalUrl(url)) return null;
   return <Action testID="viewer-external" label="Open in the browser" icon={{ ios: 'arrow.up.right.square', android: 'open_in_new' }} onPress={() => void Linking.openURL(url).catch(() => toastFailure('Couldn’t open the link', 'No app on this phone opens it.'))} />;
 }
 
@@ -282,6 +300,7 @@ function OpenInBrowser({ url }: { url: string | undefined }) {
 function AskAction({ sessionId, file }: { sessionId: string; file: SessionFile }) {
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
+  const navigation = useNavigationContainerRef();
   const { data } = useSessionView(sessionId);
   if (readOnly || !data) return null;
   const { panel } = data;
@@ -289,7 +308,10 @@ function AskAction({ sessionId, file }: { sessionId: string; file: SessionFile }
     const text = askAbout(file);
     if (tabView(panel) === 'chat') addToChatDraft(panel.id, { text, images: [], focus: true });
     else composerDraftStore.update(draftKey(profile.id, panel.sessionId, panel.id), draft => insertAtSelection(draft, null, text).text);
-    router.dismissTo({ pathname: '/session/[sessionId]', params: { sessionId, panelId: panel.id } });
+    const session = { pathname: '/session/[sessionId]', params: { sessionId, panelId: panel.id } } as const;
+    // Over another Session (an alert's approval opens over it), going back to "the Session" would turn that one into this.
+    if (nearestIs(navigation.getRootState(), session) === false) router.push(session);
+    else router.dismissTo(session);
   };
   return <Action testID="viewer-ask" label="Ask about it" icon={{ ios: 'bubble.left', android: 'chat_bubble' }} onPress={ask} />;
 }
@@ -309,6 +331,7 @@ function Round({ testID, label, icon, size, onPress }: { testID: string; label: 
 function Action({ testID, label, icon, busy = false, onPress }: { testID: string; label: string; icon: Glyph; busy?: boolean; onPress: () => void }) {
   const live = use(ActionsLive);
   const press = () => { if (!busy && live) onPress(); };
+  if (use(InBar)) return <Round testID={testID} label={label} icon={icon} size={40} onPress={press} />;
   return (
     <Focusable onActivate={press} enabled={live} style={styles.actionSlot}>
       <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={press} style={({ pressed }) => [styles.action, { opacity: busy ? 0.5 : pressedOpacity(pressed) }]}>

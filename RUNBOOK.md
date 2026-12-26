@@ -342,11 +342,16 @@ cancelled, is skipped without a reason, or is missing from the workflow or
 from `CI result`'s needs fails it, and so does a `Code Quality` job the list
 does not name. Add a new job to `EXPECTED_JOBS` and to `CI result`'s needs in
 the same change, or to `REPORTED_ONLY_JOBS` with its reason for a job that
-reports without gating (Functional Smoke (stabilizing)); `scripts/ci-gate.test.mjs` (run by Type Check and Lint, and
+reports without gating (the Functional Smoke (stabilizing) lanes); `scripts/ci-gate.test.mjs` (run by Type Check and Lint, and
 by `node --test scripts/ci-gate.test.mjs` locally) checks they match the
 workflow. It is the only check a merge waits for; how
 to merge a pull request or a stack is in
 [CONTRIBUTING.md](CONTRIBUTING.md#merging).
+
+Main Process Tests give each shard about the same seconds of tests, from
+`main/src/test/testDurations.json`. When one shard runs much longer than the
+rest, record new times from a green run with
+`node scripts/record-main-test-durations.mjs --run=<run id>`.
 
 Every test file runs in a CI lane or is listed with its reason.
 `node scripts/ci-test-inventory.mjs check` (run by Type Check and Lint) reads
