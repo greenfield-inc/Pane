@@ -52,6 +52,10 @@ class FakeHost implements AgentMessageHost {
     if (this.typingGate) await this.typingGate;
     return result;
   }
+  getsEvents: ((sessionId: string) => boolean) | undefined;
+  /** Whether this computer can send to the one a Session moved to. */
+  reachable = true;
+  nameOf(move: { machine: string }): Promise<string | undefined> { return Promise.resolve(this.reachable ? move.machine : undefined); }
   log(): void { /* quiet */ }
 }
 
@@ -442,6 +446,77 @@ describe('AgentMessageService', () => {
       await service.flush();
       expect(service.show(1).replies[0]).toMatchObject({ state: 'delivered', undeliveredReason: null });
       expect(replyLines().map(entry => entry.panelId)).toEqual(['a2']);
+    });
+  });
+
+  describe('a Session that moved to another computer, whose copy stays here', () => {
+    const moveAway = () => {
+      host.add('a', 'the "Omni Chat" Session orchestrator', { sessionId: 's1', orchestrator: true, agent: false, moved: { state: 'moved', machine: 'studio-b', moveId: 'm', at: '2026-11-01T00:00:00.000Z' } });
+      host.orchestrators.set('s1', 'a');
+    };
+
+    it('refuses a reply to an older message at once, with the command that reaches the Session there', async () => {
+      service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+      moveAway();
+      await expect(service.reply({ to: 1, body: 'A', callerPanelId: 'b' })).rejects.toMatchObject({
+        message: 'M-1 came from the "Omni Chat" Session orchestrator, and its Session moved to studio-b, so the reply was not sent.',
+        next: 'Send it there: runpane workspace studio-b agents send --session s1 --no-expect-report --yes --text "…"',
+      });
+      expect(service.show(1).replies).toEqual([]);
+      host.reachable = false;
+      await expect(service.reply({ to: 1, body: 'A', callerPanelId: 'b' })).rejects.toMatchObject({ next: expect.stringContaining("can't reach studio-b") });
+    });
+
+    it("answers a worker's tab there by its tab", async () => {
+      host.add('w', 'Worker', { sessionId: 's1' });
+      service.beginMessage({ callerPanelId: 'w', receiverPanelId: 'b', body: 'Q' });
+      host.add('w', 'Worker', { sessionId: 's1', agent: false, moved: { state: 'moved', machine: 'studio-b', moveId: 'm', at: '2026-11-01T00:00:00.000Z' } });
+      await expect(service.reply({ to: 1, body: 'A', callerPanelId: 'b' })).rejects.toMatchObject({ next: expect.stringContaining('agents send --panel w ') });
+    });
+  });
+
+  describe('a queued reply that ends undelivered', () => {
+    /** M-1 from a to b, and b's reply M-2, held because a is busy; then a closes. */
+    const lose = async (callerPanelId?: string) => {
+      service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+      host.busy.add('a');
+      expect((await service.reply({ to: 1, body: 'A', callerPanelId })).delivery).toBe('queued');
+      host.panels.delete('a');
+      await service.flush();
+    };
+
+    it('tells its writer once, in its tab, with the id and the reason', async () => {
+      await lose('b');
+      for (let pass = 0; pass < 3; pass += 1) await service.flush();
+      expect(host.typed).toEqual([{ panelId: 'b', text: 'reply: M-2 → "Not delivered: your reply never reached the "Omni Chat" Session orchestrator (its tab closed). Pass it on another way." (from Pane) [M-3]' }]);
+    });
+
+    it('leaves it for the events of a Session that gets them', async () => {
+      host.getsEvents = sessionId => sessionId === 's2';
+      await lose('b');
+      await service.flush();
+      expect(host.typed).toEqual([]);
+      expect(service.show(3).message).toMatchObject({ kind: 'reply', replyTo: 'M-2', state: 'queued', sender: { name: 'Pane', panelId: null }, receiver: { sessionId: 's2', orchestrator: true } });
+    });
+
+    it('makes no notice for the person, for a notice that is lost too, or for a reply whose own command said so', async () => {
+      await lose();
+      expect(service.list()).toHaveLength(2);
+      host.add('shell', 'Terminal', { agent: false });
+      host.add('a', 'the "Omni Chat" Session orchestrator', { sessionId: 's1', orchestrator: true });
+      await service.reply({ to: 1, body: 'A', callerPanelId: 'shell' });
+      host.panels.delete('a');
+      await service.flush();
+      expect(service.list()).toHaveLength(3);
+      expect((await service.reply({ to: 1, body: 'A', callerPanelId: 'b' })).delivery).toBe('undelivered');
+      expect(service.list()).toHaveLength(4);
+    });
+
+    it('stops when the notice cannot be delivered either', async () => {
+      await lose('b');
+      host.panels.delete('b');
+      for (let pass = 0; pass < 3; pass += 1) await service.flush();
+      expect(service.list().map(({ ref, state }) => [ref, state])).toEqual([['M-3', 'undelivered'], ['M-2', 'undelivered'], ['M-1', 'answered']]);
     });
   });
 

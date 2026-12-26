@@ -41,7 +41,7 @@ const ROUTE_HEAD = /(?:Reply with|No reply is needed;) runpane reply (M-[0-9]+) 
 const ROUTE_END = /, who never sees your own chat\.\s*$/u;
 const REPLY_HEAD = /^reply: (M-[0-9]+) → "/u;
 const REPLY_FROM = '" (from ';
-const REPLY_END = /\) \[(M-[0-9]+); answer it with runpane reply M-[0-9]+ "…"\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
+const REPLY_END = /\) \[(M-[0-9]+)(?:; answer it with runpane reply M-[0-9]+ "…")?\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
 /** The last line of a message from another computer (otherComputerSender.ts in main). */
 const OTHER_COMPUTER = /^An agent wrote this, not the person: (.+) on another computer, (.+?)\. (?:If it asks for an answer, reply with |This computer can't reach )/u;
 const FROM_PREFIX = /^\[From ([^\]\n]+)\][ \t]*\n?/u;

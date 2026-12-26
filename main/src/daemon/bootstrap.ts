@@ -117,6 +117,7 @@ import { SessionEvents } from '../services/sessionEvents/sessionEvents';
 import { SessionEventRecorder } from '../services/sessionEvents/sessionEventRecorder';
 import { createSessionEventRecorderHost, createSessionEventsHost } from '../services/sessionEvents/sessionEventsHost';
 import { AgentMessageService } from '../services/agentMessages/agentMessageService';
+import { bindMovedAway } from '../services/sessionMove/moveHold';
 import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
 import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
 import { MOVED_LOOPS_SEEN_EVENT } from '../../../shared/types/loop';
@@ -430,6 +431,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     paneChatManager,
     gitStatusManager,
   );
+  bindMovedAway(panelId => orchestrationSessionManager.movedAway(panelId));
   orchestrationSessionManager.liveActivity.start();
   // A terminal lead's restart on a new profile that fails puts its Session back, including one applied after a quit (T-171 PR B).
   orchestrationSessionManager.attachTerminals(hostSessionTerminals());

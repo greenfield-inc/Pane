@@ -53,6 +53,7 @@ import { PaneError } from '../../../shared/paneError';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { TodoService } from '../services/todos/todoService';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
+import { bindMovedAway } from '../services/sessionMove/moveHold';
 import { TodoStore } from '../services/todos/todoStore';
 import { FakeHost } from '../services/todos/todoTestHost';
 import { agentTerminalCommand, configuredAgent } from '../../../shared/agents';
@@ -5233,7 +5234,12 @@ describe('runpane IPC handlers', () => {
         expect(restart).not.toHaveBeenCalled();
         expect(result).toMatchObject({ ok: false, action: 'resumed', panelIds: ['chat-auto'] });
         expect(result.failed).toEqual([{ panelId: 'chat-move', error: expect.stringContaining('moving to build-box') }]);
+
+        bindMovedAway(() => ({ state: 'moved', machine: 'build-box', moveId: 'm', at: '2026-11-26T22:00:00.000Z' }));
+        const after = await createRegistry(createServices()).invoke('runpane:panes:resume', [{ paneId: session.id }]);
+        expect(after.failed).toEqual([{ panelId: 'chat-move', error: expect.stringContaining('Session moved to build-box') }]);
       } finally {
+        bindMovedAway(() => undefined);
         running.mockRestore();
         view.mockRestore();
         ensure.mockRestore();

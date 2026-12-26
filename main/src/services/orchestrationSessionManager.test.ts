@@ -14,7 +14,7 @@ import type { SessionManager } from './sessionManager';
 import { SkillCacheManager } from './skillCacheManager';
 import type { Session } from '../types/session';
 import type { ChatConversationExport } from '../../../shared/types/chatTab';
-import type { ToolPanel, TerminalPanelState, TerminalRelaunch, TerminalRelaunchRollback } from '../../../shared/types/panels';
+import type { ToolPanel, TerminalPanelState, TerminalPausedMark, TerminalRelaunch, TerminalRelaunchRollback } from '../../../shared/types/panels';
 import { AGENT_FARM_RESUME } from '../../../shared/types/customCommandResume';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { databaseService } from './database';
@@ -3607,6 +3607,24 @@ describe('OrchestrationSessionManager', () => {
     expect(fixture.manager.isMoving(sessionId)).toBe(false);
     expect(fixture.manager.timers()).toEqual([expect.objectContaining({ id: sessionId })]);
     expect(fixture.manager.triggers()).toEqual([expect.objectContaining({ id: sessionId, triggers: [expect.objectContaining({ prompt: 'Status, please.' })] })]);
+  });
+
+  it('says a tab moved away once the move is done, while the move still holds it', async () => {
+    const fixture = createFixture();
+    const { session, panel } = await fixture.manager.create({ name: 'Moving work' });
+    const panelId = panel.id;
+    const held = vi.spyOn(panelManager, 'getPanel');
+    const hold = (paused?: TerminalPausedMark) => { held.mockReturnValue({ ...panel, state: { ...panel.state, customState: { ...panel.state.customState, paused } } }); };
+    const mark = { machine: 'studio-mac', moveId: 'move-1', at: '2030-01-02T21:00:00.000Z' };
+    hold({ at: mark.at, by: 'move', machine: 'studio-mac' });
+    await fixture.manager.setMoveMark(session.id, { ...mark, state: 'moving' });
+    expect(fixture.manager.movedAway(panelId)).toBeUndefined();
+    await fixture.manager.setMoveMark(session.id, { ...mark, state: 'moved' });
+    expect(fixture.manager.movedAway(panelId)).toMatchObject({ state: 'moved', machine: 'studio-mac' });
+    // Restored here, it runs here again.
+    hold(undefined);
+    expect(fixture.manager.movedAway(panelId)).toBeUndefined();
+    held.mockRestore();
   });
 
   it('wakes a held snooze once a move that never froze ends, without another Session changing', async () => {

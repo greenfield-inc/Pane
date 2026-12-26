@@ -100,7 +100,7 @@ import type { Session } from '../types/session';
 import type { SkillCacheManager } from './skillCacheManager';
 import type { PaneChatManager } from './paneChatManager';
 import type { GitStatusManager } from './gitStatusManager';
-import { pausedMarkOf, type TerminalAgentReport, type ToolPanel, type TerminalPanelState, type TerminalPausedMark, type TerminalRelaunchFailure, type TerminalRelaunchRequest, type TerminalRelaunchRollback } from '../../../shared/types/panels';
+import { chatPausedMarkOf, pausedMarkOf, type TerminalAgentReport, type ToolPanel, type TerminalPanelState, type TerminalPausedMark, type TerminalRelaunchFailure, type TerminalRelaunchRequest, type TerminalRelaunchRollback } from '../../../shared/types/panels';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import {
   LEGACY_ORCHESTRATION_SESSION_ID,
@@ -2071,6 +2071,15 @@ export class OrchestrationSessionManager extends EventEmitter {
     if (own) return { sessionId: own.id, sessionName: own.name, orchestrator: own.panelIds.includes(panelId), ownPane: true, agent: own.agent };
     const member = paneId === undefined ? undefined : sessions.find(session => session.associations.some(association => association.paneId === paneId));
     return member ? { sessionId: member.id, sessionName: member.name, orchestrator: false, ownPane: false, agent: member.agent } : undefined;
+  }
+
+  /** The finished move that took this tab to another computer; its copy here can't run until it is restored, which lifts the move's hold. */
+  movedAway(panelId: string): SessionMoveMark | undefined {
+    const panel = panelManager.getPanel(panelId);
+    const hold = panel && (pausedMarkOf(panel) ?? chatPausedMarkOf(panel));
+    if (!panel || hold?.by !== 'move') return undefined;
+    return this.store.look().sessions.find(session => session.move?.state === 'moved' && session.move.machine === hold.machine
+      && (session.internalSessionId === panel.sessionId || session.associations.some(association => association.paneId === panel.sessionId)))?.move;
   }
 
   /**

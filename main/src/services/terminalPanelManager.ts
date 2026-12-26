@@ -16,7 +16,7 @@ import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestr
 import * as pty from '@lydell/node-pty';
 import { EventEmitter } from 'events';
 import { filterSyncBlockClears, SYNC_END } from './syncBlockClearFilter';
-import { sessionMovingError } from '../../../shared/types/sessionMove';
+import { moveHoldError } from './sessionMove/moveHold';
 import { ToolPanel, TerminalPanelState, accountSignInOf, commandOf, pausedMarkOf, type TerminalCommand, type TerminalConversationReport, type TerminalPausedMark, type TerminalRelaunch, type TerminalRelaunchFailure, type TerminalRelaunchRequest } from '../../../shared/types/panels';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
 import { getPaneDaemonEventSink, getPaneEventSink, getPtyHostRuntime, getRuntimeConfigManager, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
@@ -2253,7 +2253,7 @@ export class TerminalPanelManager extends EventEmitter {
     this.commandStarts.add(panelId);
     try {
       const paused = pausedMarkOf(panel);
-      if (paused) throw sessionMovingError(paused);
+      if (paused) throw moveHoldError(panelId, paused);
       await this.launchTerminal(panelManager.getPanel(panelId) ?? panel, cwd, wslContext);
     } catch (error) {
       await panelManager.updateCommand(panelId, current => {
@@ -2395,7 +2395,7 @@ export class TerminalPanelManager extends EventEmitter {
       await panelManager.updatePanel(panel.id, { state });
       panel = { ...panel, state };
     }
-    if (heldState.paused?.by === 'move') throw sessionMovingError(heldState.paused);
+    if (heldState.paused?.by === 'move') throw moveHoldError(panel.id, heldState.paused);
     if (heldState.paused) {
       throw new PaneError('ERR_PANEL_PAUSED', `Tab ${panel.title} is paused, so it was not started.`, `Resume it from the tab, or run \`runpane panels resume --panel ${panel.id} --yes\`.`);
     }

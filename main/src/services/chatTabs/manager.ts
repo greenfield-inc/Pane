@@ -25,7 +25,7 @@ import type { SessionAgentChoices } from '../../../../shared/types/orchestration
 import { dividerProfiles, launchProfileRef } from '../../../../shared/agentProfiles';
 import { chatPausedViewSchema, type ChatPausedView } from '../../../../shared/types/chatTabDecoders';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
-import { sessionMovingError } from '../../../../shared/types/sessionMove';
+import { moveHoldError } from '../sessionMove/moveHold';
 import { promptForAgent } from '../../../../shared/types/paneChat';
 import { CHAT_STALL_MS, chatMidTurn, isRunpaneWait } from '../agentStatus/midTurn';
 import type { ChatWorkerEvidence } from '../sessionWorkers';
@@ -480,7 +480,7 @@ export class ChatTabManager {
   ensure(panelId: string): Promise<void> {
     const moving = this.options.store.state(panelId)?.paused;
     // Only the move itself starts a tab it stopped (`releaseMove`).
-    if (moving?.by === 'move') return Promise.reject(sessionMovingError(moving));
+    if (moving?.by === 'move') return Promise.reject(moveHoldError(panelId, moving));
     const refusal = this.refusal(panelId);
     if (refusal) return Promise.reject(refusal);
     const tab = this.tab(panelId);
@@ -731,7 +731,7 @@ export class ChatTabManager {
     if (request.images?.some(image => !/^image\/(png|jpeg|webp|gif)$/.test(image.mimeType) || !/^[A-Za-z0-9+/]*={0,2}$/.test(image.data))) {
       throw new PaneError('CHAT_IMAGE_UNSUPPORTED', 'An attachment is not a PNG, JPEG, WebP or GIF image. Nothing was sent.', 'Attach a supported image, or send text only.');
     }
-    if (state.paused?.by === 'move') throw sessionMovingError(state.paused);
+    if (state.paused?.by === 'move') throw moveHoldError(panelId, state.paused);
     if (state.status === 'stopped') {
       throw new PaneError('CHAT_STOPPED', `This chat is stopped${state.problem ? `: ${state.problem.message}` : '.'} Nothing was sent.`, state.problem?.next ?? 'Press Restart to start it again.');
     }
