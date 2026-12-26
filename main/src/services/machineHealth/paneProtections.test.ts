@@ -8,6 +8,8 @@ const readers = (over: Partial<ProtectionReaders> = {}): ProtectionReaders => ({
   agentState: () => 'idle',
   hasOpenNotify: () => false,
   hasUncommittedChanges: async () => false,
+  hasUnsentInput: async () => false,
+  workOnlyHere: async () => undefined,
   ...over,
 });
 
@@ -23,7 +25,9 @@ describe('protectionOf', () => {
     ['agent waiting', { agentState: () => 'blocked' }, 'An agent is waiting on you in it.'],
     ['open Notify card', { hasOpenNotify: () => true }, 'It has an open Notify card.'],
     ['uncommitted changes', { hasUncommittedChanges: async () => true }, 'It has uncommitted changes.'],
-    ['git cannot tell', { hasUncommittedChanges: async () => { throw new Error('not a git repo'); } }, 'Pane could not check it for uncommitted changes.'],
+    ['git cannot tell', { hasUncommittedChanges: async () => { throw new Error('not a git repo'); } }, 'Pane could not check it for work that archiving would lose.'],
+    ['text is typed and not sent', { hasUnsentInput: async () => true }, 'It has text you typed and did not send, or unsaved edits.'],
+    ['git finds other work in it', { workOnlyHere: async () => 'Its latest commits are on no branch.' }, 'Its latest commits are on no branch.'],
   ])('protects a Pane when %s', async (_name, over, reason) => {
     expect(await protectionOf('p', readers(over))).toBe(reason);
   });

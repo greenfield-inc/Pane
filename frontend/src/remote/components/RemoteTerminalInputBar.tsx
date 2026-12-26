@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ClipboardPaste, Command, Loader2, Mic, Plus, Square, X } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   RemotePwaTerminalShortcut,
   RemotePwaVoiceTranscriptionAffordance,
@@ -14,6 +14,8 @@ import type {
 import { Dropdown } from '../../components/ui/Dropdown';
 import { ComposerTooltip } from '../../components/agentChat/ComposerTooltip';
 import { isImeComposing } from '../../utils/ime';
+import { useRemoteSessionStore } from '../stores/remoteSessionStore';
+import { keepTerminalDraft, terminalDraft } from '../utils/terminalDrafts';
 import '../../components/agentChat/agentChat.css';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../components/ui/Skeleton';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
@@ -23,6 +25,9 @@ interface RemoteTerminalInputBarProps {
   voiceTranscription: RemotePwaVoiceTranscriptionAffordance;
   shortcutsLoading?: boolean;
   disabled?: boolean;
+  /** The saved computer and the tab this box types to, which its unsent text is kept under. */
+  computer: string;
+  panelId: string;
   onOpenShortcuts?: () => void;
   onResetTerminal: () => void;
   onSendInput: (data: string) => Promise<void>;
@@ -54,11 +59,16 @@ function appendTranscriptDraft(current: string, transcript: string): string {
   return `${current}${/\s$/.test(current) ? '' : ' '}${trimmedTranscript}`;
 }
 
+/** The box without the text that left it. */
+const textSince = (sent: string | undefined, text: string) => sent !== undefined && text.startsWith(sent) ? text.slice(sent.length) : text;
+
 export function RemoteTerminalInputBar({
   shortcuts,
   voiceTranscription,
   shortcutsLoading = false,
   disabled = false,
+  computer,
+  panelId,
   onOpenShortcuts,
   onResetTerminal,
   onSendInput,
@@ -67,7 +77,15 @@ export function RemoteTerminalInputBar({
   onGetDeepgramToken,
   onFinalizeStreamingAudio,
 }: RemoteTerminalInputBarProps) {
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(() => terminalDraft(computer, panelId));
+  /** The text on its way to the computer: a box opened meanwhile must not offer it again. */
+  const [leaving, setLeaving] = useState<string>();
+  useEffect(() => keepTerminalDraft(computer, panelId, textSince(leaving, draft)), [computer, panelId, leaving, draft]);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const sending = useRef(false);
   const [pending, setPending] = useState(false);
   const [clipboardError, setClipboardError] = useState<string | null>(null);
@@ -113,14 +131,19 @@ export function RemoteTerminalInputBar({
     if (isVoiceBusy || disabled || sending.current || !draft.trim()) return;
     sending.current = true; setPending(true);
     const submitted = draft;
+    setLeaving(submitted);
     try {
       // An agent reads text and Enter arriving together as a paste and keeps the Enter as a newline,
       // so the Enter is a write of its own: the client sends a bare Enter alone, after the text.
       await Promise.all([onSendInput(submitted), onSendInput('\r')]);
-      setDraft(current => current === submitted ? '' : current);
+      // What was typed after it, while it was on its way, stays.
+      setDraft(current => textSince(submitted, current));
     } catch (error) {
       setClipboardError(error instanceof Error ? error.message : 'Delivery unknown. Check the original panel before resubmitting.');
-    } finally { sending.current = false; setPending(false); }
+      // It may not have arrived. This box has it still; one opened since doesn't, so it finds it kept.
+      // After a sign-out nothing is kept again.
+      if (!mounted.current && useRemoteSessionStore.getState().hostId === computer) keepTerminalDraft(computer, panelId, submitted + terminalDraft(computer, panelId));
+    } finally { sending.current = false; setPending(false); setLeaving(undefined); }
   };
 
   const insertText = (text: string) => {
@@ -203,8 +226,8 @@ export function RemoteTerminalInputBar({
                 if (!event.repeat) void sendDraft();
               }
             }}
+            // While the connection is away the box keeps its focus and takes typing; Send waits.
             rows={2}
-            disabled={disabled}
             readOnly={isVoicePreviewActive}
             aria-label="Command or prompt"
             placeholder="Type command or prompt..."

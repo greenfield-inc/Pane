@@ -119,19 +119,21 @@ describe('deleting a project', () => {
     expect(removed).toEqual(['feature']);
   });
 
-  it('keeps and names a folder with changes that an archived Pane left, and one from an earlier worktree folder', async () => {
+  it('keeps and names a folder where an archived Pane was, and one from an earlier worktree folder', async () => {
     const made = (name: string) => { const folder = join(root, name); execFileSync('git', ['init', '-q', folder]); return folder; };
     const open = made('open'); const left = made('left'); const clean = made('clean'); const elsewhere = made('elsewhere');
     for (const folder of [open, left]) writeFileSync(join(folder, 'work.txt'), 'not committed');
+    // An archived Pane by the same name as an open one: the folder is the open one's.
     const { removed, press } = deletion([
+      { id: 'earlier', worktree_name: 'open', worktree_path: open, archived: true },
       { id: 'open', worktree_name: 'open', worktree_path: open },
       { id: 'left', worktree_name: 'left', worktree_path: left, archived: true },
       { id: 'clean', worktree_name: 'clean', worktree_path: clean, archived: true },
       { id: 'moved', worktree_name: 'moved', worktree_path: elsewhere },
     ]);
     const answer = await press();
-    expect(removed).toEqual(['open', 'clean']);
-    expect(answer).toMatchObject({ success: true, data: { keptFolders: [{ path: left }, { path: elsewhere }] } });
+    expect(removed).toEqual(['open']);
+    expect(answer).toMatchObject({ success: true, data: { keptFolders: [{ path: left }, { path: clean }, { path: elsewhere }] } });
   });
 });
 

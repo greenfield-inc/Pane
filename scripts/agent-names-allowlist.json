@@ -53,7 +53,7 @@
   },
   "main/src/ipc/runpane.ts": {
     "reason": "Deferred terminal composer delivery, readiness and resume per agent.",
-    "count": 49
+    "count": 48
   },
   "main/src/ipc/runpaneComposerEvidence.ts": {
     "reason": "Deferred terminal composer delivery evidence per agent.",
@@ -71,6 +71,10 @@
     "reason": "Vendor file format: reads this agent's own files, which Pane does not own.",
     "count": 6
   },
+  "main/src/services/agentTranscript/panelLocator.ts": {
+    "reason": "Vendor file format: which of a folder's own Codex files belong to which tab.",
+    "count": 1
+  },
   "main/src/services/agentUsageService.ts": {
     "reason": "Vendor file format: parses this agent's usage logs and rate limits.",
     "count": 4
@@ -85,7 +89,7 @@
   },
   "main/src/services/agents/agentScreenSignature.ts": {
     "reason": "Deferred terminal status detection: reads each agent's terminal screen.",
-    "count": 16
+    "count": 17
   },
   "main/src/services/agents/opencodeLaunch.ts": {
     "reason": "Deferred terminal launch and resume for one agent.",
@@ -189,7 +193,7 @@
   },
   "main/src/services/terminalPanelManager.ts": {
     "reason": "Deferred terminal resume capture and status detection per agent.",
-    "count": 31
+    "count": 32
   },
   "main/src/services/usage/jsonlScanner.ts": {
     "reason": "Vendor file format: parses this agent's usage logs and rate limits.",
@@ -245,7 +249,7 @@
   },
   "packages/runpane/src/nativeSession.ts": {
     "reason": "Vendor file format: carries each agent's own session store in a handoff.",
-    "count": 30
+    "count": 31
   },
   "shared/types/agentChat.ts": {
     "reason": "Persisted record shape: the legacy agent conversation record.",

@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { createContext, use } from 'react';
 
 import type { RunpanePanelOpenRequest, RunpanePanelOpenResult } from '@shared/types/runpaneOrchestration';
@@ -7,6 +6,7 @@ import { isHostLocalUrl } from '@shared/utils/browserUrl';
 import { useDaemon, useInvokeMutation, useReadOnlyHost } from '@/daemon';
 import { toastFailure } from '@/ui';
 
+import { openOnce } from '../app/openOnce';
 import { whyNotInPane } from './linkActions';
 import { openOutside } from './openOutside';
 
@@ -43,7 +43,7 @@ export function useOpenLink() {
       return;
     }
     mutate([{ paneId, url, placement: 'split', source: 'user' }], {
-      onSuccess: tab => { if (!follows) router.push({ pathname: '/pane/[paneId]', params: { paneId: tab.paneId, panelId: tab.panelId } }); },
+      onSuccess: tab => { if (!follows) openOnce({ pathname: '/pane/[paneId]', params: { paneId: tab.paneId, panelId: tab.panelId } }); },
       onError: error => toastFailure('Couldn’t open the link in Pane', error),
     });
   };

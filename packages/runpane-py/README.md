@@ -93,6 +93,13 @@ when an older Pane starts again. Global npm and supported pip environments are
 updated through their owning package manager; changing the bundled shim does
 not count as updating either package.
 
+When Pane already is the latest release (or newer), `runpane update` leaves it
+running and updates only an older `runpane` that pip or Pane itself installed.
+Update an older npm one with `runpane doctor --fix`. An update restarts Pane, so
+while agents work or wait for an answer it says how many, changes nothing and
+exits 1. Ask the person, then add `--yes`. A pinned `--version` installs that
+release even when Pane already runs it, and asks the same way.
+
 Run `runpane update --dry-run --json` to inspect the machine, executable, CLI
 owner, and supervisor capability. App updates require a running host supporting
 the continuity protocol and a release with a matching `continuity.json` manifest.
@@ -403,8 +410,8 @@ failures outside `install` and `update` emit nothing. A failure loop sends each 
 failures an hour.
 Distinct `install_id` counts on `runpane_wrapper_*` events measure installs that
 report failures or download activity, not all CLI users. Telemetry is disabled in
-CI, when local analytics is explicitly opted out, or with `DO_NOT_TRACK=1` or
-`RUNPANE_TELEMETRY_DISABLED=1`.
+CI, when local analytics is explicitly opted out, or with `DO_NOT_TRACK` set to
+anything but `0` or `false`, or `RUNPANE_TELEMETRY_DISABLED=1`.
 
 ## Maintenance Notes
 

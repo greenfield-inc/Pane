@@ -29,6 +29,14 @@ describe('getDockTerminalPanel', () => {
     expect(getDockTerminalPanel([agent])).toBeUndefined();
   });
 
+  it.each(['process', 'screen'] as const)('keeps the shell in the dock while an agent typed into it runs (found by %s)', agentDetection => {
+    const shell = terminal('shell', { agentType: 'claude', agentDetection, isCliPanel: true, launchMode: 'wrapped' });
+    expect(getDockTerminalPanel([shell, terminal('extra')])).toBe(shell);
+    // The same agent found in a tab Pane launched a command in stays a tab.
+    const launched = terminal('launched', { initialCommand: 'agent-farm run', agentType: 'claude', agentDetection, isCliPanel: true });
+    expect(getDockTerminalPanel([launched])).toBeUndefined();
+  });
+
   it('ignores inspector panels and supports legacy shells without custom state', () => {
     const shell = { ...terminal('shell'), state: { isActive: false } };
     const inspector: ToolPanel = { ...terminal('files'), type: 'explorer' };

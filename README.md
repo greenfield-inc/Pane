@@ -468,6 +468,7 @@ runpane setup
 
 ### Requirements
 
+- On Linux, glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or later)
 - **Git** installed and available in PATH
 - At least one [agent](#agents) installed and signed in
 

@@ -272,6 +272,8 @@ describe('a push tap', () => {
     expect(openRoute({ notifyId: 'q1' })).toEqual({ pathname: '/approval/[notifyId]', params: { notifyId: 'q1' } });
     expect(openRoute({ notifyId: 'q1', list: 'stale' })).toEqual({ pathname: '/approval/[notifyId]', params: { notifyId: 'q1', list: 'stale' } });
     expect(openRoute({ sessionId: 's1' })).toEqual({ pathname: '/session/[sessionId]', params: { sessionId: 's1' } });
+    // An agent's alert on its Session's chat: the Session opens on that chat, not on the tab it last showed.
+    expect(openRoute({ sessionId: 's1', paneId: 'p', panelId: 'chat' })).toEqual({ pathname: '/session/[sessionId]', params: { sessionId: 's1', panelId: 'chat' } });
     expect(openRoute({ paneId: 'p', panelId: 'x' })).toEqual({ pathname: '/pane/[paneId]', params: { paneId: 'p', panelId: 'x' } });
     expect(openRoute({})).toBeNull();
   });

@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
@@ -84,17 +84,32 @@ function QuestionInput({ field, value, disabled, heading, onChange }: { field: Q
   </View>;
 }
 
+/** A question's answers so far, and the step the person was on. */
+export interface BegunAnswer {
+  values: Readonly<Record<string, JsonValue>>;
+  index: number;
+}
+
 /**
  * An agent's question (ACP form elicitation) as a docked form. Several questions are taken
  * one at a time (D-230): "1 of 2", Next and Back, Skip passes over one, and the last step
  * reviews the answers beside Answer.
  */
-export function QuestionCard({ question, disabled, onAnswer }: { question: ChatTabQuestion; disabled: boolean; onAnswer: (answer: ChatTabAnswer) => void }) {
+export function QuestionCard({ question, begun, onBegun, disabled, onAnswer }: {
+  question: ChatTabQuestion;
+  /** The answers given before the person looked at another tab, and what to keep of these. */
+  begun?: BegunAnswer;
+  onBegun?: (begun: BegunAnswer) => void;
+  disabled: boolean;
+  onAnswer: (answer: ChatTabAnswer) => void;
+}) {
   const theme = useTheme();
   const fields = questionFields(question.schema);
   const steps = questionSteps(fields);
-  const [values, setValues] = useState<Record<string, JsonValue>>({});
-  const [index, setIndex] = useState(0);
+  const [values, setValues] = useState(begun?.values ?? {});
+  const [index, setIndex] = useState(begun?.index ?? 0);
+  const keep = useEffectEvent(() => onBegun?.({ values, index }));
+  useEffect(() => keep(), [values, index]);
   const set = (key: string, value: JsonValue) => setValues(current => ({ ...current, [key]: value }));
   const unshown = unshownRequiredFields(question.schema);
   const stepped = steps.length > 1 && !unshown.length;
@@ -144,11 +159,14 @@ export function QuestionCard({ question, disabled, onAnswer }: { question: ChatT
   </View>;
 }
 
+/** The host sends this many characters of a queued message. */
+const QUEUE_PREVIEW = 500;
+
 /**
  * Messages waiting for the agent: not in the conversation yet, so each says when it goes above its words.
  * While a turn runs each can be sent now, as on desktop. Where that stops the turn, a line says so first.
  */
-export function QueueList({ queue, sending, agent, working, steers, sendingNow, disabled, onSendNow, onRemove, label }: {
+export function QueueList({ queue, sending, agent, working, steers, sendingNow, takingBack, disabled, onSendNow, onRemove, onEdit, label }: {
   /** The agent's name. */
   agent: string;
   queue: ChatTabQueuedPrompt[];
@@ -160,20 +178,28 @@ export function QueueList({ queue, sending, agent, working, steers, sendingNow, 
   steers?: boolean;
   /** The operation ID of one being sent now; the others wait for it. */
   sendingNow?: string;
+  /** The operation IDs of those on their way to the message box: a second press would put the words in twice. */
+  takingBack: readonly string[];
   /** Send now can't be pressed. */
   disabled: boolean;
   onSendNow: (operationId: string) => void;
   onRemove: (operationId: string) => void;
+  /** Takes the message off the queue and puts its words in the message box. */
+  onEdit: (operationId: string, text: string) => void;
   label?: (text: string) => string | undefined;
 }) {
   const theme = useTheme();
+  // The box can't get back a message's images, or the end of a long one: the queue has only its start. Pane's own notice isn't the person's to edit.
+  const editable = (item: ChatTabQueuedPrompt) => item.operationId !== sending && !item.imageCount && !isQueuedEventsNotice(item) && item.text.length < QUEUE_PREVIEW && label?.(item.text) === undefined;
   const effect = sendNowEffect(steers);
   return <View style={styles.queue}>
     {working && !steers && <Text testID="chat-send-now-effect" variant="footnote" style={[styles.effect, { color: theme.chat.mutedForeground }]}>Send now {effect}.</Text>}
     {queue.map((item, index) => {
       const going = item.operationId === sendingNow;
       const leaving = going || item.operationId === sending;
-      const nowOff = disabled || !!sendingNow || leaving;
+      const back = takingBack.includes(item.operationId);
+      // Its words go to the agent or to the box, never to both.
+      const nowOff = disabled || !!sendingNow || leaving || back;
       return <View key={item.operationId} testID="chat-queued" style={[styles.queued, { backgroundColor: theme.chat.muted }]}>
         <View style={styles.queuedText}>
           <View style={styles.queuedWhen}>
@@ -188,6 +214,7 @@ export function QueueList({ queue, sending, agent, working, steers, sendingNow, 
           <View style={styles.nowIcon}>{going ? <ActivityIndicator size="small" color={theme.chat.mutedForeground} /> : <Icon ios="bolt.fill" android="bolt" size={14} color={theme.chat.foreground} />}</View>
           <Text variant="subhead" maxScale={1.3} style={{ color: theme.chat.foreground, fontWeight: '600' }}>Send now</Text>
         </Pressable>}
+        {editable(item) && <Pressable testID="chat-edit-queued" accessibilityRole="button" accessibilityLabel="Edit queued message" disabled={leaving || back} onPress={() => onEdit(item.operationId, item.text)} style={[styles.icon, leaving || back ? { opacity: 0.5 } : null]}><Icon ios="pencil" android="edit" size={14} color={theme.chat.mutedForeground} /></Pressable>}
         <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" disabled={leaving} onPress={() => onRemove(item.operationId)} style={[styles.icon, leaving ? { opacity: 0.5 } : null]}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
       </View>;
     })}

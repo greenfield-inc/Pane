@@ -3,6 +3,7 @@ import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../../../
 import { isOpenForSession } from '../../../shared/approvalOpen';
 import { machineOfItem } from '../../../shared/todoKey';
 import { countsAsWaiting, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../shared/types/notify';
+import { restoreSentDraft } from './approvalDrafts';
 import { showActionError } from './errorStore';
 import { isTodosEnabled, useConfigStore } from './configStore';
 
@@ -145,6 +146,7 @@ export async function sendNotify(command: NotifyCommand): Promise<boolean> {
     const api = notifyApi();
     if (!api) throw new Error('Approvals are not available here.');
     await api.run(command);
+    if (command.type === 'undo') restoreSentDraft(command.id);
     return true;
   } catch (error) {
     console.error(`Notify command ${command.type} failed:`, error);
