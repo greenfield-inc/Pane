@@ -386,7 +386,7 @@ export class AgentMessageService extends EventEmitter {
   private tellWriter(reply: StoredMessage, why: string): void {
     const writer = reply.sender;
     if (!writer.panelId || this.host.panel(writer.panelId)?.agent === false || this.replying.has(reply.number)) return;
-    const body = `Not delivered: your reply never reached ${reply.receiver.name} (${why}). Pass it on another way.`;
+    const body = `Not delivered: your reply never reached ${reply.receiver.name} (${why.replace(/\.$/u, '')}). Pass it on another way.`;
     this.outbox.push(this.store.create({ kind: 'reply', replyTo: reply.number, sender: PANE, receiver: writer, body, state: 'queued', now: this.now() }).number);
   }
 
