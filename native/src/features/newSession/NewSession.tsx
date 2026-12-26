@@ -10,7 +10,7 @@ import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
 import { opensInChat } from '@shared/newSession/firstMessageDelivery';
 import { createBlockedReason, recentSessions, sessionCreateInput } from '@shared/newSession/newSession';
 import { filterSessionChoices } from '@shared/newSession/sessionChoices';
-import { nextOrchestrationSessionName, type OrchestrationSessionListResult, type OrchestrationSessionRecord, type SessionRuntimes } from '@shared/types/orchestrationSession';
+import { nextOrchestrationSessionName, type OrchestrationSessionListResult, type OrchestrationSessionSummary, type SessionRuntimes } from '@shared/types/orchestrationSession';
 import type { RemotePaneConnectionProfile, RemotePwaAffordances } from '@shared/types/remoteDaemon';
 import { DEFAULT_SESSION_PROFILE } from '@shared/types/sessionProfile';
 
@@ -85,7 +85,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   const [sheet, setSheet] = useState<'to' | 'launch' | 'runtime' | 'model' | null>(null);
   const [imageProblem, setImageProblem] = useState<string>();
 
-  const sessions = useMachineQuery<OrchestrationSessionListResult>(profile, 'orchestration-sessions:list', [], { retry: false });
+  const sessions = useMachineQuery<OrchestrationSessionListResult<OrchestrationSessionSummary>>(profile, 'orchestration-sessions:list', [], { retry: false });
   const affordances = useMachineQuery<RemotePwaAffordances>(profile, 'remote:pwa-affordances', [], { staleTime: 5 * 60_000 });
   const profiles = useMachineQuery<AgentFarmProfileList>(profile, 'chat-tab:profiles', [], { retry: false, staleTime: 60_000 });
   // Pictures and pins only add to what shows: a computer too old to have them leaves initials, its own order and Start pinned off.
@@ -301,7 +301,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
 
 const GROUPS = { agents: 'Agents', profiles: 'Profiles', other: 'Other agents' } as const;
 
-function RecentRow({ session, picture, disabled, onPress }: { session: OrchestrationSessionRecord; picture?: string; disabled: boolean; onPress: () => void }) {
+function RecentRow({ session, picture, disabled, onPress }: { session: OrchestrationSessionSummary; picture?: string; disabled: boolean; onPress: () => void }) {
   const { colors } = useTheme();
   const large = useLargeText();
   const [now] = useState(Date.now);
