@@ -3294,6 +3294,14 @@ export class DatabaseService {
       .get(worktreePath) as Session | undefined;
   }
 
+  /** The Panes and Sessions that share a folder. `closedMs` is when an archived one last changed: at its archiving, or later. */
+  getPanesInWorktree(worktreePath: string): Array<{ id: string; closedMs: number | null }> {
+    // SAFETY: This fixed query selects one text column, and a number that is null unless the row is archived.
+    return this.db
+      .prepare("SELECT id, CASE WHEN archived = 1 THEN (CAST(strftime('%s', updated_at) AS INTEGER) + 1) * 1000 END AS closedMs FROM sessions WHERE worktree_path = ?")
+      .all(worktreePath) as Array<{ id: string; closedMs: number | null }>;
+  }
+
   getAllSessions(projectId?: number, options?: { includeHidden?: boolean }): Session[] {
     const hiddenClause = options?.includeHidden ? "" : " AND (is_hidden = 0 OR is_hidden IS NULL)";
     if (projectId !== undefined) {

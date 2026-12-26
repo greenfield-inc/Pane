@@ -8,6 +8,7 @@ import type { ArchiveProgressManager } from './archiveProgressManager';
 import type { ArchiveProgressTask } from '../../../shared/types/archiveProgress';
 import { classifyWorktree } from './worktreeTrash';
 import { stopFsmonitorDaemon } from './gitPerformanceConfig';
+import { forgetWorktree, listWorktreePaths } from './gitPlumbingCommands';
 import { detectProjectConfig } from './projectConfigDetector';
 import { archiveFs, archiveErrorCode, archivePathKey, directoryIdentity, purgeArchiveBatch, type ArchivePurgeCursor } from './archiveCleanupFilesystem';
 import { getAppSubdirectory } from '../utils/appDirectory';
@@ -488,10 +489,9 @@ export class ArchiveCleanupManager {
     }
     const context = job.projectId ? this.sessions.getProjectContextByProjectId(job.projectId) : null;
     if (!context || context.project.path !== job.projectPath) throw new Error('Cleanup project is unavailable or changed');
-    await context.commandRunner.execFile('git', ['worktree', 'prune'], job.projectPath, { silent: true, timeout: 30000 });
-    const { stdout } = await context.commandRunner.execFile('git', ['worktree', 'list', '--porcelain', '-z'], job.projectPath, { silent: true, timeout: 30000 });
-    if (stdout.split('\0').some(line => line.startsWith('worktree ')
-      && archivePathKey(line.slice(9)) === archivePathKey(job.source))) {
+    // Fails when git already has no record of it; the list below decides.
+    await forgetWorktree(job.source, job.projectPath, context.commandRunner).catch(() => undefined);
+    if ((await listWorktreePaths(job.projectPath, context.commandRunner)).some(folder => archivePathKey(folder) === archivePathKey(job.source))) {
       throw new Error('Git still registers the missing worktree; check whether its registration is locked before retrying');
     }
   }

@@ -61,7 +61,7 @@ export interface SavedDraft {
 }
 
 /** A draft nobody touched for this long goes; its chat may have been closed while this computer was away. */
-const KEPT_MS = 90 * 24 * 60 * 60 * 1000;
+export const KEPT_MS = 90 * 24 * 60 * 60 * 1000;
 
 /** A draft read back from disk; undefined for one that can't be read or is too old to keep. */
 function readSavedDraft(value: JsonValue | SavedDraft, now = Date.now()): SavedDraft | undefined {
@@ -75,6 +75,8 @@ export interface DraftStorage {
   /** Saves a draft with the files it gained and without those it lost, together. The write starts before this returns. */
   save(draft: SavedDraft, added: ReadonlyMap<string, File>, removed: readonly string[]): Promise<void>;
   remove(key: string): Promise<void>;
+  /** The key of every draft kept now, by any window of this app. */
+  keys(): Promise<string[]>;
   file(key: string, id: string): Promise<File | undefined>;
 }
 
@@ -148,6 +150,11 @@ export class IndexedDbDrafts implements DraftStorage {
       drafts.delete(key);
       files.delete(filesOf(key));
     });
+  }
+
+  async keys(): Promise<string[]> {
+    if (!this.db) return [];
+    return (await answered(this.db.transaction(DRAFTS).objectStore(DRAFTS).getAllKeys())).map(String);
   }
 
   async file(key: string, id: string): Promise<File | undefined> {

@@ -25,7 +25,7 @@ test('remote terminal creation errors survive healthy connection heartbeats', as
   await expect(error).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('action-error-after-heartbeat.png') });
   await dropRemoteConnection(page);
-  await expect(page.getByText('Remote event stream failed', { exact: false })).toBeVisible();
+  await expect(page.getByText(/^Computer not reachable, last seen \d{1,2}:\d{2} [AP]M$/)).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('connection-error-over-action-error.png') });
 });
 

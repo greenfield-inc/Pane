@@ -101,6 +101,10 @@ def run_messages(parsed: Any) -> int:
         result = invoke_daemon("runpane:reply", [{"message": ref, "text": reply_text(parsed, ref), **caller_fields(), **final}], pane_dir=parsed.pane_dir)
         if parsed.json:
             print_json(result)
+            # `ok` only says the reply was recorded.
+            if result.get("delivery") == "undelivered":
+                why = result["reply"].get("undeliveredReason") or "it could not be delivered"
+                print(f"Warning: {result['reply']['ref']}, the reply to {ref}, did not reach {result['reply']['receiver']['name']}: {why}.", file=sys.stderr)
         else:
             delivery = result.get("delivery")
             where = "Delivered" if delivery == "delivered" else "Queued" if delivery == "queued" else "Could not deliver"

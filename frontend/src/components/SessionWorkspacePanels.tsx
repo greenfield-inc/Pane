@@ -37,6 +37,7 @@ import { escapeApprovalColumn, useLeaveOnClose } from './approvals/useSplitOverl
 import { useProjectViewActionsStore, type ProjectViewActions } from '../stores/projectViewActionsStore';
 import { announceTerminalReflow } from '../utils/terminalReflow';
 import { switchMark } from '../../../shared/switchMarks';
+import { isAgentTypedIntoShell } from '../../../shared/utils/terminalDock';
 import { useSessionShow } from '../contexts/SessionShowContext';
 import { rememberCachedLayout, rememberCachedPanels } from '../stores/sessionViewCache';
 import { HELD_SPLIT_ID, heldPlaceholderId, rightSplitShare, showHeldSplit, useHeldSplitStore } from '../stores/heldSplitStore';
@@ -64,6 +65,9 @@ import {
 
 const EMPTY_PANELS: ToolPanel[] = [];
 const SESSION_INSPECTOR_TABS = ['overview', 'files', 'changes', 'todos'] as const;
+const TERMINAL_OPEN_KEY = 'pane-session-terminal-open';
+const SIDEBAR_OPEN_KEY = 'pane-session-sidebar-open';
+const SIDEBAR_TAB_KEY = 'pane-session-sidebar-tab';
 const SESSION_INSPECTOR_LABELS = { overview: 'Overview', files: 'Files', changes: 'Changes', todos: 'To-dos' } as const satisfies Record<SessionInspectorTab, string>;
 type SessionInspectorTab = typeof SESSION_INSPECTOR_TABS[number];
 
@@ -92,10 +96,11 @@ const TODOS_TAB_ICON = <ListTodo className="h-4 w-4 flex-shrink-0" aria-hidden="
 /** Panels that always live on the Session stage as tabs; Files docks in the inspector. */
 const STAGE_PANEL_TYPES = new Set<ToolPanel['type']>(['editor', 'browser', 'notes', 'device']);
 
-/** A terminal started with a command (an agent or a custom command) is always a tab. */
+/** A terminal started with a command (an agent or a custom command) is always a tab; one the person typed an agent into is not. */
 function launchesCommand(panel: ToolPanel): boolean {
   // SAFETY: The terminal discriminator determines the custom-state shape.
   const state = panel.state.customState as TerminalPanelState | undefined;
+  if (isAgentTypedIntoShell(state)) return false;
   return !!commandOf(panel) || !!state?.initialCommand?.trim() || !!state?.isCliPanel || !!state?.agentType;
 }
 
@@ -217,9 +222,18 @@ export function SessionWorkspacePanels({
   const share = holdsSplit ? heldShare : null;
   const placeholderId = heldPlaceholderId(sessionId);
   const shownLayout = useMemo(() => layout && showHeldSplit(layout, share, placeholderId), [layout, share, placeholderId]);
-  const [showTerminal, setShowTerminal] = useState(false);
-  const [sidebarVisible, setSidebarVisible] = useState(false);
-  const [sidebarTab, setSidebarTab] = useState<SessionInspectorTab>('overview');
+  // What the person has open around the chat is the same in every Session, as a Pane's is (tiles keep their own).
+  const [terminalOpen, setTerminalOpen] = useState(() => holdsSplit && localStorage.getItem(TERMINAL_OPEN_KEY) === 'true');
+  const [sidebarVisible, setSidebarVisible] = useState(() => holdsSplit && localStorage.getItem(SIDEBAR_OPEN_KEY) === 'true');
+  const [sidebarTab, setSidebarTab] = useState<SessionInspectorTab>(() => (holdsSplit && SESSION_INSPECTOR_TABS.find(tab => tab === localStorage.getItem(SIDEBAR_TAB_KEY))) || 'overview');
+  const hold = (key: string, value: string | boolean) => { if (holdsSplit) localStorage.setItem(key, String(value)); };
+  const keepTerminalOpen = (open: boolean) => { setTerminalOpen(open); hold(TERMINAL_OPEN_KEY, open); };
+  const keepSidebarOpen = (open: boolean) => {
+    if (open) openSidebar();
+    else setSidebarVisible(false);
+    hold(SIDEBAR_OPEN_KEY, open);
+  };
+  const keepSidebarTab = (tab: SessionInspectorTab) => { setSidebarTab(tab); hold(SIDEBAR_TAB_KEY, tab); };
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(960);
   const [asideMaximized, setAsideMaximized] = useState(false);
@@ -265,6 +279,8 @@ export function SessionWorkspacePanels({
   const agentPanelIdSet = useMemo(() => new Set(agentPanelIds), [agentPanelIds]);
   const terminal = panels.find(panel => panel.type === 'terminal' && !agentPanelIdSet.has(panel.id) && !isStagePanel(panel, agentPanelIdSet, inLayout));
   const explorer = panels.find(panel => panel.type === 'explorer');
+  // Held open, it still waits for a terminal of this Session's own.
+  const showTerminal = terminalOpen && Boolean(terminal);
   // Readiness may arrive while the initial layout is loading, before the
   // terminal subscribes. Use the live record after this visit's load finishes;
   // until then the store may still contain a previous visit or host's record.
@@ -275,7 +291,8 @@ export function SessionWorkspacePanels({
   // T-39: the sidebar's To-dos tab (T-37) and its count wait for the switch itself, so it never flashes in before settings load.
   const sidebarTodosOn = useConfigStore(state => isTodosEnabled(state.config));
   const inspectorTabs: readonly SessionInspectorTab[] = sidebarTodosOn ? SESSION_INSPECTOR_TABS : SESSION_INSPECTOR_TABS.filter(tab => tab !== 'todos');
-  const shownSidebarTab: SessionInspectorTab = sidebarTab === 'todos' && !sidebarTodosOn ? 'overview' : sidebarTab;
+  // Files held from another Session shows once this one has its own.
+  const shownSidebarTab: SessionInspectorTab = (sidebarTab === 'todos' && !sidebarTodosOn) || (sidebarTab === 'files' && loaded && !explorer) ? 'overview' : sidebarTab;
   const todosId = todosOn ? todosTab.id : null;
   const tabs = useMemo(
     () => [currentAgentPanel, ...(todosOn ? [todosTab] : []), ...panels.filter(panel => isStagePanel(panel, agentPanelIdSet, inLayout))],
@@ -509,8 +526,8 @@ export function SessionWorkspacePanels({
         const panel = await panelApi.createPanel({ sessionId, type, title: type === 'terminal' ? 'Terminal' : 'Files' });
         usePanelStore.getState().addPanel(panel);
       }
-      if (type === 'terminal') setShowTerminal(value => !value);
-      else { setSidebarTab('files'); openSidebar(); }
+      if (type === 'terminal') keepTerminalOpen(!showTerminal);
+      else { keepSidebarTab('files'); keepSidebarOpen(true); }
     } catch {
       setError('Could not open Session tool. Please try again.');
     } finally {
@@ -572,7 +589,7 @@ export function SessionWorkspacePanels({
   const inspectorTabButtons = useRef<Partial<Record<SessionInspectorTab, HTMLButtonElement | null>>>({});
   const selectSidebarTab = (tab: SessionInspectorTab) => {
     if (tab === 'files') void toggleTool('explorer');
-    else setSidebarTab(tab);
+    else keepSidebarTab(tab);
   };
 
   const closePanel = useCallback(async (panel: ToolPanel) => {
@@ -612,10 +629,7 @@ export function SessionWorkspacePanels({
   useEffect(() => {
     closeForSidebar.current = sidebarWaits && closeApproval ? closeApproval : null;
   }, [sidebarWaits, closeApproval]);
-  const toggleSidebar = () => {
-    if (showSidebar) setSidebarVisible(false);
-    else openSidebar();
-  };
+  const toggleSidebar = () => keepSidebarOpen(!showSidebar);
 
   const sidebarToggle = (
       <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded text-text-secondary hover:bg-surface-hover" disabled={!loaded}
@@ -684,10 +698,10 @@ export function SessionWorkspacePanels({
   const asideRef = useRef<HTMLElement>(null);
   useRegionActions(asideRef, {
     toggleMaximize: () => setAsideMaximized(value => !value),
-    minimize: () => { setAsideMaximized(false); setSidebarVisible(false); },
+    minimize: () => { setAsideMaximized(false); keepSidebarOpen(false); },
   });
   const terminalRegionRef = useRef<HTMLDivElement>(null);
-  useRegionActions(terminalRegionRef, { minimize: () => setShowTerminal(false) });
+  useRegionActions(terminalRegionRef, { minimize: () => keepTerminalOpen(false) });
 
   // The focused tile answers the window's tab, split, terminal and right-panel
   // keys (SessionView routes them here while a Session is shown, P3).

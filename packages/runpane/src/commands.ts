@@ -412,6 +412,13 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--hook', ['panels conversation']],
   ['--web', ['links create']],
 ]);
+/** Commands that pick their computer with --machine. Any other refuses it: ignored, it would let the command run on this one. */
+const MACHINE_COMMANDS = new Set<string>(['handoff', 'ask', 'models']);
+/** Commands that can rehearse. Any other refuses --dry-run: ignored, it would let the real thing run. */
+const DRY_RUN_COMMANDS = new Set<string>([
+  'install', 'update', 'handoff', 'repos add', 'repos update', 'panes create', 'panes adopt', 'panes archive',
+  'panes pin', 'panes unpin', 'panes rename', 'panels close', 'machine cleanup',
+]);
 const LOCAL_VALUE_FLAGS = createFlagSet(RUNPANE_CONTRACT.flags.localValue);
 const LOCAL_BOOLEAN_FLAGS = createFlagSet(RUNPANE_CONTRACT.flags.localBoolean);
 const INLINE_VALUE_FLAGS = new Set<string>([
@@ -492,6 +499,12 @@ export function parseRunpaneArgs(argv: string[]): ParsedArgs {
   const workspaceMachine = takeWorkspaceMachine(args);
   const matched = matchCommand(args);
   if (!matched) {
+    const group = RUNPANE_CONTRACT.commands.filter(command => command.name.startsWith(`${first} `));
+    if (group.length > 0) {
+      const problem = args[1] && !args[1].startsWith('-') ? `Unknown ${first} command: ${args[1]}` : `runpane ${first} needs a command.`;
+      const commands = first in RUNPANE_CONTRACT.help.npm ? helpText(first, todosOn()) : ['Commands:', ...group.map(command => `  runpane ${command.name}`)].join('\n');
+      throw new Error(`${problem}\n\n${commands}`);
+    }
     throw new Error(`Unknown command: ${first}\n\n${helpText(undefined, todosOn())}`);
   }
 
@@ -863,8 +876,26 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
       continue;
     }
     if (arg === '--dry-run') {
+      if (parsed.command !== 'help' && !DRY_RUN_COMMANDS.has(parsed.command)) {
+        throw new RunpaneError(
+          'ERR_RUNPANE_NO_DRY_RUN',
+          `runpane ${parsed.command} has no dry run, so it does not take --dry-run. Nothing was changed.`,
+          `Read \`runpane help ${parsed.command}\`, and run it without --dry-run only when you mean to do it.`,
+        );
+      }
       parsed.dryRun = true;
       continue;
+    }
+    // Setup on a new host passes on flags it doesn't know, so a misread one would let the real thing run.
+    if (arg.startsWith('--dry-run=')) throw new Error('--dry-run takes no value: write it on its own. Nothing was changed.');
+    if (arg === '--machine' && !MACHINE_COMMANDS.has(parsed.command)) {
+      const ownForm = /^workspace (?:read|write|exec)$/.test(parsed.command);
+      throw new RunpaneError(
+        'ERR_RUNPANE_INVALID_ARGUMENT',
+        `runpane ${parsed.command} does not take --machine. Nothing was changed.`,
+        `To use another computer, name it after workspace: runpane workspace <machine> ${ownForm ? parsed.command.slice('workspace '.length) : parsed.command}.`
+          + (ownForm ? '' : ` A command that runs only on its own computer goes through exec: runpane workspace <machine> exec -- runpane ${parsed.command}.`),
+      );
     }
     if (arg === '--yes' || arg === '-y') {
       parsed.yes = true;

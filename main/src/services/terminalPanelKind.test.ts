@@ -35,6 +35,14 @@ describe('resolveTerminalPanelKind', () => {
     expect(resolveTerminalPanelKind(shell, panels)).toBe('shell');
   });
 
+  it('starts the shell of an agent the person typed as the shell it is', () => {
+    const typed: TerminalPanelState = { agentType: 'claude', agentDetection: 'process', isCliPanel: true };
+    const dock = terminal('dock', typed);
+    const shell = terminal('shell', typed);
+    expect(resolveTerminalPanelKind(dock, [dock, shell])).toBe('dock');
+    expect(resolveTerminalPanelKind(shell, [dock, shell])).toBe('shell');
+  });
+
   it('judges the spawning panel by its own state, stored or not', () => {
     const storedAsShell = terminal('panel');
     const launching = terminal('panel', { initialCommand: 'pnpm dev' });

@@ -78,7 +78,7 @@ async function main(): Promise<void> {
     if (gesture.type === 'up' || gesture.type === 'down') swipe = { dir: gesture.type, at: performance.now() };
     target(gesture);
     swipe = null;
-  }, () => display.lastWriteAt);
+  }, display);
   const show = (page: Page) => {
     const timed = swipe;
     swipe = null;

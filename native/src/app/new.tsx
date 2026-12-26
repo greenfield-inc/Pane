@@ -1,7 +1,7 @@
 import { useIsMutating } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -17,7 +17,7 @@ import { newId } from '@/features/newSession/attempt';
 import { creatable, machineBlocked, machineDetail, reachable, startMachine } from '@/features/newSession/newMachine';
 import { newPaneDraft, NewPane } from '@/features/newSession/NewPane';
 import { BarButton, useTextSizeKey } from '@/features/newSession/NewParts';
-import { newBack, useNewDrafts, type NewPage } from '@/features/newSession/newDrafts';
+import { newBack, openedDraft, useNewDrafts, type NewPage } from '@/features/newSession/newDrafts';
 import { NewSession } from '@/features/newSession/NewSession';
 import { PickerSheet } from '@/features/newSession/PickerSheet';
 import { Notice } from '@/features/panes/PaneKit';
@@ -47,7 +47,11 @@ type NewParams = {
  * opening a Session on another machine or a create that fails never loses it. Create goes straight to
  * the picked machine; then the phone switches there and opens what it made.
  */
-function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) => void }) {
+function NewScreen({ newKey, page, setPage, dictating, setDictating, finishing, onFinished, onClose }: {
+  newKey: string; page: NewPage; setPage: (page: NewPage) => void; dictating: boolean; setDictating: (dictating: boolean) => void;
+  /** Close was asked for while a dictation ran: New waits for its words. */
+  finishing: boolean; onFinished: (message: boolean) => void; onClose: () => void;
+}) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const sidebar = useSidebarInset();
@@ -55,9 +59,8 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   const machines = useMachines();
   const { lastNew, newKind, setLastNew, setNewKind } = useMachinePrefs();
   const here = params.projectId !== undefined || params.sessionId !== undefined || params.groupId !== undefined;
-  const [newKey] = useState(newId);
-  const { session, machineKey, mayLeave, setMachineKey, entered, left } = useNewDrafts();
-  const [pickedKey, setPickedKey] = useState(() => startMachine(machines, { named: params.host, last: machineKey ?? lastNew, here }));
+  const { session, mayLeave, setMachineKey, setShownKey, entered, left } = useNewDrafts();
+  const [pickedKey, setPickedKey] = useState(() => startMachine(machines, { named: params.host, draft: openedDraft(useNewDrafts.getState()).machineKey, last: lastNew, here }));
   const pickMachine = (key: string) => {
     setPickedKey(key);
     setMachineKey(key);
@@ -71,7 +74,6 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   const duo = useDuo(state => state.active) && params.kind !== 'pane';
   const kind = duo ? 'session' : openedOn ?? newKind;
   const [pickingMachine, setPickingMachine] = useState(false);
-  const [dictating, setDictating] = useState(false);
   const [pane, setPane] = useState(newPaneDraft);
   const [repositories, setRepositories] = useState<Readonly<Record<string, number>>>(() => {
     const current = machines.find(candidate => candidate.current);
@@ -102,6 +104,10 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
       left(newKey);
     };
   }, [entered, left, newKey]);
+  const shownKey = machine?.key;
+  useEffect(() => {
+    if (shownKey) setShownKey(shownKey);
+  }, [setShownKey, shownKey]);
   const inFront = () => mounted.current && navigation.isFocused();
   const created = (target: { paneId: string } | { sessionId: string }) => {
     if (!machine) return;
@@ -132,13 +138,13 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
     // doesn't, and New stops at the status column itself, so Options and Save stay clear of it.
     <KeepsSidebar>
     <KeyboardAvoider testID="new-sheet" style={[styles.fill, pageStyle(theme.colors), { paddingTop: insets.top }, sidebar]}>
-      {/* A swipe back closes New: not while it creates, nor from a page of options, which Back leaves first. */}
-      <Stack.Screen options={{ gestureEnabled: newBack(page, held) === 'close' }} />
+      {/* A swipe back closes New: not while it creates or a dictation runs, nor from a page of options, which Back leaves first. */}
+      <Stack.Screen options={{ gestureEnabled: newBack(page, held, dictating) === 'close' }} />
       {page === 'main' ? (
         <View key={textSize} style={styles.bar}>
           {duo ? <View style={styles.fill} /> : (
             <>
-              <BarButton testID="new-cancel" label="Close" ios="xmark" android="close" disabled={held} onPress={() => router.back()} />
+              <BarButton testID="new-cancel" label="Close" ios="xmark" android="close" disabled={held} onPress={onClose} />
               <View style={styles.fill}>
                 <Segments<NewKind> testIDPrefix="new-kind" selected={kind} onSelect={creating || dictating ? undefined : switchKind} items={[{ id: 'session', title: 'Session' }, { id: 'pane', title: 'Pane' }]} />
               </View>
@@ -148,7 +154,7 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
         </View>
       ) : null}
       {!shared ? <View style={[styles.fill, styles.none]}><Notice testID="new-no-machine" message="This phone can only watch your computers, so it can’t create anything on them." /></View> : kind === 'session' ? (
-        <NewSession {...shared} groupId={params.groupId} duo={duo} newKey={newKey} busy={creating} dictating={dictating} onDictating={setDictating} page={page} setPage={setPage}
+        <NewSession {...shared} groupId={params.groupId} duo={duo} newKey={newKey} busy={creating} dictating={dictating} onDictating={setDictating} finishing={finishing} onFinished={onFinished} page={page} setPage={setPage}
           onCreated={sessionId => created({ sessionId })} onFailed={failed}
           // With something written, New stays under a Session on this machine, so going back finds it; from another machine, the next New has it.
           onOpenRecent={sessionId => open({ sessionId }, !started)} />
@@ -180,22 +186,41 @@ export default function NewRoute() {
   const [page, setPage] = useState<NewPage>('main');
   const mayLeave = useNewDrafts(state => state.mayLeave);
   const held = useIsMutating({ mutationKey: CREATE_ON_MACHINE }) > 0 && !mayLeave;
+  const [dictating, setDictating] = useState(false);
+  const [newKey] = useState(newId);
+  // Kept beside the draft: words already being read when Close is tapped find it there too.
+  const finishing = useNewDrafts(state => state.closing === newKey);
+  const setClosing = useNewDrafts(state => state.setClosing);
+  const navigation = useNavigation();
+  const onFinished = (message: boolean) => {
+    setClosing(null);
+    // A message about the dictation stays on screen, with New around it. So does New under a screen opened meanwhile.
+    if (!message && navigation.isFocused()) router.back();
+  };
+  // A second Close doesn't wait for words that are slow to come.
+  const to = newBack(page, held, dictating && !finishing);
   const back = () => {
-    const to = newBack(page, held);
     if (to === 'close') router.back();
+    else if (to === 'finish') setClosing(newKey);
     else if (to !== 'hold') setPage(to);
   };
   // The stack's own handling closes New, and gestureEnabled doesn't stop it; pages of options have their own.
-  const holding = newBack(page, held) === 'hold';
+  const waits = to === 'hold' || to === 'finish';
+  const pressed = useEffectEvent(() => {
+    // Back belongs to a screen opened over New.
+    const mine = waits && navigation.isFocused();
+    if (mine) back();
+    return mine;
+  });
   useEffect(() => {
-    if (!holding) return;
-    const held = BackHandler.addEventListener('hardwareBackPress', () => true);
-    return () => held.remove();
-  }, [holding]);
+    if (!waits) return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => pressed());
+    return () => listener.remove();
+  }, [waits]);
   return (
     <FocusScope onBack={back}>
       {/* A sideways drag that starts on Create, a pick or a recent Session never presses it. */}
-      <RowTouch style={styles.fill}><NewScreen page={page} setPage={setPage} /></RowTouch>
+      <RowTouch style={styles.fill}><NewScreen newKey={newKey} page={page} setPage={setPage} dictating={dictating} setDictating={setDictating} finishing={finishing} onFinished={onFinished} onClose={back} /></RowTouch>
     </FocusScope>
   );
 }

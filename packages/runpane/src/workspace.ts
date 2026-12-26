@@ -5,7 +5,7 @@ import path from 'node:path';
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import type { BoundarySchema, JsonValue } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
-import { answeringRoute, invokeDaemon, invokeRemoteDaemon, PaneDaemonClientError, READ_ONLY_ACCESS_CODE, routeLabel, type RemoteDaemonTarget, type RemoteRoute } from './daemonClient';
+import { answeringRoute, invokeDaemon, invokeRemoteDaemon, PaneDaemonClientError, READ_ONLY_ACCESS_CODE, resolvePaneDirectory, routeLabel, type RemoteDaemonTarget, type RemoteRoute } from './daemonClient';
 import { RunpaneError } from './errors';
 
 /**
@@ -19,6 +19,8 @@ function workspaceHttpsPort(): number {
 const TAILSCALE_TIMEOUT_MS = 3_000;
 const PROBE_TIMEOUT_MS = 4_000;
 const LOCAL_STATUS_TIMEOUT_MS = 1_500;
+/** Longer than a status line's wait: without the saved computers, a name can mean the wrong one. */
+const SAVED_COMPUTERS_TIMEOUT_MS = 15_000;
 const REACH_LINE = 'Reach them: runpane workspace <machine> read|write|exec|<command>';
 /** Listing probes other people's machines too; cap it on large tailnets, as the desktop app does. */
 const MAX_PROBED_MACHINES = 64;
@@ -26,7 +28,14 @@ const MAX_PROBED_MACHINES = 64;
 type MachineOs = 'macOS' | 'Windows' | 'Linux';
 
 export interface TailnetMachine {
+  /** What answers and follow-up commands call it. Where another computer has its name too, this is its `id`. */
   name: string;
+  /** The name it shares with another computer. */
+  sharedName?: string;
+  /** What no other computer shares: its MagicDNS name, or else the id Pane saved it under. */
+  id: string;
+  /** The id Pane saved it under, for a computer saved in Pane. */
+  computerId?: string;
   dnsName: string;
   /** `unknown` for a saved computer that has not said and does not answer now. */
   os: MachineOs | 'unknown';
@@ -41,16 +50,24 @@ export interface TailnetMachine {
   routes?: RemoteRoute[];
   /** Other names it answers to, lowercased: its Pane id, install id, relay id, and route host names. */
   aliases?: string[];
+  /** The aliases no other computer can have: all but the name Pane saved and its Tailscale name. */
+  ownIds?: string[];
   /** Every saved route is paired Read only, so this machine looks at that one and changes nothing there. */
   access?: 'read';
-  /** Why a saved computer did not answer when runpane asked it. */
+  /** Why a saved computer did not answer when runpane asked it, or can't be asked. */
   unreachable?: string;
+  /** Pane here keeps its SSH tunnel, and Pane here is closed. */
+  needsPaneHere?: boolean;
 }
 
 export type Tailnet =
-  /** `httpsCertificates` is the tailnet-wide setting that workspaces need on every machine. */
-  | { ok: true; self: TailnetMachine; machines: TailnetMachine[]; httpsCertificates: boolean }
-  | { ok: false; reason: string; fix: string };
+  /**
+   * `httpsCertificates` is the tailnet-wide setting that workspaces need on every machine. `savedUnread`
+   * is why Pane here did not say which computers are saved in it, and `tailnetUnread` why Tailscale did
+   * not say which are on your tailnet. Not installed or signed out, Tailscale reaches none, so nothing is missing.
+   */
+  | { ok: true; self: TailnetMachine; machines: TailnetMachine[]; httpsCertificates: boolean; savedUnread?: string; tailnetUnread?: string }
+  | { ok: false; reason: string; fix: string; savedUnread?: string; tailnetUnread?: string };
 
 const peerSchema = boundary.object({
   DNSName: boundary.string,
@@ -124,7 +141,9 @@ const relayStatusSchema = boundary.object({
  * the ones the desktop app's device switcher offers. Each machine decides who it lets in.
  */
 export async function readTailnet(): Promise<Tailnet> {
+  const unread = (reason: string, fix: string): Tailnet => ({ ok: false, reason, fix, tailnetUnread: reason });
   const output = await runTailscale(['status', '--json']);
+  if (output === undefined) return unread(`Tailscale did not answer within ${TAILSCALE_TIMEOUT_MS / 1000} seconds`, 'Try again in a moment.');
   if (output === null) {
     return { ok: false, reason: 'Tailscale is not installed', fix: 'Install Tailscale from https://tailscale.com/download and sign in.' };
   }
@@ -132,7 +151,7 @@ export async function readTailnet(): Promise<Tailnet> {
   try {
     status = decodeBoundary(JSON.parse(output), statusSchema);
   } catch {
-    return { ok: false, reason: 'Tailscale status could not be read', fix: 'Update Tailscale.' };
+    return unread('Tailscale status could not be read', 'Update Tailscale.');
   }
   if (status.BackendState !== 'Running' || !status.Self) {
     return { ok: false, reason: 'Tailscale is signed out', fix: 'Open Tailscale and sign in.' };
@@ -177,10 +196,11 @@ function toMachine(peer: ReturnType<typeof peerSchema.decode>, self: boolean, ow
   const osName = TAILSCALE_OS_NAMES.get(peer.OS.toLowerCase());
   if (!osName) return null;
   const dnsName = peer.DNSName.replace(/\.$/, '');
-  return { name: dnsName.split('.')[0], dnsName, os: osName, online: self || peer.Online === true, ips: peer.TailscaleIPs ?? [], self, owner, mine };
+  return { name: dnsName.split('.')[0], id: dnsName, dnsName, os: osName, online: self || peer.Online === true, ips: peer.TailscaleIPs ?? [], self, owner, mine };
 }
 
-function runTailscale(args: string[]): Promise<string | null> {
+/** What the Tailscale CLI prints; null where none is installed or it only fails, undefined when it does not answer in time. */
+function runTailscale(args: string[]): Promise<string | null | undefined> {
   // Isolated test Panes (tests/isolatedPane.ts, D-288) see no Tailscale, as the app does (tailscaleSetup.ts).
   if (process.env.PANE_DISABLE_TAILSCALE === '1') return Promise.resolve(null);
   const candidates: Array<{ command: string; env?: NodeJS.ProcessEnv }> = [{ command: 'tailscale' }];
@@ -196,46 +216,94 @@ function runTailscale(args: string[]): Promise<string | null> {
   }
   // Inside WSL, Tailscale runs on Windows; its CLI is on PATH through interop.
   if (process.platform === 'linux' && process.env.WSL_DISTRO_NAME) candidates.push({ command: 'tailscale.exe' });
-  return candidates.reduce<Promise<string | null>>(async (found, candidate) => (await found) ?? new Promise((resolve) => {
-    execFile(candidate.command, args, { encoding: 'utf8', timeout: TAILSCALE_TIMEOUT_MS, env: candidate.env ?? process.env, windowsHide: true },
-      (error, stdout) => resolve(error && !stdout ? null : stdout));
-  }), Promise.resolve(null));
+  return candidates.reduce<Promise<string | null | undefined>>(async (found, candidate) => {
+    const before = await found;
+    return before ?? new Promise((resolve) => {
+      execFile(candidate.command, args, { encoding: 'utf8', timeout: TAILSCALE_TIMEOUT_MS, env: candidate.env ?? process.env, windowsHide: true },
+        (error, stdout) => resolve(!error || stdout ? stdout : error.killed ? undefined : before));
+    });
+  }, Promise.resolve(null));
 }
 
 // ---------------------------------------------------------------- machine selection
 
-/**
- * Finds a machine by name, MagicDNS name, Tailscale IP, any id it is saved under (Pane id, install
- * id, relay id), a route's host name, or a unique name prefix.
- */
-/** Machines' names, each with an id where two share a name. */
-function namesWithIds(machines: readonly TailnetMachine[]): string {
-  return machines.map((machine) => {
-    if (machines.filter((other) => other.name === machine.name).length === 1) return machine.name;
-    const id = machine.aliases?.find((alias) => alias !== machine.name && !alias.includes('.')) ?? machine.dnsName;
-    return `${machine.name} (${id})`;
-  }).join(', ');
+function osOf(platform: NodeJS.Platform): MachineOs {
+  return platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : 'Linux';
 }
 
-export function resolveMachine(query: string, machines: readonly TailnetMachine[]): TailnetMachine {
-  const wanted = query.trim().toLowerCase().replace(/\.$/, '');
-  // A saved computer's label ("Studio Mac") is kept as an alias in its name-key form ("studio-mac").
-  const labelKey = machineNameKey(query);
-  const exact = machines.filter((machine) => machine.name === wanted || machine.dnsName.toLowerCase() === wanted
-    || machine.ips.includes(wanted) || machine.aliases?.includes(wanted) || machine.aliases?.includes(labelKey));
-  const matches = exact.length ? exact : machines.filter((machine) => machine.name.startsWith(wanted));
-  if (matches.length === 1) return matches[0];
-  if (matches.length > 1) {
+/** Whether runpane runs on it. From WSL, Tailscale's own machine is the Windows computer around it, which is another one. */
+export function runsHere(machine: TailnetMachine): boolean {
+  return machine.self && machine.os === osOf(process.platform);
+}
+
+/** A machine's name with the id only it has, so an answer can't be taken for another computer's. */
+function nameWithId(machine: TailnetMachine): string {
+  return machine.name === machine.id ? machine.id : `${machine.name} (${machine.id})`;
+}
+
+/** A name as it is compared: in lower case, with dashes for spaces, without `.local`. */
+function typedName(name: string): string {
+  return name.trim().toLowerCase().replace(/\.$|\.local$/u, '').replace(/[\s_]+/gu, '-');
+}
+
+/** Every name and id it answers to. */
+function namesOf(machine: TailnetMachine): Set<string> {
+  return new Set([machine.name, machine.sharedName ?? '', machine.id, machine.dnsName, ...machine.ips, ...(machine.aliases ?? [])].map(typedName).filter(Boolean));
+}
+
+/** Calls each computer that shares its name by its id, so no answer or follow-up command can mean the other one. */
+function namedApart(self: TailnetMachine, machines: readonly TailnetMachine[]): TailnetMachine[] {
+  const names = new Map([self, ...machines].map((machine) => [machine, namesOf(machine)]));
+  return machines.map((machine) => ([...names].some(([other, taken]) => other !== machine && taken.has(typedName(machine.name)))
+    ? { ...machine, name: machine.id, sharedName: machine.name } : machine));
+}
+
+/** What this computer is called while Tailscale gives it no name. */
+const THIS_COMPUTER = 'this computer';
+
+const savedUnreadText = (why: string) => `Pane on this computer did not say which computers are saved in it (${why.replace(/\.$/u, '')})`;
+
+/** Why the list may miss a computer, which can have any name on it too. */
+export function listGap({ savedUnread, tailnetUnread }: Tailnet): string | undefined {
+  return [savedUnread && savedUnreadText(savedUnread), tailnetUnread && `${tailnetUnread}, so the computers on your tailnet are unknown`].filter(Boolean).join(', and ') || undefined;
+}
+
+/**
+ * The one machine called exactly this: its name, MagicDNS name, Tailscale IP, any id it is saved under
+ * (Pane id, install id, relay id), or a route's host name. Anything else stops and lists the choices.
+ * `gap` is listGap's answer: with one, only a name no other computer can have is certain.
+ */
+export function resolveMachine(query: string, machines: readonly TailnetMachine[], gap?: string): TailnetMachine {
+  const wanted = typedName(query);
+  const matches = machines.filter((machine) => namesOf(machine).has(wanted));
+  // Ids that differ only in case, dashes or `.local` name different computers: one of those must be typed as it is.
+  const asTyped = matches.filter((machine) => [machine.id, machine.computerId].includes(query.trim()));
+  const byId = asTyped.length ? asTyped : matches.filter((machine) => typedName(machine.id) === wanted);
+  if (byId.length === 1) return byId[0];
+  if (matches.length === 1) {
+    const [match] = matches;
+    // An id, a MagicDNS name or an IP is one computer's. Any other name can also be that of one missing from the list.
+    if (!gap || [match.dnsName, ...match.ips, ...(match.ownIds ?? [])].some((own) => typedName(own) === wanted)) return match;
     throw new RunpaneError(
-      'ERR_WORKSPACE_MACHINE_AMBIGUOUS',
-      `"${query}" matches several machines: ${namesWithIds(matches)}. Nothing was sent.`,
-      'Use the full name, or the id shown.',
+      'ERR_WORKSPACE_SAVED_UNREAD',
+      `${gap}, so "${query}" could be another computer than ${match.id}. Nothing was sent.`,
+      `Try again, or use the full name: ${match.id}.`,
     );
   }
+  if (matches.length > 1) {
+    // Without Tailscale, no route leads from here to this computer itself.
+    const reachable = matches.filter((machine) => machine.id !== THIS_COMPUTER);
+    throw new RunpaneError(
+      'ERR_WORKSPACE_MACHINE_AMBIGUOUS',
+      `"${query}" matches several machines: ${matches.map(describeMachine).join(', ')}. Nothing was sent.`,
+      `Use the full name of the one you mean: ${reachable.map((machine) => quoteArg(machine.id)).join(' or ')}.`,
+    );
+  }
+  const similar = machines.filter((machine) => [machine.name, machine.sharedName].some((name) => name?.toLowerCase().includes(wanted))).map((machine) => machine.name);
   throw new RunpaneError(
     'ERR_WORKSPACE_MACHINE_UNKNOWN',
-    `No machine on your tailnet or saved in Pane is called "${query}". Machines: ${describeMachines(machines) || 'none'}. Nothing was sent.`,
-    'Pick a name from `runpane workspace list`, or link the computer first: runpane link <link>.',
+    `No machine on your tailnet or saved in Pane is called "${query}". Machines: ${describeMachines(machines) || 'none'}.${gap ? ` ${gap}.` : ''} Nothing was sent.`,
+    gap ? 'Try again in a moment, or pick a name from `runpane workspace list`.' : similar.length ? `Use the full name: ${similar.join(' or ')}.` : 'Pick a name from `runpane workspace list`, or link the computer first: runpane link <link>.',
   );
 }
 
@@ -254,7 +322,7 @@ function machinesForPath(
 
 /** The systems a path belongs to when its shape cannot exist on this platform; empty otherwise. */
 function foreignPathSystems(value: string, platform: NodeJS.Platform): MachineOs[] {
-  const local = platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : 'Linux';
+  const local = osOf(platform);
   const p = value.trim();
   let systems: MachineOs[];
   if (/^[A-Za-z]:([\\/]|$)/.test(p) || /^(\\\\|\/\/)wsl(\.localhost|\$)[\\/]/i.test(p)) systems = ['Windows'];
@@ -268,9 +336,20 @@ function describeMachines(machines: readonly TailnetMachine[]): string {
   return machines.filter((machine) => !machine.self).map(describeMachine).join(', ');
 }
 
-/** "name (OS, online)", plus "read only" for a computer that gives this one only that, and the owner's login for someone else's machine. */
+/**
+ * "name (OS, online)", plus the name it shares with another computer, "read only" for a computer that gives
+ * this one only that, and the owner's login for someone else's machine.
+ */
 function describeMachine(machine: TailnetMachine): string {
-  return `${machine.name} (${machine.os === 'unknown' ? 'OS unknown' : machine.os}, ${machine.online ? 'online' : 'offline'}${machine.access ? ', read only' : ''}${machine.mine ? '' : `, owner ${machine.owner}`})`;
+  const facts = [
+    machine.self ? 'this computer' : undefined,
+    machine.sharedName && `called ${machine.sharedName}`,
+    machine.os === 'unknown' ? 'OS unknown' : machine.os,
+    machine.online ? 'online' : 'offline',
+    machine.access && 'read only',
+    machine.mine ? undefined : `owner ${machine.owner}`,
+  ];
+  return `${machine.name} (${facts.filter(Boolean).join(', ')})`;
 }
 
 function tailscaleRoute(dnsName: string): RemoteRoute {
@@ -279,24 +358,38 @@ function tailscaleRoute(dnsName: string): RemoteRoute {
 
 /** A saved computer's routes in order; a Tailscale machine Pane has not saved is reached by its MagicDNS name and login. */
 export function workspaceTarget(machine: TailnetMachine): RemoteDaemonTarget {
-  return { machine: machine.name, routes: machine.routes ?? [tailscaleRoute(machine.dnsName)] };
+  return {
+    machine: machine.name, id: machine.computerId ?? machine.id, routes: machine.routes ?? [tailscaleRoute(machine.dnsName)],
+    needsPaneHere: machine.needsPaneHere,
+  };
 }
 
 /** The CLI's copy of what it reads from `RemoteComputer` in shared/types/remoteComputers.ts, which this package cannot import. */
+const savedRouteSchema = boundary.object({
+  kind: boundary.string,
+  baseUrl: boundary.nonEmptyString,
+  token: boundary.string,
+  relay: boundary.optional(boundary.object({ computerId: boundary.nonEmptyString, fingerprint: boundary.nonEmptyString })),
+  tailnetMachine: boundary.optional(boundary.nonEmptyString),
+  tailnetDomain: boundary.optional(boundary.nonEmptyString),
+});
 const savedComputerSchema = boundary.object({
   id: boundary.nonEmptyString,
   label: boundary.nonEmptyString,
-  machineId: boundary.optional(boundary.nonEmptyString),
-  os: boundary.optional(boundary.enumeration('macOS', 'Windows', 'Linux')),
-  routes: boundary.array(boundary.object({
-    kind: boundary.string,
-    baseUrl: boundary.nonEmptyString,
-    token: boundary.string,
-    relay: boundary.optional(boundary.object({ computerId: boundary.nonEmptyString, fingerprint: boundary.nonEmptyString })),
-    tailnetMachine: boundary.optional(boundary.nonEmptyString),
-  })),
+  machineId: boundary.optional(boundary.json),
+  os: boundary.optional(boundary.json),
+  routes: boundary.optional(boundary.array(boundary.json)),
 });
-type SavedComputer = ReturnType<typeof savedComputerSchema.decode>;
+interface SavedComputer {
+  id: string;
+  label: string;
+  machineId?: string;
+  os?: MachineOs;
+  /** Empty for a computer that is turned off in Pane: its name still counts. */
+  routes: Array<ReturnType<typeof savedRouteSchema.decode>>;
+  /** Its SSH tunnel is Pane's here, and Pane here is closed. */
+  needsPaneHere?: boolean;
+}
 
 /** What a Pane older than computers answers: one entry per computer linked through the relay. */
 const linkedComputersSchema = boundary.array(boundary.object({
@@ -317,42 +410,119 @@ function machineNameKey(name: string): string {
   return name.trim().toLowerCase().replace(/\.local$/u, '').split('.')[0].replace(/[\s_]+/gu, '-');
 }
 
+interface SavedComputers {
+  computers: SavedComputer[];
+  /** Why `computers` may miss some. */
+  unread?: string;
+}
+
 /**
  * The computers saved in this machine's Pane (Settings › Remote Access › Computers), one record
  * each with its routes in order. A Pane older than computers lists its relay links instead.
  */
-async function readSavedComputers(paneDir?: string): Promise<SavedComputer[]> {
-  const options = { paneDir, timeoutMs: LOCAL_STATUS_TIMEOUT_MS };
+async function readSavedComputers(paneDir?: string): Promise<SavedComputers> {
+  const options = { paneDir, timeoutMs: SAVED_COMPUTERS_TIMEOUT_MS };
+  const olderPane = (error: Error | null) => error instanceof PaneDaemonClientError && (error.code === 'ERR_UNKNOWN_CHANNEL' || error.message.includes('No Pane daemon command registered'));
+  const failed = (error: Error | null): SavedComputers => {
+    if (!(error instanceof PaneDaemonClientError)) return { computers: [], unread: error?.message ?? 'its answer could not be read' };
+    if (error.connectionFailure) return savedInConfig(paneDir);
+    return { computers: [], unread: error.code === 'ERR_RUNPANE_DAEMON_TIMEOUT' ? `no answer in ${SAVED_COMPUTERS_TIMEOUT_MS / 1000} s` : error.message };
+  };
   let saved: JsonValue[];
   try {
     saved = await invokeDaemon('computers:list', [], boundary.array(boundary.json), options);
   } catch (error) {
-    if (!(error instanceof PaneDaemonClientError && (error.code === 'ERR_UNKNOWN_CHANNEL' || error.message.includes('No Pane daemon command registered')))) return [];
+    if (!(error instanceof Error && olderPane(error))) return failed(error instanceof Error ? error : null);
+    const unread = leftOutByOlderPane(paneDir);
     try {
       const linked = await invokeDaemon('relay:linked-computers', [], linkedComputersSchema, options);
-      return linked.map((computer) => ({
+      return { unread, computers: linked.map((computer) => ({
         id: `relay-${computer.id}`,
         label: computer.name,
-        machineId: undefined,
-        os: undefined,
         routes: [{
           kind: 'relay', baseUrl: computer.address, token: computer.token,
-          relay: { computerId: computer.id, fingerprint: computer.fingerprint }, tailnetMachine: undefined,
+          relay: { computerId: computer.id, fingerprint: computer.fingerprint }, tailnetMachine: undefined, tailnetDomain: undefined,
         }],
-      }));
-    } catch {
-      return [];
+      })) };
+    } catch (linkedError) {
+      const cause = linkedError instanceof Error ? linkedError : null;
+      return olderPane(cause) ? { computers: [], unread } : failed(cause);
     }
   }
-  // A record this runpane cannot read is left out; the rest still work.
-  return saved.flatMap((entry) => {
-    try {
-      const computer = decodeBoundary(entry, savedComputerSchema);
-      return computer.routes.length ? [computer] : [];
-    } catch {
-      return [];
-    }
+  return readableComputers(saved);
+}
+
+function decoded<T>(value: JsonValue | undefined, schema: BoundarySchema<T>): T | undefined {
+  try {
+    return decodeBoundary(value, schema);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A field or route this runpane cannot read is left out, and the computer keeps its name. One without
+ * a name it can read leaves the list incomplete: another computer may have that name too.
+ */
+function readableComputers(saved: readonly JsonValue[]): SavedComputers {
+  const read = saved.map((entry): SavedComputer | undefined => {
+    const computer = decoded(entry, savedComputerSchema);
+    return computer && {
+      id: computer.id,
+      label: computer.label,
+      machineId: decoded(computer.machineId, boundary.nonEmptyString),
+      os: decoded(computer.os, boundary.enumeration('macOS', 'Windows', 'Linux')),
+      routes: (computer.routes ?? []).flatMap((route) => decoded(route, savedRouteSchema) ?? []),
+    };
   });
+  const computers = read.filter((computer): computer is SavedComputer => computer !== undefined);
+  return computers.length === saved.length ? { computers } : { computers, unread: 'this runpane cannot read one of them' };
+}
+
+const savedConfigSchema = boundary.object({
+  remoteDaemon: boundary.optional(boundary.object({ client: boundary.optional(boundary.object({
+    computers: boundary.optional(boundary.array(boundary.json)),
+    // Pane before computers saved one entry per route here.
+    profiles: boundary.optional(boundary.array(boundary.json)),
+  })) })),
+});
+
+const configFile = (paneDir?: string) => path.join(resolvePaneDirectory(paneDir), 'config.json');
+
+/** What Pane's config file says about other computers. Without that file, Pane never ran here. */
+function clientInConfig(paneDir?: string) {
+  const file = configFile(paneDir);
+  if (!fs.existsSync(file)) return undefined;
+  // Windows PowerShell saves a file with a byte order mark.
+  return decodeBoundary(JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/u, '')), savedConfigSchema).remoteDaemon?.client;
+}
+
+const relayProfileSchema = boundary.object({ relay: boundary.jsonObject });
+
+/** Why the list of a Pane older than computers misses some: it saved one it reaches without the relay, and lists only relay links. */
+function leftOutByOlderPane(paneDir?: string): string | undefined {
+  const why = 'it is too old to say; update Pane here';
+  try {
+    return clientInConfig(paneDir)?.profiles?.some((profile) => !decoded(profile, relayProfileSchema)) ? why : undefined;
+  } catch {
+    return why;
+  }
+}
+
+/** The saved computers while Pane is closed here, from its config file. */
+function savedInConfig(paneDir?: string): SavedComputers {
+  try {
+    const client = clientInConfig(paneDir);
+    if (!client?.computers && client?.profiles?.length) return { computers: [], unread: 'it is closed' };
+    const { computers, unread } = readableComputers(client?.computers ?? []);
+    // Pane keeps the SSH tunnels: with Pane closed, another program may have a tunnel's port here. A relay
+    // route without a token only keeps a turned-off computer listed.
+    return { unread, computers: computers.map((computer) => ({
+      ...computer, routes: computer.routes.filter((route) => route.kind !== 'ssh' && !(route.relay && !route.token)), needsPaneHere: computer.routes.some((route) => route.kind === 'ssh'),
+    })) };
+  } catch {
+    return { computers: [], unread: `it is closed, and ${configFile(paneDir)} could not be read` };
+  }
 }
 
 function hostOf(baseUrl: string): string {
@@ -363,15 +533,36 @@ function hostOf(baseUrl: string): string {
   }
 }
 
-/** The tailnet machine a saved computer is: by its Tailscale route, else your own machine by a name no other saved computer has. */
-function peerOf(computer: SavedComputer, computers: readonly SavedComputer[], peers: readonly TailnetMachine[]): TailnetMachine | undefined {
-  const tailnetName = computer.routes.find((route) => route.tailnetMachine)?.tailnetMachine?.toLowerCase();
+/** The tailnet machine a saved computer is, by its Tailscale route. */
+function peerOf(computer: SavedComputer, peers: readonly TailnetMachine[]): TailnetMachine | undefined {
+  const saved = computer.routes.find((route) => route.tailnetMachine);
   const hosts = new Set(computer.routes.map((route) => hostOf(route.baseUrl)));
-  const byRoute = peers.find((peer) => peer.name === tailnetName || hosts.has(peer.dnsName.toLowerCase()));
-  if (byRoute || computer.routes.some((route) => route.kind === 'tailscale')) return byRoute;
+  // A machine of that name on another tailnet is another computer.
+  return peers.find((peer) => hosts.has(peer.dnsName.toLowerCase())
+    || (peer.name === saved?.tailnetMachine?.toLowerCase() && (!saved.tailnetDomain || peer.dnsName.toLowerCase() === `${peer.name}.${saved.tailnetDomain.toLowerCase()}`)));
+}
+
+/** Your own tailnet machine with a saved computer's name, when no other saved computer has it. It may be another computer. */
+function namesakeOf(computer: SavedComputer, computers: readonly SavedComputer[], peers: readonly TailnetMachine[]): TailnetMachine | undefined {
+  if (computer.routes.some((route) => route.kind === 'tailscale')) return undefined;
   const key = machineNameKey(computer.label);
   if (computers.filter((other) => machineNameKey(other.label) === key).length > 1) return undefined;
   return peers.find((peer) => peer.mine && peer.name === key);
+}
+
+const descriptionSchema = boundary.object({ machineId: boundary.optional(boundary.string) });
+
+/** The install id a machine's Pane answers with: null when it answers without one, undefined when it doesn't answer. */
+function installId(machine: TailnetMachine): Promise<string | null | undefined> {
+  return invokeRemoteDaemon(workspaceTarget(machine), 'runpane:workspaces:describe', [], descriptionSchema, PROBE_TIMEOUT_MS)
+    .then((description) => description.machineId ?? null, () => undefined);
+}
+
+/** Whether a saved computer and its namesake on the tailnet are one: only when both answer with one install id. */
+async function isSameComputer(computer: SavedComputer, namesake: TailnetMachine): Promise<boolean> {
+  if (!namesake.online || (computer.os && computer.os !== namesake.os)) return false;
+  const [there, saved] = await Promise.all([installId(namesake), computer.machineId ?? installId(computerMachine(computer, undefined))]);
+  return Boolean(there) && there === saved;
 }
 
 const ROUTE_ORDER = ['lan', 'tailscale', 'ssh', 'public', 'relay'];
@@ -422,12 +613,15 @@ function computerMachine(computer: SavedComputer, peer: TailnetMachine | undefin
   routes.sort((left, right) => Number(left.access === 'read') - Number(right.access === 'read'));
   // The tailnet says it is offline there (Tailscale signed out on it): try Tailscale last.
   if (peer && !peer.online) routes.sort((left, right) => Number(left.kind === 'tailscale') - Number(right.kind === 'tailscale'));
-  const aliases = [computer.id, computer.machineId, machineNameKey(computer.label),
-    ...computer.routes.flatMap((route) => [route.relay?.computerId, route.tailnetMachine, hostOf(route.baseUrl)])]
-    .filter((alias): alias is string => Boolean(alias)).map((alias) => alias.toLowerCase());
+  // An address on this computer itself, such as an SSH tunnel's, names no computer.
+  const hosts = computer.routes.map((route) => hostOf(route.baseUrl)).filter((host) => !/^(localhost|127\..*|\[::1\])$/u.test(host));
+  const lowercased = (names: ReadonlyArray<string | undefined>) => [...new Set(names.filter((name): name is string => Boolean(name)).map((name) => name.toLowerCase()))];
+  const ownIds = lowercased([computer.id, computer.machineId, ...computer.routes.map((route) => route.relay?.computerId), ...hosts]);
   const machine: TailnetMachine = {
+    id: peer?.dnsName ?? computer.id,
+    computerId: computer.id,
     name: peer?.name ?? computer.routes.find((route) => route.tailnetMachine)?.tailnetMachine?.toLowerCase() ?? machineSlug(computer.label),
-    dnsName: peer?.dnsName ?? hostOf(computer.routes[0].baseUrl),
+    dnsName: peer?.dnsName ?? hosts[0] ?? '',
     os: computer.os ?? peer?.os ?? 'unknown',
     // A route other than Tailscale may answer whether or not the tailnet sees it.
     online: Boolean(peer?.online) || computer.routes.some((route) => route.kind !== 'tailscale'),
@@ -436,9 +630,12 @@ function computerMachine(computer: SavedComputer, peer: TailnetMachine | undefin
     owner: peer?.owner ?? 'you',
     mine: true,
     routes,
-    aliases: [...new Set(aliases)],
+    aliases: lowercased([...ownIds, typedName(computer.label), ...computer.routes.map((route) => route.tailnetMachine)]),
+    ownIds,
   };
-  if (computer.routes.every((route) => isReadOnlyToken(route.token))) machine.access = 'read';
+  if (computer.needsPaneHere) machine.needsPaneHere = true;
+  if (!routes.length) machine.unreachable = computer.needsPaneHere ? 'its SSH connection needs Pane open on this computer' : 'Pane on this computer has no working route saved for it';
+  if (computer.routes.length && computer.routes.every((route) => isReadOnlyToken(route.token))) machine.access = 'read';
   return machine;
 }
 
@@ -446,7 +643,7 @@ const hostOsSchema = boundary.object({ os: boundary.optional(boundary.enumeratio
 
 /** Asks a saved computer without a known OS for it, as the list and path routing need one. */
 async function withOs(machine: TailnetMachine, known: boolean): Promise<TailnetMachine> {
-  if (known) return machine;
+  if (known || !machine.routes?.length) return machine;
   try {
     const info = await invokeRemoteDaemon(workspaceTarget(machine), 'runpane:machine:info', [], machineInfoSchema, PROBE_TIMEOUT_MS);
     return { ...machine, os: info.os, online: true };
@@ -463,27 +660,52 @@ async function withOs(machine: TailnetMachine, known: boolean): Promise<TailnetM
 /**
  * The machines runpane workspace can reach, one entry per computer: those saved in Pane, each with
  * its routes, and the tailnet's other machines. A saved computer on the tailnet is one entry.
+ * `named` is the text that names the wanted machine: only computers it can mean are asked who they are.
  */
-export async function readMachines(paneDir?: string): Promise<Tailnet> {
-  const [tailnet, computers] = await Promise.all([readTailnet(), readSavedComputers(paneDir)]);
+export async function readMachines(paneDir?: string, named?: string): Promise<Tailnet> {
+  const [tailnet, { computers, unread }] = await Promise.all([readTailnet(), readSavedComputers(paneDir)]);
+  const { tailnetUnread } = tailnet;
   const peers = tailnet.ok ? tailnet.machines : [];
   const merged = new Set<TailnetMachine>();
-  const saved = await Promise.all(computers.map((computer) => {
-    const peer = peerOf(computer, computers, peers);
+  const text = named === undefined ? undefined : typedName(named);
+  const canMean = (...candidates: TailnetMachine[]) => text === undefined || candidates.some((machine) => [...namesOf(machine)].some((name) => text.includes(name)));
+  const asked = await Promise.all(computers.map(async (saved) => {
+    let computer = saved;
+    let peer = peerOf(computer, peers);
+    const route = computer.routes.find((candidate) => candidate.kind === 'tailscale');
+    // Where Tailscale did not say who has the name now, the saved route itself is asked.
+    const holder = peer ?? (tailnetUnread && route ? { ...computerMachine(computer, undefined), dnsName: hostOf(route.baseUrl), online: true } : undefined);
+    if (holder) {
+      // Asked where a command would go: a second Pane on that machine has its own port.
+      const address = route ? { ...holder, routes: [{ kind: route.kind, baseUrl: route.baseUrl }] } : holder;
+      const there = computer.machineId && holder.online && canMean(holder, computerMachine(computer, peer)) ? await installId(address) : undefined;
+      if (there !== undefined && there !== computer.machineId) {
+        // Another computer has that Tailscale name now, also when its Pane is too old to give an id (the saved
+        // one gave its own once): the saved one keeps only its other routes.
+        const { dnsName } = holder;
+        computer = { ...computer, routes: computer.routes.filter((route) => !route.tailnetMachine && hostOf(route.baseUrl) !== dnsName.toLowerCase()) };
+        peer = undefined;
+      }
+    } else {
+      const namesake = namesakeOf(computer, computers, peers);
+      if (namesake && canMean(namesake, computerMachine(computer, undefined)) && await isSameComputer(computer, namesake)) peer = namesake;
+    }
     if (peer) merged.add(peer);
     return withOs(computerMachine(computer, peer), Boolean(computer.os ?? peer?.os));
   }));
-  const machines = [...saved, ...peers.filter((peer) => !merged.has(peer))]
+  // Two saved computers on one tailnet machine: only the ids they are saved under tell them apart.
+  const saved = asked.map((machine) => (asked.some((other) => other !== machine && other.id === machine.id) ? { ...machine, id: machine.computerId ?? machine.id } : machine));
+  const all = [...saved, ...peers.filter((peer) => !merged.has(peer))]
     .sort((left, right) => Number(right.mine) - Number(left.mine) || Number(right.online) - Number(left.online)
       || left.name.localeCompare(right.name));
-  if (tailnet.ok) return { ...tailnet, machines };
-  if (!saved.length) return tailnet;
+  if (tailnet.ok) return { ...tailnet, machines: namedApart(tailnet.self, all), savedUnread: unread };
+  if (!saved.length) return { ...tailnet, savedUnread: unread };
   const hostname = await machineHostname();
   const self: TailnetMachine = {
-    name: machineSlug(hostname), dnsName: hostname, os: process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux',
+    name: machineSlug(hostname), id: THIS_COMPUTER, dnsName: hostname, os: osOf(process.platform),
     online: true, ips: [], self: true, owner: 'you', mine: true,
   };
-  return { ok: true, self, machines, httpsCertificates: true };
+  return { ok: true, self, machines: namedApart(self, all), httpsCertificates: true, savedUnread: unread, tailnetUnread };
 }
 
 const NOT_ANSWERING = 'Pane is not answering there; it needs a Pane with workspaces running and signed in to Tailscale';
@@ -505,9 +727,17 @@ async function probeMachine(machine: TailnetMachine, target = workspaceTarget(ma
   }
 }
 
-export async function requireTailnet(paneDir?: string): Promise<Extract<Tailnet, { ok: true }>> {
-  const tailnet = await readMachines(paneDir);
+async function requireTailnet(paneDir?: string, named?: string): Promise<Extract<Tailnet, { ok: true }>> {
+  const tailnet = await readMachines(paneDir, named);
   if (!tailnet.ok) {
+    if (tailnet.savedUnread) {
+      throw new RunpaneError(
+        'ERR_WORKSPACE_SAVED_UNREAD',
+        `${savedUnreadText(tailnet.savedUnread)}, and Tailscale can't reach one from here: ${tailnet.reason}. Nothing was sent.`,
+        `Open Pane and try again, or use Tailscale: ${tailnet.fix}`,
+      );
+    }
+    if (tailnet.tailnetUnread) throw new RunpaneError('ERR_WORKSPACE_NO_MACHINES', `${listGap(tailnet)}, and no computer is saved in Pane. Nothing was sent.`, tailnet.fix);
     throw new RunpaneError(
       'ERR_WORKSPACE_NO_MACHINES',
       `runpane workspace needs Tailscale or a computer saved in Pane, and this machine has neither: ${tailnet.reason}. Nothing was sent.`,
@@ -517,9 +747,23 @@ export async function requireTailnet(paneDir?: string): Promise<Extract<Tailnet,
   return tailnet;
 }
 
+/** The machine with this name; a name that fits more than one, or that can't be checked, stops. */
+export async function findMachine(name: string, paneDir?: string): Promise<TailnetMachine> {
+  const tailnet = await requireTailnet(paneDir, name);
+  return resolveMachine(name, [tailnet.self, ...tailnet.machines], listGap(tailnet));
+}
+
 /** Picks the machine for a path that is not on this machine, or explains which names to choose from. */
 async function routePath(value: string, verb: string, paneDir?: string): Promise<TailnetMachine> {
   const tailnet = await requireTailnet(paneDir);
+  const gap = listGap(tailnet);
+  if (gap) {
+    throw new RunpaneError(
+      'ERR_WORKSPACE_SAVED_UNREAD',
+      `"${value}" is not on this machine. ${gap}, so it could be on one of those. Nothing was sent.`,
+      `Try again, or name the machine in full: runpane workspace <machine> ${verb} ${quoteArg(value)}`,
+    );
+  }
   const candidates = machinesForPath(value, tailnet.machines).filter((machine) => machine.online);
   const probes = await Promise.all(candidates.map(async (machine) => ({ machine, probe: await probeMachine(machine) })));
   const joined = probes.filter(({ probe }) => probe.info).map(({ machine }) => machine);
@@ -555,7 +799,7 @@ export async function runWorkspaceList(parsed: ParsedArgs): Promise<number> {
       ok: true,
       self: { ...tailnet.self, workspace: local, relay },
       // Route tokens stay internal: the list names where each route goes and which key it holds.
-      machines: rows.map(({ machine: { routes, aliases, unreachable: _unreachable, ...machine }, probe, route }) => ({
+      machines: rows.map(({ machine: { routes, aliases, unreachable: _unreachable, needsPaneHere: _needsPaneHere, computerId: _computerId, ownIds: _ownIds, ...machine }, probe, route }) => ({
         ...machine,
         ids: aliases,
         routes: routes?.map((candidate) => ({ kind: candidate.kind, baseUrl: candidate.baseUrl, fingerprint: candidate.fingerprint, access: candidate.access, answered: candidate === route })),
@@ -563,6 +807,8 @@ export async function runWorkspaceList(parsed: ParsedArgs): Promise<number> {
         info: probe.info,
         error: probe.readOnly ? undefined : probe.error,
       })),
+      savedUnread: tailnet.savedUnread,
+      tailnetUnread: tailnet.tailnetUnread,
     }, null, 2));
     return 0;
   }
@@ -571,10 +817,12 @@ export async function runWorkspaceList(parsed: ParsedArgs): Promise<number> {
   for (const { machine, probe, route } of rows) {
     const through = route && machine.routes ? ` through ${routeLabel(route.kind)}` : '';
     const state = probe.info ? `joined${through}, shell ${probe.info.shell}` : probe.readOnly ? `joined${through}${machine.access ? '' : ', read only on that route'}` : `not reachable: ${probe.error}`;
-    const routes = machine.routes ? ` [${machine.routes.map((candidate) => routeLabel(candidate.kind)).join(', ')}]` : '';
+    const routes = machine.routes?.length ? ` [${machine.routes.map((candidate) => routeLabel(candidate.kind)).join(', ')}]` : '';
     const offline = machine.unreachable ? `not reachable: ${machine.unreachable}` : 'offline';
     console.log(`${describeMachine(machine)}${routes}: ${machine.online ? state : offline}`);
   }
+  if (tailnet.savedUnread) console.log(`Computers saved in Pane are missing here: ${savedUnreadText(tailnet.savedUnread)}.`);
+  if (tailnet.tailnetUnread) console.log(`Computers on your tailnet are missing here: ${tailnet.tailnetUnread}.`);
   console.log(REACH_LINE);
   return 0;
 }
@@ -591,7 +839,7 @@ export async function runWorkspaceRead(parsed: ParsedArgs): Promise<number> {
   const machine = await pickMachine(parsed, target, 'read');
   const result = await callMachine(parsed, machine, 'runpane:machine:read', [{ path: target }], readResultSchema);
   if (parsed.json) {
-    console.log(JSON.stringify({ ok: true, machine: machine?.name ?? null, ...result }, null, 2));
+    console.log(JSON.stringify({ ok: true, machine: machine?.name ?? null, machineId: machine?.id, ...result }, null, 2));
   } else {
     process.stdout.write(Buffer.from(result.content, result.encoding));
   }
@@ -605,8 +853,8 @@ export async function runWorkspaceWrite(parsed: ParsedArgs): Promise<number> {
   const encoding = isUtf8(content) ? 'utf8' : 'base64';
   const request = { path: target, content: content.toString(encoding), encoding };
   const result = await callMachine(parsed, machine, 'runpane:machine:write', [request], writeResultSchema);
-  if (parsed.json) console.log(JSON.stringify({ ok: true, machine: machine?.name ?? null, ...result }, null, 2));
-  else console.log(`Wrote ${result.bytes} bytes to ${machine?.name ?? 'this machine'}:${result.path}`);
+  if (parsed.json) console.log(JSON.stringify({ ok: true, machine: machine?.name ?? null, machineId: machine?.id, ...result }, null, 2));
+  else console.log(`Wrote ${result.bytes} bytes to ${machine ? nameWithId(machine) : 'this machine'}: ${result.path}`);
   return 0;
 }
 
@@ -615,8 +863,7 @@ export async function runWorkspaceExec(parsed: ParsedArgs): Promise<number> {
   if (!command) throw new Error('runpane workspace exec needs a command: runpane workspace <machine> exec -- <command>');
   let machine: TailnetMachine;
   if (parsed.workspaceMachine) {
-    const tailnet = await requireTailnet(parsed.paneDir);
-    machine = resolveMachine(parsed.workspaceMachine, [tailnet.self, ...tailnet.machines]);
+    machine = await findMachine(parsed.workspaceMachine, parsed.paneDir);
   } else if (parsed.cwd && foreignPathSystems(parsed.cwd, process.platform).length > 0) {
     machine = await routePath(parsed.cwd, `exec --cwd ${quoteArg(parsed.cwd)} --`, parsed.paneDir);
   } else {
@@ -630,14 +877,14 @@ export async function runWorkspaceExec(parsed: ParsedArgs): Promise<number> {
     (parsed.timeoutMs ?? 120_000) + 30_000,
   );
   if (parsed.json) {
-    console.log(JSON.stringify({ ok: result.exitCode === 0, machine: machine.name, ...result }, null, 2));
+    console.log(JSON.stringify({ ok: result.exitCode === 0, machine: machine.name, machineId: machine.id, ...result }, null, 2));
   } else {
     process.stdout.write(result.stdout);
     process.stderr.write(result.stderr);
     const ending = result.stillRunning
       ? 'timed out, and could not be stopped; it may still be running'
       : result.timedOut ? 'timed out' : result.signal ? `signal ${result.signal}` : `exit ${result.exitCode}`;
-    process.stderr.write(`[${machine.name}: ${result.os}, ${result.shell}, ${ending}]\n`);
+    process.stderr.write(`[${nameWithId(machine)}: ${result.os}, ${result.shell}, ${ending}]\n`);
   }
   return result.exitCode ?? 1;
 }
@@ -652,10 +899,7 @@ function requirePath(parsed: ParsedArgs, verb: string): string {
  * it fits; every other path is this machine's.
  */
 async function pickMachine(parsed: ParsedArgs, target: string, verb: string): Promise<TailnetMachine | null> {
-  if (parsed.workspaceMachine) {
-    const tailnet = await requireTailnet(parsed.paneDir);
-    return resolveMachine(parsed.workspaceMachine, [tailnet.self, ...tailnet.machines]);
-  }
+  if (parsed.workspaceMachine) return findMachine(parsed.workspaceMachine, parsed.paneDir);
   return foreignPathSystems(target, process.platform).length > 0 ? routePath(target, verb, parsed.paneDir) : null;
 }
 
@@ -757,7 +1001,7 @@ export async function workspaceHintFor(error: NodeJS.ErrnoException, parsed: Par
     if (!tailnet.ok) return null;
     const candidates = machinesForPath(error.path, tailnet.machines);
     if (!candidates.length) return null;
-    return `That path is not on this machine. It looks like it is on ${describeMachines(candidates)}. Read it with: runpane workspace ${candidates[0].name} read ${quoteArg(error.path)}`;
+    return `That path is not on this machine. It looks like it is on ${describeMachines(candidates)}. Read it with: runpane workspace ${candidates[0].id} read ${quoteArg(error.path)}`;
   }
   const sessionId = parsed.sessionId;
   if (sessionId && /not found|no session|unknown session/i.test(error.message)) {
@@ -773,7 +1017,7 @@ export async function workspaceHintFor(error: NodeJS.ErrnoException, parsed: Par
     }));
     const machine = found.find((candidate) => candidate !== null);
     if (machine) {
-      return `Session ${sessionId} is on ${machine.name}. Use: runpane workspace ${machine.name} ${parsed.command} --session ${quoteArg(sessionId)}`;
+      return `Session ${sessionId} is on ${machine.name}. Use: runpane workspace ${machine.id} ${parsed.command} --session ${quoteArg(sessionId)}`;
     }
   }
   return null;

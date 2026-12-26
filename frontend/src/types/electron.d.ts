@@ -430,7 +430,7 @@ interface ElectronAPI {
     restore: (sessionId: string) => Promise<IPCResponse>;
     get: (sessionId: string) => Promise<IPCResponse>;
     create: (request: CreateSessionRequest) => Promise<IPCResponse>;
-    delete: (sessionId: string) => Promise<IPCResponse>;
+    delete: (sessionId: string, options?: { checked?: boolean }) => Promise<IPCResponse>;
     permanentDelete: (sessionId: string) => Promise<IPCResponse>;
     permanentDeleteArchived: () => Promise<IPCResponse<{ deletedCount: number }>>;
     sendInput: (sessionId: string, input: string) => Promise<IPCResponse>;

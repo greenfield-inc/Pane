@@ -1,5 +1,6 @@
 import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from './CreateOrchestrationSessionDialog';
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { isProfilesEnabled, shownHostId, useConfigStore } from '../stores/configStore';
 import { Archive, ArrowRightLeft, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Sun, Terminal, Zap } from 'lucide-react';
@@ -9,8 +10,9 @@ import { openApprovalsFromCount } from './approvals/useSessionApprovals';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { snoozedOrchestrationSessions, visibleOrchestrationSessions } from './orchestrationSessionVisibility';
-import { useChosenGroupId, useSessionGroupsStore } from '../stores/sessionGroupsStore';
+import { useChosenGroupId, useOffersGroups, useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { EmptyGroupNote } from './sessionGroups/EmptyGroupNote';
+import { MoveToGroupItem, MoveToGroupList } from './sessionGroups/MoveToGroup';
 import { TriggerMark } from './triggers/TriggerMark';
 import { useTriggerSheet } from './triggers/triggerView';
 import { useSnoozeBox } from './sessionSnooze/SnoozeBox';
@@ -44,6 +46,8 @@ import { SessionSwitchMenuItem, SessionSwitchToChatDialog, useSessionSwitchPrevi
 import type { SessionChatSwitchPreview } from '../../../shared/types/chatTab';
 import { archiveOrchestrationSession, clearArchivedToast, restoreArchivedPanes, resumeArchivedTriggers, setArchivedToast, setOrchestrationSessionPinned, useArchivedSessionToastStore } from './orchestrationSessionActions';
 import { useMoveToHostBlockedReason } from '../hooks/useMoveToHostBlockedReason';
+import { useOnlyChatTabs } from '../hooks/useOnlyChatTabs';
+import { showActionError } from '../stores/errorStore';
 import { PausedGlyph } from './ui/AgentStatusDot';
 import { PausedTooltipLines } from './SessionDetailTooltip';
 import { resumeIfOpenResumes, runPauseAction, setPaused, type PauseTarget } from '../utils/pause';
@@ -162,6 +166,7 @@ export function OrchestrationSessionNav({
   // This sidebar lists the Sessions of the machine the window shows (D-20).
   const windowMachine = useWindowMachineId();
   const rowsShowInstantly = useRowShowsInstantly(windowMachine);
+  const readOnly = useReadOnlyHost();
   const setActiveSession = useSessionStore(state => state.setActiveSession);
   // Profiles on (T-63): avatar rows, and New Session opens Create New. Off: as before.
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
@@ -505,6 +510,7 @@ export function OrchestrationSessionNav({
     // Moving and arriving Sessions say so in place of their activity; an arriving one opens once it has arrived.
     const moveLabel = session.move && session.move.state !== 'moved' ? moveMarkLabel(session.move) : null;
     const arriving = session.move?.state === 'arriving';
+    const hasBolt = !moveLabel && Boolean(session.triggers?.length || session.checkBack);
     // Profiles on (T-63): the row's first mark (avatar or paused glyph) starts at its left padding,
     // in one 16px box, and a Session with Panes shows its expand chevron there on hover or keyboard
     // focus. Off: the mark as it was, after the chevron's own column.
@@ -534,7 +540,8 @@ export function OrchestrationSessionNav({
         onClick={event => { if (selectOnClick(event, session, placement) || arriving) return; openApprovalsFromCount(event.target, session.id); resumeChatOnOpen(session); void openSession(session.id); }}
         onContextMenu={event => handleSessionContextMenu(event, session)}
         onKeyDown={event => handleSessionKeyDown(event, session, placement)}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded pl-2 pr-2 py-1 text-left focus:outline-none"
+        // A row with a bolt keeps the "…" button's place free (a view-only computer has none), so the bolt stays put as the button shows.
+        className={cn('flex min-w-0 flex-1 items-center gap-2 rounded pl-2 py-1 text-left focus:outline-none', !hasBolt ? 'pr-2' : readOnly ? 'pr-2.5' : 'pr-[34px]')}
       >
         {moveLabel ? (
           <>
@@ -546,23 +553,25 @@ export function OrchestrationSessionNav({
           <>
             {leading(<PausedGlyph size="sm" className="flex-shrink-0" />)}
             <span className="min-w-0 flex-1 truncate text-[13px] text-text-muted">{label}</span>
+            {/* Its triggers still run while it is paused. */}
+            <TriggerMark session={session} covered />
           </>
         ) : profiles ? (
           <>
             {leading(<ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
             <SessionName name={label} session={session} />
-            <TriggerMark session={session} covered />
             {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
             <ProfileChangedDot session={session} />
             <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} />
             <SessionApprovalsCount sessionId={session.id} opensApprovals collapseWhenEmpty otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
+            <TriggerMark session={session} covered />
           </>
         ) : (
           <>
             <SessionActivityDot session={session} paneIds={visiblePaneIds} />
             <SessionName name={label} session={session} />
-            <TriggerMark session={session} covered />
             <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
+            <TriggerMark session={session} covered />
           </>
         )}
       </button>
@@ -610,10 +619,10 @@ export function OrchestrationSessionNav({
           )}>
             {/* Profiles on: the row's trailing spinner sits under this slot, so the slot shows it again to hover.
                 The row's own spinner already announces the status, so this copy is decorative (T-163). */}
-            {/* The bolt again, so its hover card stays reachable while this slot covers the row's right side. */}
-            <TriggerMark session={session} className="mr-1" />
             {profiles && <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} className="mr-1.5" decorative />}
             <SessionApprovalsCountButton sessionId={session.id} onOpenSession={() => { resumeChatOnOpen(session); void openSession(session.id); }} />
+            {/* The bolt again, where it was, so its hover card stays reachable while this slot covers the row's right side. */}
+            <TriggerMark session={session} className="ml-1.5" />
             <button
               type="button"
               aria-label={`Actions for ${label}`}
@@ -854,7 +863,7 @@ interface SessionContextMenuProps {
   onReloadProfile: (host: SessionProfileHost, session: OrchestrationSessionSummary) => void;
 }
 
-function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onSwitchProfile, onReloadProfile }: SessionContextMenuProps) {
+function SessionContextMenu({ menu, onClose: closeMenu, onArchive, onPin, onMoveToHost, onSwitchProfile, onReloadProfile }: SessionContextMenuProps) {
   const readOnly = useReadOnlyHost();
   const moveBlockedReason = useMoveToHostBlockedReason();
   const [renaming, setRenaming] = useState<SessionContextMenuState | null>(null);
@@ -866,6 +875,17 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
   const switchMenu = useSessionSwitchPreview(HERE, menu?.sessionId ?? null);
   const [switching, setSwitching] = useState<{ sessionName: string; preview: SessionChatSwitchPreview } | null>(null);
   const menuSession = useOrchestrationSessionStore(state => menu ? state.sessions.find(session => session.id === menu.sessionId) : undefined);
+  const onlyChatTabs = useOnlyChatTabs(menuSession);
+  const offersGroups = useOffersGroups();
+  /** Move to group's list shows in place of the menu's items. */
+  const [choosingGroup, setChoosingGroup] = useState(false);
+  const onClose = () => { setChoosingGroup(false); closeMenu(); };
+  const moveToGroup = (groupId: string | null) => {
+    if (!menu) return;
+    menu.returnFocusTo?.focus();
+    onClose();
+    void useSessionGroupsStore.getState().assign([menu.sessionId], groupId).catch(cause => showActionError('Could not move the Session', cause));
+  };
   // Switch and Reload profile exist only with Profiles on (T-63); off, the menu is main's.
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
   // Switched to another computer, this sidebar lists that computer's Sessions: their profiles change there, if it lets this one.
@@ -898,7 +918,7 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    const list = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    const list = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
     const index = list.findIndex(item => item === document.activeElement);
     const step = event.key === 'ArrowDown' ? 1 : -1;
     list[(index + step + list.length) % list.length]?.focus();
@@ -906,27 +926,36 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
 
   return (<>
     <TerminalPopover
+      // Remounting on the swap re-measures the menu, so a long list of groups fits the window.
+      key={choosingGroup ? 'groups' : 'actions'}
       visible={menu !== null && !readOnly}
       x={menu?.x ?? 0}
       y={menu?.y ?? 0}
       onClose={onClose}
-      // Wider with Profiles on, so Reload profile's note fits beside it.
-      className={profiles ? 'w-60' : 'w-48'}
+      // Wider with Profiles on, so Reload profile's note fits beside it, and wide enough for Pause's note when it shows.
+      className={profiles ? 'w-60' : onlyChatTabs ? undefined : 'w-48'}
     >
-      <div ref={menuRef} role="menu" aria-label={`Session actions for ${menu?.sessionName ?? 'Session'}`} onKeyDown={handleMenuKeyDown}>
+      <div ref={menuRef} role="menu" aria-label={`${choosingGroup ? 'Groups' : 'Session actions'} for ${menu?.sessionName ?? 'Session'}`} onKeyDown={handleMenuKeyDown}>
+        {choosingGroup ? <MoveToGroupList groupId={menuSession?.groupId} onPick={moveToGroup} onBack={() => {
+          flushSync(() => setChoosingGroup(false));
+          menuRef.current?.querySelector<HTMLElement>('[data-move-to-group]')?.focus();
+        }} /> : <>
         <PopoverButton role="menuitem" onClick={onPin}>
           <span className="flex items-center gap-2">
             {menu?.isPinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
             {menu?.isPinned ? 'Unpin Session' : 'Pin Session'}
           </span>
         </PopoverButton>
-        <PopoverButton role="menuitem" onClick={() => {
+        <PopoverButton role="menuitem" aria-disabled={onlyChatTabs} title={onlyChatTabs ? 'Pause leaves chat tabs running' : undefined} className={cn(onlyChatTabs && 'cursor-not-allowed')} onClick={() => {
+          if (onlyChatTabs) return;
+          menu?.returnFocusTo?.focus();
           if (menu) void runPauseAction({ kind: 'session', id: menu.sessionId }, !menu.isPaused);
           onClose();
         }}>
-          <span className="flex items-center gap-2">
+          <span className={cn('flex items-center gap-2', onlyChatTabs && 'opacity-50')}>
             {menu?.isPaused ? <Play className="h-4 w-4 fill-current" /> : <Pause className="h-4 w-4" />}
             {menu?.isPaused ? 'Resume Session' : 'Pause Session'}
+            {onlyChatTabs && <span className="ml-auto text-[11px] text-text-tertiary">only chat tabs</span>}
           </span>
         </PopoverButton>
         {menuSession?.snooze ? (
@@ -958,6 +987,7 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
         }}>
           <span className="flex items-center gap-2"><Pencil className="h-4 w-4" />Rename Session…</span>
         </PopoverButton>
+        {offersGroups && <MoveToGroupItem onOpen={() => setChoosingGroup(true)} />}
         {/* The legacy Pane Chat has no profile of its own to switch. */}
         {profiles && menuSession && menuSession.id !== LEGACY_ORCHESTRATION_SESSION_ID && (
           <SessionProfileMenuItems session={menuSession} blocked={profileBlocked} computer={profileHost.computer} readProfiles={profileHost.computer ? readHostProfiles : undefined}
@@ -989,6 +1019,7 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
             Archive Session
           </span>
         </PopoverButton>
+        </>}
       </div>
     </TerminalPopover>
     {switching && <SessionSwitchToChatDialog where={HERE} sessionName={switching.sessionName} preview={switching.preview} onClose={() => setSwitching(null)} />}

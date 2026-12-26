@@ -701,7 +701,7 @@ const CONTRACT_SECTION_11 = [
     "name": "update",
     "summary": "Update both Pane and the invoked supported CLI through an independent helper.",
     "usage": [
-      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--wait] [--json]",
+      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--yes] [--wait] [--json]",
       "  runpane update --status <operation-id> [--wait] [--pane-dir <path>] [--json]"
     ],
     "target": "client",
@@ -3027,7 +3027,10 @@ const CONTRACT_SECTION_11 = [
     "confirmDescription": "Delete the listed items (the CLI's --yes). Without it the call is a dry run that lists them and deletes nothing.",
     "summary": "Free disk space that Pane made: list one kind of tier 1 or 2 item with its size (a dry run), or delete them with --yes.",
     "usage": [
-      "runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]"
+      "runpane machine cleanup --kind <kind> [--yes] [--dry-run] [--json] [--pane-dir <path>]"
+    ],
+    "cliOnlyFlags": [
+      "--dry-run"
     ],
     "mutates": true,
     "toolsets": [
@@ -3675,7 +3678,7 @@ const CONTRACT_SECTION_12 = {
     },
     {
       "name": "--dry-run",
-      "description": "Print the plan without downloading or installing."
+      "description": "Print the plan and change nothing. A command without a dry run refuses it."
     },
     {
       "name": "--yes",
@@ -4849,10 +4852,12 @@ const CONTRACT_SECTION_13 = {
     ],
     "update": [
       "Usage:",
-      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--wait] [--json]",
+      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--yes] [--wait] [--json]",
       "  runpane update --status <operation-id> [--wait] [--pane-dir <path>] [--json]",
       "",
       "Updates both Pane and the invoked supported CLI by default, on this machine.",
+      "When Pane is already the latest release it keeps running: only an older runpane that pip or Pane installed is updated. Update an older npm one with runpane doctor --fix.",
+      "An update restarts Pane. While agents work or wait for an answer it says how many and changes nothing without --yes.",
       "Preflight identifies the host and installation owner before downtime. The independent helper stages an app, CLI, and standalone Node runtime before stopping Pane.",
       "Status distinguishes acceptance, installed components, host health, and per-panel restoration. No prompts or uncertain actions are replayed.",
       "CLI-only updates do not restart Pane; a managed CLI pin survives later Pane startup.",
@@ -5177,7 +5182,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane workspace <machine> <runpane command>      (any command that talks to Pane, e.g. sessions list --json)",
       "  runpane workspace enable|disable",
       "",
-      "<machine> is a name from workspace list, an id it is saved under in Pane (such as its relay id), a unique prefix, or a Tailscale IP. Your own machines are reachable, and a teammate's machine when its owner set Who can connect to Everyone on tailnet.",
+      "<machine> is a name from workspace list, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP, always in full. Where two computers share a name, use the id. Your own machines are reachable, and a teammate's machine when its owner set Who can connect to Everyone on tailnet.",
       "A computer saved in Pane is tried route by route (same network, Tailscale, SSH, public URL, Pane relay, in its order); one that does not connect gives way to the next.",
       "Without <machine>, read, write, and exec route a path that cannot exist here (C:\\... on a Mac) to the one joined machine it fits.",
       "Commands that only run here (doctor, agent-context, mcp, docs) run there with: runpane workspace <machine> exec -- 'runpane doctor'"
@@ -5541,6 +5546,7 @@ const CONTRACT_SECTION_13 = {
       "Sends text to a terminal panel and normalizes the final terminal Enter to CR. Use this for ordinary prompt answers and shell commands.",
       "",
       "For a Claude or Codex panel with no composer on screen, nothing is sent: the result is ok: false with blocked.kind composer-unknown.",
+      "While the agent asks a question or shows a menu, words are not sent either: blocked.kind is agent-prompt. A single key is pressed as the answer; Enter follows only where the key moved the marker to another option.",
       "",
       "Multi-line or long (over 512 characters) text reaches a Claude or Codex composer as one bracketed paste: CRLF becomes LF, and the submit key goes as its own write once the paste has settled, even while the agent is working.",
       "",
@@ -6382,7 +6388,7 @@ const CONTRACT_SECTION_13 = {
       "Print a file from a machine on your tailnet; any path form works (C:\\..., /mnt/c/..., /home/..., ~/...).",
       "",
       "Options:",
-      "  <machine>                       Tailscale machine name, unique prefix, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
+      "  <machine>                       Full machine name, saved id, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
       "  <path>                          Absolute path in any form; ~ is that machine's home.",
       "  --json                          Print machine-readable output."
     ],
@@ -6393,7 +6399,7 @@ const CONTRACT_SECTION_13 = {
       "Write --content or stdin to a file on a machine on your tailnet, creating parent folders.",
       "",
       "Options:",
-      "  <machine>                       Tailscale machine name, unique prefix, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
+      "  <machine>                       Full machine name, saved id, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
       "  <path>                          Absolute path in any form.",
       "  --content <text>                Text that replaces the file. Without it, stdin is written.",
       "  --json                          Print machine-readable output."
@@ -6405,7 +6411,7 @@ const CONTRACT_SECTION_13 = {
       "Run a command in another machine's shell and return stdout, stderr, the exit code, OS, and shell.",
       "",
       "Options:",
-      "  <machine>                       Tailscale machine name, unique prefix, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
+      "  <machine>                       Full machine name, saved id, MagicDNS name, or Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits.",
       "  --cwd <path>                    Working directory on that machine, in any path form; defaults to its home.",
       "  --timeout-ms <milliseconds>     Stop the command after this long (default 120000, at most 540000).",
       "  --json                          Print machine-readable output.",
@@ -6429,7 +6435,7 @@ const CONTRACT_SECTION_13 = {
       "  <destination>                   Freeform: agent, model, effort, and machine, such as \"codex gpt-5 high on parsas-macbook-pro\".",
       "  --template                      Print the note template, with this checkout's (or Session's) origin and git state filled in.",
       "  --note-file <path|->            The note to check and send; every template section must be filled in.",
-      "  --machine <name>                Destination machine (Tailscale name or unique prefix); overrides the text.",
+      "  --machine <name>                Destination machine (its full name or saved id); overrides the text.",
       "  --agent <codex|claude|cursor|opencode|pi|agy>   Receiving agent; overrides the text.",
       "  --model <model>                 Model for the receiving agent; overrides the text.",
       "  --effort <level>                minimal, low, medium, high, xhigh, or max; supported for Claude, Codex and Antigravity (which takes low to max); overrides the text. Cursor effort is rejected.",
@@ -6965,7 +6971,7 @@ const CONTRACT_SECTION_13 = {
       "",
       "Commands:",
       "  runpane machine health [--json] [--pane-dir <path>]",
-      "  runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]"
+      "  runpane machine cleanup --kind <kind> [--yes] [--dry-run] [--json] [--pane-dir <path>]"
     ],
     "machine health": [
       "Usage:",
@@ -6980,7 +6986,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "machine cleanup": [
       "Usage:",
-      "runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]",
+      "runpane machine cleanup --kind <kind> [--yes] [--dry-run] [--json] [--pane-dir <path>]",
       "",
       "Without --yes, lists the tier 1 and 2 items of that kind from the last scan and their total size,",
       "and deletes nothing. With --yes, Pane re-checks each item, deletes it, and reports what it skipped and why.",
@@ -6991,6 +6997,7 @@ const CONTRACT_SECTION_13 = {
       "                               update-snapshot, migration-backup, archived-pane-folder,",
       "                               orphaned-worktree-folder, agent-temp, paused-scratch.",
       "  --yes                        Delete them. Without --yes, list them and delete nothing.",
+      "  --dry-run                    List them and delete nothing, also with --yes.",
       "  --json                       Print JSON output.",
       "  --pane-dir <path>            Connect to a specific Pane data directory."
     ],
@@ -7844,10 +7851,12 @@ const CONTRACT_SECTION_13 = {
     ],
     "update": [
       "Usage:",
-      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--wait] [--json]",
+      "  runpane update [--pane-only | --cli-only] [--version <latest|vX.Y.Z>] [--pane-dir <path>] [--dry-run] [--yes] [--wait] [--json]",
       "  runpane update --status <operation-id> [--wait] [--pane-dir <path>] [--json]",
       "",
       "Updates both Pane and the invoked supported CLI by default, on this machine.",
+      "When Pane is already the latest release it keeps running: only an older runpane that pip or Pane installed is updated. Update an older npm one with runpane doctor --fix.",
+      "An update restarts Pane. While agents work or wait for an answer it says how many and changes nothing without --yes.",
       "Preflight identifies the host and installation owner before downtime. The independent helper stages an app, CLI, and standalone Node runtime before stopping Pane.",
       "Status distinguishes acceptance, installed components, host health, and per-panel restoration. No prompts or uncertain actions are replayed.",
       "CLI-only updates do not restart Pane; a managed CLI pin survives later Pane startup.",
@@ -8509,6 +8518,7 @@ const CONTRACT_SECTION_13 = {
       "Sends text to a terminal panel and normalizes the final terminal Enter to CR. Use this for ordinary prompt answers and shell commands.",
       "",
       "For a Claude or Codex panel with no composer on screen, nothing is sent: the result is ok: false with blocked.kind composer-unknown.",
+      "While the agent asks a question or shows a menu, words are not sent either: blocked.kind is agent-prompt. A single key is pressed as the answer; Enter follows only where the key moved the marker to another option.",
       "",
       "Multi-line or long (over 512 characters) text reaches a Claude or Codex composer as one bracketed paste: CRLF becomes LF, and the submit key goes as its own write once the paste has settled, even while the agent is working.",
       "",
@@ -9679,7 +9689,7 @@ const CONTRACT_SECTION_13 = {
       "",
       "Commands:",
       "  python -m runpane machine health [--json] [--pane-dir <path>]",
-      "  python -m runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]"
+      "  python -m runpane machine cleanup --kind <kind> [--yes] [--dry-run] [--json] [--pane-dir <path>]"
     ],
     "machine health": [
       "Usage:",
@@ -9694,7 +9704,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "machine cleanup": [
       "Usage:",
-      "python -m runpane machine cleanup --kind <kind> [--yes] [--json] [--pane-dir <path>]",
+      "python -m runpane machine cleanup --kind <kind> [--yes] [--dry-run] [--json] [--pane-dir <path>]",
       "",
       "Without --yes, lists the tier 1 and 2 items of that kind from the last scan and their total size,",
       "and deletes nothing. With --yes, Pane re-checks each item, deletes it, and reports what it skipped and why.",
@@ -9705,6 +9715,7 @@ const CONTRACT_SECTION_13 = {
       "                               update-snapshot, migration-backup, archived-pane-folder,",
       "                               orphaned-worktree-folder, agent-temp, paused-scratch.",
       "  --yes                        Delete them. Without --yes, list them and delete nothing.",
+      "  --dry-run                    List them and delete nothing, also with --yes.",
       "  --json                       Print JSON output.",
       "  --pane-dir <path>            Connect to a specific Pane data directory."
     ],
@@ -10549,7 +10560,7 @@ const CONTRACT_SECTION_14 = {
     "On macOS the client default is a `dmg`, which only opens in Finder: Pane is installed once a person drags it into Applications. `runpane install` cannot tell when that happens, so it exits 1 with code `ERR_RUNPANE_INSTALL_UNFINISHED`, a message saying the install was not done (`launched-installer`) and `/Applications/Pane.app` is unchanged, and a `next` step. A remote or headless Mac (for example through `runpane workspace <mac> exec`) should use `--format zip`, which installs into `~/Applications` without help.",
     "`runpane install daemon` downloads or installs Pane, resolves a stable Pane executable path, and spawns `<pane executable> --remote-setup <forwarded remote setup args>`.",
     "The wrapper must stream Pane stdout/stderr without reformatting because `pane --remote-setup` prints the one-time `pane-remote://...` connection code.",
-    "`runpane update` defaults to both app and active supported CLI, with independent supervision, staging, durable status, and explicit restoration outcomes. Prerequisites, status fields/exit codes, draft handling and manual recovery are documented in [Update recovery](UPDATE_RECOVERY.md).",
+    "`runpane update` defaults to both app and active supported CLI, with independent supervision, staging, durable status, and explicit restoration outcomes. A Pane that already is the latest release keeps running (`\"phase\": \"current\"`), and while agents work or wait for an answer an update that restarts Pane fails with `ERR_UPDATE_STOPS_AGENTS` unless it gets `--yes`. Prerequisites, status fields/exit codes, draft handling and manual recovery are documented in [Update recovery](UPDATE_RECOVERY.md).",
     "`runpane version` prints only wrapper package metadata and does not contact, launch, or focus the Pane app or daemon.",
     "`runpane doctor` opens with Pane's intro (\"For people\" and \"For agents\", the sentence about reaching the person following the Approvals setting) and the working rules (Session, Pane, Tab, Scratch), also in `--json` as `intro` and `workspaceRules`. It then checks platform support, release metadata reachability, download URL selection, installed Pane detection, daemon reachability, every `runpane` on `PATH` against the Pane-managed CLI, and remote-daemon hints. `--fix` updates npm installs of `runpane` older than the Pane-managed CLI to its version and never removes a file. Add `--json` for a machine-readable report that agents should run before mutating Pane state. Installed app version detection must be best-effort and must not launch, focus, or configure Pane; macOS wrappers read app bundle metadata instead of executing `Pane --version`.",
     "`runpane doctor` asks GitHub's releases API at most once an hour per Pane directory: the last good release lookup is kept in `<pane-dir>/runpane/release-cache.json`, and `release.cached` and `release.fetchedAt` say when it came from there. When `GH_TOKEN` or `GITHUB_TOKEN` is set, it is sent as a bearer token, so lookups count against that account's rate limit instead of the 60 an hour GitHub gives an unauthenticated address; it is never printed. A lookup that fails (a rate limit, an outage, no network) never makes the top-level `ok` false: `release` gets `severity: \"warning\"`, a `code`, an `error` and a `next` step. A cached answer younger than a day still reports `ok: true` (`RUNPANE_RELEASE_CHECK_CACHED`); with none, `release.ok` is false (`RUNPANE_RELEASE_CHECK_FAILED`). The top-level `ok`, and the exit code, follow platform support, daemon reachability and remote setup.",
@@ -10606,7 +10617,7 @@ const CONTRACT_SECTION_14 = {
     "`runpane inbox [--session <id|name>] [--json]` lists what a Session's orchestrator has not acknowledged: reports, missing reports, and on-screen questions (a question clears itself once its panel moves on), plus `answers`, what its workers were told, kept 7 days; an answer with no `decision` still needs its D-n. `runpane inbox ack <item-id>...` or `--all --session <id|name>` clears items, and `runpane inbox ack <item-id>... --decision <D-n>` records the D-n, even on an item already cleared. An orchestrator runs it when it starts or resumes, to catch anything that finished while it was down; Pane never injects the inbox into its turns.",
     "`runpane panels resume --panel <panel-id>` restarts a stopped terminal panel in place, keeping its panel id: an agent panel relaunches with its resume command (Claude `--resume <session>`, `codex resume <session>`, Agent Farm `agent-farm run <profile> --resume <id>` with the ID Agent Farm printed; the result's `agentSessionId` names it), the same restart the app runs when it shows the panel, without taking focus. A running panel is left alone (`action: \"already-running\"`); one whose agent exited back to its shell is stopped, and resume runs its saved command again in that shell (`action: \"resumed\"`). If that command exits at once, `--wait-ready` returns `ok: false` with `reason.code: \"command-exited\"` and the error line it printed. `--panel` also resumes a paused tab. `--session <id|name>` or `--all-stopped` resumes every stopped agent panel in that scope and skips paused ones, `--concurrency` at a time (default 3), then, with `--wait-ready`, waits on the resumed panels together, and returns `{ resumed, alreadyRunning, failed, notReady, items[] }` with each panel's own result, readiness, and blocker or error. After a Pane restart, or once an agent exits back to its shell, stopped panels report `running: false` (`initialized` stays true while the shell lives) in `panels list`, `panels screen`, and `panels wait` (which returns `stopped: true` instead of timing out), and `nextCommand` points at `panels resume`. `runpane watch` reports them as `panel.stopped` (`STOPPED ...`) when `--kinds` lists that kind; other consumers and `workspace state` see `agent.unknown` with `running: false`, never `agent.ready`.",
     "`runpane panels pause --panel <panel-id>`, `panes pause --pane <pane-id>` and `sessions pause --session <id|name>` pause a tab, a Pane, or a Session's chat and Panes: Pane stops each terminal tab the way quitting does, without asking, keeps its agent's conversation, and marks it paused. Pause leaves a chat tab running: `panels pause --panel` on one fails with `ERR_RUNPANE_CHAT_NOT_PAUSABLE`, and `panes pause` and `sessions pause` leave its agent running and count it in `chatTabsNotPaused`. A paused terminal tab stays stopped through clicks, app restarts and updates until `panels resume --panel`, `panes resume` or `sessions resume` restarts it in its saved conversation. Each returns `{ action, scope, panelIds, unchanged, failed, chatTabsNotPaused, message, nextCommand }`. `panes list` reports a Pane's `paused` mark (`{ at, by: \"manual\" | \"auto\" | \"move\", idleHours?, machine? }`; `move` while its Session moves to another machine) and `inactiveSince`, the latest terminal output or input or chat agent activity in its tabs, or the last time the person selected it; `panels list` reports each tab's `paused`. Auto-pause also stops the agent of a chat tab idle for `chatIdleReleaseMinutes` (30 by default); opening the tab or sending it a message resumes it, `panes resume` and `sessions resume` restart it with the scope's paused terminal tabs, and it reports no `panel.paused`. A Session whose chat tab auto-pause paused reports `paused` in `sessions list` once every Pane in it is paused too. `runpane watch` reports `panel.paused` (`PAUSED ...`) and `panel.unpaused` (`UNPAUSED ...`) under `--follow`, to a Session-scoped watch, or when `--kinds` lists them.",
-    "`runpane panels last-message --panel <panel-id>` reads a Claude or Codex agent's last reply from its transcript (up to `--limit` characters, default 20,000, keeping the end and reporting `truncated`). It never scrapes the screen: without a transcript it prints `{ ok: false, reason: \"transcript-unavailable\" }` and exits 1.",
+    "`runpane panels last-message --panel <panel-id>` reads a Claude or Codex agent's last reply from its transcript (up to `--limit` characters, default 20,000, keeping the end and reporting `truncated`). It never scrapes the screen: without a transcript, or when several Codex chats started in the folder since the tab opened and Pane can't tell which is its own, it prints `{ ok: false, reason: \"transcript-unavailable\" }` and exits 1.",
     "`runpane panels conversation --conversation <id> [--source startup|resume|clear|compact]` records which conversation a terminal panel's agent is on (daemon action `runpane:panels:conversation`, request `{ panelId, paneId?, conversationId, source? }`, result `{ ok: true, paneId, panelId, conversationId, source?, sure }`; `sure` is true when the report came since the panel's agent started). It is not an `agent.report` event. The panel comes from `--panel` (with an optional `--pane`), else `PANE_PANEL_ID` and `PANE_SESSION_ID`, as for `runpane report`. `runpane panels conversation --hook` is the command for a Claude Code `SessionStart` hook: it reads the hook's JSON from stdin (`session_id`, `source`; at most 64 KiB, for at most 2 seconds), reports it for `PANE_PANEL_ID`, prints nothing on stdout or stderr, and always exits 0: outside Pane, on bad input, when Pane is not running, and with a Pane that predates the action. Without `--hook` it prints `Recorded conversation <id> for panel <panel-id>.` and fails like any other command.",
     "Commands with a contract `daemonAction` (the `panes` git, script, restore, and move commands, `folders list|create`, and `links open`) call the same Pane daemon channel as the matching button in the app and print `{ ok, data, error }`. Destructive ones add a pane:// `link` to review the Pane.",
     "`runpane links create` builds `pane://open?...` links, which select what they name and never change Pane state, and `pane://new?...` start links, which ask the person before Pane starts an agent on the prompt.",
@@ -10631,7 +10642,7 @@ const CONTRACT_SECTION_14 = {
     "If the website route cannot satisfy the download, wrappers may fall back to the matching GitHub release asset and print a warning that website attribution may be incomplete for that run.",
     "Wrappers emit best-effort telemetry to `https://runpane.com/api/runpane/telemetry` for command failures, download request/success/failure, and GitHub fallback usage. Routine command starts and successes emit nothing. A command failure is a thrown error, or a non-zero exit from `install` or `update` (also when setup runs them); other exit codes are documented results (such as `panels wait` not ready or `doctor` findings) and emit nothing. Polling and status commands (`panes list`, `panels wait`, `watch`, `panes archive`, `workspace state`, `agents status`, `doctor`) emit no failure events, and neither does a `not_found` failure outside `install` and `update`. A failure event carries the command, `failure_stage`, `failure_category`, `exit_code` when known, and `error_code` (the code printed in the `--json` error). Both wrappers share a per-install limit in `<PANE_DIR>/runpane-wrapper-telemetry.json`: one failure event per cause per hour and at most 10 per hour.",
     "Wrapper telemetry uses a persisted anonymous `install_id` in the form `install_<uuid>` and PostHog `distinct_id = install:<install_id>` so installs reporting failures or downloads can be counted with `count(DISTINCT properties.install_id)`; this is not a count of all CLI users.",
-    "Wrapper telemetry must be disabled in CI (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`, `TF_BUILD`, `JENKINS_URL`, `TEAMCITY_VERSION` or `CODEBUILD_BUILD_ID` set), when `DO_NOT_TRACK=1` or `RUNPANE_TELEMETRY_DISABLED` is set, and when the local config explicitly disables analytics. It must not include raw paths, labels, prompts, raw error text, or environment values.",
+    "Wrapper telemetry must be disabled in CI (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`, `TF_BUILD`, `JENKINS_URL`, `TEAMCITY_VERSION` or `CODEBUILD_BUILD_ID` set), when `DO_NOT_TRACK` (anything but `0` or `false`) or `RUNPANE_TELEMETRY_DISABLED` is set, and when the local config explicitly disables analytics. It must not include raw paths, labels, prompts, raw error text, or environment values.",
     "Desktop local control reports useful failures as `runpane_local_control_failed`; normal polling, wait deadlines, and optional agent unavailability emit nothing. Reports contain coarse operation and failure classification only, with a five-minute deduplication interval and a maximum of 20 per hour per app process. Handled CLI failures are ordinary events, not exceptions."
   ],
   "publishingCredentials": [
@@ -14490,6 +14501,12 @@ const CONTRACT_SECTION_16 = {
                   },
                   "additionalProperties": false
                 },
+                "agentTab": {
+                  "type": "string",
+                  "enum": [
+                    "pending"
+                  ]
+                },
                 "base": {
                   "type": "object",
                   "required": [
@@ -14561,6 +14578,12 @@ const CONTRACT_SECTION_16 = {
                 },
                 "worktreePath": {
                   "type": "string"
+                },
+                "agentTab": {
+                  "type": "string",
+                  "enum": [
+                    "pending"
+                  ]
                 }
               },
               "additionalProperties": false
@@ -14668,6 +14691,38 @@ const CONTRACT_SECTION_16 = {
                 "pane",
                 "external"
               ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "lateCreations": {
+        "type": "array",
+        "description": "Pane creations that outlasted their caller's wait. Absent when there are none.",
+        "items": {
+          "type": "object",
+          "required": [
+            "name",
+            "repoId",
+            "state"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "repoId": {
+              "type": "number"
+            },
+            "state": {
+              "enum": [
+                "pending",
+                "failed"
+              ],
+              "description": "`pending` until the Pane exists; `failed` when its creation ended without one."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why it failed."
             }
           },
           "additionalProperties": false
@@ -16330,6 +16385,16 @@ const CONTRACT_SECTION_16 = {
           },
           "additionalProperties": false
         }
+      },
+      "agentTab": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "failed"
+        ]
+      },
+      "agentTabReason": {
+        "type": "string"
       }
     },
     "additionalProperties": false
@@ -18119,7 +18184,7 @@ const CONTRACT_SECTION_16 = {
           }
         },
         "additionalProperties": false,
-        "description": "Set with --full-access: whether the new chat tab has the composer's Full access. When applied is false the first prompt has not been sent, and chat.reason says why."
+        "description": "Set with --full-access: whether the new chat tab has the composer's Full access. When applied is false, chat.reason says why and what became of the first prompt. The tab stopped while starting (ok is false): it was not sent. The tab is still starting: Pane sends it once the settings are applied. The agent does not allow full access on this computer (ok is true): the chat runs without it and the prompt was sent, so do not send it again."
       },
       "chat": {
         "type": "object",
@@ -18138,7 +18203,7 @@ const CONTRACT_SECTION_16 = {
           },
           "reason": {
             "type": "string",
-            "description": "Why a requested setting is not applied: the tab stopped while starting, or is still starting."
+            "description": "Why a requested setting is not applied: the tab stopped while starting, is still starting, or runs without full access because the agent does not allow it on this computer. In that last case it ends with \"The first prompt was sent.\" when there was one."
           }
         },
         "additionalProperties": false,
@@ -20375,7 +20440,15 @@ const CONTRACT_SECTION_16 = {
     "properties": {
       "name": {
         "type": "string",
-        "description": "Machine name; pass it as `machine`."
+        "description": "Machine name; pass it as `machine`. Where two machines share a name, this is its `id`, and `sharedName` is that name."
+      },
+      "id": {
+        "type": "string",
+        "description": "What only this machine has: its MagicDNS name, or the id it is saved under in Pane."
+      },
+      "sharedName": {
+        "type": "string",
+        "description": "The name it shares with another machine; naming it that way is refused."
       },
       "dnsName": {
         "type": "string"
@@ -20579,6 +20652,14 @@ const CONTRACT_SECTION_16 = {
             }
           }
         }
+      },
+      "savedUnread": {
+        "type": "string",
+        "description": "Why the list may miss computers saved in Pane here. While it is set, a bare machine name is refused; a MagicDNS name, a Tailscale IP or an id works."
+      },
+      "tailnetUnread": {
+        "type": "string",
+        "description": "Why the list misses the computers on your tailnet: Tailscale did not answer in time, or its status could not be read. While it is set, a bare machine name is refused; an id works. Not set when Tailscale is signed out or not installed."
       }
     }
   },
@@ -20602,6 +20683,10 @@ const CONTRACT_SECTION_16 = {
           "null"
         ],
         "description": "The machine read from; null is this machine."
+      },
+      "machineId": {
+        "type": "string",
+        "description": "The id only that computer has: its MagicDNS name, or the id it is saved under in Pane."
       },
       "path": {
         "type": "string"
@@ -20640,6 +20725,10 @@ const CONTRACT_SECTION_16 = {
         ],
         "description": "The machine written to; null is this machine."
       },
+      "machineId": {
+        "type": "string",
+        "description": "The id only that computer has: its MagicDNS name, or the id it is saved under in Pane."
+      },
       "path": {
         "type": "string"
       },
@@ -20669,6 +20758,10 @@ const CONTRACT_SECTION_16 = {
       },
       "machine": {
         "type": "string"
+      },
+      "machineId": {
+        "type": "string",
+        "description": "The id only that computer has: its MagicDNS name, or the id it is saved under in Pane."
       },
       "os": {
         "enum": [
@@ -24108,6 +24201,11 @@ const CONTRACT_SECTION_17 = {
           "name": "--dry-run",
           "required": false,
           "description": "Inspect preflight without staging or stopping Pane."
+        },
+        {
+          "name": "--yes",
+          "required": false,
+          "description": "Restart Pane although agents are working or waiting for an answer. Ask the person first."
         }
       ],
       "examples": [
@@ -25060,7 +25158,8 @@ const CONTRACT_SECTION_17 = {
       ],
       "notes": [
         "Without --repo, this lists sessions across saved Pane repositories.",
-        "`status` is `running` while a tool or agent terminal is live, otherwise the stored lifecycle value (`error` and `initializing` always show as stored). The Pane's dock shell (`dock: true` in `panels list`) does not count, so a Pane whose only live terminal is the dock reads its stored value, usually `stopped`. `agentState` is the most urgent state of the live agent panels: `blocked`, `working`, `ready`, or `none`. `agentStatus` (`active`/`idle`) is kept for older clients."
+        "`status` is `running` while a tool or agent terminal is live, otherwise the stored lifecycle value (`error` and `initializing` always show as stored). The Pane's dock shell (`dock: true` in `panels list`) does not count, so a Pane whose only live terminal is the dock reads its stored value, usually `stopped`. `agentState` is the most urgent state of the live agent panels: `blocked`, `working`, `ready`, or `none`. `agentStatus` (`active`/`idle`) is kept for older clients.",
+        "`lateCreations` names each Pane whose creation outlasted its caller's wait (`ERR_PANE_CREATE_TIMEOUT`): `pending` until the Pane exists, or `failed` with a `reason` when it ended without one. Create the Pane again only after `failed`, or when it is in neither list, which means Pane restarted."
       ]
     },
     "panes cost": {
@@ -25322,6 +25421,7 @@ const CONTRACT_SECTION_17 = {
         "With --tool-command, --agent names the agent the command runs (a wrapper such as `agent-farm run`): Pane launches the command unchanged and treats the panel as that agent. Without --agent, Pane detects Claude Code, Codex and Cursor from the foreground process or the agent's screen, and --wait-ready waits for the detected agent's input box; a command that never shows a supported agent is not ready and nothing is typed into it.",
         "At most 2 Panes run setup at once (worktree file sync, dependency install, build script); more wait in line. A queued `panes create` returns the Pane id right away with `setupQueue` ({ position, message }) and no `panelId`; the agent starts when setup finishes. Find its panel later with `runpane panels list --pane <id> --json`.",
         "Setup that outlasts the create timeout (`--timeout`, default 120s), such as a slow dependency install, does not fail the create or drop the agent: the Pane id comes back with `setupPending` ({ message }) and no `panelId`, and the agent starts with its prompt or initial input when setup finishes. If setup fails, no agent starts and the Pane shows the failure. Find its panel later with `runpane panels list --pane <id> --json`.",
+        "While the agent's tab is still to come, the item has `agentTab: \"pending\"` and `panels list` shows the same. Creating the Pane itself (a slow checkout) can also outlast the timeout: the item then has `ok: false`, code `ERR_PANE_CREATE_TIMEOUT` and `agentTab: \"pending\"`, and the Pane and its agent still come by themselves; until the Pane exists, `lateCreations` in `panes list` says how that goes. Never create the Pane or start its agent again while either says `pending`.",
         "A Pane with its own worktree starts at the remote's current tip of a remote-tracking base (the default `origin/main`, or one named with `--base`): Pane fetches that branch first, waiting at most about 10 seconds, and creates started together share the fetch. Each item's `base` reports `{ ref, commit, refresh }`, where `refresh` is `fetched`, `recent` (reused a fetch from the last 30 seconds), `skipped` (a local branch or commit base) or `failed`. A failed refresh never fails the create; the Pane starts from the local ref and `base.notice` says what happened and how to catch up.",
         "`panes create --branch <name>` fails with code `ERR_RUNPANE_BRANCH_HAS_PANE` when another Pane already has that branch checked out. The message names the Pane and gives the next step: `runpane panels create --pane <id> --tool-command \"<cmd>\" --source agent --no-focus`."
       ]
@@ -25874,8 +25974,9 @@ const CONTRACT_SECTION_17 = {
         "The ids returned here are stable inputs for `panels output` and `panels input`.",
         "`agentType` is the agent Pane treats the panel as; `agentDetection` says how it knows (`declared`, `command`, `process`, or `screen`), and `launchCommand` is the command the panel was launched with.",
         "`resumeId` is the agent session ID Pane saved for reopening the panel, and `resumeSource` says which rule resumes with it: `agent-farm` (an `agent-farm run` or `agent-farm agent` command), `configured` (the panel's own resume command), or `agent` (a built-in agent's captured session). Both are omitted when no ID is saved.",
-        "Every Pane has one plain shell titled `Terminal`, its terminal dock: `dock: true` marks it, and the field is omitted on every other panel. Setup progress notices appear there; it is not a tool or agent tab and does not count toward the Pane's `status`. A `--tool-command` tab without `--title` or `--agent` is titled from its command (whole words up to 40 characters).",
-        "`openedBy` says who opened the tab through runpane: `source` (`agent` or `user`) and, when known, `panelId` of the tab that opened it. It is omitted for the person's tabs and tabs from before Pane recorded it; `panels close` closes only tabs whose `openedBy.source` is `agent`."
+        "Every Pane has one plain shell titled `Terminal`, its terminal dock: `dock: true` marks it, and the field is omitted on every other panel. Setup progress notices appear there; it is not a tool or agent tab and does not count toward the Pane's `status`, unless the person typed an agent's command into it and that agent still runs. A `--tool-command` tab without `--title` or `--agent` is titled from its command (whole words up to 40 characters).",
+        "`openedBy` says who opened the tab through runpane: `source` (`agent` or `user`) and, when known, `panelId` of the tab that opened it. It is omitted for the person's tabs and tabs from before Pane recorded it; `panels close` closes only tabs whose `openedBy.source` is `agent`.",
+        "`agentTab` is there only while the agent the Pane was created with has no tab: `pending` until Pane opens it after setup, or `failed` when it never will. `agentTabReason` says what it waits for or what went wrong. A `pending` that is gone without an agent tab means Pane restarted before it opened: start the agent with `agents start --pane <id>`."
       ]
     },
     "panels output": {
@@ -26175,6 +26276,7 @@ const CONTRACT_SECTION_17 = {
         "The response includes sequenceName, verifiedSubmitted, delivery and nextCommand. For Claude and Codex, `delivery.state` is `taken` (the agent started a turn with the text), `queued` (it holds the text until its current turn ends), `in-composer` (the text is still in the composer) or `unknown`, and `delivery.evidence` is `transcript` (the agent's own transcript) or `screen`. verifiedSubmitted is true for `taken` or `queued`; never resend those. If ok is false, inspect blocked and do not assume the turn started.",
         "Do not follow `panels submit` with `panels submit-composer`; Claude and Codex composer submission is handled atomically.",
         "Use `panels input` for Ctrl-C, escape sequences, or any workflow requiring exact bytes.",
+        "On `blocked.kind: agent-prompt`, the agent asks a question or shows a menu, where typed words could pick an answer, so nothing was typed; if `inputBytes` is not 0, the question opened while Pane typed, or did not react to the one key it was sent, and Pane pressed no Enter. Read `panels screen`, have the question answered (`panels input` presses keys; ask the person before you approve anything), then submit again.",
         "On `blocked.kind: composer-unknown`, nothing was typed. Check `panels screen`; if the agent is at a prompt Pane does not recognise, use `panels input`.",
         "For Claude, text starting with `!`, `#`, `/` or `@` is sent unchanged and the result carries a `warnings` entry (for example `leading-bang-runs-shell`), because Claude Code gives those characters a meaning of its own.",
         "`--as-file-pointer` writes the text to a prompt file readable only by you, inside the Pane's git worktree at `.pane/prompts/` (hidden by the repository's `.git/info/exclude`, never committed) when it has one, otherwise under `<pane-dir>/prompts/<pane-id>/`, so an agent limited to its working directories reads it without a permission prompt, and sends the one line `Read and follow <path>`, with the path relative to the worktree (where the agent starts) when the file is inside it; the result's `promptFile` is always absolute. Prefer it for long prompts.",
@@ -26544,7 +26646,7 @@ const CONTRACT_SECTION_17 = {
         "panelLastMessageResult"
       ],
       "notes": [
-        "Without a transcript (a shell panel, another agent, or no reply yet) the result is `{ ok: false, reason: \"transcript-unavailable\" }` and the command exits 1. Use `panels screen` then.",
+        "Without a transcript (a shell panel, another agent, no reply yet, or several Codex chats in the folder that Pane can't tell apart) the result is `{ ok: false, reason: \"transcript-unavailable\" }` and the command exits 1. Use `panels screen` then.",
         "A worker that ran `runpane report` already handed back its state, PR, head, and summary; read those with `agents status` before reading the whole reply."
       ]
     },
@@ -26784,7 +26886,7 @@ const CONTRACT_SECTION_17 = {
         "For agent-created panels, prefer --source agent or --no-focus to avoid stealing focus from the user or implementation tab.",
         "With --tool-command, --agent names the agent the command runs (a wrapper such as `agent-farm run`): Pane launches the command unchanged and treats the panel as that agent. Without --agent, Pane detects Claude Code, Codex and Cursor from the foreground process or the agent's screen, and --wait-ready waits for the detected agent's input box; a command that never shows a supported agent is not ready and nothing is typed into it.",
         "`--chat` or `--agent-farm` creates a chat tab: --initial-input is its first prompt, sent once when the conversation starts; --wait-ready waits for the agent to start. `panels submit`, `wait`, `screen`, `output`, `last-message`, `report` and `resume` work on chat tabs; `panels input` and `submit-composer` do not.",
-        "`--full-access`, `--mode`, `--model` and `--effort` set a new chat tab's composer settings before its first prompt, and the call waits for the agent to start (up to --ready-timeout-ms) so it can say what happened. `fullAccess` is `{requested: true, applied}`; `chat` repeats it with the `mode`, `model` and `effort` the composer now shows. Applied false comes with `chat.reason`: the tab stopped while starting (`ok` false, exit 1, the first prompt not sent; an unknown choice lists the ones the agent offers) or is still starting. Before a tab exists the call fails with `ERR_RUNPANE_CHAT_SETTINGS_PROFILE` for --agent-farm (a profile sets its own), `CHAT_FULL_ACCESS_MODE_CONFLICT` when --full-access and --mode name the same setting (Claude, Codex), and `ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT` without --chat. A Pane older than these flags would ignore them, so the CLI first reads `daemon.features` from Pane and, without `chat-settings`, fails with `ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED` before a tab is created or a prompt sent. `agents start --pane <id> --chat` takes the same four flags with the same check; `panes create` and `agents start --repo`, which open a terminal agent, refuse them with `ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT` before a Pane is created.",
+        "`--full-access`, `--mode`, `--model` and `--effort` set a new chat tab's composer settings before its first prompt, and the call waits for the agent to start (up to --ready-timeout-ms) so it can say what happened. `fullAccess` is `{requested: true, applied}`; `chat` repeats it with the `mode`, `model` and `effort` the composer now shows. Applied false comes with `chat.reason`: the tab stopped while starting (`ok` false, exit 1, the first prompt not sent; an unknown choice lists the ones the agent offers), is still starting, or runs without full access because the agent does not allow it on this computer (`ok` true, exit 0; the first prompt was sent, so do not send it again). Before a tab exists the call fails with `ERR_RUNPANE_CHAT_SETTINGS_PROFILE` for --agent-farm (a profile sets its own), `CHAT_FULL_ACCESS_MODE_CONFLICT` when --full-access and --mode name the same setting (Claude, Codex), and `ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT` without --chat. A Pane older than these flags would ignore them, so the CLI first reads `daemon.features` from Pane and, without `chat-settings`, fails with `ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED` before a tab is created or a prompt sent. `agents start --pane <id> --chat` takes the same four flags with the same check; `panes create` and `agents start --repo`, which open a terminal agent, refuse them with `ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT` before a Pane is created.",
         "With `--source agent`, Pane records this tab as opened by an agent (and by the calling tab from PANE_PANEL_ID), so `panels close` can close it later."
       ]
     },
@@ -26920,6 +27022,7 @@ const CONTRACT_SECTION_17 = {
       "notes": [
         "Use `panels input` or `panels submit` to write prompt text first; this command only submits the current composer.",
         "Use --strategy auto for agent workflows; explicit strategies are diagnostic escape hatches.",
+        "While the agent asks a question or shows a menu, Enter would pick its marked option, so Pane presses nothing: blocked.kind is agent-prompt and inputBytes is 0. Have the question answered, then run this again.",
         "The JSON result includes sequenceName, verifiedSubmitted and, for Claude and Codex, delivery (`taken`, `queued`, `in-composer` or `unknown`, with `transcript` or `screen` evidence). If ok is false, follow blocked.suggestedCommand instead of assuming submission happened.",
         "With `--strategy auto`, if the staged text is still visible in the composer after the first attempt, Pane retries once and checks again: Tab for working Codex, Enter otherwise. It never retries an empty composer."
       ]
@@ -28126,7 +28229,8 @@ const CONTRACT_SECTION_17 = {
       ],
       "notes": [
         "`status` is `working`, `ready`, `blocked`, `idle`, `exited`, or `unknown`. `blocked` means the agent is waiting on a person.",
-        "For an agent on another computer: `runpane workspace <machine> agents status --pane <pane-id>`. A read-only computer answers it too."
+        "For an agent on another computer: `runpane workspace <machine> agents status --pane <pane-id>`. A read-only computer answers it too.",
+        "A Pane whose agent has no tab yet fails with `ERR_AGENT_TAB_PENDING`: check again later, and don't start another agent. `ERR_AGENT_TAB_MISSING` means the Pane has no agent; its terminal dock is never used as one, unless an agent runs in it."
       ]
     },
     "agents send": {
@@ -28877,7 +28981,7 @@ const CONTRACT_SECTION_17 = {
         {
           "name": "<machine>",
           "required": false,
-          "description": "A name from `runpane workspace list`, a unique prefix, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits."
+          "description": "A full name from `runpane workspace list`, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits."
         },
         {
           "name": "<path>",
@@ -28911,7 +29015,7 @@ const CONTRACT_SECTION_17 = {
         {
           "name": "<machine>",
           "required": false,
-          "description": "A name from `runpane workspace list`, a unique prefix, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits."
+          "description": "A full name from `runpane workspace list`, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to route a path that cannot exist here to the one joined machine it fits."
         },
         {
           "name": "<path>",
@@ -28950,7 +29054,7 @@ const CONTRACT_SECTION_17 = {
         {
           "name": "<machine>",
           "required": false,
-          "description": "A name from `runpane workspace list`, a unique prefix, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to let a --cwd that cannot exist here pick the one joined machine it fits."
+          "description": "A full name from `runpane workspace list`, an id it is saved under in Pane (such as its relay id), a MagicDNS name, or a Tailscale IP. Omit it to let a --cwd that cannot exist here pick the one joined machine it fits."
         },
         {
           "name": "--cwd",
@@ -28996,7 +29100,7 @@ const CONTRACT_SECTION_17 = {
         {
           "name": "<destination>",
           "required": false,
-          "description": "Freeform text naming the agent (claude, codex, cursor), and optionally the model, the effort, and the machine: a Tailscale machine name or unique prefix (list them with `runpane workspace list`), or \"this machine\". Required unless --agent is given. Examples: \"codex gpt-5 high on parsas-macbook-pro\", \"claude opus on parsa-devbox\", \"cursor on this machine\"."
+          "description": "Freeform text naming the agent (claude, codex, cursor), and optionally the model, the effort, and the machine: a full machine name (list them with `runpane workspace list`), or \"this machine\". Required unless --agent is given. Examples: \"codex gpt-5 high on parsas-macbook-pro\", \"claude opus on parsa-devbox\", \"cursor on this machine\"."
         },
         {
           "name": "--template",
@@ -31118,6 +31222,11 @@ const CONTRACT_SECTION_17 = {
           "name": "--yes",
           "required": false,
           "description": "Delete the items. Without it, list them and delete nothing."
+        },
+        {
+          "name": "--dry-run",
+          "required": false,
+          "description": "List the items and delete nothing, also with --yes."
         },
         {
           "name": "--json",

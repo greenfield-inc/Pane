@@ -29,7 +29,7 @@ async function fileHash(file: string): Promise<string> {
 }
 
 /** True when `copy` has every entry of `original`, with the same bytes and link targets. */
-async function sameTree(original: string, copy: string): Promise<boolean> {
+export async function sameTree(original: string, copy: string): Promise<boolean> {
   const [a, b] = await Promise.all([fs.promises.lstat(original), fs.promises.lstat(copy).catch(() => undefined)]);
   if (!b) return false;
   if (a.isSymbolicLink()) return b.isSymbolicLink() && (await fs.promises.readlink(original)) === (await fs.promises.readlink(copy));
@@ -73,11 +73,8 @@ export async function keepIgnoredFiles(worktreePath: string, paneId: string, ent
   if (entries.length === 0) return [];
   const kept = await keptFolder(worktreePath, paneId);
   const staging = `${kept}.incoming`;
-  const previous = `${kept}.previous`;
-  for (const leftover of [staging, previous]) {
-    if (fs.existsSync(leftover)) {
-      throw new PaneError('ERR_MOVE_IGNORED_STAGED', `files from an earlier attempt to set this Pane's ignored files aside are still in ${leftover}`, `Move what you need from ${leftover} back into ${worktreePath} and delete that folder. Then copy any ignored files you still need out of the worktree before you archive the Pane, because archiving deletes the worktree.`);
-    }
+  if (fs.existsSync(staging)) {
+    throw new PaneError('ERR_MOVE_IGNORED_STAGED', `files from an earlier attempt to set this Pane's ignored files aside are still in ${staging}`, `Move what you need from ${staging} back into ${worktreePath} and delete that folder. Then copy any ignored files you still need out of the worktree before you archive the Pane, because archiving deletes the worktree.`);
   }
   const moved: string[] = [];
   let current: string | undefined;
@@ -86,7 +83,8 @@ export async function keepIgnoredFiles(worktreePath: string, paneId: string, ent
       const relative = entry.replace(/\/+$/, '');
       if (!relative || relative.split('/').some(part => part === '..')) continue;
       const from = path.join(worktreePath, ...relative.split('/'));
-      if (!fs.existsSync(from)) continue;
+      // Not existsSync: a link to nothing is an entry too.
+      if (!(await fs.promises.lstat(from).catch(() => undefined))) continue;
       current = relative;
       await moveEntry(from, path.join(staging, ...relative.split('/')));
       moved.push(relative);
@@ -107,30 +105,52 @@ export async function keepIgnoredFiles(worktreePath: string, paneId: string, ent
     throw new PaneError('ERR_MOVE_IGNORED_STRANDED', `${reasonOf(error)}; ${stranded.join(', ')} ${stranded.length === 1 ? 'is' : 'are'} kept whole in ${staging}, and what is left in the worktree may be incomplete`, `Move ${stranded.join(', ')} from ${staging} back into ${worktreePath} and delete that folder. Then copy any ignored files you still need out of the worktree before you archive the Pane, because archiving deletes the worktree.`);
   }
   if (!fs.existsSync(staging)) return moved;
-  // Swap without a gap: the earlier kept copy is set aside, not deleted, until the new one is in place.
+  // Files an earlier move kept and that never went back may be the only copy: they stay, under their own name.
+  const earlier = `${kept}.earlier-${Date.now()}`;
   const hadKept = fs.existsSync(kept);
-  if (hadKept) await fs.promises.rename(kept, previous);
+  if (hadKept) await fs.promises.rename(kept, earlier);
   try {
     await fs.promises.rename(staging, kept);
   } catch (error) {
-    if (hadKept) await fs.promises.rename(previous, kept).catch(() => undefined);
+    if (hadKept) await fs.promises.rename(earlier, kept).catch(() => undefined);
     throw new PaneError('ERR_MOVE_IGNORED_STRANDED', `${reasonOf(error)}; ${moved.join(', ')} ${moved.length === 1 ? 'is' : 'are'} kept in ${staging}`, `Move ${moved.join(', ')} from ${staging} back into ${worktreePath} and delete that folder. Then copy any ignored files you still need out of the worktree before you archive the Pane, because archiving deletes the worktree.`);
   }
-  if (hadKept) await fs.promises.rm(previous, { recursive: true, force: true }).catch(error => console.warn(`[SessionMove] The earlier kept ignored files in ${previous} weren't removed:`, error));
+  if (hadKept) console.warn(`[SessionMove] Ignored files an earlier move kept for Pane ${paneId} never went back; they are in ${earlier}.`);
   return moved;
 }
 
-/** Restore here: puts back the ignored files a move kept. Nothing already in the worktree is overwritten. */
-export async function bringBackIgnoredFiles(worktreePath: string, paneId: string): Promise<void> {
-  const kept = await keptFolder(worktreePath, paneId).catch(() => undefined);
-  if (!kept || !fs.existsSync(kept)) return;
+/**
+ * Puts back the ignored files a move kept, for Restore here and for a Session that moves back. Nothing
+ * in the worktree is overwritten: a kept file that differs from the one there, or can't be put back,
+ * stays in the kept folder. With `copy` every kept file also stays there, so a move back that fails,
+ * and removes its worktree, loses none. Returns the kept folder, whether the worktree now has all of
+ * it, and what was put back; without `copy`, the folder is removed once the worktree has it all.
+ */
+export async function bringBackIgnoredFiles(worktreePath: string, paneId: string, { copy = false } = {}): Promise<{ folder: string; whole: boolean; entries: string[] } | undefined> {
+  const folder = await keptFolder(worktreePath, paneId).catch(() => undefined);
+  if (!folder || !fs.existsSync(folder)) return undefined;
+  let whole = true;
+  const entries: string[] = [];
   const walk = async (relative: string): Promise<void> => {
-    const source = path.join(kept, relative);
+    const source = path.join(folder, relative);
     const target = path.join(worktreePath, relative);
-    const stat = await fs.promises.lstat(source);
-    if (!fs.existsSync(target)) { await moveEntry(source, target); return; }
-    if (stat.isDirectory()) for (const name of await fs.promises.readdir(source)) await walk(path.join(relative, name));
+    const [kept, there] = await Promise.all([fs.promises.lstat(source), fs.promises.lstat(target).catch(() => undefined)]);
+    if (there) {
+      if (kept.isDirectory() && there.isDirectory()) for (const name of await fs.promises.readdir(source)) await walk(path.join(relative, name));
+      else if (!(await sameTree(source, target))) whole = false;
+      return;
+    }
+    try {
+      if (copy) await fs.promises.cp(source, target, { recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE });
+      else await moveEntry(source, target);
+      entries.push(relative);
+    } catch (error) {
+      whole = false;
+      console.warn(`[SessionMove] ${relative} wasn't put back whole; it is kept in ${folder}:`, error);
+      if (copy) await fs.promises.rm(target, { recursive: true, force: true }).catch(() => undefined);
+    }
   };
-  for (const name of await fs.promises.readdir(kept)) await walk(name);
-  await fs.promises.rm(kept, { recursive: true, force: true });
+  for (const name of await fs.promises.readdir(folder)) await walk(name);
+  if (whole && !copy) await fs.promises.rm(folder, { recursive: true, force: true });
+  return { folder, whole, entries };
 }

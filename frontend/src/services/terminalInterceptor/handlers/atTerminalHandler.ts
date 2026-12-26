@@ -29,7 +29,7 @@ const DEFAULT_PRESET_INDEX = LINE_COUNT_PRESETS.indexOf(DEFAULT_SETTINGS_PREFERE
 function createDefaultState(): AtTerminalHandlerState {
   return {
     terminals: [],
-    selectedIndex: 0,
+    selectedIndex: -1,
     lineCountPresetIndex: DEFAULT_PRESET_INDEX,
     lineCount: LINE_COUNT_PRESETS[DEFAULT_PRESET_INDEX],
     pasteMode: DEFAULT_SETTINGS_PREFERENCES.atTerminalPasteMode,
@@ -60,18 +60,9 @@ export function createAtTerminalHandler(
   const updateFiltered = (filter: string): void => {
     currentFilter = filter;
     filteredTerminals = filterTerminals(state.terminals, filter);
-    // Clamp selectedIndex
-    if (filteredTerminals.length > 0) {
-      state = {
-        ...state,
-        selectedIndex: Math.min(
-          state.selectedIndex,
-          filteredTerminals.length - 1,
-        ),
-      };
-    } else {
-      state = { ...state, selectedIndex: 0 };
-    }
+    state = { ...state, selectedIndex: Math.min(state.selectedIndex, Math.max(0, filteredTerminals.length - 1)) };
+    // Typed text names a terminal, so its first match is chosen: from here Enter pastes.
+    if (filter !== '') state = { ...state, selectedIndex: Math.max(0, state.selectedIndex) };
   };
 
   return {
@@ -175,15 +166,15 @@ export function createAtTerminalHandler(
         }
 
         case '\r': {
-          // Enter — execute copy on selected terminal
+          // Enter — execute copy on selected terminal. Only Up, Down or typed text choose one: Left, Right and Tab also
+          // edit a shell's line. With none chosen, it runs the command that ends in @.
           const selected = filteredTerminals[state.selectedIndex];
-          if (selected !== undefined) {
-            // -1 means "All" — pass a very large number
-            const lines = state.lineCount === -1 ? 999999 : state.lineCount;
-            onCopy(selected.panelId, lines, state.pasteMode).catch(() => {
-              // Silently ignore copy errors
-            });
-          }
+          if (selected === undefined) return { type: 'cancel' };
+          // -1 means "All" — pass a very large number
+          const lines = state.lineCount === -1 ? 999999 : state.lineCount;
+          onCopy(selected.panelId, lines, state.pasteMode).catch(() => {
+            // Silently ignore copy errors
+          });
           return {
             type: 'execute',
             payload: { action: 'copy', data: {} },
@@ -206,6 +197,8 @@ export function createAtTerminalHandler(
             // Remove last char from filter
             const newBuffer = buffer.slice(0, -1);
             updateFiltered(newBuffer);
+            // The typed text that chose a terminal is gone.
+            if (newBuffer === '') state = { ...state, selectedIndex: -1 };
             return { type: 'update', buffer: newBuffer };
           }
           // Backspace on empty filter — dismiss silently (don't flush @ to PTY)
