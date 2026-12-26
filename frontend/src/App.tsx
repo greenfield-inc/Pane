@@ -1,3 +1,4 @@
+import { PaneCloudDialog } from './components/paneCloud/PaneCloudDialog';
 import { SessionGroupPage } from './components/sessionGroups/SessionGroupPage';
 import { SnoozeBox } from './components/sessionSnooze/SnoozeBox';
 import { TriggerSheet } from './components/triggers/TriggerSheet';
@@ -1166,6 +1167,7 @@ function App() {
         <AboutDialog isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} onUpdate={handleUpdateRequest} />
         <FeedbackDialog isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
         {isSessionGroupsEnabled(appConfig) && <SessionGroupPage />}
+        <PaneCloudDialog />
         <SnoozeBox />
         <TriggerSheet />
         <RestartToUpdateToast />

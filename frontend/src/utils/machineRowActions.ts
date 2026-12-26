@@ -1,3 +1,5 @@
+import { refusalError } from './askToSave';
+import { paneCloudAskSchema } from '../../../shared/types/paneCloud';
 import { showActionError } from '../stores/errorStore';
 import { ipcErrorMessage } from './ipcErrorMessage';
 import { beginMachineSwitch } from '../services/switchCursorHold';
@@ -12,7 +14,7 @@ import type { HostNavigationMemory } from '../../../shared/types/hostNavigation'
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 
 /** A host command that answered `{ success: false }`: it ran and refused. */
-const refusedSchema = boundary.object({ success: boundary.literal(false), error: boundary.optional(boundary.string) });
+const refusedSchema = boundary.object({ success: boundary.literal(false), error: boundary.optional(boundary.string), ask: boundary.optional(paneCloudAskSchema) });
 
 /** Runs one command on a machine and decodes its answer; throws what the machine or the connection said when it fails. */
 export async function answerFromMachine<Value>(machineId: string, command: MachineCommand, schema: BoundarySchema<Value>): Promise<Value> {
@@ -26,7 +28,7 @@ export async function answerFromMachine<Value>(machineId: string, command: Machi
 export async function commandOnMachine(machineId: string, command: MachineCommand): Promise<void> {
   const result = await window.electronAPI.machines.run(machineId, command);
   const refused = decodeOptionalBoundary(result.data, refusedSchema);
-  if (refused) throw new Error(refused.error ?? 'The machine refused it and did not say why.');
+  if (refused) throw refusalError(refused, 'The machine refused it and did not say why.');
 }
 
 /** What opening a row asks for: a Pane, a Session, a project's main workspace, or a to-do's page. */

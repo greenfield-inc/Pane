@@ -11,7 +11,8 @@ afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await st
 
 async function chat() {
   const directory = mkdtempSync(path.join(tmpdir(), 'pane-claude-adapter-'));
-  cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+  // Windows can hold the folder for a moment after the adapter exits.
+  cleanup.push(() => rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const entry = adapterEntry('@agentclientprotocol/claude-agent-acp');
   if (!entry) throw new Error('The adapter is not installed.');
   const ownTurns: string[] = [];

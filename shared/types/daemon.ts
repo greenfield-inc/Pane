@@ -129,6 +129,7 @@ export const DAEMON_OWNED_CHANNEL_PREFIXES = [
   'resource-monitor:',
   'runpane:',
   'session-groups:',
+  'pane-cloud:',
   'session-import:',
   'sessions:',
   'ssh-hosts:',

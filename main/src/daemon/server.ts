@@ -54,6 +54,7 @@ const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
   'session-logs-cleared',
   // Session Groups changed on this computer, so a desktop syncing with it copies them on.
   'session-groups:changed',
+  'pane-cloud:changed',
   'script-closing',
   'script-session-changed',
   // A chat Session's host snapshot changed (T-116): the owner's other machines read it again.

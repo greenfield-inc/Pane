@@ -78,6 +78,7 @@ import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../..
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
 import type { LoopSchedulePreview, MovedLoopsNotice } from '../../../shared/types/loop';
 import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
+import type { PaneCloudAsk, PaneCloudChange, PaneCloudState } from '../../../shared/types/paneCloud';
 import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
 import type { AccountId, AccountSignIn, AccountVendor, AgentAccount, AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
@@ -141,6 +142,8 @@ interface IPCResponse<T = any> {
   details?: string;
   command?: string;
   code?: string;
+  /** Refused until the person is asked: it would start saving Sessions to Pane Cloud. */
+  ask?: PaneCloudAsk;
 }
 
 interface ElectronAPI {
@@ -380,9 +383,18 @@ interface ElectronAPI {
     list: () => Promise<IPCResponse<SessionGroup[]>>;
     create: (input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
     update: (group: string, input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
-    delete: (group: string) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
+    delete: (group: string, yes?: PaneCloudAsk[]) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
     reorder: (ids: string[]) => Promise<IPCResponse<SessionGroup[]>>;
-    assign: (sessionIds: string[], group: string | null) => Promise<IPCResponse<{ group: SessionGroup | null; sessionIds: string[] }>>;
+    assign: (sessionIds: string[], group: string | null, yes?: PaneCloudAsk[]) => Promise<IPCResponse<{ group: SessionGroup | null; sessionIds: string[] }>>;
+  };
+
+  /** Pane Cloud; absent on an older host. */
+  paneCloud?: {
+    state: (refresh?: boolean) => Promise<IPCResponse<PaneCloudState>>;
+    change: (change: PaneCloudChange, yes?: PaneCloudAsk[]) => Promise<IPCResponse<string[]>>;
+    signIn: () => Promise<IPCResponse<PaneCloudState>>;
+    signOut: () => Promise<IPCResponse<PaneCloudState>>;
+    deleteSaved: (sessions: string[], organization: string) => Promise<IPCResponse<string[]>>;
   };
 
   // Claude and ChatGPT accounts: names, defaults and what each vendor's tool says; never a login.
@@ -729,6 +741,7 @@ interface ElectronAPI {
     onSessionCreated: (callback: (session: Session) => void) => () => void;
     onSessionUpdated: (callback: (session: Session) => void) => () => void;
     onSessionGroupsChanged?: (callback: () => void) => () => void;
+    onPaneCloudChanged?: (callback: () => void) => () => void;
     onAccountsChanged?: (callback: () => void) => () => void;
     onTodosChanged: (callback: () => void) => () => void;
     onAgentMessagesChanged: (callback: () => void) => () => void;

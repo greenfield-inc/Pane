@@ -9,6 +9,7 @@ import type { AgentChatConfigOption } from './agentChat';
 import type { RunpanePaneArchiveBlockCode } from './runpaneOrchestration';
 import { boundary, decodeOptionalBoundary, type JsonObject } from '../validation/boundaryDecoder';
 import type { SessionAgentProfile } from './agentFarmProfiles';
+import type { CloudArrival, PaneCloudMark } from './paneCloud';
 import type { SessionTrigger, SessionTriggerSent } from './sessionTrigger';
 import type { AccountChoices } from './agentAccounts';
 
@@ -140,6 +141,8 @@ export interface OrchestrationSessionRecord {
   promotedFrom?: { paneId: string; panelId: string };
   /** Set while the Session moves to or from another machine, and on the source once it moved. */
   move?: SessionMoveMark;
+  /** Set once it moved here: whether Pane Cloud may save it, as the computer it left said. */
+  cloudArrival?: CloudArrival;
   id: string;
   name: string;
   /** The name is the default one; the Session agent renames it once (see sessionWorkspace.ts). */
@@ -171,6 +174,8 @@ export interface OrchestrationSessionRecord {
   checkBack?: { at: string; reason?: string };
   /** The Session Group it belongs to, if any (one at most). Stored. */
   groupId?: string;
+  /** What Pane Cloud does with the Session; absent when its group doesn't save. Computed when read, never stored. */
+  cloud?: PaneCloudMark;
   /** Set while the Session's chat and every Pane in it are paused. Computed when read, never stored. */
   paused?: TerminalPausedMark;
   /** When someone last opened the Session, on the desktop or a phone (its chat Pane's last view). Computed when read, never stored. */
@@ -464,6 +469,8 @@ export interface OrchestrationPaneOverview {
    * members, so its reports don't reach this computer until it is updated.
    */
   machine?: OrchestrationMemberMachine & { state: 'online' | 'unreachable' | 'older-pane' };
+  /** Its project there is never saved to Pane Cloud. */
+  neverSave?: true;
   /** The Pane's pull request as the host's PR watch last read it. Absent with none watched, or from an older Pane. */
   pr?: OrchestrationPanePr;
 }

@@ -1,3 +1,4 @@
+import type { PaneCloudAsk } from './paneCloud';
 import type { ReadOnlyMark } from './accessLevel';
 import type { JsonObject, JsonValue } from '../validation/boundaryDecoder';
 import type { AccountAction } from './agentAccounts';
@@ -186,7 +187,9 @@ export type MachineCommand =
   /** Snooze and triggers on a Session there: the same calls the Session's own menu makes (`SESSION_TIMER_ACTIONS`). */
   | ({ type: 'session-timer'; sessionId: string } & SessionTimerCall)
   /** Moves a Session into a Session Group (out of any other), or out of all with null. */
-  | { type: 'group-session'; sessionId: string; groupId: string | null }
+  | { type: 'group-session'; sessionId: string; groupId: string | null; /** The questions the person said yes to: what it starts saving to Pane Cloud. */ yes?: PaneCloudAsk[] }
+  /** Deletes what `organization` has of a Session that isn't saved to it any more. */
+  | { type: 'delete-saved'; sessionId: string; organization: string }
   /** One call of the chunked file copy (`uploadToHost`) to that machine: a file attached to a reply to one of its approvals. */
   | { type: 'upload'; channel: MachineUploadChannel; args: JsonValue[] }
   /** Machine health on that machine, through its own engine and protections. */

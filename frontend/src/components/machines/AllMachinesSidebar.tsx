@@ -50,6 +50,7 @@ import { followMachineMirror } from '../../stores/machineMirrorStore';
 import { confirmMachineArchive } from '../archiveConfirm';
 import { ReadOnlyPill } from './ReadOnlyPill';
 import { foldAwayRows, savedOrderAfterMove, type AllMachinesPane, type AllMachinesSession, type MachineRef, type OutagePhase } from '../../utils/allMachinesTree';
+import { WithCloudMark } from '../paneCloud/CloudMark';
 import { EmptyGroupNote } from '../sessionGroups/EmptyGroupNote';
 import { useChosenGroupId, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
 import { startMachineSessionDrag, type MachineSessionRef } from '../../utils/sessionDrag';
@@ -530,7 +531,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           </>
         )}
         {dimmed
-          ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-text-muted">{session.name}</span>
+          ? <WithCloudMark cloud={session.cloud}><span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-text-muted">{session.name}</span></WithCloudMark>
           : <SessionName name={session.name} session={session} className="pane-row-fade-end pointer-events-none" />}
         {/* Profiles on: the right side reads the read-only pill, spinner, bolt, changed-profile dot, the approvals badge (or Pane count), then the
             machine mark, which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}

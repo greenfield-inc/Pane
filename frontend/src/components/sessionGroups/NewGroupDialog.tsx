@@ -2,6 +2,9 @@ import { useRef, useState, type FormEvent } from 'react';
 import { CircleAlert, SmilePlus } from 'lucide-react';
 import { nextSessionGroupColor, sessionGroupLetter, type SessionGroup, type SessionGroupIconInput } from '../../../../shared/types/sessionGroups';
 import { groupNameTaken, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
+import { organizationLabel } from '../../../../shared/types/paneCloud';
+import { setSaveRule, usePaneCloudStore } from '../../stores/paneCloudStore';
+import { showActionError } from '../../stores/errorStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { Button } from '../ui/Button';
 import { Modal, ModalHeader } from '../ui/Modal';
@@ -18,6 +21,7 @@ function previewOf(name: string, icon: SessionGroupIconInput | undefined, color:
 /** New under the tiles: a name, and optionally an icon and what it's for. Creating opens the group's page. */
 export function NewGroupDialog({ onClose }: { onClose: () => void }) {
   const groups = useSessionGroupsStore(state => state.groups);
+  const cloud = usePaneCloudStore(state => state.cloud);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [icon, setIcon] = useState<SessionGroupIconInput>();
@@ -41,6 +45,8 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
       store.choose(group.id);
       store.openPage(group.id);
       onClose();
+      // It starts with the default's rule, but nobody has said yes to it for this group.
+      if (group.save?.to) void setSaveRule(group, group.save.to).catch(cause => showActionError(`${group.name}’s Sessions aren’t saved yet`, cause));
     } catch (cause) {
       setError(ipcErrorMessage(cause, 'The group was not created.'));
       setBusy(false);
@@ -65,6 +71,7 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
                 className="mt-1 h-5 w-full bg-transparent text-[14px] text-text-secondary placeholder:text-text-muted focus:outline-none" />}
           </div>
         </div>
+        {cloud?.on && <p className="px-[22px] pt-4 text-[13px] text-text-tertiary">Its Sessions start as {cloud.noGroup ? `saved to ${organizationLabel(cloud.noGroup)}, where everyone can read them` : 'not saved'}, your default. Change it on the group’s page.</p>}
         <div className="flex justify-end gap-2 px-4 pb-4 pt-5">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" disabled={!name.trim() || Boolean(taken)} loading={busy} loadingText="Creating…">Create group</Button>

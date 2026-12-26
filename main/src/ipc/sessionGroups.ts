@@ -1,5 +1,5 @@
 import type { IpcMain } from 'electron';
-import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
+import { ownersWindowCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -13,7 +13,10 @@ import {
   type SessionGroupIconInput,
   type SessionGroupInput,
 } from '../../../shared/types/sessionGroups';
+import { paneCloudAskSchema } from '../../../shared/types/paneCloud';
 import { sessionGroupStore } from '../services/sessionGroups';
+import { paneCloud } from '../services/paneCloud/host';
+import { PaneCloudAskError, type PaneCloud } from '../services/paneCloud/paneCloud';
 import { getAppDirectory } from '../utils/appDirectory';
 import { getPaneEventSink } from '../core/runtime';
 
@@ -21,14 +24,17 @@ const ICON_SIZE = 256;
 
 const selectorSchema = boundary.object({ group: boundary.nonEmptyString });
 const reorderSchema = boundary.object({ ids: boundary.array(boundary.nonEmptyString) });
-const assignSchema = boundary.object({ sessionIds: boundary.array(boundary.nonEmptyString), group: boundary.nullable(boundary.nonEmptyString) });
+/** The questions the person said yes to: what this starts saving to Pane Cloud. */
+const yes = boundary.optional(boundary.array(paneCloudAskSchema));
+const deleteSchema = boundary.object({ group: boundary.nonEmptyString, yes });
+const assignSchema = boundary.object({ sessionIds: boundary.array(boundary.nonEmptyString), group: boundary.nullable(boundary.nonEmptyString), yes });
 const applySchema = boundary.object({ groups: boundary.array(sessionGroupSchema) });
 
 /**
  * Session Groups' channels (docs/SESSIONS.md, "Session Groups"), for the desktop, the phone, runpane
  * and the other computers' sync. Each answers `{ success, data }` or `{ success: false, error }`.
  */
-export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServices, commandRegistry: PaneCommandRegistry): void {
+export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServices, commandRegistry: PaneCommandRegistry, cloud: () => Pick<PaneCloud, 'ruleForNewGroup' | 'refuseUnaskedMove' | 'refuseUnaskedDelete' | 'answer'> | undefined = paneCloud): void {
   const store = sessionGroupStore(getAppDirectory());
   store.on('changed', () => getPaneEventSink().send(SESSION_GROUPS_CHANGED_EVENT));
   // Turning the switch on or off shows or hides the groups on paired phones too.
@@ -54,20 +60,26 @@ export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServ
     store.apply(decodeBoundary(value, applySchema).groups);
     return store.all();
   });
-  register(SESSION_GROUP_CHANNELS.create, value => store.create(normalizeInput(decodeBoundary(value, sessionGroupInputSchema))));
+  register(SESSION_GROUP_CHANNELS.create, value => store.create(normalizeInput(decodeBoundary(value, sessionGroupInputSchema)), cloud()?.ruleForNewGroup()));
   register(SESSION_GROUP_CHANNELS.update, (selector, value) => store.update(decodeBoundary(selector, selectorSchema).group, normalizeInput(decodeBoundary(value, sessionGroupInputSchema))));
   register(SESSION_GROUP_CHANNELS.delete, async selector => {
-    const group = store.delete(decodeBoundary(selector, selectorSchema).group);
+    const request = decodeBoundary(selector, deleteSchema);
+    const starting = cloud()?.refuseUnaskedDelete(store.get(request.group).id, ownersWindowCaller() ? request.yes : undefined) ?? [];
+    const group = store.delete(request.group);
     // Its Sessions stay, in no group.
     const sessionIds = await manager().clearGroup(group.id);
+    cloud()?.answer(starting, true);
     return { group, sessionIds };
   });
   register(SESSION_GROUP_CHANNELS.reorder, value => store.reorder(decodeBoundary(value, reorderSchema).ids));
   register(SESSION_GROUP_CHANNELS.assign, async value => {
-    const { sessionIds, group } = decodeBoundary(value, assignSchema);
+    const { sessionIds, group, yes: said } = decodeBoundary(value, assignSchema);
     const target = group === null ? null : store.get(group);
     const ids = await Promise.all(sessionIds.map(async id => (await manager().get({ sessionId: id })).id));
-    return { group: target, sessionIds: await manager().assignGroup(ids, target?.id ?? null) };
+    const starting = cloud()?.refuseUnaskedMove(ids, target?.id ?? null, ownersWindowCaller() ? said : undefined) ?? [];
+    const moved = await manager().assignGroup(ids, target?.id ?? null);
+    cloud()?.answer(starting, true);
+    return { group: target, sessionIds: moved };
   });
 }
 
@@ -78,7 +90,7 @@ async function safely(operation: () => Promise<GroupAnswer>): Promise<object> {
   try {
     return { success: true, data: await operation() };
   } catch (error) {
-    if (error instanceof PaneError) return { success: false, error: paneErrorText(error), code: error.code };
+    if (error instanceof PaneError) return { success: false, error: paneErrorText(error), code: error.code, ...(error instanceof PaneCloudAskError && { ask: error.ask }) };
     return { success: false, error: error instanceof Error ? error.message : 'Session Groups operation failed' };
   }
 }

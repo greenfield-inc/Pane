@@ -1,10 +1,19 @@
 import { useMemo } from 'react';
+import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
 import { emptyTodoScope } from '../../../../shared/sessionTodos';
 import { useAllMachinesTree } from '../../hooks/useAllMachinesTree';
 import { isAllMachinesOn, useAllMachinesStore } from '../../stores/allMachinesStore';
 import { sessionWaitingCount, useNotifyStore } from '../../stores/notifyStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { useSessionMachineScope } from '../../stores/todosStore';
+
+/** Every Session in this window's lists, with its machine in All machines. */
+export function useListedSessions(): ReadonlyArray<{ session: OrchestrationSessionSummary; machineId?: string }> {
+  const allMachines = useAllMachinesStore(isAllMachinesOn);
+  const { tree } = useAllMachinesTree();
+  const sessions = useOrchestrationSessionStore(state => state.sessions);
+  return useMemo(() => allMachines ? tree.sessions.map(row => ({ session: row.session, machineId: row.machine.id })) : sessions.map(session => ({ session })), [allMachines, tree.sessions, sessions]);
+}
 
 export interface GroupCounts { sessions: number; waiting: number }
 

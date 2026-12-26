@@ -36,6 +36,7 @@ import { SessionAccountMenuItem } from './SessionAccountMenu';
 import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { cn } from '../utils/cn';
 import { SessionName } from './SessionName';
+import { WithCloudMark } from './paneCloud/CloudMark';
 import { SessionActivityDot, SessionActivitySummary, SessionWorkingSpinner } from './SessionActivity';
 import { useSessionBlockedPaneCount } from '../hooks/useAgentStatus';
 import { useSessionActivity } from '../services/sessionActivitySync';
@@ -559,7 +560,7 @@ export function OrchestrationSessionNav({
         ) : session.paused ? (
           <>
             {leading(<PausedGlyph size="sm" className="flex-shrink-0" />)}
-            <span className="min-w-0 flex-1 truncate text-text-muted">{label}</span>
+            <WithCloudMark cloud={session.cloud}><span className="min-w-0 flex-1 truncate text-text-muted">{label}</span></WithCloudMark>
           </>
         ) : profiles ? (
           <>

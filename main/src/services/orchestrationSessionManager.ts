@@ -167,6 +167,7 @@ import { releaseMoveHolds } from './sessionMove/restore';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
 import type { MobileAlertSubject } from '../daemon/mobilePushSender';
 import { messagePreview } from './messagePreview';
+import type { PaneCloudMark } from '../../../shared/types/paneCloud';
 import { createReplyProbe, hostReplyProbeSources, type ReplyProbe, type TurnReply } from './sessionReply';
 import type { TranscriptCursor } from './agentTranscript';
 
@@ -210,6 +211,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     },
   });
   private remoteMachines: RemoteMachineAccess | undefined;
+  private paneCloud: { markOf(sessionId: string): PaneCloudMark | undefined; neverSaves(paneId: string): boolean } | undefined;
   private journalOf: ((paneId: string) => readonly RunpaneWorkspaceEntry[]) | undefined;
   private pullRequestOf: ((paneId: string) => OrchestrationPanePr | undefined) | undefined;
   /** When each Session was open before the visit it is on now, by its chat Pane's id. */
@@ -567,6 +569,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       }
       const arriving: OrchestrationSessionRecord = clone(record);
       arriving.archived = false;
+      // An older Pane sends none, so it can't say whether the Session may be saved to Pane Cloud.
+      arriving.cloudArrival ??= { may: 'unknown' };
       delete arriving.archivedAt;
       const claimed = this.claimName(data, record.name, record.id);
       const sessions = existing ? claimed.data.sessions.map(session => session.id === record.id ? arriving : session) : [...claimed.data.sessions, arriving];
@@ -1863,6 +1867,30 @@ export class OrchestrationSessionManager extends EventEmitter {
     this.store.saveRemoteCursor(machineId, cursor);
   }
 
+  /** Pane Cloud's mark for a Session, and whether a Pane here is in a project it never saves. */
+  setPaneCloud(cloud: { markOf(sessionId: string): PaneCloudMark | undefined; neverSaves(paneId: string): boolean }): void {
+    this.paneCloud = cloud;
+  }
+
+  /** The Sessions' marks changed: every list shows them again. */
+  notifyPaneCloud(sessionIds: readonly string[]): void {
+    for (const sessionId of sessionIds) this.emit('changed', { sessionId, kind: 'updated' });
+  }
+
+  /** Every Session as stored, for reading only. */
+  storedSessions(): readonly OrchestrationSessionRecord[] {
+    return this.store.look().sessions;
+  }
+
+  /** Whether a Pane on another computer is in a project never saved to Pane Cloud; undefined while that computer can't be asked. */
+  async remoteNeverSaves(sessionId: string, paneId: string): Promise<boolean | undefined> {
+    const machine = this.store.look().sessions.find(session => session.id === sessionId)?.associations.find(association => association.paneId === paneId)?.machine;
+    const read = machine && await this.remoteMachines?.readPane(machine.id, paneId).catch(() => undefined);
+    if (!read || read === 'unreachable') return undefined;
+    // A Pane from before this has no such projects.
+    return read !== 'older-pane' && read.neverSave === true;
+  }
+
   /** Reads remote members from their machines; set by the desktop, which holds the machine connections. */
   setRemoteMachines(access: RemoteMachineAccess | undefined): void {
     this.remoteMachines = access;
@@ -2197,7 +2225,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     const terminalLead = lead?.type === 'terminal' ? (refused ? { refused: `Its lead runs in a terminal and ${refused}.` } : {}) : undefined;
     const ownCheckBack = Object.values(record.panelIds).map(panelId => claudeCheckBacks.of(panelId)).filter(item => item !== undefined).sort((first, second) => first.at - second.at)[0];
     const checkBack = ownCheckBack ? { at: new Date(ownCheckBack.at).toISOString(), ...(ownCheckBack.reason && { reason: ownCheckBack.reason }) } : undefined;
-    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead, checkBack, ...(record.triggers && { triggers: record.triggers.map(trigger => computedTrigger(trigger, Date.now())) }) };
+    const computed = { cloud: this.paneCloud?.markOf(record.id), openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead, checkBack, ...(record.triggers && { triggers: record.triggers.map(trigger => computedTrigger(trigger, Date.now())) }) };
     let latest: TerminalPausedMark | undefined;
     for (const paneId of this.pausablePaneIdsOf(record)) {
       const mark = paneId === record.internalSessionId ? this.ownPanePausedMark(record) : this.sessionManager.getSession(paneId)?.paused;
@@ -3210,7 +3238,9 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** A Pane's own row, as its machine reports it to a Session on another computer. */
   async paneOverview(paneId: string): Promise<OrchestrationPaneOverview> {
-    return this.readPaneOverview({ paneId, panelIds: [], attachedAt: new Date().toISOString() }, true);
+    const overview = await this.readPaneOverview({ paneId, panelIds: [], attachedAt: new Date().toISOString() }, true);
+    if (this.paneCloud?.neverSaves(paneId)) overview.neverSave = true;
+    return overview;
   }
 
   private async readRemotePaneOverview(association: OrchestrationAssociation, machine: OrchestrationMemberMachine): Promise<OrchestrationPaneOverview> {

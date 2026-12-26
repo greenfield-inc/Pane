@@ -13,7 +13,9 @@ import { Modal } from '../ui/Modal';
 import { useAutosave } from './groupEdits';
 import { GroupIcon } from './GroupIcon';
 import { IconPicker } from './IconPicker';
-import { useGroupCounts } from './useGroupCounts';
+import { askingFirst, offerToDelete, stoppedBy, usePaneCloudStore } from '../../stores/paneCloudStore';
+import { SaveRuleMenu } from '../paneCloud/SaveRuleMenu';
+import { useGroupCounts, useListedSessions } from './useGroupCounts';
 
 // The editor is loaded only when a group's page opens.
 const InstructionsEditor = lazy(() => import('./InstructionsEditor'));
@@ -40,6 +42,10 @@ function GroupPage({ group }: { group: SessionGroup }) {
   const [name, setName] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const cloudOn = usePaneCloudStore(state => state.cloud?.on === true);
+  const asking = usePaneCloudStore(state => state.question !== null);
+  const listed = useListedSessions();
+  const [ruleOpen, setRuleOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [iconButton, setIconButton] = useState<HTMLButtonElement | null>(null);
@@ -61,7 +67,7 @@ function GroupPage({ group }: { group: SessionGroup }) {
   }, [saved, unsaved]);
 
   const close = () => openPage(null);
-  useLeaveMainAreaPage({ onClose: close, escapeBlocked: picking || menuOpen || deleting });
+  useLeaveMainAreaPage({ onClose: close, escapeBlocked: picking || menuOpen || ruleOpen || asking || deleting });
   useEffect(() => {
     // With instructions to read, the page itself takes focus, so Esc reaches it.
     if (typed.current) pageRef.current?.focus({ preventScroll: true });
@@ -74,7 +80,8 @@ function GroupPage({ group }: { group: SessionGroup }) {
   const startSession = () => { choose(group.id); close(); requestOpenNewSession(); };
   const deleteGroup = () => {
     setDeleteError(null);
-    remove(group.id).catch(cause => setDeleteError(ipcErrorMessage(cause, 'The group was not deleted.')));
+    const stopped = stoppedBy(listed.filter(({ session }) => session.groupId === group.id), usePaneCloudStore.getState().cloud?.noGroup ?? null);
+    askingFirst(yes => remove(group.id, yes), { is: 'delete-group', group: group.name }).then(done => { if (done) offerToDelete(stopped); }).catch(cause => setDeleteError(ipcErrorMessage(cause, 'The group was not deleted.')));
   };
 
   return (
@@ -118,6 +125,7 @@ function GroupPage({ group }: { group: SessionGroup }) {
           className="mt-1 block w-full bg-transparent text-[16px] text-text-secondary placeholder:text-text-tertiary focus:outline-none" />
         <p className="mt-3.5 flex items-center gap-4 text-[14px] text-text-tertiary">
           {counts.sessions ? plural(counts.sessions) : 'No Sessions yet'}
+          {cloudOn && <SaveRuleMenu group={group} to={group.save?.to ?? null} className="-mx-1.5" onOpenChange={setRuleOpen} />}
           {counts.waiting > 0 && <span className="flex items-center gap-2"><span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-status-warning" />{counts.waiting} waiting on you</span>}
         </p>
         {error && <p role="alert" className="mt-3 text-[14px] text-status-error">{error}</p>}

@@ -1,4 +1,5 @@
 import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
+import { newerRule, saveRuleSchema, type SaveRule } from './paneCloud';
 
 /**
  * Session Groups (docs/SESSIONS.md, "Session Groups"): named sets of Sessions shown as tiles above the
@@ -55,6 +56,8 @@ export interface SessionGroup {
   instructions?: string;
   /** Tile order, lowest first. */
   position: number;
+  /** Pane Cloud: where its Sessions are saved. Absent is nowhere. */
+  save?: SaveRule;
   /** Epoch ms of the last change, on the computer where it happened: the newest wins in sync. */
   updatedAt: number;
   /** A deleted group stays as a marker, so sync deletes it everywhere. */
@@ -174,6 +177,7 @@ export const sessionGroupSchema: BoundarySchema<SessionGroup> = boundary.object(
   color: colorSchema,
   instructions: boundary.optional(boundary.string),
   position: boundary.number,
+  save: boundary.optional(saveRuleSchema),
   updatedAt: boundary.number,
   deleted: boundary.optional(boundary.literal(true)),
 });
@@ -188,8 +192,8 @@ export const sessionGroupInputSchema: BoundarySchema<SessionGroupInput> = bounda
 
 /**
  * Merges groups from several computers: per id, the newest change wins (equal times: the deleted one,
- * then the larger JSON). The picked icon is merged by its own time, so a group changed on an older
- * Pane, which drops the icon, gets it back from any computer that has it.
+ * then the larger JSON). The picked icon and the Pane Cloud rule are merged by their own times, so a group
+ * changed on an older Pane, which drops them, gets them back from any computer that has them.
  */
 export function mergeSessionGroups(...lists: ReadonlyArray<readonly SessionGroup[]>): SessionGroup[] {
   const byId = new Map<string, SessionGroup>();
@@ -197,7 +201,8 @@ export function mergeSessionGroups(...lists: ReadonlyArray<readonly SessionGroup
     const current = byId.get(group.id);
     if (!current) { byId.set(group.id, group); continue; }
     const glyph = newerGlyph(group.glyph, current.glyph);
-    byId.set(group.id, { ...(newer(group, current) ? group : current), ...(glyph && { glyph }) });
+    const save = newerRule(group.save, current.save);
+    byId.set(group.id, { ...(newer(group, current) ? group : current), ...(glyph && { glyph }), ...(save && { save }) });
   }
   return [...byId.values()].sort(byPosition);
 }
@@ -211,8 +216,8 @@ function newerGlyph(first: SessionGroupGlyph | undefined, second: SessionGroupGl
 function newer(candidate: SessionGroup, current: SessionGroup): boolean {
   if (candidate.updatedAt !== current.updatedAt) return candidate.updatedAt > current.updatedAt;
   if (Boolean(candidate.deleted) !== Boolean(current.deleted)) return Boolean(candidate.deleted);
-  const withoutGlyph = (group: SessionGroup) => JSON.stringify({ ...group, glyph: undefined });
-  return withoutGlyph(candidate) > withoutGlyph(current);
+  const rest = (group: SessionGroup) => JSON.stringify({ ...group, glyph: undefined, save: undefined });
+  return rest(candidate) > rest(current);
 }
 
 export function byPosition(first: SessionGroup, second: SessionGroup): number {

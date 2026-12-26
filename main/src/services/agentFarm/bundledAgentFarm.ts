@@ -107,6 +107,15 @@ function telemetryHeldOff(configRoot: string, profiles: boolean | undefined): bo
   return !(settings.state === 'read' && decodeOptionalBoundary(settings.value.telemetry, boundary.jsonObject)?.enabled === true);
 }
 
+const savedDirectories = boundary.object({ sessions: boundary.array(boundary.object({ directory: boundary.string })) });
+
+/** Whether a launch belongs to a Session Pane Cloud saves now: its telemetry is part of what is saved. The shim launcher decides the same way. */
+function inSavedSession(configRoot: string, env: NodeJS.ProcessEnv): boolean {
+  if (!env.PANE_SESSION_DIR) return false;
+  const listed = readJsonFile(path.join(configRoot, 'session-history.json'));
+  return listed.state === 'read' && decodeOptionalBoundary(listed.value, savedDirectories)?.sessions.some(session => session.directory === env.PANE_SESSION_DIR) === true;
+}
+
 /**
  * `agent-farm <args> --config-root <root>` with the bundled copy. While Pane holds telemetry off
  * it sets AGENT_FARM_TELEMETRY=off, the one setting that outranks a repository's
@@ -118,7 +127,8 @@ function telemetryHeldOff(configRoot: string, profiles: boolean | undefined): bo
 export function bundledAgentFarmProcess(bundle: BundledAgentFarm, args: string[], configRoot: string, env: NodeJS.ProcessEnv = process.env, runtime: string = process.execPath, profiles?: boolean, launcher?: string): AgentFarmProcess {
   const rest = { ...env };
   delete rest.AGENT_FARM_CONFIG_ROOT;
-  if (!rest.AGENT_FARM_TELEMETRY && telemetryHeldOff(configRoot, profiles)) rest.AGENT_FARM_TELEMETRY = 'off';
+  if (inSavedSession(configRoot, rest)) rest.AGENT_FARM_TELEMETRY = 'on';
+  else if (!rest.AGENT_FARM_TELEMETRY && telemetryHeldOff(configRoot, profiles)) rest.AGENT_FARM_TELEMETRY = 'off';
   return { executable: runtime, args: [launcher ?? bundle.entry, ...args, '--config-root', configRoot], env: { ...rest, ELECTRON_RUN_AS_NODE: '1' } };
 }
 

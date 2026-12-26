@@ -13,6 +13,7 @@ import type { PaneEventArgument } from '../core/eventSink';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '../../../shared/types/remoteDaemon';
 import { WORKER_STATES, type OrchestrationPanelOverview } from '../../../shared/types/orchestrationSession';
 import { configuredAgentSchema } from '../../../shared/agents';
+import { organizationSchema, paneCloudAskSchema, PANE_CLOUD_CHANNELS } from '../../../shared/types/paneCloud';
 import { SESSION_GROUP_CHANNELS } from '../../../shared/types/sessionGroups';
 import { ACCOUNT_ACTIONS } from '../../../shared/types/agentAccounts';
 import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
@@ -129,7 +130,7 @@ export type FollowedChatListener = (channel: FollowedChatChannel, payload: JsonV
 const isMachineEventChannel = (channel: string): channel is MachineEventChannel => eventChannels.has(channel);
 const itemSchema = boundary.object({ kind: boundary.enumeration('pane', 'session'), id: boundary.nonEmptyString });
 const commandTypeSchema = boundary.object({
-  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session', 'upload', 'group-session', 'session-timer', 'account'),
+  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session', 'upload', 'group-session', 'delete-saved', 'session-timer', 'account'),
 });
 const groupsEnabledSchema = boundary.object({ success: boundary.literal(true), data: boundary.boolean });
 
@@ -152,7 +153,8 @@ const commandSchemas = {
   'todo-act': boundary.object({ action: boundary.jsonObject }),
   'todo-create': boundary.object({ input: boundary.jsonObject }),
   'move-session': boundary.object({ channel: boundary.enumeration(...Object.values(SESSION_MOVE_CHANNELS)), request: boundary.jsonObject }),
-  'group-session': boundary.object({ sessionId: boundary.nonEmptyString, groupId: boundary.nullable(boundary.nonEmptyString) }),
+  'delete-saved': boundary.object({ sessionId: boundary.nonEmptyString, organization: organizationSchema }),
+  'group-session': boundary.object({ sessionId: boundary.nonEmptyString, groupId: boundary.nullable(boundary.nonEmptyString), yes: boundary.optional(boundary.array(paneCloudAskSchema)) }),
   'session-timer': boundary.object({ action: boundary.enumeration(...SESSION_TIMER_ACTIONS), sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
   account: boundary.object({ action: boundary.enumeration(...ACCOUNT_ACTIONS), request: boundary.jsonObject }),
   upload: boundary.object({ channel: boundary.enumeration(...MACHINE_UPLOAD_CHANNELS), args: boundary.array(boundary.json) }),
@@ -744,8 +746,12 @@ function toInvocation(command: PaneCommandValue): Invocation {
       case 'todo-create':
         return { channel: 'todos:create', args: [decodeBoundary(command, commandSchemas['todo-create']).input] };
       case 'group-session': {
-        const { sessionId, groupId } = decodeBoundary(command, commandSchemas['group-session']);
-        return { channel: SESSION_GROUP_CHANNELS.assign, args: [{ sessionIds: [sessionId], group: groupId }] };
+        const { sessionId, groupId, yes } = decodeBoundary(command, commandSchemas['group-session']);
+        return { channel: SESSION_GROUP_CHANNELS.assign, args: [{ sessionIds: [sessionId], group: groupId, ...(yes && { yes }) }] };
+      }
+      case 'delete-saved': {
+        const { sessionId, organization } = decodeBoundary(command, commandSchemas['delete-saved']);
+        return { channel: PANE_CLOUD_CHANNELS.deleteSaved, args: [{ sessions: [sessionId], organization }] };
       }
       case 'session-timer': {
         // The host decodes the request and applies its own checks, as for its own menu.
@@ -821,6 +827,7 @@ const paneOverviewResultSchema = boundary.object({
     branch: boundary.optional(boundary.string),
     archived: boundary.boolean,
     missing: boundary.boolean,
+    neverSave: boundary.optional(boundary.literal(true)),
     panels: boundary.array(panelOverviewSchema),
     git: boundary.optional(boundary.object({
       state: boundary.string,

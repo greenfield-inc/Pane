@@ -12,7 +12,8 @@ import { Tooltip } from '../ui/Tooltip';
 import { cn } from '../../utils/cn';
 import { GroupIcon } from './GroupIcon';
 import { NewGroupDialog } from './NewGroupDialog';
-import { useGroupCounts } from './useGroupCounts';
+import { askingFirst, offerToDelete, stoppedBy, usePaneCloudStore } from '../../stores/paneCloudStore';
+import { useGroupCounts, useListedSessions } from './useGroupCounts';
 import { groupMachineSessions } from './groupMachineSessions';
 
 const GROUP_DRAG_MIME = 'application/x-pane-session-group';
@@ -30,6 +31,7 @@ export function SessionGroupTiles() {
   const creating = useSessionGroupsStore(state => state.creating);
   const { choose, openPage, setCreating, reorder, assign } = useSessionGroupsStore.getState();
   const counts = useGroupCounts();
+  const listed = useListedSessions();
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { rowRef, more } = useMoreToTheRight(groups.length);
@@ -66,11 +68,20 @@ export function SessionGroupTiles() {
     const groupId = target === ALL ? null : target;
     const onMachines = readDraggedMachineSessions(event.dataTransfer);
     if (onMachines.length > 0) {
-      void groupMachineSessions(onMachines, groupId).then(failure => { if (failure) setError(failure); });
+      const stopped = stopping(onMachines.map(one => ({ id: one.sessionId, machineId: one.machineId })), groupId);
+      void groupMachineSessions(onMachines, groupId).then(failure => { if (failure) setError(failure); else offerToDelete(stopped); });
       return;
     }
     const sessionIds = readDraggedSessionIds(event.dataTransfer);
-    if (sessionIds.length > 0) void assign(sessionIds, groupId).catch(fail(sessionIds.length === 1 ? 'The Session was not moved.' : 'The Sessions were not moved.'));
+    if (sessionIds.length === 0) return;
+    const stopped = stopping(sessionIds.map(id => ({ id })), groupId);
+    void askingFirst(yes => assign(sessionIds, groupId, yes), { is: 'move' }).then(moved => { if (moved) offerToDelete(stopped); }).catch(fail(sessionIds.length === 1 ? 'The Session was not moved.' : 'The Sessions were not moved.'));
+  };
+
+  /** The dropped Sessions that `groupId` stops saving where they are saved now. */
+  const stopping = (moved: { id: string; machineId?: string }[], groupId: string | null) => {
+    const to = groupId === null ? usePaneCloudStore.getState().cloud?.noGroup ?? null : groups.find(group => group.id === groupId)?.save?.to ?? null;
+    return stoppedBy(listed.filter(({ session, machineId }) => moved.some(one => one.id === session.id && one.machineId === machineId)), to);
   };
 
   const dropOn = (target: string) => ({
