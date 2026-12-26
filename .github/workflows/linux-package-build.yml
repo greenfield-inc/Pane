@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'scripts/after-pack.js'
+      - 'scripts/linux-glibc-compat.h'
       - 'scripts/build-pane-direct.js'
       - 'direct/Cargo.toml'
       - 'direct/Cargo.lock'
@@ -50,9 +51,13 @@ jobs:
       # modules built from source crash with SIGILL on older x86-64 CPUs (#1226).
       - name: Target the generic x86-64 baseline for native modules
         if: matrix.arch == 'x64'
+        run: echo 'PANE_NATIVE_CPU_FLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
+      # A module built here must load on Ubuntu 22.04, whose glibc is older than this runner's (#2170).
+      - name: Build native modules for the oldest supported glibc
         run: |
-          echo 'CFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
-          echo 'CXXFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
+          flags="$PANE_NATIVE_CPU_FLAGS -include $GITHUB_WORKSPACE/scripts/linux-glibc-compat.h"
+          echo "CFLAGS=$flags" >> "$GITHUB_ENV"
+          echo "CXXFLAGS=$flags" >> "$GITHUB_ENV"
       # afterPack builds the pane-direct helper (direct/) for each packaged arch.
       - name: Set up Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable

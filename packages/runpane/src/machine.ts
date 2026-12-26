@@ -112,7 +112,7 @@ export async function runMachineHealth(parsed: ParsedArgs): Promise<number> {
 export async function runMachineCleanup(parsed: ParsedArgs): Promise<number> {
   const kind = requireKind(parsed.kind);
   const options = { paneDir: parsed.paneDir };
-  if (FOREIGN_KINDS.has(kind) || !parsed.yes) {
+  if (FOREIGN_KINDS.has(kind) || !parsed.yes || parsed.dryRun) {
     const inventory = decodeBoundary(await invokeDaemon(INVENTORY_CHANNEL, [{ refresh: false }], boundary.nullable(boundary.jsonObject), options), boundary.nullable(inventorySchema));
     if (!inventory) {
       if (parsed.json) {

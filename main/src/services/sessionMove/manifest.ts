@@ -1,6 +1,7 @@
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { SESSION_MOVE_MANIFEST_VERSION } from '../../../../shared/types/sessionMove';
 import { FILE_STORE_AGENTS, type FileStoreAgent } from '../../../../packages/runpane/src/nativeSession';
+import type { PaneCommandValue } from '../../daemon/commandRegistry';
 import type { MovedApproval } from '../notify/notifyService';
 
 /**
@@ -252,6 +253,12 @@ export function readTabFields(state: JsonObject): TabInfo {
  */
 export function toJsonObject<Value extends object>(value: Value): JsonObject {
   return decodeBoundary(JSON.parse(JSON.stringify(value)), boundary.jsonObject);
+}
+
+/** Throws why `panels:submit` didn't deliver a line: it answers `ok: false`, for example while the agent asks a question. */
+export function assertTyped(sent: PaneCommandValue): void {
+  const result = decodeOptionalBoundary(sent, boundary.object({ ok: boundary.boolean, blocked: boundary.optional(boundary.object({ message: boundary.string })) }));
+  if (result?.ok === false) throw new Error(result.blocked?.message ?? 'Pane could not confirm that the agent took it.');
 }
 
 /** A fix the target offers for a blocking check, as `SessionMoveFix`. */

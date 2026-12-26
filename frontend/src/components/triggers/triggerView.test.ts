@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { SessionTriggerSent } from '../../../../shared/types/sessionTrigger';
-import { triggerLines } from './triggerView';
+import type { SessionTrigger, SessionTriggerSent } from '../../../../shared/types/sessionTrigger';
+import { triggerDraft, triggerLines } from './triggerView';
 
 describe('the line under a message a trigger sent', () => {
   const note = (at: string, setAt: string, fields: Partial<SessionTriggerSent> = {}): SessionTriggerSent => ({ text: 'Post the summary.', at, setBy: 'person', setAt, ...fields });
@@ -22,4 +22,12 @@ describe('the line under a message a trigger sent', () => {
     expect(line('Something else.', '2026-12-16T17:00:00Z')).toBeUndefined();
     expect(triggerLines([])).toBeUndefined();
   });
+});
+
+it('drops an unsaved edit once the trigger has another message, saved elsewhere', () => {
+  const place = { sessionId: 's1', machineId: 'studio' };
+  const trigger = (prompt: string): SessionTrigger => ({ id: 't1', name: 'summary', prompt, enabled: true, at: '2026-12-17T17:00:00Z', countedTo: '2026-12-16T17:00:00Z', runs: [] });
+  triggerDraft(place, trigger('Post the summary.')).prompt = 'Post the summary, short.';
+  expect(triggerDraft(place, trigger('Post the summary.')).prompt).toBe('Post the summary, short.');
+  expect(triggerDraft(place, trigger('Post the summary and the numbers.')).prompt).toBe('Post the summary and the numbers.');
 });

@@ -26,6 +26,7 @@ describe('a card never needs a pick (D-643)', () => {
 
   it('sends some picks without the rest, and says how many', () => {
     expect(canSendReply(several, ['', ''], '')).toBe(false);
+    expect(canSendReply(several, ['Monday'], '')).toBe(true);
     expect(pickedAnswer(several, ['Monday'], '')).toEqual({ picks: ['Monday', ''] });
     expect(partialSendLabel(several, ['Monday'], '')).toBe('Send 1 of 2 answers');
     expect(partialSendLabel(several, ['Monday', 'Sales'], '')).toBeNull();

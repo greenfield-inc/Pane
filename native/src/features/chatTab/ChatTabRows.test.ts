@@ -33,7 +33,7 @@ function drawn(node: ReactNode): Element[] {
   if (node.type instanceof Function) return drawn(Reflect.apply(node.type, undefined, [node.props]));
   return [node, ...drawn(node.props.children)];
 }
-const row = (value: ChatRow, actions?: Partial<ChatRowActions>) => drawn(createElement(ChatRowView, { row: value, actions: { onToggleTurn: () => undefined, onSelectText: () => undefined, onOpenPicture: () => undefined, ...actions } }));
+const row = (value: ChatRow, actions?: Partial<ChatRowActions>) => drawn(createElement(ChatRowView, { row: value, actions: { onToggle: () => undefined, onSelectText: () => undefined, onOpenPicture: () => undefined, ...actions } }));
 
 beforeEach(() => { library.styles = {}; });
 

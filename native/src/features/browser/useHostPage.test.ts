@@ -44,3 +44,14 @@ it('asks for a port’s address over Tailscale, then loads it', () => {
   phone.ports = listing([{ ...vite, phoneUrl: 'https://studio.example.ts.net:44301' }], { state: 'on', filesUrl: 'https://studio.example.ts.net:44300' });
   expect(page()).toMatchObject({ kind: 'web', src: 'https://studio.example.ts.net:44301/app' });
 });
+
+it('asks again when a page that had its address loses it, as when its server restarts', () => {
+  phone.relay = false;
+  const tab = miniReact.create();
+  const shows = (port: ListeningPortsSnapshot['ports'][number]) => {
+    phone.ports = listing([port], { state: 'on', filesUrl: 'https://studio.example.ts.net:44300' });
+    return miniReact.render(tab, () => useHostPage('http://localhost:5173/app', 'autopilot')).page.kind;
+  };
+  expect([shows(vite), shows({ ...vite, phoneUrl: 'https://studio.example.ts.net:44301' }), shows(vite)]).toEqual(['loading', 'web', 'loading']);
+  expect(phone.asked).toEqual([5173, 5173]);
+});

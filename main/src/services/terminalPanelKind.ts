@@ -1,5 +1,5 @@
 import { commandOf, type TerminalPanelState, type ToolPanel } from '../../../shared/types/panels';
-import { getDockTerminalPanel } from '../../../shared/utils/terminalDock';
+import { getDockTerminalPanel, isAgentTypedIntoShell } from '../../../shared/utils/terminalDock';
 import { resolveAgentTypeFromCommand } from './agents/agentIdentity';
 
 /**
@@ -12,7 +12,8 @@ export function resolveTerminalPanelKind(panel: ToolPanel, sessionPanels: readon
   // SAFETY: Terminal panels carry TerminalPanelState as their custom state.
   const state = panel.state.customState as TerminalPanelState | undefined;
   const initialCommand = state?.initialCommand?.trim();
-  if (state?.isCliPanel || state?.agentType || resolveAgentTypeFromCommand(initialCommand)) {
+  // An agent typed into a plain shell is gone when that shell starts again.
+  if (!isAgentTypedIntoShell(state) && (state?.isCliPanel || state?.agentType || resolveAgentTypeFromCommand(initialCommand))) {
     return 'agent';
   }
   if (initialCommand || commandOf(panel)) {

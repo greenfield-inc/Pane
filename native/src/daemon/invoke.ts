@@ -19,6 +19,7 @@ interface IpcLikeResponse {
   success?: boolean;
   data?: unknown;
   error?: string;
+  code?: string;
 }
 
 /**
@@ -51,7 +52,7 @@ export async function readChannel<T>(
 export function unwrap<T>(response: unknown, channel: string): T {
   if (isIpcResponse(response)) {
     if (response.success === false) {
-      throw new Error(response.error ?? `${channel} failed`);
+      throw Object.assign(new Error(response.error ?? `${channel} failed`), { code: response.code });
     }
     return response.data as T;
   }

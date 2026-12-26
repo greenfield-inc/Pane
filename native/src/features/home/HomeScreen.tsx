@@ -303,7 +303,7 @@ export function HomeScreen() {
                     swipe={onCurrent ? {
                       pinned: Boolean(session.isPinned),
                       onTogglePinned: () => actions.toggleSessionPinned(session.id, !session.isPinned),
-                      onArchive: () => actions.archiveSession(session.id),
+                      onArchive: () => actions.archiveSession(session),
                       pause: { paused: row.paused, onToggle: () => actions.setSessionPaused(session.id, !row.paused) },
                       snooze: hostHasGroups ? { snoozed: false, onPress: () => router.push({ pathname: '/snooze', params: { sessionId: session.id, name: session.name } }) } : undefined,
                     } : undefined}

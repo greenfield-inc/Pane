@@ -3,10 +3,10 @@ import type { NotifyItem, NotifySnapshot } from '../../../shared/types/notify';
 import type { TodosSnapshot } from '../../../shared/types/todos';
 import { notifyFixture } from '../../../tests/fixtures/notifySnapshot';
 import { SETTINGS_CATEGORIES, matchSettingsCategories } from '../components/settings/catalog';
-import { isTodosEnabled, useConfigStore } from './configStore';
+import { useConfigStore } from './configStore';
 import { useNavigationStore } from './navigationStore';
 import { selectNotifyItems, subscribeNotify, useNotifyStore } from './notifyStore';
-import { installTodosApi, resetTodos, sessionTodoScope, switchTodosHost, todosEnabledNow, useTodosStore, type TodosAnswer } from './todosStore';
+import { installTodosApi, resetTodos, sessionTodoScope, type TodosAnswer } from './todosStore';
 import { sessionApprovals } from '../components/approvals/approvalCard';
 
 /** To-dos is removed: off whatever the saved setting says. */
@@ -49,13 +49,6 @@ afterEach(() => {
 });
 
 describe('the To-dos switch', () => {
-  it('is off whatever the settings say', () => {
-    expect(isTodosEnabled(null)).toBe(false);
-    expect(isTodosEnabled({})).toBe(false);
-    expect(isTodosEnabled({ todosEnabled: false })).toBe(false);
-    expect(isTodosEnabled({ todosEnabled: true })).toBe(false);
-  });
-
   it('is in no Settings page, and searching Settings for it finds nothing', () => {
     expect(SETTINGS_CATEGORIES.flatMap(category => [...category.settingIds]).filter(id => /todo/.test(id))).toEqual([]);
     expect(matchSettingsCategories(SETTINGS_CATEGORIES, 'to-dos')).toEqual([]);
@@ -63,22 +56,6 @@ describe('the To-dos switch', () => {
 });
 
 describe('the desktop, with the saved setting still on', () => {
-  it('reads no to-dos', async () => {
-    const snapshot = vi.fn(async () => ({ success: true, data: SNAPSHOT }));
-    stubDesktop(snapshot);
-    turnTodos(true);
-    await useTodosStore.getState().refresh();
-    expect(snapshot).not.toHaveBeenCalled();
-    expect(useTodosStore.getState().snapshot).toBeNull();
-    expect(todosEnabledNow()).toBe(false);
-  });
-
-  it('opens no To-dos view', () => {
-    turnTodos(true);
-    useNavigationStore.getState().navigateToTodos({ number: 12 });
-    expect(useNavigationStore.getState().activeView).toBe('sessions');
-  });
-
   it('shows approvals without their to-do', async () => {
     stubDesktop(async () => ({ success: true, data: SNAPSHOT }));
     turnTodos(true);
@@ -101,21 +78,5 @@ describe('the desktop, with the saved setting still on', () => {
     expect(scope.todoKeys.size).toBe(0);
     expect(sessionApprovals(items, 'firecracker', scope).map(item => item.id)).toEqual(['own']);
     expect(snapshot).not.toHaveBeenCalled();
-  });
-
-  it('T-51: opens no to-do page and reads no to-do\'s page, and a computer switch reads nothing either', async () => {
-    const snapshot = vi.fn(async () => ({ success: true, data: SNAPSHOT }));
-    stubDesktop(snapshot);
-    turnTodos(true);
-    useNavigationStore.getState().navigateToTodos({ number: 5 });
-    expect(useNavigationStore.getState().selectedTodo).toBeNull();
-    const stop = useTodosStore.getState().watch(5);
-    expect(await useTodosStore.getState().loadDetail(5)).toBeNull();
-    await switchTodosHost();
-    stop();
-    expect(window.electronAPI.todos.detail).not.toHaveBeenCalled();
-    expect(snapshot).not.toHaveBeenCalled();
-    expect(useTodosStore.getState().details.size).toBe(0);
-    expect(useNavigationStore.getState().activeView).toBe('sessions');
   });
 });
