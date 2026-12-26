@@ -596,8 +596,11 @@ the lid or choosing Sleep still does.
 ## Show pages beside the person
 
 ```sh
-runpane panels open --url file://<absolute path> --title <short name> --split --source agent --yes --json
+runpane panels open --url file://<absolute path> --title <short name> --source agent --yes --json
 ```
+
+When the person asks for a document, page or file, open it beside the chat as
+soon as it is ready; don't only link it. Never pass `--tab` for these.
 
 `--url` takes http, https and file URLs, and HTML and images render. `--file
 <path>` opens a file from the Pane's worktree in an editor tab. The tab opens
@@ -606,9 +609,8 @@ beside the conversation in the calling Pane (or Session) unless you pass
 
 In a Session, keep one status document at `session/index.html` in the Session
 folder: the Session's Overview in the right sidebar has it behind Show status page, so don't open it. Link plans, PRs,
-mock-ups and reports from it rather than opening each one. Open another page only when the person
-needs to look at it now, and close it once that's done (see Keep the Session
-tidy below).
+mock-ups and reports from it, and don't open the ones the person didn't ask for.
+Close a page once they're done with it (see Keep the Session tidy below).
 
 ## Shared checkout and ports
 
@@ -764,11 +766,9 @@ dry run and offer it.
 Keep one status document for this Session at `session/index.html` in the
 Session folder, and update it in place. The Session's Overview in the right sidebar has it
 behind Show status page, so never open it as a tab. Link plans, PRs, mock-ups, reports and other
-pages from it instead of opening each one. Open a page beside the person only
-when they need to look at it now: a question's files, a PR waiting for their
-look, a visual tweak (`runpane panels open --url file://<path> --source agent
---yes --json`; reopening the same URL reuses its tab). Close it once that's
-done. When Approvals is on, a question's files go on its card as links.
+pages from it. Open only the ones the person asked for, as soon as they are ready
+(see Show pages beside the person above), and close each once they're done with
+it. When Approvals is on, a question's files go on its card as links.
 
 Close a tab you opened (`runpane panels close --panel <id> --yes --json`;
 `--dry-run` checks without closing) once it no longer matters:

@@ -213,13 +213,13 @@ describe('Session workspace instructions', () => {
     expect(() => prepareSessionWorkspace('session-a')).toThrow("markers in it don't pair up");
     await expect(fs.readFile(agentsPath, 'utf8')).resolves.toBe(broken);
   });
-  it('tells the agent to write plans as HTML, link them from the status document, and open them only when needed', async () => {
+  it('tells the agent to write plans as HTML, link them from the status document, and open the ones the user asked for', async () => {
     const cwd = prepareSessionWorkspace('plans');
     const agents = (await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8')).replace(/\s+/g, ' ');
     expect(agents).toContain('self-contained HTML file');
     expect(agents).toContain('runpane panels open --file');
     expect(agents).toContain('Link it from the Session\'s status document');
-    expect(agents).toContain('Open it beside the user only when they need to look at it now');
+    expect(agents).toContain('If the user asked for it, also open it beside the chat as soon as it is ready');
     expect(agents).not.toContain('Then show the rendered page with runpane panels open');
     expect(agents).not.toContain('progress.html');
   });
@@ -273,7 +273,7 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain('Clean up as you go, without asking. In your next message, say in one line what you closed or archived.');
     expect(agents).toContain('Keep one status document for this Session at `session/index.html` in the Session folder, and update it in place.');
     expect(agents).toContain("Pane shows it in the Session's Overview, in the right sidebar, so never open it as a tab.");
-    expect(agents).toContain('Open a page beside the person only when they need to look at it now');
+    expect(agents).toContain('When the person asks for a document, page or file, open it beside the chat as soon as it is ready; don\'t only link it');
     expect(agents).toContain('runpane panels close --panel <id> --yes --json');
     expect(agents).toContain('A tab\'s age is a signal to close it; having been viewed recently is not a reason to keep it.');
     expect(agents).toContain('Never close a tab the person opened, an agent in the middle of a turn, or a tab with text the person typed and didn\'t send.');
