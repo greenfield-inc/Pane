@@ -1147,6 +1147,19 @@ describe('worktreeFileSyncService', () => {
       expect(run.copied).toEqual(['.env', 'node_modules']);
     });
 
+    it('matches a differently cased install program only on Windows', async () => {
+      const run = await syncProject(environment, {
+        files: ['.env'],
+        dirs: ['node_modules'],
+        installCommand: 'PNPM install',
+      });
+
+      expect(run.result.nodeModulesCopySkipped).toBe(environment === 'windows');
+      expect(run.result.installProgramNotRun).toBeNull();
+      expect(run.copied).toEqual(environment === 'windows' ? ['.env'] : ['.env', 'node_modules']);
+      expect(run.commands.includes('pnpm --version')).toBe(environment === 'windows');
+    });
+
     it('keeps the node_modules copy when the install override is false', async () => {
       const run = await syncProject(environment, {
         files: ['package-lock.json', '.env'],

@@ -60,9 +60,16 @@ interface StoreLinkingInstall {
   displayName: string;
 }
 
-/** The store-linking program an install line invokes, including through corepack. */
-function storeLinkingInstallProgram(installCommand: string): StoreLinkingInstall | null {
-  const programName = (word: string | undefined) => word?.toLowerCase().replace(/\.(cmd|exe)$/, '');
+/**
+ * The store-linking program an install line invokes, including through corepack.
+ * Windows program names are case-insensitive and may carry .cmd/.exe; on the
+ * other platforms the exact lowercase name must be typed.
+ */
+function storeLinkingInstallProgram(installCommand: string, environment: ProjectEnvironment): StoreLinkingInstall | null {
+  const programName = (word: string | undefined) => {
+    if (word === undefined) return undefined;
+    return environment === 'windows' ? word.toLowerCase().replace(/\.(cmd|exe)$/, '') : word;
+  };
   const words = installCommand.trim().split(/\s+/);
   const first = programName(words[0]);
   const throughCorepack = first === 'corepack';
@@ -441,7 +448,7 @@ function importerPath(keyLine: string): string {
  */
 async function installLinksNodeModules(run: SyncRun): Promise<boolean> {
   if (run.environment === 'macos' || run.installCommand === null) return false;
-  const install = storeLinkingInstallProgram(run.installCommand);
+  const install = storeLinkingInstallProgram(run.installCommand, run.environment);
   if (install === null) return false;
   try {
     // A fixed string with no path in it. It goes through the shell so that Windows can run a
