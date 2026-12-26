@@ -4,12 +4,8 @@ import * as fsSync from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
-import { getShellPath } from '../utils/shellPath';
+import { shellPathWhenReady } from '../utils/shellPath';
 import type { AnalyticsIdentity } from '../../../shared/types/config';
-
-function commandEnv(): NodeJS.ProcessEnv {
-  return { ...process.env, PATH: getShellPath() };
-}
 
 const execFileAsync = promisify(execFile);
 
@@ -18,7 +14,7 @@ async function runCommand(command: string, args: string[]): Promise<string | und
     const { stdout } = await execFileAsync(command, args, {
       cwd: os.homedir(),
       encoding: 'utf8',
-      env: commandEnv(),
+      env: { ...process.env, PATH: await shellPathWhenReady() },
       timeout: 5000,
     });
     return stdout.trim() || undefined;

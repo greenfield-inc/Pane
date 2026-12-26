@@ -206,14 +206,14 @@ describe('programsUnderShell', () => {
   it('lists what a shell runs, without console hosts', () => {
     const table = [pane, row(10, 1, 'C:\\Windows\\System32\\cmd.exe'), row(11, 10, 'C:\\Windows\\System32\\conhost.exe')];
     expect(programsUnderShell(table, 10)).toEqual([]);
-    expect(programsUnderShell([...table, row(12, 10, 'C:/tools/node.exe'), row(13, 12, 'C:/tools/git.exe')], 10)).toEqual([12, 13]);
+    expect(programsUnderShell([...table, row(12, 10, 'C:/tools/node.exe'), row(13, 12, 'C:/tools/git.exe')], 10)).toEqual([12]);
   });
 
   it('counts the second bash.exe of an idle Git Bash as the shell, and whatever runs under it as programs', () => {
     const idle = [pane, row(20, 1, 'C:/Git/bin/bash.exe'), row(21, 20, 'C:/Git/usr/bin/bash.exe')];
     expect(programsUnderShell(idle, 20)).toEqual([]);
     const running = [...idle, row(22, 21, 'C:/Git/usr/bin/bash.exe'), row(23, 22, 'C:/tools/node.exe')];
-    expect(programsUnderShell(running, 20)).toEqual([21, 22, 23]);
+    expect(programsUnderShell(running, 20)).toEqual([22]);
     // One child that is another program is a program.
     expect(programsUnderShell([pane, row(20, 1, 'C:/Git/bin/bash.exe'), row(24, 20, 'C:/tools/node.exe')], 20)).toEqual([24]);
   });

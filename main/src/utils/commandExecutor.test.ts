@@ -5,6 +5,7 @@ import { join } from 'path';
 import { promisify } from 'util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandExecutor } from './commandExecutor';
+import { clearShellPathCache, warmShellPath } from './shellPath';
 import { windowsShellCommand } from './windowsProgram';
 
 describe('CommandExecutor.execFileAsync', () => {
@@ -40,6 +41,23 @@ describe('CommandExecutor.execFileAsync', () => {
       expect.objectContaining({ cwd: undefined, env: expect.objectContaining({ PANE_DIFF_TEST_ENV: 'value with space', WSLENV: expect.stringMatching(/(^|:)PANE_DIFF_TEST_ENV$/) }) }),
     );
   });
+});
+
+describe('CommandExecutor.execFileAsync while the shell PATH is being looked up', () => {
+  it('waits for that lookup instead of blocking on a second one', async () => {
+    clearShellPathCache();
+    const order: string[] = [];
+    const lookup = warmShellPath().then(() => { order.push('lookup done'); });
+    const running = new CommandExecutor(async () => {
+      order.push('command started');
+      return { stdout: '', stderr: '' };
+    }).execFileAsync('git', ['--version'], { silent: true });
+    // A blocking lookup would have ended, and the command begun, before the call returned.
+    expect(order).toEqual([]);
+
+    await Promise.all([lookup, running]);
+    expect(order).toEqual(['lookup done', 'command started']);
+  }, 20_000);
 });
 
 describe('CommandExecutor.execFileAsync timeout', () => {
