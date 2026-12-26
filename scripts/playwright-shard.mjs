@@ -144,7 +144,8 @@ function runShard(options) {
 
 /** The logs of a run's Functional Smoke jobs (first attempt), one after another. */
 function smokeLogs(run) {
-  const gh = (endpoint, ...args) => execFileSync('gh', ['api', endpoint, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  // Job logs hold color codes, which gh 2.101 prints only with --allow-escape-sequences.
+  const gh = (endpoint, ...args) => execFileSync('gh', ['api', '--allow-escape-sequences', endpoint, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   const jobs = gh(`repos/greenfield-inc/Pane/actions/runs/${run}/attempts/1/jobs?per_page=100`, '--paginate', '--jq', '.jobs[] | select(.name | startswith("Functional Smoke")) | .id');
   return jobs.split('\n').filter(Boolean).map((id) => gh(`repos/greenfield-inc/Pane/actions/jobs/${id}/logs`)).join('\n');
 }

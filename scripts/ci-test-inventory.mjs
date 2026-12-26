@@ -156,7 +156,7 @@ export function evaluate({ testFiles, lanes, jobTexts, readFile, notInCi = NOT_I
   }
   const unmapped = [...lanesByFile].filter(([file, fileLanes]) => fileLanes.length === 0 && !notInCi[file]).map(([file]) => file);
   for (const file of unmapped) {
-    problems.push(`${file}: runs in no CI lane. Add it to a CI config (for a Playwright spec, playwright.ci.minimal.config.ts or playwright.chat-tabs.config.ts) or to NOT_IN_CI in scripts/ci-test-inventory.mjs with the reason it never runs in CI.`);
+    problems.push(`${file}: runs in no CI lane. Add it to a CI config (for a Playwright spec, playwright.ci.minimal.config.ts, in SOURCE_SPECS when it loads source modules in the page, or playwright.chat-tabs.config.ts) or to NOT_IN_CI in scripts/ci-test-inventory.mjs with the reason it never runs in CI.`);
   }
   return { ok: problems.length === 0, lanesByFile, problems };
 }

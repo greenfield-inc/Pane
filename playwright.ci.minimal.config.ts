@@ -1,18 +1,20 @@
 import { defineConfig, devices } from '@playwright/test';
 import { CHAT_PROJECTS } from './playwright.agent-chat.config';
-import { getPlaywrightBaseURL, getPlaywrightPort, getPlaywrightServerEnv } from './playwright.shared';
+import { getPlaywrightBaseURL, getPlaywrightBuiltServer, getPlaywrightPort, getPlaywrightServerEnv } from './playwright.shared';
 
-const devServerPort = getPlaywrightPort();
+const builtPort = getPlaywrightPort();
+const sourcePort = builtPort + 1;
 // No GPU on CI runners.
 const CI_CHROMIUM_ARGS = ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'];
 
-// Every spec that runs against the renderer from Vite with a mocked Electron API.
+// Every spec that opens the app's own pages with a mocked Electron API. They run on the
+// built renderer, the one people run: a page load there fetches a few bundled files,
+// where Vite's dev server sends every source module one by one to every test.
 // scripts/ci-test-inventory.mjs fails CI when a spec in tests/ runs in no lane, so a
 // new spec must be added here, to another CI config, or to its NOT_IN_CI list.
 // terminal-blur-recovery.spec.ts runs in its own lane (playwright.ci.webgl.config.ts).
 const BROWSER_SPECS = [
   'accessibility.spec.ts',
-  'adaptive-panel-layout.spec.ts',
   'add-project-dialog.spec.ts',
   'agent-status.spec.ts',
   'agent-usage.spec.ts',
@@ -34,13 +36,10 @@ const BROWSER_SPECS = [
   'create-new.spec.ts',
   'commit-dialog.spec.ts',
   'desktop-notifications.spec.ts',
-  'device-tab.spec.ts',
-  'dictation.spec.ts',
   'discord-presence.spec.ts',
   'dropdown-keyboard-nav.spec.ts',
   'feedback.spec.ts',
   'file-editor-lifecycle.spec.ts',
-  'file-preview-lifecycle.spec.ts',
   'file-tree-selection.spec.ts',
   'file-tree-shortcuts.spec.ts',
   'find-in-tab.spec.ts',
@@ -52,15 +51,9 @@ const BROWSER_SPECS = [
   'home-usage-card.spec.ts',
   'html-editable-source.spec.ts',
   'html-explorer-open.spec.ts',
-  'keyboard-navigation.spec.ts',
-  'launch-intro.spec.ts',
-  'launch-outline.spec.ts',
   'launch-shortcuts.spec.ts',
   'leaderboard.spec.ts',
-  'link-popover.spec.ts',
   'live-preview-toast.spec.ts',
-  'machine-health-cards.spec.ts',
-  'machine-health-resources.spec.ts',
   'main-repo-isolation.spec.ts',
   'main-repo-push.spec.ts',
   'mermaid-preview.spec.ts',
@@ -68,15 +61,12 @@ const BROWSER_SPECS = [
   'motion-remote.spec.ts',
   'motion.spec.ts',
   'native-mobile.spec.ts',
-  'notify-cards.spec.ts',
   'notify.spec.ts',
-  'onboarding-open-project.spec.ts',
   'orchestration-sessions.spec.ts',
   'pair-phone.spec.ts',
   'pane-order.spec.ts',
   'panel-detail-parity.spec.ts',
   'pause.spec.ts',
-  'pdf-document.spec.ts',
   'phone-terminal-page.spec.ts',
   'profiles.spec.ts',
   'project-dashboard-refresh.spec.ts',
@@ -96,7 +86,6 @@ const BROWSER_SPECS = [
   'safe-saving.spec.ts',
   'session-board.spec.ts',
   'session-import-card.spec.ts',
-  'session-logs.spec.ts',
   'session-groups.spec.ts',
   'session-move-dialog.spec.ts',
   'settings.spec.ts',
@@ -125,9 +114,31 @@ const BROWSER_SPECS = [
   'window-title-bar.spec.ts',
 ];
 
+// Specs that load source modules in the page (`/@fs/` fixtures, `/src/` stores) or intercept
+// `/src/` requests, which only Vite's dev server serves. The chat composer specs (CHAT_PROJECTS) do too.
+const SOURCE_SPECS = [
+  'adaptive-panel-layout.spec.ts',
+  'device-tab.spec.ts',
+  'dictation.spec.ts',
+  'file-preview-lifecycle.spec.ts',
+  'keyboard-navigation.spec.ts',
+  'launch-intro.spec.ts',
+  'launch-outline.spec.ts',
+  'link-popover.spec.ts',
+  'machine-health-cards.spec.ts',
+  'machine-health-resources.spec.ts',
+  'notify-cards.spec.ts',
+  'onboarding-open-project.spec.ts',
+  'pdf-document.spec.ts',
+  'session-logs.spec.ts',
+];
+
+const chromium = { ...devices['Desktop Chrome'], launchOptions: { args: CI_CHROMIUM_ARGS } };
+const onSource = { baseURL: getPlaywrightBaseURL(sourcePort) };
+
 export default defineConfig({
   testDir: './tests',
-  // Loads the renderer's entry pages once, so no test waits on Vite's first transform.
+  // Loads the dev server's page once, so no test waits on Vite's first transform.
   globalSetup: './tests/warmRenderer.ts',
   // Allow enough time for cold CI startup while keeping failures bounded.
   timeout: 30 * 1000,
@@ -154,7 +165,7 @@ export default defineConfig({
   
   use: {
     // Base URL to use in actions like await page.goto('/')
-    baseURL: getPlaywrightBaseURL(devServerPort),
+    baseURL: getPlaywrightBaseURL(builtPort),
     // Collect trace only on failure to save time
     trace: 'retain-on-failure',
     // Take screenshot on failure
@@ -170,21 +181,29 @@ export default defineConfig({
     {
       name: 'chromium',
       testMatch: BROWSER_SPECS,
-      use: { ...devices['Desktop Chrome'], launchOptions: { args: CI_CHROMIUM_ARGS } },
+      use: chromium,
+    },
+    {
+      name: 'source',
+      testMatch: SOURCE_SPECS,
+      use: { ...chromium, ...onSource },
     },
     ...CHAT_PROJECTS.map((project) => ({
       ...project,
-      use: { ...devices['Desktop Chrome'], ...project.use, launchOptions: { args: CI_CHROMIUM_ARGS } },
+      use: { ...chromium, ...project.use, ...onSource },
     })),
   ],
 
   // The tests mock the Electron API (tests/electronApiMock.ts), so they need
   // only the renderer from Vite, not the Electron app.
-  webServer: {
-    command: 'pnpm --filter frontend exec vite',
-    port: devServerPort,
-    reuseExistingServer: false,
-    timeout: 45 * 1000,
-    env: getPlaywrightServerEnv(devServerPort),
-  },
+  webServer: [
+    getPlaywrightBuiltServer(builtPort),
+    {
+      command: 'pnpm --filter frontend exec vite',
+      port: sourcePort,
+      reuseExistingServer: false,
+      timeout: 45 * 1000,
+      env: getPlaywrightServerEnv(sourcePort),
+    },
+  ],
 });
