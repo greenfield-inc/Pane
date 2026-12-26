@@ -10674,6 +10674,22 @@ describe('runpane IPC handlers', () => {
         });
       }, 15000);
 
+      it('finds an upstream whose name a shell would expand', async () => {
+        const branch = 'feature%OS%$HOME';
+        const { repoPath } = createFeatureBranchRepo('literal-upstream-repo');
+        const remotePath = path.join(path.dirname(repoPath), 'literal-upstream-remote.git');
+        execFileSync('git', ['init', '--bare', '-q', remotePath], { stdio: 'ignore' });
+        execFileSync('git', ['remote', 'add', 'origin', remotePath], { cwd: repoPath, stdio: 'ignore' });
+        execFileSync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`], { cwd: repoPath, stdio: 'ignore' });
+        const { commandRunner } = createRunnerWithGh(repoPath, new Error('spawn gh ENOENT'));
+        const services = createMergedServices({ ...session, worktreePath: repoPath }, commandRunner, `origin/${branch}`);
+
+        const result = await createRegistry(services).invoke('runpane:panes:archive', [{ paneId: session.id, dryRun: true }]);
+
+        expect(result).toMatchObject({ wouldArchive: true, safetyCheck: { upstream: `origin/${branch}`, unpushedCommits: 0 } });
+        expect(JSON.parse(JSON.stringify(result))).not.toHaveProperty('safetyCheck.upstreamGone');
+      }, 15000);
+
       it('treats an upstream deleted on the remote as gone and archives with merged PR evidence', async () => {
         const { repoPath, head } = createFeatureBranchRepo('upstream-gone-repo');
         const remotePath = path.join(path.dirname(repoPath), 'upstream-gone-remote.git');
@@ -10976,7 +10992,7 @@ describe('runpane IPC handlers', () => {
         const lateDraft = path.join(second.worktreePath, 'late-draft.txt');
         const { services } = createBulkServices([first, second], [first.id, second.id]);
         const registry = createRegistry(services);
-        const execSpy = vi.spyOn(CommandRunner.prototype, 'execAsync');
+        const execSpy = vi.spyOn(CommandRunner.prototype, 'execFile');
         const sessionsDelete = registerSessionsDeleteStub(registry, services, {
           onArchive: (paneId) => {
             // While pane-first is being deleted inside the repo lock, unsaved work lands in pane-second
@@ -11007,7 +11023,7 @@ describe('runpane IPC handlers', () => {
           ],
         });
         // Revalidation inside Phase 2 must reuse fetchedRemotes instead of fetching again.
-        const fetchCalls = execSpy.mock.calls.filter(([cmd]) => cmd.startsWith('git fetch '));
+        const fetchCalls = execSpy.mock.calls.filter(([file, args]) => file === 'git' && args[0] === 'fetch');
         expect(fetchCalls).toHaveLength(1);
       }, 15000);
 
@@ -11193,12 +11209,12 @@ describe('runpane IPC handlers', () => {
 
         it('deduplicates git fetch per (repo, remote) across panes in previewOrchestrationSessionArchive', async () => {
           const { services } = createSessionPanes();
-          const execSpy = vi.spyOn(CommandRunner.prototype, 'execAsync');
+          const execSpy = vi.spyOn(CommandRunner.prototype, 'execFile');
 
           const preview = await previewOrchestrationSessionArchive(services, { sessionId: 'refactor' });
 
           expect(preview.panes).toHaveLength(3);
-          const fetchCalls = execSpy.mock.calls.filter(([cmd]) => cmd.startsWith('git fetch '));
+          const fetchCalls = execSpy.mock.calls.filter(([file, args]) => file === 'git' && args[0] === 'fetch');
           expect(fetchCalls).toHaveLength(1);
         }, gitSteps(40));
       });

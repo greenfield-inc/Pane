@@ -158,7 +158,7 @@ describe('probeCodexUsage', () => {
       args: [
         '-d',
         'Ubuntu',
-        '--',
+        '--exec',
         'bash',
         '-c',
         "cd '/home/dev/o'\\''connor/pane' && codex app-server --listen stdio://",

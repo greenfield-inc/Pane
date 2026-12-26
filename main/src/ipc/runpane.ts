@@ -41,7 +41,6 @@ import { checkUnlessHung } from '../utils/hungPath';
 import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/pathResolver';
 import { commandEndReason } from '../../../shared/utils/terminalCommand';
 import { sanitizeTerminalOutput } from '../utils/terminalOutputSanitizer';
-import { escapeShellArg } from '../utils/shellEscape';
 import { mapWithConcurrency } from '../utils/concurrency';
 import {
   boundSanitizedLines,
@@ -7136,7 +7135,7 @@ async function fetchRemoteOnce(
 ): Promise<void> {
   const runFetch = () =>
     commandRunner
-      .execAsync(`git fetch --no-tags --prune ${escapeShellArg(remote)}`, worktreePath, { timeout: 30000 })
+      .execFile('git', ['fetch', '--no-tags', '--prune', '--', remote], worktreePath, { timeout: 30000 })
       .then(() => undefined);
 
   if (!fetchedRemotes) {
@@ -7214,7 +7213,7 @@ async function isBranchRef(worktreePath: string, ref: string, commandRunner: Com
 
 async function refExists(worktreePath: string, ref: string, commandRunner: CommandRunner): Promise<boolean> {
   try {
-    await commandRunner.execAsync(`git rev-parse --verify --quiet ${escapeShellArg(`${ref}^{commit}`)}`, worktreePath, { silent: true });
+    await commandRunner.execFile('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], worktreePath, { silent: true });
     return true;
   } catch {
     return false;

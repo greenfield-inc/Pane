@@ -32,7 +32,7 @@ describe('CommandExecutor.execFileAsync', () => {
       [
         '-d',
         'Ubuntu-Test',
-        '--',
+        '--exec',
         'bash',
         '-c',
         "cd '/repo with space' && 'git' 'diff' '$HOME' 'quote'\\''arg'",
