@@ -45,9 +45,11 @@ export interface ScriptlessPageWindow { location: { hash: string } }
 
 export function scriptlessClick(event: MouseEvent, page: ScriptlessPageWindow): ApprovalPageMessage | undefined {
   if (event.button !== 0) return undefined;
-  const anchor = closestElement(event.target, 'a[href]');
-  if (anchor) {
-    const href = anchor.getAttribute('href')?.trim() ?? '';
+  // An image map's area and an SVG's link navigate too.
+  const anchor = closestElement(event.target, 'a, area');
+  const target = anchor?.getAttribute('href') ?? anchor?.getAttribute('xlink:href');
+  if (target !== null && target !== undefined) {
+    const href = target.trim();
     // Nothing in the page navigates the frame: a fragment is set from here, anything else isn't followed.
     event.preventDefault();
     if (href.startsWith('#')) {

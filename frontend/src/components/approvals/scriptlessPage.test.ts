@@ -46,6 +46,15 @@ describe('an approval page with scripts off (the web app, D-680)', () => {
     }
   });
 
+  it('an image map\'s area and an SVG\'s link don\'t navigate the frame either', () => {
+    document.body.innerHTML = '<map><area id="area" href="https://example.com/a"></map><svg><a id="svg" xlink:href="https://example.com/b"><text>go</text></a></svg>';
+    for (const [id, url] of [['#area', 'https://example.com/a'], ['#svg', 'https://example.com/b']]) {
+      const { event, page } = click(element(id, Element));
+      expect(scriptlessClick(event, page)).toEqual({ kind: 'open-link', url, swap: false });
+      expect(event.defaultPrevented).toBe(true);
+    }
+  });
+
   it('a plain image opens Pane\'s viewer; an icon, a modified click or an image in a button doesn\'t', () => {
     document.body.innerHTML = `<img id="big" src="${png}" data-pane-original="shots/a.png"><img id="icon" src="${png}"><button><img id="in-button" src="${png}"></button>`;
     const big = sized('#big', 400);

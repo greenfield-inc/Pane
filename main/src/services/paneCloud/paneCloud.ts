@@ -18,6 +18,7 @@ import { Transcripts } from './transcripts';
 /** Conversations go out every 5 seconds, so what Pane tells Agent Farm is looked at as often. */
 const LOOK_MS = 5_000;
 const REMOTE_LOOK_MS = 30_000;
+const ACCOUNT_RETRY_MS = 30_000;
 /** Agent Farm looks at an ended Session for a minute more, for its last words. */
 const AFTER_END_MS = 70_000;
 const SIGN_IN_LIMIT_MS = 16 * 60_000;
@@ -72,6 +73,7 @@ export class PaneCloud extends EventEmitter {
   private signingIn: PaneCloudState['signIn'];
   private signInProcess: ChildProcess | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
+  private accountTimer: ReturnType<typeof setTimeout> | undefined;
   private remoteLookedAt = 0;
   private looking = false;
   private readonly sender: HistorySender;
@@ -122,6 +124,7 @@ export class PaneCloud extends EventEmitter {
     this.deps.groups.off('changed', this.now);
     clearInterval(this.timer);
     this.timer = undefined;
+    clearTimeout(this.accountTimer);
     this.cancelSignIn();
     this.sender.stop();
   }
@@ -356,7 +359,7 @@ export class PaneCloud extends EventEmitter {
     this.memory = memory;
   }
 
-  private get signIn(): { registry: string; token: string } | undefined {
+  get signIn(): { registry: string; token: string } | undefined {
     try { return decodeOptionalBoundary(JSON.parse(fs.readFileSync(path.join(agentFarmConfigRoot(this.deps.directory), 'history-sign-in.json'), 'utf8')), signInFile); }
     catch { return undefined; }
   }
@@ -379,9 +382,18 @@ export class PaneCloud extends EventEmitter {
       const account = decodeOptionalBoundary(value, accountSchema);
       if (status === 200 && account) this.setAccount({ login: account.login, organizations: account.organizations.map(item => item.name) });
       else if (status === 401) this.setAccount(undefined);
+      else this.readAccountLater();
     } catch (error) {
       console.warn('[Pane Cloud] The service did not answer:', reasonOf(error));
+      this.readAccountLater();
     }
+  }
+
+  /** Until the service has said who this is, the sidebar can't show their organizations: started offline, Pane keeps asking. */
+  private readAccountLater(): void {
+    if (this.account || !this.timer) return;
+    clearTimeout(this.accountTimer);
+    this.accountTimer = setTimeout(() => { void this.readAccount(); }, ACCOUNT_RETRY_MS);
   }
 
   private setAccount(account: PaneCloud['account']): void {

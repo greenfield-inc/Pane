@@ -136,8 +136,8 @@ function WalledOffPage({ html, hash, title, testId, onMessage }: ShownPageProps 
   );
 }
 
-/** The web app: the page with scripts off, same-origin so Pane's find and its clicks reach it. */
-function ScriptlessPage({ html, title, testId, onMessage }: ShownPageProps) {
+/** The web app, and a file saved to Pane Cloud: the page with scripts off, same-origin so Pane's find and its clicks reach it. */
+export function ScriptlessPage({ html, title, testId, onMessage }: ShownPageProps) {
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const report = useRef(onMessage);
   report.current = onMessage;

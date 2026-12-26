@@ -11,7 +11,7 @@ import { createFilePreviews, type FilePreviews } from '../services/filePreviews/
 import { registerMediaRoute } from '../services/mediaPreview';
 import { streamMediaFile } from '../services/mediaStream';
 import { mediaFileKind } from '../../../shared/utils/mediaFile';
-import { DOCUMENT_BYTES_LIMIT, isPdfFile, looksBinary } from '../../../shared/utils/documentFile';
+import { DOCUMENT_BYTES_LIMIT, imageType, isPdfFile, looksBinary } from '../../../shared/utils/documentFile';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { LinkedDocument } from '../../../shared/types/linkedDocument';
 import { SESSION_FILE_PREVIEW_CHANNEL, type SessionFilePreview, type SessionFilePreviewOptions } from '../../../shared/types/sessionFiles';
@@ -120,11 +120,6 @@ export function itemLinkPaths(queue: Pick<NotifyService['queue'], 'keptItems'>):
 }
 
 const IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;
-const IMAGE_TYPES = new Map([['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp'], ['svg', 'image/svg+xml']]);
-
-function imageType(file: string): string | undefined {
-  return IMAGE_TYPES.get(path.extname(file).slice(1).toLowerCase());
-}
 
 function isChoicePicture(item: Pick<NotifyItem, 'choices' | 'questions'>, file: string): boolean {
   if (!path.isAbsolute(file) || !imageType(file)) return false;

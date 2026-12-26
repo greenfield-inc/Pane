@@ -56,8 +56,9 @@ function blockLanguage(node: HastNode | undefined): string | undefined {
 /** One set of markdown components per set of custom blocks, so a parse cached for them stays valid across mounts. */
 const componentsByBlocks = new WeakMap<object, Components>();
 const NO_BLOCKS = {};
-function markdownComponents(blocks: ChatRendering['blocks']): Components {
-  const key = blocks ?? NO_BLOCKS;
+const SAVED = {};
+function markdownComponents({ blocks, saved }: ChatRendering): Components {
+  const key = saved ? SAVED : blocks ?? NO_BLOCKS;
   let components = componentsByBlocks.get(key);
   if (!components) {
     components = {
@@ -67,6 +68,7 @@ function markdownComponents(blocks: ChatRendering['blocks']): Components {
         const render = language ? blocks?.[language] : undefined;
         return render ? <>{render(hastText(node).replace(/\n$/, ''))}</> : <CodeBlock {...props}>{children}</CodeBlock>;
       },
+      ...(saved && { img: ({ alt }: ComponentProps<'img'>) => <span>[{alt || 'picture'}]</span> }),
     };
     componentsByBlocks.set(key, components);
   }
@@ -112,9 +114,8 @@ function parsedMarkdown(text: string, components: Components): ReactElement {
  * its blocks and the state inside them (a half-typed form) survives. The block still being
  * written is never cached: each token would add an entry.
  */
-const Markdown = memo(({ text, live }: { text: string; live: boolean }) => {
-  const { blocks } = useContext(ChatBlocksContext);
-  const components = markdownComponents(blocks);
+export const Markdown = memo(({ text, live }: { text: string; live: boolean }) => {
+  const components = markdownComponents(useContext(ChatBlocksContext));
   const split = useRef(live).current;
   const parts = split ? markdownBlocks(text) : [text];
   return <div className="chat-markdown">{parts.map((block, index) => <MarkdownBlock key={index} text={block} components={components} cache={!live || index < parts.length - 1} />)}</div>;
@@ -132,6 +133,8 @@ MarkdownBlock.displayName = 'MarkdownBlock';
  */
 const OPENED_LIMIT = 2000;
 const opened = new Set<string>();
+/** Shows a fold or step group open from its first render. */
+export function keepOpen(id: string): void { opened.add(id); }
 function useOpened(id: string): [boolean, (open: boolean) => void] {
   const [open, setOpen] = useState(() => opened.has(id));
   return [open, next => {
@@ -194,6 +197,7 @@ const StepGroupRow = memo(function StepGroupRow({ group, waiting, actions }: { g
 });
 
 function StepGroupLine({ group, waiting, actions }: { group: StepGroup; waiting: ReadonlySet<string>; actions: ChatTurnActions }) {
+  const { saved } = useContext(ChatBlocksContext);
   const state = groupState(group, waiting);
   const [open, setOpen] = useOpened(group.id);
   const single = group.steps.length === 1 ? group.steps[0] : undefined;
@@ -219,7 +223,7 @@ function StepGroupLine({ group, waiting, actions }: { group: StepGroup; waiting:
     </div>
     {liveOutput && <Output text={liveOutput} live />}
     {open && <div className="chat-step-details">
-      {group.steps.length > 1 && <ul>{group.steps.map(step => <li key={step.id}><span className="chat-step-mono">{step.kind === 'run' ? step.command : step.path ?? step.title}</span>{step.status === 'failed' && <span className="chat-removed"> · failed</span>}</li>)}</ul>}
+      {group.steps.length > 1 && <ul>{group.steps.map(step => <li key={step.id}><span className="chat-step-mono">{step.kind === 'run' ? step.command : step.path ?? step.title}</span>{step.status === 'failed' && <span className="chat-removed"> · failed</span>}{saved && step.output && <Output text={step.output} live={false} />}</li>)}</ul>}
       {single?.output && <Output text={single.output} live={false} />}
       {single && !single.output && single.input !== undefined && <pre className="chat-step-output">{JSON.stringify(single.input, null, 2)}</pre>}
     </div>}

@@ -16,6 +16,8 @@ export interface ChatRendering {
   agent?: string;
   /** The Pane the chat's web links open in (LinkPopover, Settings > Links); without one they open in the system browser. */
   paneId?: string;
+  /** Someone else's saved conversation: no picture it names is fetched, and each step of a group shows its text. */
+  saved?: boolean;
 }
 export const ChatBlocksContext = createContext<ChatRendering>({});
 

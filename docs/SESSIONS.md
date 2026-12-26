@@ -1403,6 +1403,17 @@ isn't included, such as an agent Pane can't read, or what runs on another
 computer: only what runs on the Session's own computer is saved. Sessions in WSL
 aren't saved.
 
+**Reading what was saved.** Each organization you belong to has a row under
+Approvals. Its page lists the saved Sessions, newest first, with who, when and which
+computer. One search covers conversations and files: every word has to match, and the
+matching line shows under the name. A Session opens read only, at the match when you
+searched, with its agents to pick from and its files. You can delete a Session of
+yours there, for everyone. Pane reads with this computer's sign-in and keeps nothing
+it read. It answers only this computer's own window (`ERR_PANE_CLOUD_LOCAL_ONLY`),
+so the rows are hidden while you look at another computer. What others wrote is shown
+as text: pictures it names on the web aren't loaded, and a saved HTML file opens
+with its scripts and network off.
+
 Pane keeps what it needs in `<PANE_DIR>/pane-cloud.json` and tells Agent Farm what
 to send in `<PANE_DIR>/agent-farm/session-history.json`. If it can't read the
 first, it saves nothing and the cloud says why.

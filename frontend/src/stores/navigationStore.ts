@@ -116,6 +116,11 @@ interface NavigationState {
   navigateToProfiles: (options?: { returnPaneId?: string | null }) => void;
   profilesReturn: ApprovalsReturn | null;
   leaveProfiles: () => ApprovalsReturn;
+  /** Opens an organization's page (Pane Cloud), which returns to where you were as Profiles does. */
+  navigateToCloud: (organization: string, options?: { returnPaneId?: string | null }) => void;
+  cloudOrganization: string | null;
+  cloudReturn: ApprovalsReturn | null;
+  leaveCloud: () => ApprovalsReturn;
 }
 
 /** A to-do page: its number on machine `machineId` (`local`, or the saved machine the window was switched to). */
@@ -341,6 +346,21 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   leaveProfiles: () => {
     const back = get().profilesReturn ?? { view: 'sessions', projectId: null, paneId: null };
     set({ activeView: back.view === 'profiles' ? 'sessions' : back.view, activeProjectId: back.projectId, profilesReturn: null });
+    return back;
+  },
+
+  navigateToCloud: (organization, options) => {
+    const state = get();
+    const cloudReturn = state.activeView === 'cloud'
+      ? state.cloudReturn
+      : { view: state.activeView, projectId: state.activeProjectId, paneId: options?.returnPaneId ?? null };
+    set({ activeView: 'cloud', activeProjectId: null, cloudOrganization: organization, cloudReturn });
+  },
+  cloudOrganization: null,
+  cloudReturn: null,
+  leaveCloud: () => {
+    const back = get().cloudReturn ?? { view: 'sessions', projectId: null, paneId: null };
+    set({ activeView: back.view === 'cloud' ? 'sessions' : back.view, activeProjectId: back.projectId, cloudReturn: null });
     return back;
   },
 }));

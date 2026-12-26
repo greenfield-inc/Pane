@@ -87,6 +87,86 @@ export const PANE_CLOUD_CHANNELS = {
   signOut: 'pane-cloud:sign-out',
   /** `{ sessions, organization }`: deletes what was saved there of Sessions that are no longer saved to it. */
   deleteSaved: 'pane-cloud:delete-saved',
+  /** Reading what an organization saved. Each takes one request object below and answers from the service; nothing is kept. */
+  sessions: 'pane-cloud:sessions',
+  search: 'pane-cloud:search',
+  session: 'pane-cloud:session',
+  messages: 'pane-cloud:messages',
+  file: 'pane-cloud:file',
 } as const;
 
 export const PANE_CLOUD_CHANGED_EVENT = 'pane-cloud:changed';
+
+/** What the service gives back about what an organization saved. Names, messages and files are other people's text. */
+const savedSessionSchema = boundary.object({
+  id: boundary.string,
+  name: boundary.string,
+  owner: boundary.object({ login: boundary.string, name: boundary.nullable(boundary.string) }),
+  computer: boundary.string,
+  started_at: boundary.string,
+  ended_at: boundary.nullable(boundary.string),
+});
+export type SavedSession = ReturnType<typeof savedSessionSchema.decode>;
+
+const savedMatchSchema = boundary.union(
+  boundary.object({ kind: boundary.literal('message'), conversation: boundary.string, number: boundary.number, snippet: boundary.string, marks: boundary.array(boundary.array(boundary.number)) }),
+  boundary.object({ kind: boundary.literal('file'), file: boundary.string, path: boundary.string, snippet: boundary.string, marks: boundary.array(boundary.array(boundary.number)) }),
+  boundary.object({ kind: boundary.literal('name'), snippet: boundary.string, marks: boundary.array(boundary.array(boundary.number)) }),
+);
+export type SavedMatch = ReturnType<typeof savedMatchSchema.decode>;
+
+/** One page, latest start first; `next` asks for the one after, null at the end. */
+export const savedSessionsSchema = boundary.object({ sessions: boundary.array(savedSessionSchema), next: boundary.nullable(boundary.string) });
+export type SavedSessions = ReturnType<typeof savedSessionsSchema.decode>;
+export const savedSearchSchema = boundary.object({
+  results: boundary.array(boundary.object({ session: savedSessionSchema, matches: boundary.array(savedMatchSchema) })),
+  next: boundary.nullable(boundary.string),
+});
+export type SavedSearch = ReturnType<typeof savedSearchSchema.decode>;
+
+const savedFileSchema = boundary.object({ id: boundary.string, path: boundary.string, size: boundary.number });
+export type SavedFile = ReturnType<typeof savedFileSchema.decode>;
+/** `first` above 0: the messages before it weren't saved. `next` is the number after the last one. */
+const savedConversationSchema = boundary.object({ id: boundary.string, kind: boundary.enumeration('orchestrator', 'worker'), name: boundary.string, started_at: boundary.string, first: boundary.number, next: boundary.number });
+export type SavedConversation = ReturnType<typeof savedConversationSchema.decode>;
+export const savedSessionDetailSchema = boundary.object({
+  conversations: boundary.array(savedConversationSchema),
+  files: boundary.array(savedFileSchema),
+});
+export type SavedSessionDetail = ReturnType<typeof savedSessionDetailSchema.decode>;
+
+export const savedMessagesSchema = boundary.object({
+  messages: boundary.array(boundary.object({ number: boundary.number, role: boundary.enumeration('user', 'assistant', 'tool'), at: boundary.string, text: boundary.string })),
+  next: boundary.number,
+});
+export type SavedMessages = ReturnType<typeof savedMessagesSchema.decode>;
+export type SavedMessage = SavedMessages['messages'][number];
+
+/** A saved file as the file viewer shows it. `file` is a card; `data` (base64) is absent when it is too big to send. */
+export type SavedFileContent =
+  | { kind: 'text'; text: string }
+  | { kind: 'html'; html: string }
+  | { kind: 'image'; dataUrl: string }
+  | { kind: 'pdf'; size: number; data: string }
+  | { kind: 'file'; size: number; data?: string };
+
+/** The service's ids, as they go into an address. */
+const savedId = boundary.refine(boundary.string, value => /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value), 'expected an id');
+export const savedSessionsRequest = boundary.object({ organization: organizationSchema, before: boundary.optional(boundary.nonEmptyString) });
+export type SavedSessionsRequest = ReturnType<typeof savedSessionsRequest.decode>;
+export const savedSearchRequest = boundary.object({ organization: organizationSchema, q: boundary.nonEmptyString, before: boundary.optional(boundary.nonEmptyString) });
+export type SavedSearchRequest = ReturnType<typeof savedSearchRequest.decode>;
+export const savedSessionRequest = boundary.object({ organization: organizationSchema, session: savedId });
+export type SavedSessionRequest = ReturnType<typeof savedSessionRequest.decode>;
+export const savedMessagesRequest = boundary.object({ organization: organizationSchema, session: savedId, conversation: savedId, from: boundary.number, limit: boundary.number });
+export type SavedMessagesRequest = ReturnType<typeof savedMessagesRequest.decode>;
+export const savedFileRequest = boundary.object({ organization: organizationSchema, session: savedId, file: boundary.object({ id: savedId, path: boundary.string, size: boundary.number }) });
+export type SavedFileRequest = ReturnType<typeof savedFileRequest.decode>;
+
+/** Why nothing could be read, as the failed answer's `code`. */
+export const SAVED_PROBLEMS = {
+  signedOut: 'ERR_PANE_CLOUD_SIGNED_OUT',
+  offline: 'ERR_PANE_CLOUD_OFFLINE',
+  notMember: 'ERR_PANE_CLOUD_NOT_MEMBER',
+  gone: 'ERR_PANE_CLOUD_GONE',
+} as const;

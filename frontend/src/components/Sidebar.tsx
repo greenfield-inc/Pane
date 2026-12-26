@@ -64,6 +64,7 @@ import { useSshHostsRefresh, useSshHostsStore } from '../stores/sshHostsStore';
 import { useApprovalsNav } from './approvals/useApprovalsNav';
 import { toggleApprovals } from './approvals/approvalsNavigation';
 import { TodosRailButton } from './todos/TodosNavRow';
+import { CloudRailButtons } from './paneCloud/CloudNavRows';
 import { ProfilesRailButton } from './profiles/ProfilesNavRow';
 import { useTodosMachines, useTodosRefresh } from '../stores/todosStore';
 import { useRestartToUpdateStore } from '../stores/restartToUpdateStore';
@@ -785,6 +786,8 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                 )}
               </button>
             </Tooltip>}
+
+            <CloudRailButtons buttonClass={COMPACT_RAIL_BUTTON} activeClass={COMPACT_RAIL_ACTIVE} idleClass={COMPACT_RAIL_IDLE} />
 
             {todosEnabled && (
               <Tooltip content="To-dos" side="right">

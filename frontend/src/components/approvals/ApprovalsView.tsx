@@ -40,7 +40,7 @@ import { APPROVALS_BESIDE_COLUMN, APPROVALS_BESIDE_ID, APPROVALS_ROW, APPROVALS_
 /** Side by side from 1100px (the `min-[1100px]:` layout below); stacked under it. */
 const SIDE_BY_SIDE = '(min-width: 1100px)';
 
-function useSideBySide() {
+export function useSideBySide() {
   const [matches, setMatches] = useState(() => window.matchMedia(SIDE_BY_SIDE).matches);
   useEffect(() => {
     const query = window.matchMedia(SIDE_BY_SIDE);

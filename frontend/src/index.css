@@ -1889,6 +1889,9 @@ html.window-hidden .skeleton-fade-out {
 ::highlight(pane-find-match) {
   background-color: color-mix(in srgb, var(--color-status-warning) 35%, transparent);
 }
+::highlight(pane-saved-match) {
+  background-color: color-mix(in srgb, var(--color-status-warning) 35%, transparent);
+}
 ::highlight(pane-find-current) {
   background-color: var(--color-status-warning);
   color: var(--color-text-on-status-warning);

@@ -34,6 +34,7 @@ import {
   SessionRowContent,
 } from '../ProjectSessionList';
 import { TodosNavRow } from '../todos/TodosNavRow';
+import { CloudNavRows } from '../paneCloud/CloudNavRows';
 import { ProfilesNavRow } from '../profiles/ProfilesNavRow';
 import { SidebarSectionHeader } from '../SidebarSectionHeader';
 import { SIDEBAR_ROW } from '../sidebarRow';
@@ -708,6 +709,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
       <p role="status" aria-live="polite" className="sr-only">{announcement}</p>
       {/* Same order as the single-machine sidebar: Approvals, To-dos (D-198, D-409). */}
       <ApprovalsNavRow />
+      <CloudNavRows />
       <TodosNavRow />
       <ProfilesNavRow />
 
