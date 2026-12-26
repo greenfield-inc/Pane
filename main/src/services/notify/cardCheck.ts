@@ -1,13 +1,13 @@
 import { PaneError } from '../../../../shared/paneError';
-import { isTabLink, NOTIFY_LINKS_MAX, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
+import { isTabLink, NOTIFY_LINKS_MAX, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion, type NotifyTabLink } from '../../../../shared/types/notify';
 
 /**
  * The approval card contract (D-342.2, D-347): a title of about 80 to 100 characters on one line,
  * a subtitle (the context) of one or two sentences up to 240 characters, 2 to 4 options each with
- * a consequence and one recommended, and linked references. Pane refuses only the two clear
- * mistakes (a title over 160 characters or with a line break, and two recommended options in one
- * question) and warns on the rest, bare ids included: an approval is read by someone who never saw
- * the Session. It warns too when no HTML page explains the decision (no Explainer page and no linked
+ * a consequence and one recommended, and linked references. Pane refuses only the three clear
+ * mistakes (a title over 160 characters or with a line break, two recommended options in one
+ * question, and a question asking the person to sign in that opens nowhere to do it) and warns on
+ * the rest, bare ids included: an approval is read by someone who never saw the Session. It warns too when no HTML page explains the decision (no Explainer page and no linked
  * .html, such as the plan it approves) or the links are mostly files written for agents (.md, .json,
  * .log, .txt) rather than what the person reviews. Every way of asking reaches this: runpane notify, runpane
  * report and the MCP notify tool.
@@ -32,10 +32,12 @@ export interface CardFields {
   compact?: NotifyCompact;
   /** The asker's own `.html` Explainer page: the card's explainer, written for the person. */
   summaryPage?: string;
+  /** The tab the person must act in (`--act-in`) that an --update or --relays call keeps, whatever links it passes. */
+  actIn?: NotifyTabLink;
 }
 
 interface CardRefusal {
-  code: 'ERR_NOTIFY_TITLE' | 'ERR_NOTIFY_RECOMMENDED';
+  code: 'ERR_NOTIFY_TITLE' | 'ERR_NOTIFY_RECOMMENDED' | 'ERR_NOTIFY_SIGNIN_LINK';
   message: string;
   next: string;
 }
@@ -117,6 +119,18 @@ export function agentFacingLinks(links: NotifyLink[] | undefined): string[] {
   return agentFacing.length * 2 > all.length ? agentFacing : [];
 }
 
+/**
+ * Words asking the reader to sign in: "Sign in to Stripe?", "Please log in again", "You need to log
+ * into gcloud". Only an ask opening a sentence or put to "you" counts, so a card about sign-in ("Ship
+ * the sign-in fix?", "Should people sign in again?", "Sign in with Apple: add it?") is not one.
+ */
+const SIGN_IN_ASK = /(?:^\s*|[.!?:;]\s+|\bplease\s+|\byou(?:'ll|’ll)?\s+(?:(?:need|have)\s+to\s+|must\s+)?)((?:sign|log)\s?(?:back\s)?in(?:to\b|\b(?=\s+(?:to|at|again|so|first|here)\b|\s*(?:[.!?,;]|$))))/iu;
+
+/** Whether the card opens somewhere the person can sign in: a web page, or a tab of a Pane. */
+function opensSignIn(card: CardFields): boolean {
+  return card.actIn !== undefined || (card.links ?? []).some(link => isTabLink(link) || ('url' in link && /^https?:/iu.test(link.url)));
+}
+
 /** Code points, as the CLIs count them. */
 function length(text: string): number {
   return [...text].length;
@@ -137,6 +151,9 @@ export function unlinkedPaths(text: string, links: NotifyLink[] | undefined): st
 
 /** The warning for a card with no HTML page explaining it (no Explainer page, no linked .html). */
 export const EXPLAINER_WARNING = 'No HTML page explains this decision: link the plan, design or page that does, or give the card an Explainer page, an .html written for the person (a worker\'s --summary-file, or summary in needs_you). `runpane docs read --doc docs/approval-page.html` prints an example to copy.';
+
+/** How a card opens the place to sign in, for the refusal and the warning. */
+const SIGN_IN_LINK_FORMS = 'Link the page in --links as {"label":"Open App Store Connect","url":"https://…"}, or the tab that waits for the sign-in as {"label":"…","panel":"<panel-id>"} (a terminal running the login command is one); runpane report takes that tab as --act-in <panel-id>.';
 
 /** The refusal, if the card breaks the contract outright, and a warning for each softer miss. */
 export function checkCard(card: CardFields): CardCheck {
@@ -167,8 +184,17 @@ export function checkCard(card: CardFields): CardCheck {
       }, warnings: [] };
     }
   }
+  const signInTitle = opensSignIn(card) ? undefined : [title.replace(QN_PREFIX, ''), ...(card.questions ?? []).map(question => question.title)].find(text => SIGN_IN_ASK.test(text));
+  if (signInTitle !== undefined) {
+    return { refusal: {
+      code: 'ERR_NOTIFY_SIGNIN_LINK',
+      message: `The card asks the person to sign in ("${signInTitle.trim()}") but opens nowhere to do it, so it was not posted.`,
+      next: `${SIGN_IN_LINK_FORMS} If the card is about signing in rather than asking for it, write "sign-in".`,
+    }, warnings: [] };
+  }
 
   const warnings: string[] = [];
+  if (!opensSignIn(card) && SIGN_IN_ASK.test(card.context ?? '')) warnings.push(`The subtitle asks the person to sign in, but the card opens nowhere to do it. ${SIGN_IN_LINK_FORMS}`);
   if (titleLength > CARD_TITLE_WARN) warnings.push(`The title is ${titleLength} characters; aim for 80 to 100 and move detail into --context.`);
   const context = card.context?.trim() ?? '';
   if (!context) warnings.push('No subtitle: add --context with one or two sentences on why it matters.');

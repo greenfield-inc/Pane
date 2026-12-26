@@ -9003,8 +9003,11 @@ describe('runpane IPC handlers', () => {
       const registry = createRegistry();
       const signIn: ToolPanel = { ...terminalPanel, id: 'signin-tab', type: 'browser', title: 'Stripe sign-in' };
       vi.mocked(panelManager.getPanel).mockImplementation((panelId: string) => (panelId === signIn.id ? signIn : panelId === terminalPanel.id ? stored : panelId === 'elsewhere' ? { ...signIn, id: 'elsewhere', sessionId: 'other-pane' } : undefined));
-      const report = (extra: { actIn: string }) => registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Sign in to Stripe so I can read the invoices?', ...extra }]);
+      const report = (extra: { actIn?: string }) => registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Sign in to Stripe so I can read the invoices?', ...extra }]);
 
+      // Asking for a sign-in with no tab or page to do it in is refused, and nothing is recorded.
+      await expect(report({})).rejects.toMatchObject({ code: 'ERR_NOTIFY_SIGNIN_LINK', next: expect.stringContaining('--act-in') });
+      expect(stored.state.customState).not.toHaveProperty('agentReport');
       expect((await report({ actIn: 'signin-tab' })).report).toMatchObject({ state: 'blocked', actIn: { panel: 'signin-tab', label: 'Stripe sign-in' } });
       await expect(report({ actIn: 'elsewhere' })).rejects.toMatchObject({ code: 'ERR_REPORT_ACT_IN' });
       await expect(report({ actIn: 'no-such-tab' })).rejects.toMatchObject({ code: 'ERR_REPORT_ACT_IN', next: expect.stringContaining('runpane panels list') });

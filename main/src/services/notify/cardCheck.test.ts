@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PaneError } from '../../../../shared/paneError';
-import { agentFacingLinks, assertCard, bareIds, checkCard } from './cardCheck';
+import { tabLink } from '../../../../shared/types/notify';
+import { agentFacingLinks, assertCard, bareIds, checkCard, type CardFields } from './cardCheck';
 
 const subtitle = 'The one-day check passed: option A holds. Approving the cover sheet needs this answer.';
 /** The card's explainer: every card here has one unless the test is about a card without it. */
@@ -138,6 +139,44 @@ describe('checking an approval card', () => {
     const started = performance.now();
     expect(bareIds(long)).toEqual(['#1698', 'F-8', 'Q-12', '#77']);
     expect(performance.now() - started).toBeLessThan(200);
+  });
+
+  describe('a card asking the person to sign in', () => {
+    const tab = tabLink('Open App Store Connect', 'worker', 'signin-tab', true);
+    const page = { label: 'App Store Connect', url: 'https://appstoreconnect.apple.com' };
+    const check = (title: string, card: Partial<CardFields> = {}) => checkCard({ summaryPage, title, context: subtitle, ...card });
+
+    it('is refused when nothing on it opens the place to sign in, saying how to link one', () => {
+      const { refusal } = check('Sign in to App Store Connect');
+      expect(refusal?.code).toBe('ERR_NOTIFY_SIGNIN_LINK');
+      expect(refusal?.message).toContain('Sign in to App Store Connect');
+      expect(refusal?.next).toMatch(/--links.*"panel".*--act-in/u);
+      // A file explains the sign-in; it doesn't open it.
+      expect(check('Sign in to App Store Connect', { links: [{ label: 'Steps', path: '/Users/me/q/steps.html' }] }).refusal?.code).toBe('ERR_NOTIFY_SIGNIN_LINK');
+    });
+
+    it('passes with a web page, a tab, or the tab the worker said to act in', () => {
+      for (const card of [{ links: [page] }, { links: [tab] }, { actIn: tab }]) expect(check('Sign in to App Store Connect', card)).toEqual({ warnings: [] });
+    });
+
+    it('is found however the title or one of its questions asks', () => {
+      for (const title of ['Q-80: Sign in to gcloud so staging can continue', 'Please log in again', 'Log into Vercel?', 'Stripe is blocked: log back in to continue?', 'Can you sign in to Stripe?', 'You need to sign in at stripe.com', 'Login to the staging admin']) {
+        expect(check(title).refusal?.code, title).toBe('ERR_NOTIFY_SIGNIN_LINK');
+      }
+      expect(check('Two things before the release', { questions: [{ title: 'Which build?', choices }, { title: 'Sign in to Play Console?', choices }] }).refusal?.code).toBe('ERR_NOTIFY_SIGNIN_LINK');
+    });
+
+    it('is not a card about signing in', () => {
+      for (const title of ['Okta sign-out: keep other orgs’ sessions?', 'Ship the sign-in fix today?', 'Should people sign in again after the update?', 'Sign in with Apple: add it to the phone app?', 'Move the log in the footer?']) {
+        expect(check(title), title).toEqual({ warnings: [] });
+      }
+    });
+
+    it('is warned about, not refused, when only the subtitle asks', () => {
+      const context = 'The build is ready. Sign in to App Store Connect, then pick one.';
+      expect(check('Upload build 214?', { context })).toEqual({ warnings: [expect.stringMatching(/^The subtitle asks the person to sign in/u)] });
+      expect(check('Upload build 214?', { context, links: [page] })).toEqual({ warnings: [] });
+    });
   });
 
   it('throws the refusal as a PaneError with a code and next step', () => {
