@@ -106,6 +106,8 @@ describe('reading what an organization saved', () => {
   it('shows text as text and a page as a page, and anything unreadable as a card', () => {
     expect(fileContent('notes/plan.md', Buffer.from('# Plan'))).toEqual({ kind: 'text', text: '# Plan' });
     expect(fileContent('report.HTML', Buffer.from('<p>hi'))).toEqual({ kind: 'html', html: '<p>hi' });
+    const drawing = fileContent('chart.svg', Buffer.from('<svg/>'));
+    expect(drawing).toMatchObject({ kind: 'html', html: expect.stringContaining('src="data:image/svg+xml;base64,PHN2Zy8+"') });
     expect(fileContent('data.bin', Buffer.from([0, 1, 2, 0])).kind).toBe('file');
   });
 });

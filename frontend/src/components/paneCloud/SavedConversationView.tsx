@@ -3,6 +3,7 @@ import { chatTurns, type ChatTurn } from '../../../../shared/chatTabPresentation
 import type { AgentChatMessage } from '../../../../shared/types/agentChat';
 import type { SavedConversation, SavedMatch, SavedMessage } from '../../../../shared/types/paneCloud';
 import { ChatBlocksContext } from '../chatTab/chatRendering';
+import { textsToLeavePlain } from '../chatTab/formatLimit';
 import { ChatTurnView, keepOpen, type ChatTurnActions } from '../chatTab/ChatTurns';
 import { LoadingStatus } from '../ui/Skeleton';
 import { endsSession, More, ProblemNote, readSaved, type SavedProblem } from './savedReads';
@@ -16,9 +17,9 @@ const HIGHLIGHT = 'pane-saved-match';
 const NOTHING_WAITS: ReadonlySet<string> = new Set();
 /** Nothing in it opens anything here: its files and agents are on someone else's computer. */
 const NO_ACTIONS: ChatTurnActions = {};
-const SAVED = { saved: true };
 
-interface Loaded { messages: AgentChatMessage[]; start: number; end: number }
+interface Piece { messages: AgentChatMessage[]; plain: ReadonlySet<string> }
+interface Loaded extends Piece { start: number; end: number }
 
 interface SavedConversationViewProps {
   organization: string;
@@ -39,7 +40,7 @@ export function SavedConversationView({ organization, session, conversation, mat
   const idOf = useCallback((number: number) => `saved:${organization}/${session}/${conversation.id}/${number}`, [organization, session, conversation.id]);
 
   /** Messages `from` up to `to`; the service may answer with fewer than asked when they are long. */
-  const read = useCallback(async (from: number, to: number, place: (messages: AgentChatMessage[], end: number) => void) => {
+  const read = useCallback(async (from: number, to: number, place: (piece: Piece, end: number) => void) => {
     setProblem(null);
     const messages: SavedMessage[] = [];
     let next = from;
@@ -54,26 +55,26 @@ export function SavedConversationView({ organization, session, conversation, mat
       messages.push(...answer.data.messages);
       next = answer.data.next;
     }
-    place(messages.map(message => chatMessage(message, idOf(message.number))), next);
+    place({ messages: messages.map(message => chatMessage(message, idOf(message.number))), plain: textsToLeavePlain(messages) }, next);
   }, [organization, session, conversation.id, idOf, onProblem]);
 
   const { first, next: last } = conversation;
   const from = match ? Math.max(first, match.number - BEFORE_MATCH) : first;
   useEffect(() => {
     live.current = true;
-    void read(from, Math.min(last, from + PIECE), (messages, end) => setLoaded({ messages, start: from, end }));
+    void read(from, Math.min(last, from + PIECE), (piece, end) => setLoaded({ ...piece, start: from, end }));
     return () => { live.current = false; };
   }, [read, from, last]);
   const earlier = (current: Loaded) => {
     const start = Math.max(first, current.start - PIECE);
-    void read(start, current.start, messages => {
+    void read(start, current.start, piece => {
       const box = viewport.current;
       fromEnd.current = box && box.scrollHeight - box.scrollTop;
-      setLoaded(now => now && { ...now, messages: [...messages, ...now.messages], start });
+      setLoaded(now => now && { ...now, messages: [...piece.messages, ...now.messages], plain: new Set([...now.plain, ...piece.plain]), start });
     });
   };
-  const later = (current: Loaded) => void read(current.end, Math.min(last, current.end + PIECE), (messages, end) => {
-    setLoaded(now => now && { ...now, messages: [...now.messages, ...messages], end });
+  const later = (current: Loaded) => void read(current.end, Math.min(last, current.end + PIECE), (piece, end) => {
+    setLoaded(now => now && { ...now, messages: [...now.messages, ...piece.messages], plain: new Set([...now.plain, ...piece.plain]), end });
   });
 
   const found = match && idOf(match.number);
@@ -84,6 +85,7 @@ export function SavedConversationView({ organization, session, conversation, mat
     return { all, step };
   }, [loaded, found]);
 
+  const rendering = useMemo(() => ({ saved: loaded?.plain }), [loaded?.plain]);
   const shown = useRef(false);
   useLayoutEffect(() => {
     const box = viewport.current;
@@ -111,7 +113,7 @@ export function SavedConversationView({ organization, session, conversation, mat
           {loaded.start > first ? !problem && <More key={loaded.start} within={viewport} onNear={() => earlier(loaded)} />
             : first > 0 && <p className="chat-divider"><span className="chat-divider-text">Earlier messages weren’t saved</span></p>}
           {turns.all.length === 0 && <p className="text-center text-[13px] text-text-tertiary">Nothing was said here.</p>}
-          <ChatBlocksContext.Provider value={SAVED}>
+          <ChatBlocksContext.Provider value={rendering}>
             <div className="chat-turns">
               {turns.all.map((turn, index) => (
                 <div key={turn.id} className="chat-turn-row" data-gap={index > 0 ? '' : undefined}>

@@ -126,6 +126,8 @@ function parsed(bytes: Buffer): JsonValue | undefined {
 export function fileContent(name: string, bytes: Buffer): SavedFileContent {
   const size = bytes.length;
   const image = imageType(name);
+  // A drawing can be as costly as a page, so it is shown as one, outside Pane's own window.
+  if (image === 'image/svg+xml') return { kind: 'html', html: `<body style="margin:0;min-height:100vh;display:grid;place-items:center"><img alt="" style="max-width:100%;max-height:100vh" src="data:${image};base64,${bytes.toString('base64')}">` };
   if (image) return { kind: 'image', dataUrl: `data:${image};base64,${bytes.toString('base64')}` };
   if (isPdfFile(name)) return { kind: 'pdf', size, data: bytes.toString('base64') };
   if (/\.html?$/i.test(name)) return { kind: 'html', html: bytes.toString('utf8') };

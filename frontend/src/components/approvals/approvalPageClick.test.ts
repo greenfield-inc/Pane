@@ -56,6 +56,15 @@ describe('a click in a walled-off approval page', () => {
     }
   });
 
+  it('a click that ends on another link than the button went down on opens neither, and the keyboard opens the focused one', () => {
+    document.body.innerHTML = '<a id="shown" href="https://good.example/pay">x</a><a id="other" href="https://other.example/">y</a>';
+    const click = (selector: string, detail: number, pressed?: string) => approvalPageClick(personClick(element(selector, HTMLAnchorElement), { detail }), pressed);
+    expect(click('#shown', 1, 'https://good.example/pay')).toMatchObject({ url: 'https://good.example/pay' });
+    expect(click('#other', 1, 'https://good.example/pay')).toBeUndefined();
+    expect(click('#other', 1)).toBeUndefined();
+    expect(click('#other', 0, 'https://good.example/pay')).toMatchObject({ url: 'https://other.example/' });
+  });
+
   it('the page\'s own script clicking a picture opens no viewer', () => {
     document.body.innerHTML = `<img id="shot" src="${png}">`;
     sized('#shot', 400);

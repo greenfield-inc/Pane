@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { buildSync } from 'esbuild';
+import { approvalPageResponse, registerApprovalPage } from '../main/src/services/approvalPageRules';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
 import type { PaneCloudAsk, PaneCloudChange, PaneCloudMark, PaneCloudState, SavedFileRequest, SavedMessage, SavedMessagesRequest, SavedSearchRequest, SavedSession, SavedSessionRequest } from '../shared/types/paneCloud';
 import type { SessionGroup } from '../shared/types/sessionGroups';
@@ -29,8 +31,48 @@ const SAVED = {
     text: number === 201 ? 'It is **refunded twice** on a retry. ![chart](https://outside.example/chart.png)' : `Message ${number}.`,
   })),
   notes: '# Notes',
-  page: '<h1>Refund report</h1><img src="https://outside.example/page.png"><a href="https://outside.example/leave">Leave</a><script>document.body.textContent = "ran"</script>',
+  page: '<style>#good:active{display:none}</style><h1>Refund report</h1><img src="https://outside.example/page.png"><a href="https://outside.example/leave">Leave</a><a href="https://outside.example/other"><svg width="300" height="60"><a id="good" href="https://outside.example/shown"><rect width="300" height="60"/></a></svg></a><script>document.body.textContent = "ran"</script>',
 };
+
+const PAGES = '/stand-in-page/';
+
+/**
+ * Chromium has no <webview>: an iframe stands in for it. What it shows is what main
+ * serves (approvalPageRules), and Pane's own preload runs in it and reports as it does in the app.
+ */
+async function standInForWebviews(page: Page) {
+  await page.exposeFunction('registerPage', (html: string) => registerApprovalPage(html));
+  await page.route(`**${PAGES}*`, async route => {
+    const answer = approvalPageResponse(`pane-page://${new URL(route.request().url()).pathname.slice(PAGES.length)}/`);
+    await route.fulfill({ status: answer.status, headers: Object.fromEntries(answer.headers), body: await answer.text() });
+  });
+  const [preload] = buildSync({ entryPoints: ['main/src/approvalPagePreload.ts'], bundle: true, write: false, format: 'iife', external: ['electron'] }).outputFiles;
+  await page.addInitScript(`if (location.pathname.startsWith('${PAGES}')) { const require = () => ({ ipcRenderer: { sendToHost: (channel, ...args) => parent.postMessage({ channel, args }, '*') } }); ${preload.text} }`);
+  await page.addInitScript(pages => {
+    if (window !== window.top) return;
+    window.electronAPI.approvalPages = {
+      // SAFETY: exposed above, before the app loads.
+      register: html => (window as Window & { registerPage?: (html: string) => Promise<string> }).registerPage!(html),
+      release: async () => undefined,
+    };
+    const create = document.createElement.bind(document);
+    // SAFETY: returns what the real createElement returns, with the methods of a <webview> the page uses.
+    document.createElement = ((tag: string, options?: ElementCreationOptions) => {
+      const element = create(tag, options);
+      if (tag !== 'webview') return element;
+      const frame = create('iframe');
+      frame.style.cssText = 'flex:1;width:100%;border:0';
+      element.append(frame);
+      window.addEventListener('message', event => { if (event.source === frame.contentWindow) element.dispatchEvent(Object.assign(new Event('ipc-message'), event.data)); });
+      const set = element.setAttribute.bind(element);
+      element.setAttribute = (name: string, value: string) => {
+        set(name, value);
+        if (name === 'src') frame.src = `${pages}${value.split('/')[2]}`;
+      };
+      return Object.assign(element, { executeJavaScript: async () => undefined, insertCSS: async () => '', removeInsertedCSS: async () => undefined });
+    }) as typeof document.createElement;
+  }, PAGES);
+}
 
 /** One computer, with a host in the page that decides as main does: it refuses what starts saving until it is confirmed. */
 async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved: Partial<typeof SAVED> = {}) {
@@ -57,6 +99,7 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved:
     };
     Object.assign(window, { cloudSessions: sessions, cloudCalls: calls, cloudState: (next: Partial<PaneCloudState>) => { cloud = { ...cloud, ...next }; changed(); } });
     Object.assign(window.electronAPI, {
+      openExternal: (url: string) => { calls.push(`open ${url}`); return ok(undefined); },
       orchestrationSessions: { ...window.electronAPI.orchestrationSessions, list: () => ok({ sessions }) },
       sessionGroups: {
         list: () => ok(groups),
@@ -266,6 +309,8 @@ test('an organization’s page finds a phrase, opens the conversation there and 
   // Named, but stopped by the page's policy before anything was sent.
   page.on('requestfailed', request => { if (request.failure()?.errorText === 'csp') outside.delete(request.url()); });
   await openCloud(page);
+  await standInForWebviews(page);
+  await page.reload();
   await page.getByTestId('cloud-nav').click();
   const rows = page.getByTestId('cloud-row');
   await expect(rows).toHaveCount(3);
@@ -279,13 +324,22 @@ test('an organization’s page finds a phrase, opens the conversation there and 
   await expect.poll(async () => { await conversation.evaluate(box => { box.scrollTop = box.scrollHeight; }); return conversation.getByText('Message 299.', { exact: true }).isVisible(); }).toBe(true);
 
   await page.getByRole('tab', { name: 'Files 2' }).click();
-  const file = page.frameLocator('[data-testid="saved-page"]');
+  const file = page.frameLocator('[data-testid="saved-page"] iframe');
   await expect(file.getByRole('heading', { name: 'Refund report' })).toBeVisible();
   await file.getByRole('link', { name: 'Leave' }).hover();
   await expect(page.getByTestId('link-popover')).toContainText('https://outside.example/leave');
   await file.getByRole('heading', { name: 'Refund report' }).hover();
   await expect(page.getByTestId('link-popover')).toHaveCount(0);
+  // A link hidden while the button is down leaves the click to another one, which doesn't open.
+  const shown = (await file.locator('#good').boundingBox())!;
+  await page.mouse.move(shown.x + 150, shown.y + 30);
+  await expect(page.getByTestId('link-popover')).toContainText('https://outside.example/shown');
+  await page.mouse.down();
+  await expect(file.locator('#good')).toBeHidden();
+  await page.mouse.up();
   await file.getByRole('link', { name: 'Leave' }).click();
+  await file.getByRole('link', { name: 'Leave' }).press('Enter');
+  await expect.poll(() => calls(page)).toEqual(['open https://outside.example/leave', 'open https://outside.example/leave']);
   await expect(file.getByRole('heading', { name: 'Refund report' })).toBeVisible();
   expect([...outside]).toEqual([]);
 });

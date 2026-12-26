@@ -44,9 +44,9 @@ export function pageLink(raw: string): { kind: 'open-link'; url: string } | { ki
   return { kind: 'open-page', href };
 }
 
-/** The link around `element`, if any: HTML's, an image map's or an SVG's. */
-function linkAround(element: Element): string | undefined {
-  const link = element.closest('a, area');
+/** The address of the link an event is on, if any: HTML's, an image map's or an SVG's. */
+export function linkUnder(event: MouseEvent): string | undefined {
+  const link = elementOf(event.target)?.closest('a, area');
   return link?.getAttribute('href') ?? link?.getAttribute('xlink:href') ?? undefined;
 }
 
@@ -55,11 +55,13 @@ function linkAround(element: Element): string | undefined {
  * the page's window, after the page's own handlers. A link is always kept from navigating.
  * Only the person's own clicks count (D-680 check): a click the page's script makes (`a.click()`,
  * `dispatchEvent`) is untrusted and asks nothing, so a page can't open links or Mail by itself.
+ * `pressed` is the link the mouse button went down on: a click that ends on another one opens
+ * neither. A click made by the keyboard (`detail` 0) is on the link that has the focus.
  */
-export function approvalPageClick(event: MouseEvent): ApprovalPageMessage | undefined {
+export function approvalPageClick(event: MouseEvent, pressed?: string): ApprovalPageMessage | undefined {
   const element = elementOf(event.target);
   if (!element) return undefined;
-  const href = linkAround(element);
+  const href = linkUnder(event);
   if (href !== undefined && event.button === 0) {
     const link = pageLink(href);
     if (link) {
@@ -67,7 +69,7 @@ export function approvalPageClick(event: MouseEvent): ApprovalPageMessage | unde
       // (a tab that is a link, say) stays the page's, and so does any click its script made.
       const pageTookIt = event.defaultPrevented || !event.isTrusted;
       event.preventDefault();
-      if (pageTookIt) return undefined;
+      if (pageTookIt || (event.detail > 0 && pressed !== href)) return undefined;
       return link.kind === 'open-link' ? { ...link, swap: event.metaKey || event.ctrlKey } : link;
     }
   }

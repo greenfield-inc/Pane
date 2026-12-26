@@ -3,7 +3,6 @@ import { ChatBlocksContext, type ChatPhoto } from './chatRendering';
 import { AlertCircle, Brain, ChevronDown, ChevronRight, Circle, CircleCheck, Eye, LoaderCircle, Pencil, Smartphone, Terminal, Wrench, XCircle, Zap } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import type { ChatRendering } from './chatRendering';
-import { formattableBlocks } from './formatLimit';
 import { markdownBlocks } from './markdownBlocks';
 import remarkGfm from 'remark-gfm';
 import { describeChatContent } from '../../../../shared/agentChatPresentation';
@@ -118,9 +117,9 @@ function parsedMarkdown(text: string, components: Components): ReactElement {
 export const Markdown = memo(({ text, live }: { text: string; live: boolean }) => {
   const rendering = useContext(ChatBlocksContext);
   const components = markdownComponents(rendering);
-  const split = useRef(live).current;
-  const parts = useMemo(() => rendering.saved ? formattableBlocks(text) : split ? markdownBlocks(text) : [text], [rendering.saved, split, text]);
-  if (!parts) return <div className="chat-markdown whitespace-pre-wrap">{text}</div>;
+  const split = useRef(live || !!rendering.saved).current;
+  if (rendering.saved?.has(text)) return <div className="chat-markdown whitespace-pre-wrap">{text}</div>;
+  const parts = split ? markdownBlocks(text) : [text];
   return <div className="chat-markdown">{parts.map((block, index) => <MarkdownBlock key={index} text={block} components={components} cache={!live || index < parts.length - 1} />)}</div>;
 });
 Markdown.displayName = 'Markdown';

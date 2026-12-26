@@ -1444,7 +1444,9 @@ it read. Only the owner can read, in Pane's own window, as for the changes above
 rows are hidden while the window shows another computer. What others wrote is shown
 as text: pictures it names on the web aren't loaded, text too heavy to format stays
 plain, and nothing in it becomes one of Pane's or an agent's message cards. A saved
-HTML file opens with its scripts and network off, and a link in it shows its address.
+HTML or SVG file is walled off as an approval's page is, in a process of its own, with
+its scripts off too. A link in it shows its address, and opens only when the click ends
+on the link it began on.
 Pane takes at most 8 MiB and 30 seconds for one answer.
 
 Pane keeps what it needs in `<PANE_DIR>/pane-cloud.json` and tells Agent Farm what

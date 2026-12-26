@@ -74,7 +74,10 @@ describe('markdownBlocks', () => {
   });
 
   it('renders raw HTML that spans a blank line as the whole message does', () => {
-    rendersAsWhole('Before\n\n<!-- a note\n\nstill the note -->\n\nAfter');
+    // Between blocks the whole message has line breaks, which draw nothing.
+    const comment = 'Before\n\n<!-- a note\n\nstill the note -->\n\nAfter';
+    expect(markdownBlocks(comment)).toEqual(['Before\n\n', '<!-- a note\n\nstill the note -->\n\n', 'After']);
+    expect(markdownBlocks(comment).map(html).join('').replace(/\n/g, '')).toBe(html(comment).replace(/\n/g, ''));
     rendersAsWhole('Before\n\n<pre>\none\n\ntwo\n</pre>\n\nAfter');
   });
 });

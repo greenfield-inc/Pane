@@ -26,6 +26,14 @@ export const APPROVAL_PAGE_RELEASE_CHANNEL = 'approval-page:release';
 export const APPROVAL_PAGE_HOST_CHANNEL = 'pane-approval-page';
 
 /**
+ * And the one it tells which web or mail link the pointer is on, and where in the page (`PageLinkHover`):
+ * a file someone else saved (Pane Cloud) is shown the same way, scripts off, and its links show where they go.
+ */
+export const APPROVAL_PAGE_HOVER_CHANNEL = 'pane-approval-page-hover';
+/** Null once the pointer leaves the link. */
+export type PageLinkHover = { url: string; x: number; y: number } | null;
+
+/**
  * What Pane's preload in the page reports. It runs in an isolated world: the page's scripts can't
  * reach `ipcRenderer`, so these are Pane's own, not the page's. Pane still checks each one.
  * - `open-image`: a click on an image the page left alone; `src` is the image as the page shows it,

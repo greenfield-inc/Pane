@@ -1,20 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { File as FileIcon } from 'lucide-react';
+import type { PageLinkHover } from '../../../../shared/types/approvalPage';
 import type { SavedFile, SavedFileContent, SavedSession } from '../../../../shared/types/paneCloud';
 import { documentFileSize } from '../../../../shared/utils/documentFile';
 import { cn } from '../../utils/cn';
 import { isWebLink } from '../../utils/openLink';
 import { reportActionFailure } from '../../stores/errorStore';
-import { ScriptlessPage } from '../approvals/ApprovalPageFrame';
+import { SavedPage } from '../approvals/ApprovalPageFrame';
 import { MachineDocView } from '../approvals/MachineContext';
 import { ChatBlocksContext } from '../chatTab/chatRendering';
 import { Markdown } from '../chatTab/ChatTurns';
-import { closeLinkPopover, hoverLink, leaveLink } from '../links/linkPopoverState';
+import { textsToLeavePlain } from '../chatTab/formatLimit';
+import { closeLinkPopover, hoverLink, leaveLink, useLinkPopoverStore } from '../links/linkPopoverState';
 import { endsSession, ProblemNote, readSaved, type SavedProblem } from './savedReads';
 import '../agentChat/agentChat.css';
 import '../chatTab/chatTab.css';
-
-const SAVED = { saved: true };
 
 interface SavedFilesProps {
   organization: string;
@@ -49,6 +49,18 @@ export function SavedFiles({ organization, session, files, first, onProblem }: S
   );
 }
 
+/** The address of the link under the pointer, and never another link's meanwhile. */
+function showAddress(link: PageLinkHover): void {
+  if (link && link.url !== useLinkPopoverStore.getState().target?.url) closeLinkPopover();
+  if (link && isWebLink(link.url)) hoverLink({ url: link.url, x: link.x, y: link.y + 12, flipY: link.y - 12 });
+  else leaveLink();
+}
+
+function SavedMarkdown({ text }: { text: string }) {
+  const rendering = useMemo(() => ({ saved: textsToLeavePlain([{ role: 'assistant', text }]) }), [text]);
+  return <ChatBlocksContext.Provider value={rendering}><Markdown text={text} live={false} /></ChatBlocksContext.Provider>;
+}
+
 function OpenFile({ organization, session, file, onProblem }: Pick<SavedFilesProps, 'organization' | 'session' | 'onProblem'> & { file: SavedFile }) {
   const [content, setContent] = useState<SavedFileContent | null>(null);
   const [problem, setProblem] = useState<SavedProblem | null>(null);
@@ -73,9 +85,8 @@ function OpenFile({ organization, session, file, onProblem }: Pick<SavedFilesPro
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="saved-file">
       {problem ? <ProblemNote problem={problem} organization={organization} onRetry={() => void read()} />
         : content?.kind === 'html'
-          // Scripts off and nothing fetched. A web link in it shows its address, and opens outside only when clicked.
-          ? <ScriptlessPage html={content.html} title={file.path} testId="saved-page"
-            onLinkHover={link => { if (link && isWebLink(link.url)) hoverLink({ url: link.url, x: link.x, y: link.y + 12, flipY: link.y - 12 }); else leaveLink(); }}
+          ? <SavedPage html={content.html} title={file.path} testId="saved-page"
+            onLinkHover={showAddress}
             onMessage={message => {
               if (message.kind !== 'open-link' || !isWebLink(message.url)) return;
               closeLinkPopover();
@@ -83,7 +94,7 @@ function OpenFile({ organization, session, file, onProblem }: Pick<SavedFilesPro
             }} />
           : content?.kind === 'text' && /\.(md|markdown)$/iu.test(file.path)
             ? <div className="agent-chat chat-tab min-h-0 flex-1 select-text overflow-y-auto px-6 py-4" data-link-pane="">
-              <ChatBlocksContext.Provider value={SAVED}><Markdown text={content.text} live={false} /></ChatBlocksContext.Provider>
+              <SavedMarkdown text={content.text} />
             </div>
             : <MachineDocView doc={content} label={file.path} path={file.path} machine={session.computer} readBytes={bytes} />}
     </div>
