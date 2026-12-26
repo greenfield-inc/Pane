@@ -81,7 +81,7 @@ function GroupPage({ group }: { group: SessionGroup }) {
   const deleteGroup = () => {
     setDeleteError(null);
     const stopped = stoppedBy(listed.filter(({ session }) => session.groupId === group.id), usePaneCloudStore.getState().cloud?.noGroup ?? null);
-    askingFirst(confirmed => remove(group.id, confirmed), { is: 'delete-group', group: group.name }).then(done => { if (done) offerToDelete(stopped); }).catch(cause => setDeleteError(ipcErrorMessage(cause, 'The group was not deleted.')));
+    askingFirst(yes => remove(group.id, yes), { is: 'delete-group', group: group.name }).then(done => { if (done) offerToDelete(stopped); }).catch(cause => setDeleteError(ipcErrorMessage(cause, 'The group was not deleted.')));
   };
 
   return (

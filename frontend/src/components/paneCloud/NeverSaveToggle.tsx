@@ -18,7 +18,7 @@ export function NeverSaveToggle({ projectId }: { projectId: number }) {
     const before = useOrchestrationSessionStore.getState().sessions;
     let stopped: string[] = [];
     try {
-      await askingFirst(async confirmed => { stopped = await changeCloud({ kind: 'project', projectId, never }, confirmed); }, { is: 'project' });
+      await askingFirst(async yes => { stopped = await changeCloud({ kind: 'project', projectId, never }, yes); }, { is: 'project' });
       await usePaneCloudStore.getState().load();
       offerToDelete(stoppedBy(before.filter(session => stopped.includes(session.id)).map(session => ({ session })), null));
     } catch (cause) {

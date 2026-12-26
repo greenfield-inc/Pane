@@ -23,10 +23,10 @@ interface SessionGroupsState {
   setCreating: (creating: boolean) => void;
   create: (input: SessionGroupInput) => Promise<SessionGroup>;
   update: (groupId: string, input: SessionGroupInput) => Promise<SessionGroup>;
-  /** `confirmed`: the person said yes to what it starts saving to Pane Cloud. */
-  remove: (groupId: string, confirmed?: boolean) => Promise<void>;
+  /** `yes`: the questions the person said yes to, about what it starts saving to Pane Cloud. */
+  remove: (groupId: string, yes?: PaneCloudAsk[]) => Promise<void>;
   reorder: (ids: string[]) => Promise<void>;
-  assign: (sessionIds: string[], groupId: string | null, confirmed?: boolean) => Promise<void>;
+  assign: (sessionIds: string[], groupId: string | null, yes?: PaneCloudAsk[]) => Promise<void>;
 }
 
 function api() {
@@ -106,10 +106,10 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
     return group;
   },
 
-  remove: async (groupId, confirmed) => {
+  remove: async (groupId, yes) => {
     const groupsApi = api();
     if (!groupsApi) return;
-    unwrap(await groupsApi.delete(groupId, confirmed), 'Pane could not delete the group.');
+    unwrap(await groupsApi.delete(groupId, yes), 'Pane could not delete the group.');
     if (get().chosenGroupId === groupId) get().choose(null);
     set(state => ({ groups: state.groups.filter(item => item.id !== groupId), pageGroupId: state.pageGroupId === groupId ? null : state.pageGroupId }));
   },
@@ -128,10 +128,10 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
     }
   },
 
-  assign: async (sessionIds, groupId, confirmed) => {
+  assign: async (sessionIds, groupId, yes) => {
     const groupsApi = api();
     if (!groupsApi) return;
-    unwrap(await groupsApi.assign(sessionIds, groupId, confirmed), 'Pane could not move the Session.');
+    unwrap(await groupsApi.assign(sessionIds, groupId, yes), 'Pane could not move the Session.');
   },
 }));
 

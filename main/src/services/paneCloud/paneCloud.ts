@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { spawn, type ChildProcess } from 'child_process';
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
@@ -13,6 +14,7 @@ import {
   type CloudMemory, type CloudSession, type CloudTab, type Decision, type HistoryEntry, type Sent,
 } from './cloudSessions';
 import { HistorySender } from './historySender';
+import { answerBytes } from './savedSessions';
 import { Transcripts } from './transcripts';
 
 /** Conversations go out every 5 seconds, so what Pane tells Agent Farm is looked at as often. */
@@ -49,7 +51,7 @@ const listedFile = boundary.object({ sessions: boundary.array(boundary.object({ 
 /** Pane says so first: `ask` is what the person has to be told. */
 export class PaneCloudAskError extends PaneError {
   constructor(readonly ask: PaneCloudAsk) {
-    super('ERR_PANE_CLOUD_ASK', `This would save ${ask.sessions.length === 1 ? `“${ask.sessions[0]}”` : `${ask.sessions.length || 'new'} Sessions`} to Pane Cloud, past included, where everyone in ${organizationLabel(ask.organization)} can read it. Nothing was changed.`, 'The person makes this change in Pane on a computer, which asks them first.');
+    super('ERR_PANE_CLOUD_ASK', `This would save ${ask.sessions.length === 1 ? `“${ask.sessions[0].name}”` : `${ask.sessions.length || 'new'} Sessions`} to Pane Cloud, past included, where everyone in ${organizationLabel(ask.organization)} can read it. Nothing was changed.`, 'The person makes this change in Pane on a computer, which asks them first.');
   }
 }
 
@@ -165,31 +167,35 @@ export class PaneCloud extends EventEmitter {
     };
   }
 
-  /** What the person still has to be asked, for one organization at a time; those never asked about first. */
-  private unasked(): PaneCloudState['ask'] {
+  /** What the person still has to be asked, for one organization at a time; those never asked about first, on their own. */
+  private unasked(only?: string): PaneCloudState['ask'] {
     const waiting = this.deps.sessions().flatMap(session => {
       const decision = this.decision(session);
-      return decision.save === null && 'ask' in decision && decision.ask ? [{ id: session.id, name: askedName(session), organization: decision.organization, fresh: decision.ask === 'unanswered' }] : [];
+      return decision.save === null && 'ask' in decision && decision.ask && (!only || decision.organization === only) ? [{ id: session.id, name: askedName(session), organization: decision.organization, fresh: decision.ask === 'unanswered' }] : [];
     });
-    const organization = (waiting.find(item => item.fresh) ?? waiting[0])?.organization;
-    if (!organization) return undefined;
-    const sessions = waiting.filter(item => item.organization === organization);
-    return { organization, sessions: sessions.map(({ id, name }) => ({ id, name })), fresh: sessions.some(item => item.fresh) };
+    const first = waiting.find(item => item.fresh) ?? waiting[0];
+    if (!first) return undefined;
+    const { organization, fresh } = first;
+    return { organization, sessions: waiting.filter(item => item.organization === organization && item.fresh === fresh).map(({ id, name }) => ({ id, name })), fresh };
   }
 
   /** The rule a new group starts with; none while Pane Cloud is off. */
   ruleForNewGroup(): SaveRule | undefined {
-    // The default's own rule, so a yes to the default counts for it too.
-    return this.active ? this.deps.groups.all().find(group => group.id === NO_GROUP_ID)?.save ?? { to: null, at: Date.now() } : undefined;
+    return this.active ? { to: this.state().noGroup, at: Date.now() } : undefined;
   }
 
-  /** Returns the ids of the Sessions it stopped saving. */
-  change(change: PaneCloudChange, confirmed: boolean): string[] {
+  /** `yes`: the questions the person said yes to. Returns the ids of the Sessions it stopped saving. */
+  change(change: PaneCloudChange, yes: readonly PaneCloudAsk[] = []): string[] {
     if (!this.active) throw new PaneError('ERR_PANE_CLOUD_OFF', 'Pane Cloud is off on this computer. Nothing was changed.', 'Turn it on in Settings › Advanced › Experimental.');
     if (this.broken) throw new PaneError('ERR_PANE_CLOUD_MEMORY', `${this.broken}. Nothing was changed.`, `Fix or remove ${this.memoryFile}, then restart Pane.`);
     if (change.kind === 'answer' || change.kind === 'keep') {
       if (change.kind === 'keep') this.settle(change.sessions);
-      else this.answer(change.sessions.map(id => ({ id, to: change.organization })), change.yes);
+      else {
+        const now = change.yes ? this.unasked(change.organization) : undefined;
+        const same = !change.yes || (now && sameSessions(now.sessions.map(session => session.id), change.sessions));
+        if (now && !same) throw new PaneCloudAskError({ organization: now.organization, sessions: now.sessions });
+        if (same) this.answer(change.sessions.map(id => ({ id, to: change.organization })), change.yes);
+      }
       this.emit('changed', []);
       return [];
     }
@@ -200,18 +206,19 @@ export class PaneCloud extends EventEmitter {
       const groups = this.deps.groups.all();
       const current = groups.find(group => group.id === id)?.save?.to ?? null;
       const next = groups.some(group => group.id === id) ? groups.map(group => group.id === id ? { ...group, save } : group) : [...groups, { id, save, deleted: true as const }];
-      const starting = this.refuseUnasked(confirmed, { groups: next });
-      // Its Sessions may be on the person's other computers, so a rule that saves always asks.
-      if (!confirmed && change.to && change.to !== current) throw new PaneCloudAskError({ organization: change.to, sessions: [] });
+      if (change.to && change.to === current && this.agreed(id)) return [];
+      // A rule also counts for Sessions started later, so one that saves asks even when it starts none now.
+      const starting = this.refuseUnasked(yes, { groups: next }, change.to);
       this.deps.groups.setSaveRule(id, change.to);
-      if (confirmed) this.answerRule(id);
+      const rule = this.deps.groups.all().find(group => group.id === id)?.save;
+      this.saveMemory({ ...this.memory, agreed: [...(this.memory.agreed ?? []).filter(item => item.group !== id), ...rule?.to ? [{ group: id, to: rule.to, at: rule.at }] : []] });
       this.answer(starting, true);
     } else {
       const project = this.deps.project(change.projectId);
       if (!project) throw new PaneError('ERR_PROJECT_NOT_FOUND', 'That project is no longer in Pane. Nothing was changed.', 'Open Pane’s projects and pick one.');
       const others = this.memory.neverProjects.filter(item => item.id !== project.id && item.path !== project.path);
       const memory = { ...this.memory, neverProjects: change.never ? [...others, project] : others };
-      const starting = this.refuseUnasked(confirmed, { memory });
+      const starting = this.refuseUnasked(yes, { memory });
       this.saveMemory(memory);
       this.answer(starting, true);
     }
@@ -229,18 +236,22 @@ export class PaneCloud extends EventEmitter {
       const known = this.memory.sessions[id];
       if (!session || !known || ruleOf(this.deps.groups.all(), session.groupId) !== to) continue;
       this.noteSession(id, { ...known, answer: { organization: to, yes } });
-      if (yes) this.answerRule(session.groupId ?? NO_GROUP_ID);
     }
     this.apply();
   }
 
-  /** The person said yes to a group's rule, so it counts for Sessions started there from now on. */
-  private answerRule(groupId: string): void {
+  /** The person set this group's rule as it is now on this computer, so it counts for Sessions started there. */
+  private agreed(groupId: string): boolean {
     const rule = this.deps.groups.all().find(group => group.id === groupId)?.save;
-    if (rule?.to && !this.agreed(rule)) this.saveMemory({ ...this.memory, rules: [...this.memory.rules ?? [], rule] });
+    return this.memory.agreed?.some(item => item.group === groupId && item.to === rule?.to && item.at === rule.at) === true;
   }
 
-  private agreed(rule: SaveRule): boolean { return this.memory.rules?.some(item => item.to === rule.to && item.at === rule.at) === true; }
+  /** Every yes is for one sign-in at one address: another account or service can have other readers. */
+  private endOldAnswers(): void {
+    const signIn = this.signIn && createHash('sha256').update(JSON.stringify([this.signIn, this.deps.serviceAddress().trim()])).digest('hex');
+    if (this.broken || signIn === this.memory.signIn) return;
+    this.saveMemory({ ...this.memory, signIn, agreed: [], sessions: Object.fromEntries(Object.entries(this.memory.sessions).map(([id, known]) => [id, { ...known, answer: undefined }])) });
+  }
 
   /** Nothing is left to offer about these Sessions. */
   private settle(sessionIds: readonly string[]): void {
@@ -262,28 +273,33 @@ export class PaneCloud extends EventEmitter {
   }
 
   /** Refuses to put these Sessions in another group when that starts saving any and nobody was asked. Returns those to `answer` for once they are there. */
-  refuseUnaskedMove(sessionIds: readonly string[], groupId: string | null, confirmed: boolean): Starting[] {
+  refuseUnaskedMove(sessionIds: readonly string[], groupId: string | null, yes?: readonly PaneCloudAsk[]): Starting[] {
     if (!this.active) return [];
-    return this.refuseUnasked(confirmed, { sessions: this.deps.sessions().map(session => sessionIds.includes(session.id) ? { ...session, groupId: groupId ?? undefined } : session) });
+    return this.refuseUnasked(yes, { sessions: this.deps.sessions().map(session => sessionIds.includes(session.id) ? { ...session, groupId: groupId ?? undefined } : session) });
   }
 
   /** The Sessions in `groupId` go to no group with it. */
-  refuseUnaskedDelete(groupId: string, confirmed: boolean): Starting[] {
-    return this.refuseUnaskedMove(this.deps.sessions().filter(session => session.groupId === groupId).map(session => session.id), null, confirmed);
+  refuseUnaskedDelete(groupId: string, yes?: readonly PaneCloudAsk[]): Starting[] {
+    return this.refuseUnaskedMove(this.deps.sessions().filter(session => session.groupId === groupId).map(session => session.id), null, yes);
   }
 
   /**
    * "Pane says so first": refuses a change that starts saving Sessions, archived ones included, until
-   * the person saw their names. Whatever gets past it is still not sent without an `answer`.
+   * the person said yes to exactly that list, once per organization. `rule`: the organization a rule is
+   * set to, asked about in any case. Whatever gets past it is still not sent without an `answer`.
    */
-  private refuseUnasked(confirmed: boolean, after: { groups?: ReadonlyArray<Pick<SessionGroup, 'id' | 'deleted' | 'save'>>; memory?: CloudMemory; sessions?: CloudSession[] }): Starting[] {
+  private refuseUnasked(yes: readonly PaneCloudAsk[] = [], after: { groups?: ReadonlyArray<Pick<SessionGroup, 'id' | 'deleted' | 'save'>>; memory?: CloudMemory; sessions?: CloudSession[] }, rule?: string | null): Starting[] {
     const before = new Map(this.deps.sessions().map(session => [session.id, session]));
     const starting = (after.sessions ?? [...before.values()]).flatMap(session => {
       const to = willSave(decide(session, after.groups ?? this.deps.groups.all(), after.memory ?? this.memory));
       const was = before.get(session.id);
       return to && to !== (was && willSave(decide(was, this.deps.groups.all(), this.memory))) ? [{ id: session.id, name: askedName(session), to }] : [];
     });
-    if (starting.length > 0 && !confirmed) throw new PaneCloudAskError({ organization: starting[0].to, sessions: starting.map(session => session.name) });
+    for (const organization of new Set([...rule ? [rule] : [], ...starting.map(session => session.to)])) {
+      const sessions = starting.filter(session => session.to === organization).map(({ id, name }) => ({ id, name }));
+      const said = yes.some(item => item.organization === organization && sameSessions(item.sessions.map(session => session.id), sessions.map(session => session.id)));
+      if (!said) throw new PaneCloudAskError({ organization, sessions });
+    }
     return starting;
   }
 
@@ -292,6 +308,7 @@ export class PaneCloud extends EventEmitter {
     if (!this.timer) return;
     try {
       const sessions = this.deps.sessions();
+      this.endOldAnswers();
       this.rememberTabs(sessions);
       const entries = this.entries(sessions);
       this.noteStopped(sessions, entries);
@@ -318,12 +335,12 @@ export class PaneCloud extends EventEmitter {
       const before = this.memory.sessions[session.id];
       const known = remember(before, session, tabs);
       if (!session.archived) delete known.endedAt;
-      const rule = groups.find(group => group.id === (session.groupId ?? NO_GROUP_ID))?.save;
       const seenFromStart = Date.parse(session.startedAt) >= this.startedAt && !session.arrival && !session.moved && !session.promoted;
       if (session.moved || (!before && !seenFromStart)) known.earlier = true;
-      if (!before && seenFromStart && rule?.to && this.agreed(rule)) known.answer = { organization: rule.to, yes: true };
+      const to = ruleOf(groups, session.groupId);
+      if (!before && seenFromStart && to && this.agreed(session.groupId ?? NO_GROUP_ID)) known.answer = { organization: to, yes: true };
       // An answer is for this rule and this computer: once either ends, so does it.
-      if (known.answer && (session.moved || known.answer.organization !== ruleOf(groups, session.groupId) || neverReason(session, this.memory))) delete known.answer;
+      if (known.answer && (session.moved || known.answer.organization !== to || neverReason(session, this.memory))) delete known.answer;
       next[session.id] = known;
     }
     this.openTabs = tabs;
@@ -350,12 +367,15 @@ export class PaneCloud extends EventEmitter {
     }
   }
 
-  /** Conversations and launches of every Session not saved to `organization`: none of them goes there with another Session. */
+  /**
+   * Conversations and launches of every Session not saved to `organization`, and those of tabs that
+   * were open before their Pane joined its Session: none of them goes there.
+   */
   private elsewhere(organization: string | null, except?: string): Set<string> {
     const sessions = new Map(this.deps.sessions().map(session => [session.id, session]));
     const ids = Object.entries(this.memory.sessions).flatMap(([id, known]) => {
       const session = sessions.get(id);
-      return id === except || (organization && session && this.decision(session).save === organization) ? [] : [...known.agents.flatMap(idsOf), ...known.left ?? []];
+      return id === except || (organization && session && this.decision(session).save === organization) ? known.agents.filter(agent => agent.before).flatMap(idsOf) : [...known.agents.flatMap(idsOf), ...known.left ?? []];
     });
     return new Set([...ids, ...this.memory.outside ?? []]);
   }
@@ -375,7 +395,7 @@ export class PaneCloud extends EventEmitter {
       const own = new Set(known?.agents.map(agent => agent.panelId));
       if (!elsewhere.has(save)) elsewhere.set(save, this.elsewhere(save));
       const held = new Set([...elsewhere.get(save) ?? [], ...session.arrival?.held ?? [], ...this.openTabs.filter(tab => !own.has(tab.panelId)).flatMap(tab => [tab.launch, tab.conversation].filter(id => id !== undefined))]);
-      const kept = (known?.agents ?? []).filter(agent => idsOf(agent).some(id => held.has(id))).map(agent => `${agent.name} (its conversation was also in a Session that isn’t saved, or in no Session)`);
+      const kept = (known?.agents ?? []).filter(agent => idsOf(agent).some(id => held.has(id))).map(agent => `${agent.name} (${agent.before ? 'its tab was open before its Pane joined this Session' : 'its conversation was also in a Session that isn’t saved, or in no Session'})`);
       if (kept.length > 0) this.heldBack.set(session.id, kept);
       const entry = historyEntry(session, save, known, { computer: this.deps.computer, elsewhere: held, transcriptOf: id => this.transcripts.find(id) });
       // Listed once its conversations were looked for, so the first "saved" is about all of them.
@@ -492,7 +512,7 @@ export class PaneCloud extends EventEmitter {
     const signIn = this.signIn;
     if (!signIn) throw new PaneError('ERR_PANE_CLOUD_SIGNED_OUT', 'This computer isn’t signed in to Pane Cloud. Nothing was changed.', 'Sign in under Settings › Privacy.');
     const response = await fetch(`${signIn.registry}/v1/${route}`, { method, redirect: 'error', signal: AbortSignal.timeout(20_000), headers: { authorization: `Bearer ${signIn.token}` } });
-    const text = await response.text();
+    const text = String(await answerBytes(response));
     let value: JsonValue | undefined;
     try { value = decodeOptionalBoundary(JSON.parse(text), boundary.json); } catch { /* no body */ }
     return { status: response.status, value };
@@ -575,15 +595,16 @@ export class PaneCloud extends EventEmitter {
       });
       this.setAccount(undefined);
       this.sent.clear();
-      // Another account or service can have other readers, so every yes was for this one.
-      if (!this.broken) this.saveMemory({ ...this.memory, rules: [], sessions: Object.fromEntries(Object.entries(this.memory.sessions).map(([id, known]) => [id, { ...known, answer: undefined }])) });
     }
     this.apply();
     this.emit('changed', []);
     return this.state();
   }
 
-  /** Deletes what `organization` has of Sessions that aren't saved to it any more. Resolves to the ids that could not be deleted. */
+  /**
+   * Deletes what `organization` has of Sessions (by either id) that aren't saved to it any more, and
+   * ends the yes for each. Resolves to the ids the service didn't delete: others can still read those.
+   */
   async deleteSaved(sessionIds: readonly string[], organization: string): Promise<string[]> {
     if (sessionIds.some(id => this.listed.get(cloudId(id)) === organization)) throw new PaneError('ERR_PANE_CLOUD_STILL_SAVED', `A Session is still being saved to ${organization}. Nothing was deleted.`, 'Move it out first.');
     // Agent Farm cuts off a request on its way within a quarter of a second of the change.
@@ -591,11 +612,18 @@ export class PaneCloud extends EventEmitter {
     const failed: string[] = [];
     for (const id of sessionIds) {
       const { status } = await this.ask('DELETE', `organizations/${organization}/sessions/${cloudId(id)}`).catch(() => ({ status: 0 }));
-      if (status === 404) continue;
-      if (status === 410 || (status >= 200 && status < 300)) this.saveMemory({ ...this.memory, deleted: [...new Set([...this.memory.deleted, `${organization}/${cloudId(id)}`])] });
-      else failed.push(id);
+      const deleted = status === 410 || (status >= 200 && status < 300);
+      // The service answers 404 too when the person is no longer in the organization.
+      if (!deleted && !(status === 404 && (await this.ask('GET', `organizations/${organization}/sessions`).catch(() => ({ status: 0 }))).status === 200)) { failed.push(id); continue; }
+      if (deleted) this.saveMemory({ ...this.memory, deleted: [...new Set([...this.memory.deleted, `${organization}/${cloudId(id)}`])] });
+      for (const [own, known] of Object.entries(this.memory.sessions)) if (cloudId(own) === cloudId(id)) {
+        // A yes to another organization stands.
+        const other = known.answer && known.answer.organization !== organization;
+        this.noteSession(own, { ...known, offer: undefined, answer: other ? known.answer : { organization, yes: false } });
+      }
     }
-    this.settle(sessionIds.filter(id => !failed.includes(id)));
+    this.apply();
+    this.emit('changed', []);
     return failed;
   }
 
@@ -622,6 +650,8 @@ export class PaneCloud extends EventEmitter {
 
 /** A Session a change would start saving, and where. */
 export interface Starting { id: string; to: string }
+
+const sameSessions = (first: readonly string[], second: readonly string[]): boolean => [...first].sort().join() === [...second].sort().join();
 
 const askedName = (session: CloudSession): string => session.archived ? `${session.name} (archived)` : session.name;
 

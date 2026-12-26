@@ -13,6 +13,7 @@ import {
   type SessionGroupIconInput,
   type SessionGroupInput,
 } from '../../../shared/types/sessionGroups';
+import { paneCloudAskSchema } from '../../../shared/types/paneCloud';
 import { sessionGroupStore } from '../services/sessionGroups';
 import { paneCloud } from '../services/paneCloud/host';
 import { PaneCloudAskError, type PaneCloud } from '../services/paneCloud/paneCloud';
@@ -23,10 +24,10 @@ const ICON_SIZE = 256;
 
 const selectorSchema = boundary.object({ group: boundary.nonEmptyString });
 const reorderSchema = boundary.object({ ids: boundary.array(boundary.nonEmptyString) });
-/** `confirmed`: the person said yes to the Sessions this starts saving to Pane Cloud. */
-const confirmed = boundary.optional(boundary.boolean);
-const deleteSchema = boundary.object({ group: boundary.nonEmptyString, confirmed });
-const assignSchema = boundary.object({ sessionIds: boundary.array(boundary.nonEmptyString), group: boundary.nullable(boundary.nonEmptyString), confirmed });
+/** The questions the person said yes to: what this starts saving to Pane Cloud. */
+const yes = boundary.optional(boundary.array(paneCloudAskSchema));
+const deleteSchema = boundary.object({ group: boundary.nonEmptyString, yes });
+const assignSchema = boundary.object({ sessionIds: boundary.array(boundary.nonEmptyString), group: boundary.nullable(boundary.nonEmptyString), yes });
 const applySchema = boundary.object({ groups: boundary.array(sessionGroupSchema) });
 
 /**
@@ -63,7 +64,7 @@ export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServ
   register(SESSION_GROUP_CHANNELS.update, (selector, value) => store.update(decodeBoundary(selector, selectorSchema).group, normalizeInput(decodeBoundary(value, sessionGroupInputSchema))));
   register(SESSION_GROUP_CHANNELS.delete, async selector => {
     const request = decodeBoundary(selector, deleteSchema);
-    const starting = cloud()?.refuseUnaskedDelete(store.get(request.group).id, request.confirmed === true && ownersWindowCaller()) ?? [];
+    const starting = cloud()?.refuseUnaskedDelete(store.get(request.group).id, ownersWindowCaller() ? request.yes : undefined) ?? [];
     const group = store.delete(request.group);
     // Its Sessions stay, in no group.
     const sessionIds = await manager().clearGroup(group.id);
@@ -72,10 +73,10 @@ export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServ
   });
   register(SESSION_GROUP_CHANNELS.reorder, value => store.reorder(decodeBoundary(value, reorderSchema).ids));
   register(SESSION_GROUP_CHANNELS.assign, async value => {
-    const { sessionIds, group, confirmed: asked } = decodeBoundary(value, assignSchema);
+    const { sessionIds, group, yes: said } = decodeBoundary(value, assignSchema);
     const target = group === null ? null : store.get(group);
     const ids = await Promise.all(sessionIds.map(async id => (await manager().get({ sessionId: id })).id));
-    const starting = cloud()?.refuseUnaskedMove(ids, target?.id ?? null, asked === true && ownersWindowCaller()) ?? [];
+    const starting = cloud()?.refuseUnaskedMove(ids, target?.id ?? null, ownersWindowCaller() ? said : undefined) ?? [];
     const moved = await manager().assignGroup(ids, target?.id ?? null);
     cloud()?.answer(starting, true);
     return { group: target, sessionIds: moved };

@@ -3,7 +3,8 @@ import { CircleAlert, SmilePlus } from 'lucide-react';
 import { nextSessionGroupColor, sessionGroupLetter, type SessionGroup, type SessionGroupIconInput } from '../../../../shared/types/sessionGroups';
 import { groupNameTaken, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
 import { organizationLabel } from '../../../../shared/types/paneCloud';
-import { usePaneCloudStore } from '../../stores/paneCloudStore';
+import { setSaveRule, usePaneCloudStore } from '../../stores/paneCloudStore';
+import { showActionError } from '../../stores/errorStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { Button } from '../ui/Button';
 import { Modal, ModalHeader } from '../ui/Modal';
@@ -44,6 +45,8 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
       store.choose(group.id);
       store.openPage(group.id);
       onClose();
+      // It starts with the default's rule, but nobody has said yes to it for this group.
+      if (group.save?.to) void setSaveRule(group, group.save.to).catch(cause => showActionError(`${group.name}’s Sessions aren’t saved yet`, cause));
     } catch (cause) {
       setError(ipcErrorMessage(cause, 'The group was not created.'));
       setBusy(false);

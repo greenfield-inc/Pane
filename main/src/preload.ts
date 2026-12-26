@@ -2,7 +2,7 @@ import type { DeviceInput } from '../../shared/types/devices';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
 import { MOVED_LOOPS_SEEN_EVENT, type MovedLoopsNotice } from '../../shared/types/loop';
 import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
-import type { PaneCloudChange, SavedFileRequest, SavedMessagesRequest, SavedSearchRequest, SavedSessionRequest, SavedSessionsRequest } from '../../shared/types/paneCloud';
+import type { PaneCloudAsk, PaneCloudChange, SavedFileRequest, SavedMessagesRequest, SavedSearchRequest, SavedSessionRequest, SavedSessionsRequest } from '../../shared/types/paneCloud';
 import type { SessionGroupInput } from '../../shared/types/sessionGroups';
 import type { AccountId, AccountVendor } from '../../shared/types/agentAccounts';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
@@ -615,15 +615,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     list: (): Promise<IPCResponse> => invokeIpc('session-groups:list'),
     create: (input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:create', input),
     update: (group: string, input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:update', { group }, input),
-    delete: (group: string, confirmed?: boolean): Promise<IPCResponse> => invokeIpc('session-groups:delete', { group, confirmed }),
+    delete: (group: string, yes?: PaneCloudAsk[]): Promise<IPCResponse> => invokeIpc('session-groups:delete', { group, yes }),
     reorder: (ids: string[]): Promise<IPCResponse> => invokeIpc('session-groups:reorder', { ids }),
-    assign: (sessionIds: string[], group: string | null, confirmed?: boolean): Promise<IPCResponse> => invokeIpc('session-groups:assign', { sessionIds, group, confirmed }),
+    assign: (sessionIds: string[], group: string | null, yes?: PaneCloudAsk[]): Promise<IPCResponse> => invokeIpc('session-groups:assign', { sessionIds, group, yes }),
   },
 
   // Pane Cloud: which Sessions are saved to an organization (docs/SESSIONS.md)
   paneCloud: {
     state: (refresh?: boolean): Promise<IPCResponse> => invokeIpc('pane-cloud:state', refresh),
-    change: (change: PaneCloudChange, confirmed: boolean): Promise<IPCResponse> => invokeIpc('pane-cloud:change', change, confirmed),
+    change: (change: PaneCloudChange, yes?: PaneCloudAsk[]): Promise<IPCResponse> => invokeIpc('pane-cloud:change', change, yes),
     signIn: (): Promise<IPCResponse> => invokeIpc('pane-cloud:sign-in'),
     signOut: (): Promise<IPCResponse> => invokeIpc('pane-cloud:sign-out'),
     deleteSaved: (sessions: string[], organization: string): Promise<IPCResponse> => invokeIpc('pane-cloud:delete-saved', { sessions, organization }),

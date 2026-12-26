@@ -386,15 +386,15 @@ interface ElectronAPI {
     list: () => Promise<IPCResponse<SessionGroup[]>>;
     create: (input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
     update: (group: string, input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
-    delete: (group: string, confirmed?: boolean) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
+    delete: (group: string, yes?: PaneCloudAsk[]) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
     reorder: (ids: string[]) => Promise<IPCResponse<SessionGroup[]>>;
-    assign: (sessionIds: string[], group: string | null, confirmed?: boolean) => Promise<IPCResponse<{ group: SessionGroup | null; sessionIds: string[] }>>;
+    assign: (sessionIds: string[], group: string | null, yes?: PaneCloudAsk[]) => Promise<IPCResponse<{ group: SessionGroup | null; sessionIds: string[] }>>;
   };
 
   /** Pane Cloud; absent on an older host. */
   paneCloud?: {
     state: (refresh?: boolean) => Promise<IPCResponse<PaneCloudState>>;
-    change: (change: PaneCloudChange, confirmed: boolean) => Promise<IPCResponse<string[]>>;
+    change: (change: PaneCloudChange, yes?: PaneCloudAsk[]) => Promise<IPCResponse<string[]>>;
     signIn: () => Promise<IPCResponse<PaneCloudState>>;
     signOut: () => Promise<IPCResponse<PaneCloudState>>;
     deleteSaved: (sessions: string[], organization: string) => Promise<IPCResponse<string[]>>;

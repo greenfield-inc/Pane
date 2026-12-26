@@ -74,7 +74,7 @@ export class SavedSessionReader {
         ...(body && { body: JSON.stringify(body) }),
       });
       status = response.status;
-      bytes = await upTo(ANSWER_BYTES_LIMIT, response);
+      bytes = await answerBytes(response);
     } catch {
       throw offline();
     }
@@ -102,14 +102,14 @@ function checkPage(length: number, next: string | null, before: string | undefin
   if (length > PAGE_LIMIT || (next !== null && (length === 0 || next === before))) throw strange();
 }
 
-/** The answer's bytes, or undefined once there are more than `limit`: the rest isn't read. */
-async function upTo(limit: number, response: Response): Promise<Buffer | undefined> {
+/** The answer's bytes, or undefined once there are more than the limit: the rest isn't read. */
+export async function answerBytes(response: Response): Promise<Buffer | undefined> {
   const reader = response.body?.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (let part = await reader?.read(); part?.value; part = await reader?.read()) {
     size += part.value.length;
-    if (size > limit) {
+    if (size > ANSWER_BYTES_LIMIT) {
       await reader?.cancel();
       return undefined;
     }

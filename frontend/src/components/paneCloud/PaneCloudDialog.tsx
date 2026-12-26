@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
 import { organizationLabel } from '../../../../shared/types/paneCloud';
+import { boundary } from '../../../../shared/validation/boundaryDecoder';
 import { changeCloud, cloudAnswer, usePaneCloudStore, type PaneCloudQuestion } from '../../stores/paneCloudStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
-import { commandOnMachine } from '../../utils/machineRowActions';
+import { answerFromMachine } from '../../utils/machineRowActions';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 
@@ -30,7 +31,7 @@ const which = (names: string[]) => names.length === 1 ? `“${names[0]}”` : `$
 function SaveQuestion({ question: { ask, what, answer } }: { question: Of<'save'> }) {
   const cancel = useRef<HTMLButtonElement>(null);
   const to = organizationLabel(ask.organization);
-  const names = ask.sessions;
+  const names = ask.sessions.map(session => session.name);
   const group = what.is === 'rule' ? what.group : null;
   const title = what.is === 'rule' ? `Save ${group ? `${group}’s Sessions` : 'Sessions in no group'} to ${to}?` : `Save ${which(names)} to ${to}?`;
   return (
@@ -67,20 +68,21 @@ function StoppedNote({ question: { sessions } }: { question: Of<'stopped'> }) {
     close();
     const here = left.filter(session => !session.machineId).map(session => session.id);
     // Pane offers it again if this doesn't arrive.
-    void changeCloud({ kind: 'keep', sessions: here }, false).catch(() => undefined);
+    void changeCloud({ kind: 'keep', sessions: here }).catch(() => undefined);
   };
   const deleteSaved = async () => {
     setBusy(true);
     setError(null);
     const results = await Promise.allSettled(left.map(async ({ id, machineId, organization }) => {
-      if (machineId) return commandOnMachine(machineId, { type: 'delete-saved', sessionId: id, organization });
-      const failed = await cloudAnswer(window.electronAPI?.paneCloud?.deleteSaved([id], organization));
-      if (failed.length > 0) throw new Error('The service did not answer.');
+      const failed = machineId
+        ? (await answerFromMachine(machineId, { type: 'delete-saved', sessionId: id, organization }, boundary.object({ data: boundary.array(boundary.string) }))).data
+        : await cloudAnswer(window.electronAPI?.paneCloud?.deleteSaved([id], organization));
+      if (failed.length > 0) throw new Error(`Try again. If you are no longer in ${organizationLabel(organization)}, ask someone who is.`);
     }));
     const failure = results.find(result => result.status === 'rejected');
     if (!failure) { close(); return; }
     setLeft(left.filter((_, index) => results[index].status === 'rejected'));
-    setError(`Not deleted: ${ipcErrorMessage(failure.reason, 'Pane did not say why.')}`);
+    setError(`Not deleted: others can still read it. ${ipcErrorMessage(failure.reason, 'Pane did not say why.')}`);
     setBusy(false);
   };
   return (

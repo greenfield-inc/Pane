@@ -63,8 +63,8 @@ export interface PaneCloudState {
   noGroup: string | null;
   /** Ids of this computer's projects marked "Never save to Pane Cloud". */
   neverProjects: number[];
-  /** Sessions here that the rules save and the person hasn't said yes to: none is sent. `fresh`: at least one was never asked about. */
-  ask?: { organization: string; sessions: Array<{ id: string; name: string }>; fresh: boolean };
+  /** Sessions here that the rules save and the person hasn't said yes to: none is sent. `fresh`: they were never asked about; otherwise they were told no. */
+  ask?: PaneCloudAsk & { fresh: boolean };
   /** Sessions that stopped being saved because a Pane in a never-saved project joined, with what was sent still there. */
   stopped?: Array<{ id: string; name: string; organization: string }>;
 }
@@ -77,7 +77,7 @@ export const cloudArrivalSchema: BoundarySchema<CloudArrival> = boundary.object(
 export type PaneCloudChange =
   | { kind: 'rule'; group: string | null; to: string | null }
   | { kind: 'project'; projectId: number; never: boolean }
-  /** The person's answer for the Sessions `PaneCloudState.ask` listed. */
+  /** The person's answer for exactly the Sessions `PaneCloudState.ask` listed. */
   | { kind: 'answer'; organization: string; sessions: string[]; yes: boolean }
   /** What was saved of these `stopped` Sessions stays. */
   | { kind: 'keep'; sessions: string[] };
@@ -89,13 +89,16 @@ export const paneCloudChangeSchema: BoundarySchema<PaneCloudChange> = boundary.u
   boundary.object({ kind: boundary.literal('keep'), sessions: boundary.array(boundary.nonEmptyString) }),
 );
 
-/** Why the host refused: it would start saving these Sessions, and the person hasn't been asked. */
-export interface PaneCloudAsk { organization: string; sessions: string[] }
-export const paneCloudAskSchema: BoundarySchema<PaneCloudAsk> = boundary.object({ organization: organizationSchema, sessions: boundary.array(boundary.string) });
+/**
+ * One question: these Sessions would start being saved there. The host refuses with it, and the
+ * person's yes is the same question sent back, so it covers what they saw and nothing else.
+ */
+export interface PaneCloudAsk { organization: string; sessions: Array<{ id: string; name: string }> }
+export const paneCloudAskSchema: BoundarySchema<PaneCloudAsk> = boundary.object({ organization: organizationSchema, sessions: boundary.array(boundary.object({ id: boundary.string, name: boundary.string })) });
 
 export const PANE_CLOUD_CHANNELS = {
   state: 'pane-cloud:state',
-  /** `(change, confirmed)`: refused with a `PaneCloudAsk` when it would start saving something nobody confirmed. Answers the ids of the Sessions it stopped. */
+  /** `(change, yes)`: refused with a `PaneCloudAsk` until `yes`, a list of them, has that same one. One question per organization. Answers the ids of the Sessions it stopped. */
   change: 'pane-cloud:change',
   signIn: 'pane-cloud:sign-in',
   signOut: 'pane-cloud:sign-out',

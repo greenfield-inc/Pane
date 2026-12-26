@@ -32,7 +32,7 @@ const agent = { paneId: 'p', panelId: 't' };
 it('changes, signs in or out and deletes for the owner’s own window alone', async () => {
   const registry = setup();
   const requests = [
-    [PANE_CLOUD_CHANNELS.change, { kind: 'rule', group: null, to: 'acme' }, true], [PANE_CLOUD_CHANNELS.signIn], [PANE_CLOUD_CHANNELS.signOut],
+    [PANE_CLOUD_CHANNELS.change, { kind: 'rule', group: null, to: 'acme' }], [PANE_CLOUD_CHANNELS.signIn], [PANE_CLOUD_CHANNELS.signOut],
     [PANE_CLOUD_CHANNELS.deleteSaved, { sessions: [], organization: 'acme' }],
   ] as const;
   for (const [channel, ...args] of requests) {

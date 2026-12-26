@@ -1388,7 +1388,8 @@ switch on.
 **Pane says so first.** Setting a rule that saves, or moving a Session so that it
 starts being saved, asks you first and lists the Sessions. All of a Session is
 saved, its past included. Archived Sessions count: they are listed, and are saved
-once restored. Moving a Session out stops saving at once; what was saved stays, and
+once restored. There is one question per organization. If the list or the
+organization changed while it was open, nothing changes and Pane asks again. Moving a Session out stops saving at once; what was saved stays, and
 Pane offers to delete it for everyone.
 
 **Your yes is per computer.** Nothing is sent from a computer until the person said
@@ -1396,8 +1397,15 @@ yes there to that Session and that organization. When rules are already set and
 saving becomes possible (the switch goes on, you sign in, a rule syncs in, a Session
 moves in or is restored), Pane lists that computer's Sessions and waits. It
 remembers the answer, and asks again only about Sessions not listed before. After
-**Not now**, Settings › Privacy has **Review**. A Session you start in a group you
-said yes to is covered by that yes. Signing out ends every yes.
+**Not now**, Settings › Privacy has **Review**.
+
+A yes covers the Sessions the question listed and no others. Only the question that
+sets a group's rule also covers Sessions you start there later, for that group on
+that computer. A new group that starts as saved asks it once, when you make it in
+Pane's window. For a rule that came from another computer, or a group an agent made,
+pick the same rule again on the group's page to be asked; until then each new
+Session there asks. Every yes ends when the sign-in ends or the service's address
+changes, and deleting what was saved ends the yes for that Session.
 
 Only the owner can change any of this, in Pane's own window. Agents, `runpane`,
 phones and teammates are refused (`ERR_PANE_CLOUD_OWNER`, or `ERR_PANE_CLOUD_ASK`
@@ -1408,11 +1416,17 @@ with a Pane in that project, now or before, isn't saved whatever its group says.
 The setting belongs to one computer. For a Pane on another computer, Pane asks
 that computer first and saves nothing until it answered. The mark goes along when a
 Session moves to another computer; if the computer it left can't say (an older Pane,
-or a Pane on a third computer that didn't answer), the Session is left out. When such
+or a Pane on a third computer that didn't answer), the Session is left out. It stays
+out from then on, also back on the computer it came from. When such
 a Pane joins a saved Session, saving stops and Pane offers to delete what was sent.
 
 **Conversations stay with their Session.** One that was also in a Session that isn't
-saved there, or that went on in a tab of no Session, isn't sent with another.
+saved there, or that went on in a tab of no Session, isn't sent with another. When a
+Pane joins a Session, tabs that were already open in it aren't sent either; the
+cloud names them. New tabs in it are.
+
+**Deleting** works only while you are in the organization. If the service doesn't
+say it deleted the Session, Pane says others can still read it.
 
 **The cloud** after a Session's name says what happens to it: saved, saving,
 waiting (with the reason) or left out. Point at it for the words. It names what

@@ -106,7 +106,7 @@ function DeleteQuestion({ organization, session, onClose, onDeleted }: { organiz
     setError(null);
     try {
       const failed = await cloudAnswer(window.electronAPI?.paneCloud?.deleteSaved([session.id], organization));
-      if (failed.length > 0) throw new Error('Pane Cloud did not answer.');
+      if (failed.length > 0) throw new Error('Pane Cloud didn’t confirm it, so others can still read it.');
       onDeleted();
     } catch (cause) {
       setError(ipcErrorMessage(cause, 'Pane did not say why.'));

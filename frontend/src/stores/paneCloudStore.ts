@@ -3,7 +3,7 @@ import { type PaneCloudAsk, type PaneCloudChange, type PaneCloudState } from '..
 import type { SessionGroup } from '../../../shared/types/sessionGroups';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { AskToSave, refusalError } from '../utils/askToSave';
-import { reportActionFailure } from './errorStore';
+import { showActionError } from './errorStore';
 import type { IPCResponse } from '../utils/api';
 
 /** A Session that was saved to `organization` until just now. */
@@ -36,18 +36,25 @@ export const usePaneCloudStore = create<PaneCloudStore>((set, get) => ({
   },
 }));
 
-/** Runs `change`; when a computer says it would start saving Sessions, asks the person and runs it again with their yes. False when they said no. */
-export async function askingFirst(change: (confirmed: boolean) => Promise<void>, what: SaveAction): Promise<boolean> {
+/**
+ * Runs `change`; when a computer says it would start saving Sessions, asks the person and runs it again
+ * with the questions they said yes to. It asks again for another organization, or when the list changed
+ * meanwhile. False when they said no.
+ */
+export async function askingFirst(change: (yes: PaneCloudAsk[]) => Promise<void>, what: SaveAction, yes: PaneCloudAsk[] = []): Promise<boolean> {
   try {
-    await change(false);
+    await change(yes);
     return true;
   } catch (error) {
     if (!(error instanceof AskToSave)) throw error;
-    if (!await askToSave(error.ask, what)) return false;
-    await change(true);
-    return true;
+    const { ask } = error;
+    return await askToSave(ask, what) && askingFirst(change, what, [...yes.filter(item => item.organization !== ask.organization), ask]);
   }
 }
+
+/** Sets where a group's Sessions (null: those in no group) are saved, asking first. False when the person said no. */
+export const setSaveRule = (group: { id: string; name: string } | null, to: string | null): Promise<boolean> =>
+  askingFirst(async yes => { await changeCloud({ kind: 'rule', group: group?.id ?? null, to }, yes); }, { is: 'rule', group: group?.name ?? null });
 
 export function askToSave(ask: PaneCloudAsk, what: SaveAction): Promise<boolean> {
   return new Promise(resolve => {
@@ -56,9 +63,15 @@ export function askToSave(ask: PaneCloudAsk, what: SaveAction): Promise<boolean>
 }
 
 /** Lists the Sessions here that the rules save and nobody said yes to yet; none is sent before. */
-export async function askToStart({ organization, sessions }: NonNullable<PaneCloudState['ask']>): Promise<void> {
-  const yes = await askToSave({ organization, sessions: sessions.map(session => session.name) }, { is: 'start' });
-  await reportActionFailure('Your answer wasn’t kept', window.electronAPI?.paneCloud?.change({ kind: 'answer', organization, sessions: sessions.map(session => session.id), yes }, yes));
+export async function askToStart(ask: PaneCloudAsk): Promise<void> {
+  const yes = await askToSave(ask, { is: 'start' });
+  try {
+    await changeCloud({ kind: 'answer', organization: ask.organization, sessions: ask.sessions.map(session => session.id), yes });
+  } catch (error) {
+    // The list changed while it was open.
+    if (error instanceof AskToSave) void askToStart(error.ask);
+    else showActionError('Your answer wasn’t kept', error);
+  }
 }
 
 /** Offers to delete what was saved of Sessions that just stopped being saved. */
@@ -78,7 +91,7 @@ export async function cloudAnswer<Data>(request: Promise<IPCResponse<Data>> | un
   return response.data;
 }
 
-export const changeCloud = (change: PaneCloudChange, confirmed: boolean): Promise<string[]> => cloudAnswer(window.electronAPI?.paneCloud?.change(change, confirmed));
+export const changeCloud = (change: PaneCloudChange, yes?: PaneCloudAsk[]): Promise<string[]> => cloudAnswer(window.electronAPI?.paneCloud?.change(change, yes));
 
 /** Where Sessions in this group (null: in none) are saved; null too while Pane Cloud is off. */
 export function useSavedTo(groups: readonly SessionGroup[], groupId: string | null): string | null {
