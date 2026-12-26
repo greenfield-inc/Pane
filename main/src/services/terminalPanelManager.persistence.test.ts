@@ -1254,7 +1254,7 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
     try {
       const { manager } = await startTerminal(panel);
       const first = spawn.mock.calls[0][0];
-      expect(first.shell).toBe('wsl.exe');
+      expect(first.shell).toMatch(/^[A-Z]:\\.*\\System32\\wsl\.exe$/i);
       expect(first.args.slice(0, 3)).toEqual(['-d', 'Ubuntu', '--exec']);
       expect(first.args.at(-1)).toContain(windowsPathToWSLMount(sessionWorkspacePath('wsl-session')));
       expect(first.env.PANE_ORCHESTRATION_SESSION_ID).toBe('wsl-session');
