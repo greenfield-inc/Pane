@@ -15,6 +15,7 @@ import { teammateSecretRefusal, paneSecretKey, type PaneLoginUse } from '../../.
 import { loginUseLog, paneSecretStore, type FillSites } from '../services/paneSecrets';
 import { PageDriver, WAIT_DEFAULT_MS, WAIT_MAX_MS, type BrowserPageContents, type FileChooser, type LoginToFill, type PendingDialog, type ScreencastSettings } from '../services/browser/pageDriver';
 import type { BrowserFrame, BrowserFrameAnswer, BrowserInput, BrowserTabView } from '../../../shared/types/browserStream';
+import { showsBlockPage } from '../services/browser/blockPage';
 import { READ_VERBS, runVerb, type VerbOutcome, type VerbRequest } from '../services/browser/pageVerbs';
 import { BrowserHolds, type ViewerKind, type WatchLimits } from '../services/browser/browserHolds';
 
@@ -127,6 +128,8 @@ interface TabSummary { id: string; url: string; title: string; openedBy: string;
 /** What an action on a tab returns (the contract's browserActionResult). */
 /** What a browser tool returns (the contract's browser*Result schemas). */
 interface ToolResult { ok: true; tab: string; url?: string; title?: string; dialog?: PendingDialog; fileChooser?: FileChooser; note?: string; snapshot?: string; truncated?: boolean; value?: JsonValue; path?: string; mimeType?: 'image/png'; width?: number; height?: number; reused?: boolean; next?: string }
+
+const SITE_REFUSED = 'This site refused Pane\'s browser. The tab offers the person "Open this page in your browser": tell them, and don\'t retry.';
 
 /** What the browser tools read from the app: the caller's Pane and Settings > Browser. */
 export interface BrowserServices {
@@ -876,13 +879,22 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     return result;
   }
 
+  /** What an agent hears when the tab shows a bot check's block page. An open dialog holds the page's answer. */
+  async function refusalOf(tab: ToolPanel, outcome: VerbOutcome): Promise<string | undefined> {
+    const page = host.page(tab.id);
+    return page && !outcome.dialog && await showsBlockPage(page) ? SITE_REFUSED : undefined;
+  }
+
   /** Validates, picks the tab, runs the verb and shapes the result: the path of every tool but open, tabs and close. */
   function tool(verb: VerbRequest['verb'], build: (request: PaneCommandValue, caller: BrowserCaller) => ToolCall | Promise<ToolCall>): void {
     commandRegistry.register(`runpane:browser:${verb}`, async (raw: PaneCommandValue) => {
       const caller = callerOf();
       const { tab: tabId, request } = await build(raw, caller);
       const tab = pickTab(caller, tabId, !READ_VERBS.has(verb));
-      return toolResult(tab, await onTab(caller, tab, request));
+      const outcome = await onTab(caller, tab, request);
+      const refusal = verb === 'navigate' || verb === 'snapshot' ? await refusalOf(tab, outcome) : undefined;
+      if (refusal) outcome.note = [refusal, outcome.note].filter(Boolean).join(' ');
+      return toolResult(tab, outcome);
     });
   }
 
@@ -895,13 +907,13 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     };
     const own = host.tabs(caller.paneId).find(tab => openerOf(tab, caller) === 'you' && sameOrigin(tab));
     if (own) {
-      const result = await toolResult(own, await onTab(caller, own, { verb: 'navigate', url }));
-      return { ...result, reused: true, next: 'Read it with browser_snapshot, then act on refs.' };
+      const outcome = await onTab(caller, own, { verb: 'navigate', url });
+      return { ...(await toolResult(own, outcome)), reused: true, next: await refusalOf(own, outcome) ?? 'Read it with browser_snapshot, then act on refs.' };
     }
     const tab = await host.open(caller.paneId, url, caller.panelId);
     // Returns once the new page has loaded, wherever it shows.
     const loaded = await waitForTab(caller, tab);
-    return { ...(await toolResult(tab, loaded)), reused: false, next: 'Read it with browser_snapshot, then act on refs. Close it with browser_close when you are done.' };
+    return { ...(await toolResult(tab, loaded)), reused: false, next: await refusalOf(tab, loaded) ?? 'Read it with browser_snapshot, then act on refs. Close it with browser_close when you are done.' };
   });
 
   /**

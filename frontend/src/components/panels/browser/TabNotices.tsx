@@ -1,6 +1,6 @@
 import React from 'react';
 import { AppWindow, Download, ExternalLink, KeyRound, LogIn, X } from 'lucide-react';
-import { browserLoginLine, type BrowserTabNotice, type StoppedSignIn } from '../../../../../shared/types/browser';
+import { browserLoginLine, refusedLine, type BrowserTabNotice, type StoppedSignIn } from '../../../../../shared/types/browser';
 
 export interface ShownTabNotice {
   key: string;
@@ -60,7 +60,7 @@ export const SignInLine: React.FC<{ signIn: StoppedSignIn; onOpen: () => void }>
       <span className={signIn.passkey ? 'min-w-0 flex-[1_1_20rem]' : 'min-w-0 flex-1'}>
         {signIn.passkey
           ? "This site asked for a passkey. Pane's browser can't reach 1Password or iCloud Keychain passkeys. Sign in with a password, or open this page in Chrome."
-          : `${signIn.site} won't sign in here.`}
+          : refusedLine(signIn)}
       </span>
       <button type="button" className={ACTION} onClick={onOpen}>
         <span className="inline-flex items-center gap-1">Open this page in your browser <ExternalLink className="h-3 w-3" aria-hidden /></span>

@@ -1,5 +1,5 @@
 import type { BrowserFrame, BrowserInput, BrowserTabView } from '@shared/types/browserStream';
-import { browserLoginLine } from '@shared/types/browser';
+import { browserLoginLine, refusedLine } from '@shared/types/browser';
 import type { BrowserPanelState, ToolPanel } from '@shared/types/panels';
 import { isHostLocalUrl, normalizeUrl } from '@shared/utils/browserUrl';
 import { browserInputQueue, fitFrame, keyboardField, movesFocus, pagePoint, PhoneControl, type FrameBox } from '@shared/utils/browserStreamInput';
@@ -334,7 +334,7 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
     <View testID="browser-tab" style={[styles.fill, { backgroundColor: colors.background }]}>
       {!full && view?.signIn && view.signIn.url !== signInOpened ? (
         <View testID="browser-sign-in" style={[styles.live, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
-          <Text variant="footnote" tone="secondary" style={styles.shrink}>{`${view.signIn.site} won't sign in here.`}</Text>
+          <Text variant="footnote" tone="secondary" style={styles.shrink}>{refusedLine(view.signIn)}</Text>
           <Pressable accessibilityRole="button" hitSlop={6} onPress={() => { const { url } = view.signIn ?? {}; if (!url) return; setSignInOpened(url); void Linking.openURL(url); }}>
             <Text variant="footnote" style={{ color: colors.accentText }}>Open this page in your browser</Text>
           </Pressable>
