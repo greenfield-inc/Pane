@@ -1421,9 +1421,11 @@ out from then on, also back on the computer it came from. When such
 a Pane joins a saved Session, saving stops and Pane offers to delete what was sent.
 
 **Conversations stay with their Session.** One that was also in a Session that isn't
-saved there, or that went on in a tab of no Session, isn't sent with another. When a
-Pane joins a Session, tabs that were already open in it aren't sent either; the
-cloud names them. New tabs in it are.
+saved there, or a Session's conversation that also went on in a tab of no Session,
+isn't sent. When a Pane joins a Session, tabs that were already open in it aren't
+sent either, also when resumed in a new tab; the cloud names them. New tabs in it
+are. Any other older conversation someone resumes in a saved Session, such as one
+whose tab was closed before the Pane joined, is saved from its start.
 
 **Deleting** works only while you are in the organization. If the service doesn't
 say it deleted the Session, Pane says others can still read it.

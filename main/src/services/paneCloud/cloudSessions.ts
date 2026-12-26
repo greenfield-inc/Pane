@@ -159,7 +159,8 @@ export function remember(before: RememberedSession | undefined, session: CloudSe
     const old = index >= 0 ? agents[index] : undefined;
     const { conversation, launch, openedAt, ...rest } = tab;
     const joinedAt = session.panes.find(pane => pane.paneId === tab.paneId)?.joinedAt;
-    const before = old ? old.before : openedAt !== undefined && joinedAt !== undefined && Date.parse(openedAt) < Date.parse(joinedAt);
+    // Never in the Session's own Pane: a chat moved into it was maybe last seen in the Pane it came from.
+    const before = joinedAt !== undefined && (old ? old.before : openedAt !== undefined && Date.parse(openedAt) < Date.parse(joinedAt));
     const next: RememberedAgent = { ...rest, ...(before && { before }), launches: add(old?.launches ?? [], launch), conversations: add(old?.conversations ?? [], conversation) };
     if (old) agents[index] = next; else agents.push(next);
   }

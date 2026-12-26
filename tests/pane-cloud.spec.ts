@@ -182,6 +182,7 @@ test('moving a Session into a saving group asks first, and No leaves it where it
   await move();
   const dialog = page.getByRole('dialog', { name: 'Save “Holiday card photos” to Acme?' });
   await expect(dialog).toContainText('Everything said before is included.');
+  await expect(dialog).toContainText('An older conversation resumed there is saved from its start.');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toBeHidden();
   expect(await calls(page)).toEqual([]);
