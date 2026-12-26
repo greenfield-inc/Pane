@@ -37,6 +37,18 @@ test('two questions are asked one at a time, with a review before Answer', async
   await expect.poll(() => answers(page)).toEqual([{ action: 'accept', content: { question_0: 'Ready', question_1: 'Some', question_1_custom: 'Keep the old metric name' } }]);
 });
 
+test('a half-answered question is as it was left after a look at another tab', async ({ page }) => {
+  await open(page, `questions=2&width=${width()}`);
+  const card = page.getByRole('region', { name: 'Agent question' });
+  await card.getByRole('radio', { name: /Ready: start agent review/ }).check();
+  await card.getByRole('button', { name: 'Next' }).click();
+  await card.getByRole('textbox', { name: /Other/ }).fill('Keep the old metric name');
+  await page.evaluate(() => window.qaSwitchAway());
+  await expect(card).toContainText('2 of 2');
+  await expect(card.getByRole('list', { name: 'Your answers' })).toContainText('Ready: start agent review (Recommended)');
+  await expect(card.getByRole('textbox', { name: /Other/ })).toHaveValue('Keep the old metric name');
+});
+
 test('the keyboard alone answers both questions: number, Enter, number, Enter (review F-2)', async ({ page }) => {
   await open(page, `questions=2&width=${width()}`);
   const card = page.getByRole('region', { name: 'Agent question' });
@@ -92,10 +104,3 @@ test('one question has no stepper', async ({ page }) => {
   await expect(card.getByRole('button', { name: 'Next' })).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Answer' })).toBeVisible();
 });
-
-if (shots) for (const theme of ['light', 'dark']) {
-  test(`screenshots: the first of two questions (${theme})`, async ({ page }) => {
-    await open(page, `questions=2&width=${width()}&theme=${theme}`);
-    await page.screenshot({ path: `${shots}/questions-step1-${theme}-${test.info().project.name}.png` });
-  });
-}

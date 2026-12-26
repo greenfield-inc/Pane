@@ -2,7 +2,7 @@ import type { ComposerTrigger } from '../../../../shared/composerMentions';
 import type { ChatTabFile } from '../../../../shared/types/chatTab';
 import type { SessionMention } from '../../../../shared/sessionMentions';
 import type { MachineRef } from '../../utils/allMachinesTree';
-import type { ChatMenuCommand } from './chatCommands';
+import type { ChatMenuCommand } from '../../../../shared/chatCommands';
 
 export type ComposerRow = { id: string } & ({ file: ChatTabFile } | { command: ChatMenuCommand } | { session: SessionMention; machine: MachineRef });
 

@@ -61,6 +61,7 @@ import { TerminalSizeOwnerLine } from '../terminal/TerminalSizeOwnerLine';
 import { onTerminalReflow } from '../../utils/terminalReflow';
 import { createMaskOwnership } from '../../utils/maskOwnership';
 import { markTerminalRevealed, wasTerminalRevealed } from '../../utils/revealedTerminals';
+import { forgetTerminalPlace, keepTerminalPlace, lineOfPlace, placeOf, terminalPlace } from '../../utils/terminalPlaces';
 import { TerminalSkeleton } from './TerminalSkeleton';
 import { noteTerminalCell } from '../../utils/terminalCellSize';
 import { REVEAL_MS, useSkeletonHold } from '../ui/Skeleton';
@@ -231,6 +232,9 @@ function waitForNextPaint(): Promise<void> {
  * UNMOUNT (session switch / panel close): serialize a final snapshot, then
  * dispose WebGL, addons, and the xterm instance. Remounts restore from
  * `terminal:getState` (capped payload) and replay once into a fresh xterm.
+ * One left scrolled up is put back on the rows it showed as that replay ends,
+ * under the same mask, and each later replay keeps the rows on screen
+ * (terminalPlaces.ts).
  * This differs intentionally from terminal clients that retain every renderer
  * and its DOM node for every session: Pane bounds renderer memory, listeners,
  * WebGL resources, and duplicate output parsing to the mounted top-level Pane
@@ -357,6 +361,11 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const isCliPanelRef = useRef(isCliPanel);
   // The toolbar's mic; its words show on the bottom line, then are pasted at the prompt (the controller target below).
   const dictation = usePanelDictation(panel.id, false);
+  /** Input that Pane sends itself, past the terminal's own: the @ picker still has to know what is on the line. */
+  const sendOwnInput = useCallback((data: string) => {
+    interceptorRef.current?.noteSentByPane(data);
+    sendTerminalInput(panel.id, data);
+  }, [panel.id]);
   // Dictation, Send (Y), a game controller's key pad and jump to bottom (frontend/src/controller).
   useControllerTarget(terminalRef, {
     panelId: panel.id,
@@ -372,14 +381,14 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     },
     send: () => {
       claimTerminalSize();
-      sendTerminalInput(panel.id, '\r');
+      sendOwnInput('\r');
       noteSendConfirmed(panel.id);
     },
     sendsOnStop: () => isCliPanel,
     jumpToBottom: () => xtermRef.current?.scrollToBottom(),
     pressKey: key => {
       claimTerminalSize();
-      sendTerminalInput(panel.id, terminalKeyBytes(key, xtermRef.current?.modes.applicationCursorKeysMode ?? false));
+      sendOwnInput(terminalKeyBytes(key, xtermRef.current?.modes.applicationCursorKeysMode ?? false));
     },
   });
 
@@ -967,7 +976,17 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           wasNearBottom: isNearBottomRef.current || distanceFromBottom <= NEAR_BOTTOM_THRESHOLD_ROWS,
         };
       })();
+      // Where it was left, for the first replay after it was taken away; else the rows on screen now.
+      // Lines that come in while this replay runs move its end, and not these rows.
+      const left = terminalPlace(panel.id) ?? (scrollSnapshot.wasNearBottom ? undefined : placeOf(terminal));
       const restoreScrollPosition = () => {
+        forgetTerminalPlace(panel.id);
+        if (left && terminal.buffer.active.type === 'normal') {
+          terminal.scrollToLine(lineOfPlace(terminal, left));
+          isNearBottomRef.current = false;
+          setShowScrollDown(true);
+          return;
+        }
         if (scrollSnapshot.wasNearBottom) {
           terminal.scrollToBottom();
           isNearBottomRef.current = true;
@@ -1375,7 +1394,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         // Pasting, from the paste key and from a browser paste event alike (terminalPaste.ts).
         const pasteTarget: TerminalPasteTarget = {
           paste: text => terminal?.paste(text),
-          sendInput: data => sendTerminalInput(panel.id, data),
+          sendInput: sendOwnInput,
           pasteFiles: files => pasteFilesRef.current?.(files),
           saveClipboardImage: async () => decodeOptionalBoundary(await window.electronAPI.invoke(
             'terminal:clipboard-paste-image',
@@ -1449,7 +1468,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
                 console.warn('[TerminalPanel] Failed to persist scrollback clear:', error);
               });
           },
-          sendInput: data => sendTerminalInput(panel.id, data),
+          sendInput: sendOwnInput,
           onDecision: (event, decision) => {
             // AltGr typing "@" (German AltGr+Q) is text: the @ picker skips this keystroke.
             if (event.type === 'keydown' && decision.owner === 'program' && isAltGrAtSign(event)) skipNextInterceptRef.current = true;
@@ -1821,6 +1840,11 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           const interceptor = new TerminalInterceptor({
             onStateChange: (state) => setInterceptorState(state.active ? state : null),
             onFlush: (data) => sendTerminalInput(panel.id, data),
+            characterBeforeCursor: () => {
+              const buffer = terminal?.buffer.active;
+              const line = buffer?.getLine(buffer.baseY + buffer.cursorY)?.translateToString(false, 0, buffer.cursorX);
+              return line?.at(-1) ?? '';
+            },
           });
           interceptorRef.current = interceptor;
 
@@ -2009,6 +2033,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         try { paneLinksAddonRef.current.dispose(); } catch { /* ignore */ }
         paneLinksAddonRef.current = null;
       }
+
+      // A few rows short of the end is at the end, here as everywhere else.
+      if (xtermRef.current && !isNearBottomRef.current) keepTerminalPlace(panel.id, xtermRef.current);
 
       // Save serialized terminal snapshot before disposing
       if (serializeAddonRef.current && xtermRef.current && !isReadOnlyHost()) {
@@ -2423,7 +2450,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         <InterceptorDropdown
           visible={interceptorState.active}
           terminals={interceptorState.handlerState?.terminals ?? []}
-          selectedIndex={interceptorState.handlerState?.selectedIndex ?? 0}
+          selectedIndex={interceptorState.handlerState?.selectedIndex ?? -1}
           lineCountPresetIndex={interceptorState.handlerState?.lineCountPresetIndex ?? 0}
           pasteMode={interceptorState.handlerState?.pasteMode ?? 'raw'}
           filterText={interceptorState.buffer}

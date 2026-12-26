@@ -90,8 +90,10 @@ export function useArchivedSessions() {
   const restoreSession = async (sessionId: string) => {
     try {
       const response = await API.sessions.restore(sessionId);
-      if (response.success) void loadArchivedSessions();
-      else showActionError('Could not restore the Pane', response.error);
+      if (response.success) {
+        void loadArchivedSessions();
+        if (response.data?.note) showActionError('The Pane is back, but check its branch', response.data.note);
+      } else showActionError('Could not restore the Pane', response.error);
     } catch (e) {
       console.error('Failed to restore session:', e);
       showActionError('Could not restore the Pane', e);

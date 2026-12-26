@@ -2,6 +2,7 @@ import { type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useModalOpen } from '@/features/app/openModals';
 import { useTheme } from '@/theme';
 
 /** Where a card stands: its lower or upper edge and one side, in points from the window's edges. */
@@ -26,6 +27,7 @@ export function FloatingCard({ visible, place, width, onClose, onDismiss, testID
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
+  useModalOpen(visible);
   return (
     <Modal
       visible={visible}

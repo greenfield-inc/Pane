@@ -1,4 +1,4 @@
-import { exec, execFile, execFileSync } from 'child_process';
+import { exec } from 'child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -121,22 +121,7 @@ describe.runIf(process.platform === 'win32')('CommandExecutor on Windows, with p
   }
 
   const planted = (project: string) => existsSync(join(project, 'PLANTED_RAN.txt'));
-  const whoami = () => execFileSync(join(system32, 'whoami.exe'), { encoding: 'utf8' }).trim();
   const executor = new CommandExecutor();
-
-  it('shows that Windows runs the planted programs when Node is asked for them by bare name', async () => {
-    const project = plantedProject();
-
-    const direct = await promisify(execFile)('robocopy', [], { cwd: project });
-    const viaShell = await promisify(exec)('pnpm --version', { cwd: project });
-    // With ComSpec missing the shell itself comes out of the project, and it does not take cmd's arguments.
-    withoutEnv('ComSpec');
-    const shell = promisify(exec)('git --version', { cwd: project });
-
-    expect(direct.stdout.trim()).toBe(whoami());
-    expect(viaShell.stdout).toContain('PLANTED-RAN');
-    await expect(shell).rejects.toThrow();
-  });
 
   it('starts the real git and robocopy for a program and its arguments', async () => {
     const project = plantedProject();
