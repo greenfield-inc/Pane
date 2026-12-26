@@ -15,6 +15,9 @@ export type RemoteBrowserConnectionState = RemoteDaemonConnectionState;
 
 const RUNTIME_ID_STORAGE_KEY = 'pane.remotePwa.runtimeId';
 
+// The page says which terminal it shows before it reads that terminal's screen, so the computer need not send the others' output.
+const SHOWN_TERMINALS_ONLY = { terminal_output: 'shown' };
+
 // Safari cannot send headers on EventSource and preflights custom headers, so
 // the PWA carries the token in the invoke body and the event stream URL.
 const browserTransport: RemoteDaemonTransport = {
@@ -42,7 +45,7 @@ const browserTransport: RemoteDaemonTransport = {
       return;
     }
 
-    const response = await fetch(endpointUrl(context, 'events'), { signal: context.signal });
+    const response = await fetch(endpointUrl(context, 'events', SHOWN_TERMINALS_ONLY), { signal: context.signal });
     await readEventStreamResponse(response, context);
   },
 };
@@ -112,7 +115,7 @@ async function assertEventStreamAuthenticated(context: RemoteEventStreamContext)
 /** Resolves when the stream is aborted; rejects when EventSource reports an error. */
 function readNativeEventSource(context: RemoteEventStreamContext): Promise<void> {
   return new Promise((resolve, reject) => {
-    const eventSource = new EventSource(endpointUrl(context, 'events'));
+    const eventSource = new EventSource(endpointUrl(context, 'events', SHOWN_TERMINALS_ONLY));
     const close = () => {
       context.signal.removeEventListener('abort', onAbort);
       eventSource.close();

@@ -36,6 +36,9 @@ export function getRuntimeId(): Promise<string> {
   );
 }
 
+/** This app says which terminal it shows before it reads that terminal's screen, so the computer need not send the others' output. */
+const EVENT_HEADERS = { 'X-Pane-Terminal-Output': 'shown' };
+
 export function createDaemonClient(profile: RemotePaneConnectionProfile): RemoteDaemonClient {
   // A relay computer's requests take its same-network address when one answers, else its direct
   // connection while that path is picked, else the relay.
@@ -46,7 +49,7 @@ export function createDaemonClient(profile: RemotePaneConnectionProfile): Remote
     // The demo's sample computers answer in the app, whichever screen builds the client.
     ...(isDemoProfile(profile)
       ? demoConnection()
-      : { transport: createFetchEventStreamTransport(fetch), fetch }),
+      : { transport: createFetchEventStreamTransport(fetch, EVENT_HEADERS), fetch }),
     runtimeId: getRuntimeId,
     clientLabel: CLIENT_LABEL,
     deviceLabel: DEVICE_LABEL,

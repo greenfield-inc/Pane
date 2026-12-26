@@ -1247,6 +1247,69 @@ describe('PaneRemoteHttpApiServer', () => {
     stream.close();
   });
 
+  describe('terminal output of terminals a client has not said it shows', () => {
+    /** Opens a stream, then says which terminal's output arrives on it; a status event marks the end. */
+    async function openAndRead(headers: Record<string, string>, path = '/events', config = createEnabledRemoteConfig(), token = 'secret-token') {
+      const registry = new PaneCommandRegistry();
+      registry.register('terminal:setVisibility', async () => true);
+      const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(config));
+      activeServers.push(server);
+      await server.start();
+      const stream = await openEventStream(server, token, headers, path);
+      await stream.nextEvent();
+      await stream.nextEvent();
+      const received = async () => {
+        const sink = server.getEventSink();
+        for (const panelId of ['panel-1', 'panel-2']) sink.send('terminal:output', { sessionId: 's1', panelId, output: 'words' });
+        sink.send('panel:agentStatus', { panelId: 'panel-1', state: 'idle' });
+        const panels: string[] = [];
+        for (;;) {
+          const event = decodeBoundary(JSON.parse((await stream.nextEvent()).data.join('\n')), boundary.object({ channel: boundary.string, args: boundary.array(boundary.object({ panelId: boundary.string })) }));
+          if (event.channel !== 'terminal:output') return panels;
+          panels.push(event.args[0].panelId);
+        }
+      };
+      const show = (panelId: string, isVisible: boolean) =>
+        requestJson(server, 'POST', '/invoke', { channel: 'terminal:setVisibility', args: [panelId, isVisible, 'v1'], runtimeId: 'runtime-1' }, token);
+      return { received, show };
+    }
+
+    it.each([
+      ['the phone app', { 'X-Pane-Remote-Runtime-Id': 'runtime-1', 'X-Pane-Terminal-Output': 'shown' }, '/events'],
+      ['the web page', {}, '/events?runtime_id=runtime-1&terminal_output=shown'],
+    ])('never reaches %s, which asks for that as it connects', async (_client, headers, path) => {
+      const { received, show } = await openAndRead(headers, path);
+
+      expect(await received()).toEqual([]);
+      await show('panel-2', true);
+      expect(await received()).toEqual(['panel-2']);
+      await show('panel-2', false);
+      expect(await received()).toEqual([]);
+    });
+
+    it('never reaches the connection a desktop keeps to a saved computer, even while its window shows a terminal there', async () => {
+      const { received, show } = await openAndRead({ 'X-Pane-Remote-Runtime-Id': 'runtime-1', 'X-Pane-Machine-Id': 'book-install' });
+      expect(await received()).toEqual([]);
+      // The window has the same runtime id and a stream of its own.
+      await show('panel-2', true);
+      expect(await received()).toEqual([]);
+    });
+
+    it('still reaches a client from before it could ask', async () => {
+      const { received } = await openAndRead({ 'X-Pane-Remote-Runtime-Id': 'runtime-1' });
+      expect(await received()).toEqual(['panel-1', 'panel-2']);
+    });
+
+    it('still reaches a read-only device that asks, since the host does not note what it shows', async () => {
+      const config = createEnabledRemoteConfig();
+      config.host.clients = [{ ...config.host.clients[0], access: 'read', tokenHash: hashDeviceToken('pane_read_token', 'read') }];
+      const { received, show } = await openAndRead({ 'X-Pane-Remote-Runtime-Id': 'runtime-1', 'X-Pane-Terminal-Output': 'shown' }, '/events', config, 'pane_read_token');
+
+      await show('panel-2', true);
+      expect(await received()).toEqual(['panel-1', 'panel-2']);
+    });
+  });
+
   it('keeps a runtime\'s terminal viewers when its stale stream closes after it reconnected', async () => {
     const clearViewers = vi.spyOn(terminalPanelManager, 'clearVisibilityViewersByPrefix').mockImplementation(() => undefined);
     const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));

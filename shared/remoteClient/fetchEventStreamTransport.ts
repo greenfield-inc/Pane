@@ -21,8 +21,11 @@ import {
  * The client never sets Accept-Encoding. The platform HTTP stack adds it and
  * then inflates the gzip stream itself (browsers, NSURLSession, OkHttp);
  * setting it by hand turns off OkHttp's transparent decompression.
+ *
+ * `eventHeaders` go with `/events` only. A web view must not pass one: a host from before that
+ * header would refuse its CORS preflight.
  */
-export function createFetchEventStreamTransport(streamingFetch: RemoteFetch): RemoteDaemonTransport {
+export function createFetchEventStreamTransport(streamingFetch: RemoteFetch, eventHeaders: Readonly<Record<string, string>> = {}): RemoteDaemonTransport {
   return {
     invokeRequest(context, channel, args) {
       return {
@@ -33,7 +36,7 @@ export function createFetchEventStreamTransport(streamingFetch: RemoteFetch): Re
 
     async openEventStream(context) {
       const response = await streamingFetch(`${context.baseUrl}/events`, {
-        headers: { ...authHeaders(context), Accept: 'text/event-stream' },
+        headers: { ...eventHeaders, ...authHeaders(context), Accept: 'text/event-stream' },
         signal: context.signal,
       });
       await readEventStreamResponse(response, context);
