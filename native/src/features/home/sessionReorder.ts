@@ -1,6 +1,6 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
-import type { OrchestrationSessionListResult } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionListResult, OrchestrationSessionSummary } from '@shared/types/orchestrationSession';
 import { moveWithinOwnPlaces } from '@shared/utils/sessionOrder';
 
 /**
@@ -58,8 +58,8 @@ export async function reorderSessions(
   const { queryClient, queryKey } = cache;
   await queryClient.cancelQueries({ queryKey });
   const listed = new Set(sessionIds);
-  const previous = (queryClient.getQueryData<OrchestrationSessionListResult>(queryKey)?.sessions ?? []).flatMap(session => (listed.has(session.id) ? [session.id] : []));
-  const arrange = (ids: string[]) => queryClient.setQueryData<OrchestrationSessionListResult>(queryKey, list => list && {
+  const previous = (queryClient.getQueryData<OrchestrationSessionListResult<OrchestrationSessionSummary>>(queryKey)?.sessions ?? []).flatMap(session => (listed.has(session.id) ? [session.id] : []));
+  const arrange = (ids: string[]) => queryClient.setQueryData<OrchestrationSessionListResult<OrchestrationSessionSummary>>(queryKey, list => list && {
     ...list,
     sessions: moveWithinOwnPlaces(list.sessions, ids, session => session.id),
   });

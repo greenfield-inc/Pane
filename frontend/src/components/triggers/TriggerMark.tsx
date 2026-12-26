@@ -187,7 +187,7 @@ export function TriggerNext({ trigger, now, className }: { trigger: SessionTrigg
     <p className={cn('text-text-tertiary', className)}>
       {waiting ? <span className="text-text-primary">{waiting}</span>
         : next === null ? 'Paused'
-          : <>Next <span className="font-semibold text-text-primary">{sessionWhenExact(next, now)}</span> {sessionWhenIn(next, now)}</>}
+          : <>Next <span className="font-semibold text-text-primary">{sessionWhenExact(next, now)}</span> {next > now ? sessionWhenIn(next, now) : 'now'}</>}
     </p>
   );
 }

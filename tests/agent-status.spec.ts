@@ -72,7 +72,7 @@ test('sidebar and tabs reconcile status without announcing snapshot completions'
     api.window.isFocused = async () => false;
     window.__statusFixture = {
       setSnapshot: state => { snapshotState = state; },
-      emit: (state, reason = 'fixture') => { for (const listener of statuses) listener({ panelId: 'agent', sessionId: 'Agent pane', state, reason }); },
+      emit: (state, reason = 'fixture', workedVisibly = state === 'idle') => { for (const listener of statuses) listener({ panelId: 'agent', sessionId: 'Agent pane', state, reason, workedVisibly }); },
       remove: () => { for (const listener of deletions) listener({ panelId: 'agent', sessionId: 'Agent pane' }); },
       reconnect: () => { for (const listener of reconnects) listener({ hostChanged: false }); },
       notifications,
@@ -109,6 +109,10 @@ test('sidebar and tabs reconcile status without announcing snapshot completions'
     await expect(sidebarPane.locator('..').locator('[aria-label="Agent idle"]')).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.__statusFixture.notifications)).toEqual([]);
   }
+  // Output alone, as from a plain command or a redraw, is no finish (#1028).
+  await page.evaluate(() => { window.__statusFixture.emit('working'); window.__statusFixture.emit('idle', 'fixture', false); });
+  await expect(sidebarPane.locator('..').locator('[aria-label="Agent idle"]')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__statusFixture.notifications)).toEqual([]);
   await page.evaluate(() => { window.__statusFixture.emit('working'); window.__statusFixture.emit('idle'); });
   await expect(sidebarPane.locator('..').locator('[aria-label="Agent done"]')).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.__statusFixture.notifications)).toEqual(['Codex finished']);

@@ -52,9 +52,13 @@ asks, or only shows it.
 Before it touches anything, Pane checks again, right then:
 
 - It skips a Pane that is pinned, is the one you are looking at, has an agent
-  working or waiting on you, has an open approval, or has uncommitted changes
-  (agent setup folders such as `.claude/` don't count). A WSL Pane is checked
-  inside its distro.
+  working or waiting on you, has an open approval, has text you typed and did
+  not send, or has uncommitted changes (agent setup folders such as `.claude/`
+  don't count). It also skips one that archiving a Pane by hand would ask
+  about: work in a git submodule that is nowhere else, a rebase in progress, or changes
+  in a worktree inside it. A WSL Pane is
+  checked inside its distro. A Pane whose folder is missing counts as finished
+  only when the folder around it is there: on an unplugged drive, Pane can't tell.
 - It skips any folder a running process is working in.
 - It skips an item it cannot check, such as when git or the process list fails,
   and says why.

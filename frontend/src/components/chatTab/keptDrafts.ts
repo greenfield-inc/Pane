@@ -112,15 +112,19 @@ export class KeptDrafts {
   private readonly chats = new WeakMap<ChatTabViewer, KeptChat>();
   private readonly shown = new Map<string, ChatTabViewer>();
   private readonly saved = new Map<string, SavedDraft>();
+  /** Those of `saved` that reached the disk: one no longer there was sent, emptied or closed in another window. */
+  private readonly onDisk = new Set<string>();
   private readonly fileIds = new WeakMap<File, string>();
   private readonly listeners = new Set<() => void>();
   private readonly closing = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Machines forgotten in another window, for as long as this one is open. */
+  private readonly notKept = new Set<string>();
   private opened = false;
   private readonly opening: Promise<void>;
 
   constructor(private readonly storage: DraftStorage, private readonly parts: DraftParts) {
     this.opening = storage.load().then(drafts => {
-      for (const draft of drafts) this.saved.set(draft.key, draft);
+      for (const draft of drafts) { this.saved.set(draft.key, draft); this.onDisk.add(draft.key); }
       this.opened = true;
     });
     this.opening.catch(() => console.warn('[ChatDrafts] Unsent messages can\'t be kept through a restart: this computer\'s storage did not open.'));
@@ -135,6 +139,7 @@ export class KeptDrafts {
 
   /** `viewer` shows the chat at `place`: its saved message goes into its empty box, once per run of Pane. */
   show(viewer: ChatTabViewer, place: DraftPlace): void {
+    if (this.notKept.has(place.machine)) return;
     const key = JSON.stringify([place.machine, place.panelId]);
     const known = this.chats.get(viewer);
     if (known?.key === key && !known.closed) {
@@ -149,7 +154,7 @@ export class KeptDrafts {
     this.chats.set(viewer, chat);
     this.shown.set(key, viewer);
     viewer.onDraftChange = () => this.changed(viewer);
-    // At once when it can be, so the box is never seen empty first.
+    // As soon as it can be, so the box is hardly seen empty first.
     if (this.opened) this.read(viewer, chat);
     else void this.opening.then(() => { if (this.chats.get(viewer) === chat && !chat.closed) this.read(viewer, chat); }, () => undefined);
   }
@@ -172,6 +177,16 @@ export class KeptDrafts {
     chat.waiting = saved?.messages ?? [];
     chat.missing = saved?.missing ?? [];
     chat.stored = new Set(chat.waiting.flatMap(({ attachments }) => attachments).filter(({ path, lost }) => !path && !lost).map(({ id }) => id));
+    if (!this.onDisk.has(chat.key)) { this.askThenRestore(viewer, chat); return; }
+    void this.storage.keys().then(keys => keys.includes(chat.key), () => true).then(still => {
+      if (this.chats.get(viewer) !== chat || chat.closed) return;
+      if (!still) { chat.waiting = []; chat.missing = []; chat.stored.clear(); }
+      this.askThenRestore(viewer, chat);
+    });
+  }
+
+  /** Puts the saved messages back once the host has said which of them it took. */
+  private askThenRestore(viewer: ChatTabViewer, chat: KeptChat): void {
     const sends = chat.waiting.flatMap(({ sending }) => sending ?? []);
     if (!sends.length) { this.restore(viewer, chat); return; }
     this.changed(viewer);
@@ -402,6 +417,20 @@ export class KeptDrafts {
     }
   }
 
+  /**
+   * The person removed `machine` or signed out of it: nothing they typed to its chats stays on this computer,
+   * in another window of this app either. With `keepNoMore`, this window keeps nothing for it from here on.
+   */
+  async machineForgotten(machine: string, keepNoMore = false): Promise<void> {
+    if (keepNoMore) this.notKept.add(machine);
+    // SAFETY: every key is JSON.stringify([machine, panelId]), written above.
+    const of = (key: string) => (JSON.parse(key) as [string, string])[0] === machine;
+    for (const key of new Set([...this.saved.keys(), ...this.shown.keys()])) if (of(key)) this.forget(key);
+    await this.opening.catch(() => undefined);
+    for (const key of [...this.saved.keys()]) if (of(key)) this.forget(key);
+    for (const key of await this.storage.keys().catch(() => [])) if (of(key)) await this.storage.remove(key).catch(() => undefined);
+  }
+
   private forget(key: string): void {
     const viewer = this.shown.get(key);
     const chat = viewer && this.chats.get(viewer);
@@ -495,7 +524,8 @@ export class KeptDrafts {
     this.saved.set(chat.key, draft);
     for (const id of added.keys()) chat.stored.add(id);
     for (const id of removed) chat.stored.delete(id);
-    chat.written = this.storage.save(draft, added, removed).catch(() => {
+    chat.written = this.storage.save(draft, added, removed).then(() => { this.onDisk.add(chat.key); }, () => {
+      this.onDisk.delete(chat.key);
       // Too little room, or a file that can no longer be read: the text is kept without the new files.
       for (const id of added.keys()) { chat.stored.delete(id); chat.refused.add(id); }
       if (added.size && this.chats.get(viewer) === chat) return this.write(viewer, chat);
@@ -505,9 +535,9 @@ export class KeptDrafts {
   }
 }
 
-/** The desktop app's own drafts, read as it starts. The web client and the phone keep none. */
+/** This app's own drafts, read as it starts: the desktop's, or the web app's in its browser. The phone app has its own. */
 export function openKeptDrafts(parts: DraftParts): KeptDrafts | undefined {
-  if (!globalThis.window?.electronAPI || !globalThis.indexedDB) return undefined;
+  if (!globalThis.window || !globalThis.indexedDB) return undefined;
   const drafts = new KeptDrafts(new IndexedDbDrafts(), parts);
   window.addEventListener('pagehide', () => drafts.saveNow());
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') drafts.saveNow(); });

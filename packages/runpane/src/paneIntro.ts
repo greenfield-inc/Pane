@@ -26,7 +26,7 @@ const approvalsConfigSchema = boundary.object({
 /** Approvals (`notify.enabled` in `<pane-dir>/config.json`) is on unless the person turned it off. */
 function approvalsEnabled(paneDir: string): boolean {
   try {
-    const config = decodeBoundary(JSON.parse(fs.readFileSync(path.join(paneDir, 'config.json'), 'utf8')), approvalsConfigSchema);
+    const config = decodeBoundary(JSON.parse(fs.readFileSync(path.join(paneDir, 'config.json'), 'utf8').replace(/^\uFEFF/u, '')), approvalsConfigSchema);
     return config.notify?.enabled !== false;
   } catch {
     return true;

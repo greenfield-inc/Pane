@@ -1,5 +1,5 @@
 import type { NotifySharedState } from '@shared/types/notify';
-import type { OrchestrationSessionListResult, SessionActivity } from '@shared/types/orchestrationSession';
+import { SESSION_LIST_SUMMARY, type OrchestrationSessionListResult, type OrchestrationSessionSummary, type SessionActivity } from '@shared/types/orchestrationSession';
 import type { PanePermissionRequest } from '@shared/types/permissions';
 import type { RunpaneWorkspaceStateResult } from '@shared/types/runpaneOrchestration';
 
@@ -53,7 +53,7 @@ export async function machineSnapshotFrom(read: MachineRead, readOnly: boolean, 
       .then(workspace => agentStatusFromWorkspace(workspace, previous?.statuses)), previous?.statuses),
     optional('permissions', answerUnlessRefused(readOnly, 'permission:getPending', () => read<PanePermissionRequest[]>('permission:getPending')), previous?.permissions),
     optional('notify', answerUnlessRefused(readOnly, 'notify:remote-snapshot', () => read<NotifySharedState>('notify:remote-snapshot')), previous?.notify),
-    optional('sessions', read<OrchestrationSessionListResult>('orchestration-sessions:list').then(list => list.sessions), previous?.sessions),
+    optional('sessions', read<OrchestrationSessionListResult<OrchestrationSessionSummary>>('orchestration-sessions:list', [SESSION_LIST_SUMMARY]).then(list => list.sessions), previous?.sessions),
     // Who is working now is never kept from before: without an answer, rows go by their Panes' statuses.
     read<SessionActivity[]>('orchestration-sessions:activity-list').catch(() => undefined),
   ]);

@@ -59,7 +59,7 @@ export interface ApprovalLineSaid {
 }
 
 const KINDS = ['answer', 'reply', 'comment', 'correction'] as const;
-const LINE = /^(answer|reply|comment|correction): (Q-[0-9]+|"[^\n]*?") → [^\n]*\(by [^\n()]+\)$/u;
+const LINE = /^(answer|reply|comment|correction): (Q-[0-9]+|(?:earlier question )?"[^\n]*?") → [^\n]*\(by [^\n()]+\)$/u;
 // From the first quote to the last is one part: titles can hold `", "`, and splitting there takes exponential time.
 const CLOSED = /^closed: ((?:Q-[0-9]+, )*(?:Q-[0-9]+|"[^\n]*?"(?:, Q-[0-9]+)*)) \(by [^\n()]+\)/u;
 
@@ -91,7 +91,9 @@ function namings(item: NotifyItem): NotifyItem[] {
   const prefix = `${item.machineId}:`;
   const id = item.id.startsWith(prefix) ? item.id.slice(prefix.length) : item.id;
   const titles = new Set([item.title, ...(item.versions ?? []).map(version => version.title)]);
-  return [...titles].map(title => ({ ...item, id, title }));
+  // A line that went out before its question ended has the Q-n, so such a card is known by both.
+  const ended = item.askedEarlier ? [true, undefined] : [undefined];
+  return [...titles].flatMap(title => ended.map(askedEarlier => ({ ...item, id, title, askedEarlier })));
 }
 
 type Spoken = Pick<ApprovalLineSaid, 'lead' | 'words' | 'picked'>;

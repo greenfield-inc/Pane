@@ -333,6 +333,18 @@ describe('setupRemoteHost', () => {
     expect(written.remoteDaemon).toBeDefined();
   });
 
+  it('keeps the settings of a config.json saved with a byte order mark', async () => {
+    const paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-remote-bom-'));
+    const configPath = path.join(paneDir, 'config.json');
+    try {
+      await fs.writeFile(configPath, `\uFEFF${JSON.stringify({ theme: 'folio' })}`);
+      await setupRemoteHost({ paneDir, preferTunnel: 'ssh', installService: false });
+      expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ theme: 'folio', remoteDaemon: expect.anything() });
+    } finally {
+      await fs.rm(paneDir, { recursive: true, force: true });
+    }
+  });
+
   it('selects the next available loopback port when requested', async () => {
     const server = net.createServer();
     await new Promise<void>((resolve, reject) => {

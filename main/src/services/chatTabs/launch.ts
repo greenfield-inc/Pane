@@ -32,6 +32,7 @@ import { profilesOn } from '../agentFarm/profilesFeature';
 import { agentFarmConfigRoot } from '../agentFarm/bundledAgentFarm';
 import { isAgentFarmShimPath } from '../runpaneShim';
 import { withSnapshotEnv } from '../agentFarm/sessionSnapshot';
+import { bringConversation } from '../sessionMove/conversations';
 
 /** API keys a person may set for chat tabs on this machine, kept in the OS secure store. */
 export interface ChatTabSecrets { apiKey(agent: ChatAgent): string | undefined }
@@ -149,7 +150,10 @@ export class AgentChatLauncher implements ChatTabLauncher {
     if (key) for (const name of chat.apiKeyEnv ?? []) env[name] = key;
     if (state.launch.kind === 'profile') {
       if (!this.options.profiles) throw new PaneError('CHAT_PROFILE_UNSUPPORTED', 'This Pane cannot start Agent Farm profiles in chat tabs yet.', 'Start the profile in a terminal tab.');
-      return this.options.profiles.resolve(panel, state, env);
+      const launch = await this.options.profiles.resolve(panel, state, env);
+      // Only here is it known where this profile keeps its conversations.
+      if (state.acpSessionId) await bringConversation(state.agent, state.acpSessionId, state.cwd, launch.command.env).catch(error => console.warn(`[ChatTabs] ${panel.id}'s conversation wasn't brought to its profile's store:`, error));
+      return launch;
     }
     // The CLI is checked in the folder and environment it will run in (#1236).
     await checkAgentCli(state.agent, executable, { cwd: state.cwd, env });

@@ -15,8 +15,7 @@ import type { ProfileSyncStatus } from '../shared/types/profileSync';
  * `profiles list --json`): every listed profile with pins, a profile's cover page and the agents it
  * links to in a tree (inside its parent, its own process, its own launch, a cycle back up), previews
  * (HTML, Markdown with front-matter, YAML) with Edit, Edit details, Restore, SVG photos, and changes
- * made outside Pane. PANE_PROFILES_SHOTS=<dir> also saves a screenshot of each screen, light and
- * dark, for review.
+ * made outside Pane. PANE_PROFILES_SHOTS=<dir> also saves review screenshots beside some checks.
  */
 
 const identity = (description: string, extra = '') => `---\ndescription: ${description}\nharness: claude\nmodel: claude-opus-5-5${extra}\n---\n\n`;
@@ -767,56 +766,6 @@ test('with Profiles off, there is no Profiles row or page, and nothing reads pro
   expect(calls).toEqual([]);
 });
 
-for (const theme of ['light', 'dark']) {
-  test(`screens (${theme})`, async ({ page }) => {
-    test.skip(!shotsDir, 'Set PANE_PROFILES_SHOTS to save the review screenshots.');
-    await openProfilesTab(page, { theme, pins: ['greenfield/orchestrator', 'greenfield/business'] });
-    await shot(page, `page-list-${theme}`);
-    await page.getByTestId('profile-row-greenfield-orchestrator').click();
-    await expect(page.getByTestId('profiles-html-preview')).toBeVisible();
-    await shot(page, `page-cover-custom-${theme}`);
-    await page.getByTestId('profiles-tree-orchestrator/sub:designer').click();
-    await shot(page, `page-tree-subagent-${theme}`);
-    // The agent tree open down to the implementer ↔ reviewer cycle, on the launch link's cover.
-    await page.getByTestId('profiles-tree-orchestrator/sub:implementer').click();
-    await page.getByTestId('profiles-tree-orchestrator/sub:implementer/subagents').click();
-    await page.getByTestId('profiles-tree-orchestrator/sub:implementer/sub:reviewer').click();
-    await page.getByTestId('profiles-tree-orchestrator/sub:implementer/sub:reviewer/subagents').click();
-    await expect(page.getByTestId('profiles-tree-mark-cycle')).toBeVisible();
-    await expect(page.getByTestId('profiles-cover-command')).toBeVisible();
-    await shot(page, `page-tree-links-${theme}`);
-    await page.getByTestId('profiles-tree-orchestrator/sub:implementer/sub:reviewer/sub:implementer').click();
-    await expect(page.getByTestId('profiles-cover-cycle')).toBeVisible();
-    await shot(page, `page-tree-cycle-${theme}`);
-    await page.getByTestId('profiles-tree-orchestrator/sub:designer').click();
-    await page.getByTestId('profiles-file-agents/designer.md').click();
-    await expect(page.getByTestId('profiles-front-matter')).toContainText('ui-mockup');
-    await shot(page, `page-md-preview-${theme}`);
-    await page.getByTestId('profiles-tree-orchestrator/settings').click();
-    await page.getByTestId('profiles-file-profiles/orchestrator.yaml').click();
-    await expect(page.getByTestId('profiles-yaml-preview')).toContainText('variants');
-    await shot(page, `page-yaml-preview-${theme}`);
-    await page.getByTestId('profiles-edit').click();
-    await shot(page, `page-edit-${theme}`);
-    await page.getByTestId('profiles-cancel').click();
-    await openProfile(page, 'greenfield', 'business');
-    await expect(page.getByTestId('profiles-generated-cover')).toBeVisible();
-    await shot(page, `page-cover-generated-${theme}`);
-    await page.getByTestId('profiles-edit-details').click();
-    await shot(page, `page-details-${theme}`);
-    await page.getByTestId('profiles-details-photo-file').setInputFiles({ name: 'avatar.png', mimeType: 'image/png', buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]) });
-    await expect(page.getByTestId('profiles-details-dialog').getByRole('alert')).toBeVisible();
-    await shot(page, `page-details-png-refused-${theme}`);
-    await page.keyboard.press('Escape');
-    await page.getByTestId('profiles-file-agents/business.md').click();
-    await page.getByTestId('profiles-edit').click();
-    await setEditorText(page, '# Support\n\nMy edit, not saved yet.\n');
-    await writeOnDisk(page, 'greenfield', 'agents/business.md', '# Support\n\nAn agent changed this.\n');
-    await expect(page.getByTestId('profiles-disk-changed')).toBeVisible({ timeout: 8000 });
-    await shot(page, `page-disk-changed-${theme}`);
-  });
-}
-
 /** Every panel the renderer created, in order. */
 async function panelCreates(page: Page): Promise<JsonObject[]> {
   // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
@@ -1041,63 +990,3 @@ test('⌘F finds in a previewed file and in Edit, with next and previous (build 
   await page.keyboard.press('Escape');
   await expect(editor).toHaveCount(0);
 });
-
-// PANE_PROFILES_SHOTS=<dir> saves the file viewer after build 8's feedback, light and dark: the Markdown
-// reading column at the chat's text size (and larger, as a bigger text size zooms the window), find in
-// the preview and in Edit, and the open file's folder collapsed.
-for (const theme of ['light', 'dark']) {
-  test(`file viewer screenshots, ${theme}`, async ({ page }) => {
-    test.skip(!shotsDir, 'set PANE_PROFILES_SHOTS to save screenshots');
-    await openProfilesTab(page, { theme });
-    await page.getByTestId('profile-row-greenfield-orchestrator').click();
-    const tree = page.getByRole('tree', { name: 'greenfield/orchestrator files' });
-    await tree.getByTestId('profiles-tree-orchestrator/instructions').click();
-    await tree.getByTestId('profiles-file-instructions/standing-rules.md').click();
-    const preview = page.getByTestId('profiles-markdown-preview');
-    await expect(preview.getByRole('heading', { name: 'Standing rules' })).toBeVisible();
-    await shot(page, `viewer-markdown-${theme}`);
-    await preview.click({ position: { x: 16, y: 4 } });
-    await page.keyboard.press('ControlOrMeta+f');
-    await page.keyboard.type('person');
-    await page.keyboard.press('Enter');
-    await shot(page, `viewer-find-preview-${theme}`);
-    // Build 8 has no find here: the keys reach nothing, or type into its editor below.
-    const closeFind = page.getByRole('button', { name: 'Close find' });
-    if (await closeFind.count()) await closeFind.click();
-    await page.getByTestId('profiles-edit').click();
-    await page.waitForTimeout(1500);
-    await page.keyboard.press(`${await editorMod(page)}+f`);
-    await page.keyboard.type('person');
-    await shot(page, `viewer-find-edit-${theme}`);
-    await page.getByTestId('profiles-cancel').click();
-    const discard = page.getByRole('button', { name: 'Discard', exact: true });
-    if (await discard.count()) await discard.click();
-    await tree.getByTestId('profiles-tree-orchestrator/instructions').click();
-    await shot(page, `viewer-folder-collapsed-${theme}`);
-    await tree.getByTestId('profiles-tree-orchestrator/instructions').click();
-    await page.evaluate(() => { document.documentElement.style.zoom = '1.3'; });
-    await shot(page, `viewer-markdown-larger-${theme}`);
-  });
-}
-
-// PANE_PROFILES_SHOTS=<dir> saves build 9's reading column on a 1920 px window, light and dark: a Markdown
-// file, the profile's cover file and a generated cover. It uses only what build 8 has too, for before/after.
-for (const theme of ['light', 'dark']) {
-  test(`reading column screenshots, ${theme}`, async ({ page }) => {
-    test.skip(!shotsDir, 'set PANE_PROFILES_SHOTS to save screenshots');
-    await openProfilesTab(page, { theme });
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    await page.getByTestId('profile-row-greenfield-orchestrator').click();
-    await expect(page.frameLocator('[data-testid="profiles-html-preview"]').getByRole('heading', { name: 'Greenfield orchestrator' })).toBeVisible();
-    await shot(page, `r5-cover-file-${theme}`);
-    const tree = page.getByRole('tree', { name: 'greenfield/orchestrator files' });
-    await tree.getByTestId('profiles-tree-orchestrator/instructions').click();
-    await tree.getByTestId('profiles-file-instructions/standing-rules.md').click();
-    await expect(page.getByTestId('profiles-markdown-preview').getByRole('heading', { name: 'Standing rules' })).toBeVisible();
-    await shot(page, `r5-markdown-${theme}`);
-    await backToList(page);
-    await page.getByTestId('profile-row-greenfield-business').click();
-    await expect(page.getByTestId('profiles-generated-cover')).toBeVisible();
-    await shot(page, `r5-generated-cover-${theme}`);
-  });
-}

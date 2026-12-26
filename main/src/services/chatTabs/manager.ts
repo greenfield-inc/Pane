@@ -11,6 +11,7 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } fro
 import { readOnlyPaneCaller } from '../../daemon/commandRegistry';
 import { withTimeoutFallback } from '../../utils/withTimeout';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
+import { REMOVED_FROM_QUEUE } from '../../../../shared/chatTabQueue';
 import type { AgentCommand } from './agentProcess';
 import { ChatTabRuntime, chatFailure, isAuthRequired, type RuntimeExit } from './runtime';
 import { ChatTranscript, type TurnMarker } from './transcript';
@@ -122,7 +123,11 @@ interface Tab {
   /** When the agent began a turn of its own. */
   ownTurnStartedAt?: string;
   notice?: string;
+  /** The notice that stays up when the turn of the opening message ends. */
+  noticeAfterOpening?: string;
   published?: AgentState;
+  /** A turn ran since the tab last read idle. Starting the agent reads as working too, and is not one. */
+  worked?: boolean;
   launch?: ResolvedLaunch;
   /** /clear is replacing the agent with a fresh conversation; it has not stopped. */
   clearing?: boolean;
@@ -714,6 +719,7 @@ export class ChatTabManager {
 
   /** Replaces a queued message's text and keeps its images. Its receipt is unchanged, so a retried send of the original still finds it. */
   editQueued(panelId: string, operationId: string, text: string): void {
+    this.refuseDelivering(panelId, operationId);
     const item = this.queued(panelId, operationId);
     const body = item.stored ? this.bodies.read(panelId, operationId) : { text: item.text, images: item.images };
     if (!body) throw new PaneError('CHAT_QUEUED_COPY_MISSING', 'The saved copy of this queued message is missing, so it was not changed.', 'Remove it from the queue and send it again.');
@@ -773,15 +779,21 @@ export class ChatTabManager {
   }
 
   unqueue(panelId: string, operationId: string): void {
-    const state = this.required(panelId);
-    if (!state.queue?.some(item => item.operationId === operationId)) throw new PaneError('CHAT_NOT_QUEUED', 'That message is no longer waiting; it was already sent or removed.', 'Look at the conversation for it.');
+    this.refuseDelivering(panelId, operationId);
+    this.queued(panelId, operationId);
     this.update(panelId, current => ({
       ...current,
       queue: current.queue?.filter(item => item.operationId !== operationId),
-      receipts: current.receipts?.map(receipt => receipt.operationId === operationId ? { ...receipt, state: 'failed', error: 'Removed from the queue before it was sent.' } : receipt),
+      receipts: current.receipts?.map(receipt => receipt.operationId === operationId ? { ...receipt, state: 'failed', error: REMOVED_FROM_QUEUE } : receipt),
     }));
     this.bodies.remove(panelId, operationId);
     this.publish(panelId);
+  }
+
+  /** Send now leaves a message in the queue until the agent answers: by then it may have it, so it can't be taken back or changed. */
+  private refuseDelivering(panelId: string, operationId: string): void {
+    if (this.tabs.get(panelId)?.steering !== operationId) return;
+    throw new PaneError('CHAT_NOT_QUEUED', 'That message is no longer waiting; it is being sent to the agent now.', 'Look at the conversation for it. If it is still in the queue, try again.');
   }
 
   private queued(panelId: string, operationId: string): ChatTabQueuedPrompt {
@@ -1101,8 +1113,11 @@ export class ChatTabManager {
     tab.transcript?.dispose();
     tab.transcript = undefined;
     tab.notice = undefined;
+    tab.noticeAfterOpening = undefined;
     // A new agent process runs none of the old one's tool calls (one that died mid-call never ended them).
     tab.toolsRunning = undefined;
+    // The turn a dead agent left is not finished by the next one's start.
+    tab.worked = undefined;
     const generation = tab.generation;
     // A resume from pause reads as idle while it starts; a crash Restart does not (watch must not see READY early).
     tab.resuming = !!this.required(panelId).paused;
@@ -1229,7 +1244,17 @@ export class ChatTabManager {
         this.queueTranscript(panelId, handed, `${this.name(state.agent)} couldn't continue this Session's conversation after its profile changed, so Pane started a new one.`);
       };
       await open();
-      if (launch.mode) await runtime.setMode(launch.mode);
+      let withoutFullAccess = false;
+      if (launch.mode) {
+        await runtime.setMode(launch.mode).catch(error => {
+          // The person's or their company's agent settings can forbid full access (#1658). The chat goes on
+          // with the agent asking first. Any other mode may be the stricter one, so without it the tab stops.
+          const forbidden = error instanceof PaneError && error.code === 'CHAT_MODE_UNAVAILABLE' && launch.mode === agentConfig(state.agent)?.chat?.fullAccess?.mode;
+          if (!forbidden) throw error;
+          console.log(`[ChatTabs] ${panelId} starts without full access: ${reasonOf(error)}`);
+          withoutFullAccess = true;
+        });
+      }
       await this.applySettings(panelId, runtime);
       await this.applyInitialChoices(panelId, runtime);
       const interrupted = this.required(panelId).turn;
@@ -1245,6 +1270,14 @@ export class ChatTabManager {
       if (tab.run !== generation) return;
       const { notice } = this.required(panelId);
       if (notice) tab.notice = notice;
+      else if (withoutFullAccess) {
+        const mode = arrangeComposerControls(runtime.controls()).mode;
+        const shown = mode?.options.find(option => option.value === mode.currentValue)?.name;
+        tab.notice = `${this.name(state.agent)} doesn't allow full access on this computer, so this chat started ${shown ? `in its "${shown}" mode` : 'without it'}.`;
+        // An opening message's turn starts by itself, so its end must not take the notice away unseen.
+        const { initialInput, initialInputSentAt } = this.required(panelId);
+        if (initialInput && !initialInputSentAt) tab.noticeAfterOpening = tab.notice;
+      }
       tab.held = undefined;
       tab.activeAt = Date.now();
       this.update(panelId, current => ({ ...current, status: 'idle', notice: undefined }));
@@ -1382,7 +1415,8 @@ export class ChatTabManager {
       if (!this.options.store.state(panelId)) return;
       const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason, startedAt, endedAt: new Date().toISOString() });
       if (marker) this.options.send('chat-tab:event', marker);
-      tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : undefined;
+      tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : tab.noticeAfterOpening;
+      tab.noticeAfterOpening = undefined;
       this.update(panelId, current => ({
         ...current, turn: undefined, status: current.status === 'stopped' ? 'stopped' : 'idle',
         receipts: current.receipts?.map(receipt => receipt.operationId === next.operationId ? { ...receipt, state: outcome, error: error?.message } : receipt),
@@ -1640,6 +1674,7 @@ export class ChatTabManager {
     if (agentConfig(view.agent)?.chat?.legacyClients) this.options.send('chat-tab:state', view);
     this.options.onView?.(view);
     const agentState = publishedState(view, tab);
+    if (view.status === 'working') tab.worked = true;
     if (tab.published === agentState) return;
     const previous = tab.published;
     tab.published = agentState;
@@ -1649,8 +1684,9 @@ export class ChatTabManager {
     const event: PanelAgentStatusEvent = {
       panelId, sessionId: panel.sessionId, agentType: state.agent, state: agentState,
       reason: agentState === 'blocked' ? view.problem?.message ?? (view.questions.length ? 'Agent asked a question' : 'Agent asked for approval') : null,
-      workedVisibly: agentState === 'idle' ? previous === 'working' : undefined,
+      workedVisibly: agentState === 'idle' ? previous === 'working' && tab.worked === true : undefined,
     };
+    if (agentState === 'idle') tab.worked = false;
     // A turn that ended: whether it ended with text the person can read (unread Sessions, T-117).
     if (agentState === 'idle' && previous === 'working') event.turnEndedWithText = tab.turnText !== undefined;
     const turnText = event.turnEndedWithText ? tab.turnText : undefined;

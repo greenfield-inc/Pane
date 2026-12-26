@@ -13,7 +13,7 @@ export const LISTENING_PORT_GROUP_ORDER: readonly ListeningPortGroup[] = ['pane-
 /** How often a shown ports list is read again while the host's terminals are quiet. */
 export const PORTS_QUIET_INTERVAL_MS = 60_000;
 
-/** `web` answered an HTTP request when first seen; `tcp` did not, or was not asked (`unprobed`). */
+/** `web` answered an HTTP request; `tcp` did not, or was not sent one (`unprobed`, `unasked`). */
 export type ListeningPortKind = 'web' | 'tcp';
 
 export interface ListeningPort {
@@ -25,6 +25,12 @@ export interface ListeningPort {
   kind: ListeningPortKind;
   /** Set when probes are off or exclude this port: nothing connected to it, so `kind` is `tcp` unchecked. */
   unprobed?: true;
+  /**
+   * `kind` is `tcp` unchecked. Nothing connected to it yet, because Pane did not start its program (a Ports list
+   * on screen or a phone opening it has it checked) or it waits for a sign-in's answer (only a phone opening it
+   * does), or a phone just opened it and it has not answered yet.
+   */
+  unasked?: true;
   /** The Pane whose terminal or agent tab started the process, for `pane-terminal` ports. */
   sessionId?: string;
   paneName?: string;
@@ -64,6 +70,7 @@ const listeningPortsSnapshotSchema: BoundarySchema<ListeningPortsSnapshot> = bou
     group: boundary.enumeration(...LISTENING_PORT_GROUP_ORDER),
     kind: boundary.enumeration('web', 'tcp'),
     unprobed: boundary.optional(boundary.literal(true)),
+    unasked: boundary.optional(boundary.literal(true)),
     sessionId: boundary.optional(boundary.string),
     paneName: boundary.optional(boundary.string),
     phoneUrl: boundary.optional(boundary.string),

@@ -10,7 +10,7 @@ import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
 import { opensInChat } from '@shared/newSession/firstMessageDelivery';
 import { createBlockedReason, recentSessions, sessionCreateInput } from '@shared/newSession/newSession';
 import { filterSessionChoices } from '@shared/newSession/sessionChoices';
-import { nextOrchestrationSessionName, type OrchestrationSessionListResult, type OrchestrationSessionRecord, type SessionRuntimes } from '@shared/types/orchestrationSession';
+import { nextOrchestrationSessionName, type OrchestrationSessionListResult, type OrchestrationSessionSummary, type SessionRuntimes } from '@shared/types/orchestrationSession';
 import type { RemotePaneConnectionProfile, RemotePwaAffordances } from '@shared/types/remoteDaemon';
 import { DEFAULT_SESSION_PROFILE } from '@shared/types/sessionProfile';
 
@@ -57,6 +57,10 @@ export interface NewSessionProps {
   /** A dictation runs: who, where and the pages hold until its words are in. */
   dictating: boolean;
   onDictating: (dictating: boolean) => void;
+  /** New is closing and waits for the dictation's words. */
+  finishing: boolean;
+  /** They are in, or the dictation left a message to read. */
+  onFinished: (message: boolean) => void;
   page: NewPage;
   setPage: (page: NewPage) => void;
   onPickMachine: () => void;
@@ -70,7 +74,7 @@ export interface NewSessionProps {
 }
 
 /** New's Session side: the message is the main thing, who and where sit above it, and the rest is behind Options. */
-export function NewSession({ newKey, machine, block, onRetry, busy, dictating, onDictating, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent, groupId, duo = false }: NewSessionProps) {
+export function NewSession({ newKey, machine, block, onRetry, busy, dictating, onDictating, finishing, onFinished, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent, groupId, duo = false }: NewSessionProps) {
   const queryClient = useQueryClient();
   const send = useMachineCommand();
   const { profile } = machine;
@@ -81,7 +85,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   const [sheet, setSheet] = useState<'to' | 'launch' | 'runtime' | 'model' | null>(null);
   const [imageProblem, setImageProblem] = useState<string>();
 
-  const sessions = useMachineQuery<OrchestrationSessionListResult>(profile, 'orchestration-sessions:list', [], { retry: false });
+  const sessions = useMachineQuery<OrchestrationSessionListResult<OrchestrationSessionSummary>>(profile, 'orchestration-sessions:list', [], { retry: false });
   const affordances = useMachineQuery<RemotePwaAffordances>(profile, 'remote:pwa-affordances', [], { staleTime: 5 * 60_000 });
   const profiles = useMachineQuery<AgentFarmProfileList>(profile, 'chat-tab:profiles', [], { retry: false, staleTime: 60_000 });
   // Pictures and pins only add to what shows: a computer too old to have them leaves initials, its own order and Start pinned off.
@@ -237,7 +241,8 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
         block ? <BlockedNote key="blocked" block={block} onRetry={onRetry} /> : blocked ? <NewNote key="waiting" message={blocked} /> : null,
       ]} action={(
         <NewComposer
-          text={draft.text} onText={text => patch({ text })} onDictated={(insert, send) => dictated(newKey, insert, send)} onDictating={onDictating}
+          text={draft.text} onText={text => patch({ text })} onDictating={onDictating} finishing={finishing} onFinished={onFinished}
+          onDictated={(insert, send) => dictated(newKey, insert, send)}
           images={draft.images} onRemoveImage={key => patch(current => ({ images: current.images.filter(image => image.key !== key) }))}
           readingImages={draft.readingImages}
           onAttach={() => void addImages(pickChatImages)}
@@ -296,7 +301,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
 
 const GROUPS = { agents: 'Agents', profiles: 'Profiles', other: 'Other agents' } as const;
 
-function RecentRow({ session, picture, disabled, onPress }: { session: OrchestrationSessionRecord; picture?: string; disabled: boolean; onPress: () => void }) {
+function RecentRow({ session, picture, disabled, onPress }: { session: OrchestrationSessionSummary; picture?: string; disabled: boolean; onPress: () => void }) {
   const { colors } = useTheme();
   const large = useLargeText();
   const [now] = useState(Date.now);

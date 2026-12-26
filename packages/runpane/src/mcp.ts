@@ -96,8 +96,11 @@ interface McpServerOptions {
   readOnly?: boolean;
 }
 
-/** Toolsets older Panes served. A saved `--toolsets` that names one still starts, and serves nothing for it. */
-const RETIRED_TOOLSETS = ['profiles', 'autopilot'];
+/**
+ * Toolsets older Panes served. A saved `--toolsets` that names one still starts, says so, and serves nothing for it.
+ * Removing a toolset from the contract means adding its name here, or every agent that saved it loses all of Pane's tools.
+ */
+const RETIRED_TOOLSETS = ['profiles', 'autopilot', 'loops'];
 
 /** The tools a `--toolsets` / `--read-only` selection serves. `all` and `read` are built in. */
 function selectTools(tools: readonly McpTool[], options: McpServerOptions, every: readonly McpTool[] = tools): McpTool[] {
@@ -149,6 +152,9 @@ export async function runMcpServer(options: McpServerOptions = {}): Promise<numb
     process.stderr.write(`runpane mcp: ${error instanceof Error ? error.message : String(error)}\n`);
     return 2;
   }
+  const retired = options.toolsets?.filter((name) => RETIRED_TOOLSETS.includes(name)) ?? [];
+  // stderr only: stdout carries the protocol.
+  if (retired.length > 0) process.stderr.write(`runpane mcp: Pane no longer has these toolsets: ${retired.join(', ')}. The others still load. Remove the old names from --toolsets to stop this note.\n`);
   const wire = new StdioServerTransport();
   const handle = serveStdio(createServer, { transport: wire, onerror: (error) => process.stderr.write(`runpane mcp: ${error.message}\n`) });
   const deliver = wire.onmessage;
