@@ -64,13 +64,14 @@ Notifications.addNotificationReceivedListener(notification => {
 async function answerFromAlert(response: Notifications.NotificationResponse): Promise<void> {
   if (response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) return;
   const request = response.notification.request;
-  const key = `${request.identifier}:${response.actionIdentifier}`;
+  const push = parseNotifyPush(request);
+  // By the alert, not its identifier: an alert raised again for the same question replaces the last one under the same identifier.
+  const key = `${push?.eventId ?? request.identifier}:${response.actionIdentifier}`;
   // Stops the same press arriving twice at once; a press that sent nothing frees its key for the next one.
   if (answered.has(key)) return;
   answered.add(key);
   let done = false;
   try {
-    const push = parseNotifyPush(request);
     const command = push && commandForAction(push, response.actionIdentifier, response.userText);
     if (!push || !command) return;
     const profile = (await loadHosts(secureStore).catch(() => null))?.profiles.find(candidate => candidate.id === push.host);
@@ -143,8 +144,6 @@ async function showAndroidAlert(push: NotifyPush): Promise<void> {
   await setup;
   // The host's tag, so a later alert for the same question replaces this one.
   const identifier = push.tag ?? push.notifyId;
-  // The question waits again (an Undo, or a new version): its buttons answer once more.
-  for (const key of answered) if (key.startsWith(`${identifier}:`)) answered.delete(key);
   let categoryIdentifier: string | undefined;
   if (push.ui === 'approve') categoryIdentifier = NOTIFY_CATEGORY.approve;
   if (push.ui === 'ask') categoryIdentifier = NOTIFY_CATEGORY.ask;
@@ -155,6 +154,7 @@ async function showAndroidAlert(push: NotifyPush): Promise<void> {
   }
   // The routing keys again, so a tap or a button finds the question.
   const data: Record<string, string | string[]> = { hostProfileId: push.host, notifyId: push.notifyId, notifyChoices: push.choices };
+  if (push.eventId) data.eventId = push.eventId;
   if (push.ui) data.notifyUi = push.ui;
   if (push.version !== undefined) data.notifyVersion = String(push.version);
   if (push.paneId) data.paneId = push.paneId;
