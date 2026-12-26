@@ -42,6 +42,8 @@ function setup(options: {
   createResult?: PaneCommandValue;
   /** What `panels:resume` reports for a tab: its agent running (the default), a shell, or a prompt it is stopped at. */
   resume?: (panelId: string) => PaneCommandValue;
+  /** What `panels:wait` reports for a chat tab (the default: an idle agent of the tab's kind). */
+  wait?: (panelId: string, condition: string | undefined) => PaneCommandValue;
 } = {}) {
   const registry = new PaneCommandRegistry();
   const created: PaneCommandValue[] = [];
@@ -71,6 +73,10 @@ function setup(options: {
   registry.register('runpane:panels:resume', (request: PaneCommandValue) => {
     const { panelId } = decodeBoundary(request, boundary.object({ panelId: boundary.string }));
     return options.resume?.(panelId) ?? { readiness: { ok: true, state: { running: true, agentType: agentOfTab.get(panelId) } } };
+  });
+  registry.register('runpane:panels:wait', (request: PaneCommandValue) => {
+    const { panelId, condition } = decodeBoundary(request, boundary.object({ panelId: boundary.string, condition: boundary.optional(boundary.string) }));
+    return options.wait?.(panelId, condition) ?? { ok: true, state: { running: true, agentType: agentOfTab.get(panelId), activityStatus: 'idle' } };
   });
   registry.register('runpane:panels:submit', (request: PaneCommandValue) => {
     submitted.push(request);
@@ -322,6 +328,27 @@ describe('pane:// links', () => {
     expect(created).toEqual([]);
   });
 
+  it('delivers a new Session link prompt to its chat tab once the chat agent has started', async () => {
+    const prompt = 'Explain how this project builds';
+    const { open, submitted, errors } = setup({
+      // A chat tab's resume answers without terminal readiness; the link must ask the chat whether it is ready.
+      resume: () => ({
+        ok: true,
+        action: 'already-running',
+        agentType: 'codex',
+        panel: { type: 'chat', running: true, agentType: 'codex' },
+      }),
+      wait: () => ({ ok: true, state: { running: true, agentType: 'codex', activityStatus: 'idle' } }),
+    });
+
+    const result = await open(`pane://new?agent=codex&prompt=${encodeURIComponent(prompt)}`);
+
+    expect(result).toMatchObject({ success: true, data: { opened: { kind: 'new', target: 'new-session', agent: 'codex' } } });
+    await vi.waitFor(() => expect(submitted).toHaveLength(1));
+    expect(submitted[0]).toMatchObject({ panelId: 'session-agent-tab', input: prompt, source: 'user', expectReport: false });
+    expect(errors).toEqual([]);
+  });
+
   it("sends the prompt to a named Session's own agent, whatever agent the link names", async () => {
     const { open, submitted, navigated, confirmed, sessionsCreated } = setup();
 
@@ -345,6 +372,29 @@ describe('pane:// links', () => {
     await open('pane://new?session=Build+fixes&prompt=hi');
 
     await vi.waitFor(() => expect(errors).toEqual([expect.stringContaining(message)]));
+    expect(submitted).toEqual([]);
+  });
+
+  it('reports a stopped chat tab as not running, not stopped at a prompt', async () => {
+    const { open, submitted, errors } = setup({
+      resume: () => ({
+        ok: true,
+        action: 'already-running',
+        agentType: 'claude',
+        panel: { type: 'chat', running: false, agentType: 'claude' },
+      }),
+      wait: () => ({
+        ok: false,
+        stopped: true,
+        blocked: { kind: 'unknown', message: 'Claude exited.' },
+        state: { running: false, agentType: 'claude', activityStatus: 'idle' },
+      }),
+    });
+
+    await open('pane://new?session=legacy-pane-chat&prompt=hi');
+
+    await vi.waitFor(() => expect(errors).toEqual([expect.stringContaining('is not running')]));
+    expect(errors[0]).not.toContain('stopped at a prompt');
     expect(submitted).toEqual([]);
   });
 
