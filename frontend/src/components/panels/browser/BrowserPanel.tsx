@@ -750,6 +750,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   return (
     <div ref={findRootRef} {...zoomKeyFocus} className="flex flex-col h-full bg-bg-primary">
       <BrowserBar
+        shown={isActive}
         address={address}
         placeholder="Enter a URL (e.g. localhost:3000)"
         addressInvalid={urlError !== ''}

@@ -501,7 +501,7 @@ test.describe('the bar', () => {
     await page.keyboard.type('ple');
     await expect(address(page)).toHaveValue('example');
 
-    await address(page).evaluate((input: HTMLInputElement) => input.blur());
+    await page.getByTitle('Refresh').focus();
     await expect(shortAddress(page)).toContainText('example.com');
     await address(page).click();
     await expect(address(page)).toHaveValue(shop);
@@ -541,6 +541,97 @@ test.describe('the bar', () => {
     await expect(page.locator('webview')).toHaveAttribute('src', 'http://localhost:5173');
     await expect(list).toHaveCount(0);
     await expect(page.getByTitle('This page runs in Checkout speed')).toBeVisible();
+  });
+
+  test.describe('the list under the address', () => {
+    const list = (page: Page) => page.getByRole('group', { name: 'Pages to open' });
+    /** The list open, beside a control that keeps focus where it is and a frame that takes it as a <webview> does. */
+    async function openList(page: Page) {
+      await openBrowserPanel(page, shop);
+      await loadConfig(page, 'local');
+      await answerConnectionState(page, 'local');
+      await page.route('https://guest.test/', route => route.fulfill({ contentType: 'text/html', body: '<input aria-label="In the page">' }));
+      await page.evaluate(async () => {
+        const button = document.createElement('button');
+        button.textContent = 'Keeps focus';
+        button.style.cssText = 'position: fixed; right: 0; bottom: 0';
+        button.onmousedown = event => event.preventDefault();
+        button.onclick = () => { button.textContent = 'Pressed'; };
+        const guest = document.createElement('iframe');
+        Object.defineProperty(guest, 'tagName', { value: 'WEBVIEW' });
+        Object.assign(guest, { src: 'https://guest.test/', getWebContentsId: () => 7 });
+        guest.style.cssText = 'position: fixed; left: 0; bottom: 0; height: 100px';
+        document.body.append(button, guest);
+        await new Promise(resolve => { guest.onload = resolve; });
+      });
+      await address(page).click();
+      await expect(list(page)).toBeVisible();
+      return page.frameLocator('iframe').getByLabel('In the page');
+    }
+
+    test('closes on a press that leaves the focus in the field, and the press still counts', async ({ page }) => {
+      await openList(page);
+      await page.getByRole('button', { name: 'Keeps focus' }).click();
+      await expect(page.getByRole('button', { name: 'Pressed' })).toBeVisible();
+      await expect(address(page)).toBeFocused();
+      await expect(list(page)).toHaveCount(0);
+
+      // The field still has the focus: a click, typing or an arrow key opens the list again.
+      await address(page).click();
+      await expect(list(page)).toBeVisible();
+      await page.getByRole('button', { name: 'Pressed' }).click();
+      await page.keyboard.press('ArrowDown');
+      await expect(list(page)).toBeVisible();
+    });
+
+    test('closes on the person\'s press in the page, and stays through an agent\'s', async ({ page }) => {
+      const inPage = await openList(page);
+      await page.keyboard.type('exam');
+      await page.evaluate(() => { window.portsTest.pageKeepsFocus = false; });
+      await inPage.click();
+      await expect(address(page)).toBeFocused();
+      await page.keyboard.type('ple');
+      await expect(address(page)).toHaveValue('example');
+      await expect(list(page)).toBeVisible();
+
+      await page.evaluate(() => { window.portsTest.pageKeepsFocus = true; });
+      await inPage.click();
+      await expect(list(page)).toHaveCount(0);
+      await expect(inPage).toBeFocused();
+
+      // The bar's … menu closes on it too.
+      const more = await openMore(page);
+      await expect(more).toBeVisible();
+      await inPage.click();
+      await expect(more).toHaveCount(0);
+    });
+
+    test('closes when the tab is hidden, and is closed when it is back', async ({ page }) => {
+      await openList(page);
+      await page.evaluate(() => window.portsTest.showTab(false));
+      await expect(list(page)).toHaveCount(0);
+      await page.evaluate(() => window.portsTest.showTab(true));
+      await expect(shortAddress(page)).toBeVisible();
+      await expect(list(page)).toHaveCount(0);
+    });
+
+    test('stays closed when the window or Pane gives the field its focus back', async ({ page }) => {
+      await openList(page);
+      await page.keyboard.press('Escape');
+      // The window goes behind another and comes back, then a find bar hands focus back as it closes.
+      await address(page).evaluate((input: HTMLInputElement) => { input.blur(); input.focus(); });
+      await expect(address(page)).toBeFocused();
+      await expect(list(page)).toHaveCount(0);
+      await page.getByTitle('Refresh').focus();
+      await address(page).evaluate((input: HTMLInputElement) => input.focus());
+      await expect(address(page)).toBeFocused();
+      await expect(list(page)).toHaveCount(0);
+
+      // Typing starts over with a new address.
+      await page.keyboard.type('exam');
+      await expect(address(page)).toHaveValue('exam');
+      await expect(list(page)).toBeVisible();
+    });
   });
 
   test('lists another computer\'s pages, and opens only the ones forwarded here', async ({ page }) => {
