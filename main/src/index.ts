@@ -200,7 +200,7 @@ import { PaneError, paneErrorText } from '../../shared/paneError';
 import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
-import { hardenWebviewPreferences } from './services/webviewPreferences';
+import { hardenWebviewPreferences, limitPagePermissions } from './services/webviewPreferences';
 import { keepOwnPage, OWN_WINDOW_PREFERENCES, withoutQueryOrHash } from './services/ownWindow';
 import { approvalPagePreferences, confineApprovalPage, isApprovalPageWebview } from './services/approvalPageRules';
 import { approvalPageSession, registerApprovalPageIpc } from './services/approvalPageSession';
@@ -232,7 +232,7 @@ let appearanceConfigSyncRegistered = false;
 
 // Track partitions that already have the localhost header-stripping hook registered,
 // so we don't add duplicate listeners when multiple webviews share the same partition.
-const registeredPartitions = new Set<string>();
+const preparedPageSessions = new WeakSet<Electron.Session>();
 
 // Module-level shutdown guard to prevent multiple shutdown attempts
 let shutdownInProgress = false;
@@ -1018,18 +1018,15 @@ async function createWindow() {
     // Apply the same localhost header-stripping to the webview's session/partition.
     // Without this, webview partitions don't inherit the defaultSession's onHeadersReceived
     // hook, so localhost apps that send X-Frame-Options headers would be blocked.
-    // Only register once per partition to avoid duplicate listeners accumulating.
+    // Only register once per session to avoid duplicate listeners accumulating.
+    // The approval pages' session keeps the rules it was made with: it refuses everything.
     const wvSession = wvContents.session;
-    const partitionKey = wvSession.storagePath ?? 'default';
-    if (wvSession !== session.defaultSession && !registeredPartitions.has(partitionKey)) {
-      registeredPartitions.add(partitionKey);
-      // A page asking the OS to open an app link (zoommtg:, slack:) waits for the person's OK in its
-      // tab (appLinks.ts). Every other permission keeps Electron's default, which grants it.
-      wvSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-        if (permission !== 'openExternal') return callback(true);
-        callback(false);
+    if (wvSession !== session.defaultSession && wvSession !== approvalPageSession() && !preparedPageSessions.has(wvSession)) {
+      preparedPageSessions.add(wvSession);
+      // A page asking the OS to open an app link (zoommtg:, slack:) waits for the person's OK in its tab (appLinks.ts).
+      limitPagePermissions(wvSession, (url, contents) => {
         const context = contents ? webviewContextMap.get(contents.id) : undefined;
-        if (context && 'externalURL' in details && details.externalURL) offerAppLink(details.externalURL, context.panelId, sendTabNotice);
+        if (context) offerAppLink(url, context.panelId, sendTabNotice);
       });
       wvSession.webRequest.onHeadersReceived(
         { urls: [

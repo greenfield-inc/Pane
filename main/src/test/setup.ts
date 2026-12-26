@@ -136,6 +136,8 @@ export const BrowserWindow = Object.assign(vi.fn(), { getAllWindows: vi.fn(() =>
 
 export const webContents = { fromId: vi.fn() };
 
+export const session = { fromPartition: vi.fn(() => ({ setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() })) };
+
 export const WebContentsView = vi.fn();
 
 export const nativeTheme = {
