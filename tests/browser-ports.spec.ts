@@ -40,6 +40,8 @@ async function openMore(page: Page) {
 async function openAllPorts(page: Page): Promise<void> {
   await (await openMore(page)).getByRole('menuitem', { name: 'Ports' }).click();
 }
+/** Rows take a press once the list has stopped changing. */
+const settled = (page: Page) => page.waitForTimeout(300);
 const address = (page: Page) => page.getByRole('textbox', { name: 'Address' });
 /** The short address over the resting field. */
 const shortAddress = (page: Page) => page.getByTestId('browser-address');
@@ -501,7 +503,7 @@ test.describe('the bar', () => {
     await page.keyboard.type('ple');
     await expect(address(page)).toHaveValue('example');
 
-    await address(page).evaluate((input: HTMLInputElement) => input.blur());
+    await page.getByTitle('Refresh').focus();
     await expect(shortAddress(page)).toContainText('example.com');
     await address(page).click();
     await expect(address(page)).toHaveValue(shop);
@@ -537,10 +539,192 @@ test.describe('the bar', () => {
 
     await answerPortsList(page, paneApp);
     await address(page).click();
+    await settled(page);
     await list.getByRole('button', { name: 'localhost:5173' }).click();
+    // Reads still waiting from closing "All ports" and opening the list again, then the check before the page opens.
+    for (let read = 0; read < 3; read += 1) await answerPortsList(page, paneApp);
     await expect(page.locator('webview')).toHaveAttribute('src', 'http://localhost:5173');
     await expect(list).toHaveCount(0);
     await expect(page.getByTitle('This page runs in Checkout speed')).toBeVisible();
+  });
+
+  test.describe('the list under the address', () => {
+    const list = (page: Page) => page.getByRole('group', { name: 'Pages to open' });
+    /** The list open, beside a control that keeps focus where it is and a frame that takes it as a <webview> does. */
+    async function openList(page: Page) {
+      await openBrowserPanel(page, shop);
+      await loadConfig(page, 'local');
+      await answerConnectionState(page, 'local');
+      await page.route('https://guest.test/', route => route.fulfill({ contentType: 'text/html', body: '<input aria-label="In the page">' }));
+      await page.evaluate(async () => {
+        const button = document.createElement('button');
+        button.textContent = 'Keeps focus';
+        button.style.cssText = 'position: fixed; right: 0; bottom: 0';
+        button.onmousedown = event => event.preventDefault();
+        button.onclick = () => { button.textContent = 'Pressed'; };
+        const guest = document.createElement('iframe');
+        Object.defineProperty(guest, 'tagName', { value: 'WEBVIEW' });
+        Object.assign(guest, { src: 'https://guest.test/', getWebContentsId: () => 7 });
+        guest.style.cssText = 'position: fixed; left: 0; bottom: 0; height: 100px';
+        document.body.append(button, guest);
+        await new Promise(resolve => { guest.onload = resolve; });
+      });
+      await address(page).click();
+      await expect(list(page)).toBeVisible();
+      return page.frameLocator('iframe').getByLabel('In the page');
+    }
+
+    test('closes on a press that leaves the focus in the field, and the press still counts', async ({ page }) => {
+      await openList(page);
+      await page.getByRole('button', { name: 'Keeps focus' }).click();
+      await expect(page.getByRole('button', { name: 'Pressed' })).toBeVisible();
+      await expect(address(page)).toBeFocused();
+      await expect(list(page)).toHaveCount(0);
+
+      // The field still has the focus: a click, typing or an arrow key opens the list again.
+      await address(page).click();
+      await expect(list(page)).toBeVisible();
+      await page.getByRole('button', { name: 'Pressed' }).click();
+      await page.keyboard.press('ArrowDown');
+      await expect(list(page)).toBeVisible();
+    });
+
+    test('closes on the person\'s press in the page, and stays through an agent\'s', async ({ page }) => {
+      const inPage = await openList(page);
+      await page.keyboard.type('exam');
+      await page.evaluate(() => { window.portsTest.pageKeepsFocus = false; });
+      await inPage.click();
+      await expect(address(page)).toBeFocused();
+      await page.keyboard.type('ple');
+      await expect(address(page)).toHaveValue('example');
+      await expect(list(page)).toBeVisible();
+
+      await page.evaluate(() => { window.portsTest.pageKeepsFocus = true; });
+      await inPage.click();
+      await expect(list(page)).toHaveCount(0);
+      await expect(inPage).toBeFocused();
+
+      // The bar's … menu closes on it too.
+      const more = await openMore(page);
+      await expect(more).toBeVisible();
+      await inPage.click();
+      await expect(more).toHaveCount(0);
+    });
+
+    test('closes when the tab is hidden, and is closed when it is back', async ({ page }) => {
+      await openList(page);
+      await page.evaluate(() => window.portsTest.showTab(false));
+      await expect(list(page)).toHaveCount(0);
+      await page.evaluate(() => window.portsTest.showTab(true));
+      await expect(shortAddress(page)).toBeVisible();
+      await expect(list(page)).toHaveCount(0);
+    });
+
+    test('stays closed when the window or Pane gives the field its focus back', async ({ page }) => {
+      await openList(page);
+      await page.keyboard.press('Escape');
+      // The window goes behind another and comes back, then a find bar hands focus back as it closes.
+      await address(page).evaluate((input: HTMLInputElement) => { input.blur(); input.focus(); });
+      await expect(address(page)).toBeFocused();
+      await expect(list(page)).toHaveCount(0);
+      await page.getByTitle('Refresh').focus();
+      await address(page).evaluate((input: HTMLInputElement) => input.focus());
+      await expect(address(page)).toBeFocused();
+      await expect(list(page)).toHaveCount(0);
+
+      // Typing starts over with a new address.
+      await page.keyboard.type('exam');
+      await expect(address(page)).toHaveValue('exam');
+      await expect(list(page)).toBeVisible();
+    });
+  });
+
+  test.describe('a page is not lost to a port', () => {
+    const doc = 'file:///repo/docs/plan.html';
+    const list = (page: Page) => page.getByRole('group', { name: 'Pages to open' });
+    const webview = (page: Page) => page.locator('webview');
+    const refused = { isMainFrame: true, errorCode: -102, errorDescription: 'ERR_CONNECTION_REFUSED' };
+    async function openDoc(page: Page, url = doc) {
+      await openBrowserPanel(page, url);
+      await loadConfig(page, 'local');
+      await answerConnectionState(page, 'local');
+      await answerPortsList(page, paneApp);
+      await guestEvent(page, 'did-navigate', url);
+    }
+
+    test('a second press that lands on a row just shown under it opens nothing', async ({ page }) => {
+      await openDoc(page);
+      await address(page).click();
+      await answerPortsList(page, paneApp);
+      const all = list(page).getByRole('button', { name: 'All ports on this computer' });
+      await settled(page);
+      // A row takes the place of the one pressed, as in a double click on "All ports".
+      await all.evaluate((button: HTMLButtonElement) => {
+        const press = (target: Element) => {
+          target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+        };
+        press(button);
+        const next = new MutationObserver(() => {
+          const row = document.querySelector('[title="Open localhost:3000"]');
+          if (!row || document.body.contains(button)) return;
+          next.disconnect();
+          press(row);
+        });
+        next.observe(document.body, { subtree: true, childList: true });
+      });
+      await answerPortsList(page, paneApp);
+      await answerPortsList(page, paneApp);
+      await expect(list(page).getByText('postgres')).toBeVisible();
+      await page.waitForTimeout(300);
+      await expect(webview(page)).toHaveAttribute('src', doc);
+
+      // Once it has settled, a press on the row counts.
+      await page.getByTitle('Open localhost:3000').click();
+      await answerPortsList(page, paneApp);
+      await expect(webview(page)).toHaveAttribute('src', 'http://localhost:3000');
+    });
+
+    test('Enter held on "All ports" does not open the row it moves to', async ({ page }) => {
+      await openDoc(page);
+      await address(page).click();
+      await answerPortsList(page, paneApp);
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.down('Enter');
+      await expect(page.getByTitle('Open localhost:3000')).toBeFocused();
+      await page.keyboard.down('Enter');
+      await page.keyboard.up('Enter');
+      await expect(list(page).getByText('postgres')).toBeVisible();
+    });
+
+    test('a port that stopped since the list was read leaves the page, and says so', async ({ page }) => {
+      await openDoc(page);
+      await address(page).click();
+      await answerPortsList(page, paneApp);
+      await settled(page);
+      await list(page).getByRole('button', { name: 'localhost:3000' }).click();
+      await answerPortsList(page, { ...paneApp, ports: paneApp.ports.filter(port => port.port !== 3000) });
+      await expect(page.getByText('Nothing is listening on port 3000 any more.')).toBeVisible();
+      await expect(webview(page)).toHaveAttribute('src', doc);
+    });
+
+    for (const [kind, loaded, name] of [['file', doc, 'plan.html in repo/docs'], ['web page', shop, 'example.com/shop/spring-sale?ref=newsletter']]) {
+      test(`a ${kind} replaced by a page that fails to load is offered again, and stays the saved one`, async ({ page }) => {
+        await openDoc(page, loaded);
+        await address(page).fill('localhost:49579');
+        await page.keyboard.press('Enter');
+        await expect(webview(page)).toHaveAttribute('src', 'http://localhost:49579');
+        await guestEvent(page, 'did-fail-load', 'http://localhost:49579/', { fields: refused });
+        const saved = () => page.evaluate(() => window.portsTest.savedPages);
+        await expect.poll(saved).toEqual([loaded]);
+
+        await page.getByRole('button', { name: `Go back to ${name}` }).click();
+        await expect(webview(page)).toHaveAttribute('src', loaded);
+        await guestEvent(page, 'did-navigate', loaded);
+        await expect(page.getByText('Unable to load this page')).toHaveCount(0);
+        await expect(shortAddress(page)).toHaveText(name);
+      });
+    }
   });
 
   test('lists another computer\'s pages, and opens only the ones forwarded here', async ({ page }) => {
@@ -555,7 +739,9 @@ test.describe('the bar', () => {
     const list = page.getByRole('group', { name: 'Pages to open' });
     await expect(list.getByRole('button')).toHaveText(['localhost:3000Spring sale banner', 'All ports on devbox']);
     await expect(list.getByTitle("This computer can't open port 5173 on devbox")).toBeVisible();
+    await settled(page);
     await list.getByRole('button', { name: 'localhost:3000' }).click();
+    await answerPortsList(page, remote);
     await expect(page.locator('webview')).toHaveAttribute('src', 'http://localhost:3001/');
     await expect(page.getByTitle("This page runs on devbox, reached through Pane's connection")).toHaveText('on devbox');
   });

@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronRight, Globe, Plug } from 'lucide-react';
 import type { ListeningPortsSnapshot } from '../../../../../shared/types/listeningPorts';
 import { loopbackPortOf } from '../../../../../shared/utils/browserUrl';
 import { useGlassExit } from '../../../hooks/useGlassExit';
+import { PAGE_KEPT_FOCUS_EVENT } from '../../../services/pageFocusGuard';
 import { cn } from '../../../utils/cn';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../ui/Skeleton';
 import { PortsList, portOpens } from './PortsList';
@@ -23,6 +24,8 @@ export interface PagePorts {
 }
 
 interface AddressFieldProps {
+  /** The tab is on screen. */
+  shown: boolean;
   /** The page's whole address; empty while the tab has no page. */
   address: string;
   placeholder: string;
@@ -40,17 +43,40 @@ interface AddressFieldProps {
 /** Below this the list takes the bar's width instead of the field's. */
 const LIST_MIN_WIDTH = 300;
 
+/** How long a list stays as it is before a press on it counts: past its fade in, and a double click's second press. */
+const SETTLE_MS = 250;
+
+/**
+ * Handlers for a list whose rows replace the page: only a press that starts on it once it has settled
+ * counts. `layout` changes whenever its rows appear, move or go.
+ */
+function useMeantPress(layout: string) {
+  const changedAt = useRef(0);
+  const meant = useRef(false);
+  useLayoutEffect(() => { changedAt.current = performance.now(); }, [layout]);
+  return {
+    onPointerDownCapture: () => { meant.current = performance.now() - changedAt.current >= SETTLE_MS; },
+    // A key's click has no detail.
+    onClickCapture: (event: MouseEvent) => { if (event.detail > 0 && !meant.current) event.stopPropagation(); },
+    // Enter still held from the step before.
+    onKeyDownCapture: (event: KeyboardEvent) => { if (event.repeat && event.key === 'Enter') event.preventDefault(); },
+  };
+}
+
+const rowsOf = (ports?: PagePorts) => ports?.snapshot?.ports.map(port => `${port.port}${port.kind}`).join() ?? '';
+
 /** The Ports list one step into a menu: it takes the focus of the row that opened it. */
 export function PortsStep({ ports, address }: { ports: PagePorts; address: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { (ref.current?.querySelector('button') ?? ref.current)?.focus(); }, []);
   const { onListed } = ports;
+  const meantPress = useMeantPress(rowsOf(ports));
   useEffect(() => {
     onListed(true);
     return () => onListed(false);
   }, [onListed]);
   return (
-    <div ref={ref} tabIndex={-1} aria-label={`Listening ports on ${ports.where}`} role="group" className="focus:outline-none">
+    <div ref={ref} {...meantPress} tabIndex={-1} aria-label={`Listening ports on ${ports.where}`} role="group" className="focus:outline-none">
       <PortsList snapshot={ports.snapshot} currentPort={loopbackPortOf(address)} canOpen={ports.canOpen} onOpen={ports.onOpen} />
     </div>
   );
@@ -61,9 +87,11 @@ export function PortsStep({ ports, address }: { ports: PagePorts; address: strin
  * selected, over a list of the pages running in Panes. The input is always there and holds the whole
  * address; at rest only its text is hidden, under the short one.
  */
-export function AddressField({ address, placeholder, invalid, onNavigate, onEdit, runsOn, ports, onListOpen }: AddressFieldProps) {
+export function AddressField({ shown, address, placeholder, invalid, onNavigate, onEdit, runsOn, ports, onListOpen }: AddressFieldProps) {
   const [editing, setEditing] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
+  /** Times focus came to the page's address without opening the list. */
+  const [arrivals, setArrivals] = useState(0);
   const [allPorts, setAllPorts] = useState(false);
   const fieldRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -72,6 +100,8 @@ export function AddressField({ address, placeholder, invalid, onNavigate, onEdit
   // A tab with no page lists the ports in its page area.
   const listOpen = editing && ports !== undefined && address !== '';
   const list = useGlassExit(listOpen, listRef);
+  const meantPress = useMeantPress(`${listOpen} ${Object.values(place).join()} ${rowsOf(ports)}`);
+  if (editing && !shown) setEditing(false);
   const resting = !editing && address !== '';
 
   const edit = () => {
@@ -91,6 +121,26 @@ export function AddressField({ address, placeholder, invalid, onNavigate, onEdit
     inputRef.current?.select();
     if (inputRef.current) inputRef.current.scrollLeft = 0;
     // oxlint-disable-next-line react/exhaustive-deps -- selects once as editing starts, not when the text is cleared later
+  }, [editing]);
+
+  // Typing replaces the address, though it isn't shown whole yet.
+  useLayoutEffect(() => {
+    if (arrivals > 0) inputRef.current?.select();
+  }, [arrivals]);
+
+  // A press can leave focus in the field (a tab, a drag area), and one in the page reaches only the page.
+  useEffect(() => {
+    if (!editing) return;
+    const close = () => setEditing(false);
+    const onPress = (event: PointerEvent) => {
+      if (event.target instanceof Node && !fieldRef.current?.contains(event.target) && !listRef.current?.contains(event.target)) close();
+    };
+    document.addEventListener('pointerdown', onPress, true);
+    window.addEventListener(PAGE_KEPT_FOCUS_EVENT, close);
+    return () => {
+      document.removeEventListener('pointerdown', onPress, true);
+      window.removeEventListener(PAGE_KEPT_FOCUS_EVENT, close);
+    };
   }, [editing]);
 
   const onListOpenRef = useRef(onListOpen);
@@ -124,15 +174,16 @@ export function AddressField({ address, placeholder, invalid, onNavigate, onEdit
 
   const onFocus = (event: FocusEvent) => {
     if (editing || event.target !== inputRef.current) return;
-    // Focus given back after a page took it (pageFocusGuard) comes from nowhere: the typing goes on.
+    // Focus alone opens no list: the window or Pane may be giving it back. From nowhere, the typing goes on.
     if (event.relatedTarget !== null) setTyped(null);
-    edit();
+    else if (typed !== null) return;
+    setArrivals(count => count + 1);
   };
   const onBlur = (event: FocusEvent) => {
-    // The window lost focus, not the field.
-    if (event.target === document.activeElement) return;
     const to = event.relatedTarget;
-    if (to instanceof Node && (fieldRef.current?.contains(to) || listRef.current?.contains(to))) return;
+    // To nothing Pane can see: the window lost focus, or a page took it and pageFocusGuard says whether it keeps it.
+    if (!(to instanceof Element) || to.tagName === 'WEBVIEW') return;
+    if (fieldRef.current?.contains(to) || listRef.current?.contains(to)) return;
     setEditing(false);
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -154,7 +205,8 @@ export function AddressField({ address, placeholder, invalid, onNavigate, onEdit
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (onNavigate(typed ?? address)) finish();
+    // At rest the field shows the page's address, not text left from before.
+    if (onNavigate((editing ? typed : null) ?? address)) finish();
   };
   const openPort = (port: number) => {
     finish();
@@ -220,6 +272,7 @@ export function AddressField({ address, placeholder, invalid, onNavigate, onEdit
       {list.shown && ports && createPortal(
         <div
           ref={listRef}
+          {...meantPress}
           data-state={list.closing ? 'closed' : 'open'}
           aria-hidden={list.closing || undefined}
           inert={list.closing}

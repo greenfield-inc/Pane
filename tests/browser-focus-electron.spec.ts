@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { evaluateInMain, isolatedPane, launchIsolated, runpane, type IsolatedPane } from './isolatedPane';
 
 // An agent driving a browser tab in a split never takes the person's typing: whatever the agent
@@ -412,6 +413,71 @@ test('an agent driving a browser tab beside the person never takes their typing 
     await shot(page, 'j8-agent-edits-its-page');
     await expect.soft(chat).toHaveValue(draft);
     await expect.soft(chat).toBeFocused();
+
+    // J9: the list under the address stays while the agent clicks in the page and the person types,
+    // closes on the person's own press in the page, and stays closed when the window comes back.
+    const address = page.locator(`[data-browser-page="${second.tab}"]`).getByRole('textbox', { name: 'Address' });
+    const list = page.getByRole('group', { name: 'Pages to open' });
+    await address.click();
+    await expect(list).toBeVisible();
+    const typedAddress = await typesWhile(app, 'myaddress', async () => {
+      await browser(pane, agent, 'click', [...shown, '--ref', refIn(form, 'textbox "Name"')]);
+    });
+    await page.waitForTimeout(300);
+    await expect.soft(address).toHaveValue(typedAddress);
+    await expect.soft(list).toBeVisible();
+    await page.waitForTimeout(1_000);
+    await evaluateInMain(app, ({ webContents }, start) => {
+      const guest = webContents.getAllWebContents().find(contents => contents.getType() === 'webview' && contents.getURL().startsWith(start))!;
+      guest.sendInputEvent({ type: 'mouseDown', x: 300, y: 200, button: 'left', clickCount: 1 });
+      guest.sendInputEvent({ type: 'mouseUp', x: 300, y: 200, button: 'left', clickCount: 1 });
+    }, origin.replace('127.0.0.1', 'localhost'));
+    await expect.soft(list).toHaveCount(0);
+    expect.soft(await focused(page)).toMatch(/^WEBVIEW/);
+    await shot(page, 'j9-person-pressed-in-page');
+
+    await address.click();
+    await expect.soft(list).toBeVisible();
+    await page.keyboard.press('Escape');
+    await evaluateInMain(app, async ({ BrowserWindow }) => {
+      const own = BrowserWindow.getAllWindows().find(candidate => candidate.isVisible() && !candidate.webContents.getURL().includes('notify.html'));
+      const other = new BrowserWindow({ width: 300, height: 200, show: false });
+      other.showInactive();
+      if (process.platform !== 'darwin') other.focus();
+      await new Promise(resolve => setTimeout(resolve, 300));
+      if (process.platform !== 'darwin') own?.focus();
+      other.destroy();
+    });
+    await page.waitForTimeout(500);
+    await expect.soft(list).toHaveCount(0);
+
+    // J10: a file replaced by an address where nothing listens comes back with Back, and with "Go back to".
+    const closed = await serve();
+    await new Promise(resolve => closed.server.close(resolve));
+    const doc = path.join(repo, 'plan.html');
+    writeFileSync(doc, '<!doctype html><title>Plan</title>The plan');
+    const docUrl = pathToFileURL(doc).href;
+    const tabPage = page.locator(`[data-browser-page="${second.tab}"]`);
+    const goBackTo = tabPage.getByRole('button', { name: 'Go back to plan.html' });
+    // Agents can't read a file page, so main does.
+    const shownDoc = () => evaluateInMain(app, ({ webContents }, url) => webContents.getAllWebContents()
+      .find(contents => contents.getType() === 'webview' && contents.getURL() === url)?.executeJavaScript('document.body.innerText'), docUrl);
+    const goTo = async (url: string) => { await address.click(); await address.fill(url); await page.keyboard.press('Enter'); };
+    await goTo(docUrl);
+    await expect.poll(shownDoc).toBe('The plan');
+    // The tab saves the pages it reaches 2 s later; each step runs past that.
+    await page.waitForTimeout(3_000);
+    for (const back of [tabPage.getByTitle('Back', { exact: true }), goBackTo]) {
+      await goTo(`${closed.origin}/`);
+      await expect(goBackTo).toBeVisible();
+      await page.waitForTimeout(3_000);
+      await shot(page, 'j10-failed-load');
+      await back.click();
+      await page.waitForTimeout(3_000);
+      await expect.soft(address).toHaveValue(docUrl);
+      expect.soft(await shownDoc()).toBe('The plan');
+      await expect.soft(goBackTo).toHaveCount(0);
+    }
   } finally {
     for (const child of waiting) child.kill();
     await app.close().catch(() => undefined);

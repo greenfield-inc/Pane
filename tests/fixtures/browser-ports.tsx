@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import BrowserPanel from '../../frontend/src/components/panels/browser/BrowserPanel';
 import { StreamedBrowserPanel } from '../../frontend/src/components/panels/browser/stream/StreamedBrowserPanel';
+import { installPageFocusGuard } from '../../frontend/src/services/pageFocusGuard';
 import type { ToolPanel } from '../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../shared/types/listeningPorts';
 import type { RemotePaneConnectionState } from '../../shared/types/remoteDaemon';
@@ -61,6 +62,12 @@ export interface PortsTest {
   viewedLive: number;
   /** Files the editor was asked to open. */
   openedInEditor: string[];
+  /** The page addresses the tab saved, in order. */
+  savedPages: string[];
+  /** Main's answer when a page took focus: false when an agent's click moved it there. */
+  pageKeepsFocus: boolean;
+  /** Shows the tab, or hides it as BrowserLayer does when another tab is in front. */
+  showTab(shown: boolean): void;
   /** Whether the panel listens for this event on this `<webview>` now. */
   listensTo(webview: Element, type: string): boolean;
 }
@@ -118,6 +125,9 @@ const portsTest: PortsTest = {
   sentToHost: [],
   viewedLive: 0,
   openedInEditor: [],
+  savedPages: [],
+  pageKeepsFocus: true,
+  showTab: shown => render(shown),
   listensTo: (webview, type) => (webviewListeners.get(webview)?.get(type) ?? 0) > 0,
 };
 
@@ -128,6 +138,12 @@ const hostView: BrowserTabView = { version: 1, url, title: 'Shop', loading: fals
 
 Object.assign(window, {
   portsTest,
+  electron: {
+    invoke: async (channel: string, _panelId: string, update: { state: { customState: { currentUrl: string } } }) => {
+      if (channel === 'panels:update') portsTest.savedPages.push(update.state.customState.currentUrl);
+      return { success: true };
+    },
+  },
   electronAPI: {
     openExternal: async (target: string) => {
       portsTest.openedExternally.push(target);
@@ -148,6 +164,7 @@ Object.assign(window, {
         if (portsTest.devToolsRejection !== null) return Promise.reject(new Error(portsTest.devToolsRejection));
         return Promise.resolve(portsTest.devToolsError === null ? { success: true } : { success: false, error: portsTest.devToolsError });
       }
+      if (channel === 'browser-panel:page-took-focus') return Promise.resolve({ keep: portsTest.pageKeepsFocus });
       if (channel === 'browser-panel:resize-devtools') {
         // SAFETY: the panel sends the view's bounds second.
         portsTest.devToolsWidth = (args[1] as { width: number }).width;
@@ -197,6 +214,13 @@ const panel: ToolPanel = {
 };
 // SAFETY: the panel reads only where its Pane's worktree is.
 useSessionStore.setState({ sessions: [{ id: 'session-1', worktreePath: '/repo' } as Session] });
-createRoot(document.getElementById('root')!).render(params.has('live')
-  ? <StreamedBrowserPanel panel={panel} isActive ownCopy={() => null} hostOnly />
-  : <BrowserPanel panel={panel} isActive onViewLive={params.has('offersLive') ? () => { portsTest.viewedLive += 1; } : undefined} />);
+installPageFocusGuard();
+const root = createRoot(document.getElementById('root')!);
+const render = (shown: boolean) => root.render(
+  <div className="h-full" inert={!shown}>
+    {params.has('live')
+      ? <StreamedBrowserPanel panel={panel} isActive={shown} ownCopy={() => null} hostOnly />
+      : <BrowserPanel panel={panel} isActive={shown} onViewLive={params.has('offersLive') ? () => { portsTest.viewedLive += 1; } : undefined} />}
+  </div>,
+);
+render(true);
