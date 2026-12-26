@@ -62,6 +62,37 @@ it('counts commits relative to a literal dollar-bearing branch', async () => {
   expect(status).toMatchObject({ ahead: 1, totalCommits: 1, commitAdditions: 1, commitFilesChanged: 1 });
 }, gitSteps(15));
 
+it('lists the commits since a literal comparison branch, with their line counts', async () => {
+  const base = 'base$PANE_AUDIT_LITERAL;branch&literal';
+  git('branch', base);
+  writeFileSync(join(directory, 'change.txt'), 'one line\n');
+  git('add', '.');
+  git('commit', '-m', 'One change');
+  const runner = new CommandRunner({ path: directory });
+  const diffs = new GitDiffManager();
+  expect(await diffs.getCommitHistory(directory, 50, base, runner))
+    .toMatchObject([{ message: 'One change', stats: { additions: 1, deletions: 0, filesChanged: 1 } }]);
+  expect(await diffs.getGraphCommitHistory(directory, 'main', 50, base, runner))
+    .toMatchObject([{ message: 'One change', branch: 'main', additions: 1, filesChanged: 1 }]);
+}, gitSteps(14));
+
+it('counts commits against a branch whose name looks like a git option', async () => {
+  const base = '--output=written';
+  git('update-ref', `refs/heads/${base}`, 'HEAD');
+  git('commit', '--allow-empty', '-m', 'One change');
+  expect(await fastGetAheadBehind(directory, base)).toEqual({ ahead: 1, behind: 0 });
+  expect(existsSync(join(directory, 'written...HEAD'))).toBe(false);
+}, gitSteps(12));
+
+// The reader is the machine's own `cat` and `wc`, which Windows has only with Git's tools on the PATH.
+it.skipIf(process.platform === 'win32' && !process.env.PATH?.split(';').some(folder => folder && existsSync(join(folder, 'cat.exe'))))('reads a new file whose name a shell would expand', async () => {
+  const name = '%OS% $HOME $(echo expanded).txt';
+  writeFileSync(join(directory, name), 'one\ntwo\n');
+  const diff = await new GitDiffManager().captureWorkingDirectoryDiff(directory, new CommandRunner({ path: directory }));
+  expect(diff.diff).toContain('+two');
+  expect(diff).toMatchObject({ changedFiles: [name], stats: { additions: 2, filesChanged: 1 } });
+}, gitSteps(12));
+
 it('creates a worktree from a non-origin remote without inheriting its upstream', async () => {
   git('remote', 'add', 'upstream', directory);
   git('update-ref', 'refs/remotes/upstream/main', 'HEAD');
