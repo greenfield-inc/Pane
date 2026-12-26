@@ -380,6 +380,8 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain('run runpane notify --update <id|Q-n>; never post a second card');
     expect(agents).toContain('Withdraw a stale card with runpane notify --close <id|Q-n>.');
     expect(agents).toContain('If notify returns unavailable because Approvals is off, ask in this tab.');
+    expect(agents).not.toContain('--took');
+    expect(agents).not.toContain('Pane keeps no approvals');
     // How the lines read and why a card outlives its command are in the guide the file names.
     const guide = (await fs.readFile(path.join(__dirname, 'paneChatBundle', 'skills', 'pane-orchestration', 'SKILL.md'), 'utf8')).replace(/\s+/g, ' ');
     for (const moved of [
