@@ -3,6 +3,7 @@ import { type PaneCloudAsk, type PaneCloudChange, type PaneCloudState } from '..
 import type { SessionGroup } from '../../../shared/types/sessionGroups';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { AskToSave, refusalError } from '../utils/askToSave';
+import { reportActionFailure } from './errorStore';
 import type { IPCResponse } from '../utils/api';
 
 /** A Session that was saved to `organization` until just now. */
@@ -13,7 +14,7 @@ export type PaneCloudQuestion =
   | { kind: 'stopped'; sessions: StoppedSession[] };
 
 /** What starts the saving, for the dialog's words. */
-export type SaveAction = { is: 'move' } | { is: 'delete-group'; group: string } | { is: 'rule'; group: string | null } | { is: 'project' };
+export type SaveAction = { is: 'move' } | { is: 'delete-group'; group: string } | { is: 'rule'; group: string | null } | { is: 'project' } | { is: 'start' };
 
 interface PaneCloudStore {
   /** Null until read, and on a computer whose Pane has no Pane Cloud. */
@@ -22,12 +23,16 @@ interface PaneCloudStore {
   load: (refresh?: boolean) => Promise<void>;
 }
 
-export const usePaneCloudStore = create<PaneCloudStore>(set => ({
+export const usePaneCloudStore = create<PaneCloudStore>((set, get) => ({
   cloud: null,
   question: null,
   load: async refresh => {
     const response = await window.electronAPI?.paneCloud?.state(refresh).catch(() => undefined);
-    set({ cloud: response?.success && response.data ? response.data : null });
+    const cloud = response?.success && response.data ? response.data : null;
+    set({ cloud });
+    if (get().question) return;
+    if (cloud?.ask?.fresh) void askToStart(cloud.ask);
+    else if (cloud?.stopped?.length) offerToDelete(cloud.stopped);
   },
 }));
 
@@ -48,6 +53,12 @@ export function askToSave(ask: PaneCloudAsk, what: SaveAction): Promise<boolean>
   return new Promise(resolve => {
     usePaneCloudStore.setState({ question: { kind: 'save', ask, what, answer: yes => { usePaneCloudStore.setState({ question: null }); resolve(yes); } } });
   });
+}
+
+/** Lists the Sessions here that the rules save and nobody said yes to yet; none is sent before. */
+export async function askToStart({ organization, sessions }: NonNullable<PaneCloudState['ask']>): Promise<void> {
+  const yes = await askToSave({ organization, sessions: sessions.map(session => session.name) }, { is: 'start' });
+  await reportActionFailure('Your answer wasn’t kept', window.electronAPI?.paneCloud?.change({ kind: 'answer', organization, sessions: sessions.map(session => session.id), yes }, yes));
 }
 
 /** Offers to delete what was saved of Sessions that just stopped being saved. */

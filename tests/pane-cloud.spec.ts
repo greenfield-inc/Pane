@@ -56,7 +56,12 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}) {
       paneCloud: {
         state: () => ok(cloud),
         change: (change: PaneCloudChange, confirmed: boolean) => {
-          if (change.kind === 'project') return ok([]);
+          if (change.kind === 'answer') {
+            calls.push(`${change.yes ? 'yes' : 'no'} ${change.sessions.join()} ${change.organization}`);
+            cloud = { ...cloud, ask: change.yes || !cloud.ask ? undefined : { ...cloud.ask, fresh: false } };
+          }
+          if (change.kind === 'keep') { calls.push(`keep ${change.sessions.join()}`); cloud = { ...cloud, stopped: [] }; }
+          if (change.kind !== 'rule') { changed(); return ok([]); }
           const members = sessions.filter(one => (one.groupId ?? null) === change.group);
           if (change.to && !confirmed) return ask(members.map(one => one.name));
           calls.push(`rule ${change.group} ${change.to}`);
@@ -121,6 +126,30 @@ test('moving a Session out happens at once, then offers to delete what was saved
   await dialog.getByRole('button', { name: 'Delete what was saved' }).click();
   await expect(dialog).toBeHidden();
   expect(await calls(page)).toEqual(['move pay personal', 'delete pay acme']);
+});
+
+test('Sessions a rule from another computer would save are listed first, once, and Settings keeps the way back', async ({ page }) => {
+  await openCloud(page, { ask: { organization: 'acme', sessions: [{ id: 'cards', name: 'Holiday card photos' }, { id: 'trip', name: 'Plan the trip (archived)' }], fresh: true } });
+  const dialog = page.getByRole('dialog', { name: 'Save 2 Sessions to Acme?' });
+  await expect(dialog.getByRole('listitem')).toHaveText(['Holiday card photos', 'Plan the trip (archived)']);
+  await expect(dialog).toContainText('Nothing is sent before you say yes.');
+  await dialog.getByRole('button', { name: 'Not now' }).click();
+  await expect.poll(() => calls(page)).toEqual(['no cards,trip acme']);
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.getByRole('button', { name: /^Privacy/ }).click();
+  await page.getByRole('button', { name: 'Review' }).click();
+  await dialog.getByRole('button', { name: 'Save to Acme' }).click();
+  await expect.poll(() => calls(page)).toEqual(['no cards,trip acme', 'yes cards,trip acme']);
+  await expect(page.getByRole('button', { name: 'Review' })).toHaveCount(0);
+});
+
+test('a Session that a never-saved project took out offers to delete what was sent', async ({ page }) => {
+  await openCloud(page, { stopped: [{ id: 'chart', name: 'Chart export', organization: 'acme' }] });
+  const dialog = page.getByRole('dialog', { name: '“Chart export” is no longer saved to Acme' });
+  await dialog.getByRole('button', { name: 'Keep it' }).click();
+  await expect.poll(() => calls(page)).toEqual(['keep chart']);
+  await expect(dialog).toBeHidden();
 });
 
 test('a group’s page says its rule, and changing it lists the Sessions that start being saved', async ({ page }) => {

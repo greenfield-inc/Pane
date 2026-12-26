@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Copy } from 'lucide-react';
 import { organizationLabel } from '../../../../../shared/types/paneCloud';
-import { cloudAnswer, usePaneCloudStore } from '../../../stores/paneCloudStore';
+import { askToStart, cloudAnswer, usePaneCloudStore } from '../../../stores/paneCloudStore';
 import { reportActionFailure } from '../../../stores/errorStore';
 import { ipcErrorMessage } from '../../../utils/ipcErrorMessage';
 import { copyTerminalText } from '../../../utils/terminalClipboard';
@@ -23,7 +23,7 @@ export function PaneCloudSettings({ persistence }: { persistence: SettingsPersis
   useEffect(() => { void usePaneCloudStore.getState().load(true); }, []);
   if (!cloud?.on) return null;
 
-  const { signedIn, signIn } = cloud;
+  const { signedIn, signIn, ask } = cloud;
   const run = async (action: () => Promise<void>) => {
     setError(null);
     try { await action(); } catch (cause) { setError(ipcErrorMessage(cause, 'Pane did not say why.')); }
@@ -69,6 +69,11 @@ export function PaneCloudSettings({ persistence }: { persistence: SettingsPersis
       <SettingRow settingId="pane-cloud-default" label="Sessions in no group" description="A group has its own rule, on its page. New groups start with this one.">
         <SaveRuleMenu group={null} to={cloud.noGroup} className="text-sm text-text-secondary" />
       </SettingRow>
+      {ask && (
+        <SettingRow settingId="pane-cloud-ask" label="Waiting for your yes" description={`Your rules save ${ask.sessions.length === 1 ? 'a Session' : `${ask.sessions.length} Sessions`} on this computer to ${organizationLabel(ask.organization)}. Nothing of ${ask.sessions.length === 1 ? 'it' : 'them'} is sent until you say yes.`}>
+          <Button type="button" variant="secondary" size="sm" onClick={() => void askToStart(ask)}>Review</Button>
+        </SettingRow>
+      )}
     </SettingsSection>
   );
 }

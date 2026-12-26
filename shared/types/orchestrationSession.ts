@@ -9,7 +9,7 @@ import type { AgentChatConfigOption } from './agentChat';
 import type { RunpanePaneArchiveBlockCode } from './runpaneOrchestration';
 import { boundary, decodeOptionalBoundary, type JsonObject } from '../validation/boundaryDecoder';
 import type { SessionAgentProfile } from './agentFarmProfiles';
-import type { PaneCloudMark } from './paneCloud';
+import type { CloudArrival, PaneCloudMark } from './paneCloud';
 import type { SessionTrigger, SessionTriggerSent } from './sessionTrigger';
 import type { AccountChoices } from './agentAccounts';
 
@@ -141,6 +141,8 @@ export interface OrchestrationSessionRecord {
   promotedFrom?: { paneId: string; panelId: string };
   /** Set while the Session moves to or from another machine, and on the source once it moved. */
   move?: SessionMoveMark;
+  /** Set once it moved here: whether Pane Cloud may save it, as the computer it left said. */
+  cloudArrival?: CloudArrival;
   id: string;
   name: string;
   /** The name is the default one; the Session agent renames it once (see sessionWorkspace.ts). */

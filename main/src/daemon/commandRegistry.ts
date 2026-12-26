@@ -63,6 +63,15 @@ export function ownerDevicePaneCaller(): boolean {
   return remoteInvocation.getStore()?.owner === 'own';
 }
 
+/**
+ * Whether a person acts in Pane's own window, here or on another computer proved to be the owner's:
+ * not an agent, `runpane` (it comes over the control socket, whose calls carry a signal), a phone or a teammate.
+ */
+export function ownersWindowCaller(): boolean {
+  if (paneCommandCaller()) return false;
+  return isRemotePaneCommand() ? ownerDevicePaneCaller() : paneCommandSignal() === undefined;
+}
+
 /** Whether a remote caller has the owner's Tailscale login, which proves nothing while a saved computer is turned off. */
 export function ownerLoginOffPaneCaller(): boolean {
   return remoteInvocation.getStore()?.owner === 'login-off';

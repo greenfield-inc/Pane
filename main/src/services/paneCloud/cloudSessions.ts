@@ -1,4 +1,4 @@
-import { ruleOf, type PaneCloudMark } from '../../../../shared/types/paneCloud';
+import { ruleOf, saveRuleSchema, type CloudArrival, type PaneCloudMark, type SaveRule } from '../../../../shared/types/paneCloud';
 import type { SessionGroup } from '../../../../shared/types/sessionGroups';
 import { boundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
 
@@ -39,8 +39,12 @@ export interface CloudSession {
   directory: string;
   startedAt: string;
   archived: boolean;
-  /** It runs on another computer now. */
+  /** It runs on another computer now, or is still arriving from one. */
   moved: boolean;
+  /** Set once it moved here. */
+  arrival?: CloudArrival;
+  /** Made from a conversation that was there before it. */
+  promoted?: boolean;
   wsl: boolean;
   panes: CloudPane[];
 }
@@ -75,12 +79,24 @@ export interface RememberedSession {
   /** Panes on other computers: whether their project there is never saved. */
   remote: Record<string, boolean>;
   endedAt?: string;
+  /** Conversations and launches of Panes that left. While this Session isn't saved, no other one sends them. */
+  left?: string[];
+  /** Pane Cloud didn't watch it from its start, so tabs closed before are unknown. */
+  earlier?: true;
+  /** What the person said about saving it to `organization` from this computer. Nothing is sent without a yes. */
+  answer?: { organization: string; yes: boolean };
+  /** Saved there until a Pane in a never-saved project joined: Pane offers to delete it. */
+  offer?: string;
 }
 const rememberedSession: BoundarySchema<RememberedSession> = boundary.object({
   agents: boundary.array(rememberedAgent),
   projects: boundary.array(rememberedProject),
   remote: boundary.record(boundary.boolean),
   endedAt: boundary.optional(boundary.string),
+  left: boundary.optional(boundary.array(boundary.string)),
+  earlier: boundary.optional(boundary.literal(true)),
+  answer: boundary.optional(boundary.object({ organization: boundary.string, yes: boundary.boolean })),
+  offer: boundary.optional(boundary.string),
 });
 
 export interface CloudMemory {
@@ -89,12 +105,18 @@ export interface CloudMemory {
   sessions: Record<string, RememberedSession>;
   /** `organization/session` deleted at the service from here, which Agent Farm must be asked to save again. */
   deleted: string[];
+  /** Rules the person said yes to on this computer: they count for Sessions started here later. */
+  rules?: SaveRule[];
+  /** Conversations and launches of a Session that also ran in a tab of no Session. */
+  outside?: string[];
 }
 export const memorySchema: BoundarySchema<CloudMemory> = boundary.object({
   version: boundary.literal(1),
   neverProjects: boundary.array(rememberedProject),
   sessions: boundary.record(rememberedSession),
   deleted: boundary.array(boundary.string),
+  rules: boundary.optional(boundary.array(saveRuleSchema)),
+  outside: boundary.optional(boundary.array(boundary.string)),
 });
 
 export const emptyMemory = (): CloudMemory => ({ version: 1, neverProjects: [], sessions: {}, deleted: [] });
@@ -107,7 +129,9 @@ export function isNever(memory: Pick<CloudMemory, 'neverProjects'>, project: { i
 
 const add = <Value>(values: readonly Value[], value: Value | undefined): Value[] => value === undefined || values.includes(value) ? [...values] : [...values, value];
 
-function belongs(session: CloudSession, tab: { paneId: string; panelId: string }): boolean {
+export const idsOf = (agent: Pick<RememberedAgent, 'launches' | 'conversations'>): string[] => [...agent.launches, ...agent.conversations];
+
+export function belongs(session: CloudSession, tab: { paneId: string; panelId: string }): boolean {
   return session.panes.some(pane => pane.paneId === tab.paneId && !pane.computer && (pane.panelIds.length === 0 || pane.panelIds.includes(tab.panelId)));
 }
 
@@ -116,7 +140,9 @@ export function remember(before: RememberedSession | undefined, session: CloudSe
   const known = before ?? emptySession();
   const open = new Set(tabs.map(tab => tab.panelId));
   // A closed tab stays while its Pane does. One that left with its Pane is no longer this Session's.
-  const agents = known.agents.filter(agent => session.panes.some(pane => pane.paneId === agent.paneId) && (!open.has(agent.panelId) || belongs(session, agent)));
+  const stays = (agent: RememberedAgent) => session.panes.some(pane => pane.paneId === agent.paneId) && (!open.has(agent.panelId) || belongs(session, agent));
+  const agents = known.agents.filter(stays);
+  const left = known.agents.filter(agent => !stays(agent)).flatMap(idsOf);
   for (const tab of tabs) {
     if (!belongs(session, tab)) continue;
     const index = agents.findIndex(agent => agent.panelId === tab.panelId);
@@ -127,7 +153,7 @@ export function remember(before: RememberedSession | undefined, session: CloudSe
   }
   const projects = [...known.projects];
   for (const { project } of session.panes) if (project && !projects.some(item => item.id === project.id && item.path === project.path)) projects.push(project);
-  return { ...known, agents, projects };
+  return { ...known, agents, projects, ...(left.length > 0 && { left: [...new Set([...known.left ?? [], ...left])] }) };
 }
 
 /** Agent Farm sends nothing for an id outside this, so Pane says so instead. */
@@ -136,11 +162,20 @@ const SENDABLE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export type Decision =
   | { save: string; missing: string[] }
   /** Its group saves to `organization`, but it is left out. `held`: only until Pane knows more. */
-  | { save: null; organization: string; reason: string; held?: true }
+  | { save: null; organization: string; reason: string; held?: true; /** Only the person's yes is missing. */ ask?: 'unanswered' | 'no' }
   | { save: null; organization?: undefined };
 
 /** A Session's id at the service. Pane's own ids start and end with underscores, which Agent Farm doesn't take. */
 export const cloudId = (sessionId: string): string => sessionId.replace(/^_+|_+$/g, '');
+
+/** Why a Session is never saved, whatever its group says. */
+export function neverReason(session: CloudSession, memory: CloudMemory): string | undefined {
+  const known = memory.sessions[session.id] ?? emptySession();
+  const never = [...session.panes.flatMap(pane => pane.project ?? []), ...known.projects].find(project => isNever(memory, project));
+  if (never) return `it has a Pane in ${never.name}, which is never saved to Pane Cloud`;
+  if (Object.values(known.remote).includes(true)) return 'it has a Pane on another computer in a project that is never saved to Pane Cloud';
+  return session.arrival?.may === 'never' ? 'on the computer it came from it had a Pane in a project that is never saved to Pane Cloud' : undefined;
+}
 
 /** Whether a Session is saved, and where. */
 export function decide(session: CloudSession, groups: ReadonlyArray<Pick<SessionGroup, 'id' | 'deleted' | 'save'>>, memory: CloudMemory): Decision {
@@ -148,16 +183,19 @@ export function decide(session: CloudSession, groups: ReadonlyArray<Pick<Session
   if (!organization || session.moved) return { save: null };
   const known = memory.sessions[session.id] ?? emptySession();
   const out = (reason: string): Decision => ({ save: null, organization, reason });
-  const never = [...session.panes.flatMap(pane => pane.project ?? []), ...known.projects].find(project => isNever(memory, project));
-  if (never) return out(`it has a Pane in ${never.name}, which is never saved to Pane Cloud`);
-  if (Object.values(known.remote).includes(true)) return out('it has a Pane on another computer in a project that is never saved to Pane Cloud');
+  const never = neverReason(session, memory);
+  if (never) return out(never);
+  if (session.arrival?.may === 'unknown') return out('it came from a computer whose Pane couldn’t say whether it may be saved');
   if (session.wsl) return out('Sessions that run in WSL can’t be saved yet');
   if (!SENDABLE_ID.test(cloudId(session.id))) return out('this Session can’t be saved');
+  if (known.answer?.organization !== organization) return { save: null, organization, held: true, ask: 'unanswered', reason: 'you haven’t said yes to saving it from this computer. Review it under Settings › Privacy' };
+  if (!known.answer.yes) return { save: null, organization, ask: 'no', reason: 'you said no on this computer. Change it under Settings › Privacy' };
   const unread = session.panes.find(pane => pane.computer && known.remote[pane.paneId] === undefined);
   if (unread) return { save: null, organization, held: true, reason: `Pane has to reach ${unread.computer} first, to check whether its project there may be saved` };
   const missing = [
     ...known.agents.filter(agent => !agent.readable).map(agent => agent.name),
     ...session.panes.flatMap(pane => pane.computer ? [`what runs on ${pane.computer}`] : []),
+    ...known.earlier ? [session.arrival ? 'tabs closed before it moved here' : 'tabs closed before Pane Cloud was on'] : [],
   ];
   return { save: organization, missing: [...new Set(missing)] };
 }
@@ -174,18 +212,19 @@ export interface HistoryEntry {
 }
 
 /**
- * A saved Session as `session-history.json` lists it. `openElsewhere`: conversations and launches on
- * screen in a tab outside this Session, whose words from now on aren't this Session's.
+ * A saved Session as `session-history.json` lists it. `elsewhere`: conversations and launches on
+ * screen in a tab outside this Session, or remembered for a Session that isn't saved there: their words aren't this Session's to send.
  */
 export function historyEntry(session: CloudSession, organization: string, known: RememberedSession | undefined, options: {
   computer: string;
-  openElsewhere: ReadonlySet<string>;
+  elsewhere: ReadonlySet<string>;
   transcriptOf: (conversation: string) => string | undefined;
 }): HistoryEntry {
   const agents = (known?.agents ?? []).flatMap(({ kind, name, readable, launches, conversations }) => {
     if (!readable) return [];
-    const own = launches.filter(launch => !options.openElsewhere.has(launch));
-    const transcripts = conversations.filter(id => !options.openElsewhere.has(id)).flatMap(id => options.transcriptOf(id) ?? []);
+    // A launch can lead Agent Farm to any conversation of its tab, so one held back holds them all.
+    const own = conversations.some(id => options.elsewhere.has(id)) ? [] : launches.filter(launch => !options.elsewhere.has(launch));
+    const transcripts = conversations.filter(id => !options.elsewhere.has(id)).flatMap(id => options.transcriptOf(id) ?? []);
     const base = { kind, name: name.trim() || 'Agent' };
     const listed: HistoryEntry['agents'] = own.map(launch => ({ ...base, launch }));
     if (transcripts.length === 0) return listed;
@@ -220,7 +259,7 @@ export const sentSchema: BoundarySchema<Sent> = boundary.object({
 
 /** The Session's mark; undefined when its group doesn't save. */
 export function markOf(decision: Decision, known: RememberedSession | undefined, sent: Sent | undefined, problem: string | undefined, unfound: readonly string[] = []): PaneCloudMark | undefined {
-  if (decision.save === null) return decision.organization ? { organization: decision.organization, state: decision.held ? 'waiting' : 'off', reason: decision.reason } : undefined;
+  if (decision.save === null) return decision.organization ? { organization: decision.organization, state: decision.held ? 'waiting' : 'off', reason: decision.ask === 'unanswered' && problem ? problem : decision.reason } : undefined;
   const organization = decision.save;
   const leftOut = (sent?.left_out ?? []).map(launch => known?.agents.find(agent => agent.launches.includes(launch))?.name ?? 'an agent');
   const missing = [...new Set([...decision.missing, ...leftOut, ...unfound])];

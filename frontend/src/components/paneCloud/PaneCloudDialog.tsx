@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { organizationLabel } from '../../../../shared/types/paneCloud';
-import { cloudAnswer, usePaneCloudStore, type PaneCloudQuestion } from '../../stores/paneCloudStore';
+import { changeCloud, cloudAnswer, usePaneCloudStore, type PaneCloudQuestion } from '../../stores/paneCloudStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { commandOnMachine } from '../../utils/machineRowActions';
 import { Button } from '../ui/Button';
@@ -41,12 +41,13 @@ function SaveQuestion({ question: { ask, what, answer } }: { question: Of<'save'
         {names.length > 0 && ' Everything said before is included.'}
       </p>
       {names.length === 1 && what.is === 'rule' && <p className={TEXT}>This starts with “{names[0]}”.</p>}
-      {names.length > 1 && <p className={TEXT}>These start being saved now:</p>}
+      {names.length > 1 && <p className={TEXT}>These start being saved{names.some(name => name.endsWith(' (archived)')) ? ', archived ones once restored' : ' now'}:</p>}
       <Names names={names} />
-      {what.is === 'rule' && <p className={TEXT}>It also counts for Sessions you start {group ? 'here' : 'in no group'} later, archived ones you restore, and your other computers with Pane Cloud on.</p>}
+      {what.is === 'rule' && <p className={TEXT}>It also counts for Sessions you start {group ? 'here' : 'in no group'} later. Your other computers with Pane Cloud on ask you before they save theirs.</p>}
       {what.is === 'delete-group' && <p className={TEXT}>Without {what.group} they are in no group, and those are saved to {to}.</p>}
+      {what.is === 'start' && <p className={TEXT}>Your rules save {names.length === 1 ? 'it' : 'them'} from this computer. Nothing is sent before you say yes. To leave one out, choose Not now and move it to a group that isn’t saved.</p>}
       <div className="mt-5 flex justify-end gap-2">
-        <Button ref={cancel} type="button" variant="ghost" onClick={() => answer(false)}>Cancel</Button>
+        <Button ref={cancel} type="button" variant="ghost" onClick={() => answer(false)}>{what.is === 'start' ? 'Not now' : 'Cancel'}</Button>
         <Button type="button" onClick={() => answer(true)}>{what.is === 'move' ? 'Move and save' : what.is === 'delete-group' ? 'Delete group and save' : `Save to ${to}`}</Button>
       </div>
     </Modal>
@@ -62,6 +63,12 @@ function StoppedNote({ question: { sessions } }: { question: Of<'stopped'> }) {
   const names = left.map(session => session.name);
   const title = `${which(names)} ${names.length === 1 ? 'is' : 'are'} no longer saved to ${to}`;
   const close = () => usePaneCloudStore.setState({ question: null });
+  const keepIt = () => {
+    close();
+    const here = left.filter(session => !session.machineId).map(session => session.id);
+    // Pane offers it again if this doesn't arrive.
+    void changeCloud({ kind: 'keep', sessions: here }, false).catch(() => undefined);
+  };
   const deleteSaved = async () => {
     setBusy(true);
     setError(null);
@@ -77,14 +84,14 @@ function StoppedNote({ question: { sessions } }: { question: Of<'stopped'> }) {
     setBusy(false);
   };
   return (
-    <Modal isOpen onClose={close} className="max-w-[460px] p-6" showCloseButton={false} ariaLabel={title} initialFocusRef={keep}>
+    <Modal isOpen onClose={keepIt} className="max-w-[460px] p-6" showCloseButton={false} ariaLabel={title} initialFocusRef={keep}>
       <h2 aria-hidden="true" className="text-[16px] font-semibold text-text-primary">{title}</h2>
       <p className={TEXT}>What was saved until now stays there, and everyone in {to} can still read it. You can delete it for everyone.</p>
       <Names names={names} />
       {error && <p role="alert" className="mt-2 text-[14px] text-status-error">{error}</p>}
       <div className="mt-5 flex justify-end gap-2">
         <Button type="button" variant="danger" loading={busy} loadingText="Deleting…" onClick={() => void deleteSaved()}>Delete what was saved</Button>
-        <Button ref={keep} type="button" variant="secondary" disabled={busy} onClick={close}>Keep it</Button>
+        <Button ref={keep} type="button" variant="secondary" disabled={busy} onClick={keepIt}>Keep it</Button>
       </div>
     </Modal>
   );

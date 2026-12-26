@@ -1,5 +1,5 @@
 import type { IpcMain } from 'electron';
-import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
+import { ownersWindowCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -33,7 +33,7 @@ const applySchema = boundary.object({ groups: boundary.array(sessionGroupSchema)
  * Session Groups' channels (docs/SESSIONS.md, "Session Groups"), for the desktop, the phone, runpane
  * and the other computers' sync. Each answers `{ success, data }` or `{ success: false, error }`.
  */
-export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServices, commandRegistry: PaneCommandRegistry, cloud: () => Pick<PaneCloud, 'ruleForNewGroup' | 'refuseUnaskedMove' | 'refuseUnaskedDelete'> | undefined = paneCloud): void {
+export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServices, commandRegistry: PaneCommandRegistry, cloud: () => Pick<PaneCloud, 'ruleForNewGroup' | 'refuseUnaskedMove' | 'refuseUnaskedDelete' | 'answer'> | undefined = paneCloud): void {
   const store = sessionGroupStore(getAppDirectory());
   store.on('changed', () => getPaneEventSink().send(SESSION_GROUPS_CHANGED_EVENT));
   // Turning the switch on or off shows or hides the groups on paired phones too.
@@ -63,10 +63,11 @@ export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServ
   register(SESSION_GROUP_CHANNELS.update, (selector, value) => store.update(decodeBoundary(selector, selectorSchema).group, normalizeInput(decodeBoundary(value, sessionGroupInputSchema))));
   register(SESSION_GROUP_CHANNELS.delete, async selector => {
     const request = decodeBoundary(selector, deleteSchema);
-    cloud()?.refuseUnaskedDelete(store.get(request.group).id, request.confirmed === true);
+    const starting = cloud()?.refuseUnaskedDelete(store.get(request.group).id, request.confirmed === true && ownersWindowCaller()) ?? [];
     const group = store.delete(request.group);
     // Its Sessions stay, in no group.
     const sessionIds = await manager().clearGroup(group.id);
+    cloud()?.answer(starting, true);
     return { group, sessionIds };
   });
   register(SESSION_GROUP_CHANNELS.reorder, value => store.reorder(decodeBoundary(value, reorderSchema).ids));
@@ -74,8 +75,10 @@ export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServ
     const { sessionIds, group, confirmed: asked } = decodeBoundary(value, assignSchema);
     const target = group === null ? null : store.get(group);
     const ids = await Promise.all(sessionIds.map(async id => (await manager().get({ sessionId: id })).id));
-    cloud()?.refuseUnaskedMove(ids, target?.id ?? null, asked === true);
-    return { group: target, sessionIds: await manager().assignGroup(ids, target?.id ?? null) };
+    const starting = cloud()?.refuseUnaskedMove(ids, target?.id ?? null, asked === true && ownersWindowCaller()) ?? [];
+    const moved = await manager().assignGroup(ids, target?.id ?? null);
+    cloud()?.answer(starting, true);
+    return { group: target, sessionIds: moved };
   });
 }
 

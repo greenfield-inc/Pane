@@ -1,5 +1,5 @@
 import type { IpcMain } from 'electron';
-import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
+import { ownersWindowCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { organizationSchema, paneCloudChangeSchema, PANE_CLOUD_CHANGED_EVENT, PANE_CLOUD_CHANNELS, type PaneCloudState } from '../../../shared/types/paneCloud';
@@ -15,6 +15,10 @@ export function registerPaneCloudHandlers(ipcMain: IpcMain, services: AppService
   const cloud = startPaneCloud(services);
   if (!cloud) return;
   cloud.on('changed', () => getPaneEventSink().send(PANE_CLOUD_CHANGED_EVENT));
+  /** Starting to save, signing in or out and deleting are the owner's, in Pane's window. */
+  const owners = () => {
+    if (!ownersWindowCaller()) throw new PaneError('ERR_PANE_CLOUD_OWNER', 'Only this computer’s owner can change Pane Cloud, in Pane’s own window. Nothing was changed.', 'Ask them to do it in Pane.');
+  };
   const register = (channel: string, handler: (...args: PaneCommandValue[]) => PaneCloudState | string[] | Promise<PaneCloudState | string[]>) => {
     commandRegistry.register(channel, async (...args: PaneCommandValue[]) => {
       try {
@@ -27,12 +31,14 @@ export function registerPaneCloudHandlers(ipcMain: IpcMain, services: AppService
   };
   register(PANE_CLOUD_CHANNELS.state, async refresh => {
     if (refresh === true) await cloud.readAccount();
-    return cloud.state();
+    const { signIn, ask, stopped, ...state } = cloud.state();
+    return ownersWindowCaller() ? { ...state, signIn, ask, stopped } : state;
   });
-  register(PANE_CLOUD_CHANNELS.change, (change, confirmed) => cloud.change(decodeBoundary(change, paneCloudChangeSchema), confirmed === true));
-  register(PANE_CLOUD_CHANNELS.signIn, () => cloud.startSignIn());
-  register(PANE_CLOUD_CHANNELS.signOut, () => cloud.signOut());
+  register(PANE_CLOUD_CHANNELS.change, (change, confirmed) => { owners(); return cloud.change(decodeBoundary(change, paneCloudChangeSchema), confirmed === true); });
+  register(PANE_CLOUD_CHANNELS.signIn, () => { owners(); return cloud.startSignIn(); });
+  register(PANE_CLOUD_CHANNELS.signOut, () => { owners(); return cloud.signOut(); });
   register(PANE_CLOUD_CHANNELS.deleteSaved, value => {
+    owners();
     const { sessions, organization } = decodeBoundary(value, deleteSchema);
     return cloud.deleteSaved(sessions, organization);
   });
