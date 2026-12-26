@@ -1034,7 +1034,7 @@ lists the agents still working; **Stop now** interrupts them, and they pick up
 the interrupted turn on the other machine. A stopped tab shows "Moving to
 <machine>" and refuses input, including messages and Notify answers, until the
 move is done. Run scripts stop too. **Cancel move** restarts everything here,
-unchanged.
+unchanged; a terminal tab that was paused before stays paused.
 
 Pane then packs, sends and rebuilds the Session:
 

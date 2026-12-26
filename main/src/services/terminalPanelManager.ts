@@ -16,7 +16,7 @@ import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestr
 import * as pty from '@lydell/node-pty';
 import { EventEmitter } from 'events';
 import { filterSyncBlockClears, SYNC_END } from './syncBlockClearFilter';
-import { sessionMovingError } from '../../../shared/types/sessionMove';
+import { moveHoldError } from './sessionMove/moveHold';
 import { ToolPanel, TerminalPanelState, accountSignInOf, commandOf, pausedMarkOf, type TerminalCommand, type TerminalConversationReport, type TerminalPausedMark, type TerminalRelaunch, type TerminalRelaunchFailure, type TerminalRelaunchRequest } from '../../../shared/types/panels';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
 import { getPaneDaemonEventSink, getPaneEventSink, getPtyHostRuntime, getRuntimeConfigManager, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
@@ -2253,7 +2253,7 @@ export class TerminalPanelManager extends EventEmitter {
     this.commandStarts.add(panelId);
     try {
       const paused = pausedMarkOf(panel);
-      if (paused) throw sessionMovingError(paused);
+      if (paused) throw moveHoldError(panelId, paused);
       await this.launchTerminal(panelManager.getPanel(panelId) ?? panel, cwd, wslContext);
     } catch (error) {
       await panelManager.updateCommand(panelId, current => {
@@ -2395,7 +2395,7 @@ export class TerminalPanelManager extends EventEmitter {
       await panelManager.updatePanel(panel.id, { state });
       panel = { ...panel, state };
     }
-    if (heldState.paused?.by === 'move') throw sessionMovingError(heldState.paused);
+    if (heldState.paused?.by === 'move') throw moveHoldError(panel.id, heldState.paused);
     if (heldState.paused) {
       throw new PaneError('ERR_PANEL_PAUSED', `Tab ${panel.title} is paused, so it was not started.`, `Resume it from the tab, or run \`runpane panels resume --panel ${panel.id} --yes\`.`);
     }
@@ -4733,6 +4733,7 @@ export class TerminalPanelManager extends EventEmitter {
    * Ctrl+C twice lets an agent exit cleanly (Claude releases its session-id lock); then the
    * state is saved, the terminal destroyed and its processes reaped. Returns the tabs this call paused.
    * A `runpane run` command is stopped but its tab gets no mark, except for a move: there is nothing to resume.
+   * A move also holds a tab that was already paused, so its copy here can't start; `endMoveHold` puts the pause back.
    */
   async pausePanels(panelIds: readonly string[], mark: TerminalPausedMark): Promise<PauseOutcome> {
     const failed: PauseOutcome['failed'] = [];
@@ -4745,14 +4746,15 @@ export class TerminalPanelManager extends EventEmitter {
     for (const panelId of panelIds) {
       const panel = panelManager.getPanel(panelId);
       if (panel?.type !== 'terminal') continue;
-      if (terminalCustomState(panel.state).paused) {
+      const before = terminalCustomState(panel.state).paused;
+      if (before && (mark.by !== 'move' || before.by === 'move')) {
         if (this.terminals.has(panelId)) targets.push(panel);
         continue;
       }
       const marked = !commandOf(panel) || mark.by === 'move';
       if (!marked && !this.isCommandLive(panelId)) continue;
       try {
-        if (marked) await panelManager.commitPaused(panelId, mark);
+        if (marked) await panelManager.commitPaused(panelId, before ? { ...mark, before } : mark);
         targets.push(panel);
       } catch (error) {
         fail(panelId, reasonOf(error));
@@ -4816,6 +4818,19 @@ export class TerminalPanelManager extends EventEmitter {
       this.emit('pause-changed', { panelIds: paused, paneIds, paused: false });
     }
     return paused;
+  }
+
+  /** Ends a move's hold without starting the tab. Returns whether it stays paused, as it was before the move. */
+  async endMoveHold(panelId: string): Promise<boolean> {
+    const panel = panelManager.getPanel(panelId);
+    const before = panel && pausedMarkOf(panel)?.before;
+    if (!before) {
+      await this.clearPaused([panelId]);
+      return false;
+    }
+    await panelManager.commitPaused(panelId, before);
+    this.emit('pause-changed', { panelIds: [], paneIds: [panel.sessionId], paused: true });
+    return true;
   }
 
   /** Quit: asks every running terminal's program to stop. Returns the tabs that were asked. */

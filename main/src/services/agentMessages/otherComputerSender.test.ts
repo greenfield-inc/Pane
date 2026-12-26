@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { OtherComputerSender } from '../../../../shared/types/agentMessages';
 import type { ComputerRoute, RemoteComputer } from '../../../../shared/types/remoteComputers';
 import { classifyChatLine } from '../../../../shared/agentMessagePresentation';
-import { decodeOtherComputerSender, otherComputerLine, sendsToOwnComputer } from './otherComputerSender';
+import { decodeOtherComputerSender, movedToName, otherComputerLine, sendsToOwnComputer } from './otherComputerSender';
 
 const KEY = { computerId: 'relay-studio', fingerprint: 'f'.repeat(43) };
 const relay: ComputerRoute = { id: 'relay', kind: 'relay', source: 'link', baseUrl: 'https://studio.example', token: 'pane_full', relay: KEY };
@@ -82,4 +82,12 @@ it("names the sender only to the person's own computers", async () => {
   expect(await sendsToOwnComputer({ name: 'studio' }, [], tailscale())).toBe(true);
   expect(await sendsToOwnComputer({ name: 'studio' }, [], tailscale(TEAMMATE))).toBe(false);
   expect(await sendsToOwnComputer({ name: 'studio' }, [], noTailscale)).toBe(false);
+});
+
+it('names the computer a Session moved to: as saved by the move, by its name after it was linked again, or on the tailnet', async () => {
+  const move = { state: 'moved', machine: 'Studio Mac', computerId: 'saved-1', moveId: 'm', at: '2026-11-01T00:00:00.000Z' } as const;
+  expect(await movedToName(move, [{ ...studio, label: 'Renamed' }], noTailscale)).toBe('renamed');
+  expect(await movedToName(move, [{ ...studio, id: 'saved-9' }], noTailscale)).toBe('studio-mac');
+  expect(await movedToName({ ...move, machine: 'studio', computerId: undefined }, [], tailscale())).toBe('studio');
+  expect(await movedToName({ ...move, machine: 'studio', computerId: undefined }, [], tailscale(TEAMMATE))).toBeUndefined();
 });

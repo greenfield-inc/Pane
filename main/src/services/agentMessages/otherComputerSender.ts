@@ -4,9 +4,11 @@ import {
 } from '../../../../shared/types/remoteComputers';
 import { tokenAccess } from '../../../../shared/types/accessLevel';
 import type { OtherComputerSender } from '../../../../shared/types/agentMessages';
+import type { SessionMoveMark } from '../../../../shared/types/sessionMove';
 import { boundary, decodeBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { ownedNow } from '../machineConnections';
 import { locateTailnetCandidate, tailnetLoginMatches } from '../tailnetMachines';
+import { sendThereCommand } from './agentMessageText';
 
 type ReadTailscale = () => Promise<string | null>;
 
@@ -39,6 +41,24 @@ export async function sendsToOwnComputer(target: { name: string; savedId?: strin
   return !tailnet || await tailnetLoginMatches({ name: tailnet.machine, domain: tailnet.domain }, readTailscale) !== false;
 }
 
+/** What `runpane workspace <name>` calls a saved computer; undefined when this computer may only watch it. */
+function savedName(saved: RemoteComputer, computers: readonly RemoteComputer[]): string | undefined {
+  if (!usableRoutes(saved).some(route => tokenAccess(route.token) !== 'read')) return undefined;
+  const label = machineNameKey(saved.label);
+  const shared = computers.some(other => other !== saved && (machineNameKey(other.label) === label || computerTailnetName(other)?.machine === label));
+  // Typed into a shell as is, so a label with other characters gives way to the computer's id.
+  return [...(shared ? [] : [label]), saved.id, saved.machineId].find(name => name !== undefined && /^[\w.-]+$/u.test(name));
+}
+
+/** The same for the computer a Session moved to, from its move's mark. */
+export async function movedToName(move: SessionMoveMark, computers: readonly RemoteComputer[], readTailscale: ReadTailscale): Promise<string | undefined> {
+  const saved = computers.find(computer => computer.id === move.computerId)
+    ?? computers.find(computer => machineNameKey(computer.label) === machineNameKey(move.machine));
+  if (saved) return savedName(saved, computers);
+  const found = await locateTailnetCandidate(move.machine, readTailscale).catch(() => undefined);
+  return found?.mine ? found.candidate.name : undefined;
+}
+
 /** What `runpane workspace <name>` calls the sending computer here; undefined when this computer can't send to it. */
 async function nameHere(sender: ComputerRoutesReport, computers: readonly RemoteComputer[], readTailscale: ReadTailscale): Promise<string | undefined> {
   const { tailnet } = sender;
@@ -48,13 +68,7 @@ async function nameHere(sender: ComputerRoutesReport, computers: readonly Remote
   };
   const saved = computers.find(computer => computer.machineId === sender.machineId)
     ?? computers.find(computer => (sender.relay !== undefined && computerRelayId(computer) === sender.relay.id) || onTailnet(computer));
-  if (saved) {
-    if (!usableRoutes(saved).some(route => tokenAccess(route.token) !== 'read')) return undefined;
-    const label = machineNameKey(saved.label);
-    const shared = computers.some(other => other !== saved && (machineNameKey(other.label) === label || computerTailnetName(other)?.machine === label));
-    // Typed into a shell as is, so a label with other characters gives way to the computer's id.
-    return [...(shared ? [] : [label]), saved.id, sender.machineId].find(name => /^[\w.-]+$/u.test(name));
-  }
+  if (saved) return savedName(saved, computers);
   if (!tailnet) return undefined;
   const found = await locateTailnetCandidate(tailnet.machine, readTailscale).catch(() => undefined);
   return found?.mine && found.domain === tailnet.domain ? found.candidate.name : undefined;
@@ -68,6 +82,5 @@ export async function otherComputerLine(sender: OtherComputerSender, computers: 
   const from = `An agent wrote this, not the person: ${sender.name} on another computer, ${sender.computer.name}.`;
   const machine = await nameHere(sender.computer, computers, readTailscale);
   if (!machine) return `${from} This computer can't reach ${sender.computer.name}, so no command here answers it.`;
-  const to = sender.sessionId ? `--session ${sender.sessionId}` : `--panel ${sender.panelId}`;
-  return `${from} If it asks for an answer, reply with runpane workspace ${machine} agents send ${to} --no-expect-report --yes --text "…": the sender never sees your own chat.`;
+  return `${from} If it asks for an answer, reply with ${sendThereCommand(machine, sender)}: the sender never sees your own chat.`;
 }

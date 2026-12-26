@@ -18,6 +18,9 @@ of these hold:
 - that tab runs an agent: a chat tab, or a terminal tab Pane knows an agent in.
   Someone typing `runpane panels submit` in a plain shell tab is the person;
 - it isn't `--source user`, and it isn't a tab writing to itself;
+- that tab's Session didn't move to another computer. The copy left here keeps the
+  tab's id but runs nothing, so a message with that id comes from the other
+  computer and arrives [as one from there does](#to-another-computer);
 - it isn't one of Pane's own lines. Owed answers and replies set
   `fromPane` on the submit and go as typed.
 
@@ -110,6 +113,15 @@ Delivery reuses the path that owed answers take
 - A sender whose tab is gone for good (a closed worker tab) gets nothing, and
   the reply is `undelivered` (`its tab closed`). `runpane reply` exits 1 and
   says so. Pass the answer on some other way.
+- A reply to a Session that has moved to another computer is refused at once.
+  `runpane reply` says which computer and prints the
+  `runpane workspace <machine> agents send` command that reaches it there.
+- A queued reply that ends `undelivered` later is told once to the agent that
+  wrote it, as a reply from Pane with the reason:
+  `reply: M-13 → "Not delivered: …" (from Pane) [M-14]`. It is typed into the
+  writer's tab, or read with `runpane next` where the Session gets events. The
+  person gets none for their own replies, and a notice that can't be delivered
+  makes no other.
 - Queued replies are kept in the database, so they survive a restart of Pane.
 
 ## To another computer
@@ -199,7 +211,7 @@ An event is a message (`M-n`) queued for the orchestrator:
 | --- | --- |
 | `report` | A worker ran `runpane report`. A blocked one names its inbox item, for `runpane ask --relays <item>`. One that repeats a reply the worker sent in the last 10 minutes is left out. |
 | `no-report` | A worker that owed a report ended its turn, or its agent, without one. It carries what the worker last showed. |
-| `reply` | An agent ran `runpane reply`. |
+| `reply` | An agent ran `runpane reply`, or Pane couldn't deliver the orchestrator's own reply. |
 | `answer` | The person answered a card, or closed or corrected one. |
 | `blocked` | A worker has waited at a prompt for 30 seconds, or is at its usage limit. |
 | `exited` | A worker's agent ended, or did not come back within a minute of a Pane restart, with work owed. |
@@ -267,7 +279,7 @@ this computer, and `--limit` caps the count (default 50).
 | `ref`, `number` | `M-12`, `12`. Never handed out twice on a computer. |
 | `kind` | `message`, or `reply` |
 | `replyTo` | The message a reply answers (`M-12`); `null` for a message |
-| `sender`, `receiver` | `{ panelId, paneId, sessionId, name, orchestrator }`. `name` is what Pane shows ("the "Omni Chat" Session orchestrator", a Pane's name, or "the person" for a reply typed outside any tab). |
+| `sender`, `receiver` | `{ panelId, paneId, sessionId, name, orchestrator }`. `name` is what Pane shows ("the "Omni Chat" Session orchestrator", a Pane's name, "the person" for a reply typed outside any tab, or "Pane" for a notice that a reply was lost). |
 | `text` | The sender's text, without the reply line Pane added |
 | `state` | `sending` (being typed), `delivered`, `answered` (a message with a reply), `queued` (a reply or an event waiting for its tab), `undelivered` |
 | `deliveredVia` | `tab` for a reply typed into its tab; `null` until then, and for an event `runpane next` handed over. A waiting call only reads a reply, so it never sets this. |

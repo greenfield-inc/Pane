@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
+import type { SessionMoveMark } from '../../../../shared/types/sessionMove';
 import { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import type { AppServices } from '../../ipc/types';
 import { panelManager } from '../panelManager';
@@ -22,12 +23,15 @@ let resumed: string[];
 let composer: () => { hasUndeliveredText: boolean };
 /** Whether `runpane panels submit` refuses to type. */
 let blocked: boolean;
+/** The move that took the sender's Session to another computer, once it did. */
+let moved: SessionMoveMark | undefined;
 
 beforeEach(() => {
   typed = [];
   resumed = [];
   composer = () => ({ hasUndeliveredText: false });
   blocked = false;
+  moved = undefined;
   vi.spyOn(panelManager, 'getPanel').mockImplementation(id => partial<ToolPanel>({
     id, sessionId: `pane-${id}`, type: 'terminal', title: id, state: { isActive: true, customState: { agentType: 'claude' } },
   }));
@@ -45,7 +49,12 @@ beforeEach(() => {
     if (!blocked) typed.push(input);
     return { ok: !blocked };
   });
-  const services = partial<AppServices>({ sessionManager: partial<AppServices['sessionManager']>({ getSession: () => undefined }) });
+  const services = partial<AppServices>({
+    orchestrationSessionManager: partial<NonNullable<AppServices['orchestrationSessionManager']>>({
+      todoSessionOfPanel: () => undefined, movedAway: panelId => (panelId === 'sender' ? moved : undefined),
+    }),
+    sessionManager: partial<AppServices['sessionManager']>({ getSession: () => undefined }),
+  });
   db = new Database(':memory:');
   service = new AgentMessageService(new AgentMessageStore(db), createAgentMessageHost(services, commands));
   service.beginMessage({ callerPanelId: 'sender', receiverPanelId: 'worker', body: 'Is the API frozen?' });
@@ -78,4 +87,11 @@ it("resumes a sender's tab whose agent exited to its shell before it types the r
   expect(typed).toEqual([]);
   await service.flush();
   expect(typed).toHaveLength(1);
+});
+
+it("takes no message from the copy of a tab whose Session moved to another computer, so it arrives as an unknown sender's does", () => {
+  moved = { state: 'moved', machine: 'studio-b', moveId: 'm', at: '2026-11-01T00:00:00.000Z' };
+  const message = { callerPanelId: 'sender', receiverPanelId: 'worker', body: 'Is the API frozen?' };
+  expect(service.isAgentMessage(message)).toBe(false);
+  expect(service.beginMessage(message)).toBeUndefined();
 });

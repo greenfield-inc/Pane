@@ -14,7 +14,7 @@ import type { SessionManager } from './sessionManager';
 import { SkillCacheManager } from './skillCacheManager';
 import type { Session } from '../types/session';
 import type { ChatConversationExport } from '../../../shared/types/chatTab';
-import type { ToolPanel, TerminalPanelState, TerminalRelaunch, TerminalRelaunchRollback } from '../../../shared/types/panels';
+import { pausedMarkOf, type ToolPanel, type TerminalPanelState, type TerminalPausedMark, type TerminalRelaunch, type TerminalRelaunchRollback } from '../../../shared/types/panels';
 import { AGENT_FARM_RESUME } from '../../../shared/types/customCommandResume';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { databaseService } from './database';
@@ -49,6 +49,15 @@ import { agentTerminalCommand } from '../../../shared/agents';
 import { sessionIsUnread } from '../../../shared/sessionUnread';
 import { createReplyProbe, type TurnReply } from './sessionReply';
 import type { TranscriptCursor, TranscriptLocator } from './agentTranscript';
+import type { AppServices } from '../ipc/types';
+import type { SessionMoveProgress } from '../../../shared/types/sessionMove';
+import { panelManager as terminalTabs } from '../test/setup';
+import { createAgentMessageHost } from './agentMessages/agentMessageHost';
+import { AgentMessageService } from './agentMessages/agentMessageService';
+import { AgentMessageStore } from './agentMessages/agentMessageStore';
+import { MoveCoordinator } from './sessionMove/coordinator';
+import * as peers from './sessionMove/peer';
+import { releaseMoveHolds } from './sessionMove/restore';
 
 const liveStates = new Map<string, AgentState>();
 
@@ -3607,6 +3616,106 @@ describe('OrchestrationSessionManager', () => {
     expect(fixture.manager.isMoving(sessionId)).toBe(false);
     expect(fixture.manager.timers()).toEqual([expect.objectContaining({ id: sessionId })]);
     expect(fixture.manager.triggers()).toEqual([expect.objectContaining({ id: sessionId, triggers: [expect.objectContaining({ prompt: 'Status, please.' })] })]);
+  });
+
+  it('says a tab moved away once the move is done, while the move still holds it', async () => {
+    const fixture = createFixture();
+    const { session, panel } = await fixture.manager.create({ name: 'Moving work' });
+    const panelId = panel.id;
+    const held = vi.spyOn(panelManager, 'getPanel');
+    const hold = (paused?: TerminalPausedMark) => { held.mockReturnValue({ ...panel, state: { ...panel.state, customState: { ...panel.state.customState, paused } } }); };
+    const mark = { machine: 'studio-mac', moveId: 'move-1', at: '2030-01-02T21:00:00.000Z' };
+    hold({ at: mark.at, by: 'move', machine: 'studio-mac' });
+    await fixture.manager.setMoveMark(session.id, { ...mark, state: 'moving' });
+    expect(fixture.manager.movedAway(panelId)).toBeUndefined();
+    await fixture.manager.setMoveMark(session.id, { ...mark, state: 'moved' });
+    expect(fixture.manager.movedAway(panelId)).toMatchObject({ state: 'moved', machine: 'studio-mac' });
+    // Restored here, it runs here again.
+    hold(undefined);
+    expect(fixture.manager.movedAway(panelId)).toBeUndefined();
+    held.mockRestore();
+  });
+
+  describe('terminal tabs paused before their Session moves', () => {
+    const paused: TerminalPausedMark[] = [
+      { at: '2030-01-02T09:00:00.000Z', by: 'manual', runScript: true },
+      { at: '2030-01-02T10:00:00.000Z', by: 'auto', idleHours: 48 },
+    ];
+
+    /** A Session's lead tab, paused by hand, and a worker's, auto-paused; the move is the real coordinator's, up to `end`. */
+    async function pausedSession(end: (move: { finish: () => Promise<void> }) => Promise<void>) {
+      const fixture = createFixture();
+      // Terminal tabs keep their pause mark in the real panel manager here, not the suite's stand-in.
+      terminalTabs.getPanel.mockImplementation((id: string) => panelManager.getPanel(id));
+      terminalTabs.commitPaused.mockImplementation((id: string, mark?: TerminalPausedMark) => panelManager.commitPaused(id, mark));
+      vi.spyOn(terminalPanelManager, 'isTerminalInitialized').mockReturnValue(false);
+      const computers = [{ id: 'c1', label: 'Studio', routes: [{ id: 'relay', kind: 'relay', source: 'link', baseUrl: 'https://studio.example', token: 'pane_full', relay: { computerId: 'relay-studio', fingerprint: 'f'.repeat(43) } }] }];
+      Object.assign(fixture.configManager.getConfig(), { remoteDaemon: { client: { computers } } });
+      const lead = await fixture.manager.create({ name: 'Moving work' });
+      const pane = paneFixture(fixture, `moving-pane-${lead.session.id}`);
+      const worker = await seedPanel(createPanel(`${pane.id}-claude`, pane.id));
+      await fixture.manager.associate({ sessionId: lead.session.id }, { paneId: pane.id });
+      const writer = await fixture.manager.create({ name: 'Writer' });
+
+      const started: string[] = [];
+      const commands = new PaneCommandRegistry();
+      commands.register('sessions:delete', async () => ({ success: true }));
+      commands.register('runpane:panels:resume', async request => {
+        // SAFETY: both callers send one request naming the tab.
+        started.push((request as { panelId: string }).panelId);
+        return { action: 'resumed' };
+      });
+      const services = serviceStub<AppServices>({ orchestrationSessionManager: fixture.manager, sessionManager: fixture.sessionManager, configManager: fixture.configManager });
+      const messages = new AgentMessageService(new AgentMessageStore(databaseService.getDb()), createAgentMessageHost(services, commands));
+      const tabs = [lead.panel.id, worker.id];
+      const asked = tabs.map(tab => messages.beginMessage({ callerPanelId: tab, receiverPanelId: writer.panel.id, body: 'Is the API frozen?' }));
+      for (const [index, tab] of tabs.entries()) await terminalPanelManager.pausePanels([tab], paused[index]);
+
+      vi.spyOn(peers, 'resolvePeer').mockReturnValue({ name: 'Studio', invoke: async () => { throw new Error('gone'); } });
+      const coordinator = new MoveCoordinator(services, commands);
+      // SAFETY: the coordinator's own steps, which this test runs in their order without a second computer.
+      const steps = coordinator as MoveCoordinator & { [step in 'stopTabs' | 'retire' | 'run']: (job: { progress: SessionMoveProgress }) => Promise<void> };
+      Object.assign(coordinator, {
+        check: async () => ({ target: 'Studio', ready: true, checks: [], paneCount: 1, tabCount: 2, bytes: 0 }),
+        run: async (job: { progress: SessionMoveProgress }) => {
+          await steps.stopTabs(job);
+          await end({ finish: async () => { await steps.retire(job); job.progress.phase = 'done'; } });
+        },
+      });
+      await coordinator.start({ sessionId: lead.session.id, target: 'Studio', computerId: 'c1' });
+      const ended = () => vi.waitFor(async () => expect((await coordinator.status({ sessionId: lead.session.id }))?.phase).toMatch(/done|failed/));
+      const marks = () => tabs.map(tab => pausedMarkOf(panelManager.getPanel(tab)!));
+      return { fixture, sessionId: lead.session.id, writer: writer.panel.id, paneId: pane.id, tabs, asked, messages, started, ended, marks };
+    }
+
+    afterEach(() => {
+      terminalTabs.getPanel.mockReset();
+      terminalTabs.commitPaused.mockReset();
+      vi.restoreAllMocks();
+    });
+
+    it('refuses a reply to either at once with the command that reaches it, never starts the old copy, and restores the pause here', async () => {
+      const run = await pausedSession(move => move.finish());
+      await run.ended();
+      for (const [index, tab] of run.tabs.entries()) {
+        expect(run.messages.isAgentMessage({ callerPanelId: tab, receiverPanelId: run.writer, body: 'Hello' })).toBe(false);
+        await expect(run.messages.reply({ to: run.asked[index]!.number, body: 'Yes', callerPanelId: run.writer }))
+          .rejects.toMatchObject({ code: 'ERR_SESSION_MOVED', next: expect.stringMatching(/runpane workspace studio agents send --(session|panel) \S+/) });
+      }
+      await run.messages.flush();
+      expect(run.started).toEqual([]);
+
+      await run.fixture.manager.update({ sessionId: run.sessionId }, { archived: false });
+      await releaseMoveHolds(run.paneId);
+      expect(run.marks()).toEqual(paused);
+    });
+
+    it('leaves both paused as they were when the move fails', async () => {
+      const run = await pausedSession(async () => { throw new Error('the connection dropped'); });
+      await run.ended();
+      expect(run.marks()).toEqual(paused);
+      expect(run.started).toEqual([]);
+    });
   });
 
   it('wakes a held snooze once a move that never froze ends, without another Session changing', async () => {

@@ -113,7 +113,7 @@ import { classifyWorktree } from '../services/worktreeTrash';
 import { CommandRunner } from '../utils/commandRunner';
 import type { Project } from '../database/models';
 import type { Session, SessionOutput } from '../types/session';
-import { sessionMovingError } from '../../../shared/types/sessionMove';
+import { moveHoldError } from '../services/sessionMove/moveHold';
 import { chatPausedMarkOf, commandOf, pausedMarkOf, type TerminalPausedMark, type BrowserPanelState, type CreatePanelRequest, type EditorPanelState, type PanelOpener, type TerminalAgentReport, type TerminalExpectedReport, type TerminalPanelState, type ToolPanel, type ToolPanelMetadata } from '../../../shared/types/panels';
 import { RUNPANE_CONTRACT } from '../../../shared/types/generatedRunpaneContract';
 import { withSessionFolderAccess } from '../services/agents/sessionFolderAccess';
@@ -2137,7 +2137,7 @@ export function registerRunpaneHandlers(
     }
     // A tab its Session's move stopped says so, rather than that it isn't running.
     const moving = pausedMarkOf(panel);
-    if (moving?.by === 'move') throw sessionMovingError(moving);
+    if (moving?.by === 'move') throw moveHoldError(panel.id, moving);
     if (!terminalPanelManager.isTerminalInitialized(panel.id)) {
       throw new Error(`Terminal panel ${panel.id} is not initialized`);
     }
@@ -2167,7 +2167,7 @@ export function registerRunpaneHandlers(
 
   async function submitToPanel(normalized: RunpanePanelSubmitRequest, panel: ToolPanel, reserve: (screen: RunpanePanelScreenResult) => void, deliver: () => void): Promise<RunpanePanelSubmitResult> {
     const moving = pausedMarkOf(panel);
-    if (moving?.by === 'move') throw sessionMovingError(moving);
+    if (moving?.by === 'move') throw moveHoldError(panel.id, moving);
     // An owed answer goes only to an agent: re-read the foreground right before each write, since the
     // agent may have quit back to the shell since Notify checked (F-7).
     // A request marked agentOnly (`agents send --session`) gets the same check and comes back blocked (review F-1).
@@ -4163,7 +4163,7 @@ async function resumeTerminalPanel(
     panel = panelManager.getPanel(panel.id) ?? panel;
   }
   // A Session move holds its tabs; only the move starts them again.
-  if (heldState?.paused?.by === 'move') throw sessionMovingError(heldState.paused);
+  if (heldState?.paused?.by === 'move') throw moveHoldError(panel.id, heldState.paused);
   // An explicit resume is the one start a paused tab accepts.
   if (heldState?.paused) {
     await terminalPanelManager.clearPaused([panel.id]);
@@ -4408,7 +4408,7 @@ function resolveAgentPanel(panelId: string): ToolPanel {
 async function resumeChatTab(panel: ToolPanel): Promise<RunpanePanelResumeResult> {
   // A Session move holds its tabs; only the move starts them again. Refused before anything changes, so the tab keeps saying so.
   const held = decodeChatPanelState(panel.state.customState)?.paused;
-  if (held?.by === 'move') throw sessionMovingError(held);
+  if (held?.by === 'move') throw moveHoldError(panel.id, held);
   const manager = getChatTabManager();
   const before = manager.view(panel.id, 0, false);
   if (manager.isRunning(panel.id) && before.status !== 'stopped') {

@@ -1,8 +1,9 @@
 import { EventEmitter } from 'events';
 import { PaneError } from '../../../../shared/paneError';
 import { messageRef, type AgentMessageParty, type AgentMessageRecord } from '../../../../shared/types/agentMessages';
+import type { SessionMoveMark } from '../../../../shared/types/sessionMove';
 import { AGENT_MESSAGE_RETENTION_MS, messageRecord, type AgentMessageStore, type MessagePointer, type StoredMessage } from './agentMessageStore';
-import { replyLine, withReplyRoute } from './agentMessageText';
+import { replyLine, sendThereCommand, withReplyRoute } from './agentMessageText';
 
 export type MessageTypeResult = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
 
@@ -10,6 +11,8 @@ export type MessageTypeResult = 'delivered' | 'busy' | 'gone' | 'unsupported' | 
 export interface MessagePanelInfo extends AgentMessageParty {
   panelId: string;
   agent: boolean;
+  /** Its Session moved to another computer; this is the copy left here. */
+  moved?: SessionMoveMark;
 }
 
 /** What the service needs from the running Pane; tests pass a fake. */
@@ -27,6 +30,8 @@ export interface AgentMessageHost {
   typeIntoTab(panelId: string, text: string): Promise<MessageTypeResult>;
   /** Whether this Session's orchestrator gets replies as events (SessionEvents types them), so this service leaves them queued. */
   getsEvents?(sessionId: string): boolean;
+  /** What `runpane workspace <name>` calls the computer a Session moved to; undefined when this one can't send there. */
+  nameOf?(move: SessionMoveMark): Promise<string | undefined>;
   log(message: string, error?: Error | string): void;
 }
 
@@ -49,12 +54,19 @@ const RESUME_TRIES = 3;
 const MAX_REROUTE_PASSES = 3;
 const MAX_REPLY_CHARS = 8000;
 const PERSON: AgentMessageParty = { panelId: null, paneId: null, sessionId: null, name: 'the person', orchestrator: false };
+/** Who tells an agent that its reply was lost. */
+const PANE: AgentMessageParty = { ...PERSON, name: 'Pane' };
 
 const UNDELIVERED = {
   gone: 'its tab closed',
   unsupported: 'its tab takes no typed messages here',
   outdated: 'its Pane is too old to take it',
 } as const satisfies Record<Exclude<MessageTypeResult, 'delivered' | 'busy'>, string>;
+
+/** Whether Pane wrote this reply, to say that another was lost. */
+function isNotice({ sender }: StoredMessage): boolean {
+  return sender.panelId === null && sender.name === PANE.name;
+}
 
 function party(info: MessagePanelInfo): AgentMessageParty {
   return { panelId: info.panelId, paneId: info.paneId, sessionId: info.sessionId, name: info.name, orchestrator: info.orchestrator };
@@ -70,6 +82,8 @@ function party(info: MessagePanelInfo): AgentMessageParty {
  */
 export class AgentMessageService extends EventEmitter {
   private readonly outbox: number[] = [];
+  /** Replies whose own `runpane reply` still runs: it says itself when one can't be delivered. */
+  private readonly replying = new Set<number>();
   private readonly resumeFailures = new Map<number, number>();
   private flushing: Promise<void> | null = null;
 
@@ -169,6 +183,7 @@ export class AgentMessageService extends EventEmitter {
     if (body.length > MAX_REPLY_CHARS) {
       throw new PaneError('ERR_RUNPANE_INVALID_ARGUMENT', `The reply is ${body.length} characters, over the ${MAX_REPLY_CHARS} a reply takes, so nothing was sent.`, 'Put the detail in a file, and reply with a short summary and its path.');
     }
+    await this.refuseMoved(original);
     const caller = input.callerPanelId ? this.host.panel(input.callerPanelId) : null;
     // The reply goes back to whoever sent the original; its sender is whoever answers it (the person when no tab ran the command).
     const replier = caller ? party(caller) : input.callerPanelId ? original.receiver : PERSON;
@@ -176,7 +191,8 @@ export class AgentMessageService extends EventEmitter {
     this.store.markAnswered(original.number, this.now());
     this.outbox.push(reply.number);
     this.changed();
-    await this.flush();
+    this.replying.add(reply.number);
+    await this.flush().finally(() => this.replying.delete(reply.number));
     const record = this.record(reply.number);
     return { reply: record, delivery: record.deliveredVia === 'tab' ? 'delivered' : record.state === 'undelivered' ? 'undelivered' : 'queued' };
   }
@@ -309,7 +325,7 @@ export class AgentMessageService extends EventEmitter {
     if (current?.state !== 'queued') return undefined;
     if (this.targetOf(current) !== panelId) return 'rerouted';
     const original = reply.replyTo === null ? undefined : this.store.get(reply.replyTo);
-    const result = await this.host.typeIntoTab(panelId, replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name));
+    const result = await this.host.typeIntoTab(panelId, replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name, isNotice(reply)));
     if (result === 'busy') return undefined;
     if (result !== 'delivered') {
       // The tab closed while it was typed into, and the Session has another orchestrator tab now: try that one.
@@ -329,7 +345,7 @@ export class AgentMessageService extends EventEmitter {
    * orchestrator tab now, even when the tab that sent it still exists (the Session switched agent);
    * any other goes to the tab that sent it.
    */
-  private targetOf(reply: StoredMessage): string | null {
+  private targetOf(reply: Pick<StoredMessage, 'receiver'>): string | null {
     const to = reply.receiver;
     if (to.orchestrator && to.sessionId) {
       const current = this.host.orchestratorPanel(to.sessionId);
@@ -337,6 +353,17 @@ export class AgentMessageService extends EventEmitter {
     }
     if (to.panelId && this.host.panel(to.panelId)) return to.panelId;
     return null;
+  }
+
+  /** Nothing here can deliver a reply to a Session that moved to another computer: say how to reach it there. */
+  private async refuseMoved({ number, sender }: StoredMessage): Promise<void> {
+    const panelId = this.targetOf({ receiver: sender });
+    const move = panelId ? this.host.panel(panelId)?.moved : undefined;
+    if (!panelId || !move) return;
+    const machine = await this.host.nameOf?.(move);
+    throw new PaneError('ERR_SESSION_MOVED', `${messageRef(number)} came from ${sender.name}, and its Session moved to ${move.machine}, so the reply was not sent.`,
+      machine ? `Send it there: ${sendThereCommand(machine, { sessionId: (sender.orchestrator && sender.sessionId) || undefined, panelId })}`
+        : `This computer can't reach ${move.machine}, so no command here sends it. Pass it on another way.`);
   }
 
   private resumeFailed(reply: StoredMessage, why: string): void {
@@ -351,7 +378,16 @@ export class AgentMessageService extends EventEmitter {
     this.dropFromOutbox(reply.number);
     this.store.markUndelivered(reply.number, why);
     this.host.log(`[Messages] ${messageRef(reply.number)} can't reach ${reply.receiver.name}: ${why}`);
+    this.tellWriter(reply, why);
     this.changed();
+  }
+
+  /** Tells the agent that wrote a lost reply, as a reply to it from Pane. The person, and Pane for a notice that is lost too, get none. */
+  private tellWriter(reply: StoredMessage, why: string): void {
+    const writer = reply.sender;
+    if (!writer.panelId || this.host.panel(writer.panelId)?.agent === false || this.replying.has(reply.number)) return;
+    const body = `Not delivered: your reply never reached ${reply.receiver.name} (${why.replace(/\.$/u, '')}). Pass it on another way.`;
+    this.outbox.push(this.store.create({ kind: 'reply', replyTo: reply.number, sender: PANE, receiver: writer, body, state: 'queued', now: this.now() }).number);
   }
 
   private dropFromOutbox(number: number): void {

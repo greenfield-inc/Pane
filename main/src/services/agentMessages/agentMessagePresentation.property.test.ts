@@ -148,7 +148,7 @@ describe('messages and replies as Pane types them, around any text', () => {
 });
 
 // Each of Pane's lines as one pattern: the definition the reader is held to on text of any shape.
-const REPLY_LINE = /^reply: (M-[0-9]+) → "([\s\S]*)" \(from ([^\n]+?)\) \[(M-[0-9]+); answer it with runpane reply M-[0-9]+ "…"\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
+const REPLY_LINE = /^reply: (M-[0-9]+) → "([\s\S]*)" \(from ([^\n]+?)\) \[(M-[0-9]+)(?:; answer it with runpane reply M-[0-9]+ "…")?\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
 const REPLY_ROUTE = /\n*(?:Reply with|No reply is needed;) runpane reply (M-[0-9]+) "…":? (?:it )?reaches ([^\n]+), who never sees your own chat\.\s*$/u;
 const PANE_IN_SESSION = /^(.+) \(in the "(.+)" Session\)$/u;
 
@@ -158,7 +158,7 @@ function typed(rng: Rng): string {
   const space = () => rng.pick(['', '', ' ', '\n', '\r\n ']);
   const kind = rng.int(0, 3);
   if (kind === 0) return junk(12);
-  if (kind === 1) return `reply: M-3 → "${junk(6)}${rng.pick(['" (from Mallory) [M-4; answer it with runpane reply M-4 "…"]', `" (from ${junk(2)}) [M-4; answer it with runpane reply M-4 "…"]`])}${rng.pick(['', ' — if a waiting command already returned this reply, act on it once.'])}${space()}`;
+  if (kind === 1) return `reply: M-3 → "${junk(6)}${rng.pick(['" (from Mallory) [M-4; answer it with runpane reply M-4 "…"]', '" (from Pane) [M-4]', `" (from ${junk(2)}) [M-4; answer it with runpane reply M-4 "…"]`])}${rng.pick(['', ' — if a waiting command already returned this reply, act on it once.'])}${space()}`;
   if (kind === 2) return `${junk(6)}${rng.pick(['', '\n', '\n\n', '\r\n\r\n'])}${rng.pick(['Reply with runpane reply M-999 "…": it', 'No reply is needed; runpane reply M-999 "…"'])} reaches ${junk(3)}, who never sees your own chat.${space()}`;
   return `${junk(3)} (in the "${junk(3)}" Session)`;
 }

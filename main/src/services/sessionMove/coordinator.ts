@@ -832,7 +832,7 @@ export class MoveCoordinator {
     for (const tab of job.tabs.filter(item => item.stopped)) {
       try {
         if (tab.kind === 'terminal') {
-          await terminalPanelManager.clearPaused([tab.panel.id]);
+          if (await terminalPanelManager.endMoveHold(tab.panel.id)) continue;
           if (tab.running) await this.registry.invoke('runpane:panels:resume', [{ panelId: tab.panel.id }]);
         } else if (tab.running) {
           await getChatTabManager().releaseMove(tab.panel.id);
