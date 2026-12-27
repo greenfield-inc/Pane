@@ -39,8 +39,9 @@ export class SessionLogBuffer {
     return entry;
   }
 
-  snapshot(): LogEntry[] {
-    return this.entries.map(entry => ({ ...entry }));
+  /** The entries now. An entry is never changed, so the same line is the same object in each snapshot. */
+  snapshot(): Readonly<LogEntry>[] {
+    return [...this.entries];
   }
 
   clear(): void {

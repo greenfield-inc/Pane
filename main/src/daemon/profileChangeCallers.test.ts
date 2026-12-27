@@ -80,6 +80,7 @@ async function host(listener: 'workspace' | 'paired', computers: RemoteComputer[
       config = { ...config, ...update(config as AppConfig) };
       return config;
     },
+    assertConfigRead: () => undefined,
   };
   registerAgentAccountHandlers(
     // SAFETY: The handlers only call ipcMain.handle, and these tests go through the HTTP server.

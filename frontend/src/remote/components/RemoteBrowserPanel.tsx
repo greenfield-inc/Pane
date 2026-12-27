@@ -3,6 +3,7 @@ import { Check, Copy, ExternalLink, List, Loader2, Radio, RotateCw } from 'lucid
 import type { BrowserPanelState, ToolPanel } from '../../../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
 import { PortsList } from '../../components/panels/browser/PortsList';
+import { useNewPortsAsked } from '../../hooks/useNewPortsAsked';
 import { normalizeUrl } from '../../components/panels/browser/browserUrl';
 import { cn } from '../../utils/cn';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../components/ui/Skeleton';
@@ -13,7 +14,7 @@ import { copyLoading, copyText } from '../../utils/copyText';
 interface RemoteBrowserPanelProps {
   panel: ToolPanel;
   ports: ListeningPortsSnapshot | null;
-  /** Asks the host to read its ports now, as the Ports menu opens. */
+  /** Asks the host to read and check its ports now, as the Ports menu opens or a new one shows up in a list. */
   onRefreshPorts: () => void;
   /** Saves the host-relative URL every client shows for this panel. */
   onNavigate(url: string): void;
@@ -27,6 +28,8 @@ interface RemoteBrowserPanelProps {
   onViewLive?: () => void;
 }
 
+const pageIsVisible = () => document.visibilityState === 'visible';
+
 const TOOL_BUTTON = 'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-40';
 
 /**
@@ -39,6 +42,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
   const url = (panel.state.customState as BrowserPanelState | undefined)?.currentUrl ?? '';
   const [draft, setDraft] = useState<string | null>(null);
   const [portsOpen, setPortsOpen] = useState(false);
+  useNewPortsAsked(ports, portsOpen || !url, pageIsVisible, onRefreshPorts);
   const [reloadKey, setReloadKey] = useState(0);
   // An agent reopened the page after rewriting it (runpane panels open): load it again.
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.

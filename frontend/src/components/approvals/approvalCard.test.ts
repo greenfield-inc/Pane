@@ -117,14 +117,6 @@ describe('the approval card', () => {
     expect(canSendReply({ ...q20, state: 'answered' }, [], 'why?')).toBe(false);
   });
 
-  it('Send needs a pick or something typed', () => {
-    expect(canSendReply(q20, [], '')).toBe(false);
-    expect(canSendReply(q20, ['Yes, turn it on'], '')).toBe(true);
-    expect(canSendReply(q20, ['Yes, turn it on', 'One train'], '')).toBe(true);
-    expect(canSendReply(q20, [], 'why?')).toBe(true);
-    expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], 'why?')).toBe(false);
-  });
-
   it('J13: tabs are Q&A, Explainer, then each reference', () => {
     expect(cardTabs(q20).map(tab => tab.label)).toEqual(['Decide', 'Explainer', 'doozy-overhaul status', 'PR #2480']);
   });

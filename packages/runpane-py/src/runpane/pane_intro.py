@@ -10,7 +10,7 @@ from .generated_contract import RUNPANE_CONTRACT
 def approvals_enabled(pane_dir: str) -> bool:
     """Approvals (`notify.enabled` in `<pane-dir>/config.json`) is on unless the person turned it off."""
     try:
-        with open(os.path.join(pane_dir, "config.json"), encoding="utf-8") as handle:
+        with open(os.path.join(pane_dir, "config.json"), encoding="utf-8-sig") as handle:
             config = json.load(handle)
     except (OSError, ValueError):
         return True

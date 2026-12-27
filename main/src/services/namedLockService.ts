@@ -16,6 +16,8 @@ import {
 const MAX_NAMED_LOCK_TTL_MS = 24 * 60 * 60 * 1000;
 /** Longest single timer delay Node accepts without overflowing. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
+/** A long wait is a chain of calls. It keeps its place when its next call comes within this time. */
+const PLACE_KEPT_MS = 30_000;
 
 const terminalExitEventSchema = boundary.object({
   type: boundary.string,
@@ -31,6 +33,8 @@ export interface NamedLockAcquireInput {
   owner: RunpaneLockOwner;
   /** The owner's Session; undefined puts the lock in the global scope. */
   sessionId?: string;
+  /** Aborted when the caller is gone; its wait then ends, and it is given no lock. */
+  signal?: AbortSignal;
 }
 
 export interface NamedLockReleaseInput {
@@ -56,9 +60,18 @@ interface NamedLockServiceOptions {
 interface LockWaiter {
   input: NamedLockAcquireInput;
   startedAt: number;
+  /** Its place in line: a wait that began earlier, over all its calls, has a lower number. */
+  place: number;
   timer: ReturnType<typeof setTimeout>;
   resolve: (result: RunpaneLockAcquireResult) => void;
   reject: (error: Error) => void;
+}
+
+/** The place of a wait whose call ended without the lock, until its owner's next call. */
+interface KeptPlace {
+  owner: RunpaneLockOwner;
+  place: number;
+  until: number;
 }
 
 /**
@@ -66,8 +79,9 @@ interface LockWaiter {
  *
  * The daemon owns every lock: an acquire succeeds when the lock is free,
  * expired, or already held by the same owner (which renews its TTL). A waiting
- * acquire parks here and is granted, oldest first, the moment the lock is
- * released, expires, or its owner's panel exits or Pane is archived. Locks are
+ * acquire parks here and is granted, longest wait first, the moment the lock is
+ * released, expires, or its owner's panel exits or Pane is archived. Places in
+ * line are counted here, so no caller can claim one. Locks are
  * saved to `<paneDir>/locks.json` so they survive a daemon restart.
  */
 export class NamedLockService implements PaneEventSink {
@@ -76,6 +90,8 @@ export class NamedLockService implements PaneEventSink {
   private autoReleaseSuspended = false;
   private expiryTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly waiters = new Map<string, LockWaiter[]>();
+  private readonly keptPlaces = new Map<string, KeptPlace[]>();
+  private nextPlace = 0;
   private readonly now: () => number;
 
   constructor(
@@ -90,37 +106,48 @@ export class NamedLockService implements PaneEventSink {
     this.ensureLoaded();
     const startedAt = this.now();
     this.pruneExpired(startedAt);
+    // Also when the lock is free: nobody would use it or give it back.
+    if (input.signal?.aborted) return Promise.reject(callerGoneError());
     const key = namedLockKey(input.name, input.sessionId);
     const held = this.locks.get(key);
     if (!held || sameOwner(held.owner, input.owner)) {
+      this.takePlace(key, input.owner, startedAt);
       return Promise.resolve(this.grant(input, startedAt, held));
     }
     const waitMs = Math.max(0, input.waitMs ?? 0);
     if (waitMs === 0) return Promise.resolve(contendedResult(held, 0, false));
+    const place = this.takePlace(key, input.owner, startedAt) ?? this.nextPlace++;
     return new Promise((resolve, reject) => {
       const waiter: LockWaiter = {
         input,
         startedAt,
+        place,
         resolve,
         reject,
         timer: setTimeout(() => {
-          this.removeWaiter(key, waiter);
           try {
             // The lock may have expired without the expiry timer having run yet;
-            // a free lock is granted, not refused.
+            // it then goes to the longest wait, which can be this one.
             this.pruneExpired(this.now());
+            if (!this.removeWaiter(key, waiter)) return;
             const holder = this.locks.get(key);
-            resolve(holder && !sameOwner(holder.owner, input.owner)
-              ? contendedResult(holder, this.now() - startedAt, true)
-              : this.grant(input, startedAt, holder));
+            if (holder && !sameOwner(holder.owner, input.owner)) this.stepOut(key, waiter, holder);
+            else resolve(this.grant(input, startedAt, holder));
           } catch (error) {
+            this.removeWaiter(key, waiter);
             reject(error instanceof Error ? error : new Error(String(error)));
           }
         }, Math.min(waitMs, MAX_TIMER_DELAY_MS)),
       };
       const queue = this.waiters.get(key) ?? [];
-      queue.push(waiter);
+      const behind = queue.findIndex(other => other.place > place);
+      queue.splice(behind < 0 ? queue.length : behind, 0, waiter);
       this.waiters.set(key, queue);
+      input.signal?.addEventListener('abort', () => {
+        if (!this.removeWaiter(key, waiter)) return;
+        clearTimeout(waiter.timer);
+        this.stepOut(key, waiter, this.locks.get(key));
+      }, { once: true });
     });
   }
 
@@ -252,7 +279,25 @@ export class NamedLockService implements PaneEventSink {
     return released.map(([, lock]) => cloneLock(lock));
   }
 
-  /** Drop locks, save, then hand each freed lock to its oldest waiter. */
+  /** A call ended without the lock. The wait keeps its place for a moment, for its next call. */
+  private stepOut(key: string, { input, startedAt, place, resolve, reject }: LockWaiter, holder: RunpaneLockRecord | undefined): void {
+    const now = this.now();
+    this.keptPlaces.set(key, [...this.keptPlaces.get(key) ?? [], { owner: cloneOwner(input.owner), place, until: now + PLACE_KEPT_MS }]);
+    if (holder) resolve(contendedResult(holder, now - startedAt, true));
+    else reject(callerGoneError());
+  }
+
+  /** The place this owner's wait had, if its last call ended a moment ago. Each kept place is used once. */
+  private takePlace(key: string, owner: RunpaneLockOwner, now: number): number | undefined {
+    const kept = (this.keptPlaces.get(key) ?? []).filter(place => place.until > now);
+    const mine = kept.find(place => sameOwner(place.owner, owner));
+    const rest = kept.filter(place => place !== mine);
+    if (rest.length > 0) this.keptPlaces.set(key, rest);
+    else this.keptPlaces.delete(key);
+    return mine?.place;
+  }
+
+  /** Drop locks, save, then hand each freed lock to whoever has waited longest. */
   private removeLocks(keys: readonly string[]): void {
     const next = new Map(this.locks);
     for (const key of keys) next.delete(key);
@@ -275,10 +320,13 @@ export class NamedLockService implements PaneEventSink {
     }
   }
 
-  private removeWaiter(key: string, waiter: LockWaiter): void {
-    const queue = this.waiters.get(key)?.filter(entry => entry !== waiter) ?? [];
+  /** False when the waiter was no longer in line: it has its answer. */
+  private removeWaiter(key: string, waiter: LockWaiter): boolean {
+    const waiting = this.waiters.get(key) ?? [];
+    const queue = waiting.filter(entry => entry !== waiter);
     if (queue.length > 0) this.waiters.set(key, queue);
     else this.waiters.delete(key);
+    return queue.length < waiting.length;
   }
 
   private pruneExpired(now: number): void {
@@ -336,6 +384,10 @@ function validateAcquireInput(input: NamedLockAcquireInput): void {
   if (input.waitMs !== undefined && (!Number.isFinite(input.waitMs) || input.waitMs < 0)) {
     throw new Error('Lock wait must be a non-negative number of milliseconds.');
   }
+}
+
+function callerGoneError(): Error {
+  return new Error('Lock wait ended because its caller is gone.');
 }
 
 function sameOwner(left: RunpaneLockOwner, right: RunpaneLockOwner): boolean {

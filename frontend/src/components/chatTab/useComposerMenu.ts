@@ -3,7 +3,7 @@ import { applyPick, COMPOSER_MENU_TEXT, commandRows, commandText, fileReference,
 import { sessionMentionPrompt, type SessionMention } from '../../../../shared/sessionMentions';
 import type { ChatTabClient, ChatTabView } from '../../../../shared/types/chatTab';
 import type { ChatTabViewer } from '../../../../shared/chatTabViewer';
-import type { ChatMenuCommand } from './chatCommands';
+import type { ChatMenuCommand } from '../../../../shared/chatCommands';
 import { rowId, type ComposerMenu, type ComposerRow } from './composerRows';
 import { useComposerTrigger } from './useComposerTrigger';
 import { useFileSearch, type FileSearch } from './useFileSearch';

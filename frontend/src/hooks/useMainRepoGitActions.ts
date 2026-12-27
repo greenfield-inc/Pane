@@ -4,6 +4,7 @@ import { API } from '../utils/api';
 import type { GitCommands, Session } from '../types/session';
 import { useConfigStore } from '../stores/configStore';
 import { useErrorStore } from '../stores/errorStore';
+import { commitAll, useFailedCommit } from './useFailedCommit';
 
 interface GitOperationResponse {
   success: boolean;
@@ -22,6 +23,7 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
   const [remoteBranches, setRemoteBranches] = useState<string[]>([]);
   const [showSetTrackingDialog, setShowSetTrackingDialog] = useState(false);
   const [showCommitDialog, setShowCommitDialog] = useState(false);
+  const failedCommit = useFailedCommit(session, setError);
   const isRemoteMode = useConfigStore((state) => state.config?.remoteDaemon?.client.mode === 'remote');
 
   const refreshStashState = useCallback(async () => {
@@ -114,12 +116,15 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
     void runOperation(API.sessions.gitSoftReset, 'Failed to undo commit');
   }, [runOperation]);
   const handleCommit = useCallback((message: string) => {
+    if (!sessionId) return;
     setShowCommitDialog(false);
     void runOperation(
-      (activeSessionId) => API.sessions.gitStageAndCommit(activeSessionId, message),
+      (activeSessionId) => commitAll(activeSessionId, message),
       'Failed to commit changes',
-    );
-  }, [runOperation]);
+    ).then((success) => {
+      if (!success && currentSessionId.current === sessionId) setShowCommitDialog(true);
+    });
+  }, [runOperation, sessionId]);
 
   const handleOpenSetTracking = useCallback(async () => {
     if (!sessionId) return;
@@ -240,6 +245,7 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
     actionsBusy,
     currentUpstream,
     error,
+    failedCommit,
     gitCommands,
     handleCommit,
     handleOpenIDE,

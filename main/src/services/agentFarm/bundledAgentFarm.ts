@@ -80,7 +80,8 @@ type JsonFile = { state: 'read'; value: JsonObject } | { state: 'missing' } | { 
 /** A JSON object file: missing when there is no file, unreadable when it can't be read or parsed. */
 function readJsonFile(file: string): JsonFile {
   let text: string;
-  try { text = readFileSync(file, 'utf8'); }
+  // Windows PowerShell saves UTF-8 with a byte order mark, which JSON.parse refuses.
+  try { text = readFileSync(file, 'utf8').replace(/^\uFEFF/u, ''); }
   catch (error) { return { state: decodeOptionalBoundary(error, boundary.object({ code: boundary.string }))?.code === 'ENOENT' ? 'missing' : 'unreadable' }; }
   let value: JsonObject | undefined;
   try { value = decodeOptionalBoundary(JSON.parse(text), boundary.jsonObject); }

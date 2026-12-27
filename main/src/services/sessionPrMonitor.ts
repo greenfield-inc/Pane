@@ -42,7 +42,7 @@ type Event = Omit<RunpaneWorkspaceEntry, 'gen' | 'at' | 'paneName'>;
 interface Options {
   sessions: Pick<OrchestrationSessionManager, 'activeMemberPaneIds'>;
   panes: Pick<SessionManager, 'getSession'>;
-  gitStatus: Pick<GitStatusManager, 'getCachedStatus' | 'lookupPrForPane'>;
+  gitStatus: Pick<GitStatusManager, 'getCachedStatus' | 'lookupPrsForPanes'>;
   journal: WorkspaceJournal;
   client?: Pick<GithubWatchClient, 'fingerprints' | 'details'>;
   logger?: Pick<Logger, 'info' | 'warn'>;
@@ -201,16 +201,23 @@ export class SessionPrMonitor {
   private async discover(): Promise<void> {
     const members = new Set(this.options.sessions.activeMemberPaneIds());
     for (const paneId of this.discoveryFailures.keys()) if (!members.has(paneId)) this.discoveryFailures.delete(paneId);
+    const candidates = new Map<string, string | undefined>();
     for (const paneId of members) {
       const pane = this.options.panes.getSession(paneId);
       if (!pane || pane.archived) continue;
-      if ([...this.records.values()].some(record => record.paneId === paneId && !record.explicit && !record.stopped)) continue;
+      const watched = [...this.records.values()].filter(record => record.paneId === paneId);
+      if (watched.some(record => !record.explicit && !record.stopped)) continue;
       const cached = this.options.gitStatus.getCachedStatus(paneId)?.status;
-      let url = cached?.prState === 'OPEN' ? cached.prUrl : undefined;
-      if (!url || [...this.records.values()].some(record => record.paneId === paneId && record.stopped)) {
+      const url = cached?.prState === 'OPEN' && !watched.some(record => record.stopped) ? cached.prUrl : undefined;
+      if (!url && (this.discoveryFailures.get(paneId)?.retryAt ?? 0) > this.now()) continue;
+      candidates.set(paneId, url);
+    }
+    const found = await this.options.gitStatus.lookupPrsForPanes([...candidates.keys()].filter(id => !candidates.get(id)));
+    for (const [paneId, cachedUrl] of candidates) {
+      let url = cachedUrl;
+      if (!url) {
         const failure = this.discoveryFailures.get(paneId);
-        if (failure && failure.retryAt > this.now()) continue;
-        const result = await this.options.gitStatus.lookupPrForPane(paneId);
+        const result = found.get(paneId);
         if (result && !result.ok) {
           const failures = (failure?.failures ?? 0) + 1;
           this.discoveryFailures.set(paneId, { paneId, failures, retryAt: this.now() + Math.min(3600000, SESSION_PR_POLL_INTERVAL_MS * 2 ** Math.min(failures, 5)) });

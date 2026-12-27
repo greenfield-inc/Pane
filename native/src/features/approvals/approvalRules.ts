@@ -1,6 +1,7 @@
 import { plainAnswer } from '@shared/approvalConversation';
 import { receiptLine } from '@shared/approvalReceipts';
 import { questionsOf } from '@shared/approvalReply';
+import { splitAttached, withoutPaths, type AttachedFile } from '@shared/attachedFiles';
 import { isSubmission, speakerName, talkLine } from '@shared/approvalTalk';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
@@ -84,13 +85,18 @@ export function answeredLine(item: NotifyItem, answer: NotifyAnswer): string {
 export function doneDetail(item: NotifyItem): string | undefined {
   const receipt = receiptLine(item);
   const byYou = item.answeredBy === undefined || item.answeredBy.by === 'you';
-  return [item.answerSummary, item.answerSummary && byYou && !item.undelivered ? undefined : receipt].filter(Boolean).join(' · ') || undefined;
+  return [item.answerSummary && withoutPaths(item.answerSummary), item.answerSummary && byYou && !item.undelivered ? undefined : receipt].filter(Boolean).join(' · ') || undefined;
 }
 
 export type ActivityLine =
-  | { key: string; at: number; kind: 'event'; icon: 'asked' | 'updated' | 'done' | 'closed'; who: string; verb: string; text: string }
+  | { key: string; at: number; kind: 'event'; icon: 'asked' | 'updated' | 'done' | 'closed'; who: string; verb: string; text: string; /** Sent with the answer. */ files?: AttachedFile[] }
   /** The person's own words. */
   | { key: string; at: number; kind: 'you'; text: string };
+
+function sentWith(answer: string): { text: string; files: AttachedFile[] } {
+  const { words, files } = splitAttached(answer);
+  return { text: words, files };
+}
 
 /** Everything that happened to an approval, oldest first: asked, each update and what it answers, the person's reply, and how it ended. */
 export function activityLines(item: NotifyItem): ActivityLine[] {
@@ -116,10 +122,10 @@ export function activityLines(item: NotifyItem): ActivityLine[] {
   if (item.reply && !isSubmission(item) && !lines.some(line => line.kind === 'you' && line.at > (item.reply?.at ?? 0))) lines.push({ key: `reply-${item.reply.id}`, at: item.reply.at, kind: 'you', text: item.reply.text });
   if (item.state === 'sent' || item.state === 'answered') {
     const by = item.answeredBy?.by;
-    lines.push({ key: 'answered', at: item.resolvedAt ?? item.createdAt, kind: 'event', icon: 'done', who: by === 'autopilot' ? 'Autopilot' : by === 'orchestrator' ? 'The orchestrator' : 'You', verb: 'Answered', text: item.answerSummary ?? '' });
+    lines.push({ key: 'answered', at: item.resolvedAt ?? item.createdAt, kind: 'event', icon: 'done', who: by === 'autopilot' ? 'Autopilot' : by === 'orchestrator' ? 'The orchestrator' : 'You', verb: 'Answered', ...sentWith(item.answerSummary ?? '') });
   }
   for (const [index, correction] of (item.corrections ?? []).entries()) {
-    lines.push({ key: `correction-${index}`, at: correction.at, kind: 'event', icon: 'updated', who: correction.by === 'you' ? 'You' : correction.by === 'autopilot' ? 'Autopilot' : 'The orchestrator', verb: 'Corrected', text: correction.summary });
+    lines.push({ key: `correction-${index}`, at: correction.at, kind: 'event', icon: 'updated', who: correction.by === 'you' ? 'You' : correction.by === 'autopilot' ? 'Autopilot' : 'The orchestrator', verb: 'Corrected', ...sentWith(correction.summary) });
   }
   if (item.closed) lines.push({ key: 'closed', at: item.closed.at, kind: 'event', icon: 'closed', who: item.closed.by === 'you' ? 'You' : item.closed.by === 'autopilot' ? 'Autopilot' : item.closed.by === 'orchestrator' ? 'The orchestrator' : 'Pane', verb: 'Closed', text: item.closed.reason });
   return lines.sort((a, b) => a.at - b.at);
@@ -161,7 +167,29 @@ export function rowAnswers(item: NotifyItem): { kind: 'answers'; answers: QuickA
   return { kind: 'answers', answers: question.choices.map(choice => ({ label: choice.label, recommended: choice.recommended === true, opens: cut })) };
 }
 
-/** The list's note for a machine that can't be reached, in place of its approvals. */
+/**
+ * What Waiting says with nothing to list. "All caught up" only when it is so for every computer: `silent` counts
+ * those that didn't answer, `checking` says others are still being read, `watched` names those that answered but
+ * this phone only watches, and `only` is the one listed while others are left out.
+ */
+export function nothingWaitingWords({ machines, silent, checking = false, watched = [], only }: { machines: number; silent: number; checking?: boolean; watched?: readonly string[]; only?: string }): { title: string; message: string } {
+  if (silent > 0 && silent === machines) return { title: 'Can’t check right now', message: `What’s waiting on you shows here once ${only ?? (machines === 1 ? 'your computer' : 'one of your computers')} answers.` };
+  if (checking) return { title: 'Checking…', message: `Asking ${only ?? (machines === 1 ? 'your computer' : 'your computers')} what’s waiting on you.` };
+  const names = watched.join(' and ');
+  if (watched.length > 0 && watched.length === machines - silent) return { title: 'Nothing to show', message: `This phone only watches ${names}, so ${watched.length === 1 ? 'its' : 'their'} questions and permission requests stay there. Agents waiting in their terminal show here.` };
+  if (watched.length > 0) return { title: 'Nothing to answer here', message: `This phone only watches ${names}, so questions there stay there. New ones from your other computers show up here.` };
+  if (silent > 0) return { title: 'Nothing on your other computers', message: 'Nothing is waiting on the computers that answered. New questions show up here.' };
+  if (only) return { title: `Nothing waiting on ${only}`, message: 'Turn on All machines to see what’s waiting on your other computers.' };
+  return { title: 'All caught up', message: 'Nothing is waiting on you. Agents keep working, and new questions show up here.' };
+}
+
+/** The list's note for a machine that answered, but not with everything that waits on it. */
+export function unreadWaiting(name: string): { title: string; text: string } {
+  return { title: `${name} isn’t up to date.`, text: 'Some of what’s waiting there couldn’t be read. Pull down to try again.' };
+}
+
+/** The list's note for a machine that can't be reached, in place of its approvals. With none known, more may have come since. */
 export function offlineWaiting({ name, waiting }: { name: string; waiting: number }): { title: string; text: string } {
+  if (waiting === 0) return { title: `${name} is offline.`, text: 'If something is waiting there, it shows when it’s back online.' };
   return { title: `${name} is offline.`, text: `${waiting} waiting. ${waiting === 1 ? 'It comes' : 'They come'} back when it’s online.` };
 }

@@ -65,15 +65,17 @@ export function getChatAgentCatalog(): ChatAgentCatalog {
 }
 let context: ChatLaunchContext = { unsupportedHost: () => undefined, projectEnv: async () => ({ env: {}, warnings: [] }) };
 let profiles: ChatProfileResolver | undefined;
+let brought: ((conversation: string) => void) | undefined;
 let notifyBridge: ChatTabNotifyBridge | undefined;
 
 /** Chat tab approvals and questions in Notify and on the phone (#1215's queue); set once Notify starts. */
 export function setChatTabNotify(bridge: ChatTabNotifyBridge | undefined): void { notifyBridge = bridge; }
 
 /** Called once at startup with what only the IPC layer knows (project hosts, Agent Farm). */
-export function configureChatTabs(options: { context: ChatLaunchContext; profiles?: ChatProfileResolver }): void {
+export function configureChatTabs(options: { context: ChatLaunchContext; profiles?: ChatProfileResolver; brought?: (conversation: string) => void }): void {
   context = options.context;
   profiles = options.profiles;
+  brought = options.brought;
 }
 
 /**
@@ -97,6 +99,7 @@ function scriptedAgentLauncher(): ChatTabLauncher | undefined {
 export function getChatTabManager(): ChatTabManager {
   manager ??= new ChatTabManager({
     store,
+    initialSnapshot: id => panelManager.initialSnapshot(id),
     launcher: scriptedAgentLauncher() ?? new AgentChatLauncher({
       secrets: chatTabSecrets,
       registry: { resolve: agent => getAgentRegistry().resolve(agent) },
@@ -105,6 +108,7 @@ export function getChatTabManager(): ChatTabManager {
         if (!profiles) throw new PaneError('CHAT_PROFILE_UNSUPPORTED', 'This Pane cannot start Agent Farm profiles in chat tabs yet.', 'Start the profile in a terminal tab.');
         return profiles.resolve(panel, state, env);
       } },
+      brought: conversation => brought?.(conversation),
     }),
     send: (channel, payload) => getPaneEventSink().send(channel, payload),
     spoolDirectory: path.join(getAppDirectory(), 'chat-tabs'),

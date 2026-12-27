@@ -85,6 +85,8 @@ export function withPick(item: NotifyItem, draft: ApprovalDraft, at: number, lab
 }
 
 type Asked = Pick<NotifyItem, 'ui' | 'title' | 'choices' | 'questions'>;
+/** What decides the answer picks and words make. */
+export type Answerable = Asked & Pick<NotifyItem, 'agentPrompt' | 'optionsOnly'>;
 
 /** The questions an item asks: approve reads as Approve or Deny. */
 export function questionsOf(item: Asked): NotifySubQuestion[] {
@@ -123,7 +125,7 @@ export function carriedDraft(item: NotifyItem, draft: ApprovalDraft): ApprovalDr
  * One pick with the words as its note, or the words as the answer: what an Override sends, and a
  * question that can't take a reply (a permission prompt, or one that takes only its options).
  */
-export function notedAnswer(item: NotifyItem, picks: readonly string[], text = ''): NotifyAnswer | null {
+export function notedAnswer(item: Answerable, picks: readonly string[], text = ''): NotifyAnswer | null {
   const note = text.trim();
   const [pick] = picks;
   if (!pick) return note && item.ui !== 'approve' && !item.agentPrompt && !item.optionsOnly ? { text: note } : null;
@@ -135,7 +137,7 @@ export function notedAnswer(item: NotifyItem, picks: readonly string[], text = '
  * The answer picks and the reply box make, or null while nothing is picked or typed. Some questions of
  * several may stay unpicked: their asker reads them as not answered. Anything typed is a reply its asker reads.
  */
-export function pickedAnswer(item: NotifyItem, picks: readonly string[], text = ''): NotifyAnswer | null {
+export function pickedAnswer(item: Answerable, picks: readonly string[], text = ''): NotifyAnswer | null {
   if (item.agentPrompt || (item.optionsOnly && !item.questions?.length)) return notedAnswer(item, picks, text);
   const questions = questionsOf(item);
   const all = questions.map((_, at) => picks[at] ?? '');

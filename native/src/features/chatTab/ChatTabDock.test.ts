@@ -18,10 +18,10 @@ function queue(props: Partial<Parameters<typeof QueueList>[0]>) {
   const pressed: string[] = [];
   const drawn = draw(createElement(QueueList, {
     agent: 'Claude', queue: [{ operationId: 'a', text: 'First', queuedAt: '' }, { operationId: 'b', text: 'Second', queuedAt: '' }],
-    working: true, steers: true, disabled: false, onSendNow: id => pressed.push(id), onRemove: () => undefined, ...props,
+    working: true, steers: true, takingBack: [], disabled: false, onSendNow: id => pressed.push(id), onRemove: () => undefined, onEdit: () => undefined, ...props,
   }));
   const all = (testID: string) => drawn.filter(element => element.props.testID === testID);
-  return { pressed, buttons: all('chat-send-now'), removes: all('chat-unqueue'), warning: all('chat-send-now-effect') };
+  return { pressed, buttons: all('chat-send-now'), removes: all('chat-unqueue'), edits: all('chat-edit-queued'), warning: all('chat-send-now-effect') };
 }
 
 it('offers Send now on each waiting message only while a turn runs', () => {
@@ -44,4 +44,11 @@ it('takes no second press while one is going, and none for a message the compute
   expect(going.buttons.map(button => button.props.disabled)).toEqual([true, true]);
   expect(going.removes.map(button => button.props.disabled)).toEqual([true, false]);
   expect(queue({ sending: 'b' }).buttons.map(button => button.props.disabled)).toEqual([false, true]);
+});
+
+it('sends a message to the agent or takes its words back to the box, never both', () => {
+  const off = (buttons: { props: Record<string, unknown> }[]) => buttons.map(button => button.props.disabled);
+  expect(off(queue({}).edits)).toEqual([false, false]);
+  expect(off(queue({ sendingNow: 'a' }).edits)).toEqual([true, false]);
+  expect(off(queue({ takingBack: ['a'] }).buttons)).toEqual([true, false]);
 });

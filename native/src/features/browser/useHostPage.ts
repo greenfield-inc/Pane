@@ -13,7 +13,7 @@ import { usePorts } from './usePorts';
 /**
  * How the phone loads `url` as the computer means it, on either way it is connected: a relay
  * computer hands out a one-time address for each page on it, any other gives a port an address over
- * Tailscale once asked. `preview` is set for a page on a relay computer.
+ * Tailscale once asked. `preview` is set for a page on a relay computer, and `ticketUrl` once it has its address.
  */
 export function useHostPage(url: string, panelId: string) {
   const { profile } = useDaemon();
@@ -45,6 +45,7 @@ export function useHostPage(url: string, panelId: string) {
   }));
   useEffect(() => {
     if (requested !== undefined) asker.ask(requested);
+    else asker.settled();
   }, [requested, asker]);
   const addressError = relayAsk !== null ? ticket.error : requested !== undefined && askFailure?.port === requested ? askFailure.error : null;
 
@@ -54,7 +55,7 @@ export function useHostPage(url: string, panelId: string) {
     if (requested !== undefined && addressError) asker.retry(requested);
     if (relayAsk !== null && !unlisted && page.kind !== 'web') void ticket.refetch();
   };
-  return { page, preview, read, addressError, askAgain };
+  return { page, preview, ticketUrl: ticket.data?.url ?? null, read, addressError, askAgain };
 }
 
 /** The page on the computer, or null for one that isn't on it. */

@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import type { SessionFile } from '@shared/types/sessionFiles';
 
-import { draw, textOf, type Drawn } from '@/testing/miniReact';
+import { draw, miniReact, textOf, type Drawn } from '@/testing/miniReact';
 
 const phone = vi.hoisted(() => ({
   files: [] as unknown[], wide: false, doc: undefined as unknown, live: true, readOnly: false, fontScale: 1, steps: [] as unknown[], pageError: null as Error | null,
@@ -12,11 +12,11 @@ const here = { id: 'h', label: 'Studio' };
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({
-  BackHandler: {}, Image: 'Image', Platform: { OS: 'ios' }, Pressable: 'Pressable', ScrollView: 'ScrollView', View: 'View',
+  BackHandler: { addEventListener: () => ({ remove: () => undefined }) }, Image: 'Image', Platform: { OS: 'ios' }, Pressable: 'Pressable', ScrollView: 'ScrollView', View: 'View',
   useWindowDimensions: () => ({ fontScale: phone.fontScale }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: 'absoluteFill', hairlineWidth: 1 },
 }));
 vi.mock('expo-linking', () => ({}));
-vi.mock('expo-router', () => ({ router: { dismissTo: () => phone.steps.push('leave') }, Stack: { Screen: 'StackScreen' }, useIsFocused: () => true }));
+vi.mock('expo-router', () => ({ useNavigationContainerRef: () => ({ getRootState: () => undefined }), router: { dismissTo: () => phone.steps.push('leave') }, Stack: { Screen: 'StackScreen' }, useIsFocused: () => true }));
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 40, bottom: 0 }) }));
 vi.mock('react-native-webview', () => ({ WebView: 'WebView' }));
@@ -72,6 +72,22 @@ beforeEach(() => Object.assign(phone, { wide: false, doc: { kind: 'text', text: 
 it('puts the file in the message box and goes to it', () => {
   // SAFETY: the button's onPress takes nothing here.
   (byId(viewer(file()), 'viewer-ask')?.props.onPress as () => void)();
+  expect(phone.steps).toEqual([expect.objectContaining({ focus: true }), 'leave']);
+});
+
+it('keeps Share and Ask about it at full size, and leaves the rest under the file', () => {
+  // SAFETY: these buttons' onPress takes nothing here.
+  const press = (drawn: Drawn[], testID: string) => (byId(drawn, testID)?.props.onPress as () => void)();
+  phone.files = [file()];
+  const screen = miniReact.create();
+  const render = () => draw(miniReact.render(screen, () => FileViewerScreen({ sessionId: 's1', file: fileKey(file()) })));
+  // The first draw notes the open file, the second shows it.
+  render();
+  press(render(), 'viewer-full');
+  const full = render();
+  expect(byId(full, 'viewer-close-full')).toBeDefined();
+  expect(['viewer-share', 'viewer-ask', 'viewer-full', 'viewer-open-on-computer'].filter(id => byId(full, id))).toEqual(['viewer-share', 'viewer-ask']);
+  press(full, 'viewer-ask');
   expect(phone.steps).toEqual([expect.objectContaining({ focus: true }), 'leave']);
 });
 

@@ -244,6 +244,7 @@ export class DatabaseService {
   private readonly dbPath: string;
   private readonly panelBuffers: PanelBufferStore;
   private panelBufferMigration: PanelBufferMigrationOutcome = { result: null, error: null };
+  private readonly statements = new Map<string, Database.Statement>();
 
   constructor(dbPath: string) {
     // Ensure the directory exists before creating the database
@@ -267,6 +268,16 @@ export class DatabaseService {
     // the pragmas left at their defaults.
     this.db.pragma(`mmap_size = ${256 * 1024 * 1024}`);
     this.panelBuffers = new PanelBufferStore(this.db);
+  }
+
+  /**
+   * A fixed query, compiled once. For the reads that every Session row, Pane and tab makes many times
+   * in one list: compiling the text costs more than running it. SQLite recompiles it after a schema change.
+   */
+  private fixed(sql: string): Database.Statement {
+    let statement = this.statements.get(sql);
+    if (!statement) this.statements.set(sql, statement = this.db.prepare(sql));
+    return statement;
   }
 
   /**
@@ -2666,7 +2677,7 @@ export class DatabaseService {
 
   getProject(id: number): Project | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return this.db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as
+    return this.fixed("SELECT * FROM projects WHERE id = ?").get(id) as
       | Project
       | undefined;
   }
@@ -3281,10 +3292,7 @@ export class DatabaseService {
 
   getSession(id: string): Session | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const session = this.db
-      .prepare("SELECT * FROM sessions WHERE id = ?")
-      .get(id) as Session | undefined;
-    return session;
+    return this.fixed("SELECT * FROM sessions WHERE id = ?").get(id) as Session | undefined;
   }
 
   getSessionByWorktreePath(worktreePath: string): Session | undefined {
@@ -3292,6 +3300,14 @@ export class DatabaseService {
     return this.db
       .prepare("SELECT * FROM sessions WHERE worktree_path = ? LIMIT 1")
       .get(worktreePath) as Session | undefined;
+  }
+
+  /** The Panes and Sessions that share a folder. `closedMs` is when an archived one last changed: at its archiving, or later. */
+  getPanesInWorktree(worktreePath: string): Array<{ id: string; closedMs: number | null }> {
+    // SAFETY: This fixed query selects one text column, and a number that is null unless the row is archived.
+    return this.db
+      .prepare("SELECT id, CASE WHEN archived = 1 THEN (CAST(strftime('%s', updated_at) AS INTEGER) + 1) * 1000 END AS closedMs FROM sessions WHERE worktree_path = ?")
+      .all(worktreePath) as Array<{ id: string; closedMs: number | null }>;
   }
 
   getAllSessions(projectId?: number, options?: { includeHidden?: boolean }): Session[] {
@@ -5025,16 +5041,13 @@ export class DatabaseService {
 
   getPanel(panelId: string): ToolPanel | null {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const row = this.db
-      .prepare("SELECT * FROM tool_panels WHERE id = ?")
-      .get(panelId) as ToolPanelRow | undefined;
+    const row = this.fixed("SELECT * FROM tool_panels WHERE id = ?").get(panelId) as ToolPanelRow | undefined;
 
     if (!row) return null;
 
     // Check if this panel is the active one for its session
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const activePanel = this.db
-      .prepare("SELECT active_panel_id FROM sessions WHERE id = ?")
+    const activePanel = this.fixed("SELECT active_panel_id FROM sessions WHERE id = ?")
       .get(row.session_id) as { active_panel_id: string | null } | undefined;
     const isActive = activePanel?.active_panel_id === panelId;
 
@@ -5072,19 +5085,19 @@ export class DatabaseService {
     return (sessionId === undefined
       ? this.db.prepare(`${columns} FROM tool_panels WHERE type = 'terminal'`).all()
       // `+type` keeps the planner off the type index, which would read every terminal tab ever created.
-      : this.db.prepare(`${columns} FROM tool_panels WHERE session_id = ? AND +type = 'terminal'`).all(sessionId)) as Array<{ session_id: string; paused: string | null }>;
+      : this.fixed(`${columns} FROM tool_panels WHERE session_id = ? AND +type = 'terminal'`).all(sessionId)) as Array<{ session_id: string; paused: string | null }>;
   }
 
   /** A Pane's tabs as ids and types only, for hot reads that need nothing else (the Session row's activity). */
   getPanelTypesForSession(sessionId: string): Array<{ id: string; type: string }> {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return this.db.prepare("SELECT id, type FROM tool_panels WHERE session_id = ?").all(sessionId) as Array<{ id: string; type: string }>;
+    return this.fixed("SELECT id, type FROM tool_panels WHERE session_id = ?").all(sessionId) as Array<{ id: string; type: string }>;
   }
 
   /** Whether a Pane is archived, or undefined when there is no such Pane. */
   isSessionArchived(id: string): boolean | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const row = this.db.prepare("SELECT archived FROM sessions WHERE id = ?").get(id) as { archived: number | null } | undefined;
+    const row = this.fixed("SELECT archived FROM sessions WHERE id = ?").get(id) as { archived: number | null } | undefined;
     return row === undefined ? undefined : Boolean(row.archived);
   }
 

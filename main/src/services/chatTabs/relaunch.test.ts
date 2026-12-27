@@ -200,6 +200,18 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
     expect(rows(manager.view('p1'))).toEqual(['--- Switched to Claude · new Claude conversation ---']);
   });
 
+  it('accepts a send again after a profile handoff releases the conversation', async () => {
+    const { manager } = harness();
+    await manager.ensure('p1');
+    const request = { operationId: 'a', text: 'continue' };
+    const release = manager.holdForHandoff('p1');
+    expect(() => manager.send('p1', request)).toThrow(expect.objectContaining({ code: 'CHAT_SWITCHING_PROFILE' }));
+    expect(manager.exportConversation('p1')).toEqual({});
+    release();
+    manager.send('p1', request);
+    await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+  });
+
   it('refuses to export a conversation that hasn\'t been loaded since Pane started, and exports nothing for an empty one', { timeout: 20_000 }, async () => {
     const { manager, store, create } = harness();
     expect(manager.exportConversation('p1')).toEqual({});

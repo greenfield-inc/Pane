@@ -1,7 +1,9 @@
 import { ChatTabNotifyBridge } from '../services/chatTabs/notifyBridge';
-import { LINKED_PAGE_CHANNEL, PAGE_IMAGE_CHANNEL, type LinkedPageRead, type PageImageRead, type PageImageSource } from '../../../shared/types/approvalPage';
+import { COMMENT_IMAGE_CHANNEL, LINKED_PAGE_CHANNEL, PAGE_IMAGE_CHANNEL, type CommentImageRead, type LinkedPageRead, type PageImageRead, type PageImageSource } from '../../../shared/types/approvalPage';
 import { readLinkedPage } from '../services/pageAssets/linkedPage';
 import { readOriginalImage } from '../services/pageAssets/originalImage';
+import { readCommentImage } from '../services/commentImage';
+import { getAppSubdirectory } from '../utils/appDirectory';
 import { getChatTabManager, setChatTabNotify } from '../services/chatTabs';
 import { app, BrowserWindow, powerMonitor, type IpcMain } from 'electron';
 import { randomUUID } from 'crypto';
@@ -42,7 +44,7 @@ import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
 import type { WorkerState } from '../../../shared/types/orchestrationSession';
-import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyAgentState, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import { isTabLink, mainTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyAgentState, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
 import { withPicturePaths } from '../services/notify/choicePictures';
 import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/notify/tabLinks';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
@@ -235,7 +237,7 @@ const talkEntrySchema = boundary.object({
   version: boundary.optional(boundary.number),
 });
 const talkStatusSchema = boundary.object({ kind: boundary.enumeration('sending', 'busy', 'received', 'working', 'prompt', 'stopped', 'limit'), panelId: boundary.optional(boundary.string) });
-const revisionSchema = boundary.object({ asked: boundary.string, replied: boundary.optional(boundary.string), whatChanged: boundary.array(boundary.string), by: boundary.string, at: boundary.number });
+const revisionSchema = boundary.object({ asked: boundary.string, replied: boundary.optional(boundary.string), whatChanged: boundary.array(boundary.string), explainer: boundary.optional(boundary.enumeration('Added', 'Replaced')), by: boundary.string, at: boundary.number });
 const healthCardRowSchema = boundary.object({
   label: boundary.string, detail: boundary.string, bytes: boundary.number,
   note: boundary.optional(boundary.string), skipped: boundary.optional(boundary.boolean), command: boundary.optional(boundary.string),
@@ -343,6 +345,7 @@ const notifyItemSchema = boundary.object({
   rewrittenAs: boundary.optional(boundary.object({ id: boundary.string, title: boundary.string })),
   delivered: boundary.optional(boundary.object({ via: boundary.enumeration('call', 'tab'), at: boundary.number })),
   undelivered: boundary.optional(boundary.object({ reason: boundary.string, at: boundary.number })),
+  askedEarlier: boundary.optional(boundary.boolean),
   decision: boundary.optional(boundary.string),
   corrections: boundary.optional(boundary.array(boundary.object({ summary: boundary.string, by: actorSchema, at: boundary.number }))),
   reopened: boundary.optional(boundary.object({ by: actorSchema, device: boundary.optional(boundary.string), at: boundary.number, closedBy: actorSchema, closedReason: boundary.string })),
@@ -448,6 +451,8 @@ function askerPaneGone(database: NotifyServices['databaseService'], item: Notify
 /** How long a chat agent that can't take a message has to say so. */
 const CHAT_START_MS = 1_500;
 const CHAT_POLL_MS = 100;
+/** How long an agent has to show it is working on text Pane typed without seeing what runs in the tab. */
+const TURN_START_MS = 10_000;
 
 /**
  * Types replies, owed answers, to-do messages and Session updates only at a live agent's prompt.
@@ -455,38 +460,67 @@ const CHAT_POLL_MS = 100;
  * ends. `busy` means try again later. Pane checks `wanted` again right before the send
  * and before each Enter (submitOnlyToAgent). With it, a chat send the agent
  * refuses at once is `busy` too.
+ *
+ * `foregroundUnread` also types where Pane can't see what runs in the tab; only a caller that checked the tab
+ * some other way passes it. There, text the agent wasn't seen to take is `unconfirmed`, and must not be typed
+ * again: it may be in a shell, or already taken.
  */
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted }: { wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options?: { wanted?: () => boolean }): Promise<TabTypeOutcome>;
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options: { wanted: () => boolean; foregroundUnread: true }): Promise<TabTypeOutcome | 'unconfirmed'>;
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted, foregroundUnread = false }: { wanted?: () => boolean; foregroundUnread?: boolean } = {}): Promise<TabTypeOutcome | 'unconfirmed'> {
   const panel = panelManager.getPanel(panelId);
   // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
   if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
+  let alreadyWorking = false;
   if (panel.type === 'chat') {
     if (getChatTabManager().isRemovedAutopilotTab(panelId)) return 'gone';
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
   } else {
     // The status is free to read; the process group costs a `ps`, so only an idle tab pays for it.
     const reported = terminalPanelManager.getAgentStatus(panelId);
-    const status = reported === 'working' && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : reported;
+    alreadyWorking = reported === 'working';
+    const status = alreadyWorking && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : reported;
     if (status !== 'idle') return 'busy';
     const agentInForeground = await terminalPanelManager.readForegroundAgent(panelId);
-    // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it never types (F-7).
-    if (agentInForeground === undefined) return 'unsupported';
-    if (!tabTakesText(status, agentInForeground)) return 'busy';
+    // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it types no answer or reply (F-7).
+    if (agentInForeground === undefined && !foregroundUnread) return 'unsupported';
+    if (!tabTakesText(status, agentInForeground ?? true)) return 'busy';
     // The Session waker checks its own staged text. Other messages need an empty prompt.
-    if (reported === 'working' && !wanted && composerFor(panelId, undefined) !== 'empty') return 'busy';
+    if (alreadyWorking && !wanted && composerFor(panelId, undefined) !== 'empty') return 'busy';
   }
   try {
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true, ...(panel.type === 'chat' && { operationId: paneSendId(randomUUID()) }) }]);
     if (wanted?.() === false) return 'busy';
-    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, wanted)),
-      boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string) }));
+    // Text an earlier try left in the input box, as when a question opened, is sent from there and never typed twice.
+    const left = !wanted && panel.type !== 'chat' && composerFor(panelId, text) === 'holds';
+    // A long text shows there only as the agent's paste marker, which can be an earlier try or the person's own paste: it is theirs to send.
+    if (!wanted && !left && panel.type !== 'chat' && composerFor(panelId, text, true) === 'holds') return 'busy';
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, left ? () => true : wanted)),
+      boundary.object({
+        ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string),
+        inputBytes: boundary.optional(boundary.number), verifiedSubmitted: boundary.optional(boundary.boolean),
+      }));
+    if (foregroundUnread && result?.inputBytes) {
+      // Without Enter, or with background work already showing, an agent seen working says nothing about this text.
+      const took = result.verifiedSubmitted || (result.ok !== false && !alreadyWorking && await startsTurn(panelId));
+      return took ? 'delivered' : 'unconfirmed';
+    }
     if (result?.ok === false) return 'busy';
     return wanted && panel.type === 'chat' && result?.operationId && await chatRefused(panelId, result.operationId) ? 'busy' : 'delivered';
   } catch (error) {
     // Not started yet, say: the next time it's at its prompt, or the next sweep, tries again.
     console.warn(`[Notify] Couldn't type into tab ${panelId} yet:`, error);
-    return 'busy';
+    return foregroundUnread ? 'unconfirmed' : 'busy';
   }
+}
+
+/** Whether the tab's agent is seen working within a few seconds, for text its prompt didn't show leaving: Cursor's prompt can't be read at all. */
+async function startsTurn(panelId: string): Promise<boolean> {
+  for (let waited = 0; waited < TURN_START_MS; waited += CHAT_POLL_MS) {
+    if (terminalPanelManager.isMidTurn(panelId)) return true;
+    await new Promise(resolve => setTimeout(resolve, CHAT_POLL_MS));
+  }
+  return false;
 }
 
 /** Whether the chat's agent failed or exited right after it was given this message. */
@@ -653,7 +687,9 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       if (cardKey && services.sessionEvents?.recordCardLine(panelId, cardKey, text)) return 'delivered';
       // A Session member on another machine: that machine's Pane runs the same checks before it types.
       const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
-      return member && memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : typeHere(panelId, text);
+      if (!member) return typeHere(panelId, text);
+      // Pane is still starting: the machine connections come after Notify, and the next sweep tries again.
+      return memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : 'busy';
     },
     takesEvents: (panelId) => services.sessionEvents?.takesTab(panelId) === true,
     answerCollected: (versionKey) => { services.sessionEvents?.dropAnswer(versionKey); },
@@ -736,6 +772,13 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     const item = notify.queue.snapshot().items.find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
     if (!item) throw new PaneError('ERR_NOTIFY_GONE', `There's no approval ${wanted} on this machine any more, so it has no Explainer to show. Nothing was changed.`, 'Open the approval again from Approvals.');
     return summaryPage(item, theme, approvalScopes(item, scopeLookup));
+  });
+  // A picture the person sent with a comment: only one that approval's comments name, in the folders sent files land in.
+  commandRegistry.register(COMMENT_IMAGE_CHANNEL, async (id: PaneCommandValue, file: PaneCommandValue, options?: PaneCommandValue): Promise<CommentImageRead> => {
+    const wanted = decodeBoundary(id, boundary.nonEmptyString);
+    const { small } = decodeBoundary(options ?? {}, boundary.object({ small: boundary.optional(boundary.boolean) }));
+    const item = notify.queue.keptItems().find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
+    return readCommentImage(item, decodeBoundary(file, boundary.nonEmptyString), [getAppSubdirectory('files'), getAppSubdirectory('images')], small === true);
   });
   /** One of an approval's own pages here, with the approval it belongs to. */
   const approvalPage = (id: PaneCommandValue, source: PaneCommandValue): { item: NotifyItem; page: string } | { missing: string } => {
@@ -901,7 +944,7 @@ const AGENT_STATES = {
 } satisfies Record<WorkerState, NotifyAgentState | undefined>;
 
 /** What typing an owed answer into a tab came to. */
-type TabTypeOutcome = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
+export type TabTypeOutcome = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
 const tabTypeOutcomeSchema = boundary.enumeration('delivered', 'busy', 'gone', 'unsupported');
 
 /**
@@ -1039,7 +1082,7 @@ function linkSavedMachines(notify: NotifyService, machines: NotifyMachines): Sav
 
 /**
  * The card check every way of asking reaches (P3): a new card, a relayed one and an update are
- * tidied when they are old paragraph cards, refused for the two clear mistakes and warned on the
+ * tidied when they are old paragraph cards, refused for the clear mistakes and warned on the
  * rest. Leaves the request as Pane posts it and returns the warnings. Info, secret and lease cards
  * (Pane words a lease), and calls that ask nothing (resume, --took, --close), aren't cards to check. `stored` is the card an
  * --update or --relays call changes: the new version is checked as it will stand (its fields over
@@ -1054,7 +1097,8 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
       if (request.title === undefined && !request.choices && !request.questions && !request.compact) return [];
       const own = { title: request.title ?? '', choices: request.choices, questions: request.questions, compact: request.compact };
       const { refusal } = checkCard(own);
-      if (refusal) throw new PaneError(refusal.code, refusal.message, refusal.next);
+      // The card's links are unknown here, so whether it opens a place to sign in can't be judged.
+      if (refusal && refusal.code !== 'ERR_NOTIFY_SIGNIN_LINK') throw new PaneError(refusal.code, refusal.message, refusal.next);
       assertCompact(own);
       return [];
     }
@@ -1070,6 +1114,8 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
     return [...admitted.fileWarnings, ...(given ? compactWarnings(revised, { asks: false }) : []), ...staleHeadlineWarning(stored, revised, request.compact?.headline !== undefined)];
   }
   if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.lease || request.title === undefined) return [];
+  // The question is no longer waiting: nothing will be posted, and the queue says where its answer is.
+  if (request.relays && !stored) return [];
   // Only a card asked in words (or with options it hasn't got) is tidied into buttons.
   const tidy = request.ui === 'ask' || request.ui === 'options';
   const fields: CardFields = stored ? revisionOf(stored, request) : { title: request.title, context: request.context, choices: request.choices, questions: request.questions, links: request.links, summaryPage: request.summaryPage };
@@ -1122,6 +1168,9 @@ function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
   }
   const links = request.links ?? stored.links;
   if (links) card.links = links;
+  // The queue keeps the tab a worker said to act in, also when the call passes its own links.
+  const actIn = mainTabLink(stored.links);
+  if (actIn) card.actIn = actIn;
   // Each part given replaces that part; the other is kept.
   const compact = request.compact || stored.compact ? { ...stored.compact, ...request.compact } : undefined;
   if (compact) card.compact = compact;
@@ -1163,7 +1212,7 @@ function parseNotifyRequest(value: PaneCommandValue): NotifyRequest {
     if (request.choices) checkChoices(request.choices, 'choices');
     if (request.questions) checkQuestions(request.questions);
     if (links !== undefined) request.links = parseLinks(links, request.caller.cwd);
-    // The new version's context reads like a new card's; the card keeps its ui, and its links unless given.
+    // The new version's context reads like a new card's; the card keeps its ui, and its links and Explainer page unless given.
     readStatusContext(request, false);
     return request;
   }
@@ -1230,11 +1279,12 @@ function readStatusContext(request: NotifyRequest, newCard: boolean): void {
   const buttons = newCard && request.ui === 'ask' && !request.suggestions?.length;
   // Questions that can't get buttons here are written out in the context instead.
   const context = card.questions && !buttons ? card.questionsContext : card.context;
-  // An update without a line for the person clears the old context rather than keeping it.
+  // An update without a line for the person clears the old context rather than keeping it, unless it brings an Explainer page.
   if (context) request.context = context;
-  else if (newCard) delete request.context;
+  else if (newCard || card.summaryPage) delete request.context;
   else request.context = '';
   checkContext(request);
+  if (card.summaryPage) request.summaryPage = request.caller.cwd && !path.isAbsolute(card.summaryPage) ? path.resolve(request.caller.cwd, card.summaryPage) : card.summaryPage;
   if (!newCard) return;
   if (buttons && card.questions) {
     request.ui = 'options';
@@ -1243,7 +1293,6 @@ function readStatusContext(request: NotifyRequest, newCard: boolean): void {
     request.ui = 'options';
     request.choices = withPicturePaths({ choices: card.choices }, request.caller.cwd).choices;
   }
-  if (card.summaryPage) request.summaryPage = request.caller.cwd && !path.isAbsolute(card.summaryPage) ? path.resolve(request.caller.cwd, card.summaryPage) : card.summaryPage;
   if (card.links) {
     const files = (checkedFileTabLinks(card.links, 'needs_you.files') ?? []).map(link => (!isTabLink(link) && 'path' in link && request.caller.cwd && !path.isAbsolute(link.path) ? { ...link, path: path.resolve(request.caller.cwd, link.path) } : link));
     const fitted = fitLinks([...request.links ?? [], ...files], request.context);

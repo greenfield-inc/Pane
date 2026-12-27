@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -133,6 +133,29 @@ describe('a plain profile tab with Profiles off', () => {
   it('keeps the profile of a Session that started through Agent Farm while Profiles is off', () => {
     const kept = { kind: 'profile', profile: 'pane/codex', fromSession: true, keepsAgentFarm: true } as const;
     expect(withoutPaneProfile(state(kept, 'codex'), () => false).launch).toEqual(kept);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('a chat on a Codex profile whose conversation came with a moved Session', () => {
+  it('starts with the conversation in the folder that profile reads', async () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'pane-chat-codex-'));
+    const id = '11111111-2222-4333-8444-555555555555';
+    const rollout = `sessions/2026/12/23/rollout-2026-12-23T10-00-00-${id}.jsonl`;
+    const profileHome = path.join(home, '.cache/agent-farm/native-proof/0123456789abcdef01234567');
+    mkdirSync(profileHome, { recursive: true });
+    // The move files it in the agent's own store.
+    mkdirSync(path.dirname(path.join(home, '.codex', rollout)), { recursive: true });
+    writeFileSync(path.join(home, '.codex', rollout), '{"turn":1}\n');
+    const profileLauncher = new AgentChatLauncher({
+      secrets: { apiKey: () => undefined }, context: { unsupportedHost: () => undefined, projectEnv: async () => ({ env: {}, warnings: [] }) },
+      findExecutable: () => path.join(bin, 'claude'),
+      profiles: { resolve: async () => ({ command: { executable: 'codex', args: [], cwd: bin, env: { HOME: home, CODEX_HOME: profileHome, AGENT_FARM_NATIVE_CODEX_HOME: path.join(home, '.codex') } } }) },
+      profilesOn: () => true,
+    });
+    try {
+      await profileLauncher.resolve(panel, { agent: 'codex', launch: { kind: 'profile', profile: 'pane/codex' }, cwd: bin, status: 'starting', acpSessionId: id });
+      expect(readFileSync(path.join(profileHome, rollout), 'utf8')).toBe('{"turn":1}\n');
+    } finally { rmSync(home, { recursive: true, force: true }); }
   });
 });
 

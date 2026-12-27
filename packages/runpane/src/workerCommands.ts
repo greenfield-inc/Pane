@@ -4,7 +4,7 @@ import { invokeDaemon, routeDaemonCallsTo, routedOtherMachine } from './daemonCl
 import { getPanePanelId } from './env';
 import { describeFailure, RunpaneError, type RunpaneFailure } from './errors';
 import { buildToolSpec, readInputSource, readWorkers, remoteAssociationResultSchema, requireWorkersSession } from './localControl';
-import { requireTailnet, resolveMachine, workspaceTarget } from './workspace';
+import { findMachine, workspaceTarget } from './workspace';
 
 /** `runpane start` and `runpane send`: a Session's workers, started and messaged by name. */
 
@@ -116,7 +116,7 @@ export async function runSend(parsed: ParsedArgs, env: NodeJS.ProcessEnv = proce
 
 /** Runs one daemon call on the linked computer a worker lives on, over the link `runpane workspace` uses. */
 async function onMachine<T>(parsed: ParsedArgs, label: string, call: () => Promise<T>): Promise<T> {
-  const machine = resolveMachine(label, (await requireTailnet(parsed.paneDir)).machines);
+  const machine = await findMachine(label, parsed.paneDir);
   routeDaemonCallsTo(workspaceTarget(machine));
   try {
     return await call();

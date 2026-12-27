@@ -556,6 +556,8 @@ export interface NotifyItem extends NotifyQuestion {
   delivered?: NotifyDelivered;
   /** The answer can never be typed into the asking tab: why, and since when. Its owner stops trying. */
   undelivered?: { reason: string; at: number };
+  /** Its worker moved on, or its orchestrator dealt with it, before its answer reached the tab: a line about it names it in full. */
+  askedEarlier?: boolean;
   /** The orchestrator recorded the answer as this D-n. */
   decision?: string;
   /** The person's Overrides, oldest first. */
@@ -687,6 +689,11 @@ export interface NotifyRevision {
   replied?: string;
   /** The asker's own lines, one per change. */
   whatChanged: string[];
+  /**
+   * The update brought an Explainer page from another path. Absent when it sent the same path: its words may
+   * or may not differ, and Pane keeps no copy to tell. Absent too on versions saved before Pane noted it.
+   */
+  explainer?: 'Added' | 'Replaced';
   /** Who changed it: the reader's name. */
   by: string;
   /** Epoch ms. */

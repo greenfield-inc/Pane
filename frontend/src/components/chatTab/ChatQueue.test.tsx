@@ -5,7 +5,7 @@ import { ChatQueue, type ChatQueueProps } from './ChatQueue';
 
 const item = (operationId: string, text: string, extra: Partial<ChatTabQueuedPrompt> = {}): ChatTabQueuedPrompt => ({ operationId, text, queuedAt: '2026-11-08T10:00:00.000Z', ...extra });
 const render = (props: Partial<ChatQueueProps>) => renderToStaticMarkup(<ChatQueue queue={[]} working={false} disabled={false}
-  onRemove={() => undefined} onSendNow={() => undefined} onEdit={async () => true} {...props} />);
+  onRemove={() => undefined} onSendNow={() => undefined} onEdit={() => undefined} {...props} />);
 const text = (markup: string) => markup.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
 describe('ChatQueue', () => {
@@ -16,8 +16,8 @@ describe('ChatQueue', () => {
     expect(markup.match(/aria-label="Remove from queue"/g)).toHaveLength(2);
   });
 
-  it('offers no Send now when idle, and no edit for a preview cut short or a labelled line', () => {
-    const markup = render({ queue: [item('a', 'x'.repeat(500)), item('b', '[Pane · Sentinel check] …')], label: value => value.startsWith('[Pane') ? 'Sentinel check' : undefined });
+  it('offers no Send now when idle, and no edit for a preview cut short, a labelled line or a message with images', () => {
+    const markup = render({ queue: [item('a', 'x'.repeat(500)), item('b', '[Pane · Sentinel check] …'), item('c', 'look at this', { imageCount: 1 })], label: value => value.startsWith('[Pane') ? 'Sentinel check' : undefined });
     expect(markup).not.toContain('Send now');
     expect(markup).not.toContain('aria-label="Edit queued message"');
     expect(text(markup)).toContain(`${'x'.repeat(500)}… Sends next`);

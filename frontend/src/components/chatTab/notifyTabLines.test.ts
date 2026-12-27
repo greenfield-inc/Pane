@@ -19,6 +19,18 @@ describe('Pane\'s approval lines in a chat (T-133)', () => {
     expect(paneApprovalLine(`${text}\n`, 'orch', [asked])?.said?.words).toBe('Yes: create by default');
   });
 
+  it('reads a late answer, which names its question in full, and the line it had before that', () => {
+    const late = item({ askedEarlier: true });
+    const said = { lead: 'You answered', title: late.title, words: 'Yes: create by default', itemId: 'n1' };
+    expect(answerLine(late)).toBe('answer: earlier question "Q-4: Create bots by default?" → Yes: create by default (by you)');
+    expect(paneApprovalLine(answerLine(late), 'orch', [late])).toEqual({ kind: 'answer', said });
+    expect(paneApprovalLine(answerLine(item()), 'orch', [late])).toEqual({ kind: 'answer', said });
+    // The next question has the same number and another answer.
+    const next = item({ id: 'n2', title: 'Q-4: Delete the old bots?', answerSummary: 'No' });
+    expect(paneApprovalLine(answerLine(late), 'orch', [late, next])?.said).toEqual(said);
+    expect(paneApprovalLine(answerLine(late), 'orch', [item()])).toBeUndefined();
+  });
+
   it('leaves a line no record vouches for as the person\'s own', () => {
     const asked = item();
     // No approval at all, another tab's approval, or the person's own words in the same shape.

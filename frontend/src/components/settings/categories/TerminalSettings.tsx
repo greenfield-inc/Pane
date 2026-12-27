@@ -194,7 +194,7 @@ export function TerminalSettings({ persistence, systemMonoFonts, platform = rend
         <SettingRow
           settingId="terminal-references-enabled"
           label="Reference terminals with @"
-          description="Typing @ opens a picker of the pane's other terminals. When off, @ is typed like any other character."
+          description="Typing @ at the start of a word opens a picker of the pane's other terminals. When off, @ is typed like any other character."
           saveState={persistence.saveStates['terminal-references-enabled']}
         >
           <ImmediateToggle

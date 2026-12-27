@@ -11,7 +11,7 @@ import { registerAgentMessageHandlers } from './agentMessages';
 const dbs: Database.Database[] = [];
 afterEach(() => { for (const db of dbs.splice(0)) db.close(); });
 
-function setup(count: number, typed: 'delivered' | 'unsupported' | 'gone' = 'delivered'): PaneCommandRegistry {
+function setup(count: number, typed: 'delivered' | 'unsupported' | 'unconfirmed' | 'gone' = 'delivered'): PaneCommandRegistry {
   const db = new Database(':memory:');
   dbs.push(db);
   const panel = (panelId: string) => ({ panelId, paneId: `pane-${panelId}`, sessionId: null, name: panelId, orchestrator: false, agent: true });
@@ -55,6 +55,12 @@ describe('runpane:reply that Pane could not type', () => {
     expect(result.delivery).toBe('undelivered');
     expect(result.next).toContain('The reply is recorded, and a reads it with runpane messages show M-1');
     expect(result.next).toContain('runpane panels submit --panel a --text "<your reply>" --yes');
+  });
+
+  it('says to look at the tab first when the reply was typed and not seen to arrive', async () => {
+    const result = await reply(setup(1, 'unconfirmed'));
+    expect(result.delivery).toBe('undelivered');
+    expect(result.next).toContain('Look at the tab before you send it again: runpane panels screen --panel a');
   });
 
   it('says to pass it on another way when the tab is gone', async () => {

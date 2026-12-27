@@ -25,7 +25,7 @@ function setup(filePath?: string) {
     panes: { getSession: () => ({ archived }) as never },
     now: () => now,
     // SAFETY: The monitor reads only the branch's pull request from the cached status.
-    gitStatus: { getCachedStatus: () => (branchPr ? { status: { state: 'clean', prUrl: branchPr } } as never : null), lookupPrForPane: async () => undefined },
+    gitStatus: { getCachedStatus: () => (branchPr ? { status: { state: 'clean', prUrl: branchPr } } as never : null), lookupPrsForPanes: async () => new Map() },
     journal,
     client: {
       fingerprints: async targets => { if (error) throw error; return new Map(targets.map(target => [githubPrKey(target), JSON.stringify(pr)])); },
@@ -115,9 +115,9 @@ describe('PR monitoring through the journal', () => {
       // SAFETY: Discovery and monitoring only read existence/archive state here.
       panes: { getSession: () => ({ archived: false }) as never },
       now: () => now, journal,
-      gitStatus: { getCachedStatus: () => null, lookupPrForPane: async () => unavailable
+      gitStatus: { getCachedStatus: () => null, lookupPrsForPanes: async () => new Map([['worker', unavailable
         ? { ok: false, error: new Error('unavailable') }
-        : { ok: true, pr: { prState: 'OPEN', prUrl: url } } },
+        : { ok: true, pr: { prState: 'OPEN', prUrl: url } }]]) },
       client: { fingerprints: async targets => new Map(targets.map(target => [githubPrKey(target), state])),
         details: async target => ({ ...details(), number: target.number, state }) },
     });

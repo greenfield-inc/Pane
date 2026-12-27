@@ -14,6 +14,7 @@ import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
 import { setHostAccess } from '../../frontend/src/stores/readOnlyHostStore';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem } from '../../shared/types/notify';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabEvent, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
+import { answerLine, wordsLine } from '../../shared/notifyTabLines';
 import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
@@ -223,18 +224,37 @@ declare global { interface Window { qaQueries: string[] } }
 window.qaQueries = [];
 // ?sent=<text>: a message already sent, with the ID ?sentId= when it matters who sent it.
 // ?send=slow: the host's answer waits for window.qaReleaseSend(). ?send=lost: the connection drops, so the send and its receipt check both fail.
+// Taking a message off the queue waits, or fails, in the same way.
 const sendParam = params.get('send');
 const sentText = params.get('sent');
 if (sentText) view.transcript!.messages.push({ id: params.get('sentId') ?? 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
+declare global { interface Window { qaHoldGet: () => void; qaReleaseGet: () => void } }
+let getGate: Promise<void> | undefined;
+let releaseGet: (() => void) | undefined;
+window.qaHoldGet = () => { getGate = new Promise<void>(resolve => { releaseGet = resolve; }); };
+window.qaReleaseGet = () => {
+  const release = releaseGet;
+  releaseGet = undefined;
+  getGate = undefined;
+  release?.();
+};
 const client: ChatTabClient = {
-  get: async () => structuredClone(view), history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
+  get: async () => {
+    const gate = getGate;
+    if (gate) await gate;
+    return structuredClone(view);
+  }, history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
     window.qaSent.push(request);
     if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
     if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
     return { operationId: request.operationId, state: 'accepted' };
   },
   receipt: async () => { if (sendParam === 'lost') throw new Error('The connection to the host dropped.'); return undefined; },
-  unqueue: async (_panel, id) => { window.qaCalls.push(`unqueue:${id}`); }, sendNow: async (_panel, id) => { window.qaCalls.push(`sendNow:${id}`); },
+  unqueue: async (_panel, id) => {
+    window.qaCalls.push(`unqueue:${id}`);
+    if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
+    if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
+  }, sendNow: async (_panel, id) => { window.qaCalls.push(`sendNow:${id}`); },
   editQueued: async (_panel, id, text) => { window.qaCalls.push(`edit:${id}:${text}`); }, clear: async () => { window.qaCalls.push('clear'); }, stopTask: async (_panel, id) => { window.qaCalls.push(`stopTask:${id}`); }, cancel: async () => {}, permission: async () => {}, answer: async (_panel, _id, response) => { window.qaAnswers.push(response); }, restart: async () => {}, signIn: async () => ({ panelId: 'composer' }),
   configure: async (_panel, id, value) => { window.qaCalls.push(`configure:${id}:${value}`); }, onEvent: callback => { eventListeners.add(callback); return () => eventListeners.delete(callback); },
   onState: callback => { stateListeners.add(callback); return () => stateListeners.delete(callback); },
@@ -289,6 +309,26 @@ if (approval) {
     settings: DEFAULT_NOTIFY_SETTINGS, items: [approval], queue: [approval.id], hidden: [], strip: null, stripSurface: null, pausedUntil: null,
     shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,
   } });
+}
+// ?commented=1: your comment on an approval, with its files, as Pane typed it into this chat. ?commented=answer: your answer.
+if (params.has('commented')) {
+  const files = '/home/mara/.pane/files/pane-1_1766850000000_ab12cd';
+  const said = { id: 't1', at: Date.now(), state: 'delivered' as const, text: ['Like these two.', `${files}/one.png`, `${files}/brief.pdf`, `${files}/two.png`].join('\n') };
+  const card: NotifyItem = { id: 'look', ui: 'approve', title: 'Which header?', source: { name: 'orchestrator', agent: 'Claude', panelId: 'composer' }, state: 'waiting', createdAt: Date.now(), takesComments: true, talk: [said] };
+  const answers = params.get('commented') === 'answer';
+  if (answers) Object.assign(card, { state: 'answered', talk: undefined, answerSummary: `Approved — "${said.text}"`, answeredBy: { by: 'you' } });
+  view.transcript!.messages.push({ id: 'user:pane:said', role: 'user', parts: [{ type: 'text', text: (answers ? answerLine(card) : wordsLine(card, said)).replace(/\p{Cc}+/gu, ' ') }] });
+  useNotifyStore.setState({ snapshot: {
+    settings: DEFAULT_NOTIFY_SETTINGS, items: [card], queue: [card.id], hidden: [], strip: null, stripSurface: null, pausedUntil: null,
+    shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,
+  } });
+  Object.assign(window, { electronAPI: { machines: { read: async (machineId: string, _channel: string, [, path]: string[]) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: path.endsWith('one.png') ? 101 : 102, height: 60 });
+    const drawing = canvas.getContext('2d')!;
+    drawing.fillStyle = path.endsWith('one.png') ? 'steelblue' : 'seagreen';
+    drawing.fillRect(0, 0, 102, 60);
+    return { machineId, data: { kind: 'image', dataUrl: canvas.toDataURL('image/png') } };
+  } } } });
 }
 const dock = approval ? <SessionApprovalCards sessionId="s1" chatPanelId="composer" /> : undefined;
 // ?dictation=<state>: the composer's mic as the desktop draws it, in one state of a recording; window.qaDictation(state)

@@ -162,6 +162,10 @@ name: Pause journeys
 - tapOn:
     id: "session-swipe-archive-.*"
     rightOf: "${output.session}, .*"
+# The alert's buttons sit side by side on iOS 27.
+- tapOn:
+    text: "Archive"
+    rightOf: "Cancel"
 - extendedWaitUntil:
     notVisible: "${output.session}, .*"
     timeout: 10000

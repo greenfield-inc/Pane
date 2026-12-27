@@ -150,7 +150,6 @@ export type SettingsSettingId =
   | 'pane-cloud-default' | 'pane-cloud-ask'
   | 'session-workers'
   | 'session-workers-existing'
-  | 'approval-comments'
   | 'remote-screen'
   | 'remote-screen-computers'
   | 'auto-continue'

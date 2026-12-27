@@ -24,9 +24,11 @@ import { sessionWorkspacePath } from '../sessionWorkspace';
 import { thisMachineName } from '../approvals/approvalStore';
 import { isBinaryFile } from '../../utils/binaryFile';
 import { placeConversation, undoConversationPlacement, type PlacedConversation } from './conversations';
+import { IGNORED_DIRS } from '../gitFileWatcher';
+import { bringBackIgnoredFiles, sameTree } from './ignoredFiles';
 import { addWorktree, applySnapshot, deleteRefs, importBundle, MoveGitError, placeBranch, snapshotMatches } from './gitSnapshot';
 import { FileVersions } from '../../database/fileVersions';
-import { moveManifestSchema, movedApprovals, movedFileVersionsSchema, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
+import { assertTyped, moveManifestSchema, movedApprovals, movedFileVersionsSchema, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
 import { buildPathMap, mapPath, rewriteJson, rewriteJsonText, rewriteLaunchCommand, rewriteText, type PathMap } from './pathMap';
 import { arrivingPreview, previewSourcePath, relativeInside, type MovedRoot } from './filePreviews';
 import { bindMovedApprovals } from './approvals';
@@ -106,6 +108,8 @@ interface Job {
   startFailed?: boolean;
   /** Archived Panes a move back set aside, deleted for good only once the move commits. */
   setAside: string[];
+  /** Folders of ignored files an earlier move kept here, back in their worktrees; removed once the move commits. */
+  keptIgnored: string[];
 }
 
 /** The tabs the importer creates, replaces and releases: Pane's own panel and terminal managers, or a test's. */
@@ -497,7 +501,7 @@ export class MoveImporter {
     if (!this.jobs.has(parsed.moveId)) {
       const decided = this.ledger.get(parsed.moveId);
       if (decided) throw new PaneError('ERR_MOVE_STAGE', `Move ${parsed.moveId} was already ${decided.decision === 'rolledBack' ? 'rolled back' : decided.decision} here.`, 'Start the move again.');
-      this.jobs.set(parsed.moveId, { status: { moveId: parsed.moveId, stage: 'receiving', panesDone: 0, panesTotal: 0 }, lastWriteAt: Date.now(), conversations: [], tabs: [], setAside: [] });
+      this.jobs.set(parsed.moveId, { status: { moveId: parsed.moveId, stage: 'receiving', panesDone: 0, panesTotal: 0 }, lastWriteAt: Date.now(), conversations: [], tabs: [], setAside: [], keptIgnored: [] });
     }
     const job = this.job(parsed.moveId);
     job.lastWriteAt = Date.now();
@@ -678,6 +682,8 @@ export class MoveImporter {
         same: async (relative, file) => blobs.get(relative) === await gitRaw(placement.worktreePath, ['hash-object', '--no-filters', '--', file]).then(out => out.trim(), () => null),
       });
       for (const entry of pane.ignored) leftBehind.push(`${entry} in ${pane.name}`);
+      // Moving back: the ignored files this Pane left here return before setup, which may write its own `.env`.
+      const kept = await bringBackIgnoredFiles(placement.worktreePath, pane.id, { copy: true });
       step();
       // Moving a Session back: the archived Pane left here by the earlier move gives way to the
       // arriving one, and comes back, with its tabs, if this move fails.
@@ -701,6 +707,14 @@ export class MoveImporter {
       if (ctx && project && this.services.taskQueue) {
         job.status.detail = `${pane.name}: setup`;
         await this.services.taskQueue.runWorktreeSetup(created, project, placement.worktreePath, ctx);
+      }
+      if (kept) {
+        // The kept copy goes only once the move commits, and only if setup left it all (an `.env`, a database)
+        // as it came back. Installed packages and caches don't count: setup is there to change them.
+        const own = kept.entries.filter(entry => !IGNORED_DIRS.has(path.basename(entry)));
+        const intact = kept.whole && (await Promise.all(own.map(entry => sameTree(path.join(kept.folder, entry), path.join(placement.worktreePath, entry))))).every(Boolean);
+        if (intact) job.keptIgnored.push(kept.folder);
+        else leftBehind.push(`ignored files from before (in ${kept.folder} on ${thisMachineName()}) in ${pane.name}`);
       }
       // Set up and waiting for its tabs, as a new Pane is once its setup ends.
       await this.services.sessionManager.updateSession(created.id, { status: 'stopped', statusMessage: undefined });
@@ -872,7 +886,7 @@ export class MoveImporter {
       sessionId: String(manifest.session.id), source: manifest.source.machine, tabs,
       told: tabs.filter(tab => orchestratorPanels.has(tab.id) || tab.working).map(tab => tab.id),
       movedLine: movedLine(manifest.source.machine, thisMachineName(), job.map!, usesWorkersGuide({ events: manifest.session.events === true ? true : undefined })),
-      setAside: [...job.setAside], leftovers: job.conversations.flatMap(placed => placed.leftovers),
+      setAside: [...job.setAside], leftovers: [...job.conversations.flatMap(placed => placed.leftovers), ...job.keptIgnored],
       approvals: manifest.approvals.length, leftBehind, missingEnv, previewsNotCarried,
       // Shown here only once the move commits, with this machine's paths and bound to the tabs it made:
       // until then the source may still roll it back.
@@ -1190,7 +1204,7 @@ export class MoveImporter {
         console.warn(`[SessionMove] The replaced archive ${asideId} wasn't deleted:`, error);
       }
     }
-    for (const file of plan.leftovers) await fs.promises.rm(file, { force: true }).catch(error => console.warn("[SessionMove] A previous conversation copy wasn't removed:", error));
+    for (const leftover of plan.leftovers) await fs.promises.rm(leftover, { recursive: true, force: true }).catch(error => console.warn(`[SessionMove] ${leftover} wasn't removed:`, error));
     await manager.setMoveMark(plan.sessionId, undefined, `Moved here from ${plan.source}.`);
     // The approvals that came along wait here now; each answer goes to its tab once that tab is at its prompt.
     // Once per move: a commit resumed after a restart never brings back a card handled here since.
@@ -1224,6 +1238,7 @@ export class MoveImporter {
     }
     // The moved line waits for each agent's composer, so it doesn't hold up the source's confirmation.
     void Promise.all(tell.map(({ panelId, title, input }) => this.registry.invoke('runpane:panels:submit', [{ panelId, input, source: 'agent' }])
+      .then(assertTyped)
       .catch(error => console.warn(`[SessionMove] The moved line didn't reach ${title}:`, error))));
     await this.receiver.remove(moveId).catch(() => undefined);
     const done = this.ledger.decide(moveId, 'started');

@@ -75,6 +75,6 @@ it('quotes a WSL working directory that contains a single quote', async () => {
     linuxPath: cwd,
   });
 
-  expect(args).toEqual(['-d', 'Ubuntu', '--', 'bash', '-c', `cd ${escapeForBash(cwd)} && npm test`]);
+  expect(args).toEqual(['-d', 'Ubuntu', '--exec', 'bash', '-c', `cd ${escapeForBash(cwd)} && npm test`]);
   child.emit('exit', 0);
 });

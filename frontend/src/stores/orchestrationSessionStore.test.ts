@@ -588,3 +588,92 @@ describe('a machine the window comes back to (D-658)', () => {
     expect(store.getState().selectedSessionId).toBe('c');
   });
 });
+
+describe('creating a Session', () => {
+  const create = vi.fn();
+  // SAFETY: the store reads only the new record's id and name.
+  const made = (id: string) => ({ success: true, data: { session: { id, name: id.toUpperCase() } as OrchestrationSessionRecord } });
+  const listed = (...ids: string[]) => ({ success: true, data: { sessions: ids.map(id => ({ id, name: id.toUpperCase() })), selectedSessionId: ids[0] } });
+  async function creating() {
+    const store = await setup();
+    vi.stubGlobal('window', { electronAPI: { orchestrationSessions: { select, list, create } } });
+    list.mockResolvedValue(listed('new', 'a', 'b'));
+    const reply = deferred<ReturnType<typeof made>>();
+    create.mockReturnValueOnce(reply.promise);
+    return { store, reply };
+  }
+
+  it('selects it as a click does: counted, and with nothing left of the last selection', async () => {
+    const { store, reply } = await creating();
+    store.setState({ selectionError: 'B could not be opened', cursorSessionId: 'b', quietSessionId: 'a' });
+    const done = store.getState().create({ name: 'New' });
+    reply.resolve(made('new'));
+    await done;
+    expect(store.getState()).toMatchObject({
+      selectedSessionId: 'new', selectionRevision: 1, selectionVisits: { new: 1 }, selectionError: null, cursorSessionId: undefined, quietSessionId: undefined,
+    });
+    // The page that asked for it reads this as its own doing, not as the person moving on.
+    expect(store.getState().personSelections).toBe(0);
+  });
+
+  it('keeps it through a list, a rename and an automatic select that were already on their way', async () => {
+    const { store, reply } = await creating();
+    const update = deferred<{ success: boolean; data: OrchestrationSessionRecord }>();
+    const automatic = deferred<ReturnType<typeof listed>>();
+    const old = deferred<ReturnType<typeof listed>>();
+    vi.stubGlobal('window', { electronAPI: { orchestrationSessions: { select, list, create, update: () => update.promise } } });
+    const done = store.getState().create({ name: 'New' });
+    select.mockReturnValueOnce(automatic.promise);
+    list.mockReturnValueOnce(old.promise);
+    const others = [
+      store.getState().update({ sessionId: 'b' }, { name: 'Renamed' }),
+      store.getState().select({ sessionId: 'b' }, { automatic: true }),
+      store.getState().refresh(),
+    ];
+    reply.resolve(made('new'));
+    await done;
+    expect(store.getState().selectedSessionId).toBe('new');
+    update.resolve({ success: true, data: sessions[1] });
+    automatic.resolve(listed('b', 'a'));
+    old.resolve(listed('a', 'b'));
+    await Promise.all(others);
+    expect(store.getState().selectedSessionId).toBe('new');
+    expect(store.getState().sessions.map(session => session.id)).toContain('new');
+  });
+
+  it.each([
+    { moved: 'you went to another Session', go: async (store: Awaited<ReturnType<typeof setup>>) => { select.mockResolvedValue(listed('b', 'a')); await store.getState().select({ sessionId: 'b' }); }, on: 'b', opens: undefined },
+    { moved: 'the page it came from was left', go: async () => {}, on: 'a', opens: () => false },
+  ])('lists it without opening it once $moved', async ({ go, on, opens }) => {
+    const { store, reply } = await creating();
+    const done = store.getState().create({ name: 'New' }, { opens });
+    await go(store);
+    reply.resolve(made('new'));
+    await done;
+    expect(store.getState().selectedSessionId).toBe(on);
+    expect(store.getState().sessions.map(session => session.id)).toContain('new');
+  });
+
+  it('opens the newest of two under way, whichever finishes last', async () => {
+    const { store, reply: first } = await creating();
+    const second = deferred<ReturnType<typeof made>>();
+    create.mockReturnValueOnce(second.promise);
+    const older = store.getState().create({ name: 'First' });
+    const newer = store.getState().create({ name: 'Second' });
+    list.mockResolvedValue(listed('second', 'first', 'a', 'b'));
+    second.resolve(made('second'));
+    await newer;
+    first.resolve(made('first'));
+    await older;
+    expect(store.getState().selectedSessionId).toBe('second');
+  });
+
+  it('leaves another computer\'s Sessions alone after a switch', async () => {
+    const { store, reply } = await creating();
+    const done = store.getState().create({ name: 'New' });
+    store.getState().invalidateHost();
+    reply.resolve(made('new'));
+    await done;
+    expect(store.getState()).toMatchObject({ sessions: [], selectedSessionId: undefined });
+  });
+});

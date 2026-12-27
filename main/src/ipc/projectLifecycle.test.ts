@@ -119,19 +119,21 @@ describe('deleting a project', () => {
     expect(removed).toEqual(['feature']);
   });
 
-  it('keeps and names a folder with changes that an archived Pane left, and one from an earlier worktree folder', async () => {
+  it('keeps and names a folder where an archived Pane was, and one from an earlier worktree folder', async () => {
     const made = (name: string) => { const folder = join(root, name); execFileSync('git', ['init', '-q', folder]); return folder; };
     const open = made('open'); const left = made('left'); const clean = made('clean'); const elsewhere = made('elsewhere');
     for (const folder of [open, left]) writeFileSync(join(folder, 'work.txt'), 'not committed');
+    // An archived Pane by the same name as an open one: the folder is the open one's.
     const { removed, press } = deletion([
+      { id: 'earlier', worktree_name: 'open', worktree_path: open, archived: true },
       { id: 'open', worktree_name: 'open', worktree_path: open },
       { id: 'left', worktree_name: 'left', worktree_path: left, archived: true },
       { id: 'clean', worktree_name: 'clean', worktree_path: clean, archived: true },
       { id: 'moved', worktree_name: 'moved', worktree_path: elsewhere },
     ]);
     const answer = await press();
-    expect(removed).toEqual(['open', 'clean']);
-    expect(answer).toMatchObject({ success: true, data: { keptFolders: [{ path: left }, { path: elsewhere }] } });
+    expect(removed).toEqual(['open']);
+    expect(answer).toMatchObject({ success: true, data: { keptFolders: [{ path: left }, { path: clean }, { path: elsewhere }] } });
   });
 });
 
@@ -165,4 +167,41 @@ it('stores a WSL UNC path edited in project settings as the Linux path and its d
 
   await registry.invoke('projects:update', ['1', { path: '/home/me/other' }]);
   expect(updateProject).toHaveBeenLastCalledWith(1, { path: '/home/me/other' });
+});
+
+it('adding a folder that is already in Pane names its project, even when both requests come at once', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pane-project-create-'));
+  try {
+    // The folder is already a git repository.
+    vi.spyOn(CommandRunner.prototype, 'execAsync').mockResolvedValue({ stdout: 'true', stderr: '' });
+    const saved: Array<{ id: number; name: string; path: string }> = [];
+    // SAFETY: The fixture provides each repository and process boundary used by projects:create.
+    const services = {
+      databaseService: {
+        getProjectByPath: (path: string) => saved.find(project => project.path === path),
+        createProject: (name: string, path: string) => {
+          if (saved.some(project => project.path === path)) throw new Error('UNIQUE constraint failed: projects.path');
+          const project = { id: saved.length + 1, name, path };
+          saved.push(project);
+          return project;
+        },
+        getAllProjects: () => saved,
+      },
+      sessionManager: { emit: () => true },
+      worktreeManager: { getProjectMainBranch: async () => 'main' },
+      configManager: { getConfig: () => ({}) },
+    } as AppServices;
+    // SAFETY: This registry test only needs IpcMain.handle for channel binding.
+    const ipc = { handle: vi.fn() } as IpcMain;
+    const registry = new PaneCommandRegistry();
+    registerProjectHandlers(ipc, services, registry);
+    const add = () => registry.invoke('projects:create', [{ name: 'Repo', path: root }]);
+
+    const answers = await Promise.all([add(), add()]);
+    expect(answers).toContainEqual(expect.objectContaining({ success: true }));
+    expect(answers).toContainEqual(expect.objectContaining({ success: false, error: expect.stringContaining('is already in Pane as "Repo"') }));
+    expect(saved).toHaveLength(1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -1,14 +1,15 @@
 import { Zap, ZapOff } from 'lucide-react';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
-import { activeTriggers, triggerFailed, triggerUnseen, triggersPaused } from '../../../../shared/types/sessionTrigger';
+import { activeTriggers, triggerFailed, triggerUnseen, triggersPaused, type SessionTrigger } from '../../../../shared/types/sessionTrigger';
 import { sessionWhenExact } from '../../../../shared/utils/sessionWhen';
 import { cn } from '../../utils/cn';
 import { PopoverButton } from '../terminal/TerminalPopover';
+import { useNow } from '../notify/useNow';
 import { Tooltip } from '../ui/Tooltip';
 import { openTriggers, triggerCount } from './triggerView';
 
 /** What the bolt says: the trigger that didn't run first, then the soonest, or its Claude checking back. */
-function boltLabel(session: OrchestrationSessionSummary): string {
+function boltLabel(session: OrchestrationSessionSummary, now: number): string {
   const dueAt = (at: string | undefined) => Date.parse(at ?? '') || Infinity;
   const [lead] = activeTriggers(session.triggers)
     .map(trigger => ({ trigger, at: triggerFailed(trigger) ? -Infinity : dueAt(trigger.waiting?.at ?? trigger.nextRunAt) }))
@@ -16,7 +17,7 @@ function boltLabel(session: OrchestrationSessionSummary): string {
   if (!lead || (session.checkBack && dueAt(session.checkBack.at) < lead.at)) return 'Claude checks back';
   const { trigger } = lead;
   if (triggerFailed(trigger)) return `Trigger ${trigger.name} did not run`;
-  return `Trigger ${trigger.name}: ${trigger.nextRunAt ? sessionWhenExact(Date.parse(trigger.nextRunAt), Date.now()) : 'paused'}`;
+  return `Trigger ${trigger.name}: ${trigger.nextRunAt ? sessionWhenExact(Date.parse(trigger.nextRunAt), now) : 'paused'}`;
 }
 
 /**
@@ -25,14 +26,20 @@ function boltLabel(session: OrchestrationSessionSummary): string {
  * agent set until the person opens the list. A click opens the list, as Triggers… does in the row's
  * menu. A trigger that stopped by itself doesn't light it. `machineId` names the Session's computer in All machines.
  */
-export function TriggerMark({ session, machineId, className }: { session: OrchestrationSessionSummary; machineId?: string; className?: string }) {
-  const triggers = activeTriggers(session.triggers);
-  if (triggers.length === 0 && !session.checkBack) return null;
+export function TriggerMark(props: TriggerMarkProps) {
+  const triggers = activeTriggers(props.session.triggers);
+  return triggers.length > 0 || props.session.checkBack ? <Bolt {...props} triggers={triggers} /> : null;
+}
+
+interface TriggerMarkProps { session: OrchestrationSessionSummary; machineId?: string; className?: string }
+
+function Bolt({ session, machineId, className, triggers }: TriggerMarkProps & { triggers: SessionTrigger[] }) {
+  const now = useNow(60_000);
   const failed = triggers.some(triggerFailed);
   const unseen = triggers.some(trigger => triggerUnseen(trigger, session.openedAt));
   const paused = triggersPaused({ triggers, checkBack: session.checkBack });
-  const Bolt = paused ? ZapOff : Zap;
-  const label = unseen ? `${boltLabel(session)}, set by the agent` : boltLabel(session);
+  const Icon = paused ? ZapOff : Zap;
+  const label = unseen ? `${boltLabel(session, now)}, set by the agent` : boltLabel(session, now);
   return (
     <Tooltip content={label} side="bottom">
       {/* A span: the row around it is a button. Its Enter and Space stay here too. */}
@@ -56,7 +63,7 @@ export function TriggerMark({ session, machineId, className }: { session: Orches
           className,
         )}
       >
-        <Bolt className={cn('h-3.5 w-3.5', unseen && !failed && 'fill-current')} aria-hidden="true" />
+        <Icon className={cn('h-3.5 w-3.5', unseen && !failed && 'fill-current')} aria-hidden="true" />
       </span>
     </Tooltip>
   );

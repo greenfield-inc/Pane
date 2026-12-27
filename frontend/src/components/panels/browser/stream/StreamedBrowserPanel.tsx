@@ -118,6 +118,7 @@ function HostStreamPanel({ panel, isActive, ownCopy, onBack, onInput }: { panel:
   return (
     <div ref={rootRef} {...zoomKeyFocus} className="flex h-full flex-col bg-bg-primary" data-browser-streamed={panel.id}>
       <BrowserBar
+        shown={isActive}
         address={view?.url ?? ''}
         placeholder="Enter a URL"
         addressInvalid={error !== ''}

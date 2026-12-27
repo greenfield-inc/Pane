@@ -23,9 +23,13 @@ export function closedTail(reason: string): string {
   return `(by you)${reason ? `: ${reason}` : ''}`;
 }
 
-/** How a tab line names an approval: its Q-n, else its title in quotes (cut at 80 characters). */
-export function askerRef(item: Pick<NotifyItem, 'title'>): string {
-  return leadingQn(item.title) ?? `"${item.title.length > 80 ? `${item.title.slice(0, 79)}…` : item.title}"`;
+/**
+ * How a tab line names an approval: its Q-n, else its title in quotes (cut at 80 characters). A question
+ * that already ended is named in full: its asker may have used the Q-n again for another question.
+ */
+export function askerRef(item: Pick<NotifyItem, 'title' | 'askedEarlier'>): string {
+  const quoted = `"${item.title.length > 80 ? `${item.title.slice(0, 79)}…` : item.title}"`;
+  return item.askedEarlier ? `earlier question ${quoted}` : leadingQn(item.title) ?? quoted;
 }
 
 /** Without a Q-n, a line names the item's id too, so its reader can pass it to --took and --update. */
@@ -98,7 +102,7 @@ export interface ApprovalLineSaid {
 }
 
 const KINDS = ['answer', 'reply', 'comment', 'correction'] as const;
-const LINE = /^(answer|reply|comment|correction): (Q-[0-9]+|"[^\n]*?") → [^\n]*\(by [^\n()]+\)$/u;
+const LINE = /^(answer|reply|comment|correction): (Q-[0-9]+|(?:earlier question )?"[^\n]*?") → [^\n]*\(by [^\n()]+\)$/u;
 // From the first quote to the last is one part, as titles can hold `", "`.
 const CLOSED = /^closed: ((?:Q-[0-9]+, )*(?:Q-[0-9]+|"[^\n]*?"(?:, Q-[0-9]+)*)) \(by [^\n()]+\)/u;
 
@@ -130,7 +134,9 @@ function namings(item: NotifyItem): NotifyItem[] {
   const prefix = `${item.machineId}:`;
   const id = item.id.startsWith(prefix) ? item.id.slice(prefix.length) : item.id;
   const titles = new Set([item.title, ...(item.versions ?? []).map(version => version.title)]);
-  return [...titles].map(title => ({ ...item, id, title }));
+  // A line that went out before its question ended has the Q-n, so such a card is known by both.
+  const ended = item.askedEarlier ? [true as const, undefined] : [undefined];
+  return [...titles].flatMap(title => ended.map(askedEarlier => ({ ...item, id, title, askedEarlier })));
 }
 
 type Spoken = Pick<ApprovalLineSaid, 'lead' | 'words' | 'picked'>;

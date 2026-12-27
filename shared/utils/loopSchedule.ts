@@ -116,7 +116,7 @@ export function describeSchedule(schedule: LoopSchedule): string | null {
   return `${repeatLabel(schedule.repeat, schedule)} at ${clockTime(schedule.hour, schedule.minute)}`;
 }
 
-/** A picker shape in the picker's words; an hourly step or anything else as its cron. */
+/** A schedule in words: a shape Pane knows, several hours of one, or an hourly step; anything else as its cron. */
 export function describeCron(cron: string): string {
   const text = cron.trim().replace(/\s+/g, ' ');
   const picked = describeSchedule(scheduleFromCron(text));
@@ -125,6 +125,13 @@ export function describeCron(cron: string): string {
   const step = /^\*\/(\d{1,2})$/.exec(hour ?? '');
   if (step && minute === '0' && day === '*' && month === '*' && weekday === '*') {
     return step[1] === '1' ? 'Hourly, on the hour' : `Every ${step[1]} hours`;
+  }
+  // Several hours a day: the words for one of them ("Daily at 9:00 AM"), with every time.
+  const each = (hour ?? '').split(',').map(one => scheduleFromCron([minute, one, day, month, weekday].join(' '))).sort((a, b) => a.hour - b.hour);
+  if (each.length > 1 && each.every(({ repeat }) => repeat !== 'custom' && repeat !== 'hourly')) {
+    const words = each.map(one => (describeSchedule(one) ?? '').split(' at '));
+    const times = words.map(([, time]) => time);
+    return `${words[0][0]} at ${times.slice(0, -1).join(', ')} and ${times[times.length - 1]}`;
   }
   return `Cron ${text}`;
 }

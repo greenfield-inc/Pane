@@ -11,6 +11,7 @@ import {
   SelectValue,
 } from '../ui/Select';
 import { cn } from '../../utils/cn';
+import { isImeComposing } from '../../utils/ime';
 
 interface SettingsLayoutProps {
   category: SettingsCategoryId;
@@ -47,7 +48,7 @@ export function SettingsLayout({ category, categories, onCategoryChange, onBack,
             placeholder="Search settings"
             value={query}
             onChange={event => setQuery(event.target.value)}
-            onKeyDown={event => { if (event.key === 'Enter' && shown[0]) onCategoryChange(shown[0].id); }}
+            onKeyDown={event => { if (event.key === 'Enter' && !isImeComposing(event) && shown[0]) onCategoryChange(shown[0].id); }}
             className="min-w-0 flex-1 bg-transparent text-text-primary outline-none placeholder:text-text-tertiary"
           />
         </label>

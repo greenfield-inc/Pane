@@ -294,6 +294,7 @@ describe('the Done today group', () => {
   it('shows its receipt before its question on the row', () => {
     expect(questionDetail(closed)).toBe('Closed by Autopilot: stale · Question closed');
     expect(questionDetail(item('byYou', 1, { state: 'answered', answerSummary: 'Approved' }))).toBe('Approved · Question byYou');
+    expect(questionDetail(item('sent', 1, { state: 'sent', answerSummary: '/home/mara/.pane/files/pane-1_1766850000000_ab12cd/photo.png' }))).toBe('Sent: photo.png');
   });
 
   it('labels a card by what happened to it', () => {

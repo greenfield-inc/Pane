@@ -24,8 +24,9 @@ export const LIVE_BOARD_REMOVE_MS = 60 * 60_000;
 
 /**
  * `working`: agents work and nothing waits. `needs`: something waits on the person, the one
- * moment the Dynamic Island opens for (S-5). `clear`: nothing works or waits. `offline`: no
- * computer answered, so there is nothing to count.
+ * moment the Dynamic Island opens for (S-5). `clear`: nothing works or waits, and every computer
+ * said so. `offline`: no computer answered, or nothing works on those that did and one that didn't
+ * may have something waiting.
  */
 type LiveBoardState = 'working' | 'needs' | 'clear' | 'offline';
 
@@ -72,12 +73,15 @@ export interface LiveBoard {
   removeAt: number;
   /** The phone's clock time of `updatedAt` ("9:40"), for "No update since". */
   updatedClock: string;
-  /** All panes, Needs you, Working, Pinned over the computers that answered. Null with none (state `offline`): dashes. */
+  /** All panes, Needs you, Working, Pinned over the computers that answered. Null in state `offline`: dashes. */
   counts: { all: number; needs: number; working: number; pinned: number } | null;
   /** The Pane working longest; its clock counts from `at`. Null when nothing works or a question leads. */
   line: { name: string; at: number; link: string } | null;
   question: LiveBoardQuestion | null;
-  /** "studio-mac offline since 9:40", "studio-mac and 1 more offline", or null when every computer answered. */
+  /**
+   * "studio-mac offline since 9:40", "studio-mac and 1 more offline", or "Not up to date" when one answered without
+   * what waits on it. Null when every computer answered.
+   */
   offline: string | null;
   /** The Android notification's words (the plan's Android table); the iPhone draws from the fields above. */
   android: LiveBoardAndroid;
@@ -100,6 +104,11 @@ interface LiveBoardAndroid {
 const NAME_MAX = 32;
 const LINE_MAX = 60;
 
+/** Whether the phone's last read reached any computer. */
+export function anyComputerAnswered({ machines, live }: WidgetSnapshot): boolean {
+  return machines.length === 0 || live.offline.length < machines.length;
+}
+
 /**
  * What the board shows, from the widgets' snapshot. Null while the snapshot has nothing to say
  * (no computer paired, or none read yet): the board is left as it is.
@@ -107,16 +116,18 @@ const LINE_MAX = 60;
 export function buildLiveBoard(snapshot: WidgetSnapshot, { since, clock }: { since: number; clock(at: number): string }): LiveBoard | null {
   if (snapshot.state !== 'ready') return null;
   const { live } = snapshot;
-  const reached = snapshot.machines.length === 0 || live.offline.length < snapshot.machines.length;
-  const counts = reached ? live.counts : null;
+  const reached = anyComputerAnswered(snapshot);
   const waiting = snapshot.waiting;
   const lead = waiting[0];
   const total = Math.max(live.counts.needs, waiting.length);
   const question = lead ? leadQuestion(lead, total) : null;
   const longest = live.longest;
   const line = !question && longest ? { name: androidLabel(longest.name, NAME_MAX), at: longest.at, link: longest.link } : null;
-  const offline = offlineLine(live.offline);
-  const state: LiveBoardState = !reached ? 'offline' : question ? 'needs' : live.counts.working > 0 ? 'working' : 'clear';
+  // Nothing known to wait, but a computer didn't say (`counts.needs` in widgetSnapshot.ts): never "none need you" or "All clear".
+  const unsure = !question && snapshot.counts.needs === null;
+  const offline = offlineLine(live.offline) ?? (unsure ? 'Not up to date' : null);
+  const state: LiveBoardState = !reached ? 'offline' : question ? 'needs' : live.counts.working > 0 ? 'working' : unsure ? 'offline' : 'clear';
+  const counts = state === 'offline' ? null : live.counts;
   return {
     version: LIVE_BOARD_VERSION,
     state,
@@ -129,7 +140,7 @@ export function buildLiveBoard(snapshot: WidgetSnapshot, { since, clock }: { sin
     line,
     question,
     offline,
-    android: androidWords(state, counts, question, line, offline),
+    android: androidWords({ state, counts, question, line, offline }, { reached, unsure }),
     link: 'pane://home',
   };
 }
@@ -161,10 +172,15 @@ function offlineLine(offline: WidgetSnapshot['live']['offline']): string | null 
   return first.since ? `${name} offline since ${first.since}` : `${name} offline`;
 }
 
-function androidWords(state: LiveBoardState, counts: LiveBoard['counts'], question: LiveBoardQuestion | null, line: LiveBoard['line'], offline: string | null): LiveBoardAndroid {
+function androidWords({ state, counts, question, line, offline }: Pick<LiveBoard, 'state' | 'counts' | 'question' | 'line' | 'offline'>, { reached, unsure }: { reached: boolean; unsure: boolean }): LiveBoardAndroid {
   if (!counts) {
     const text = offline ?? 'No computer answered';
+    if (reached) return { title: 'Can\'t check every computer', text, locked: 'Pane · not up to date', chip: '–' };
     return { title: 'Can\'t reach your computers', text, locked: 'Pane · offline', chip: 'Offline' };
+  }
+  if (unsure) {
+    const working = `${counts.working} working`;
+    return { title: working, text: offline ?? 'Not up to date', locked: `Pane · ${working}`, chip: String(counts.working) };
   }
   const needs = counts.needs === 0 ? 'none need you' : `${counts.needs} need${counts.needs === 1 ? 's' : ''} you`;
   const locked = `Pane · ${needs} · ${counts.working} working`;

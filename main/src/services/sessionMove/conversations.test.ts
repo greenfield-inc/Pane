@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { locateConversation, placeConversation, undoConversationPlacement, type ConversationUndo } from './conversations';
+import { bringConversation, locateConversation, placeConversation, undoConversationPlacement, type ConversationUndo } from './conversations';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 let dir: string;
@@ -138,5 +138,43 @@ describe('moving a Claude conversation', () => {
     await placed.commit();
     expect(fs.readFileSync(path.join(real, 'projects/-Users-robert-b-new', ID, 'subagents/agent-1.jsonl'), 'utf8')).toBe('{"sub":1}\n');
     expect(fs.readFileSync(path.join(real, 'file-history', ID, 'v1'), 'utf8')).toBe('old file');
+  });
+});
+
+describe('moving a Codex conversation', () => {
+  const ROLLOUT = `sessions/2026/12/23/rollout-2026-12-23T10-00-00-${ID}.jsonl`;
+  /** The folder Agent Farm gives a profile, which differs on each computer. */
+  const profileHome = (env: NodeJS.ProcessEnv, hash: string) => path.join(env.HOME!, '.cache/agent-farm/native-proof', hash);
+
+  it('finds one kept by a profile, and puts it where the same profile reads it on the other computer', async () => {
+    write(path.join(profileHome(a, 'aaaa'), ROLLOUT), '{"turn":1}\n{"turn":2}\n');
+    const located = await locateConversation('codex', ID, '/unused', 'conversations/tab-1', a);
+    expect(located?.conversation.files.map(file => file.relative)).toEqual([ROLLOUT]);
+    const sources = located!.sources;
+    await placeConversation(located!.conversation, packagePath => sources.get(packagePath)!, '/new', { here: 'b', source: 'a' }, b);
+
+    const launch = { ...b, CODEX_HOME: profileHome(b, 'bbbb') };
+    await bringConversation('codex', ID, '/new', launch);
+    expect(fs.readFileSync(path.join(profileHome(b, 'bbbb'), ROLLOUT), 'utf8')).toBe('{"turn":1}\n{"turn":2}\n');
+  });
+
+  it('replaces the older copy a profile kept, and leaves one that went on by itself', async () => {
+    write(path.join(b.HOME!, '.codex', ROLLOUT), '{"turn":1}\n{"turn":2}\n');
+    const older = path.join(profileHome(b, 'older'), ROLLOUT);
+    const other = path.join(profileHome(b, 'other'), ROLLOUT);
+    write(older, '{"turn":1}\n');
+    write(other, '{"turn":9}\n');
+    await bringConversation('codex', ID, '/new', { ...b, CODEX_HOME: profileHome(b, 'older') });
+    await bringConversation('codex', ID, '/new', { ...b, CODEX_HOME: profileHome(b, 'other') });
+    expect(fs.readFileSync(older, 'utf8')).toBe('{"turn":1}\n{"turn":2}\n');
+    expect(fs.readFileSync(other, 'utf8')).toBe('{"turn":9}\n');
+  });
+
+  it('refuses the move when the profile went on with its copy on the other computer', async () => {
+    write(path.join(profileHome(a, 'aaaa'), ROLLOUT), '{"turn":1}\n');
+    write(path.join(profileHome(b, 'bbbb'), ROLLOUT), '{"turn":1}\n{"turn":"b"}\n');
+    const located = await locateConversation('codex', ID, '/unused', 'conversations/tab-1', a);
+    await expect(placeConversation(located!.conversation, packagePath => located!.sources.get(packagePath)!, '/new', { here: 'b', source: 'a' }, b)).rejects.toMatchObject({ code: 'ERR_MOVE_CONVERSATION_DIVERGED' });
+    expect(fs.existsSync(path.join(b.HOME!, '.codex', ROLLOUT))).toBe(false);
   });
 });

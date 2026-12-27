@@ -4,6 +4,7 @@ import type { SessionGroup } from '../../../shared/types/sessionGroups';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { AskToSave, refusalError } from '../utils/askToSave';
 import { showActionError } from './errorStore';
+import { useSessionGroupsStore } from './sessionGroupsStore';
 import type { IPCResponse } from '../utils/api';
 
 /** A Session that was saved to `organization` until just now. */
@@ -83,6 +84,12 @@ export function offerToDelete(sessions: StoppedSession[]): void {
 export function stoppedBy(sessions: ReadonlyArray<{ session: Pick<OrchestrationSessionSummary, 'id' | 'name' | 'cloud'>; machineId?: string }>, to: string | null): StoppedSession[] {
   return sessions.flatMap(({ session, machineId }) => session.cloud && session.cloud.state !== 'off' && session.cloud.organization !== to
     ? [{ id: session.id, name: session.name, machineId, organization: session.cloud.organization }] : []);
+}
+
+/** Of `sessions`, those that moving to `groupId` (null: to no group) stops saving where they are saved now. */
+export function stoppedByMove(sessions: Parameters<typeof stoppedBy>[0], groupId: string | null): StoppedSession[] {
+  const to = groupId === null ? usePaneCloudStore.getState().cloud?.noGroup : useSessionGroupsStore.getState().groups.find(group => group.id === groupId)?.save?.to;
+  return stoppedBy(sessions, to ?? null);
 }
 
 export async function cloudAnswer<Data>(request: Promise<IPCResponse<Data>> | undefined): Promise<Data> {

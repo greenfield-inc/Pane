@@ -429,7 +429,7 @@ export async function snapshotMatches(worktreePath: string, snapshot: string): P
 
 /** Ignored entries as git reports them (a wholly ignored directory is one `dir/` entry): what a move leaves behind. */
 export async function ignoredPaths(worktreePath: string): Promise<string[]> {
-  const out = (await git(worktreePath, ['status', '--ignored', '--porcelain=v1', '-z'])).stdout;
+  const out = (await git(worktreePath, ['status', '--ignored', '--untracked-files=normal', '--porcelain=v1', '-z'])).stdout;
   return out.split('\0').filter((entry) => entry.startsWith('!! ')).map((entry) => entry.slice(3)).sort();
 }
 

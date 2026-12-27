@@ -3,6 +3,7 @@ import { AccessibilityInfo, ActivityIndicator, Pressable, StyleSheet, useWindowD
 
 import { approvalTime } from '@shared/approvalOrder';
 import { standingPicks } from '@shared/approvalReply';
+import { withoutPaths } from '@shared/attachedFiles';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
@@ -144,7 +145,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   const dictating = voice.phase !== 'idle';
   const typing = (box: string) => target?.itemId === item.id && target.box === box;
   // The composer shows the files of the box it is typing into.
-  const receipts = uploads.receipts.filter(receipt => !typing(receipt.target?.box ?? ''));
+  const receipts = uploads.receipts.filter(receipt => !typing(receipt.target.box));
   const pick = (question: PlacedQuestion, label: string, on: boolean) => {
     if (item.ui === 'ask') {
       reply.suggest(on ? '' : label);
@@ -242,16 +243,17 @@ function PillButton({ title, under, hint, primary = false, quiet = false, disabl
 function AnsweredCard({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
   const theme = useTheme();
   const { colors } = theme;
+  const summary = item.answerSummary && withoutPaths(item.answerSummary);
   return (
     <RowTouch testID={`answered-card-${item.id}`} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel={['Answered', item.title, item.answerSummary].filter(Boolean).join(', ')} accessibilityHint="Opens the approval in full"
+      <Pressable accessibilityRole="button" accessibilityLabel={['Answered', item.title, summary].filter(Boolean).join(', ')} accessibilityHint="Opens the approval in full"
         onPress={onOpen} style={({ pressed }) => [styles.head, { opacity: pressedOpacity(pressed) }]}>
         <View style={styles.kind}>
           <Icon ios="checkmark" android="check" size={15} color={colors.success} />
           <Text variant="subhead" style={[styles.fill, styles.bold, { color: colors.success }]}>Answered</Text>
         </View>
         <Text variant="headline">{item.title}</Text>
-        {item.answerSummary ? <Text variant="subhead" tone="muted" numberOfLines={4}>{item.answerSummary}</Text> : null}
+        {summary ? <Text variant="subhead" tone="muted" numberOfLines={4}>{summary}</Text> : null}
       </Pressable>
     </RowTouch>
   );

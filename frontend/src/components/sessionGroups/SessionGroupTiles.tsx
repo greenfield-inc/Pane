@@ -12,7 +12,7 @@ import { Tooltip } from '../ui/Tooltip';
 import { cn } from '../../utils/cn';
 import { GroupIcon } from './GroupIcon';
 import { NewGroupDialog } from './NewGroupDialog';
-import { askingFirst, offerToDelete, stoppedBy, usePaneCloudStore } from '../../stores/paneCloudStore';
+import { askingFirst, offerToDelete, stoppedByMove } from '../../stores/paneCloudStore';
 import { useGroupCounts, useListedSessions } from './useGroupCounts';
 import { groupMachineSessions } from './groupMachineSessions';
 
@@ -60,7 +60,8 @@ export function SessionGroupTiles() {
     if (movedGroup) {
       if (movedGroup === target || target === ALL) return;
       const ids = groups.map(group => group.id).filter(id => id !== movedGroup);
-      ids.splice(ids.indexOf(target), 0, movedGroup);
+      // It takes the target's place: after it when dragged right, before it when dragged left.
+      ids.splice(groups.findIndex(group => group.id === target), 0, movedGroup);
       void reorder(ids).catch(fail('The tile order was not saved.'));
       return;
     }
@@ -79,10 +80,9 @@ export function SessionGroupTiles() {
   };
 
   /** The dropped Sessions that `groupId` stops saving where they are saved now. */
-  const stopping = (moved: { id: string; machineId?: string }[], groupId: string | null) => {
-    const to = groupId === null ? usePaneCloudStore.getState().cloud?.noGroup ?? null : groups.find(group => group.id === groupId)?.save?.to ?? null;
-    return stoppedBy(listed.filter(({ session, machineId }) => moved.some(one => one.id === session.id && one.machineId === machineId)), to);
-  };
+  const stopping = (moved: { id: string; machineId?: string }[], groupId: string | null) => (
+    stoppedByMove(listed.filter(({ session, machineId }) => moved.some(one => one.id === session.id && one.machineId === machineId)), groupId)
+  );
 
   const dropOn = (target: string) => ({
     dropping: dropTarget === target,

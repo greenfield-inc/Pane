@@ -18,6 +18,8 @@ export interface RoutesReportSources {
 interface ComputerCommandsConfig {
   getConfig(): Pick<AppConfig, 'machineId' | 'remoteDaemon'>;
   updateConfigWith(update: (current: AppConfig) => Partial<AppConfig>): Promise<object>;
+  /** Throws while config.json may hold computers Pane has never read. */
+  assertConfigRead(): void;
 }
 
 const COMPUTER_COMMANDS = {
@@ -113,6 +115,8 @@ export function registerComputerCommands(registry: PaneCommandRegistry, config: 
 
   registry.register(COMPUTER_COMMANDS.list, () => {
     onThisComputerOnly();
+    // An empty list would let runpane take a saved computer's name for another computer's.
+    config.assertConfigRead();
     // runpane calls computers on these, so a route that only keeps a turned-off computer listed is left out.
     return computers().map((computer) => ({ ...computer, routes: usableRoutes(computer) }));
   });

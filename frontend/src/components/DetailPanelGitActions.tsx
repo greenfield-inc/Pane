@@ -5,6 +5,7 @@ import { formatKeyDisplay } from '../utils/hotkeyUtils';
 import { Button } from './ui/Button';
 import { Kbd } from './ui/Kbd';
 import { Tooltip } from './ui/Tooltip';
+import { useNow } from './notify/useNow';
 import { formatTimeAgo } from '../../../shared/utils/timestampUtils';
 
 interface GitBranchAction {
@@ -148,6 +149,8 @@ function ActionPair({
 }
 
 export function DetailPanelGitActions({ actions = [], isMerging, gitCommands, gitStatus }: DetailPanelGitActionsProps) {
+  // Keeps "3m ago" current.
+  useNow(60_000);
   const fetchedAgo = gitStatus?.lastFetchedAt ? formatTimeAgo(gitStatus.lastFetchedAt) : null;
   return (
     <div className="px-2 pt-3 pb-1">

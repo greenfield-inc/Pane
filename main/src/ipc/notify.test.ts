@@ -851,6 +851,12 @@ describe('Approvals items, through the registered handlers', () => {
     void pane.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [pr], caller: orchestrator }]);
     await flush();
     expect(pane.notify.snapshot().items[0].links).toEqual([signIn, { ...pr, ...relayed }]);
+
+    // A relay whose own links open no sign-in still has the worker's tab, so it isn't refused for missing one.
+    const again = await startWithSessions(inboxOf([{ ...item, report: { ...item.report, state: 'blocked', reportedAt: item.at, actIn: { panel: 'signin-tab', label: 'Stripe sign-in' } } }]));
+    await flush();
+    await expect(again.registry.invoke('runpane:notify:check', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [{ label: 'Approval', approval: 'Q-1' }], caller: orchestrator }])).resolves.toMatchObject({ card: { title: 'Sign in to Stripe?' } });
+    again.notify.dispose();
     pane.notify.dispose();
   });
 
@@ -894,6 +900,103 @@ describe('Approvals items, through the registered handlers', () => {
     expect(pane.notify.snapshot().items[0]).toMatchObject({ id: 'in-1', summaryPage: '/work/api-fix/explainer.html' });
     expect((await check({ relays: 'in-1', context: 'Ids are stable; numbers can be reissued.' })).warnings).toEqual([]);
     pane.notify.dispose();
+  });
+
+  describe('an Explainer page on a card that is already there', () => {
+    const caller = { paneId: 'loose', panelId: 'loose-panel' };
+    const choices = [{ label: 'Id', detail: 'Stable across reissues.', recommended: true }, { label: 'Number', detail: 'Matches the printed invoice.' }];
+    const links = [{ label: 'PR #1', url: 'https://github.com/org/repo/pull/1' }];
+    const card = { ui: 'options', title: 'Q-7: Name invoice PDFs by id or number?', context: 'Ids are stable.', choices, links, compact: { headline: 'Pick id or number', subhead: 'Ids are stable' }, returnAfterMs: 1 };
+    const pageContext = (summary: string, why?: string) => JSON.stringify({ needs_you: { why, summary } });
+    let folder: string;
+    beforeEach(async () => { folder = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-update-page-')); });
+    afterEach(async () => { await fsPromises.rm(folder, { recursive: true, force: true }); });
+
+    async function posted(context = card.context) {
+      const pane = await startWithSessions();
+      vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => ({
+        id: panelId, sessionId: 'loose', type: 'terminal', title: panelId,
+        state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+      }));
+      const from = { ...caller, cwd: folder };
+      await pane.registry.invoke('runpane:notify', [{ ...card, context, caller: from }]);
+      const item = () => pane.notify.snapshot().items[0];
+      const { id } = item();
+      const update = (fields: Record<string, PaneCommandValue>) => pane.registry.invoke<NotifyResult & { warnings?: string[] }>('runpane:notify', [{ update: id, whatChanged: 'Wrote the page', caller: from, returnAfterMs: 1, ...fields }]);
+      const check = (fields: Record<string, PaneCommandValue>) => pane.registry.invoke<NotifyCheckResult>('runpane:notify:check', [{ caller: from, ...fields }]);
+      const explainer = () => pane.registry.invoke<{ kind: string; html: string }>('notify:summary-page', [id]);
+      return { pane, id, item, update, check, explainer };
+    }
+    const write = (name: string, words: string) => fsPromises.writeFile(path.join(folder, name), `<!doctype html><h1>${words}</h1>`);
+
+    it('an --update adds, replaces and keeps it, and shows new content at the same path', async () => {
+      const { pane, item, update, explainer } = await posted();
+      await write('one.html', 'First page');
+      await write('two.html', 'Second page');
+      expect((await explainer()).kind).toBe('template');
+
+      await update({ context: pageContext('one.html', 'Numbers can be reissued.') });
+      expect(item()).toMatchObject({ version: 2, context: 'Numbers can be reissued.', summaryPage: path.join(folder, 'one.html'), revision: { explainer: 'Added' } });
+      expect(await explainer()).toMatchObject({ kind: 'page', html: expect.stringContaining('First page') });
+
+      await write('one.html', 'First page, corrected');
+      await update({ context: pageContext('one.html') });
+      expect(await explainer()).toMatchObject({ kind: 'page', html: expect.stringContaining('First page, corrected') });
+      // The path is the same, and Pane doesn't know whether its words are: it claims nothing.
+      expect(item().version).toBe(3);
+      expect(item().revision?.explainer).toBeUndefined();
+
+      await update({ context: pageContext(path.join(folder, 'two.html')) });
+      expect(item().revision?.explainer).toBe('Replaced');
+      await update({ context: 'Plain words.' });
+      expect(item()).toMatchObject({ version: 5, context: 'Plain words.', summaryPage: path.join(folder, 'two.html') });
+      expect(item().revision?.explainer).toBeUndefined();
+      pane.notify.dispose();
+    });
+
+    it('an --update with only a page keeps the words, ui, choices and links', async () => {
+      const { pane, item, update } = await posted();
+      await write('one.html', 'First page');
+      await update({ context: pageContext('one.html') });
+      expect(item()).toMatchObject({ version: 2, ui: 'options', title: card.title, context: card.context, choices, links, summaryPage: path.join(folder, 'one.html') });
+      pane.notify.dispose();
+    });
+
+    it('--check shows the page an --update sends, and warns as it does for a new card', async () => {
+      const { pane, id, item, check, update } = await posted();
+      const newCard = { ui: 'options', title: 'Q-8: Another?', choices, compact: card.compact };
+      await fsPromises.writeFile(path.join(folder, 'broken.html'), '<h1>x</h1><img src="gone.png"><img src="https://example.com/a.png">');
+      await fsPromises.writeFile(path.join(folder, 'large.html'), Buffer.alloc(16 * 1024 * 1024 + 1, 32));
+      for (const [name, count] of [['broken.html', 2], ['gone.html', 0], ['large.html', 0]] as const) {
+        const context = pageContext(name, 'Ids are stable.');
+        const checked = await check({ update: id, whatChanged: 'Wrote the page', context });
+        expect(checked.card).toMatchObject({ summaryPage: path.join(folder, name) });
+        expect(checked.warnings, name).toHaveLength(count);
+        expect(checked.warnings, name).toEqual((await check({ ...newCard, context })).warnings);
+      }
+      expect(item().version).toBeUndefined();
+      expect((await update({ context: pageContext('broken.html') })).warnings).toHaveLength(2);
+      pane.notify.dispose();
+    });
+
+    it('the same card asked again takes a new page, and keeps its page and words without one', async () => {
+      const { pane, id, item } = await posted(pageContext('one.html', 'Ids are stable.'));
+      const again = (context?: string) => pane.registry.invoke('runpane:notify', [{ ...card, context, caller: { ...caller, cwd: folder } }]);
+      await again('Ids are stable.');
+      expect(item()).toMatchObject({ id, context: 'Ids are stable.', summaryPage: path.join(folder, 'one.html') });
+      await again(pageContext('two.html'));
+      expect(item()).toMatchObject({ id, context: 'Ids are stable.', summaryPage: path.join(folder, 'two.html') });
+      pane.notify.dispose();
+    });
+
+    it("a relay's page takes the place of the worker's", async () => {
+      const at = Date.now();
+      const worker = blocked(at);
+      const pane = await startWithSessions(inboxOf([{ ...worker, report: { state: 'blocked', question: 'Id or number?', summaryPath: '/work/api-fix/explainer.html', reportedAt: new Date(at).toISOString() } }]));
+      await pane.registry.invoke('runpane:notify', [{ ...card, relays: 'in-1', context: pageContext('better.html', 'Ids are stable.'), caller: { paneId: 'session-pane', panelId: 'orchestrator-panel', cwd: folder } }]);
+      expect(pane.notify.snapshot().items[0]).toMatchObject({ id: 'in-1', summaryPage: path.join(folder, 'better.html') });
+      pane.notify.dispose();
+    });
   });
 
   it('takes a local file given as a url (file:// or a bare path) as the path it names', async () => {
@@ -1481,6 +1584,11 @@ describe('typeIntoLocalTab', () => {
     expect(submit).not.toHaveBeenCalled();
     prompt('');
     expect(await send()).toBe('delivered');
+    expect(submit).toHaveBeenCalledTimes(1);
+    // At rest, a paste marker may stand for this very text from an earlier try: nothing is typed after it.
+    vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue('idle');
+    prompt('[Pasted text #1 +3 lines]');
+    expect(await send()).toBe('busy');
     expect(submit).toHaveBeenCalledTimes(1);
   });
 });

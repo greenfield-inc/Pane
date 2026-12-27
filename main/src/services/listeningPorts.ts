@@ -40,6 +40,8 @@ const WEB_PROBE_TIMEOUT_MS = 500;
  * on later polls, this many times.
  */
 const SILENT_PORT_RETRIES = 10;
+/** How often a port a phone opens is probed before a silent one is called no web page. */
+const PHONE_OPEN_PROBES = 6;
 /** Longest program name listed on Linux, where a command line can run to 128 KiB. */
 const MAX_LINUX_PROCESS_NAME = 64;
 /** Relays that exit after their first connection; probing one would end it. */
@@ -56,6 +58,8 @@ export interface ListeningPortMonitorOptions {
   /** Root of Pane's own process tree. */
   panePid?: number;
   terminalPanes(): TerminalPane[];
+  /** Reads this machine's processes; empty when that fails. Absent: the real process table. */
+  readProcesses?(): Promise<ProcessTableRow[]>;
   /** When any terminal or agent last printed, in ms since the epoch. Absent: read every poll. */
   lastOutputAt?(): number;
   /**
@@ -69,12 +73,27 @@ export interface ListeningPortMonitorOptions {
    * is still listed, as `tcp` with `unprobed`, and nothing connects to it. Absent: probe every port.
    */
   probes?(): PortProbeSettings;
+  /** Whether a terminal of this Pane printed a sign-in link that comes back to this port: a probe would take the answer's place. */
+  awaitsSignIn?(sessionId: string, port: number): boolean;
   onChange?(snapshot: ListeningPortsSnapshot): void;
 }
 
+/** Which ports of programs Pane did not start a read may probe: every one, or this one. */
+type PortsAsk = 'all' | number;
+
 export interface ListeningPortMonitor {
-  /** Reads the host's listening ports now and returns the new list. */
-  refresh(): Promise<ListeningPortsSnapshot>;
+  /**
+   * Reads the host's listening ports now and returns the new list. A program Pane did not start may
+   * wait for one connection only, such as a sign-in's answer, so its port is probed only when someone
+   * asks: `all` while a Ports list is on screen, or the one port a phone opens. Until then it is `tcp` with `unasked`.
+   * A port that `awaitsSignIn` is known to wait: only a phone opening it has it probed.
+   */
+  refresh(ask?: PortsAsk): Promise<ListeningPortsSnapshot>;
+  /**
+   * A phone opens this port: finds out whether it is a web page, asking a slow one again for a few
+   * seconds. From then on the program is probed by itself on that port, so its page survives a restart.
+   */
+  open(port: number): Promise<void>;
   /** The list from the last read, without reading again. */
   snapshot(): ListeningPortsSnapshot;
   /** Refreshes at 6 s polls while terminals or agents print and just after, else every minute while watched, and less often when a read is slow, until `stop`. */
@@ -116,6 +135,9 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
   // once it answers, so both are remembered while the listener lives.
   const owners = new Map<string, ClassifiedOwner>();
   const kinds = new Map<string, { kind: ListeningPortKind; retriesLeft: number }>();
+  /** Ports phones opened, each with its program's name: the same program back under another pid needs no new ask. */
+  const openedByPhone = new Set<string>();
+  const opening = new Set<number>();
   let current: ListeningPortsSnapshot = { host: os.hostname(), ports: [] };
   let inFlight: Promise<ListeningPortsSnapshot> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -126,7 +148,7 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
   let socketReadMs = 0;
   let lastReadAt = 0;
 
-  const read = async (): Promise<ListeningPortsSnapshot> => {
+  const read = async (ask?: PortsAsk): Promise<ListeningPortsSnapshot> => {
     const readStartedAt = Date.now();
     lastReadAt = readStartedAt;
     const allSockets = await readListeningSockets();
@@ -141,7 +163,7 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
     const provisional = new Map<string, ClassifiedOwner>();
     const terminalPanes = options.terminalPanes();
     if (unknownOwners.length > 0) {
-      const table = await readProcessTable();
+      const table = await (options.readProcesses ?? readProcessTable)();
       const terminals = new Map(terminalPanes.map(terminal => [terminal.pid, terminal]));
       // An empty table means the read failed: use the answer once and ask again next poll.
       const target = table.length > 0 ? owners : provisional;
@@ -153,6 +175,10 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
     const unprobed = new Set(sockets.filter(socket => !probes.enabled || isPortInRanges(socket.port, probes.excluded)).map(key));
     // Forget what an unprobed port answered before, so it is probed afresh once allowed again.
     for (const skipped of unprobed) kinds.delete(skipped);
+    // A silent port was connected to before, so asking it again takes nothing from its program.
+    const asked = (socket: ListeningSocket, { group, sessionId, process: named }: Owner) => ask === socket.port || group === 'pane'
+      || kinds.has(key(socket)) || openedByPhone.has(`${socket.port}:${named ?? socket.process}`)
+      || ((ask === 'all' || group === 'pane-terminal') && !(sessionId && options.awaitsSignIn?.(sessionId, socket.port)));
     await Promise.all(sockets.filter(socket => !unprobed.has(key(socket)) && (kinds.get(key(socket))?.retriesLeft ?? 1) > 0).map(async socket => {
       const { owner, skipProbe } = classifiedOf(socket);
       if (skipProbe) {
@@ -160,11 +186,10 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
         return;
       }
       // Windows netstat names no program; if the process-table read failed, wait for the next poll
-      // rather than probing a one-shot relay or agent listener blind.
-      if (provisional.has(key(socket)) && !(owner.process || socket.process)) {
-        kinds.set(key(socket), { kind: 'tcp', retriesLeft: 1 });
-        return;
-      }
+      // rather than probing a one-shot relay or agent listener blind. No kind is kept: that would say
+      // Pane connected to the port, and the next poll would probe it whoever started its program.
+      if (provisional.has(key(socket)) && !(owner.process || socket.process)) return;
+      if (!asked(socket, owner)) return;
       const answer = await probe(socket.port);
       const previous = kinds.get(key(socket));
       const retriesLeft = answer !== 'silent' ? 0 : previous ? previous.retriesLeft - 1 : SILENT_PORT_RETRIES;
@@ -180,10 +205,10 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
     const paneNames = new Map(terminalPanes.map(terminal => [terminal.sessionId, terminal.paneName]));
     const ports = sockets.map((socket): ListeningPort => {
       const { owner } = classifiedOf(socket);
-      // SAFETY: every live socket was probed above, unless it is unprobed.
-      const port: ListeningPort = unprobed.has(key(socket))
-        ? { ...socket, ...owner, kind: 'tcp', unprobed: true }
-        : { ...socket, ...owner, kind: kinds.get(key(socket))!.kind };
+      const known = kinds.get(key(socket));
+      const port: ListeningPort = { ...socket, ...owner, kind: known?.kind ?? 'tcp' };
+      if (unprobed.has(key(socket))) port.unprobed = true;
+      else if (!known || (known.retriesLeft > 0 && opening.has(socket.port))) port.unasked = true;
       const currentName = owner.sessionId === undefined ? undefined : paneNames.get(owner.sessionId);
       if (currentName !== undefined) port.paneName = currentName;
       return port;
@@ -193,8 +218,10 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
     return { host: os.hostname(), ports };
   };
 
-  const refresh = (): Promise<ListeningPortsSnapshot> => {
-    inFlight ??= read().then(next => {
+  const refresh = (ask?: PortsAsk): Promise<ListeningPortsSnapshot> => {
+    // A read under way was not asked for these ports, so this one follows it.
+    if (inFlight && ask !== undefined) return inFlight.catch(() => current).then(() => refresh(ask));
+    inFlight ??= read(ask).then(next => {
       if (JSON.stringify(next) !== JSON.stringify(current)) {
         current = next;
         options.onChange?.(current);
@@ -202,6 +229,23 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
       return current;
     }).finally(() => { inFlight = null; });
     return inFlight;
+  };
+
+  const open = async (port: number): Promise<void> => {
+    const listed = () => current.ports.find(candidate => candidate.port === port);
+    opening.add(port);
+    try {
+      for (let probes = 1; listed()?.kind !== 'web' && probes <= PHONE_OPEN_PROBES; probes++) {
+        // The last answer stands: the phone is told what the port is.
+        if (probes === PHONE_OPEN_PROBES) opening.delete(port);
+        await refresh(port);
+        if (!listed()?.unasked) break;
+      }
+    } finally {
+      opening.delete(port);
+    }
+    const opened = listed();
+    if (opened?.kind === 'web') openedByPhone.add(`${port}:${opened.process}`);
   };
 
   const due = () => {
@@ -227,6 +271,7 @@ export function createListeningPortMonitor(options: ListeningPortMonitorOptions)
 
   return {
     refresh,
+    open,
     snapshot: () => current,
     start() {
       if (running) return;
@@ -269,7 +314,7 @@ function classify(
   // Walk up from the owner: the nearest terminal or Pane ancestor decides.
   // Terminals descend from Pane, so a terminal is always reached first.
   const seen = new Set<number>();
-  for (let pid: number | undefined = socket.pid; pid !== undefined && pid > 0 && !seen.has(pid); pid = rows.get(pid)?.parentPid) {
+  for (let pid: number | undefined = socket.pid; pid !== undefined && pid > 0 && !seen.has(pid); pid = parentOf(rows, pid)) {
     seen.add(pid);
     const terminal = terminals.get(pid);
     if (terminal) {
@@ -281,6 +326,14 @@ function classify(
     if (pid === panePid) return { owner: { ...named, group: 'pane' }, skipProbe };
   }
   return { owner: { ...named, group: row && isSystemProcess(row) ? 'system' : 'other' }, skipProbe };
+}
+
+/** Windows gives an exited parent's pid to a later process, which is no parent of what was born before it. */
+function parentOf(rows: Map<number, ProcessTableRow>, pid: number): number | undefined {
+  const child = rows.get(pid);
+  const parent = child && rows.get(child.parentPid);
+  if (child?.born !== undefined && parent?.born !== undefined && parent.born > child.born) return undefined;
+  return child?.parentPid;
 }
 
 function isUnprobedProcess(processName: string, executable?: string): boolean {

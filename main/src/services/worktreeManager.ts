@@ -9,6 +9,7 @@ import { commitGitMessage } from '../utils/gitCommit';
 import { getGitAttributionEnv } from '../utils/attribution';
 import { worktreePoolManager } from './worktreePoolManager';
 import { ensureFastGitConfig, forceRemoveWorktree } from './gitPerformanceConfig';
+import { currentBranch } from './gitPlumbingCommands';
 import { removeWorktreeViaTrash, sweepWorktreeTrash, type WorktreeTrashDeletion } from './worktreeTrash';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { withArchiveRepositoryLock } from './archiveRepositoryLock';
@@ -344,7 +345,8 @@ export class WorktreeManager {
     return pathResolver.join(this.getProjectPaths(projectPath, worktreeFolder, pathResolver).baseDir, name);
   }
 
-  async createWorktree(projectPath: string, name: string, branch: string | undefined, baseBranch: string | undefined, worktreeFolder: string | undefined, pathResolver: PathResolver, commandRunner: CommandRunner): Promise<{ worktreePath: string; baseCommit: string; baseBranch: string }> {
+  /** With `detachedAt`, the worktree is on that commit and no branch. */
+  async createWorktree(projectPath: string, name: string, branch: string | undefined, baseBranch: string | undefined, worktreeFolder: string | undefined, pathResolver: PathResolver, commandRunner: CommandRunner, detachedAt?: string): Promise<{ worktreePath: string; baseCommit: string; baseBranch: string }> {
     return await withArchiveRepositoryLock(projectPath, commandRunner, () => withLock(`worktree-create-${projectPath}-${name}`, async () => {
 
       const worktreePath = this.getWorktreePath(projectPath, name, worktreeFolder, pathResolver);
@@ -428,7 +430,11 @@ export class WorktreeManager {
       let baseCommit: string;
       let actualBaseBranch: string;
 
-      if (branchExists) {
+      if (detachedAt) {
+        await commandRunner.execFile('git', ['worktree', 'add', '--detach', '--', worktreePath, detachedAt], projectPath, { timeout: 60000 });
+        baseCommit = detachedAt;
+        actualBaseBranch = baseBranch || 'HEAD';
+      } else if (branchExists) {
         // Use existing branch
         await this.checkOutWorktree(projectPath, worktreePath, branchName, undefined, pathResolver, commandRunner);
 
@@ -815,11 +821,7 @@ export class WorktreeManager {
       // checked-out branch. Fall through to legacy behavior in that case.
       if (session.worktreePath) {
         try {
-          const { stdout } = await ctx.commandRunner.execAsync(
-            'git branch --show-current',
-            session.worktreePath,
-          );
-          if (stdout.trim() !== session.baseBranch) {
+          if (await currentBranch(session.worktreePath, ctx.commandRunner) !== session.baseBranch) {
             return session.baseBranch; // user-chosen, stable, the right answer
           }
           // Falls through to the legacy fallback path below.
@@ -898,11 +900,7 @@ export class WorktreeManager {
     // integration branch just as we do for legacy HEAD sessions.
     if (session.worktreePath && session.baseBranch && session.baseBranch !== 'HEAD') {
       try {
-        const { stdout } = await ctx.commandRunner.execAsync(
-          'git branch --show-current',
-          session.worktreePath,
-        );
-        if (stdout.trim() === session.baseBranch) {
+        if (await currentBranch(session.worktreePath, ctx.commandRunner) === session.baseBranch) {
           ref = await this.getProjectMainBranch(ctx.project.path, ctx.commandRunner);
         }
       } catch {
@@ -932,11 +930,10 @@ export class WorktreeManager {
 
     try {
       // ONLY check the current branch in the project root directory
-      const currentBranchResult = await commandRunner.execAsync(`git branch --show-current`, projectPath);
-      const currentBranch = currentBranchResult.stdout.trim();
+      const branch = await currentBranch(projectPath, commandRunner);
       
-      if (currentBranch) {
-        return currentBranch;
+      if (branch) {
+        return branch;
       }
       
       // Throw error if we're in detached HEAD state
@@ -1024,7 +1021,7 @@ export class WorktreeManager {
 
         // Get files changed in both branches
         const { stdout: diffOutput } = await commandRunner.execFile(
-          'git', ['diff', '--name-only', `${base}...HEAD`, '--'],
+          'git', ['diff', '--name-only', '--end-of-options', `${base}...HEAD`, '--'],
           worktreePath
         );
         const ourFiles = diffOutput.trim().split('\n').filter(f => f);
@@ -1237,7 +1234,7 @@ export class WorktreeManager {
   /** Puts the Pane's commits on top of `start`, before main is touched. */
   private async rebaseForMerge(worktreePath: string, mainBranch: string, start: string, commandRunner: CommandRunner): Promise<void> {
     // A rebase drops merge commits, with any fix made inside one, so a branch that already merged `start` stays as it is.
-    const { stdout: merges } = await commandRunner.execFile('git', ['rev-list', '--merges', '--max-count=1', `${start}..HEAD`, '--'], worktreePath);
+    const { stdout: merges } = await commandRunner.execFile('git', ['rev-list', '--merges', '--max-count=1', '--end-of-options', `${start}..HEAD`, '--'], worktreePath);
     if (merges.trim() && await this.isAncestor(worktreePath, start, 'HEAD', commandRunner)) {
       const { stdout: changes } = await commandRunner.execFile('git', ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules'], worktreePath);
       if (changes.trim()) throw new Error('This Pane has changes that are not committed. Nothing was changed.\n\nNext: commit or stash them, then merge again.');
@@ -1296,7 +1293,7 @@ export class WorktreeManager {
         const base = await this.resolveMergeStart(projectPath, worktreePath, mainBranch, baseBranch, commandRunner);
 
         // Check if there are any changes to squash
-        const { stdout: commits, stderr: stderr3 } = await commandRunner.execFile('git', ['log', '--oneline', `${base}..HEAD`, '--'], worktreePath);
+        const { stdout: commits, stderr: stderr3 } = await commandRunner.execFile('git', ['log', '--oneline', '--end-of-options', `${base}..HEAD`, '--'], worktreePath);
         lastOutput = commits || stderr3 || '';
         if (!commits.trim()) {
           throw new Error(`No commits to squash. The branch is already up to date with ${mainBranch}.`);
@@ -1403,7 +1400,7 @@ export class WorktreeManager {
 
         // Check if there are any changes to merge
         const base = await this.resolveMergeStart(projectPath, worktreePath, mainBranch, baseBranch, commandRunner);
-        const { stdout: commits, stderr: stderr2 } = await commandRunner.execFile('git', ['log', '--oneline', `${base}..HEAD`, '--'], worktreePath);
+        const { stdout: commits, stderr: stderr2 } = await commandRunner.execFile('git', ['log', '--oneline', '--end-of-options', `${base}..HEAD`, '--'], worktreePath);
         lastOutput = commits || stderr2 || '';
         if (!commits.trim()) {
           throw new Error(`No commits to merge. The branch is already up to date with ${mainBranch}.`);
@@ -1549,8 +1546,7 @@ export class WorktreeManager {
    * worktree of a repository and starts each entry with the branch it was made on.
    */
   private async findOwnStash(worktreePath: string, commandRunner: CommandRunner): Promise<number> {
-    const { stdout: branchOutput } = await commandRunner.execFile('git', ['branch', '--show-current'], worktreePath);
-    const branch = branchOutput.trim();
+    const branch = await currentBranch(worktreePath, commandRunner);
     if (!branch) return -1;
     const { stdout: stashes } = await commandRunner.execFile('git', ['stash', 'list', '--format=%gs'], worktreePath);
     const newestOn = (name: string) => stashes.split('\n').findIndex(stash => stash.startsWith(`On ${name}: `) || stash.startsWith(`WIP on ${name}: `));
@@ -1640,7 +1636,7 @@ export class WorktreeManager {
 
   async getUpstream(worktreePath: string, commandRunner: CommandRunner): Promise<string | null> {
     try {
-      const { stdout } = await commandRunner.execAsync('git rev-parse --abbrev-ref --symbolic-full-name @{u}', worktreePath);
+      const { stdout } = await commandRunner.execFile('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], worktreePath);
       return stdout.trim() || null;
     } catch {
       return null;

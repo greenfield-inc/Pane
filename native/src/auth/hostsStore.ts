@@ -12,6 +12,7 @@ import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
 import { useOpenSessions } from '@/features/panes/useOpenSessions';
 import { forgetChatsAhead } from '@/features/chatTab/chatsAhead';
 import { forgetKeptScreens } from '@/features/terminal/keptScreens';
+import { useLastTabs } from '@/features/terminal/useLastTabs';
 
 import { addHost, addHosts, EMPTY_HOSTS, loadHosts, removeHost, saveHosts, type SavedHosts } from './hosts';
 import { secureStore } from './secureStore';
@@ -43,12 +44,13 @@ export const useHostsStore = create<HostsState>((set, get) => {
   });
   const commit = async (next: SavedHosts) => {
     const { profiles, activeId } = get();
-    // A computer removed, signed out or paired again under a new id leaves no saved lists, open Sessions, opened Panes, terminal screens or unsent chat messages behind.
+    // A computer removed, signed out or paired again under a new id leaves no saved lists, open Sessions, opened Panes, last tabs, terminal screens or unsent chat messages behind.
     for (const profile of profiles) {
       if (next.profiles.some(kept => kept.id === profile.id)) continue;
       savedState.forget(profile.id);
       useOpenSessions.getState().forget(profile.id);
       useOpenedOnPhone.getState().forget(profile.id);
+      useLastTabs.getState().forget(profile.id);
       forgetKeptScreens(profile.id);
       chatDrafts.forget(profile.id);
       forgetChatsAhead(profile.id);
@@ -70,6 +72,7 @@ export const useHostsStore = create<HostsState>((set, get) => {
       for (const profile of hosts.profiles) savedState.restore(profile.id);
       useOpenSessions.getState().restore(hosts.profiles.map(profile => profile.id));
       useOpenedOnPhone.getState().restore(hosts.profiles.map(profile => profile.id));
+      useLastTabs.getState().restore(hosts.profiles.map(profile => profile.id));
       set({ ...hosts, hydrated: true });
     },
     add: profile => commit(addHost(get(), profile)),
@@ -85,6 +88,7 @@ export const useHostsStore = create<HostsState>((set, get) => {
       resetDemoHost();
       useOpenSessions.getState().forget(DEMO_PROFILE.id);
       useOpenedOnPhone.getState().forget(DEMO_PROFILE.id);
+      useLastTabs.getState().forget(DEMO_PROFILE.id);
       chatDrafts.forget(DEMO_PROFILE.id);
       forgetChatsAhead(DEMO_PROFILE.id);
       queryClient.removeQueries({ queryKey: [DEMO_PROFILE.id] });

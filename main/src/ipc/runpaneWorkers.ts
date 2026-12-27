@@ -97,7 +97,7 @@ const createdSchema = boundary.object({
   paneId: boundary.optional(boundary.string),
   panelId: boundary.optional(boundary.string),
   worktreePath: boundary.optional(boundary.string),
-  error: messageSchema,
+  error: boundary.optional(boundary.object({ code: boundary.optional(boundary.string), message: boundary.string })),
   setupPending: messageSchema,
   readiness: readinessSchema,
   initialInput: boundary.optional(boundary.object({
@@ -192,7 +192,11 @@ export async function startWorker(host: WorkerCommandHost, repo: Project, reques
   }
 
   const { paneId, panelId, readiness, initialInput } = created;
-  if (!paneId) throw new PaneError('ERR_WORKER_NOT_STARTED', created.error?.message ?? 'Pane did not say what it created.', 'Fix what it says, then start the worker again.');
+  if (!paneId) {
+    throw new PaneError('ERR_WORKER_NOT_STARTED', created.error?.message ?? 'Pane did not say what it created.', created.error?.code === 'ERR_PANE_CREATE_TIMEOUT'
+      ? 'Look for it with `runpane panes list --json`. Do not start it again unless `lateCreations` there says it failed, or it is in neither list.'
+      : 'Fix what it says, then start the worker again.');
+  }
   if (created.base?.notice) warnings.push(created.base.notice);
   if (created.association?.error) warnings.push(created.association.error);
   const result: WorkerStartResult = { ok: false, name, paneId, panelId, branch, worktreePath: created.worktreePath ?? place?.worktreePath, reused, warnings };

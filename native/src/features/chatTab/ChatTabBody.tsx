@@ -16,6 +16,7 @@ import { useTheme } from '@/theme';
 import { EmptyState, Icon, Text, toastFailure } from '@/ui';
 
 import { useOwnsBack } from '../app/backOwner';
+import { openOnce } from '../app/openOnce';
 import { AnswerCard } from '../approvals/AnswerCard';
 import { approvalLinkTarget } from '../approvals/approvals';
 import { approvalMark } from '../approvals/heldRows';
@@ -36,7 +37,7 @@ import { ChatTabScreen } from './ChatTabScreen';
 const openDevice = (panelId: string) => router.setParams({ panelId });
 
 /** Opens a worker's Pane; one function for every render, so the chat's memoized rows skip. */
-const openWorker = (paneId: string) => router.push({ pathname: '/pane/[paneId]', params: { paneId } });
+const openWorker = (paneId: string) => openOnce({ pathname: '/pane/[paneId]', params: { paneId } });
 
 /** The Session's workers from Pane's own overview, refreshed when their states change. */
 function useSessionWorkers(sessionId: string | undefined) {

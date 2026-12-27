@@ -82,6 +82,8 @@ export const MACHINE_READ_CHANNELS = [
   'notify:summary-page',
   // The original of an image an approval's page shows shrunk to send (D-680).
   'notify:page-image',
+  // A picture sent with a comment on an approval; nothing on the host changes.
+  'notify:comment-image',
   // Another local page a link in an approval's page names; nothing on the host changes.
   'notify:linked-page',
   'panels:agent-statuses',
@@ -167,7 +169,8 @@ export type MachineCommand =
   | { type: 'notify'; command: NotifyRemoteCommand }
   | { type: 'answer-permission'; requestId: string; response: PanePermissionResponse }
   | { type: 'pin'; target: MachineItemRef; pinned: boolean }
-  | { type: 'archive'; target: MachineItemRef }
+  /** `checked`: the person read what archiving this Pane would delete for good (`ARCHIVE_WOULD_LOSE_WORK`). */
+  | { type: 'archive'; target: MachineItemRef; checked?: boolean }
   /** Pause stops every tab of the Pane, or the Session's chat and Panes; resume restarts them. */
   | { type: 'pause' | 'resume'; target: MachineItemRef }
   | { type: 'rename'; target: MachineItemRef; name: string }

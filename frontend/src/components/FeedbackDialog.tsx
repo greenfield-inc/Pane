@@ -31,7 +31,7 @@ export function FeedbackDialog({ isOpen, onClose }: FeedbackDialogProps) {
     let cancelled = false;
     const submissionAbort = new AbortController();
     submissionAbortRef.current = submissionAbort;
-    dispatch({ type: 'reset' });
+    dispatch({ type: 'open' });
     appDetailsRef.current = undefined;
     setIsLoadingAppDetails(true);
     void window.electronAPI.getVersionInfo().then(response => {
@@ -73,7 +73,10 @@ export function FeedbackDialog({ isOpen, onClose }: FeedbackDialogProps) {
 
   const openExternal = (url: string) => {
     void openFeedbackUrl(url, window.electronAPI.openExternal).then(error => {
-      if (!error) return;
+      if (!error) {
+        if (url === state.fallbackUrl) dispatch({ type: 'handed-off' });
+        return;
+      }
       dispatch({
         type: 'submit-error',
         error,
@@ -114,6 +117,7 @@ export function FeedbackDialog({ isOpen, onClose }: FeedbackDialogProps) {
                   <span className="truncate">{state.issueUrl}</span>
                   <ExternalLink className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
                 </button>
+                {state.error && <p role="alert" className="mt-1 text-sm text-text-primary">{state.error}</p>}
               </div>
             </div>
             <p className="text-sm text-text-secondary">
@@ -201,7 +205,7 @@ export function FeedbackDialog({ isOpen, onClose }: FeedbackDialogProps) {
             )}
           </ModalBody>
           <ModalFooter>
-            <Button type="button" variant="secondary" className="text-text-primary" onClick={onClose}>Cancel</Button>
+            <Button type="button" variant="secondary" className="text-text-primary" onClick={() => { dispatch({ type: 'reset' }); onClose(); }}>Cancel</Button>
             <Button
               type="submit"
               disabled={!canSubmitFeedback(state) || (state.includeAppDetails && isLoadingAppDetails)}

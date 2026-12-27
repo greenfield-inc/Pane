@@ -1,7 +1,7 @@
 import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import {
-  AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive,
+  AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive, type ThreadMessage,
   useAuiState, useExternalStoreRuntime, useThreadViewport, useThreadViewportStore,
 } from '@assistant-ui/react';
 import { ArrowDown, ArrowRightToLine, ArrowUp, ListPlus, Paperclip, Square } from 'lucide-react';
@@ -12,13 +12,13 @@ import { rejectOption } from '../../../../shared/chatTabPermissions';
 import { chatTabViewer, firstPaintWindow, type ChatTabViewer } from '../../../../shared/chatTabViewer';
 import { switchMark } from '../../../../shared/switchMarks';
 import { useSessionShow } from '../../contexts/SessionShowContext';
-import { toAssistantMessage } from '../agentChat/convertMessage';
 import type { ActiveMachine } from '../../stores/activeMachineStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { ChatProblem } from './ChatProblem';
 import { ChatQuestionCard } from './ChatQuestionCard';
 import { ChatPermissionCard } from './ChatPermissionCard';
 import { ChatTurnView, WorkerNoteLine, type ChatTurnActions } from './ChatTurns';
+import { readCommentImage } from '../approvals/commentImages';
 import { ImageViewer } from '../approvals/imageViewer/ApprovalImageViewer';
 import type { ViewerImage } from '../approvals/imageViewer/approvalImages';
 import { ChatBlocksContext, type ChatPhoto, type ChatRendering } from './chatRendering';
@@ -27,10 +27,11 @@ import { ChatComposerMenu } from './ChatComposerMenu';
 import { ChatReferencesContext, type ChatReferences } from './chatReferences';
 import { ComposerHighlight } from './ComposerHighlight';
 import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, DictationRecording, dictationPlaceholder, hasDictationWords, usePanelDictation, type PanelDictation } from '../dictation/DictationMic';
-import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
+import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from '../../../../shared/chatCommands';
 import { bulletKey, typeBulletEdit } from './composerBullets';
 import { useComposerMenu } from './useComposerMenu';
 import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../../shared/composerMentions';
+import { QueuedWordsError, takeOffQueue } from '../../../../shared/chatTabQueue';
 import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
@@ -61,6 +62,7 @@ import { AgentMessagesContext, useAgentMessageRecords, useAgentMessagesView } fr
 import { routedTexts, sentMessagesByTurn } from '../../../../shared/agentMessagePresentation';
 import { approvalsTypedInto } from '../../../../shared/notifyTabLines';
 import { selectNotifyItems, useNotifyStore } from '../../stores/notifyStore';
+import type { NotifyItem } from '../../../../shared/types/notify';
 import '../agentChat/agentChat.css';
 import './chatTab.css';
 import { noteSendConfirmed, useControllerTarget } from '../../controller/controllerTargets';
@@ -120,33 +122,34 @@ function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObjec
     const root = rootRef.current;
     const footer = footerRef.current;
     if (!root || !footer) return;
-    const measure = () => {
-      root.style.setProperty('--chat-dock-height', `${footer.offsetHeight}px`);
-      root.style.setProperty('--chat-height', `${root.clientHeight}px`);
-    };
-    measure();
+    // Reserve the dock before useTurnWindow restores the last line. The first
+    // ResizeObserver delivery comes after that scroll position has been chosen.
+    root.style.setProperty('--chat-dock-height', `${footer.offsetHeight}px`);
     const observer = new ResizeObserver(entries => {
-      measure();
-      // Measure the footer because switching layouts changes the row's own width (D-118).
-      const dock = entries.find(entry => entry.target === footer);
-      if (dock) setPhone(dock.contentRect.width < 480);
+      for (const entry of entries) {
+        const dock = entry.target === footer;
+        root.style.setProperty(dock ? '--chat-dock-height' : '--chat-height', `${entry.borderBoxSize[0].blockSize}px`);
+        // Measure the footer because switching layouts changes the row's own width (D-118).
+        if (dock) setPhone(entry.contentRect.width < 480);
+      }
     });
     observer.observe(root);
-    observer.observe(footer);
+    observer.observe(footer, { box: 'border-box' });
     return () => observer.disconnect();
   }, [rootRef, footerRef]);
   return phone;
 }
 
 /**
- * The input fits its height to its text only when it renders or the window resizes, so a draft
- * also renders again when the chat itself gets narrower or wider (a side panel, a split).
+ * Where the browser doesn't size the input (`GROWING_INPUT`), it fits its height to its text only when it
+ * renders or the window resizes, so a draft also renders again when the chat gets narrower or wider (a side
+ * panel, a split).
  */
 function useDraftRefit(inputRef: RefObject<HTMLTextAreaElement | null>) {
   const [, refit] = useState(0);
   useEffect(() => {
     const input = inputRef.current;
-    if (!input) return;
+    if (!input || GROWING_INPUT) return;
     let width = input.clientWidth;
     const observer = new ResizeObserver(() => {
       if (input.clientWidth === width) return;
@@ -216,7 +219,7 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
     }
   }, []);
   const previous = useRef({ start, length });
-  /** The row just placed, held there for about 10 frames: assistant-ui sees the same prepend a commit later and moves the scroll by the height change, which is wrong when the window also trimmed its newest end. */
+  /** Hold the restored row while the newly paged turns settle. A gesture releases it. */
   const held = useRef<{ id: string; offset: number; frames: number } | undefined>(undefined);
   const hold = useCallback(() => {
     const element = viewport.current;
@@ -271,7 +274,7 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
       for (const gesture of ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const) element.removeEventListener(gesture, release);
     };
   }, [viewport, hold, record, start, length]);
-  return record;
+  return { record, recordImmediate };
 }
 
 /** Where a fresh conversation started after /clear: "Cleared · 2:04 PM". */
@@ -333,9 +336,15 @@ export interface ChatTabPanelProps {
 
 /** Input that arrives whole: pasted or dropped text opens no menu. */
 const PASTE_INPUTS: ReadonlySet<string> = new Set(['insertFromPaste', 'insertFromDrop', 'insertFromYank']);
+/**
+ * The message box where the browser grows it with its text (`field-sizing` in agentChat.css). Elsewhere
+ * assistant-ui's own box measures a hidden copy of the text, which lays the page out on every render.
+ */
+const GROWING_INPUT = globalThis.CSS?.supports?.('field-sizing', 'content') ? <textarea /> : undefined;
 
 /** A chat tab: one agent conversation over ACP, with no terminal (D-20). */
 const NO_ACTIONS: ChatTurnActions = {};
+const NO_MESSAGES: ThreadMessage[] = [];
 /** How long after the handover an Enter pressed before the chat loaded may still send. */
 const LAUNCH_SEND_MS = 5_000;
 const NO_RENDERING: ChatRendering = {};
@@ -390,8 +399,10 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const viewportRef = useRef<HTMLDivElement>(null);
   // ⌘F searches the whole loaded conversation and the cards docked under it (approvals, questions).
   const findRootRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const phone = useDockSize(findRootRef, footerRef);
   useSurfaceFind(panelId, findRootRef);
-  const recordAnchor = useWindowAnchor(viewportRef, snapshot.transcript?.start, messages.length, !!snapshot.hasNewer);
+  const { record: recordAnchor, recordImmediate } = useWindowAnchor(viewportRef, snapshot.transcript?.start, messages.length, !!snapshot.hasNewer);
   const onViewportScroll = () => {
     recordAnchor();
     const element = viewportRef.current;
@@ -410,8 +421,21 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const authors = useMemo(() => photo ? replyAuthors(turns, trusted) : undefined, [photo, trusted, turns]);
   // Only the turns on screen render (T-87 Phase 2); every turn while find is open, since it searches the page.
   const listRef = useRef<HTMLDivElement>(null);
+  const [, setListVersion] = useState(0);
+  const attachList = useCallback((element: HTMLDivElement | null) => {
+    if (listRef.current === element) return;
+    listRef.current = element;
+    // The transcript can arrive behind a held skeleton. Its release mounts the list without rendering
+    // this panel, so ask useTurnWindow to commit again and restore the live end (or remembered place).
+    if (element) setListVersion(version => version + 1);
+  }, []);
   const findOpen = useFindBarOpen(panelId);
   const turnWindow = useTurnWindow({ chatId: panelId, turns, viewportRef, listRef, all: findOpen, follows: !snapshot.hasNewer && !paged });
+  // A reopen can prepend older messages to the cached tail before the first
+  // scroll event. Capture the restored row while it is still in place.
+  useLayoutEffect(() => {
+    if (turnWindow.restoredAway) recordImmediate();
+  }, [turnWindow.restoredAway, recordImmediate]);
   const waiting = useMemo(() => waitingToolIds(view?.permissions, view?.questions), [view?.permissions, view?.questions]);
   // T-105: messages this tab sent and received (M-n), for their senders, state and replies.
   // Read far enough back to cover the oldest turn loaded, which moves when the reader pages back.
@@ -474,8 +498,6 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const composerRow = useMemo(() => arrangeComposerControls(view?.controls ?? []), [view?.controls]);
   const openMode = useRef<() => void>(null);
   const settingsLocked = disabled || view?.status !== 'idle' || !!view.permissions.length;
-  const footerRef = useRef<HTMLDivElement>(null);
-  const phone = useDockSize(findRootRef, footerRef);
 
   const isPending = (request: ChatTabSend) => viewer.snapshot().pendingDelivery?.operationId === request.operationId;
   /** True when the host took the message. */
@@ -523,7 +545,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // A restored file not back in the box yet would be left out of the message.
   const sendDisabled = disabled || !!snapshot.pendingDelivery || copying > 0 || (keptDraft.filesDue && !!attachments);
   const runtime = useExternalStoreRuntime({
-    messages, convertMessage: toAssistantMessage,
+    // ChatTurnView renders the transcript. The composer and viewport need no second
+    // message tree for assistant-ui to reconcile on every streaming update.
+    messages: NO_MESSAGES,
     // The host queues a message sent while the agent works, so the composer never locks
     // for a running turn; Stop is Pane's own button below.
     isRunning: false,
@@ -777,10 +801,28 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     if (working) setConfirmClear(true);
     else clearConversation();
   };
-  const editQueued = async (operationId: string, text: string): Promise<boolean> => {
-    try { await client.editQueued(panelId, operationId, text); viewer.setError(undefined); return true; }
-    catch (error) { viewer.setError(ipcErrorMessage(error, 'Pane did not say why.')); return false; }
-  };
+  /** Messages on their way from the queue to the box: a second press on Edit would put the words in twice. */
+  const takenBack = useRef(new Set<string>());
+  /** The words of a message that may be nowhere else, until the person closes them. */
+  const [unsureWords, setUnsureWords] = useState<string>();
+  const editQueued = (operationId: string, text: string) => void act(async () => {
+    if (takenBack.current.has(operationId)) return;
+    takenBack.current.add(operationId);
+    try {
+      await takeOffQueue(client, panelId, { operationId, text });
+    } catch (error) {
+      takenBack.current.delete(operationId);
+      if (!(error instanceof QueuedWordsError)) throw error;
+      setUnsureWords(error.message);
+      return;
+    }
+    const { draft } = viewer.snapshot();
+    const next = draft.trim() ? `${draft}\n${text}` : text;
+    viewer.setDraft(next);
+    // The box on screen now: the person may have left the chat and come back while the computer answered.
+    (shownComposers.get(viewer) ?? runtime.thread.composer).setText(next);
+    document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${CSS.escape(panelId)}"]`)?.focus();
+  });
   function openPicker() {
     composerMenu.clearPicks();
     viewer.setDraft('');
@@ -804,10 +846,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     setText: text => { viewer.setDraft(text); runtime.thread.composer.setText(text); },
     runPaneCommand: openPicker, sessions: clearable && !!view, hostId: machine?.id, draftOwner: viewer,
   });
-  const [viewing, setViewing] = useState<{ images: ViewerImage[]; at: number }>();
+  const [viewing, setViewing] = useState<{ images: ViewerImage[]; at: number; item?: NotifyItem }>();
+  const viewingItem = viewing?.item;
   const turnActions = useMemo<ChatTurnActions>(() => ({
     ...actions,
     onOpenPicture: (pictures, at) => setViewing({ images: pictures.map(({ src }, index) => ({ src, caption: 'Attached to your message', tab: '', tabKey: String(index) })), at }),
+    onOpenCommentImages: (item, images, at) => setViewing({ item, images, at }),
   }), [actions]);
   const menuOpen = !!composerMenu.menu;
   const composer = runtime.thread.composer;
@@ -851,7 +895,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   return <AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...upload.dragProps}>
       <FindBar panelId={panelId} />
-      {viewing && <ImageViewer list={viewing.images} start={viewing.images[viewing.at]} onClose={() => setViewing(undefined)} />}
+      {viewing && <ImageViewer list={viewing.images} start={viewing.images[viewing.at]} readOriginal={viewingItem && (({ tabKey }) => readCommentImage(viewingItem, tabKey))} onClose={() => setViewing(undefined)} />}
       {upload.dragging && <div className="chat-drop" aria-hidden>
         <div className="chat-drop-card">
           <Paperclip className="chat-drop-icon" />
@@ -870,6 +914,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       {view?.banner && <ChatSwitchBanner banner={view.banner} busy={busy || !connected || readOnly}
         onPickAnother={() => setPicking(true)} onDismiss={() => void act(() => client.dismissBanner(panelId))} />}
       {snapshot.error && <div role="alert" className="chat-alert">{snapshot.error}</div>}
+      {unsureWords && <div role="alert" className="chat-alert">{unsureWords} <button type="button" className="underline" onClick={() => setUnsureWords(undefined)}>Close</button></div>}
       {draftNote && <div role="alert" className="chat-alert" data-testid="chat-draft-note">{draftNote.note}</div>}
       {keptDraft.olderWaits && <div role="status" className="chat-alert chat-alert-calm" data-testid="chat-older-draft">Another unsent message is kept for this chat. It comes back here once you send this one.</div>}
       {picking && <ConversationPicker load={loadConversations} onResume={resumeConversation} onClose={() => setPicking(false)} />}
@@ -885,10 +930,13 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           </button>}
           {view?.clearedAt && (snapshot.transcript?.start ?? 0) === 0 && <ClearedDivider at={view.clearedAt} />}
           {notRunning && <p role="status" className="chat-notice">This chat isn’t running. Its messages show here once its owner opens it.</p>}
+          {view?.openingMessage && !messages.length && (
+            <div className="chat-user-row"><div className="chat-user whitespace-pre-wrap">{view.openingMessage}</div></div>
+          )}
           {!snapshot.transcript && !view?.problem && (view?.status === 'starting' || !view) && <p role="status" className="chat-notice">Starting {agentName}…</p>}
           <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !!view && view.status !== 'starting' && !notRunning} skeleton={<TurnsSkeleton />}>
             <ChatBlocksContext.Provider value={blocks}><ChatReferencesContext.Provider value={references}><AgentMessagesContext.Provider value={agentMessages}>
-              {turns.length > 0 && <div ref={listRef} className="chat-turns">
+              {turns.length > 0 && <div ref={attachList} className="chat-turns">
                 {turnWindow.before > 0 && <div key="before" aria-hidden style={{ height: turnWindow.before }} />}
                 {turns.slice(turnWindow.range.start, turnWindow.range.end).map((turn, offset) => {
                   const index = turnWindow.range.start + offset;
@@ -924,7 +972,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <button type="button" className="chat-button chat-button-outline" onClick={() => setConfirmClear(false)}>Cancel</button>
           <button type="button" className="chat-button chat-button-primary" disabled={disabled} onClick={clearConversation}>Clear</button>
         </dialog>}
-        <ChatQueue queue={view?.queue ?? []} working={working} steers={view?.sendNowSteers} disabled={disabled} skills={skills} agent={agentName} label={rendering.queued}
+        <ChatQueue queue={view?.queue ?? []} working={working} steers={view?.sendNowSteers} disabled={disabled} agent={agentName} label={rendering.queued}
           onRemove={operationId => void act(() => client.unqueue(panelId, operationId))}
           onSendNow={operationId => void act(() => client.sendNow(panelId, operationId))}
           onEdit={editQueued} />
@@ -936,7 +984,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
-          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || dictation.sending || watchOnly !== undefined} aria-label={`Message ${agentName}`}
+          <ComposerPrimitive.Input ref={inputRef} render={GROWING_INPUT} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || dictation.sending || watchOnly !== undefined} aria-label={`Message ${agentName}`}
             aria-description={suggestion ? `Press Tab or Right Arrow to use this suggestion, or Escape to dismiss it. ${suggestion}` : undefined}
             placeholder={dictationPlaceholder(dictation.phase) ?? (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
             addAttachmentOnPaste={false} onPaste={upload.onPaste}

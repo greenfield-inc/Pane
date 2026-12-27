@@ -1,14 +1,17 @@
 // The paired computers: one RemoteDaemonClient per computer, each with its own glasses token,
 // merged into one PaneSource. Tokens go only in the Authorization header (and the voice
 // WebSocket's subprotocol), never in a URL.
-import { RemoteAuthError, RemoteDaemonClient, RemoteRequestError, createFetchEventStreamTransport, type RemoteFetch } from '../../shared/remoteClient';
+import { RemoteAuthError, RemoteDaemonClient, RemoteRequestError, RemoteUnconfirmedResultError, createFetchEventStreamTransport, type RemoteFetch } from '../../shared/remoteClient';
+import { PaneError } from '../../shared/paneError';
 import type { RemoteFetchResponse } from '../../shared/remoteClient/remoteDaemonClient';
 import { GLASSES_COMMANDS, decodeGlassesPairingCode, type GlassesPairResult } from '../../shared/types/glasses';
 import type { NotifyAnswer, NotifyAnswerCommand } from '../../shared/types/notify';
 import { BoundaryDecodeError, boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../shared/validation/boundaryDecoder';
 import {
   GlassesError,
+  KEY_WAIT_MS,
   SCREEN_RECONNECTING,
+  SEND_UNCONFIRMED,
   agentLabel,
   cardsFromNotify,
   orderCards,
@@ -58,6 +61,8 @@ const PAIR_AGAIN_CODES = new Set(['ERR_GLASSES_TOKEN_INVALID', 'ERR_GLASSES_TOKE
 /** What a workspace answers a browser origin it doesn't allow (a simple request, so it is readable). */
 const BROWSER_REFUSED = 'ERR_WORKSPACE_BROWSER_REFUSED';
 const SCREEN_LINES = 40;
+/** How long spoken words may take to be typed: the computer waits up to 25 s for a starting agent to take them. */
+const SUBMIT_WAIT_MS = 30_000;
 const SCROLLBACK_LINES = 400;
 /** What an older Pane answers a command it doesn't let glasses run; it says nothing about access. */
 const CHANNEL_REFUSED = 'ERR_GLASSES_CHANNEL_REFUSED';
@@ -266,6 +271,12 @@ const notifyStateSchema: BoundarySchema<NotifyCardState> = boundary.object({
     choices: boundary.optional(boundary.array(boundary.object({ label: boundary.string }))),
     suggestions: boundary.optional(boundary.array(boundary.string)),
     version: boundary.optional(boundary.number),
+    questions: boundary.optional(boundary.array(boundary.object({ title: boundary.string, choices: boundary.array(boundary.object({ label: boundary.string })) }))),
+    agentPrompt: boundary.optional(boundary.object({ yes: boundary.string, no: boundary.string })),
+    optionsOnly: boundary.optional(boundary.boolean),
+    lease: boundary.optional(boundary.object({ project: boundary.string, names: boundary.array(boundary.string) })),
+    reply: boundary.optional(boundary.object({ id: boundary.string, text: boundary.string, at: boundary.number, state: boundary.enumeration('reading', 'answer', 'question', 'unread', 'sent') })),
+    readyAgain: boundary.optional(boundary.number),
     state: boundary.enumeration('waiting', 'sent', 'answered', 'expired', 'info'),
     createdAt: boundary.number,
     source: boundary.object({ name: boundary.string, paneId: boundary.optional(boundary.string), panelId: boundary.optional(boundary.string) }),
@@ -793,9 +804,15 @@ export class HostConnection {
     this.changed();
   }
 
-  async screen(panelId: string): Promise<TerminalScreen> {
+  /** `withinMs`: one read that gives up after that long, for a key that waits on it. Without it the read waits out a drop. */
+  async screen(panelId: string, withinMs?: number): Promise<TerminalScreen> {
+    const request = [{ panelId, limit: SCREEN_LINES }];
+    // A key is refused at once, not after a wait.
+    if (withinMs !== undefined && !this.live) throw this.notConnected();
     try {
-      const screen = await this.invoke('runpane:panels:screen', [{ panelId, limit: SCREEN_LINES }], screenSchema);
+      const screen = withinMs === undefined
+        ? await this.invoke('runpane:panels:screen', request, screenSchema)
+        : decodeBoundary(await this.client.read('runpane:panels:screen', request, { timeoutMs: withinMs }), screenSchema);
       const known = this.statuses.get(panelId);
       const status = !screen.state.running ? 'stopped' : known ?? (screen.state.activityStatus === 'active' ? 'working' : 'idle');
       return { lines: stripAnsi(screen.text).split('\n'), status, agent: agentLabel(screen.state.agentType) };
@@ -803,7 +820,7 @@ export class HostConnection {
       // Still inside its reconnect budget: a later read can succeed, so this is no problem yet.
       const state = this.client.getState().status;
       if (!this.refusal && (state === 'reconnecting' || state === 'connecting' || state === 'restoring')) {
-        throw new GlassesError(SCREEN_RECONNECTING, `Lost the connection to ${this.paired.name}. Reconnecting.`, 'Wait: the screen comes back by itself.');
+        throw new GlassesError(SCREEN_RECONNECTING, `Lost the connection to ${this.paired.name}. Reconnecting.`, withinMs === undefined ? 'Wait: the screen comes back by itself.' : 'Try again once it is back.');
       }
       throw error;
     }
@@ -822,14 +839,35 @@ export class HostConnection {
     await this.client.invoke('runpane:panels:resume', [{ panelId }]);
   }
 
+  /**
+   * Sends a key, spoken words or an answer once, now or not at all: kept until the connection comes
+   * back, they would land on whatever is asked by then. `look` says what to do when it may have arrived.
+   */
+  private async sendNow(channel: string, request: { panelId: string; input: string; source: 'user' } | NotifyAnswerCommand, timeoutMs: number, look = 'Look at the terminal before you try again.'): Promise<JsonValue> {
+    const { name } = this.paired;
+    try {
+      return await this.client.invokeOnce<JsonValue>(channel, [request], { timeoutMs });
+    } catch (error) {
+      if (error instanceof PaneError && error.code === 'ERR_REMOTE_OFFLINE') throw this.notConnected();
+      if (error instanceof RemoteUnconfirmedResultError) {
+        throw new GlassesError(SEND_UNCONFIRMED, `${name} didn't confirm it, so it may or may not have arrived.`, look);
+      }
+      throw error;
+    }
+  }
+
+  private notConnected(): GlassesError {
+    return new GlassesError('ERR_GLASSES_NOT_CONNECTED', `${this.paired.name} isn't connected right now, so nothing was sent.`, 'Try again once it is back.');
+  }
+
   async submit(panelId: string, input: string): Promise<void> {
-    const result = await this.invoke('runpane:panels:submit', [{ panelId, input, source: 'user' }], submitSchema);
+    const result = decodeBoundary(await this.sendNow('runpane:panels:submit', { panelId, input, source: 'user' }, SUBMIT_WAIT_MS), submitSchema);
     if (!result.ok) throw new GlassesError('ERR_GLASSES_SUBMIT_BLOCKED', result.blocked?.message ?? 'The Pane did not take the input.', 'Look at the terminal, then hold to try again.');
   }
 
-  async key(panelId: string, key: TerminalKey): Promise<void> {
+  async key(panelId: string, key: TerminalKey, withinMs = KEY_WAIT_MS): Promise<void> {
     try {
-      await this.client.invoke('runpane:panels:input', [{ panelId, input: KEY_BYTES[key], source: 'user' }]);
+      await this.sendNow('runpane:panels:input', { panelId, input: KEY_BYTES[key], source: 'user' }, withinMs);
     } catch (error) {
       if (error instanceof RemoteRequestError && error.code === CHANNEL_REFUSED) {
         throw new GlassesError('ERR_GLASSES_KEYS_UNSUPPORTED', `${this.paired.name}'s Pane can't take keys from the glasses yet.`, `Update Pane on ${this.paired.name}.`);
@@ -862,11 +900,13 @@ export class HostConnection {
     const command: NotifyAnswerCommand = { type: 'answer', id: card.itemId, answer };
     // The version the card showed: the computer refuses an answer to a card its asker has since updated.
     if (card.version !== undefined) command.version = card.version;
-    await this.client.invoke('notify:remote-command', [command]);
+    await this.sendNow('notify:remote-command', command, SUBMIT_WAIT_MS, 'Check whether the card still waits before you answer again.');
   }
 
   async dictate(onPreview: (text: string) => void): Promise<Dictation> {
-    const affordances = await this.invoke('remote:pwa-affordances', [], affordancesSchema);
+    // Said at once: words spoken while this waited for the connection would be lost.
+    if (!this.live) throw new GlassesError('ERR_GLASSES_NOT_CONNECTED', `${this.paired.name} isn't connected right now, so it can't hear you.`, 'Try again once it is back.');
+    const affordances = decodeBoundary(await this.client.read('remote:pwa-affordances', [], { timeoutMs: KEY_WAIT_MS }), affordancesSchema);
     const mode = voiceMode(affordances.voiceTranscription);
     if (!mode) {
       throw new GlassesError('ERR_GLASSES_VOICE_UNAVAILABLE', `${this.paired.name} can't turn speech into text.`, 'Add a Deepgram key (live) or a fal key (recorded) in Pane on that computer: Settings › Integrations › Voice transcription.');
@@ -958,8 +998,8 @@ export class HostHub implements PaneSource {
     return () => this.listeners.delete(listener);
   }
 
-  screen(computerId: string, panelId: string): Promise<TerminalScreen> {
-    return this.connection(computerId).screen(panelId);
+  screen(computerId: string, panelId: string, withinMs?: number): Promise<TerminalScreen> {
+    return this.connection(computerId).screen(panelId, withinMs);
   }
 
   scrollback(computerId: string, panelId: string, lines?: number): Promise<string[]> {
@@ -978,8 +1018,8 @@ export class HostHub implements PaneSource {
     return this.connection(computerId).submit(panelId, text);
   }
 
-  key(computerId: string, panelId: string, key: TerminalKey): Promise<void> {
-    return this.connection(computerId).key(panelId, key);
+  key(computerId: string, panelId: string, key: TerminalKey, withinMs?: number): Promise<void> {
+    return this.connection(computerId).key(panelId, key, withinMs);
   }
 
   answer(card: Card, answer: NotifyAnswer): Promise<void> {

@@ -8,6 +8,7 @@ import { useApprovalHotkeys } from '../src/hooks/useApprovalHotkeys';
 import { useConfigStore } from '../src/stores/configStore';
 import { useNavigationStore } from '../src/stores/navigationStore';
 import { useNotifyStore } from '../src/stores/notifyStore';
+import type { CommentImageRead } from '../../shared/types/approvalPage';
 import type { AppConfig } from '../../shared/types/config';
 import '../src/index.css';
 
@@ -15,6 +16,10 @@ import '../src/index.css';
 // and the test plays the host by setting what the card says next.
 const commands: NotifyCommand[] = [];
 let refuse = false;
+let held = false;
+/** What the approval's computer answers for a comment's picture, by path; an Error for a read that fails. */
+const pictures = new Map<string, CommentImageRead | { error: string }>();
+const reads: unknown[][] = [];
 const params = new URLSearchParams(location.search);
 // ?theme= fixes the theme, for pictures; without it the theme follows the system.
 const theme = params.get('theme');
@@ -24,10 +29,19 @@ const api = {
   events: new Proxy({}, { get: () => () => () => undefined }),
   notify: { run: async (command: NotifyCommand) => {
     commands.push(command);
+    if (held) await new Promise(() => undefined);
     if (!refuse) return;
     await new Promise((resolve) => setTimeout(resolve, 200));
     throw new Error('studio-mac is offline. Nothing was sent.');
   } },
+  machines: { read: async (machineId: string, channel: string, args: unknown[]) => {
+    reads.push([channel, ...args]);
+    const data = pictures.get(String(args[1])) ?? { kind: 'missing', message: 'Not sent with a comment.' };
+    if ('error' in data) throw new Error(data.error);
+    return { machineId, data };
+  }, run: async (machineId: string, { channel }: { channel: string }) => ({
+    machineId, data: channel === 'terminal:upload-commit' ? { filePath: '/home/mara/.pane/files/pane-1_1766850000000_ab12cd/sent.png' } : { receivedBytes: channel === 'terminal:upload-chunk' ? 1_000_000 : 0 },
+  }) },
 };
 // SAFETY: the fixture implements the Electron methods this screen calls; any other resolves a benign empty reply.
 Object.defineProperty(window, 'electronAPI', { configurable: true, value: new Proxy(api, { get: (target, key) => (key in target ? target[key as keyof typeof target] : () => Promise.resolve({ success: true, data: null })) }) });
@@ -57,6 +71,10 @@ const change = (id: string, next: Partial<NotifyItem>) => {
 const talk = {
   commands: () => commands,
   refuse: (on: boolean) => { refuse = on; },
+  /** Every command from here on stays on its way. */
+  hold: () => { held = true; },
+  reads: () => reads,
+  pictures: (answers: Record<string, CommentImageRead | { error: string }>) => { for (const [path, answer] of Object.entries(answers)) pictures.set(path, answer); },
   change,
   say: (id: string, said: Partial<NotifyTalkEntry> & { text: string }, next: Partial<NotifyItem> = {}) => {
     const item = useNotifyStore.getState().snapshot!.items.find((candidate) => candidate.id === id)!;

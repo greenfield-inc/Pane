@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { dictationPreview } from '@shared/voice/dictationMic';
@@ -28,6 +28,9 @@ export interface NewComposerProps {
   onDictated: (insert: (text: string) => string, send: boolean) => void;
   /** A dictation started or ended. */
   onDictating: (dictating: boolean) => void;
+  /** New is closing: a dictation still running ends and keeps its words, then `onFinished` hears whether it left a message to read. */
+  finishing: boolean;
+  onFinished: (message: boolean) => void;
   images: readonly ChatDraftImage[];
   onRemoveImage: (key: string) => void;
   /** Images are still being read from the library. */
@@ -53,7 +56,7 @@ export interface NewComposerProps {
  * New Session's message box, in the chat composer's shape (ChatTabComposer.tsx draws that one, which
  * belongs to a running chat). An empty message is fine: the Session then waits for its first one.
  */
-export function NewComposer({ text, onText, onDictated, onDictating, images, onRemoveImage, readingImages, onAttach, onReceive, pinned, onPinned, model, opensModel = false, onModel, busy, blocked, onSubmit }: NewComposerProps) {
+export function NewComposer({ text, onText, onDictated, onDictating, finishing, onFinished, images, onRemoveImage, readingImages, onAttach, onReceive, pinned, onPinned, model, opensModel = false, onModel, busy, blocked, onSubmit }: NewComposerProps) {
   const theme = useTheme();
   const { chat, colors } = theme;
   const autocorrect = useAutocorrectInputProps();
@@ -67,6 +70,13 @@ export function NewComposer({ text, onText, onDictated, onDictating, images, onR
     onDictating(true);
     return () => onDictating(false);
   }, [voiceBusy, onDictating]);
+  const finish = useEffectEvent(() => {
+    if (voiceBusy) voice.finish();
+    else onFinished(voice.error !== null);
+  });
+  useEffect(() => {
+    if (finishing) finish();
+  }, [finishing, voiceBusy]);
   const dictation = useDictationSheets();
   const recording = voice.phase === 'listening';
   const previewing = voiceBusy && voice.preview.length > 0;

@@ -14,7 +14,7 @@ export interface OpenedPane {
 export interface HoldMenuInput {
   state: WidgetSnapshot['state'];
   counts: WidgetSnapshot['counts'];
-  /** The computer most Panes are on can't be reached: the first item says so in place of counts. */
+  /** A computer that can't be reached, so what needs you isn't known: the first item says so in place of counts. */
   lost: { name: string; since: string } | null;
   /** What waits, oldest first (the order Needs you lists it): the first is the most urgent. */
   waiting: readonly WidgetQuestion[];
@@ -61,12 +61,15 @@ export function buildHoldMenu(input: HoldMenuInput): WidgetMenuItem[] {
 
 function countsItem({ counts, lost }: HoldMenuInput): WidgetMenuItem {
   const link = 'pane://home?tile=needs';
+  const totals = `${counts.working ?? 0} working · ${counts.pinned ?? 0} pinned · ${counts.all ?? 0} all`;
   if (lost || counts.needs === null) {
-    const title = lost ? `${lost.name} is offline` : 'Needs you';
-    return { id: link, icon: 'offline', status: null, title, subtitle: lost ? `Last heard ${lost.since}` : null, label: androidLabel(title), link };
+    const title = lost ? `${lost.name} is offline` : 'Needs you: not up to date';
+    // Only what needs you may be unknown: the other counts then still show.
+    const subtitle = counts.needs === null && counts.working !== null ? totals : lost?.since ? `Last heard ${lost.since}` : null;
+    return { id: link, icon: 'offline', status: null, title, subtitle, label: androidLabel(title), link };
   }
   const title = counts.needs === 0 ? 'Nothing needs you' : `${counts.needs} need${counts.needs === 1 ? 's' : ''} you`;
-  const subtitle = `${counts.working ?? 0} working · ${counts.pinned ?? 0} pinned · ${counts.all ?? 0} all`;
+  const subtitle = totals;
   return { id: link, icon: 'counts', status: counts.needs > 0 ? 'needs' : null, title, subtitle, label: `${title} · ${counts.working ?? 0} working`, link };
 }
 

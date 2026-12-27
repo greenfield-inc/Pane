@@ -6,6 +6,7 @@ import { MarkdownPreview, type MarkdownImageProps } from '../../MarkdownPreview'
 import { useTodosStore } from '../../../stores/todosStore';
 import { LoadingStatus } from '../../ui/Skeleton';
 import { cn } from '../../../utils/cn';
+import { isImeComposing } from '../../../utils/ime';
 import { COMPACT_MARKDOWN, SectionAction, SectionLabel, SubTodoRows } from './TodoPageParts';
 import { useTodoImageSource } from './thread/TodoImage';
 
@@ -89,6 +90,7 @@ function SubTodos({ detail, onOpenTodo, canAdd, onAdd }: { detail: TodoDetail; o
     }
   };
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(event)) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       void submit();

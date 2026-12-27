@@ -12,6 +12,7 @@ import { useTheme, withAlpha } from '@/theme';
 import { Glass, Icon, KeyboardFloat, ListRow, pressedOpacity, restingGap, Text } from '@/ui';
 
 import { goBack, goHome } from '../app/goBack';
+import { openOnce } from '../app/openOnce';
 import { useUnheldNotify } from '../approvals/ArchiveUndo';
 import { sessionWaitingApprovals } from '../approvals/sessionApprovals';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
@@ -404,7 +405,7 @@ function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpe
         );
       }
       case 'pane':
-        return <ListRow testID={`session-menu-pane-${row.paneId}`} title={row.name} leading={icon({ ios: 'arrow.triangle.branch', android: 'account_tree' })} trailing="chevron" onPress={() => choose(() => router.push({ pathname: '/pane/[paneId]', params: { paneId: row.paneId } }))} />;
+        return <ListRow testID={`session-menu-pane-${row.paneId}`} title={row.name} leading={icon({ ios: 'arrow.triangle.branch', android: 'account_tree' })} trailing="chevron" onPress={() => choose(() => openOnce({ pathname: '/pane/[paneId]', params: { paneId: row.paneId } }))} />;
       default: {
         const run = {
           'new-tab': () => onAdd?.(),

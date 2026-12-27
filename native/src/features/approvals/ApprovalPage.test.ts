@@ -7,6 +7,7 @@ import { draw } from '@/testing/miniReact';
 
 const phone = vi.hoisted(() => ({ undoing: false, undone: 0, offers: [] as unknown[], sent: [] as unknown[] }));
 
+vi.mock('./CommentFiles', () => ({ CommentFiles: 'CommentFiles' }));
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { isScreenReaderEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove: () => undefined }) }, ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
 vi.mock('expo-haptics', () => ({}));
@@ -57,6 +58,13 @@ const page = (state: NotifyItem['state']) => draws({ ...item, state }).find(elem
 it('shows a sent answer with no Undo of its own: the toast has it (D-653)', () => {
   expect(draws({ ...item, state: 'sent' }).some(element => element.props.testID === 'notify-sent')).toBe(true);
   expect(page('sent')).toBeUndefined();
+});
+
+it('shows the files sent with an answer as chips, not paths', () => {
+  const photo = '/home/mara/.pane/files/pane-1_1766850000000_ab12cd/photo.png';
+  const shown = draws({ ...item, state: 'answered', answerSummary: `Ship — "Like this\n${photo}"`, answeredBy: { by: 'you' } });
+  expect(shown.find(element => element.type === 'CommentFiles')?.props).toEqual({ approval: 'q1', files: [{ path: photo, name: 'photo.png', image: true }] });
+  expect(shown.some(element => element.props.accessibilityLabel === 'Ship it?, Ship — "Like this"')).toBe(true);
 });
 
 it('says which version of a secret’s request was on screen', () => {

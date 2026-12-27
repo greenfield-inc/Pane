@@ -20,6 +20,7 @@ function computer(sessions: Made[] = []) {
   let memory = new RecentWrites();
   const trips: Trip[] = [];
   const sent: string[] = [];
+  const listArgs: unknown[][] = [];
   const add = (name: string) => {
     const session = { id: `s${sessions.length + 1}`, name, createdAt: new Date(sessions.length * 1000).toISOString() };
     sessions.push(session);
@@ -31,6 +32,7 @@ function computer(sessions: Made[] = []) {
   const choices = { taken: true };
   const send = async (_profile: unknown, channel: string, args: unknown[], unconfirmed: string, _timeoutMs?: number, requestId = '') => {
     sent.push(channel);
+    if (channel === 'orchestration-sessions:list') listArgs.push(args);
     const trip = trips.shift() ?? 'answered';
     if (trip === 'never arrives') throw new RemoteUnconfirmedResultError(unconfirmed);
     const run = async (): Promise<{ answer: InvokeAnswer; keep: boolean }> => {
@@ -48,7 +50,7 @@ function computer(sessions: Made[] = []) {
     if (payload instanceof Error) throw payload;
     return payload as never;
   };
-  return { sessions, trips, sent, add, refusal, listError, choices, send, restart: () => { memory = new RecentWrites(); } };
+  return { sessions, trips, sent, listArgs, add, refusal, listError, choices, send, restart: () => { memory = new RecentWrites(); } };
 }
 
 /** Presses Create for one draft, as many times as called. `live`: the phone is on that computer. */
@@ -73,6 +75,8 @@ describe('trying again after the answer was lost', () => {
     mac.add('New chat');
     await expect(press()).resolves.toBe('s1');
     expect(mac.sessions).toHaveLength(2);
+    // The look needs no Session's activity log.
+    expect(mac.listArgs).toEqual([[{ summary: true }]]);
   });
 
   it('makes it when the first try never arrived', async () => {
