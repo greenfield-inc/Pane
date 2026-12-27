@@ -391,6 +391,9 @@ export function claudeFolderTrustKey(text: string, folder: string, columns: numb
   return undefined;
 }
 
+/** Codex's own prompt glyphs. Claude's `❯` is not a Codex frame marker. */
+const CODEX_FRAME_PROMPT = /^[›»](?:\s|$)/u;
+
 /** Rows above an agent's prompt that tell one frame from another. */
 const FRAME_CONTEXT_ROWS = 4;
 
@@ -403,8 +406,7 @@ export function agentFrameOnScreen(text: string | undefined): string | undefined
   if (!detectAgentFromScreen(text)) return undefined;
   const lines = screenLines(text ?? '').filter(Boolean);
   const box = findClaudeComposerBox(lines);
-  const codexPromptRow = findCodexPrompt(lines)?.row;
-  const last = box?.closed ? box.rows.end : lines.map((line, index) => index === codexPromptRow || /Yes,\s+I\s+trust|Trust\s+and\s+continue/u.test(line)).lastIndexOf(true);
+  const last = box?.closed ? box.rows.end : lines.map(line => CODEX_FRAME_PROMPT.test(line) || /Yes,\s+I\s+trust|Trust\s+and\s+continue/u.test(line)).lastIndexOf(true);
   const first = box?.closed ? box.rows.start - 1 : last;
   return lines.slice(Math.max(0, first - FRAME_CONTEXT_ROWS), last + 1).join('').replace(/[\s─]+/gu, '');
 }
@@ -419,7 +421,7 @@ export function detectAgentFromScreen(text: string | undefined): CliAgentType | 
   if (!text) return undefined;
   const lines = screenLines(text);
   if (findClaudeComposerBox(lines)?.closed) return 'claude';
-  if (CODEX_HEADER.test(text) && findCodexPrompt(lines)) return 'codex';
+  if (CODEX_HEADER.test(text) && lines.some(line => CODEX_FRAME_PROMPT.test(line))) return 'codex';
   if (CLAUDE_TRUST_PROMPT.test(text)) return 'claude';
   if (CODEX_TRUST_PROMPT.test(text)) return 'codex';
   return undefined;

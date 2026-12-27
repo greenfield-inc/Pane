@@ -23,6 +23,37 @@ describe('detectAgentFromScreen', () => {
     expect(detectAgentFromScreen('OpenAI Codex docs\n$ ')).toBeUndefined();
   });
 
+  it('recognises Codex startup menus by its header and prompt glyphs', () => {
+    const update = [
+      '╭────────────────────────────╮',
+      '│ >_ OpenAI Codex (v0.160.1) │',
+      '╰────────────────────────────╯',
+      '  Update available · 0.160.1 → 0.999.0',
+      '› 1. Update now',
+      '  2. Skip',
+      '  3. Skip until next version',
+      '',
+      '  enter continue · esc skip',
+    ].join('\n');
+    expect(detectAgentFromScreen(update)).toBe('codex');
+    expect(agentFrameOnScreen(update)).toBeDefined();
+
+    const daemon = [
+      '  OpenAI Codex',
+      '  Background server has incompatible feature settings',
+      '  1. Run without daemon this time',
+      '  2. Restart with these settings',
+      '» 3. Cancel',
+    ].join('\n');
+    expect(detectAgentFromScreen(daemon)).toBe('codex');
+  });
+
+  it('does not take a plain shell ❯ prompt for Codex', () => {
+    const screen = ['  >_ OpenAI Codex (v0.157.1)', '• Done', '❯ '].join('\n');
+    expect(detectAgentFromScreen(screen)).toBeUndefined();
+    expect(agentFrameOnScreen(screen)).toBeUndefined();
+  });
+
   // A wrapper (`agent-farm run`) can start the agent in a folder it has not trusted yet (#743).
   it("recognises Claude and Codex by their folder-trust prompts", () => {
     const claudeTrust = [
