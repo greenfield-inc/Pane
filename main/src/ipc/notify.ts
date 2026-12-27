@@ -642,15 +642,10 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
         manager.off?.('session-updated', listener);
       };
     },
-    typeIntoTab: async (panelId, text, paneId, isReply) => {
+    typeIntoTab: async (panelId, text, paneId) => {
       // A Session member on another machine: that machine's Pane runs the same checks before it types.
       const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
       if (!member) return typeHere(panelId, text);
-      // Replies can go to the relay now. An unanswered card retries the worker on the next sweep.
-      if (isReply && memberMachines) {
-        const machine = memberMachines.list().find(candidate => candidate.id === member.machine.id);
-        if (!machine || machine.status === 'offline' || machine.access === 'read') return 'gone';
-      }
       // Pane is still starting: the machine connections come after Notify, and the next sweep tries again.
       return memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : 'busy';
     },
@@ -884,12 +879,17 @@ const tabTypeOutcomeSchema = boundary.enumeration('delivered', 'busy', 'gone', '
  * Types an answer into a Session member's tab on another saved machine. That machine's Pane runs
  * the same checks as for its own tabs (`notify:type-into-tab`), so an answer is never typed blind.
  */
-async function typeIntoMemberTab(machines: NotifyMachines, machineId: string, panelId: string, text: string): Promise<TabTypeOutcome> {
+async function typeIntoMemberTab(machines: NotifyMachines, machineId: string, panelId: string, text: string): Promise<TabTypeOutcome | 'offline' | 'readonly' | 'unconfirmed'> {
+  const machine = machines.list().find(candidate => candidate.id === machineId);
+  if (!machine || machine.status === 'offline') return 'offline';
+  if (machine.access === 'read') return 'readonly';
   try {
     const outcome = decodeOptionalBoundary(await machines.invokeOn?.(machineId, NOTIFY_TYPE_INTO_TAB, [{ panelId, text }]), tabTypeOutcomeSchema);
     return outcome ?? 'busy';
   } catch (error) {
-    // Its Pane predates remote members, so it never will; otherwise its machine is away and the next sweep tries again.
+    // The connection already retried an unconfirmed write. Another send could type it twice.
+    if (error instanceof PaneError && error.code === 'ERR_REMOTE_DELIVERY_UNKNOWN') return 'unconfirmed';
+    if (error instanceof PaneError && error.code === 'ERR_MACHINE_OFFLINE') return 'offline';
     if (error instanceof PaneError && error.code === 'ERR_UNKNOWN_CHANNEL') return 'outdated';
     console.warn(`[Notify] Couldn't type into ${machineId}'s tab ${panelId} yet:`, error);
     return 'busy';

@@ -71,7 +71,7 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
   const status = approvalStatus(item);
   switch (reply.state) {
     case 'reading':
-      return { tone: 'muted', text: `${status?.text ?? `${sentenceStart(replyReader(item))} is reading your reply`}…` };
+      return status?.kind === 'reading' ? { tone: 'muted', text: `${status.text}…` } : null;
     case 'answer':
       return { tone: 'success', text: `Taken as your answer${reply.picks?.some(Boolean) ? `: ${reply.picks.map(pick => pick || '—').join(' · ')}, with your note “${reply.text}”` : `: “${reply.text}”`}` };
     // Only a reply an older Pane took as a question.
