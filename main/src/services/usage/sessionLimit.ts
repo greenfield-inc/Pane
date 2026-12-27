@@ -42,7 +42,10 @@ function resetTime(value: string, now: number): number | undefined {
   return at > now ? at : undefined;
 }
 
+const terminalMarkers = { claude: '⎿', codex: '■' } satisfies Partial<Record<SessionUsageLimit['agent'], string>>;
+
 interface LimitEvidence {
+  agent?: SessionUsageLimit['agent'];
   turnText?: string;
   turnError?: string;
   quota?: { resetsAt?: string };
@@ -81,6 +84,7 @@ export function sessionLimit(output: LimitEvidence, now: number): Pick<SessionUs
   while (index >= 0 && !/^\s*[⎿■]\s+/.test(tail[index])) index--;
   if (index < 0) return undefined;
   const lines = tail.slice(index);
+  if (!Object.entries(terminalMarkers).some(([agent, marker]) => output.agent === agent && lines[0].trimStart().startsWith(marker))) return undefined;
   const menu = lines.some(line => /❯\s*\/rate-limit-options/.test(line))
     && lines.some(line => /1\. Stop and wait for limit to reset/i.test(line));
   if (output.blocked && !menu) return undefined;
@@ -92,5 +96,6 @@ export function sessionLimit(output: LimitEvidence, now: number): Pick<SessionUs
   const text = lines.slice(0, footer < 0 ? undefined : footer).join(' ').replace(/^\s*[⎿■]\s+/, '');
   const hit = notice(text, now);
   if (!hit || (!menu && /^\s*[⏺●]\s*\w+\(/.test(tail[index - 1] ?? ''))) return undefined;
-  return claude && !menu ? { ...hit, advisory: true } : hit;
+  // A marker alone can be pasted or printed by a tool. Only a live limit menu confirms it.
+  return claude && menu && output.blocked ? hit : { ...hit, advisory: true };
 }

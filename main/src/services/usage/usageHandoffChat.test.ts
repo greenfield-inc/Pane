@@ -10,7 +10,7 @@ describe('a Session lead runs out of usage mid-task', () => {
     const queue = pane.queue();
     const stop = startUsageHandoffs({
       sessions: pane.sessions, queue, settings: () => ({ chatTabsEnabled: true, sessionProfilesEnabled: true }),
-      available: async () => ['claude', 'codex'], replying: id => pane.chat.replying(id), toChat: vi.fn(), alwaysSwitch: vi.fn(),
+      available: async () => ['claude', 'codex'], blocked: () => false, replying: id => pane.chat.replying(id), toChat: vi.fn(), alwaysSwitch: vi.fn(),
     });
     try {
       await pane.sessions.notifyLiveActivity(pane.panelId, 'working');
@@ -35,7 +35,7 @@ describe('a Session lead runs out of usage mid-task', () => {
     const queue = pane.queue();
     const stop = startUsageHandoffs({
       sessions: pane.sessions, queue, settings: () => ({ chatTabsEnabled: true, sessionProfilesEnabled: true }),
-      available: async () => ['claude', 'codex'], replying: id => pane.chat.replying(id), toChat: vi.fn(), alwaysSwitch: vi.fn(),
+      available: async () => ['claude', 'codex'], blocked: () => false, replying: id => pane.chat.replying(id), toChat: vi.fn(), alwaysSwitch: vi.fn(),
     });
     try {
       pane.say('quota check the release');
@@ -48,6 +48,9 @@ describe('a Session lead runs out of usage mid-task', () => {
       expect(record.usageLimits).toMatchObject([{ agent: 'claude', previous: 'pane/claude', fallback: 'pane/codex', resetAt: Date.parse('2099-01-02T23:00:00Z') }]);
       await expect.poll(() => JSON.stringify(pane.chat.view(record.panelIds.codex).transcript), POLL)
         .toMatch(/Claude hit its usage limit.*Take over the interrupted request.*transcripts/);
+      await expect.poll(() => pane.chat.view(record.panelIds.codex).status, POLL).toBe('idle');
+      await pane.chat.clear(record.panelIds.codex);
+      await expect.poll(async () => (await pane.record()).usageLimits, POLL).toEqual([]);
     } finally { stop(); }
   });
 });

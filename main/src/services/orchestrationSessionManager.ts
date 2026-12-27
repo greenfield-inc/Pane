@@ -2257,7 +2257,7 @@ export class OrchestrationSessionManager extends EventEmitter {
           && (association || current.panelIds[current.agent] === panelId)) {
           const time = Date.parse(now);
           const hit = sessionLimit(panel?.type === 'terminal'
-            ? { screen: terminalPanelManager.getTerminalSnapshot(panelId)?.screenText, blocked: state === 'blocked' }
+            ? { agent, screen: terminalPanelManager.getTerminalSnapshot(panelId)?.screenText, blocked: state === 'blocked' }
             : evidence, time);
           const existing = current.usageLimits?.find(item => item.agent === agent);
           const lead = current.panelIds[current.agent] === panelId && current.agent === agent;
@@ -2352,15 +2352,16 @@ export class OrchestrationSessionManager extends EventEmitter {
       const data = this.store.look();
       const current = data.sessions.find(session => session.panelIds[session.agent] === panelId);
       if (!current) return;
-      const interrupted = current.usageLimits?.some(limit => limit.pending && limit.panelId === panelId);
-      if (!current.latestMessage && !interrupted) return;
+      const handoff = current.usageLimits?.some(limit => limit.pending || limit.previous);
+      if (!current.latestMessage && !handoff) return;
       const next = { ...current, latestMessage: undefined };
-      if (interrupted) {
-        next.usageLimits = current.usageLimits?.filter(limit => limit.panelId !== panelId);
+      if (handoff) {
+        // A different conversation has no outstanding offer or automatic return.
+        next.usageLimits = current.usageLimits?.filter(limit => !limit.pending && !limit.previous);
         next.revision++;
       }
       await this.store.save(replaceSession(data, next));
-      if (interrupted) this.emit('usage-limits', next);
+      if (handoff) this.emit('usage-limits', next);
       this.emit('changed', { sessionId: current.id, kind: 'cleared' });
     });
   }

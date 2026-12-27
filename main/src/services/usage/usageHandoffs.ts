@@ -12,6 +12,7 @@ interface Host {
   settings(): AppConfig;
   alwaysSwitch(): Promise<void>;
   available(): Promise<string[]>;
+  blocked(panelId: string): boolean;
   replying(panelId: string): boolean;
   toChat(panelId: string, conversationId?: string): Promise<string>;
 }
@@ -47,7 +48,9 @@ export function startUsageHandoffs(host: Host): () => void {
     for (const limit of session.usageLimits ?? []) {
       if (session.archived || session.move) continue;
       const expired = !!limit.resetAt && limit.resetAt <= Date.now();
-      const key = `${session.id}:${limit.agent}:${limit.detectedAt}:${!!limit.pending}:${limit.previous ?? ''}:${expired}`;
+      // A terminal cannot move to chat while its limit menu is still open.
+      const blocked = limit.pending && host.blocked(limit.panelId);
+      const key = `${session.id}:${limit.agent}:${limit.detectedAt}:${!!limit.pending}:${limit.previous ?? ''}:${expired}:${!!blocked}`;
       keep.add(key);
       if (active.has(key)) continue;
       // A return waits for the fallback's next idle transition.
@@ -61,7 +64,7 @@ export function startUsageHandoffs(host: Host): () => void {
           void host.sessions.get({ sessionId: session.id }).then(sync).catch(warn);
         }, Math.min(limit.resetAt - Date.now(), 2_147_483_647));
       }
-      if (expired || limit.pending) {
+      if (expired || (limit.pending && !blocked)) {
         void decide(session.id, limit, task.controller.signal).catch(warn);
       }
     }
@@ -101,7 +104,7 @@ export function startUsageHandoffs(host: Host): () => void {
       if (mode !== 'auto' || (limit.advisory && !returning)) {
         const label = returning ? `Switch back to ${target}` : `Switch to ${target}`;
         signal.addEventListener('abort', withdraw, { once: true });
-        const result = await queue.ask({ source, ...(queue.find(id) ? { resume: id } : { id }), question: {
+        const result = await queue.ask({ source, ...(queue.find(id)?.state === 'waiting' ? { resume: id } : { id }), question: {
           ui: 'options', optionsOnly: true,
           title: returning ? `${target}'s limit has reset. Return this Session to ${target}?` : `${current} hit its usage limit${reset}. Continue this Session in ${target}?`,
           compact: { headline: `${label}?`, subhead: returning ? `${target}'s limit has reset.` : `${current} hit its usage limit${reset}.` },

@@ -28,12 +28,17 @@ describe('agent usage limit notices', () => {
 
   it('recognizes the blocked Claude limit menu before the terminal returns to idle', () => {
     const screen = "⎿  You've hit your limit · resets 4pm (America/New_York)\n  /extra-usage to request more usage from your admin.\n❯ /rate-limit-options\n──────\nWhat do you want to do?\n ❯ 1. Stop and wait for limit to reset\nEnter to confirm · Esc to cancel";
-    expect(sessionLimit({ screen, blocked: true }, now)).toEqual({ resetAt: Date.parse('2026-12-28T21:00:00Z') });
+    expect(sessionLimit({ agent: 'claude', screen, blocked: true }, now)).toEqual({ resetAt: Date.parse('2026-12-28T21:00:00Z') });
   });
 
   it('recognizes wrapped terminal notices above the composer', () => {
-    expect(sessionLimit({ screen: "Previous output\n■ You've hit your usage limit. Upgrade to Pro or\n try again at 3:40 PM UTC.\n› " }, now)?.resetAt).toBe(Date.parse('2026-12-28T15:40:00Z'));
-    expect(sessionLimit({ screen: '⎿  You’ve hit your limit · resets 3pm (UTC)\n─────────\n❯' }, now)?.resetAt).toBe(Date.parse('2026-12-28T15:00:00Z'));
+    expect(sessionLimit({ agent: 'codex', screen: "Previous output\n■ You've hit your usage limit. Upgrade to Pro or\n try again at 3:40 PM UTC.\n› " }, now)?.resetAt).toBe(Date.parse('2026-12-28T15:40:00Z'));
+    expect(sessionLimit({ agent: 'claude', screen: '⎿  You’ve hit your limit · resets 3pm (UTC)\n─────────\n❯' }, now)?.resetAt).toBe(Date.parse('2026-12-28T15:00:00Z'));
+  });
+
+  it('rejects a different agent’s marker in tool output', () => {
+    expect(sessionLimit({ agent: 'claude', screen: '⏺ Bash(cat fixture.txt)\n  ⎿  Example output\n     ■ Usage limit reached.\n❯' }, now)).toBeUndefined();
+    expect(sessionLimit({ agent: 'codex', screen: '■ Usage limit reached.\n›' }, now)).toEqual({ advisory: true });
   });
 
   it.each(['25:99', '12:79pm', '8pm (Mars/Olympus)'])('keeps the limit without guessing a reset for %s', time => {
@@ -41,11 +46,11 @@ describe('agent usage limit notices', () => {
   });
 
   it.each([
-    { screen: '⏺ Bash(test)\n  ⎿  usage limit reached\n──────\n❯' },
-    { screen: "⏺ Bash(test)\n  ⎿ You've hit your limit · resets 3pm (UTC)\n⏺ All tests passed.\n──────\n❯" },
+    { agent: 'claude' as const, screen: '⏺ Bash(test)\n  ⎿  usage limit reached\n──────\n❯' },
+    { agent: 'claude' as const, screen: "⏺ Bash(test)\n  ⎿ You've hit your limit · resets 3pm (UTC)\n⏺ All tests passed.\n──────\n❯" },
     { turnText: "You've hit your limit · resets 3pm (UTC) is an example." },
-    { screen: 'echo test\nusage limit reached\n❯' },
-    { screen: '⎿  grep "usage limit reached" index.ts\n2 matches\n❯' },
+    { agent: 'claude' as const, screen: 'echo test\nusage limit reached\n❯' },
+    { agent: 'claude' as const, screen: '⎿  grep "usage limit reached" index.ts\n2 matches\n❯' },
     { turnText: 'The test prints "usage limit reached".' },
     { turnText: 'Usage limit reached is an error in the example.' },
     { turnText: 'const message = "Usage limit reached";' },

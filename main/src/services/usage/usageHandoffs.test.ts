@@ -13,11 +13,13 @@ function setup(config: AppConfig = {}, available = ['claude', 'codex']) {
   };
   let publish: () => void = () => undefined;
   let answer: (label: string) => void = () => undefined;
+  const find = vi.fn<NotifyQueue['find']>();
   const ask = vi.fn<NotifyQueue['ask']>(() => new Promise(resolve => { answer = label => resolve({ answer: label }); }));
   const leadConversation = vi.fn(() => 'conversation-A');
   const switchProfile = vi.fn();
   const settleUsageLimit = vi.fn();
   const alwaysSwitch = vi.fn();
+  const blocked = vi.fn(() => false);
   const replying = vi.fn(() => false);
   const toChat = vi.fn(async () => {
     session.panelIds.claude = 'chat';
@@ -29,11 +31,11 @@ function setup(config: AppConfig = {}, available = ['claude', 'codex']) {
       get: async () => session, leadConversation, switchProfile, settleUsageLimit,
       watchUsageLimits: listener => { publish = () => listener(session); return vi.fn(); },
     },
-    queue: { ask, find: vi.fn(), withdraw: vi.fn() }, available: async () => available, alwaysSwitch, replying, toChat,
+    queue: { ask, find, withdraw: vi.fn() }, available: async () => available, alwaysSwitch, blocked, replying, toChat,
     settings: () => ({ chatTabsEnabled: true, sessionProfilesEnabled: true, ...config }),
   });
   return {
-    session, leadConversation, switchProfile, settleUsageLimit, ask, alwaysSwitch, replying, toChat, stop,
+    session, leadConversation, switchProfile, settleUsageLimit, ask, find, alwaysSwitch, blocked, replying, toChat, stop,
     publish: () => { publish(); return vi.advanceTimersByTimeAsync(0); },
     pick: (label: string) => { answer(label); return vi.advanceTimersByTimeAsync(0); },
   };
@@ -67,6 +69,10 @@ describe('Session handoffs', () => {
   it('hands a terminal lead to chat first in automatic mode', async () => {
     const host = setup({ usageLimitMode: 'auto' });
     host.session.terminalLead = {};
+    host.blocked.mockReturnValue(true);
+    await host.publish();
+    expect(host.toChat).not.toHaveBeenCalled();
+    host.blocked.mockReturnValue(false);
     await host.publish();
     expect(host.ask).not.toHaveBeenCalled();
     expect(host.toChat).toHaveBeenCalledWith('c', 'conversation-A');
@@ -92,6 +98,16 @@ describe('Session handoffs', () => {
     if (change === 'availability') host.session.usageLimits!.push({ agent: 'codex', panelId: 'worker', detectedAt: 1100 });
     await host.pick('Switch to Codex');
     expect(host.switchProfile).not.toHaveBeenCalled();
+    host.stop();
+  });
+
+  it('reopens an interrupted decision if Approvals expired it during shutdown', async () => {
+    const host = setup();
+    host.find.mockReturnValue({ id: 'old', ui: 'options', title: 'Switch?', source: { name: 'Session', agent: 'Pane' }, state: 'expired', createdAt: 1 });
+    await host.publish();
+    expect(host.ask.mock.calls[0][0].resume).toBeUndefined();
+    await host.pick('Switch to Codex');
+    expect(host.switchProfile).toHaveBeenCalledOnce();
     host.stop();
   });
 

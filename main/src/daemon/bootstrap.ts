@@ -957,6 +957,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       const installed = await getChatAgentCatalog().entries();
       return readUsageAccounts().map(account => account.provider).filter(id => installed.some(entry => entry.id === id && entry.installed));
     },
+    blocked: panelId => terminalPanelManager.getAgentStatus(panelId) === 'blocked',
     replying: panelId => getChatTabManager().replying(panelId),
     toChat: async (panelId, conversationId) => {
       const ports = switchPorts(services, commandRegistry);
