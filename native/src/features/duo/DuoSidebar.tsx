@@ -25,7 +25,7 @@ import { GroupTiles } from '@/features/sessionGroups/GroupTiles';
 import { useChosenGroup, useMoveToGroup, useSessionGroups, useSnooze } from '@/features/sessionGroups/hooks';
 import { GroupIcon } from '@/features/sessionGroups/GroupIcon';
 import { AllInGroupsNote } from '@/features/sessionGroups/InGroups';
-import { groupCounts, listedRows, looksEverywhere, snoozedRows } from '@/features/sessionGroups/sessionGroups';
+import { groupCounts, listedRows, snoozedRows, tilesToList } from '@/features/sessionGroups/sessionGroups';
 import { SnoozedSection } from '@/features/sessionGroups/SnoozeParts';
 import { useReadAhead } from '@/features/sessions/useReadAhead';
 import { useTheme, withAlpha } from '@/theme';
@@ -64,10 +64,9 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   const found = filterSessions(sessions, 'all', query);
   // With tiles, snoozed Sessions wait in Snoozed as on Home; without any, they stay in their sections.
   const hasTiles = groups.length > 0;
-  // From the first tile a search looks in every group, as Home's does.
-  const tiles = looksEverywhere(group, query, 'all') ? [] : groups;
-  const { own: rows, grouped } = hasTiles ? listedRows(found, tiles, group) : { own: found, grouped: [] };
-  const snoozed = hasTiles ? snoozedRows(found, tiles, group) : [];
+  const [tiles, tile] = tilesToList(groups, group, query, 'all');
+  const { own: rows, grouped } = hasTiles ? listedRows(found, tiles, tile) : { own: found, grouped: [] };
+  const snoozed = hasTiles ? snoozedRows(found, tiles, tile) : [];
   useReadAhead(rows);
   const actions = usePaneActions();
   const open = useOpenFromHome();

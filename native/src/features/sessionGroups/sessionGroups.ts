@@ -24,9 +24,17 @@ export function snoozedRows<T extends Listed>(rows: readonly T[], groups: readon
     .sort((first, second) => Date.parse(first.session.snooze?.until ?? '') - Date.parse(second.session.snooze?.until ?? ''));
 }
 
-/** Whether the list looks in every group: a search, or the Working filter, from the first tile. */
+/**
+ * Whether the list looks in every group: a search or the Working filter from the first tile, and
+ * Needs you from any tile, so none hides a Session that waits on you.
+ */
 export function looksEverywhere(chosen: string | null, query: string, filter: string): boolean {
-  return chosen === null && (query.trim() !== '' || filter === 'working');
+  return filter === 'needs' || (chosen === null && (query.trim() !== '' || filter === 'working'));
+}
+
+/** The tiles and the chosen one to list by: none while the list looks in every group. */
+export function tilesToList(groups: readonly SessionGroup[], chosen: string | null, query: string, filter: string): [readonly SessionGroup[], string | null] {
+  return looksEverywhere(chosen, query, filter) ? [[], null] : [groups, chosen];
 }
 
 export interface GroupCounts { sessions: number; waiting: number }

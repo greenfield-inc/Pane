@@ -31,7 +31,7 @@ import { useChosenGroup, useMoveToGroup, useSessionGroups, useSnooze } from '@/f
 import { DragGhost } from '@/features/sessionGroups/DragToGroup';
 import { GroupTiles } from '@/features/sessionGroups/GroupTiles';
 import { AllInGroupsNote, InGroupsHeader } from '@/features/sessionGroups/InGroups';
-import { groupCounts, listedRows, looksEverywhere, snoozedRows } from '@/features/sessionGroups/sessionGroups';
+import { groupCounts, listedRows, snoozedRows, tilesToList } from '@/features/sessionGroups/sessionGroups';
 import { SnoozedSection } from '@/features/sessionGroups/SnoozeParts';
 import { useReadAhead } from '@/features/sessions/useReadAhead';
 import { useTheme } from '@/theme';
@@ -106,10 +106,9 @@ export function HomeScreen() {
   const { wake } = useSnooze();
   const [snoozedOpen, setSnoozedOpen] = useState(true);
   const found = filterSessions(sessions, filter, query);
-  // From the first tile a search and the Working filter look in every group.
-  const tiles = looksEverywhere(group, query, filter) ? [] : groups;
-  const { own, grouped } = listedRows(found, tiles, group);
-  const snoozed = snoozedRows(found, tiles, group);
+  const [tiles, tile] = tilesToList(groups, group, query, filter);
+  const { own, grouped } = listedRows(found, tiles, tile);
+  const snoozed = snoozedRows(found, tiles, tile);
   const inGroupsOpen = useSidebarSections(state => state.expanded.inGroups);
   const rows = inGroupsOpen ? [...own, ...grouped] : own;
   const items: HomeItem[] = [
@@ -274,7 +273,7 @@ export function HomeScreen() {
             getItemType={item => item.kind}
             estimatedItemSize={83}
             getFixedItemSize={getFixedItemSize}
-            extraData={[now, openNow, chipMachines, steppedBack, groups, group, inGroupsOpen]}
+            extraData={[now, openNow, chipMachines, steppedBack, groups, tile, inGroupsOpen]}
             {...scroll.start}
             maintainVisibleContentPosition={{ data: true, shouldRestorePosition: row => scroll.staysInPlace(row.key) }}
             onScroll={event => scroll.onScroll(event.nativeEvent.contentOffset.y)}
@@ -328,7 +327,7 @@ export function HomeScreen() {
                       snooze: hostHasGroups ? { snoozed: false, onPress: () => router.push({ pathname: '/snooze', params: { sessionId: session.id, name: session.name } }) } : undefined,
                     } : undefined}
                     onDropOnGroup={onCurrent && groups.length > 0 ? target => void moveToGroup(session, target) : undefined}
-                    group={group === null ? groups.find(one => one.id === session.groupId) : undefined}
+                    group={tile === null ? groups.find(one => one.id === session.groupId) : undefined}
                     // In groups follows the tiles' order, so its rows drag onto a tile only.
                     reorder={onCurrent && !grouped.includes(row) ? reorderOf(own, row) : undefined}
                   />

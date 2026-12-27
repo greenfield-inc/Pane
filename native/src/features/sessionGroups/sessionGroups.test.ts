@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { groupCounts, listedRows, looksEverywhere, sessionClock, snoozedRows, tileAt } from './sessionGroups';
+import { groupCounts, listedRows, looksEverywhere, sessionClock, snoozedRows, tileAt, tilesToList } from './sessionGroups';
 
 const row = (id: string, session: { groupId?: string; snooze?: { until: string; at: string } }, waiting = 0) => ({ id, session, waiting });
 
@@ -37,6 +37,15 @@ describe('Session Groups on the phone', () => {
   it('looks in every group for a search or the Working filter, from No group only', () => {
     expect([looksEverywhere(null, 'dark', 'all'), looksEverywhere(null, '', 'working')]).toEqual([true, true]);
     expect([looksEverywhere(null, ' ', 'all'), looksEverywhere('shop', 'dark', 'working')]).toEqual([false, false]);
+  });
+
+  it('lists what needs you from every group, whichever tile is chosen', () => {
+    for (const chosen of [null, 'shop', 'empty']) {
+      const waiting = listedRows(rows.filter(one => one.waiting > 0), ...tilesToList(groups, chosen, '', 'needs'));
+      expect([waiting.own.map(one => one.id), waiting.grouped]).toEqual([['checkout', 'docs'], []]);
+      expect(snoozedRows(rows.filter(one => one.waiting > 0), ...tilesToList(groups, chosen, '', 'needs')).map(one => one.id)).toEqual(['pricing']);
+    }
+    expect(tilesToList(groups, 'shop', 'dark', 'working')).toEqual([groups, 'shop']);
   });
 
   it('shows the soonest trigger or check-back on the bolt', () => {

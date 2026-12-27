@@ -6,6 +6,7 @@ import type { OrchestrationSessionListResult, OrchestrationSessionSummary } from
 import { groupMoveMessage, SESSION_GROUP_CHANNELS, SESSION_GROUPS_CHANGED_EVENT, tileOfSession, type SessionGroup } from '@shared/types/sessionGroups';
 
 import { useDaemonEvent, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
+import { useDuo } from '@/features/duo/duoStore';
 import { useHomeView } from '@/features/home/homeView';
 import { useSidebarSections } from '@/features/panes/sidebarSections';
 import { toastFailure } from '@/ui';
@@ -115,9 +116,11 @@ export function useShowTileOf(sessionId: string): void {
     const { chosen, choose } = useGroupView.getState();
     const shown = groups.some(group => group.id === chosen) ? chosen : null;
     const tile = tileOfSession(session, groups);
-    const { query, filter } = useHomeView.getState();
+    const { query, filter: picked } = useHomeView.getState();
+    // The unfolded Duo's sidebar has no filters; one picked while folded stays picked.
+    const filter = useDuo.getState().active ? 'all' : picked;
     const inGroupsShows = useSidebarSections.getState().expanded.inGroups && !session.snooze;
-    if (tile === shown || (shown === null && (inGroupsShows || looksEverywhere(shown, query, filter)))) return;
+    if (tile === shown || looksEverywhere(shown, query, filter) || (shown === null && inGroupsShows)) return;
     choose(tile);
   }, [groups, session, sessionId]);
 }

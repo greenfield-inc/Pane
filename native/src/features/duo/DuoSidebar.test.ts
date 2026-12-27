@@ -78,7 +78,7 @@ vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: async () => null,
 vi.mock('@/daemon', () => ({
   useDaemonEvent: () => undefined,
   useDaemonQueryKey: (channel: string) => [channel],
-  useInvokeQuery: (channel: string) => ({ data: channel === 'session-groups:list' ? app.groups : app.enabled, isSuccess: true, isPending: false }),
+  useInvokeQuery: (channel: string) => ({ data: channel === 'session-groups:list' ? app.groups : channel === 'orchestration-sessions:list' ? { sessions: [{ id: 'checkout', groupId: 'shop' }] } : app.enabled, isSuccess: true, isPending: false }),
   useInvokeMutation: (channel: string) => ({ mutateAsync: async (args: unknown) => { app.invoked.push([channel, args]); } }),
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ colors: {}, machine: ['blue'], radius: {}, uiScale: 1 }), withAlpha: () => '' }));
@@ -103,7 +103,7 @@ vi.mock('@/features/sessions/useReadAhead', () => ({ useReadAhead: () => undefin
 const phone = loadFabric({ measure: () => done => done(0, 0, 0, 0, 0, 0) });
 const { DuoSidebar } = await import('./DuoSidebar');
 const { useDuo } = await import('./duoStore');
-const { useGroupView } = await import('@/features/sessionGroups/hooks');
+const { useGroupView, useShowTileOf } = await import('@/features/sessionGroups/hooks');
 const { useSidebarSections } = await import('@/features/panes/sidebarSections');
 const { useHomeView } = await import('@/features/home/homeView');
 
@@ -151,7 +151,7 @@ beforeEach(() => {
   app.toasts = [];
   useSidebarSections.setState(state => ({ expanded: { ...state.expanded, inGroups: false } }));
   useGroupView.setState({ chosen: null });
-  useHomeView.setState({ query: '' });
+  useHomeView.setState({ query: '', filter: 'all' });
 });
 afterEach(() => phone.render(null, 1, null, false));
 
@@ -225,6 +225,21 @@ it('leaves the tiles to the sidebar over the chat while that one shows', async (
   await show(true);
   expect(shown('group-tile-')).toEqual(['Shop', 'Site', 'all']);
   useDuo.setState({ peek: false });
+});
+
+it('opening a Session keeps the tile while Needs you lists every group, but not once unfolded', async () => {
+  const Opened = () => { useShowTileOf('checkout'); return null; };
+  const openFrom = async (active: boolean) => {
+    useDuo.setState({ active });
+    useGroupView.setState({ chosen: 'site' });
+    useHomeView.setState({ filter: 'needs' });
+    phone.render(createElement(Opened, { key: String(active) }), 1, null, false);
+    await settle();
+    return useGroupView.getState().chosen;
+  };
+  expect(await openFrom(false)).toBe('site');
+  expect(await openFrom(true)).toBe('shop');
+  useDuo.getState().setActive(false);
 });
 
 it('changes nothing with the switch off', async () => {
