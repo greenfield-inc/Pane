@@ -96,8 +96,9 @@ interface CodexPrompt {
 const CODEX_PROMPT_LINE = /^[›»❯]\s*(.*)$/u;
 const CODEX_MENU_ITEM = /^[›»]\s*\d+[.)]\s+\S/u;
 const CODEX_MENU_OPTION = /^\s*(?:[›»]\s*)?\d+[.)]\s+\S/u;
-const CODEX_MENU_CONTROLS = /enter\s+(?:to\s+)?(?:confirm|continue)|esc\s+(?:to\s+)?(?:back|cancel|dismiss|quit)|press\s+(?:a\s+number|enter)/iu;
-const CODEX_MENU_STRONG_CONTEXT = /trust\s+this\s+folder|trust\s+and\s+continue|set\s+up\s+security|background\s+server/iu;
+const CODEX_MENU_CONTROLS = /(?:enter|esc)(?:\s*(?:\/|\bor\b)\s*(?:enter|esc))?\s+(?:to\s+)?(?:confirm|continue|select|back|cancel|dismiss|quit|skip)|press\s+(?:a\s+number|enter)/iu;
+const CODEX_MENU_STRONG_CONTEXT = /trust\s+this\s+folder|trust\s+and\s+continue|set\s+up\s+security|background\s+server|would\s+you\s+like\s+to|do\s+you\s+want\s+to|update\s+available/iu;
+const CODEX_COMPOSER_FOOTER = /\?\s*for shortcuts\b|\b\d+%\s+(?:context\s+)?left\b|\besc\s+to\s+interrupt\b/iu;
 
 interface LineBlock {
   start: number;
@@ -115,12 +116,45 @@ function framedBlock(lines: readonly string[], index: number): LineBlock | undef
   return { start: start - 1, end: end + 1 };
 }
 
-/** The run of numbered option rows with no blank line or rule between them that holds `index`. */
+/** A wrapped option-description row: not a new option, a rule, menu controls or the composer footer. */
+function isOptionContinuation(line: string): boolean {
+  return line.length > 0
+    && !isRule(line)
+    && !CODEX_MENU_OPTION.test(line)
+    && !CODEX_MENU_CONTROLS.test(line)
+    && !CODEX_COMPOSER_FOOTER.test(line);
+}
+
+/**
+ * The numbered options and their wrapped description rows around `index`, with no blank line or rule
+ * inside. Wrapped rows count only when they lead to another option or follow the last one, so a
+ * transcript list above a composer is not pulled into its draft.
+ */
 function numberedOptionRun(lines: readonly string[], index: number): LineBlock {
   let start = index;
-  while (start > 0 && CODEX_MENU_OPTION.test(lines[start - 1])) start -= 1;
+  while (start > 0) {
+    if (CODEX_MENU_OPTION.test(lines[start - 1])) {
+      start -= 1;
+      continue;
+    }
+    if (!isOptionContinuation(lines[start - 1])) break;
+    let probe = start - 1;
+    while (probe > 0 && isOptionContinuation(lines[probe - 1])) probe -= 1;
+    if (probe === 0 || !CODEX_MENU_OPTION.test(lines[probe - 1])) break;
+    start = probe - 1;
+  }
+
   let end = index;
-  while (end + 1 < lines.length && CODEX_MENU_OPTION.test(lines[end + 1])) end += 1;
+  while (end + 1 < lines.length) {
+    if (CODEX_MENU_OPTION.test(lines[end + 1])) {
+      end += 1;
+      continue;
+    }
+    if (!isOptionContinuation(lines[end + 1])) break;
+    let probe = end + 1;
+    while (probe + 1 < lines.length && isOptionContinuation(lines[probe + 1])) probe += 1;
+    end = probe;
+  }
   return { start, end };
 }
 
@@ -134,6 +168,30 @@ function adjacentBlock(lines: readonly string[], from: number, step: -1 | 1): st
     index += step;
   }
   return block.join('\n');
+}
+
+/**
+ * The header above an unframed menu. Blank-separated command snippets or release notes can sit
+ * between the numbered options and the question/update line that identifies the menu, so read back
+ * across those blocks, stopping at the first structural line or identifying header.
+ */
+function menuHeader(lines: readonly string[], from: number): string {
+  const collected: string[] = [];
+  let index = from;
+  while (index >= 0) {
+    while (index >= 0 && lines[index].length === 0) index -= 1;
+    const block: string[] = [];
+    while (index >= 0 && lines[index].length > 0 && !isRule(lines[index])) {
+      if (CODEX_PROMPT_LINE.test(lines[index]) || CODEX_MENU_CONTROLS.test(lines[index]) || CODEX_COMPOSER_FOOTER.test(lines[index])) break;
+      block.push(lines[index]);
+      index -= 1;
+    }
+    if (block.length === 0) break;
+    collected.unshift(...block.reverse());
+    const text = collected.join('\n');
+    if (CODEX_MENU_STRONG_CONTEXT.test(text)) break;
+  }
+  return collected.join('\n');
 }
 
 export function isCodexMenuRow(lines: readonly string[], index: number): boolean {
@@ -151,7 +209,7 @@ export function isCodexMenuRow(lines: readonly string[], index: number): boolean
   // touching this row and the header/footer blocks directly beside it describe its structure.
   const run = numberedOptionRun(lines, index);
   const otherChoices = run.end > run.start;
-  const header = adjacentBlock(lines, run.start - 1, -1);
+  const header = menuHeader(lines, run.start - 1);
   const footer = adjacentBlock(lines, run.end + 1, 1);
   if (CODEX_MENU_CONTROLS.test(footer)) return true;
   return otherChoices && (CODEX_MENU_STRONG_CONTEXT.test(header) || CODEX_MENU_STRONG_CONTEXT.test(footer));

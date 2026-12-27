@@ -146,6 +146,63 @@ describe('Codex’s » composer (#2285 Bug 2)', () => {
     expect(detectAgentComposer(update, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
   });
 
+  it('recognises a footerless approval menu across a blank line and command snippet', () => {
+    const approval = [
+      '  Would you like to run the following command?',
+      '',
+      '  $ rm -rf build',
+      '',
+      '› 1. Yes, proceed (y)',
+      "  2. Yes, and don't ask again for commands that start with `rm -rf` (p)",
+      '  3. No, and tell Codex what to do differently (esc)',
+    ].join('\n');
+    expect(detectAgentComposer(approval, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+    expect(readAgentComposerText(approval, 'codex')).toBeUndefined();
+  });
+
+  it('recognises a footerless update menu across its release notes', () => {
+    const update = [
+      '  Update available · 0.160.1 → 0.999.0',
+      '  Release notes: https://github.com/openai/codex/releases/latest',
+      '',
+      '› 1. Update now (runs `brew upgrade --cask codex`)',
+      '  2. Skip',
+      '  3. Skip until next version',
+    ].join('\n');
+    expect(detectAgentComposer(update, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+    expect(readAgentComposerText(update, 'codex')).toBeUndefined();
+  });
+
+  it('recognises a menu whose wrapped option descriptions reach the footer', () => {
+    const menu = [
+      '  Update Model Permissions',
+      '',
+      '› 1. Ask for approval  Read and edit workspace files and run commands, with',
+      '                       approval required for internet access or edits outside',
+      '                       the workspace',
+      '  2. Full Access       Use with caution: Codex can edit files outside this',
+      '                       workspace and access the internet without approval',
+      '',
+      '  enter select · esc back',
+    ].join('\n');
+    expect(detectAgentComposer(menu, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+    expect(readAgentComposerText(menu, 'codex')).toBeUndefined();
+  });
+
+  it('recognises a model-migration menu with slash-form controls', () => {
+    const menu = [
+      '  Codex just got an upgrade. Introducing',
+      '  gpt-5.1-codex-max.',
+      '',
+      '› 1. Try new model',
+      '  2. Use existing model',
+      '',
+      '  enter/esc confirm · ⌃c quit',
+    ].join('\n');
+    expect(detectAgentComposer(menu, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+    expect(readAgentComposerText(menu, 'codex')).toBeUndefined();
+  });
+
   it('keeps numbered drafts local instead of reading earlier transcript lines as menu structure', () => {
     const framed = [rule, '» 1. fix the tests', '2. add tests', rule].join('\n');
     expect(detectAgentComposer(framed, 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
@@ -153,6 +210,15 @@ describe('Codex’s » composer (#2285 Bug 2)', () => {
 
     const unframed = ['» 1. fix the tests', '2. add tests'].join('\n');
     expect(detectAgentComposer(unframed, 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+
+    const withComposerFooter = [
+      '» 1. fix the bug',
+      '  2. run tests',
+      '  gpt-5.5 high · 98% left',
+      '  ? for shortcuts',
+    ].join('\n');
+    expect(detectAgentComposer(withComposerFooter, 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(readAgentComposerText(withComposerFooter, 'codex')).toBe('1. fix the bug');
 
     const belowTranscript = [
       '1. an earlier item',
