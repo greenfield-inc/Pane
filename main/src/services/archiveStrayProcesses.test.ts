@@ -127,6 +127,13 @@ describe('archive stray processes', { timeout: 120_000 }, () => {
     expect(pids).toEqual([rows[0].pid]);
   });
 
+  it('keeps an unquoted POSIX ps backslash literal', async () => {
+    const root = '/tmp/pane-stray-root';
+    const rows = [snapshotRow(String.raw`node ${root}\/other/server.js`)];
+
+    await expect(matchingPids([root], rows, 'linux')).resolves.toEqual([]);
+  });
+
   it('ignores WSL POSIX roots on a Windows host', async () => {
     const rows = [
       snapshotRow('node C:\\home\\user\\repo\\server.js', 'C:\\home\\user\\repo\\src'),

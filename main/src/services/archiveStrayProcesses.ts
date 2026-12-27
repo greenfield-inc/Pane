@@ -146,11 +146,6 @@ function tokenizePosixCommand(command: string): string[] {
       }
       continue;
     }
-    if (char === '\\' && i + 1 < command.length) {
-      current += command[++i];
-      started = true;
-      continue;
-    }
     current += char;
     started = true;
   }
