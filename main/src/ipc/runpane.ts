@@ -2093,11 +2093,10 @@ export function registerRunpaneHandlers(
     // A request marked agentOnly (`agents send --session`) gets the same check and comes back blocked (review F-1).
     const shellHasForeground = () => terminalPanelManager.getForegroundProcess(panel.id)?.isShell === true;
     const shellTookOver = () => agentOnlySubmits.has(panel.id) && shellHasForeground();
-    // agentOnly fails closed: it needs a named foreground program that is not the shell. Windows, WSL and
-    // ptyHost terminals can't name it, so there nothing is typed (review F-1, follow-up 1).
+    // Only use the agent's input box when the terminal cannot name its foreground program.
     const agentUnconfirmed = () => {
       const foreground = terminalPanelManager.getForegroundProcess(panel.id);
-      return foreground === undefined || foreground.isShell;
+      return foreground === undefined ? terminalPanelManager.readAgentInputBox(panel.id) !== 'ready' : foreground.isShell;
     };
     const notAgentMessage = () => terminalPanelManager.getForegroundProcess(panel.id)
       ? 'No agent is running in this tab: its shell has the foreground, so Pane typed nothing. The message was not delivered.'
@@ -2117,7 +2116,10 @@ export function registerRunpaneHandlers(
       nextCommand: panelScreenCommand(panel.id),
     });
     const notAgent = () => blocked(notAgentMessage());
-    if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
+    if (normalized.agentOnly) {
+      const foreground = terminalPanelManager.getForegroundProcess(panel.id);
+      if (foreground ? foreground.isShell : !await terminalPanelManager.seemsAtAgentPrompt(panel.id)) return notAgent();
+    }
     if (normalized.interrupt && !normalized.input.trim()) return blocked('An interrupt submission needs replacement text; no input was sent.');
 
     let beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
@@ -2174,6 +2176,7 @@ export function registerRunpaneHandlers(
         return blocked('The composer already contains text. Resolve it before using --interrupt; no input was sent.');
       }
       if (beforeScreen.state.activityStatus === 'active') {
+        if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
         terminalPanelManager.writeToTerminal(panel.id, agentType === 'cursor' ? '\x03' : '\x1b');
         // Activity stays working for 10 seconds after the final interrupt redraw.
         beforeScreen = await waitForPanelScreen(panel, ready, DEFAULT_PANEL_WAIT_TIMEOUT_MS);
@@ -2248,7 +2251,7 @@ export function registerRunpaneHandlers(
       const submission = await submitComposerForPanel(panel, normalized.interrupt ? 'enter' : 'auto', {
         cwd: sessionManager.getSession(panel.sessionId)?.worktreePath,
         text: stagedInput,
-      }, beforeDelivery, mayPressEnter);
+      }, beforeDelivery, () => (!normalized.agentOnly || !agentUnconfirmed()) && mayPressEnter());
       return {
         ok: normalized.interrupt ? submission.delivery?.state === 'taken' : submission.ok,
         panelId: panel.id,

@@ -12,6 +12,7 @@ import type { ProgramStatus } from './agentStatus/programStatus';
 /** What the main process can read synchronously from its cached copy. */
 export interface ScreenState {
   screenText: string;
+  shellPromptRow?: number;
   /** screenText with ghost cells (dim or placeholder grey) blanked, so placeholder hints do not read as typed input. */
   inputScreenText: string;
   /** Only the ghost cells of screenText, row for row with inputScreenText. */
@@ -79,6 +80,7 @@ const HOST_MARKER = 'pane-terminal-emulators';
 function readState(emulator: TerminalStateEmulator): ScreenState {
   return {
     screenText: emulator.getScreenText(),
+    shellPromptRow: emulator.shellPromptRow,
     inputScreenText: emulator.getScreenText({ cells: 'typed' }),
     ghostScreenText: emulator.getScreenText({ cells: 'ghost' }),
     isAlternateScreen: emulator.isAlternateScreen,
@@ -92,6 +94,7 @@ function readState(emulator: TerminalStateEmulator): ScreenState {
 export function sameState(a: ScreenState | undefined, b: ScreenState): boolean {
   return a !== undefined
     && a.screenText === b.screenText
+    && a.shellPromptRow === b.shellPromptRow
     && a.inputScreenText === b.inputScreenText
     && a.ghostScreenText === b.ghostScreenText
     && a.isAlternateScreen === b.isAlternateScreen
