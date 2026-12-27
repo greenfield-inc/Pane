@@ -1478,11 +1478,11 @@ group's Sessions work as any other.
   Sessions starts new work only in those.
 
 An agent that asks for another project is refused with `PROJECT_NOT_IN_GROUP`, which names the group, its
-projects and the next step; nothing is created. That covers a new Pane and a new tab in a Pane the Session
-doesn't have yet: `runpane start`, `panes create`, `panes adopt`, `panels create`, `agents start` and
-`handoff`, and the same tools over MCP. It holds for the Session's orchestrator and its workers, also with
-`--no-associate`, and for anyone who names the Session. You can still open a Pane in any project from Pane's
-own window.
+projects and the next step; nothing is changed. That covers a new Pane, and a new tab in or adding a Pane the
+Session doesn't have yet: `runpane start`, `panes create`, `panes adopt`, `panels create`, `agents start`,
+`sessions associate` and `handoff`, and the same tools over MCP. It holds for the Session's orchestrator and
+its workers, also with `--no-associate`, and for anyone who names the Session. You can still open a Pane in
+any project, or add one to the Session, from Pane's own window.
 
 A change counts for new agents and new Panes, and so does moving a Session into or out of a group. Running
 agents keep their account. Panes the Session already has stay with it, and new tabs in them are allowed

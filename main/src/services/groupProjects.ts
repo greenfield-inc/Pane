@@ -49,9 +49,9 @@ export async function groupProjects(projects: readonly Project[]): Promise<Group
 /**
  * Refuses new work in a project outside the asker's group (docs/SESSIONS.md, "A group's accounts and
  * projects"). Every agent's way to a new Pane ends in `panes create` or `panes adopt`, and to a new tab in
- * `panels create`; those ask here, and `runpane start` does before a Pane that is already there joins the
- * Session. Pane's own window doesn't, so the person can still open one. `sent` is the limit another
- * computer sent along; `paneId` is the Pane a new tab goes in, allowed when the Session already has it.
+ * `panels create`; those ask here, and so do `runpane start` and `sessions associate` before a Pane that is
+ * already there joins the Session. Pane's own window doesn't, so the person can still do either. `sent` is
+ * the limit another computer sent along; `paneId` is a Pane already there, allowed when the Session has it.
  */
 export async function refuseOtherProject(project: Project, asker: Asker, sent: ProjectLimit | undefined, paneId?: string): Promise<void> {
   const limits = [projectLimitOf(asker), sent].filter(limit => limit !== undefined).filter(limit => !paneId || !limit.panes.includes(paneId));
@@ -62,7 +62,7 @@ export async function refuseOtherProject(project: Project, asker: Asker, sent: P
   const names = limit.projects.map(allowed => allowed.name).join(', ');
   throw new PaneError(
     'PROJECT_NOT_IN_GROUP',
-    `Sessions in the ${limit.group} group start work only in ${names ? `these projects: ${names}` : 'no project'}. ${project.name} isn't one of them, so nothing was created.`,
+    `Sessions in the ${limit.group} group start work only in ${names ? `these projects: ${names}` : 'no project'}. ${project.name} isn't one of them, so nothing was changed.`,
     `${names ? 'Use one of those projects, or ask' : 'Ask'} the person to add ${project.name} ${groupPermissionsPage(limit.group)}, or to open it themselves in Pane's window.`,
   );
 }

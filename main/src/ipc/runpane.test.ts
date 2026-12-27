@@ -50,6 +50,7 @@ import { agentTranscripts } from '../services/agentTranscript';
 import { claudeProjectDirName } from '../services/agentTranscript/claude';
 import { watchAgainMessage } from '../services/autoContinue/wakeMessage';
 import { typeIntoLocalTab } from './notify';
+import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
 import { previewOrchestrationSessionArchive, registerRunpaneHandlers, submitOnlyToAgent, updateOrchestrationSession } from './runpane';
 import type { TaskQueue } from '../services/taskQueue';
 import { PaneError } from '../../../shared/paneError';
@@ -6953,6 +6954,28 @@ describe('runpane IPC handlers', () => {
         await expect(openTab('blog', 'blog-pane', fromElsewhere, { projectLimit: limit('blog-pane') })).resolves.toMatchObject({ paneId: 'blog-pane' });
         await expect(openTab('shop', 'shop-pane', inOwnTab)).resolves.toMatchObject({ paneId: 'shop-pane' });
         await expect(openTab('blog', 'blog-pane', undefined)).resolves.toMatchObject({ paneId: 'blog-pane' });
+      });
+
+      it('refuses to add another project\'s Pane to the Session, by its own agents or by name', async () => {
+        const add = (repo: string, paneId: string, caller: PaneDaemonCaller | undefined) => {
+          const { services, associate } = placed(repo, paneId);
+          return { associate, added: createRegistry(services).invokeConnected('runpane:sessions:associate', [{ selector: { sessionId: 's-1' }, association: { paneId } }], new AbortController().signal, caller) };
+        };
+        for (const caller of [inOwnTab, inWorkerTab, undefined]) {
+          const { associate, added } = add('blog', 'blog-pane', caller);
+          await expect(added).rejects.toMatchObject(refused);
+          expect(associate).not.toHaveBeenCalled();
+        }
+        await expect(add('shop', 'shop-pane', inOwnTab).added).resolves.toMatchObject({ ok: true });
+        await expect(add('blog', 'worker-pane', inOwnTab).added).resolves.toMatchObject({ ok: true });
+
+        // Pane's own window.
+        const { services, associate } = placed('blog', 'blog-pane');
+        const window = new PaneCommandRegistry();
+        // SAFETY: the channels are only registered here, not bound to Electron.
+        registerOrchestrationSessionHandlers({ handle: () => undefined } as never, services, window);
+        await expect(window.invoke('orchestration-sessions:associate', [{ sessionId: 's-1' }, { paneId: 'blog-pane' }])).resolves.toMatchObject({ success: true });
+        expect(associate).toHaveBeenCalledOnce();
       });
 
       it('refuses a worker there before the Pane joins the Session, here and from another computer', async () => {

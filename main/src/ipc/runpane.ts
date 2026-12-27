@@ -944,6 +944,9 @@ export function registerRunpaneHandlers(
     return withRunpaneAction(services, 'sessions:associate', {}, async () => {
       const manager = requireOrchestrationSessionManager(services);
       const normalized = parseOrchestrationSessionAssociationRequest(request);
+      const { paneId } = normalized.association;
+      const project = sessionManager.getProjectForSession(paneId);
+      if (project) await refuseOtherProject(project, { tab: paneCommandCaller(), sessionId: (await manager.get(normalized.selector)).id }, undefined, paneId);
       const session = await manager.associate(normalized.selector, normalized.association);
       return { ok: true, session };
     }, _result => ({ resultCount: 1 }));
