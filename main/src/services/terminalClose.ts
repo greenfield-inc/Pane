@@ -10,9 +10,8 @@ function running(executables: string[]): TerminalCloseCheck {
 }
 
 async function windowsProcesses(pid: number, id: string): Promise<TerminalCloseCheck> {
-  const snapshot = terminalPanelManager.getTerminalSnapshot(id);
   // As in shellRunsNothing, double-check an empty read before dismissing an agent.
-  for (let attempt = 0; attempt < (snapshot?.agentType ? 2 : 1); attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     const table = await readProcessTable();
     const shell = table.find(row => row.pid === pid);
     // Windows can't see the programs inside a WSL distribution.
@@ -20,10 +19,15 @@ async function windowsProcesses(pid: number, id: string): Promise<TerminalCloseC
     const gitBash = normalizeProcessName(shell.executable) === 'bash';
     const programs = programsUnderShell(table, pid, gitBash);
     if (programs.length) return running(table.filter(row => programs.includes(row.pid)).map(row => row.executable));
-    // Git Bash scripts can launch an agent outside the shell's Windows process tree.
-    if (gitBash && (snapshot?.isAlternateScreen || !/[$#❯➜]$/u.test(snapshot?.screenText?.trimEnd() ?? ''))) {
+    // Git Bash scripts can launch an agent outside the Windows process tree.
+    // Flush pending output and require a prompt on its own line. An agent's
+    // footer can end with a path like ~/src/C#.
+    if (gitBash) await terminalPanelManager.waitForTerminalState(id);
+    const snapshot = terminalPanelManager.getTerminalSnapshot(id);
+    if (gitBash && (snapshot?.isAlternateScreen || !/(?:^|\n)\s*[$#]$/u.test(snapshot?.screenText?.trimEnd() ?? ''))) {
       return { state: 'unknown' };
     }
+    if (!snapshot?.agentType) break;
   }
   return { state: 'idle' };
 }
