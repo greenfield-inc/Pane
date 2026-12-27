@@ -1212,6 +1212,9 @@ export class NotifyQueue extends EventEmitter {
   update(caller: NotifyReaderCaller, ref: string, update: NotifyUpdate, returnAfterMs?: number, signal?: AbortSignal): Promise<NotifyResult> {
     const entry = this.forReader(caller, ref, 'update');
     const { item } = entry;
+    if (item.reply?.state === 'reading') {
+      throw new PaneError('ERR_NOTIFY_ANSWERED', `A reply to ${refOf(item)} is on its way. The question stayed unchanged.`, 'Read the reply before updating the question. If your notify call returned waiting, resume it first.');
+    }
     // A version that answers the person's typed question quotes it; the asker's own update has none to quote.
     let asked = update.asked.trim();
     let quoted: string | undefined;
@@ -1219,7 +1222,7 @@ export class NotifyQueue extends EventEmitter {
       const typed = item.reply.text.trim();
       // A caller that never read the reply (a loop's next run, after the run it went to exited) can't
       // quote it, so Pane does, and says so: the person's words reach the new version either way (#1464).
-      if (typed && item.reply.state !== 'reading' && item.reply.state !== 'sent' && !this.readsReply(entry, caller, ref)) {
+      if (typed && item.reply.state !== 'sent' && !this.readsReply(entry, caller, ref)) {
         asked = typed;
         const how = item.reply.reader ? `it went to ${item.reply.reader.name}` : 'no agent could read it when it came, such as after the run that asked had stopped';
         quoted = `This call never read the person's reply to ${refOf(item)} (${how}): "${typed}". Pane saved it as this version's --asked, so the card shows it as what they asked. If this version doesn't answer it, run runpane notify --update ${ref.trim()} --asked "<their question>" --what-changed "<one line per change>" again.`;
@@ -1256,8 +1259,7 @@ export class NotifyQueue extends EventEmitter {
     item.version = (item.version ?? 1) + 1;
     const by = item.reply?.reader?.name ?? askerName(item);
     item.revision = { asked, whatChanged: update.whatChanged.split('\n').map(line => line.trim()).filter(Boolean), by, at: now };
-    // A newer reply still on its way to the reader stays; the one this version answers is done.
-    if (item.reply?.state !== 'reading') item.reply = undefined;
+    item.reply = undefined;
     item.readyAgain = now;
     this.unannounced.add(item.id);
     clearTimeout(entry.graceTimer);
@@ -2284,6 +2286,8 @@ export class NotifyQueue extends EventEmitter {
     }
     const result = toResult(entry.item, answer);
     const before = { ...entry.item };
+    // A pick replaces an in-flight reply. Undo must not send the old words a second time.
+    if (entry.item.reply?.state === 'reading') entry.item.reply = undefined;
     // A built-in question in a chat tab: the paused turn resumes with the person's words (J12).
     if ('picks' in answer && typed && entry.item.replyIsAnswer) {
       entry.item.reply = { id: randomUUID(), text: typed, at: Date.now(), state: 'sent', reader: { kind: 'asker', name: entry.item.source.agent }, deliveredAt: Date.now() };

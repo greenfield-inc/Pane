@@ -888,8 +888,8 @@ async function typeIntoMemberTab(machines: NotifyMachines, machineId: string, pa
     return outcome ?? 'busy';
   } catch (error) {
     // The connection already retried an unconfirmed write. Another send could type it twice.
-    if (error instanceof PaneError && error.code === 'ERR_REMOTE_DELIVERY_UNKNOWN') return 'unconfirmed';
-    if (error instanceof PaneError && error.code === 'ERR_MACHINE_OFFLINE') return 'offline';
+    if (error instanceof PaneError && (error.code === 'ERR_REMOTE_DELIVERY_UNKNOWN' || error.code === 'ERR_REMOTE_STALE_RESPONSE')) return 'unconfirmed';
+    if (error instanceof PaneError && (error.code === 'ERR_MACHINE_OFFLINE' || error.code === 'ERR_REMOTE_OFFLINE')) return 'offline';
     if (error instanceof PaneError && error.code === 'ERR_UNKNOWN_CHANNEL') return 'outdated';
     console.warn(`[Notify] Couldn't type into ${machineId}'s tab ${panelId} yet:`, error);
     return 'busy';

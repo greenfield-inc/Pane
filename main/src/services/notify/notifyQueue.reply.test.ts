@@ -184,6 +184,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Not yet'], text: 'Check first' } });
     await vi.advanceTimersByTimeAsync(1);
     expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', reply: { state: 'reading' } });
+    expect(() => queue.update({ panelId: 'orch' }, 'q20', { asked: 'Check first', title: 'A different question?', whatChanged: 'Changed the target' })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
     await expect(queue.ask({ resume: 'q20', source: orchestrator })).resolves.toMatchObject({ reply: 'Check first', picks: ['Not yet'] });
     expect(item(queue, 'q20')).toMatchObject({ state: 'answered', delivered: { via: 'call' } });
   });
@@ -667,6 +668,19 @@ describe('NotifyQueue replies (the reply contract)', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     await expect(relay).resolves.toEqual({ answer: 'Not yet · One train', answers: ['Not yet', 'One train'] });
     expect(item(queue, 'in-1')?.answerSummary).toBe('Not yet · One train');
+  });
+
+  it('does not resend a delivered reply when a newer pick is undone', async () => {
+    const queue = queueWith();
+    queue.addWorkerQuestion({ id: 'in-1', question: q20.title, source: worker, questions: q20.questions, at: Date.now() });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'Check first' } });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: ['Not yet', 'One train'] } });
+    await vi.advanceTimersByTimeAsync(1);
+    queue.run({ type: 'undo', id: 'in-1' });
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['w1', 'reply: Q-20 → "Check first" (by you)']]);
+    expect(item(queue, 'in-1')?.state).toBe('waiting');
   });
 
   it('cancels the old answer when the relay updates the question before the worker reconnects', async () => {
