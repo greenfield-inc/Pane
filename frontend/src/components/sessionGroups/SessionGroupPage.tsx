@@ -13,7 +13,7 @@ import { Modal } from '../ui/Modal';
 import { useAutosave } from './groupEdits';
 import { GroupIcon } from './GroupIcon';
 import { IconPicker } from './IconPicker';
-import { askingFirst, offerToDelete, stoppedBy, usePaneCloudStore } from '../../stores/paneCloudStore';
+import { offerToDelete, stoppedBy, usePaneCloudStore } from '../../stores/paneCloudStore';
 import { SaveRuleMenu } from '../paneCloud/SaveRuleMenu';
 import { useGroupCounts, useListedSessions } from './useGroupCounts';
 
@@ -80,8 +80,8 @@ function GroupPage({ group }: { group: SessionGroup }) {
   const startSession = () => { choose(group.id); close(); requestOpenNewSession(); };
   const deleteGroup = () => {
     setDeleteError(null);
-    const stopped = stoppedBy(listed.filter(({ session }) => session.groupId === group.id), usePaneCloudStore.getState().cloud?.noGroup ?? null);
-    askingFirst(yes => remove(group.id, yes), { is: 'delete-group', group: group.name }).then(done => { if (done) offerToDelete(stopped); }).catch(cause => setDeleteError(ipcErrorMessage(cause, 'The group was not deleted.')));
+    const stopped = stoppedBy(listed.filter(({ session }) => session.groupId === group.id), null);
+    remove(group.id).then(() => offerToDelete(stopped)).catch(cause => setDeleteError(ipcErrorMessage(cause, 'The group was not deleted.')));
   };
 
   return (

@@ -13,16 +13,10 @@ export interface SaveRule {
   at: number;
 }
 
-/** An organization's name as the service gives it. Agent Farm ignores a Session with any other. */
+/** An organization's key as the service gives it, which never changes. Agent Farm ignores a Session with any other. */
 const ORGANIZATION = /^[a-z][a-z0-9-]{0,63}$/;
 export const organizationSchema = boundary.refine(boundary.string, value => ORGANIZATION.test(value), 'expected an organization');
 export const saveRuleSchema: BoundarySchema<SaveRule> = boundary.object({ to: boundary.nullable(organizationSchema), at: boundary.number });
-
-/**
- * The rule for Sessions in no group travels with the groups, as a marker no Pane ever shows: a group
- * that was always deleted.
- */
-export const NO_GROUP_ID = 'pane-cloud-no-group';
 
 /** The later rule; at the same moment, the one that saves less. */
 export function newerRule(first: SaveRule | undefined, second: SaveRule | undefined): SaveRule | undefined {
@@ -32,15 +26,14 @@ export function newerRule(first: SaveRule | undefined, second: SaveRule | undefi
   return first.to < second.to ? first : second;
 }
 
-/** The organization a Session in `groupId` is saved to by the rules alone. A group that is gone or unknown saves nothing. */
+/** The organization a Session in `groupId` is saved to by the rules alone. No group, or one that is gone or unknown, saves nothing. */
 export function ruleOf(groups: ReadonlyArray<Pick<SessionGroup, 'id' | 'deleted' | 'save'>>, groupId: string | null | undefined): string | null {
-  const group = groups.find(item => item.id === (groupId ?? NO_GROUP_ID));
-  if (!group || (groupId && group.deleted)) return null;
-  return group.save?.to ?? null;
+  return groups.find(group => group.id === groupId && !group.deleted)?.save?.to ?? null;
 }
 
-/** `acme` as people read it. */
-export const organizationLabel = (organization: string): string => organization[0].toUpperCase() + organization.slice(1);
+/** An organization's name can change and two can share one, so it is only ever shown. Everything else goes by `key`, which is never shown. */
+export interface Organization { key: string; name: string }
+export const organizationName = (names: readonly Organization[] | undefined, key: string): string => names?.find(known => known.key === key)?.name ?? 'an organization';
 
 /** What a Session's mark says. */
 export interface PaneCloudMark {
@@ -57,10 +50,12 @@ export interface PaneCloudState {
   on: boolean;
   /** Agent Farm here can save Sessions, so the switch is worth showing. */
   available: boolean;
-  signedIn?: { login: string; organizations: string[] };
-  signIn?: { url: string; code: string } | { error: string } | { starting: true };
-  /** Where Sessions in no group are saved. */
-  noGroup: string | null;
+  /** As the service last said, so also while it can't be reached. `organizations` are keys. */
+  signedIn?: { id: string; login: string; organizations: string[] };
+  /** `checking`: signed in, and the service hasn't said yet who that is. */
+  signIn?: { url: string; code: string } | { error: string } | { starting: true } | { checking: true };
+  /** Every organization this computer has heard the name of, also while signed out. */
+  names: Organization[];
   /** Ids of this computer's projects marked "Never save to Pane Cloud". */
   neverProjects: number[];
   /** Sessions here that the rules save and the person hasn't said yes to: none is sent. `fresh`: they were never asked about; otherwise they were told no. */
@@ -75,7 +70,7 @@ export const cloudArrivalSchema: BoundarySchema<CloudArrival> = boundary.object(
 
 /** One change that can start or stop saving. */
 export type PaneCloudChange =
-  | { kind: 'rule'; group: string | null; to: string | null }
+  | { kind: 'rule'; group: string; to: string | null }
   | { kind: 'project'; projectId: number; never: boolean }
   /** The person's answer for exactly the Sessions `PaneCloudState.ask` listed. */
   | { kind: 'answer'; organization: string; sessions: string[]; yes: boolean }
@@ -83,7 +78,7 @@ export type PaneCloudChange =
   | { kind: 'keep'; sessions: string[] };
 
 export const paneCloudChangeSchema: BoundarySchema<PaneCloudChange> = boundary.union(
-  boundary.object({ kind: boundary.literal('rule'), group: boundary.nullable(boundary.nonEmptyString), to: boundary.nullable(organizationSchema) }),
+  boundary.object({ kind: boundary.literal('rule'), group: boundary.nonEmptyString, to: boundary.nullable(organizationSchema) }),
   boundary.object({ kind: boundary.literal('project'), projectId: boundary.number, never: boundary.boolean }),
   boundary.object({ kind: boundary.literal('answer'), organization: organizationSchema, sessions: boundary.array(boundary.nonEmptyString), yes: boundary.boolean }),
   boundary.object({ kind: boundary.literal('keep'), sessions: boundary.array(boundary.nonEmptyString) }),
@@ -92,9 +87,14 @@ export const paneCloudChangeSchema: BoundarySchema<PaneCloudChange> = boundary.u
 /**
  * One question: these Sessions would start being saved there. The host refuses with it, and the
  * person's yes is the same question sent back, so it covers what they saw and nothing else.
+ * `out`: for a group's rule, its Sessions that stay out all the same.
  */
-export interface PaneCloudAsk { organization: string; sessions: Array<{ id: string; name: string }> }
-export const paneCloudAskSchema: BoundarySchema<PaneCloudAsk> = boundary.object({ organization: organizationSchema, sessions: boundary.array(boundary.object({ id: boundary.string, name: boundary.string })) });
+export interface PaneCloudAsk { organization: string; sessions: Array<{ id: string; name: string }>; out?: Array<{ name: string; reason: string }> }
+export const paneCloudAskSchema: BoundarySchema<PaneCloudAsk> = boundary.object({
+  organization: organizationSchema,
+  sessions: boundary.array(boundary.object({ id: boundary.string, name: boundary.string })),
+  out: boundary.optional(boundary.array(boundary.object({ name: boundary.string, reason: boundary.string }))),
+});
 
 export const PANE_CLOUD_CHANNELS = {
   state: 'pane-cloud:state',
@@ -118,7 +118,7 @@ export const PANE_CLOUD_CHANGED_EVENT = 'pane-cloud:changed';
 const savedSessionSchema = boundary.object({
   id: boundary.string,
   name: boundary.string,
-  owner: boundary.object({ login: boundary.string, name: boundary.nullable(boundary.string) }),
+  owner: boundary.object({ id: boundary.string, login: boundary.string, name: boundary.nullable(boundary.string) }),
   computer: boundary.string,
   started_at: boundary.string,
   ended_at: boundary.nullable(boundary.string),
@@ -188,6 +188,8 @@ export type SavedFileRequest = ReturnType<typeof savedFileRequest.decode>;
 export const SAVED_PROBLEMS = {
   signedOut: 'ERR_PANE_CLOUD_SIGNED_OUT',
   offline: 'ERR_PANE_CLOUD_OFFLINE',
+  /** The service can't say right now; nothing is known to be wrong. */
+  later: 'ERR_PANE_CLOUD_LATER',
   notMember: 'ERR_PANE_CLOUD_NOT_MEMBER',
   gone: 'ERR_PANE_CLOUD_GONE',
 } as const;

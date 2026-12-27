@@ -1,22 +1,22 @@
 import { PaneError } from '../../../../shared/paneError';
 import {
-  organizationLabel, savedMessagesSchema, savedSearchSchema, savedSessionDetailSchema, savedSessionsSchema, SAVED_PROBLEMS,
+  organizationName, savedMessagesSchema, savedSearchSchema, savedSessionDetailSchema, savedSessionsSchema, SAVED_PROBLEMS,
   type SavedFileContent, type SavedFileRequest, type SavedMessages, type SavedMessagesRequest, type SavedSearch, type SavedSearchRequest,
   type SavedSessionDetail, type SavedSessionRequest, type SavedSessions, type SavedSessionsRequest,
 } from '../../../../shared/types/paneCloud';
 import { DOCUMENT_BYTES_LIMIT, imageType, isPdfFile, looksBinary } from '../../../../shared/utils/documentFile';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import type { PaneCloud } from './paneCloud';
+import { askService, type ServiceAnswer } from './service';
 
 const READ_LIMIT_MS = 30_000;
-/** The most Pane takes in one answer: a file it can show, or more than the service puts in one answer. */
-const ANSWER_BYTES_LIMIT = DOCUMENT_BYTES_LIMIT;
 /** More text than this is a card to download, as for a file from another computer. */
 const TEXT_LIMIT_BYTES = 2 * 1024 * 1024;
 type SearchBody = Pick<SavedSearchRequest, 'q' | 'before'>;
 const refusal = boundary.object({ error: boundary.string });
 
 const offline = () => new PaneError(SAVED_PROBLEMS.offline, 'Pane Cloud can’t be reached.', 'Check the connection, then try again.');
+const later = () => new PaneError(SAVED_PROBLEMS.later, 'Pane Cloud can’t answer right now.', 'Try again in a moment.');
 const strange = () => new PaneError('ERR_PANE_CLOUD_ANSWER', 'Pane Cloud answered in a way this Pane doesn’t know.', 'Update Pane, then try again.');
 
 /**
@@ -65,19 +65,14 @@ export class SavedSessionReader {
     const signIn = this.cloud.signIn;
     const signedOut = () => new PaneError(SAVED_PROBLEMS.signedOut, 'This computer is signed out of Pane Cloud.', 'Sign in under Settings › Privacy.');
     if (!signIn) throw signedOut();
-    let status: number;
-    let bytes: Buffer | undefined;
+    let answer: ServiceAnswer;
     try {
-      const response = await fetch(`${signIn.registry}/v1/organizations/${organization}/${route}`, {
-        method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(READ_LIMIT_MS),
-        headers: { authorization: `Bearer ${signIn.token}`, ...(body && { 'content-type': 'application/json' }) },
-        ...(body && { body: JSON.stringify(body) }),
-      });
-      status = response.status;
-      bytes = await answerBytes(response);
+      answer = await askService(signIn, `organizations/${organization}/${route}`, { method: body ? 'POST' : 'GET', body, limitMs: READ_LIMIT_MS });
     } catch {
       throw offline();
     }
+    if (answer.later !== undefined) throw later();
+    const { status, bytes } = answer;
     if (!bytes) throw strange();
     if (status === 200) return bytes;
     if (status === 401) {
@@ -86,9 +81,9 @@ export class SavedSessionReader {
     }
     if (status === 404 || status === 410) {
       // The service answers the same 404 for a Session that is gone and an organization that isn't yours.
-      await this.cloud.readAccount();
-      const mine = this.cloud.state().signedIn?.organizations;
-      if (mine && !mine.includes(organization)) throw new PaneError(SAVED_PROBLEMS.notMember, `You’re no longer a member of ${organizationLabel(organization)}, so you can’t read its Sessions.`, 'Ask whoever runs Pane Cloud to add you.');
+      if (!await this.cloud.readAccount()) throw later();
+      const { signedIn, names } = this.cloud.state();
+      if (signedIn && !signedIn.organizations.includes(organization)) throw new PaneError(SAVED_PROBLEMS.notMember, `You’re no longer a member of ${organizationName(names, organization)}, so you can’t read its Sessions.`, 'Ask whoever runs Pane Cloud to add you.');
       throw new PaneError(SAVED_PROBLEMS.gone, 'This is no longer saved: someone deleted it.', 'Pick another Session.');
     }
     const words = decodeOptionalBoundary(parsed(bytes), refusal)?.error;
@@ -100,22 +95,6 @@ export class SavedSessionReader {
 const PAGE_LIMIT = 200;
 function checkPage(length: number, next: string | null, before: string | undefined): void {
   if (length > PAGE_LIMIT || (next !== null && (length === 0 || next === before))) throw strange();
-}
-
-/** The answer's bytes, or undefined once there are more than the limit: the rest isn't read. */
-export async function answerBytes(response: Response): Promise<Buffer | undefined> {
-  const reader = response.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (let part = await reader?.read(); part?.value; part = await reader?.read()) {
-    size += part.value.length;
-    if (size > ANSWER_BYTES_LIMIT) {
-      await reader?.cancel();
-      return undefined;
-    }
-    chunks.push(part.value);
-  }
-  return Buffer.concat(chunks);
 }
 
 function parsed(bytes: Buffer): JsonValue | undefined {

@@ -31,6 +31,13 @@ export function startPaneCloud(services: AppServices): PaneCloud | undefined {
     const project = sessionManager.getProjectForSession(paneId);
     return project && { id: project.id, path: project.path, name: project.name };
   };
+  // A Pane keeps its project, so one that left a Session is looked up once.
+  const past = new Map<string, NonNullable<CloudPane['project']>>();
+  const pastProject = (paneId: string) => {
+    const project = past.get(paneId) ?? projectOf(paneId);
+    if (project) past.set(paneId, project);
+    return project;
+  };
   // Sessions change many times a second while agents work; their tabs are read at most once in one.
   let read: { at: number; tabs: CloudTab[] } | undefined;
   const readTabs = (sessions: readonly CloudSession[]): CloudTab[] => {
@@ -49,7 +56,7 @@ export function startPaneCloud(services: AppServices): PaneCloud | undefined {
     serviceAddress: () => configManager.getConfig().paneCloudService ?? '',
     agentFarm: args => paneAgentFarmProcess(getAppDirectory(), args, { profiles: profilesOn(), bundle }),
     groups: sessionGroupStore(getAppDirectory()),
-    sessions: () => manager.storedSessions().map(record => cloudSession(record, projectOf)),
+    sessions: () => manager.storedSessions().map(record => cloudSession(record, projectOf, pastProject)),
     tabs: sessions => {
       if (!read || Date.now() - read.at > 1_000) read = { at: Date.now(), tabs: readTabs(sessions) };
       return read.tabs;
@@ -74,7 +81,9 @@ export function startPaneCloud(services: AppServices): PaneCloud | undefined {
   return cloud;
 }
 
-function cloudSession(record: OrchestrationSessionRecord, projectOf: (paneId: string) => CloudPane['project']): CloudSession {
+type StoredSession = Pick<OrchestrationSessionRecord, 'id' | 'name' | 'groupId' | 'createdAt' | 'archived' | 'move' | 'cloudArrival' | 'promotedFrom' | 'resume' | 'customResume' | 'runtime' | 'internalSessionId' | 'associations' | 'activity'>;
+
+export function cloudSession(record: StoredSession, projectOf: (paneId: string) => CloudPane['project'], pastProject = projectOf): CloudSession {
   return {
     id: record.id,
     name: record.name,
@@ -90,6 +99,7 @@ function cloudSession(record: OrchestrationSessionRecord, projectOf: (paneId: st
       { paneId: record.internalSessionId, panelIds: [] },
       ...record.associations.map(({ paneId, panelIds, machine, attachedAt }) => machine ? { paneId, panelIds, computer: machine.label } : { paneId, panelIds, joinedAt: attachedAt, project: projectOf(paneId) }),
     ],
+    past: record.activity.flatMap(({ kind, paneId }) => (kind === 'associated' || kind === 'detached') && paneId ? pastProject(paneId) ?? [] : []),
   };
 }
 

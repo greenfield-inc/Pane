@@ -6,29 +6,32 @@ import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { fileContent, SavedSessionReader } from './savedSessions';
 
 let server: http.Server;
-interface Answer { status: number; body: string }
+interface Answer { status: number; body: string; retryAfter?: number }
 let answer: Answer;
 let asked: Array<{ method?: string; url?: string; authorization?: string; body: string }>;
 let organizations: string[];
 let on: boolean;
+/** Whether the service says who is signed in. */
+let known: boolean;
 let reader: SavedSessionReader;
 
 beforeEach(async () => {
   asked = [];
   organizations = ['acme'];
   on = true;
+  known = true;
   server = http.createServer((request, response) => {
     let body = '';
     request.on('data', chunk => { body += chunk; }).on('end', () => {
       asked.push({ method: request.method, url: request.url, authorization: request.headers.authorization, body });
-      response.writeHead(answer.status).end(answer.body);
+      response.writeHead(answer.status, answer.retryAfter ? { 'retry-after': String(answer.retryAfter) } : {}).end(answer.body);
     });
   });
   await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
   // SAFETY: a server listening on a port has an AddressInfo.
   const { port } = server.address() as AddressInfo;
-  const state = (): PaneCloudState => ({ on, available: true, signedIn: { login: 'maya-example', organizations }, noGroup: null, neverProjects: [] });
-  reader = new SavedSessionReader({ signIn: { registry: `http://127.0.0.1:${port}`, token: 'made-up' }, state, readAccount: async () => undefined });
+  const state = (): PaneCloudState => ({ on, available: true, signedIn: { id: 'person-1', login: 'maya-example', organizations }, names: [{ key: 'acme', name: 'Acme' }], neverProjects: [] });
+  reader = new SavedSessionReader({ signIn: { registry: `http://127.0.0.1:${port}`, token: 'made-up' }, state, readAccount: async () => known });
 });
 afterEach(() => { vi.restoreAllMocks(); server.closeAllConnections(); server.close(); });
 
@@ -38,10 +41,10 @@ const session = { organization: 'acme', session: 'pay' };
 
 describe('reading what an organization saved', () => {
   it('asks with the sign-in and hands on only what the page shows', async () => {
-    says(200, { sessions: [{ id: 'pay', name: 'Pay button', owner: { login: 'maya-example', name: null }, computer: 'maya-laptop', agent: 'claude', model: null, started_at: '2026-11-12T09:00:00Z', ended_at: null, updated_at: '2026-11-12T09:00:00Z' }], next: 'a b' });
+    says(200, { sessions: [{ id: 'pay', name: 'Pay button', owner: { id: 'person-1', login: 'maya-example', name: null }, computer: 'maya-laptop', agent: 'claude', model: null, started_at: '2026-11-12T09:00:00Z', ended_at: null, updated_at: '2026-11-12T09:00:00Z' }], next: 'a b' });
     const page = await reader.sessions({ organization: 'acme', before: 'x&y' });
     expect(asked[0]).toMatchObject({ method: 'GET', url: '/v1/organizations/acme/sessions?before=x%26y', authorization: 'Bearer made-up' });
-    expect(page).toEqual({ sessions: [{ id: 'pay', name: 'Pay button', owner: { login: 'maya-example', name: null }, computer: 'maya-laptop', started_at: '2026-11-12T09:00:00Z', ended_at: null }], next: 'a b' });
+    expect(page).toEqual({ sessions: [{ id: 'pay', name: 'Pay button', owner: { id: 'person-1', login: 'maya-example', name: null }, computer: 'maya-laptop', started_at: '2026-11-12T09:00:00Z', ended_at: null }], next: 'a b' });
   });
 
   it('asks nothing while the switch is off', async () => {
@@ -62,6 +65,23 @@ describe('reading what an organization saved', () => {
     server.closeAllConnections();
     await new Promise(resolve => { server.close(resolve); });
     expect(await code(reader.session(session))).toBe(SAVED_PROBLEMS.offline);
+  });
+
+  it('waits and asks again when the service says later, and says later when that is too long or can’t be told', async () => {
+    const requests = [() => reader.sessions({ organization: 'acme' }), () => reader.search({ organization: 'acme', q: 'refund' }), () => reader.session(session),
+      () => reader.messages({ ...session, conversation: 'lead', from: 0, limit: 10 }), () => reader.file({ ...session, file: { id: 'f1', path: 'notes.md', size: 90 } })];
+    answer = { status: 503, body: '{"error":"busy"}', retryAfter: 60 };
+    for (const request of requests) expect(await code(request())).toBe(SAVED_PROBLEMS.later);
+    expect(asked).toHaveLength(requests.length);
+    answer = { ...answer, retryAfter: 1 };
+    const reading = reader.sessions({ organization: 'acme' });
+    await expect.poll(() => asked.length).toBe(requests.length + 1);
+    says(200, { sessions: [], next: null });
+    expect(await reading).toEqual({ sessions: [], next: null });
+    // Not found, while the service can't say whether the person is still a member.
+    says(404, { error: 'There is no such Session' });
+    known = false;
+    expect(await code(reader.session(session))).toBe(SAVED_PROBLEMS.later);
   });
 
   it('refuses an answer that would fill or stall Pane', async () => {

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { MessagesSquare, Search } from 'lucide-react';
 import { ErrorBoundary } from 'react-error-boundary';
-import { organizationLabel, SAVED_PROBLEMS, type SavedMatch, type SavedSession } from '../../../../shared/types/paneCloud';
+import { SAVED_PROBLEMS, type SavedMatch, type SavedSession } from '../../../../shared/types/paneCloud';
 import { useObservedContentBox } from '../../hooks/useObservedContentBox';
 import { useOuterPanelResize } from '../../hooks/useOuterPanelResize';
 import { useNavigationStore } from '../../stores/navigationStore';
-import { usePaneCloudStore } from '../../stores/paneCloudStore';
+import { useOrganizationName, usePaneCloudStore } from '../../stores/paneCloudStore';
 import { cn } from '../../utils/cn';
 import { Button } from '../ui/Button';
 import { OUTER_PANEL_CONFIGS } from '../../utils/outerPanelSizing';
@@ -43,7 +43,7 @@ async function readPage(organization: string, q: string, before?: string): Promi
 }
 
 function OrganizationPage({ organization }: { organization: string }) {
-  const name = organizationLabel(organization);
+  const name = useOrganizationName()(organization);
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
   const [list, setList] = useState<List | null>(null);
@@ -128,7 +128,7 @@ function OrganizationPage({ organization }: { organization: string }) {
           {!list && !problem && <LoadingStatus label={q ? 'Searching' : 'Loading Sessions'} />}
           {list && rows.length === 0 && !problem && (
             <p className="px-3 pt-4 text-[13px] leading-relaxed text-text-tertiary" role="status" data-testid="cloud-empty">
-              {q ? `Nothing found for “${q}”. Every word has to match.` : `Nothing is saved to ${name} yet. Sessions show up here once a group, or your default in Settings › Privacy, saves to ${name}.`}
+              {q ? `Nothing found for “${q}”. Every word has to match.` : `Nothing is saved to ${name} yet. Sessions show up here once a group saves to ${name}.`}
             </p>
           )}
           {rows.map(row => (

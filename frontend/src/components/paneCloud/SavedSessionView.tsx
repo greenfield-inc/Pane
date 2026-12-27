@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Trash2 } from 'lucide-react';
-import { organizationLabel, type SavedMatch, type SavedSession, type SavedSessionDetail } from '../../../../shared/types/paneCloud';
-import { cloudAnswer, usePaneCloudStore } from '../../stores/paneCloudStore';
+import type { SavedMatch, SavedSession, SavedSessionDetail } from '../../../../shared/types/paneCloud';
+import { cloudAnswer, useOrganizationName, usePaneCloudStore } from '../../stores/paneCloudStore';
 import { cn } from '../../utils/cn';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { Button } from '../ui/Button';
@@ -29,7 +29,7 @@ export function SavedSessionView({ organization, session, match, onProblem, onDe
   const [tab, setTab] = useState<'conversation' | 'files'>(match?.kind === 'file' ? 'files' : 'conversation');
   const [picked, setPicked] = useState(match?.kind === 'message' ? match.conversation : undefined);
   const [asking, setAsking] = useState(false);
-  const mine = usePaneCloudStore(state => state.cloud?.signedIn?.login === session.owner.login);
+  const mine = usePaneCloudStore(state => state.cloud?.signedIn?.id === session.owner.id);
 
   const report = useRef(onProblem);
   useEffect(() => { report.current = onProblem; });
@@ -98,6 +98,7 @@ export function SavedSessionView({ organization, session, match, onProblem, onDe
 
 function DeleteQuestion({ organization, session, onClose, onDeleted }: { organization: string; session: SavedSession; onClose: () => void; onDeleted: () => void }) {
   const cancel = useRef<HTMLButtonElement>(null);
+  const name = useOrganizationName()(organization);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const title = `Delete “${session.name}” for everyone?`;
@@ -117,7 +118,7 @@ function DeleteQuestion({ organization, session, onClose, onDeleted }: { organiz
     <Modal isOpen onClose={onClose} className="max-w-[460px] p-6" showCloseButton={false} ariaLabel={title} initialFocusRef={cancel}>
       <h2 aria-hidden="true" className="text-[16px] font-semibold text-text-primary">{title}</h2>
       <p className="mt-2 text-[14px] leading-relaxed text-text-secondary">
-        Nobody in {organizationLabel(organization)} can read or find it any more: its conversations, the workers’ too, and its files. This can’t be undone. What is on your computer stays.
+        Nobody in {name} can read or find it any more: its conversations, the workers’ too, and its files. This can’t be undone. What is on your computer stays.
       </p>
       {error && <p role="alert" className="mt-2 text-[14px] text-status-error">Not deleted: {error}</p>}
       <div className="mt-5 flex justify-end gap-2">

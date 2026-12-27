@@ -1454,25 +1454,31 @@ only, not Panes or projects.
 
 Pane Cloud saves Sessions to an organization, where everyone in it can read
 them: the conversations, the workers' too, the files in the Session's folder and
-Agent Farm's records of each launch. It is off. The switch, in **Settings ›
+Agent Farm's record of each launch, which names the computer, its user and folders. Agents
+in saved Sessions can search them too. It is off. The switch, in **Settings ›
 Advanced**, shows only when Pane's Agent Farm can send Sessions
 (`agent-farm history`). With it off, Pane writes no file, runs nothing and says
 nothing about it.
 
 **Sign in** under **Settings › Privacy › Pane Cloud**: enter the service's
-address, then the code Pane shows on GitHub. Sign-in is per computer.
+address, then the code Pane shows on GitHub. Sign-in is per computer. Pane
+remembers who that is and their organizations, so both still show while the service
+can't be reached. An organization is known by a key that never changes; Pane shows
+only its name, or "an organization" where this computer never heard it.
 
-**Rules.** Each group's page says **Not saved** or **Saved to Acme**; click it to
-change it. A group's rule wins for the whole Session, whatever projects it
-touches. Sessions in no group follow the default in Settings, which starts as
-**Not saved**, and a new group starts with it. Rules sync to your other computers
-with the groups; a computer saves its Sessions once it is signed in and has the
-switch on.
+**Rules.** Pane Cloud is turned on group by group. Each group's page says **Not
+saved**, as every new group starts, or **Saved to Acme**; click it to change it. A
+group's rule counts for the whole Session, whatever projects it touches. A Session in
+no group is never saved. Rules sync to your other computers with the groups; a
+computer saves its Sessions once it is signed in and has the switch on.
 
 **Pane says so first.** Setting a rule that saves, or moving a Session so that it
-starts being saved, asks you first and lists the Sessions. All of a Session is
-saved, its past included. Archived Sessions count: they are listed, and are saved
-once restored. There is one question per organization. If the list or the
+starts being saved, asks you first and lists the Sessions. Everyone in the
+organization can read them, people who join later too. A group's question also names
+its Sessions that stay out, and why. Nobody is asked about an organization the service
+hasn't said they are in. All of a Session is saved, its past included. The launch records
+are too, whatever **Save Agent Farm telemetry on this computer** says, and the question
+says so. Archived Sessions count: they are listed, and are saved once restored. There is one question per organization. If the list or the
 organization changed while it was open, nothing changes and Pane asks again. Moving a Session out stops saving at once; what was saved stays, and
 Pane offers to delete it for everyone.
 
@@ -1485,18 +1491,21 @@ remembers the answer, and asks again only about Sessions not listed before. Afte
 
 A yes covers the Sessions the question listed and no others. Only the question that
 sets a group's rule also covers Sessions you start there later, for that group on
-that computer. A new group that starts as saved asks it once, when you make it in
-Pane's window. For a rule that came from another computer, or a group an agent made,
-pick the same rule again on the group's page to be asked; until then each new
-Session there asks. Every yes ends when the sign-in ends or the service's address
-changes, and deleting what was saved ends the yes for that Session.
+that computer. For a rule that came from another computer, pick the same rule again on
+the group's page to be asked; until then each new Session there asks. Every yes ends when
+the sign-in ends, the service's address changes or the switch goes off and on again.
+Deleting what was saved ends the yes for that Session, and deleting a group ends the yes
+to its rule, also when another computer brings the group back.
 
 Only the owner can change any of this, in Pane's own window. Agents, `runpane`,
 phones and teammates are refused (`ERR_PANE_CLOUD_OWNER`, or `ERR_PANE_CLOUD_ASK`
-for a move or a deleted group that would start saving).
+for a move that would start saving).
 
 **Never saved.** A project's settings have **Never save to Pane Cloud**. A Session
-with a Pane in that project, now or before, isn't saved whatever its group says.
+with a Pane in that project, now or before, isn't saved whatever its group says, and the
+question names it. Pane finds earlier Panes in the Session's activity, also those from
+while Pane Cloud was off. It can't find one whose activity entry is gone (Pane keeps the
+last 500 by default), one deleted from Pane, or one on another computer that left before Pane Cloud was on.
 The setting belongs to one computer. For a Pane on another computer, Pane asks
 that computer first and saves nothing until it answered. The mark goes along when a
 Session moves to another computer; if the computer it left can't say (an older Pane,
@@ -1514,6 +1523,10 @@ whose tab was closed before the Pane joined, is saved from its start.
 **Deleting** works only while you are in the organization. If the service doesn't
 say it deleted the Session, Pane says others can still read it.
 
+**When the service can't answer now** (503), nothing changes: Pane waits as long as it
+was told, up to 10 seconds, and asks again, three times in all. Then it says so. It
+never takes that for signed out, no longer a member or a deleted Session.
+
 **The cloud** after a Session's name says what happens to it: saved, saving,
 waiting (with the reason) or left out. Point at it for the words. It names what
 isn't included, such as an agent Pane can't read, a conversation held back, tabs
@@ -1526,7 +1539,9 @@ computer. One search covers conversations and files: every word has to match, an
 matching line shows under the name. A Session opens read only, at the match when you
 searched, with its agents to pick from and its files. You can delete a Session of
 yours there, for everyone. Pane reads with this computer's sign-in and keeps nothing
-it read. Only the owner can read, in Pane's own window, as for the changes above; the
+it read. In Pane only the owner can read, in its own window, as for the changes above.
+Agents in a saved Session can search and read what that Session's organization saved, with
+Agent Farm's `search_history`. The
 rows are hidden while the window shows another computer. What others wrote is shown
 as text: pictures it names on the web aren't loaded, text too heavy to format stays
 plain, and nothing in it becomes one of Pane's or an agent's message cards. A saved
@@ -1537,7 +1552,8 @@ Pane takes at most 8 MiB and 30 seconds for one answer.
 
 Pane keeps what it needs in `<PANE_DIR>/pane-cloud.json` and tells Agent Farm what
 to send in `<PANE_DIR>/agent-farm/session-history.json`. If the first can't be read,
-or is gone though it was there, it saves nothing and the cloud says why.
+or is gone though it was there, it saves nothing, leaves the file as it is and the cloud
+says why.
 
 ## Bring your existing sessions into Pane
 

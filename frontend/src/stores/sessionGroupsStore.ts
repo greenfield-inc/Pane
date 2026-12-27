@@ -23,9 +23,9 @@ interface SessionGroupsState {
   setCreating: (creating: boolean) => void;
   create: (input: SessionGroupInput) => Promise<SessionGroup>;
   update: (groupId: string, input: SessionGroupInput) => Promise<SessionGroup>;
-  /** `yes`: the questions the person said yes to, about what it starts saving to Pane Cloud. */
-  remove: (groupId: string, yes?: PaneCloudAsk[]) => Promise<void>;
+  remove: (groupId: string) => Promise<void>;
   reorder: (ids: string[]) => Promise<void>;
+  /** `yes`: the questions the person said yes to, about what it starts saving to Pane Cloud. */
   assign: (sessionIds: string[], groupId: string | null, yes?: PaneCloudAsk[]) => Promise<void>;
 }
 
@@ -106,10 +106,10 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
     return group;
   },
 
-  remove: async (groupId, yes) => {
+  remove: async groupId => {
     const groupsApi = api();
     if (!groupsApi) return;
-    unwrap(await groupsApi.delete(groupId, yes), 'Pane could not delete the group.');
+    unwrap(await groupsApi.delete(groupId), 'Pane could not delete the group.');
     if (get().chosenGroupId === groupId) get().choose(null);
     set(state => ({ groups: state.groups.filter(item => item.id !== groupId), pageGroupId: state.pageGroupId === groupId ? null : state.pageGroupId }));
   },
