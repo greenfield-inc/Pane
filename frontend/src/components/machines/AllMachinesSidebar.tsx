@@ -41,7 +41,7 @@ import { ProfilesNavRow } from '../profiles/ProfilesNavRow';
 import { SidebarSectionHeader } from '../SidebarSectionHeader';
 import { SIDEBAR_ROW } from '../sidebarRow';
 import { paneIconColor } from '../../utils/paneIconColor';
-import { offlineStart, useAllMachinesStore } from '../../stores/allMachinesStore';
+import { IN_GROUPS_OPEN, offlineStart, useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useAllMachinesTree } from '../../hooks/useAllMachinesTree';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useSessionStore } from '../../stores/sessionStore';
@@ -53,10 +53,12 @@ import { followMachineMirror } from '../../stores/machineMirrorStore';
 import { confirmMachineArchive } from '../archiveConfirm';
 import { ReadOnlyPill } from './ReadOnlyPill';
 import { foldAwayRows, savedOrderAfterMove, type AllMachinesPane, type AllMachinesSession, type MachineRef, type OutagePhase } from '../../utils/allMachinesTree';
-import { EmptyGroupNote } from '../sessionGroups/EmptyGroupNote';
+import { AllInGroupsNote, EmptyGroupNote } from '../sessionGroups/EmptyGroupNote';
 import { MoveToGroupItem, MoveToGroupList } from '../sessionGroups/MoveToGroup';
-import { groupMachineSessions } from '../sessionGroups/groupMachineSessions';
-import { useChosenGroupId, useOffersGroups, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
+import { GroupMark } from '../sessionGroups/GroupMark';
+import { listForTile, type SessionGroup } from '../../../../shared/types/sessionGroups';
+import { moveSessionsToGroup } from '../../stores/groupMoveStore';
+import { useChosenGroupId, useOffersGroups, useTileGroups } from '../../stores/sessionGroupsStore';
 import { startMachineSessionDrag, type MachineSessionRef } from '../../utils/sessionDrag';
 import { useRowSelection } from '../../hooks/useRowSelection';
 import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../../hooks/useRowReorder';
@@ -135,6 +137,9 @@ export function MachineOfflineBanner({ machine, since, onRetry }: { machine: Mac
   );
 }
 
+/** What the row's end shows at rest hides for the "…" on hover and keyboard focus. */
+const ROW_END_GIVES_WAY = 'group-hover/row:invisible group-has-[[data-row-actions]:focus-visible]/row:invisible';
+
 interface RowMenu {
   x: number;
   y: number;
@@ -199,7 +204,7 @@ function RowActionsMenu({ menu, onClose: closeMenu, onRename, onMove, onReviewPe
           menuRef.current?.querySelector<HTMLElement>('[data-move-to-group]')?.focus();
         }} onPick={groupId => act(async () => {
           opener.current?.focus();
-          const error = await groupMachineSessions([{ machineId, sessionId: session.session.id, name: session.session.name }], groupId);
+          const error = await moveSessionsToGroup([{ machineId, sessionId: session.session.id, name: session.session.name }], groupId);
           if (error) useErrorStore.getState().showError({ title: 'Session not moved', error });
         })} /> : <>
         {permission && (
@@ -340,7 +345,7 @@ function MachineLabel({ machine, outage }: { machine: MachineRef; outage: Outage
       <MachineRowMark
         machine={machine}
         outage={markOutage(outage)}
-        className={machine.readOnly ? undefined : 'group-hover/row:invisible group-has-[[data-row-actions]:focus-visible]/row:invisible'}
+        className={machine.readOnly ? undefined : ROW_END_GIVES_WAY}
       />
     </span>
   );
@@ -435,8 +440,10 @@ interface RowSelect {
   dragEnded: (dataTransfer: DataTransfer) => void;
 }
 
-function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reorder, select }: {
+function SessionRow({ row, group, active, expanded, onToggle, onMenu, renderPane, reorder, select }: {
   row: AllMachinesSession;
+  /** Its group, whose icon stands before the machine mark In groups. */
+  group?: SessionGroup;
   /** Absent under an away machine's line, where rows keep the places they had. */
   reorder?: RowReorder;
   select?: RowSelect;
@@ -564,7 +571,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
             machine mark, which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
         {profiles && machine.readOnly && actions}
         {spinning && <SessionActivityIcon state="working" neutral {...workingIconProps} />}
-        {profiles && !moveLabel && <TriggerMark session={session} machineId={machine.id} className="relative z-10" />}
+        {(profiles || group) && !moveLabel && <TriggerMark session={session} machineId={machine.id} className="relative z-10" />}
         {moveLabel ? (
           <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
         ) : profiles ? (
@@ -580,8 +587,9 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           </span>
         )}
         {!(profiles && machine.readOnly) && actions}
-        {/* Profiles off, no machine mark ends the row, so the bolt does, and the row's actions take its place. */}
-        {!profiles && !moveLabel && <TriggerMark session={session} machineId={machine.id} className={cn('relative z-10 h-[18px] w-[18px]', !machine.readOnly && 'group-hover/row:invisible group-has-[[data-row-actions]:focus-visible]/row:invisible')} />}
+        {group && <GroupMark group={group} className={cn(!profiles && !machine.readOnly && ROW_END_GIVES_WAY)} />}
+        {/* Profiles off, no machine mark ends the row, so the bolt does (or the group's icon), and the row's actions take its place. */}
+        {!profiles && !group && !moveLabel && <TriggerMark session={session} machineId={machine.id} className={cn('relative z-10 h-[18px] w-[18px]', !machine.readOnly && ROW_END_GIVES_WAY)} />}
         {profiles && <MachineLabel machine={machine} outage={row.outage} />}
       </div>
       {expanded && row.panes.map(renderPane)}
@@ -665,16 +673,19 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
     ? row.machine.id === engaging.machineId && row.session.id === engaging.sessionId
     : row.machine.id === activeMachineId && activeView === 'pane-chat' && row.session.id === selectedSessionId;
   const chosenGroupId = useChosenGroupId();
-  const chosenGroupName = useSessionGroupsStore(state => state.groups.find(group => group.id === chosenGroupId)?.name);
-  const inGroup = chosenGroupId ? tree.sessions.filter(row => row.session.groupId === chosenGroupId) : tree.sessions;
+  const groups = useTileGroups();
+  const chosenGroupName = groups.find(group => group.id === chosenGroupId)?.name;
+  // Under No group, `grouped` are the other tiles' Sessions, for the In groups section.
+  const { own: inGroup, grouped } = listForTile(tree.sessions, groups, chosenGroupId, row => row.session);
   // A machine away for 15 minutes folds its Sessions into one line, but for the one on screen and any with a question waiting.
   // Its Panes fold the same way under each project (D-22).
   const { listed, away } = foldAwayRows(inGroup, views, (row) => isActiveSession(row) || row.panes.some(isActivePane));
   const folded = new Set(away.map((group) => group.machine.id));
-  const renderSession = (row: AllMachinesSession, reorder?: RowReorder, select?: RowSelect) => (
+  const renderSession = (row: AllMachinesSession, reorder?: RowReorder, select?: RowSelect, group?: SessionGroup) => (
     <SessionRow
       key={row.key}
       row={row}
+      group={group}
       active={isActiveSession(row)}
       expanded={isOpen(`session:${row.key}`)}
       onToggle={() => toggleOpen(`session:${row.key}`)}
@@ -695,18 +706,19 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
     keys: pinned ? sessionGroups.pinned : sessionGroups.rest,
     save: (order) => arrangeSessions(savedOrderAfterMove(layout.sessions, pinned ? [...order, ...sessionGroups.rest] : [...sessionGroups.pinned, ...order])),
   });
+  // In groups follows the tiles, so its rows drag onto a tile but not among themselves.
+  const groupedList: ReorderList = { id: 'sessions:grouped', keys: grouped.map((row) => row.key), save: null };
   const selection = useRowSelection<string>('sessions');
-  /** A Pinned or Sessions row: it reorders within its list, and Shift- or ⌘-click selects several to drag together. */
-  const renderListedSession = (row: AllMachinesSession, pinned: boolean) => {
-    const list = sessionList(pinned);
+  /** A listed row: it reorders within its list, and Shift- or ⌘-click selects several to drag together. */
+  const renderListedSession = (row: AllMachinesSession, list: ReorderList, rows: AllMachinesSession[], group?: SessionGroup) => {
     const keys = selection.dragged(list.id, list.keys, row.key);
-    const moved = (pinned ? pinnedRows : restRows).filter((one) => keys.includes(one.key));
+    const moved = rows.filter((one) => keys.includes(one.key));
     return renderSession(row, reorderRow(list, row.key, row.session.name, { keys, label: `${keys.length} Sessions` }), {
       selected: selection.isSelected(list.id, row.key),
       click: (event) => selection.click(event, list.id, list.keys, row.key),
       sessions: moved.map((one) => ({ machineId: one.machine.id, sessionId: one.session.id, name: one.session.name })),
       dragEnded: selection.dragEnded,
-    });
+    }, group);
   };
   const paneList = (projectKey: string, panes: AllMachinesPane[], pinned: boolean): ReorderList => {
     const groups = splitPinned(panes, (row) => Boolean(row.pane.isFavorite));
@@ -755,18 +767,25 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
       ) : (
         <>
           {chosenGroupName && inGroup.length === 0 && <EmptyGroupNote name={chosenGroupName} />}
+          {!chosenGroupId && inGroup.length === 0 && grouped.length > 0 && <AllInGroupsNote />}
           {/* Pinned Sessions have their own section above Sessions, so their rows need no pin (D-641). */}
           {pinnedRows.length > 0 && (
             <>
               <SidebarSectionHeader className={STICKY_HEADER} label="Pinned" expanded={pinnedOpen} onToggle={() => toggleOpen(PINNED_CLOSED)} />
-              {pinnedOpen && pinnedRows.map((row) => renderListedSession(row, true))}
+              {pinnedOpen && pinnedRows.map((row) => renderListedSession(row, sessionList(true), pinnedRows))}
             </>
           )}
           {restRows.length > 0 && (
             <>
               <SidebarSectionHeader className={STICKY_HEADER} label="Sessions" expanded={isOpen('section:sessions')} onToggle={() => toggleOpen('section:sessions')} />
-              {isOpen('section:sessions') && restRows.map((row) => renderListedSession(row, false))}
+              {isOpen('section:sessions') && restRows.map((row) => renderListedSession(row, sessionList(false), restRows))}
             </>
+          )}
+          {grouped.length > 0 && (
+            <div role="group" aria-label="In groups" data-testid="in-groups-section">
+              <SidebarSectionHeader label="In groups" count={grouped.length} caretWhenFolded expanded={isOpen(IN_GROUPS_OPEN)} onToggle={() => toggleOpen(IN_GROUPS_OPEN)} />
+              {isOpen(IN_GROUPS_OPEN) && grouped.map((row) => renderListedSession(row, groupedList, grouped, groups.find((group) => group.id === row.session.groupId)))}
+            </div>
           )}
 
           <SidebarSectionHeader className={STICKY_HEADER} label="Projects" expanded={isOpen('section:projects')} onToggle={() => toggleOpen('section:projects')} />

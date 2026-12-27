@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { groupCounts, listedRows, sessionClock, snoozedRows, tileAt } from './sessionGroups';
+import { groupCounts, listedRows, looksEverywhere, sessionClock, snoozedRows, tileAt } from './sessionGroups';
 
 const row = (id: string, session: { groupId?: string; snooze?: { until: string; at: string } }, waiting = 0) => ({ id, session, waiting });
 
@@ -12,18 +12,31 @@ describe('Session Groups on the phone', () => {
     row('docs', {}, 1),
   ];
 
-  it('lists unsnoozed rows, only the chosen group’s when one is chosen', () => {
-    expect(listedRows(rows, null).map(item => item.id)).toEqual(['checkout', 'docs']);
-    expect(listedRows(rows, 'shop').map(item => item.id)).toEqual(['checkout']);
+  const groups = [{ id: 'shop', name: 'Shop', icon: { kind: 'letter' as const, letter: 'S' }, color: '#3c7aa8', position: 0, updatedAt: 1 }];
+
+  it('lists unsnoozed rows under their own tile, with the grouped ones apart under No group', () => {
+    const list = (some: typeof groups, chosen: string | null) => {
+      const { own, grouped } = listedRows(rows, some, chosen);
+      return [own.map(item => item.id), grouped.map(item => item.id)];
+    };
+    expect(list(groups, null)).toEqual([['docs'], ['checkout']]);
+    expect(list(groups, 'shop')).toEqual([['checkout'], []]);
+    expect(list([], null)).toEqual([['checkout', 'docs'], []]);
   });
 
-  it('lists snoozed rows soonest first, in the chosen group', () => {
-    expect(snoozedRows(rows, null).map(item => item.id)).toEqual(['banners', 'pricing']);
-    expect(snoozedRows(rows, 'shop').map(item => item.id)).toEqual(['pricing']);
+  it('lists snoozed rows soonest first, under the chosen tile', () => {
+    expect(snoozedRows(rows, [], null).map(item => item.id)).toEqual(['banners', 'pricing']);
+    expect(snoozedRows(rows, groups, null).map(item => item.id)).toEqual(['banners']);
+    expect(snoozedRows(rows, groups, 'shop').map(item => item.id)).toEqual(['pricing']);
   });
 
-  it('counts each group’s Sessions, and what waits on you outside its snoozed ones', () => {
-    expect([...groupCounts(rows)]).toEqual([['shop', { sessions: 2, waiting: 2 }]]);
+  it('counts each tile’s Sessions, No group’s too, and what waits on you outside its snoozed ones', () => {
+    expect([...groupCounts(rows, groups)]).toEqual([['shop', { sessions: 2, waiting: 2 }], [null, { sessions: 2, waiting: 1 }]]);
+  });
+
+  it('looks in every group for a search or the Working filter, from No group only', () => {
+    expect([looksEverywhere(null, 'dark', 'all'), looksEverywhere(null, '', 'working')]).toEqual([true, true]);
+    expect([looksEverywhere(null, ' ', 'all'), looksEverywhere('shop', 'dark', 'working')]).toEqual([false, false]);
   });
 
   it('shows the soonest trigger or check-back on the bolt', () => {

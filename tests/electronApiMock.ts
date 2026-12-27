@@ -107,6 +107,7 @@ export type ElectronApiMockOptions = {
     sessionSortAscending: boolean;
     pinnedSectionExpanded: boolean;
     repositoriesSectionExpanded: boolean;
+    inGroupsSectionExpanded: boolean;
   }>;
   initialExecutions?: JsonObject[];
   diffManifests?: Record<string, DiffManifest>;
@@ -537,6 +538,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       pinnedSectionExpanded: true,
       repositoriesSectionExpanded: true,
       sessionsSectionExpanded: true,
+      inGroupsSectionExpanded: false,
       expandedSessions: [] satisfies string[],
       archivedSectionExpanded: false,
       expandedArchivedProjects: [] satisfies number[],
@@ -2436,10 +2438,11 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           uiState.sessionSortAscending = ascending;
           return success();
         },
-        saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean) => {
+        saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'inGroups' | 'archived', expanded: boolean) => {
           if (section === 'pinned') uiState.pinnedSectionExpanded = expanded;
           else if (section === 'repositories') uiState.repositoriesSectionExpanded = expanded;
           else if (section === 'sessions') uiState.sessionsSectionExpanded = expanded;
+          else if (section === 'inGroups') uiState.inGroupsSectionExpanded = expanded;
           else if (section === 'archived') uiState.archivedSectionExpanded = expanded;
           return success();
         },
