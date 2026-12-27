@@ -39,6 +39,8 @@ describe('the widget extension\'s refresh', () => {
     }, false, undefined);
     const sent = widgetReads(false).map(read => `${read.channel} ${JSON.stringify(read.args)}`);
     expect(sent).toEqual([...asked, 'mobile:status-history []']);
+    // The extension drops a reply over 2 MB, which the Session list with every activity log in it can be.
+    expect(sent).toContain('orchestration-sessions:list [{"summary":true}]');
   });
 
   it('does not send a Read only computer the reads it refuses', () => {

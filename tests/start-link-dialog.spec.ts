@@ -2,13 +2,6 @@ import { expect, test, type Page } from '@playwright/test';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import { boot, openSearch } from './commandPaletteFixture';
 
-const SHOTS = process.env.PANE_START_LINK_SHOTS;
-
-async function shoot(page: Page, name: string) {
-  if (!SHOTS) return;
-  await page.screenshot({ path: `${SHOTS}/${name}.png` });
-}
-
 const LONG_PROMPT = [
   'Fix the flaky login test in tests/auth/login.spec.ts.',
   '',
@@ -60,48 +53,13 @@ async function answers(page: Page) {
   });
 }
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`screenshots the start link dialog and the link builder (${theme})`, async ({ page }) => {
-    test.skip(!SHOTS, 'Set PANE_START_LINK_SHOTS to a folder to take these screenshots.');
-    await page.setViewportSize({ width: 1280, height: 860 });
-    await boot(page, { activePaneId: '', initialConfig: { theme, appearanceMode: 'fixed' } });
-
-    let dialog = await emitRequest(page, request());
-    await expect(dialog.getByRole('button', { name: 'Start' })).toBeEnabled();
-    await shoot(page, `01-default-${theme}`);
-
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    dialog = await emitRequest(page, request({ requestId: 'r-2', linkAgent: 'cursor' }));
-    await dialog.getByRole('button', { name: 'Options' }).click();
-    await shoot(page, `02-options-${theme}`);
-
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    dialog = await emitRequest(page, request({
-      requestId: 'r-3',
-      prompt: 'Summarize what changed in the release branch since Monday.',
-      targets: [{ kind: 'session', sessionId: 's-1', sessionName: 'Build fixes', agent: 'codex' }, { kind: 'new-session' }],
-    }));
-    await dialog.getByRole('button', { name: 'Options' }).click();
-    await shoot(page, `03-session-${theme}`);
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-
-    const search = await openSearch(page);
-    await search.fill('Open in Pane link');
-    await page.keyboard.press('Enter');
-    const prompt = page.getByRole('textbox', { name: 'Prompt' });
-    await expect(prompt).toBeFocused();
-    await shoot(page, `04-builder-empty-${theme}`);
-    await prompt.fill('Fix the flaky login test in tests/auth/login.spec.ts.\nOpen a pull request when it passes 50 runs in a row.');
-    await page.getByRole('combobox', { name: 'Runs in' }).click();
-    await page.getByRole('option', { name: 'A repository' }).click();
-    await page.getByRole('textbox', { name: 'Repository' }).fill('acme/app');
-    await shoot(page, `05-builder-${theme}`);
-    await prompt.fill('x'.repeat(2_100));
-    await shoot(page, `06-builder-too-long-${theme}`);
-    await prompt.fill('-rf everything');
-    await shoot(page, `07-builder-problem-${theme}`);
-  });
-}
+test('the command palette opens the link builder with the prompt focused', async ({ page }) => {
+  await boot(page, { activePaneId: '' });
+  const search = await openSearch(page);
+  await search.fill('Open in Pane link');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Prompt' })).toBeFocused();
+});
 
 test('Cancel has focus and Enter answers Cancel; Start waits before it can be pressed', async ({ page }) => {
   await boot(page, { activePaneId: '' });

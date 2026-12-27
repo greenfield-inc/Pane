@@ -1839,12 +1839,10 @@ export function registerGitHandlers(
     }
 
     try {
-      // Use double quotes for cross-platform compatibility (single quotes break on Windows cmd.exe)
-      const escapedUrl = url.replace(/"/g, '\\"');
-      const escapedPath = clonePath.replace(/"/g, '\\"');
       const commandRunner = new CommandRunner({ path: actualDestDir, wsl_enabled: wslEnabled, wsl_distribution: wslDistribution });
-      await commandRunner.execAsync(
-        `git clone "${escapedUrl}" "${escapedPath}"`,
+      await commandRunner.execFile(
+        'git',
+        ['clone', '--', url, clonePath],
         actualDestDir,
         { timeout: 300000, env: { ...process.env, PATH: getShellPath() } }
       );

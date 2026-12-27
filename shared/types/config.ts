@@ -35,10 +35,11 @@ export interface CustomCommand {
 type TerminalPowerMode = 'performance' | 'batterySaver';
 
 /**
- * What the person's environment says about analytics. 'opted-out': DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED is set.
+ * What Pane's environment says about analytics. 'opted-out': DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED is set.
+ * 'development': Pane runs from source or with CI set, so it is a test launch.
  * 'asking': the login shell, which may set them, hasn't answered yet; 'unanswered': it never did. Only 'allowed' sends.
  */
-export type EnvironmentOptOut = 'opted-out' | 'allowed' | 'asking' | 'unanswered';
+export type EnvironmentOptOut = 'opted-out' | 'development' | 'allowed' | 'asking' | 'unanswered';
 
 export interface AnalyticsIdentity {
   distinctId: string;

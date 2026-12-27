@@ -503,6 +503,8 @@ describe('ConfigManager analytics gate', () => {
   beforeEach(async () => {
     paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-analytics-gate-'));
     vi.stubEnv('PANE_DIR', paneDir);
+    // Pane sends nothing in CI, where these tests also run.
+    vi.stubEnv('CI', '');
     configPath = path.join(paneDir, 'config.json');
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });

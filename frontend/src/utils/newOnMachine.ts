@@ -6,7 +6,7 @@ import { SESSION_LIST_SUMMARY, type OrchestrationSessionCreateInput, type Sessio
 import { agentFarmProfileListSchema, type AgentFarmProfileList } from '../../../shared/types/agentFarmProfiles';
 import type { CreateSessionRequest } from '../../../shared/types/session';
 import type { MachineEntry, MachineOs } from './machineList';
-import { startOwnPaneCreation } from './ownPaneCreations';
+import { startOwnPaneCreation, watchOwnPaneCreation } from './ownPaneCreations';
 
 /**
  * The New dialog's machines: which ones it offers, which one it starts on, and how it reads
@@ -176,20 +176,24 @@ export interface PaneCreation {
   reply: MachineReply;
   /** The new Panes' ids, filled as the machine reports each one created; the host may suffix their names. */
   createdIds: string[];
-  /** Stops listening for more of them. */
+  /** The window is on that machine (or never got there): stops listening for more, and one still being set up opens only if you stay. */
   stop: () => void;
 }
 
 /** Creates Panes on the machine and collects their ids, so this desktop opens them once it is on that machine. */
 export async function createPaneOn(machine: Pick<NewMachine, 'id'>, request: CreateSessionRequest): Promise<PaneCreation> {
   const api = machinesApi();
-  const clientRequestId = startOwnPaneCreation();
+  const clientRequestId = startOwnPaneCreation({ elsewhere: true });
   const createdIds: string[] = [];
-  const stop = api.onEvent((event) => {
+  const unsubscribe = api.onEvent((event) => {
     if (event.type !== 'event' || event.machineId !== machine.id || event.channel !== 'session:created') return;
     const created = decodeOptionalBoundary(event.args[0], createdPaneSchema);
     if (created?.clientRequestId === clientRequestId) createdIds.push(created.id);
   });
+  const stop = () => {
+    unsubscribe();
+    watchOwnPaneCreation(clientRequestId);
+  };
   try {
     const reply = await run(machine.id, { type: 'create-pane', request: { ...request, clientRequestId } });
     if (!reply.success) stop();

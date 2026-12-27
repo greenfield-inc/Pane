@@ -314,8 +314,9 @@ test.describe('motion', () => {
     expect(dock.crossfade).toBe(true);
     expect(dock.overlaps).toEqual([]);
     await expect(page.locator('.pane-sidebar-slot')).toHaveCSS('width', '48px');
+    // The production build writes 120ms as .12s.
     const crossfade = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--duration-crossfade').trim());
-    expect(crossfade).toBe('120ms');
+    expect(['120ms', '.12s']).toContain(crossfade);
 
   });
 });

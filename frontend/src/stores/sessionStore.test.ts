@@ -3,6 +3,7 @@ import type { Session, SessionOutput } from '../types/session';
 import type { GitStatus } from '../../../shared/types/session';
 import { useSessionStore } from './sessionStore';
 import { groupSessionsByProject } from '../utils/sessionOrdering';
+import { opensWhenCreated } from '../utils/ownPaneCreations';
 
 function session(overrides: Partial<Session> = {}): Session {
   return {
@@ -221,8 +222,8 @@ describe('sessionStore', () => {
   it('keeps the current pane when another client or an agent creates one', () => {
     useSessionStore.setState({ activeSessionId: 'session-existing' });
 
-    useSessionStore.getState().addSession(session({ id: 'session-elsewhere', activateOnCreate: true }));
-    useSessionStore.getState().addSession(session({ id: 'session-foreign', activateOnCreate: true, clientRequestId: 'another-client' }));
+    useSessionStore.getState().addSession(session({ id: 'session-elsewhere', activateOnCreate: true }), opensWhenCreated(undefined));
+    useSessionStore.getState().addSession(session({ id: 'session-foreign', activateOnCreate: true, clientRequestId: 'another-client' }), opensWhenCreated('another-client'));
 
     const state = useSessionStore.getState();
     expect(state.sessions.map(created => created.id)).toEqual(['session-foreign', 'session-elsewhere']);
@@ -238,11 +239,37 @@ describe('sessionStore', () => {
       await useSessionStore.getState().createSession({ prompt: '', worktreeTemplate: 'mine', count: 1 });
 
       // The host echoes the request id on session:created.
-      useSessionStore.getState().addSession(session({ id: 'session-mine', clientRequestId: 'request-1' }));
+      useSessionStore.getState().addSession(session({ id: 'session-mine', clientRequestId: 'request-1' }), opensWhenCreated('request-1'));
 
       expect(create).toHaveBeenCalledWith(expect.objectContaining({ clientRequestId: 'request-1' }));
       expect(useSessionStore.getState().activeSessionId).toBe('session-mine');
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('opens its own new pane cleanly over one that failed to open, and only lists one told not to open', async () => {
+    const get = vi.fn().mockResolvedValue({ success: false, error: 'This Pane is gone' });
+    vi.stubGlobal('window', { dispatchEvent: vi.fn(), electronAPI: { invoke: vi.fn().mockResolvedValue({ success: true }), sessions: { get } } });
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await useSessionStore.getState().setActiveSession('gone');
+      const failed = useSessionStore.getState();
+      expect(failed.selectionError).toBe('This Pane is gone');
+
+      failed.addSession(session({ id: 'left-alone' }), false);
+      expect(useSessionStore.getState()).toMatchObject({ activeSessionId: 'gone', selectionError: 'This Pane is gone', selectionRevision: failed.selectionRevision });
+
+      failed.addSession(session({ id: 'mine' }), true);
+      expect(useSessionStore.getState()).toMatchObject({ activeSessionId: 'mine', selectionError: null });
+      expect(useSessionStore.getState().selectionRevision).toBeGreaterThan(failed.selectionRevision);
+
+      // A Pane that failed to open takes its error with it when it is deleted.
+      await failed.setActiveSession('gone');
+      failed.deleteSession({ id: 'gone' });
+      expect(useSessionStore.getState()).toMatchObject({ activeSessionId: null, selectionError: null });
+    } finally {
+      quiet.mockRestore();
       vi.unstubAllGlobals();
     }
   });

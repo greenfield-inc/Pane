@@ -47,17 +47,26 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-// tests/analytics-consent.spec.ts checks clicked links, in a real browser.
-describe('addresses in what PostHog sends', () => {
-  it('leaves the page\'s address and the open Pane\'s name out of the page view and the sign-in event', async () => {
-    const pageView = await sentBy(start, '$pageview');
-    const identify = sent.find((event) => event.event === '$identify');
+describe('what a launch sends', () => {
+  it('sends who the person is and that Pane opened: no address, no Pane name, none of the SDK\'s own events', async () => {
+    await sentBy(() => {
+      start();
+      capture('app_opened', { is_first_launch: true });
+      const button = document.createElement('button');
+      document.body.append(button);
+      // Three quick clicks in one place are what the SDK reports as a rage click.
+      for (let i = 0; i < 3; i++) button.click();
+    }, 'app_opened');
 
-    expect(pageView?.properties).toMatchObject({ $lib: 'web' });
-    expect(identify).toMatchObject({ properties: { distinct_id: 'email:ada@example.com' }, $set: { github_username: 'ada' } });
+    expect(sent.map((event) => event.event).sort()).toEqual(['$identify', 'app_opened']);
+    expect(sent.find((event) => event.event === '$identify')).toMatchObject({
+      properties: { distinct_id: 'email:ada@example.com' }, $set: { github_username: 'ada' },
+    });
     for (const part of ['/Users/ada', 'index.html', 'secret-', 'file:']) expect(JSON.stringify(sent)).not.toContain(part);
   });
+});
 
+describe('addresses in what PostHog sends', () => {
   it('still says who an event is about when their git name is an address', async () => {
     const distinctId = 'git_name:https://github.com/ada';
     // Someone PostHog already knows gets a $set event, where a new person gets $identify.

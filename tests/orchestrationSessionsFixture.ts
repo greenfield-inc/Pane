@@ -97,6 +97,7 @@ export type SessionFixtureOptions = {
   tailnetMachines?: TailnetMachineList;
   notifySnapshot?: NotifySnapshot;
   initialPanels?: JsonObject[];
+  launchChat?: { paneId: string; panelId: string };
   initialLayout?: JsonObject;
   /** Machines for All machines (T-45): the other machines, their reads, and this computer's name. */
   machines?: Pick<NonNullable<Parameters<typeof installElectronApiMock>[1]>, 'initialPreferences' | 'machineConnections' | 'workspaceAccess' | 'platform' | 'machineRunAnswers'>;
@@ -200,6 +201,7 @@ export async function installSessionsFixture(
     tailnetMachines: fixtureOptions.tailnetMachines,
     notifySnapshot: fixtureOptions.notifySnapshot,
     initialPanels: fixtureOptions.initialPanels,
+    launchChat: fixtureOptions.launchChat,
     initialLayout: fixtureOptions.initialLayout,
     machineConnections: fixtureOptions.machineConnections,
     computers: fixtureOptions.computers,

@@ -262,8 +262,9 @@ export function settleOnSession(sessionId: string): Promise<void> {
   clearRemoteSession();
   const sessions = useOrchestrationSessionStore.getState();
   // Already settled and shown (the cursor rested on it, then Enter): nothing to read again,
-  // unless it settled by itself and a paused chat waits for this Enter or click to resume.
-  if (sessionId === sessions.selectedSessionId && !sessions.cursorSessionId && sessions.quietSessionId !== sessionId
+  // unless it settled by itself and a paused chat waits for this Enter or click to resume. A Session
+  // only the host's list selected is a first pick: uncounted, the saved layout's Session would replace it.
+  if (sessions.selectionRevision > 0 && sessionId === sessions.selectedSessionId && !sessions.cursorSessionId && sessions.quietSessionId !== sessionId
     && sessions.availability === 'ready' && !sessions.selectionError) return Promise.resolve();
   return sessions.settle(sessionId, hostIdOf(useConfigStore.getState().config), { record: sessionRecord(sessionId) });
 }

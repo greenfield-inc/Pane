@@ -4,7 +4,7 @@ import net from 'net';
 import { once } from 'events';
 import { PaneDaemonServer } from '../daemon/server';
 import { encodePaneDaemonFrame, PaneDaemonFrameDecoder } from '../daemon/socketFraming';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -689,20 +689,19 @@ describe('runpane IPC handlers', () => {
       expect(services.analyticsManager?.track).not.toHaveBeenCalled();
     });
 
-    it('caps repeated local failures at 20 in an hour across operations', async () => {
+    it('reports a failure an agent repeats all day once, and again the next day', async () => {
       vi.useFakeTimers();
       const services = createServices();
       const registry = createRegistry(services);
-      for (let minute = 0; minute < 55; minute += 5) {
-        for (const operation of ['input', 'screen', 'submit', 'output']) {
-          await expect(registry.invoke(`runpane:panels:${operation}`, [{ panelId: 'missing', input: 'private' }])).rejects.toThrow();
-        }
-        await vi.advanceTimersByTimeAsync(5 * 60_000);
+      const fail = (operation: string) => expect(registry.invoke(`runpane:panels:${operation}`, [{ panelId: 'missing', input: 'private' }])).rejects.toThrow();
+      for (let hour = 0; hour < 24; hour++) {
+        await fail('input');
+        await fail('screen');
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
       }
-      expect(services.analyticsManager?.track).toHaveBeenCalledTimes(20);
-      await vi.advanceTimersByTimeAsync(5 * 60_000);
-      await expect(registry.invoke('runpane:panels:input', [{ panelId: 'missing', input: 'private' }])).rejects.toThrow();
-      expect(services.analyticsManager?.track).toHaveBeenCalledTimes(21);
+      expect(services.analyticsManager?.track).toHaveBeenCalledTimes(2);
+      await fail('input');
+      expect(services.analyticsManager?.track).toHaveBeenCalledTimes(3);
       vi.useRealTimers();
     });
   });
@@ -9068,8 +9067,11 @@ describe('runpane IPC handlers', () => {
       const registry = createRegistry();
       const signIn: ToolPanel = { ...terminalPanel, id: 'signin-tab', type: 'browser', title: 'Stripe sign-in' };
       vi.mocked(panelManager.getPanel).mockImplementation((panelId: string) => (panelId === signIn.id ? signIn : panelId === terminalPanel.id ? stored : panelId === 'elsewhere' ? { ...signIn, id: 'elsewhere', sessionId: 'other-pane' } : undefined));
-      const report = (extra: { actIn: string }) => registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Sign in to Stripe so I can read the invoices?', ...extra }]);
+      const report = (extra: { actIn?: string }) => registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Sign in to Stripe so I can read the invoices?', ...extra }]);
 
+      // Asking for a sign-in with no tab or page to do it in is refused, and nothing is recorded.
+      await expect(report({})).rejects.toMatchObject({ code: 'ERR_NOTIFY_SIGNIN_LINK', next: expect.stringContaining('--act-in') });
+      expect(stored.state.customState).not.toHaveProperty('agentReport');
       expect((await report({ actIn: 'signin-tab' })).report).toMatchObject({ state: 'blocked', actIn: { panel: 'signin-tab', label: 'Stripe sign-in' } });
       await expect(report({ actIn: 'elsewhere' })).rejects.toMatchObject({ code: 'ERR_REPORT_ACT_IN' });
       await expect(report({ actIn: 'no-such-tab' })).rejects.toMatchObject({ code: 'ERR_REPORT_ACT_IN', next: expect.stringContaining('runpane panels list') });
@@ -9192,6 +9194,41 @@ describe('runpane IPC handlers', () => {
       await registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Drop the old column?' }]);
       expect(stored.state.customState).toMatchObject({ agentReport: { state: 'blocked', question: 'Drop the old column?' } });
       expect(stored.state.customState).not.toHaveProperty('agentReport.pr');
+    });
+
+    // Real processes: a shell standing in for the tab's, with a server its agent left in the background.
+    it.skipIf(process.platform === 'win32')('refuses done while the tab still runs what it started, until that is stopped or --keep says why', async () => {
+      const shell = spawn('/bin/sh', ['-c', 'sleep 600 & echo $!; read line'], { stdio: ['pipe', 'pipe', 'ignore'] });
+      const [line] = await once(shell.stdout, 'data');
+      const server = Number(String(line));
+      try {
+        vi.spyOn(terminalPanelManager, 'getPanelPids').mockReturnValue([{ pid: shell.pid ?? 0, sessionId: session.id, panelId: terminalPanel.id }]);
+        const registry = createRegistry();
+        const report = (extra: { state?: string; keep?: string; callerPid?: number } = {}) => registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'done', callerPid: shell.pid, ...extra }]);
+
+        await expect(report()).rejects.toMatchObject({
+          code: 'ERR_REPORT_LEFTOVERS',
+          message: expect.stringMatching(new RegExp(`pid ${server} sleep 600, \\d+ MB`, 'u')),
+          next: expect.stringContaining('--keep "<reason>"'),
+        });
+        expect(stored.state.customState).not.toHaveProperty('agentReport');
+
+        // A report that isn't the end of the work is never held up, nor is one from a CLI that can't pass --keep.
+        await expect(report({ state: 'ready' })).resolves.toMatchObject({ report: { state: 'ready' } });
+        await expect(report({ callerPid: undefined })).resolves.toMatchObject({ report: { state: 'done' } });
+
+        // The reason stays on the report, where the orchestrator reads it.
+        await expect(report({ keep: 'The preview the reviewer has open' })).resolves.toMatchObject({ report: { state: 'done', keep: 'The preview the reviewer has open' } });
+        expect(stored.state.customState).toMatchObject({ agentReport: { keep: 'The preview the reviewer has open' } });
+        await expect(report({ keep: '  ' })).rejects.toThrow('keep needs the reason');
+
+        process.kill(server);
+        await vi.waitFor(async () => expect(await report()).toMatchObject({ ok: true, report: { state: 'done' } }), { timeout: 5_000 });
+      } finally {
+        shell.kill();
+        // Already stopped, unless a check above failed.
+        try { process.kill(server); } catch { /* It has exited. */ }
+      }
     });
 
     it('tells the reporter how many waiting watchers received its report', async () => {
@@ -10738,6 +10775,22 @@ describe('runpane IPC handlers', () => {
         });
       }, 15000);
 
+      it('finds an upstream whose name a shell would expand', async () => {
+        const branch = 'feature%OS%$HOME';
+        const { repoPath } = createFeatureBranchRepo('literal-upstream-repo');
+        const remotePath = path.join(path.dirname(repoPath), 'literal-upstream-remote.git');
+        execFileSync('git', ['init', '--bare', '-q', remotePath], { stdio: 'ignore' });
+        execFileSync('git', ['remote', 'add', 'origin', remotePath], { cwd: repoPath, stdio: 'ignore' });
+        execFileSync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`], { cwd: repoPath, stdio: 'ignore' });
+        const { commandRunner } = createRunnerWithGh(repoPath, new Error('spawn gh ENOENT'));
+        const services = createMergedServices({ ...session, worktreePath: repoPath }, commandRunner, `origin/${branch}`);
+
+        const result = await createRegistry(services).invoke('runpane:panes:archive', [{ paneId: session.id, dryRun: true }]);
+
+        expect(result).toMatchObject({ wouldArchive: true, safetyCheck: { upstream: `origin/${branch}`, unpushedCommits: 0 } });
+        expect(JSON.parse(JSON.stringify(result))).not.toHaveProperty('safetyCheck.upstreamGone');
+      }, 15000);
+
       it('treats an upstream deleted on the remote as gone and archives with merged PR evidence', async () => {
         const { repoPath, head } = createFeatureBranchRepo('upstream-gone-repo');
         const remotePath = path.join(path.dirname(repoPath), 'upstream-gone-remote.git');
@@ -11040,7 +11093,7 @@ describe('runpane IPC handlers', () => {
         const lateDraft = path.join(second.worktreePath, 'late-draft.txt');
         const { services } = createBulkServices([first, second], [first.id, second.id]);
         const registry = createRegistry(services);
-        const execSpy = vi.spyOn(CommandRunner.prototype, 'execAsync');
+        const execSpy = vi.spyOn(CommandRunner.prototype, 'execFile');
         const sessionsDelete = registerSessionsDeleteStub(registry, services, {
           onArchive: (paneId) => {
             // While pane-first is being deleted inside the repo lock, unsaved work lands in pane-second
@@ -11071,7 +11124,7 @@ describe('runpane IPC handlers', () => {
           ],
         });
         // Revalidation inside Phase 2 must reuse fetchedRemotes instead of fetching again.
-        const fetchCalls = execSpy.mock.calls.filter(([cmd]) => cmd.startsWith('git fetch '));
+        const fetchCalls = execSpy.mock.calls.filter(([file, args]) => file === 'git' && args[0] === 'fetch');
         expect(fetchCalls).toHaveLength(1);
       }, 15000);
 
@@ -11257,12 +11310,12 @@ describe('runpane IPC handlers', () => {
 
         it('deduplicates git fetch per (repo, remote) across panes in previewOrchestrationSessionArchive', async () => {
           const { services } = createSessionPanes();
-          const execSpy = vi.spyOn(CommandRunner.prototype, 'execAsync');
+          const execSpy = vi.spyOn(CommandRunner.prototype, 'execFile');
 
           const preview = await previewOrchestrationSessionArchive(services, { sessionId: 'refactor' });
 
           expect(preview.panes).toHaveLength(3);
-          const fetchCalls = execSpy.mock.calls.filter(([cmd]) => cmd.startsWith('git fetch '));
+          const fetchCalls = execSpy.mock.calls.filter(([file, args]) => file === 'git' && args[0] === 'fetch');
           expect(fetchCalls).toHaveLength(1);
         }, gitSteps(40));
       });

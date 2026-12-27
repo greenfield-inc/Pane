@@ -19,6 +19,7 @@ export const MAX_AGENT_REPORT_DATA_DEPTH = 64;
 export const MAX_JOURNAL_REPORT_SUMMARY_LENGTH = 2_000;
 const MAX_QUESTION_LENGTH = 2_000;
 const MAX_SUMMARY_PATH_LENGTH = 4_096;
+const MAX_KEEP_LENGTH = 500;
 const TRUNCATION_MARKER = '\n[summary truncated]';
 const HEAD_PATTERN = /^[0-9a-f]{7,40}$/u;
 
@@ -35,6 +36,8 @@ export interface AgentReportInput {
   compact?: NotifyCompact;
   /** --act-in, resolved: the tab the person must act in and its title. */
   actIn?: { panel: string; label: string };
+  /** --keep: why what the tab still runs was left running. */
+  keep?: string;
   /** To-dos (D-408): the to-do this report is about, "T-14". */
   todo?: string;
 }
@@ -81,6 +84,13 @@ export function normalizeAgentReport(input: AgentReportInput, reportedAt: string
   if (input.state !== 'blocked' && input.actIn !== undefined) {
     throw new Error(ACT_IN_NOT_BLOCKED);
   }
+  const keep = input.keep?.trim();
+  if (input.keep !== undefined && (!keep || keep.length > MAX_KEEP_LENGTH)) {
+    throw new Error(`keep needs the reason what you left running stays up, in up to ${MAX_KEEP_LENGTH} characters`);
+  }
+  if (keep && input.state !== 'done') {
+    throw new Error('keep goes only with state done: it is why what this tab still runs stays up after its work is finished');
+  }
   const summaryPath = input.summaryPath?.trim();
   if (summaryPath !== undefined && summaryPath.length > MAX_SUMMARY_PATH_LENGTH) {
     throw new Error('summaryPath is too long');
@@ -101,6 +111,7 @@ export function normalizeAgentReport(input: AgentReportInput, reportedAt: string
   else if (input.choices?.length) report.choices = input.choices;
   if (input.compact && (input.compact.headline !== undefined || input.compact.subhead !== undefined)) report.compact = input.compact;
   if (input.actIn) report.actIn = input.actIn;
+  if (keep) report.keep = keep;
   const todo = input.todo?.trim();
   if (todo) report.todo = todo;
   return report;

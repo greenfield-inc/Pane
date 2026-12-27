@@ -1,0 +1,59 @@
+name: Reuse the pane-direct helper
+description: >-
+  Sets up Rust, then restores the pane-direct helper (direct/) an earlier run
+  built from the same source. Run it before packaging. For the package checks
+  on pull requests only: release builds always compile the helper.
+# Compiling the helper took 214 s of a 540 s Windows ARM64 build and about 120 s
+# of each Linux package build. scripts/build-pane-direct.js reads
+# PANE_DIRECT_CACHE_DIR: it takes the helper from there, or builds it and leaves
+# a copy. The key names the helper's source and lock file, the build script, the
+# Rust version, the runner's OS and this file for the compiler flags, so a change
+# to any of them compiles it again. It leaves out updates to the runner image
+# itself; release builds always compile, so they would show a break there.
+inputs:
+  target:
+    description: The platform and arch to build for, as scripts/build-pane-direct.js names them, such as win32-arm64.
+    required: true
+outputs:
+  cache-hit:
+    description: true when the helper came from the cache.
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    # As build.yml does for releases: Ubuntu 26.04's GCC defaults to
+    # -march=x86-64-v3, so the helper's C code would crash with SIGILL on older
+    # x86-64 CPUs (#1226). Set here, so every job that fills this cache builds
+    # the same helper. Include the glibc compatibility header on Linux when it
+    # exists; this action also works on branches from before the header landed.
+    - name: Set Linux compiler flags
+      if: startsWith(inputs.target, 'linux-')
+      shell: bash
+      run: |
+        flags=''
+        if [ '${{ inputs.target }}' = 'linux-x64' ]; then
+          flags='-march=x86-64 -mtune=generic'
+        fi
+        header="$GITHUB_WORKSPACE/scripts/linux-glibc-compat.h"
+        if [ -f "$header" ]; then
+          flags="${flags:+$flags }-include $header"
+        fi
+        echo "CFLAGS=$flags" >> "$GITHUB_ENV"
+        echo "CXXFLAGS=$flags" >> "$GITHUB_ENV"
+
+    - name: Set up Rust
+      id: rust
+      shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal
+        rustup default stable
+        echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+        echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
+        echo "PANE_DIRECT_CACHE_DIR=$RUNNER_TEMP/pane-direct-cache" >> "$GITHUB_ENV"
+
+    - name: Restore the helper
+      id: cache
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/pane-direct-cache
+        key: pane-direct-${{ steps.rust.outputs.image }}-${{ inputs.target }}-rust${{ steps.rust.outputs.version }}-${{ hashFiles('direct/**', '.cargo/**', 'scripts/build-pane-direct.js', 'scripts/linux-glibc-compat.h', '.github/actions/pane-direct-cache/action.yml') }}

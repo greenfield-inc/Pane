@@ -1,4 +1,4 @@
-import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary } from '@shared/types/orchestrationSession';
 import type { TodosSnapshot } from '@shared/types/todos';
 import { sessionIsUnread } from '@shared/sessionUnread';
 
@@ -16,7 +16,7 @@ export interface SessionRow {
   /** Unique across machines. */
   key: string;
   machineKey: string;
-  session: OrchestrationSessionRecord;
+  session: OrchestrationSessionSummary;
   /** Its machine can't be reached: the row shows what it last sent. */
   stale: boolean;
   /** Its agent replied since anyone last opened it. */
@@ -35,7 +35,7 @@ export interface SessionRow {
 }
 
 /** The last message a Session's own agent finished, from hosts that send it, with its time in epoch ms. */
-export function latestMessage({ latestMessage: message }: OrchestrationSessionRecord): { text: string; at: number | undefined } | undefined {
+export function latestMessage({ latestMessage: message }: OrchestrationSessionSummary): { text: string; at: number | undefined } | undefined {
   // A newer Pane could send something else here, which React Native can't draw.
   return message?.text && typeof message.text === 'string' ? { text: message.text, at: timeOf(message.at) } : undefined;
 }

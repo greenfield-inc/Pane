@@ -1,6 +1,6 @@
-import type { PanelLayoutNode, PanelOpenPlacement, SessionPanelLayout } from '@shared/types/panels';
+import type { PanelLayoutNode, PanelOpenPlacement, SessionPanelLayout, ToolPanel } from '@shared/types/panels';
 
-import type { TabView } from './panels';
+import { phoneTab } from './panels';
 
 /**
  * Two tabs side by side in a wide Pane or Session: `left` is the route's tab, `right` the one
@@ -51,26 +51,18 @@ export function focusedTab(state: SplitState): string | null {
 export type Column = 'left' | 'right';
 
 /**
- * The column a tab opens in where Home is docked, as on the desktop: agents and terminals on the
- * left, and pages, files, Explorer, Diff and every other tab beside them on the right.
- */
-export function homeColumn(view: TabView): Column {
-  return view === 'chat' || view === 'terminal' ? 'left' : 'right';
-}
-
-/**
  * The tab that keeps the left column while a screen's own tab (an approval) shows on the right,
  * where Home is docked: the Session's chat, else the Pane's first chat or terminal. Null when the
  * Pane has neither, and the screen's own tab then shows alone.
  */
-export function besideOwnTab(tabs: ReadonlyArray<{ id: string; view: TabView }>, chatId?: string): string | null {
-  const left = tabs.filter(tab => homeColumn(tab.view) === 'left');
-  return (left.find(tab => tab.id === chatId) ?? left[0])?.id ?? null;
+export function besideOwnTab<Tab extends Pick<ToolPanel, 'id' | 'type' | 'title'>>(tabs: readonly Tab[], chatId?: string): Tab | null {
+  const left = tabs.filter(tab => phoneTab(tab).column === 'left');
+  return left.find(tab => tab.id === chatId) ?? left[0] ?? null;
 }
 
 /**
  * Showing a tab. One already in a column focuses that column, wherever the person put it. Another
- * replaces the tab in `column` (its `homeColumn` where Home is docked) and takes focus; with no
+ * replaces the tab in `column` (its `phoneTab` column where Home is docked) and takes focus; with no
  * column, on a phone, it replaces the focused column's tab. With no left tab (an approval showing
  * its own card, which draws no right column) every tab opens on the left.
  */

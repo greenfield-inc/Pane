@@ -4,7 +4,6 @@ import path from 'node:path';
 // D-276: "N working" under the chat box counts the Session's agents actively working, nothing else;
 // clicking it lists each one with its tab, and a row opens that tab.
 const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
-const shots = process.env.PANE_VERIFY_DIR;
 
 async function open(page: Page, query: string) {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
@@ -33,14 +32,3 @@ test('the item is hidden when nothing is working, and in a chat with no Session 
   await open(page, `status=1&width=${width()}`);
   await expect(bar(page).getByRole('button', { name: /working$/ })).toHaveCount(0);
 });
-
-if (shots) for (const theme of ['light', 'dark']) {
-  test(`screenshots: "N working" and its list (${theme})`, async ({ page }) => {
-    const project = test.info().project.name;
-    const shotWidth = project === 'phone' ? 360 : 960;
-    await open(page, `agents=3&status=1&conversation=1&width=${shotWidth}&theme=${theme}`);
-    await page.screenshot({ path: `${shots}/working-${theme}-${project}.png` });
-    await bar(page).getByRole('button', { name: '3 working' }).click();
-    await page.screenshot({ path: `${shots}/working-list-${theme}-${project}.png` });
-  });
-}

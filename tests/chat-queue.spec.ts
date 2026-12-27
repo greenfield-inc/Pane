@@ -4,7 +4,6 @@ import path from 'node:path';
 // D-211: while a turn runs, Enter queues and Cmd/Ctrl+Enter sends now; queued messages can be
 // edited, removed or sent now; /clear starts a fresh conversation, asking first mid-turn.
 const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
-const shots = process.env.PANE_VERIFY_DIR;
 
 async function open(page: Page, query: string) {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
@@ -91,14 +90,3 @@ test('a cleared conversation starts with its divider', async ({ page }) => {
   await open(page, 'cleared=1&width=640');
   await expect(page.getByRole('separator').filter({ hasText: /^Cleared · / })).toBeVisible();
 });
-
-if (shots) for (const theme of ['light', 'dark']) {
-  test(`screenshots: queue, Send now and the /clear divider (${theme})`, async ({ page }) => {
-    await open(page, `working=1&queue=2&cleared=1&width=${test.info().project.name === 'phone' ? 360 : 640}&theme=${theme}`);
-    await page.screenshot({ path: `${shots}/queue-${theme}-${test.info().project.name}.png` });
-    const input = page.getByRole('textbox', { name: 'Message Claude' });
-    await input.fill('/clear');
-    await input.press('Enter');
-    await page.screenshot({ path: `${shots}/clear-confirm-${theme}-${test.info().project.name}.png` });
-  });
-}

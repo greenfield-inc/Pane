@@ -16,6 +16,9 @@ interface ListProps {
   initialScrollIndex?: { index: number; viewOffset: number };
   onLoad: () => void;
   onScroll: (event: object) => void;
+  onScrollBeginDrag: () => void;
+  onScrollEndDrag: (event: object) => void;
+  onMomentumScrollBegin?: () => void;
   onContentSizeChange: (width: number, height: number) => void;
   renderItem: (row: { item: object }) => ReactNode;
 }
@@ -23,7 +26,7 @@ const phone = vi.hoisted(() => ({
   redraw: () => undefined as void,
   list: undefined as ListProps | undefined,
   /** What the list stands at. */
-  at: { data: [] as object[], start: 0, scroll: 0, positionAtIndex: (index: number) => index * 500, isWithinMaintainScrollAtEndThreshold: true },
+  at: { data: [] as object[], start: 0, scroll: 0, scrollLength: 600, positionAtIndex: (index: number) => index * 500, isWithinMaintainScrollAtEndThreshold: true },
   toEnd: vi.fn(),
   /** What the phone's keyboard tells, by event. */
   keyboard: new Map<string, () => void>(),
@@ -201,8 +204,42 @@ it('opens a chat scrolled up where it was left, with what came in since below it
   expect(phone.list).toMatchObject({ initialScrollAtEnd: false, initialScrollIndex: { index: row(left), viewOffset: -106 } });
   expect(phone.latest).toBe(true);
   // Nor does the keyboard take the reader to the end.
-  phone.keyboard.get('keyboardWillShow')!();
   phone.list!.onContentSizeChange(390, 4_200);
+  phone.keyboard.get('keyboardDidShow')!();
+  expect(phone.toEnd).not.toHaveBeenCalled();
+});
+
+/** The conversation grows to `height`, in a list that still stands where it was. */
+const growTo = async (height: number) => { phone.list!.onContentSizeChange(390, height); await settle(); };
+
+it('stays at the newest message when one comes in that is too tall for the list to follow', async () => {
+  await openChat();
+  await scrollTo(3_400);
+  phone.toEnd.mockClear();
+  await growTo(4_055);
+  expect(phone.toEnd).toHaveBeenCalledWith({ animated: false });
+  expect(phone.latest).toBe(false);
+});
+
+it('offers the newest message when it comes in below a chat scrolled up a little', async () => {
+  await openChat();
+  await scrollTo(3_400);
+  await scrollTo(3_300);
+  expect(phone.latest).toBe(false);
+  phone.toEnd.mockClear();
+  await growTo(4_200);
+  expect(phone.latest).toBe(true);
+  expect(phone.toEnd).not.toHaveBeenCalled();
+});
+
+it('stays with a flick up that a reply comes into', async () => {
+  await openChat();
+  await scrollTo(3_400);
+  phone.toEnd.mockClear();
+  phone.list!.onScrollBeginDrag();
+  phone.list!.onScrollEndDrag({ nativeEvent: { contentOffset: { y: 3_385 }, contentSize: { height: 4_000 }, layoutMeasurement: { height: 600 } } });
+  phone.list!.onMomentumScrollBegin?.();
+  await growTo(4_048);
   expect(phone.toEnd).not.toHaveBeenCalled();
 });
 

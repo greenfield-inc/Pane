@@ -116,7 +116,7 @@ export async function fastGetAheadBehind(cwd: string, baseBranch: string, wslCon
   }
 
   try {
-    const result = (await commandExecutor.execFileAsync('git', ['rev-list', '--left-right', '--count', `${baseBranch}...HEAD`, '--'], { cwd }, wslContext)).stdout.trim();
+    const result = (await commandExecutor.execFileAsync('git', ['rev-list', '--left-right', '--count', '--end-of-options', `${baseBranch}...HEAD`, '--'], { cwd }, wslContext)).stdout.trim();
 
     const [behind, ahead] = result.split('\t').map(n => parseInt(n, 10));
     return {
