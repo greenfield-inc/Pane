@@ -55,13 +55,15 @@ the others, it asks. Codex keeps its trusted folders in `config.toml`, which is 
    Session and every agent in its Panes.
    With two or more accounts for the Session's agent, the title bar always shows the one in use. (Linux has
    no title bar; the Session's menu names it.)
-2. Otherwise this computer's default for that vendor: the ticked one in Settings → Accounts. Click another
+2. Otherwise the account its [Session Group](SESSIONS.md#a-groups-accounts-and-projects) names, chosen under
+   **Permissions** on the group's page. The Session follows its group until you choose another account for it.
+3. Otherwise this computer's default for that vendor: the ticked one in Settings → Accounts. Click another
    to change it; a notice says so, with **Undo**.
 
 A change takes effect as each agent starts. Running agents keep the account they started on. Right after a
 switch, a notice says how many do, if any.
 
-An agent whose account was removed, isn't signed in here, or wouldn't be used isn't started, and the tab
+An agent whose account was removed, isn't on this computer, isn't signed in here, or wouldn't be used isn't started, and the tab
 says why. Pane never picks another account by itself. "Wouldn't be used" means the tool says something
 comes before the account's login: an API key in your shell or in Claude's settings, the repository's own
 included (`ANTHROPIC_API_KEY`, `apiKeyHelper`), or a shell file that sets `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Pane names it, never its
@@ -132,7 +134,8 @@ until you choose another.
 - On an added Claude account your own MCP servers from `~/.claude.json` still load, but the ones you saved
   for a single project there don't. An Agent Farm profile gets them as on any account: only when its MCP
   mode is `inherit`.
-- A Pane that a Session has on another computer uses that computer's default.
+- A Pane that a Session has on another computer uses that computer's default, also when the Session's group
+  names an account.
 - In the All machines sidebar, only Sessions on the computer the window is on have **Account**. Switch to
   the other computer to choose for one of its Sessions.
 - Agent Farm needs a [patch](../patches/README.md#greenfieldcoagent-farm) for added accounts.

@@ -25,7 +25,7 @@ import type { Session } from '../types/session';
 import type { AppServices } from './types';
 import type { CreatePanelRequest, TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
 import type { NotifyItem } from '../../../shared/types/notify';
-import type { RunpaneCommandToolSpec, RunpanePaneListResult, RunpanePanelListResult, RunpaneToolSpec } from '../../../shared/types/runpaneOrchestration';
+import type { RunpaneCommandToolSpec, RunpanePaneCreateRequest, RunpanePaneListResult, RunpanePanelListResult, RunpaneToolSpec } from '../../../shared/types/runpaneOrchestration';
 import type { OrchestrationSessionCreateInput } from '../../../shared/types/orchestrationSession';
 
 import { RUNPANE_CONTRACT } from '../../../shared/types/generatedRunpaneContract';
@@ -6874,7 +6874,7 @@ describe('runpane IPC handlers', () => {
       fs.rmSync(path.join(paneDir(), 'orchestration-sessions.json'), { force: true });
     });
 
-    const ask = (way: 'create' | 'adopt', repo: string, caller: PaneDaemonCaller | undefined, extra: object = {}) => {
+    const ask = (way: 'create' | 'adopt', repo: string, caller: PaneDaemonCaller | undefined, extra: Partial<RunpanePaneCreateRequest> = {}) => {
       const services = createServices();
       // SAFETY: the double's own database service, with two projects.
       const registry = createRegistry({ ...services, databaseService: { ...services.databaseService, getAllProjects: () => projects } as never });

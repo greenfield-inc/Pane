@@ -1440,7 +1440,8 @@ Each Session's agent reads its group's instructions when it starts: Pane
 writes them into the Session's `AGENTS.md` (the `pane-session-group` block).
 Its workers get what it passes on. The **Secrets** row on a group's page opens
 the secrets its Sessions can use, and you can
-[keep a secret to some groups](PANE_SECRETS.md#kept-to-some-session-groups). Groups sync to your other computers and the
+[keep a secret to some groups](PANE_SECRETS.md#kept-to-some-session-groups). The **Permissions** row opens
+[its accounts and projects](#a-groups-accounts-and-projects). Groups sync to your other computers and the
 phone.
 
 On the phone the tiles sit above Home's list, and above the sidebar's on an
@@ -1464,6 +1465,43 @@ runpane groups delete Storefront
 
 Agents regroup Sessions only when the person asks. Groups are for Sessions
 only, not Panes or projects.
+
+### A group's accounts and projects
+
+The **Permissions** row on a group's page has two choices. With neither made, it says "No limits" and the
+group's Sessions work as any other.
+
+- **Accounts**: the Claude account and the ChatGPT account its agents sign in with, in place of the
+  computer's default. A Session's own choice still comes first: see
+  [Which account an agent uses](ACCOUNTS.md#which-account-an-agent-uses).
+- **Projects**: **Any project**, or **Only these**. With some ticked, an agent in one of the group's
+  Sessions opens new Panes only in those.
+
+An agent that asks for another project is refused with `PROJECT_NOT_IN_GROUP`, which names the group, its
+projects and the next step; nothing is created. That covers `runpane start`, `panes create`, `panes adopt`,
+`agents start` and `handoff` when they make a Pane, and the same tools over MCP. It holds for the Session's
+orchestrator and its workers, also with `--no-associate`, and for anyone who names the Session. You can still
+open a Pane in any project from Pane's own window.
+
+A change counts for new agents and new Panes, and so does moving a Session into or out of a group. Running
+agents keep their account. Panes that are already there stay, new tabs in them included. Deleting a group
+ends its choices, which count also while the Session Groups switch is off.
+
+Both sync with the group:
+
+- **An account** is matched by its name in Pane, and each computer signs in for itself. Where the account
+  is missing or signed out, the agent isn't started and the tab says so. The first account of each kind
+  is the login each computer already had, so choosing it means that computer's own. A worker on another computer uses
+  that computer's default, not the group's account.
+- **A project** is matched by its repository (`host/owner/repo`), whatever its folder is called, or by its
+  folder's name when it has no origin remote. The page lists this computer's projects, and marks a ticked one that is only
+  on another computer.
+- **A worker on another computer** is held to the group's projects too: `runpane` sends them along with the
+  request. It can't for a command run in that computer's shell (`runpane workspace <computer> exec`).
+- **An older Pane** ignores both: its agents sign in with the Session's choice or that computer's default,
+  and open Panes in any project. Editing the group there keeps the choices.
+
+This prevents mix-ups, such as work in the wrong client's project. It isn't a lock: agents run as you.
 
 ## Bring your existing sessions into Pane
 

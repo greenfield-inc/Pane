@@ -38,9 +38,9 @@ export async function groupProjects(projects: readonly Project[]): Promise<Group
 }
 
 /**
- * Refuses a new Pane in a project outside the asker's group (docs/SESSIONS.md, "What a group's Sessions may
- * use"). Every agent's way to a new Pane ends in `panes create` or `panes adopt`, which both ask here; Pane's
- * own window doesn't, so the person can still open one. `sent` is the limit another computer sent along.
+ * Refuses a new Pane in a project outside the asker's group (docs/SESSIONS.md, "A group's accounts and
+ * projects"). Every agent's way to a new Pane ends in `panes create` or `panes adopt`, which both ask here;
+ * Pane's own window doesn't, so the person can still open one. `sent` is the limit another computer sent along.
  */
 export async function refuseOtherProject(project: Project, asker: Asker, sent: ProjectLimit | undefined): Promise<void> {
   const limits = [projectLimitOf(asker), sent].filter(limit => limit !== undefined);
