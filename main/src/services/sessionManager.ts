@@ -1598,8 +1598,7 @@ export class SessionManager extends EventEmitter {
   }
 
   /** Startup uses the active project, if any. An update covers all projects. Both include Session owners. */
-  getResumableSessions(projectId: number | 'all' | undefined, ownerPaneIds: string[] = []): ResumableSession[] {
-    const owners = new Set(ownerPaneIds);
+  getResumableSessions(projectId: number | 'all' | undefined, owners?: ReadonlyMap<string, string>): ResumableSession[] {
     const result: ResumableSession[] = [];
 
     // Scan each open Pane once, even if a Session owner also belongs to a project.
@@ -1607,7 +1606,8 @@ export class SessionManager extends EventEmitter {
       if (session.status !== 'interrupted') continue;
       const inProject = !session.is_hidden && session.project_id != null
         && (projectId === 'all' || session.project_id === projectId);
-      if (!inProject && !owners.has(session.id)) continue;
+      const ownerName = owners?.get(session.id);
+      if (!inProject && !ownerName) continue;
 
       const resumablePanels: ResumableSession['panels'] = [];
       for (const panel of this.db.getPanelsForSession(session.id)) {
@@ -1618,7 +1618,7 @@ export class SessionManager extends EventEmitter {
       if (resumablePanels.length > 0) {
         result.push({
           sessionId: session.id,
-          sessionName: session.name,
+          sessionName: ownerName ?? session.name,
           panels: resumablePanels
         });
       }
@@ -1633,7 +1633,7 @@ export class SessionManager extends EventEmitter {
    * that fails does not stop the others; its Pane stays interrupted and is
    * returned in `failedSessionIds`.
    */
-  async resumeInterruptedSessions(sessionIds: string[]): Promise<{ failedSessionIds: string[] }> {
+  async resumeInterruptedSessions(sessionIds: string[], owners?: ReadonlyMap<string, string>): Promise<{ failedSessionIds: string[] }> {
     console.log(`[SessionManager] resumeInterruptedSessions called with ${sessionIds.length} session(s): ${sessionIds.join(', ')}`);
     const { terminalPanelManager } = await import('./terminalPanelManager');
     const failedSessionIds: string[] = [];
@@ -1641,6 +1641,8 @@ export class SessionManager extends EventEmitter {
     for (const sessionId of new Set(sessionIds)) {
       const dbSession = this.db.getSession(sessionId);
       if (!dbSession || dbSession.archived || dbSession.status !== 'interrupted') continue;
+      // A Session can be archived while the dialog is open without archiving its hidden Pane.
+      if (dbSession.is_hidden && !owners?.has(sessionId)) continue;
 
       const worktreePath = dbSession.worktree_path;
       const panels = this.db.getPanelsForSession(sessionId);
@@ -1676,6 +1678,16 @@ export class SessionManager extends EventEmitter {
           } catch (error) {
             failedPanelCount++;
             console.error(`[SessionManager] Failed to resume panel ${panel.id}:`, error);
+            // A launcher can persist the conversation and clear the interruption before the PTY starts.
+            const saved = this.db.getPanel(panel.id);
+            if (saved && !pausedMarkOf(saved) && !terminalPanelManager.isTerminalInitialized(panel.id)) {
+              const latest = terminalCustomState(saved.state.customState);
+              if (!latest.wasInterrupted && latest.agentSessionId === resume.resumeId) {
+                await panelManager.updatePanel(panel.id, {
+                  state: { ...saved.state, customState: { ...latest, wasInterrupted: true } },
+                });
+              }
+            }
           }
         }
       }

@@ -4,6 +4,7 @@ import type { TerminalPanelState } from '../../../shared/types/panels';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { ArchiveProgressManager } from '../services/archiveProgressManager';
 import { databaseService as db } from '../services/database';
+import { panelManager } from '../services/panelManager';
 import { takeUpdateRestoreResult } from '../services/restartToUpdate/restartToUpdate';
 import { writeRestoreNote } from '../services/restartToUpdate/restoreNote';
 import { SessionManager } from '../services/sessionManager';
@@ -35,7 +36,7 @@ function host(ownerIds: string[]) {
   const sessionManager = new SessionManager(db);
   const services = {
     databaseService: db, sessionManager, archiveProgressManager: new ArchiveProgressManager(),
-    orchestrationSessionManager: { ownerPaneIds: () => ownerIds },
+    orchestrationSessionManager: { openSessionOwners: () => new Map(ownerIds.map(id => [id, 'Session: Planning'])) },
   };
   const registry = new PaneCommandRegistry();
   // SAFETY: Only the resume handlers run. The registry handles IPC and the Session store supplies owner ids.
@@ -57,6 +58,7 @@ describe('Session terminal recovery', () => {
     tab(owner, 'lead', { ...state, agentSessionId: conversation });
     tab(owner, 'paused', { ...state, agentSessionId: 'another', paused });
     tab(owner, 'unreported', state);
+    tab(owner, 'wrapper', { ...state, initialCommand: 'bash -lc codex', preserveLaunchCommand: true, agentSessionId: 'saved' });
     tab(owner, 'stopped', { ...state, agentSessionId: 'old', wasInterrupted: false });
     interruptedPane('unrelated');
     tab('unrelated', 'hidden');
@@ -64,7 +66,7 @@ describe('Session terminal recovery', () => {
 
     expect(await registry.invoke('sessions:get-resumable')).toEqual({
       success: true,
-      data: [{ sessionId: owner, sessionName: owner, panels: [{ panelId: 'lead', panelType: 'terminal', resumeId: conversation }] }],
+      data: [{ sessionId: owner, sessionName: 'Session: Planning', panels: [{ panelId: 'lead', panelType: 'terminal', resumeId: conversation }] }],
     });
     expect(await registry.invoke('sessions:resume-interrupted', [[owner]])).toEqual({ success: true });
     expect(launch).toHaveBeenCalledTimes(1);
@@ -72,7 +74,22 @@ describe('Session terminal recovery', () => {
     expect(await registry.invoke('sessions:get-resumable')).toEqual({ success: true, data: [] });
   });
 
-  it('offers the active project once, restores all projects once after an update and offers a failed Session again', async () => {
+  it('leaves a Session stopped if it was archived while the prompt was open', async () => {
+    interruptedPane('archived');
+    tab('archived', 'farm', {
+      orchestrationSessionId: 'planning', initialCommand: 'agent-farm run greenfield/implementer',
+      preserveLaunchCommand: true, agentSessionId: conversation,
+    });
+    const owners = ['archived'];
+    const { registry, launch } = host(owners);
+    expect(await registry.invoke('sessions:get-resumable')).toMatchObject({ data: [{ sessionId: 'archived' }] });
+    owners.pop();
+    await registry.invoke('sessions:resume-interrupted', [['archived']]);
+    expect(launch).not.toHaveBeenCalled();
+    expect(db.getSession('archived')?.status).toBe('interrupted');
+  });
+
+  it('restores all projects once after an update and lets the user retry a failed Session', async () => {
     const active = db.createProject('active', path.join(directory, 'active'));
     const other = db.createProject('other', path.join(directory, 'other'));
     interruptedPane('worker', active.id);
@@ -82,13 +99,20 @@ describe('Session terminal recovery', () => {
     interruptedPane('elsewhere', other.id);
     tab('elsewhere', 'other-tab');
     interruptedPane('owner');
-    tab('owner', 'orchestrator', { orchestrationSessionId: 'session', agentSessionId: conversation });
+    tab('owner', 'orchestrator', {
+      orchestrationSessionId: 'session', initialCommand: 'opencode', agentType: 'opencode', agentSessionId: 'ses_KeepSaved123',
+    });
     interruptedPane('sleeping');
     tab('sleeping', 'paused-tab', { paused, agentSessionId: 'sleeping' });
     const { services, registry, launch } = host(['shared', 'owner', 'owner', 'sleeping']);
     services.sessionManager.setActiveProject(active);
     launch.mockImplementation(async panel => {
-      if (panel.id === 'orchestrator') throw new Error('Shell unavailable');
+      if (panel.id !== 'orchestrator') return;
+      // The native launcher saves its conversation before attempting to spawn the PTY.
+      await panelManager.updatePanel(panel.id, {
+        state: { ...panel.state, customState: { ...panel.state.customState, wasInterrupted: undefined } },
+      });
+      throw new Error('Shell unavailable');
     });
 
     const prompt = await registry.invoke('sessions:get-resumable');
@@ -103,6 +127,12 @@ describe('Session terminal recovery', () => {
     expect(await takeUpdateRestoreResult(services)).toMatchObject({ panesRestored: 3, panesFailed: 1 });
     expect(await takeUpdateRestoreResult(services)).toBeNull();
     expect(launch.mock.calls.map(([panel]) => panel.id).sort()).toEqual(['active-tab', 'orchestrator', 'other-tab', 'shared-tab']);
-    expect(await registry.invoke('sessions:get-resumable')).toMatchObject({ success: true, data: [{ sessionId: 'owner' }] });
+    expect(await registry.invoke('sessions:get-resumable')).toMatchObject({
+      success: true, data: [{ sessionId: 'owner', panels: [{ resumeId: 'ses_KeepSaved123' }] }],
+    });
+    launch.mockReset().mockResolvedValue(undefined);
+    expect(await registry.invoke('sessions:resume-interrupted', [['owner']])).toEqual({ success: true });
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(db.getSession('owner')?.status).toBe('stopped');
   });
 });

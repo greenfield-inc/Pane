@@ -2192,9 +2192,14 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** The hidden owner Pane of each Session that is not archived, read like `activeMemberPaneIds`. */
   ownerPaneIds(): string[] {
-    return this.store.look().sessions
-      .filter(session => session.archived !== true)
-      .map(session => session.internalSessionId);
+    return [...this.openSessionOwners().keys()];
+  }
+
+  /** The hidden Pane keeps its creation name. Use the current Session name after a rename. */
+  openSessionOwners(): Map<string, string> {
+    return new Map(this.store.memberships()
+      .filter(session => !session.archived)
+      .map(session => [session.internalSessionId, `${ORCHESTRATION_SESSION_TITLE}: ${session.name}`]));
   }
 
   /**

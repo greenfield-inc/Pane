@@ -20,6 +20,14 @@ export function resolveResumeId(
   state: Pick<TerminalPanelState, 'agentSessionId' | 'orchestrationSessionId' | 'customResume' | 'initialCommand' | 'launchMode' | 'preserveLaunchCommand' | 'sshHost'>,
 ): string | undefined {
   if (effectiveCustomResume(state)) return state.agentSessionId;
+  if (state.orchestrationSessionId && state.launchMode === 'wrapped') return;
+  // Native OpenCode validates its command and adds the saved selector even on older preserved launches.
+  if (agentType === 'opencode') {
+    return state.agentSessionId && isValidOpenCodeSessionId(state.agentSessionId)
+      ? state.agentSessionId
+      : undefined;
+  }
+  if (state.orchestrationSessionId && state.preserveLaunchCommand) return;
   switch (agentType) {
     case 'claude':
       return state.agentSessionId ?? (state.orchestrationSessionId ? undefined : panelId);
@@ -27,10 +35,6 @@ export function resolveResumeId(
       return state.agentSessionId ?? (state.orchestrationSessionId ? undefined : 'interactive');
     case 'cursor':
       return state.agentSessionId ?? (state.orchestrationSessionId ? undefined : 'latest');
-    case 'opencode':
-      return state.agentSessionId && isValidOpenCodeSessionId(state.agentSessionId)
-        ? state.agentSessionId
-        : undefined;
     default: {
       const direct = !state.sshHost && state.launchMode !== 'wrapped' && !state.preserveLaunchCommand;
       const logged = agentType && direct && state.initialCommand !== undefined && usesPanelSessionIdLog(state.initialCommand, agentType)

@@ -37,7 +37,7 @@ interface RestartToUpdateDeps {
 
 interface RestoreDeps {
   sessionManager: SessionManager;
-  orchestrationSessionManager?: Pick<OrchestrationSessionManager, 'ownerPaneIds'>;
+  orchestrationSessionManager?: Pick<OrchestrationSessionManager, 'openSessionOwners'>;
   databaseService: DatabaseService;
   analyticsManager?: AnalyticsManager;
 }
@@ -189,11 +189,12 @@ export async function takeUpdateRestoreResult({ sessionManager, orchestrationSes
   const note = takeRestoreNote(getAppDirectory());
   if (!note) return null;
 
-  const sessionIds = sessionManager.getResumableSessions('all', orchestrationSessionManager?.ownerPaneIds())
+  const owners = orchestrationSessionManager?.openSessionOwners();
+  const sessionIds = sessionManager.getResumableSessions('all', owners)
     .map(session => session.sessionId);
   let panesFailed: number;
   try {
-    panesFailed = (await sessionManager.resumeInterruptedSessions(sessionIds)).failedSessionIds.length;
+    panesFailed = (await sessionManager.resumeInterruptedSessions(sessionIds, owners)).failedSessionIds.length;
   } catch (error) {
     console.error('[RestartToUpdate] Failed to resume Panes after the restart:', error);
     panesFailed = sessionIds.length;
