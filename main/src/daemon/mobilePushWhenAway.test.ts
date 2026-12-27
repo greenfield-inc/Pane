@@ -42,6 +42,7 @@ async function host(presence: PersonPresence, options: MobilePushSenderOptions =
   const sender = new MobilePushSender(store, {
     apns: async ({ payload, pushType }) => {
       if (pushType === 'background') silent.push(payload);
+      // SAFETY: every visible push the sender builds has aps.alert.
       else if (provider.status === 200) alerts.push((payload.aps as { alert: (typeof alerts)[number] }).alert);
       return { status: provider.status, body: '' };
     },
