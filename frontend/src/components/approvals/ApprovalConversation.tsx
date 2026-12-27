@@ -6,7 +6,6 @@ import type { NotifyItem, NotifyTalkEntry } from '../../../../shared/types/notif
 import { answerMarkdown, approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '../../../../shared/approvalConversation';
 import { askingAgent, isSubmission, speakerName, speakerProfile, talkLine, type TalkLine } from '../../../../shared/approvalTalk';
 import { splitAttached } from '../../../../shared/attachedFiles';
-import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
 import { initialsOf } from '../../utils/initials';
 import { isWebLink } from '../../utils/openLink';
@@ -85,8 +84,7 @@ function PersonBadge() {
 /** `by` said the words beside it; without it, whoever has the person's. */
 function AgentMark({ item, by }: { item: NotifyItem; by?: string }) {
   const profile = speakerProfile(item, by);
-  // The pictures here are this computer's: another one's profile of the same name can have its own.
-  if (profile) return <ProfileAvatar profileRef={profile} generated={(item.machineId ?? LOCAL_MACHINE_ID) !== LOCAL_MACHINE_ID} size={26} />;
+  if (profile) return <ProfileAvatar profileRef={profile} size={26} />;
   return <span className="talk-mark rounded-[7px] bg-surface-tertiary text-text-primary">{getCliBrandIcon(item.source.agent, 'h-4 w-4') ?? <MessageSquare className="h-3.5 w-3.5" />}</span>;
 }
 

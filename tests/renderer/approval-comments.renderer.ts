@@ -233,13 +233,18 @@ const talked = (page: Page) => page.evaluate(() => {
   window.approvalTalkTest.say('looks', { text: 'And two across?', state: 'delivered' }, { talkStatus: { kind: 'working', panelId: 'orch' } });
 });
 
-for (const [where, query, face] of [['this computer', 'profile', 'picture'], ['another computer', 'profile&machine', 'initials']] as const) {
+// Another computer's card shows the picture saved here, as the sidebar does for its Session.
+for (const [where, query, face, name] of [
+  ['this computer', 'profile=garden/lead', 'picture', 'Garden lead'],
+  ['another computer', 'profile=garden/lead&machine', 'picture', 'Garden lead'],
+  ['another computer, with no picture saved here', 'profile=garden/scout&machine', 'initials', 'Garden scout'],
+] as const) {
   test(`an agent with a profile, on ${where}, talks under its name with its ${face}`, async ({ page }) => {
     await open(page, /Two looks/, query);
     await talked(page);
     const talk = page.getByTestId('approval-conversation');
-    await expect(page.getByTestId('approval-answered')).toContainText('Garden lead');
-    await expect(status(page)).toContainText('Garden lead is working on it');
+    await expect(page.getByTestId('approval-answered')).toContainText(name);
+    await expect(status(page)).toContainText(`${name} is working on it`);
     await expect(talk.getByTestId('profile-avatar')).toHaveCount(2);
     for (const mark of await talk.getByTestId('profile-avatar').all()) await expect(mark).toHaveAttribute('data-avatar', face);
     await expect(talk).not.toContainText('Claude');
