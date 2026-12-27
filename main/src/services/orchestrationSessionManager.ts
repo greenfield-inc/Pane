@@ -1,6 +1,8 @@
 import { validateCustomCommandResume, customResumeAgentType, isAgentFarmLaunchCommand, isStandardCustomResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
 import { validateWSLAvailable } from '../utils/wslUtils';
 import { sessionRuntimePath } from './sessionRuntime';
+import { sessionLimit } from './usage/sessionLimit';
+import type { SessionUsageLimit } from '../../../shared/types/orchestrationSession';
 import { findClaudeSessionTranscript } from './claudeSessionTranscript';
 import { CLI_AGENT_TYPES, resolveAgentTypeFromCommand, tokenizeShellCommand } from './agents/agentIdentity';
 import { shellCommandLine } from './agents/shellWord';
@@ -1080,7 +1082,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * switch's effect changed since (review F-1), and when the outgoing conversation can't be saved
    * whole for a new one (review F-3).
    */
-  async switchProfile(selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest | OrchestrationSessionProfileSwitchCommand, source: 'user' | 'agent' = 'user'): Promise<OrchestrationSessionProfileSwitch> {
+  async switchProfile(selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest | OrchestrationSessionProfileSwitchCommand, source: 'user' | 'agent' = 'user', limit?: SessionUsageLimit): Promise<OrchestrationSessionProfileSwitch> {
     const outcome = 'The Session was not switched.';
     const ref = request.ref;
     this.refuseProfilesOff(outcome);
@@ -1112,13 +1114,26 @@ export class OrchestrationSessionManager extends EventEmitter {
       };
       if (snapshot) next.agentFarmSnapshot = snapshot.path;
       if (effect === 'new-conversation') next.latestMessage = undefined;
+      if (limit) {
+        // Save the return profile with the switch, so a restart cannot lose it.
+        next.usageLimits = current.usageLimits?.filter(item => item.agent !== limit.agent);
+        if (!limit.previous && limit.resetAt) next.usageLimits?.push({ ...limit, pending: false, previous: previous.ref, fallback: ref });
+      } else if (current.usageLimits) {
+        // A manual switch supersedes any automatic return.
+        next.usageLimits = current.usageLimits.map(({ agent, detectedAt, panelId, resetAt }) => ({ agent, detectedAt, panelId, resetAt }));
+      }
       if (agentChanging) { next.launchCommand = ''; next.customResume = undefined; next.resume = undefined; }
       // A launch command that runs its own Agent Farm profile gives way to the switched one, args and all (review F-2).
       const own = this.chatLaunch(current, true);
       if (own && 'launch' in own && own.launch.kind === 'profile' && own.launch.fromSession !== true) next.launchCommand = '';
       const launch = this.profileChatLaunch(next, outcome);
       for (const panel of new Set([fromPanel, toPanel])) if (panel) this.chatTabs().setSessionFolder(panel.id, sessionWorkspacePath(current.id));
-      const reason = agentChanging
+      const limited = limit && configuredAgent(limit.agent).label;
+      const reason = limit
+        ? limit.previous
+          ? `${limited}'s usage limit has reset. Resume any unfinished work from the latest handoff.`
+          : `${limited} hit its usage limit${limit.resetAt ? ` (resets ${new Date(limit.resetAt).toISOString()})` : ''}. Take over the interrupted request at the last unfinished step. Check what already ran before repeating any action.`
+        : agentChanging
         ? `${configuredAgent(target.agent).title} can't continue a ${configuredAgent(current.agent).title} conversation, so Pane started a new one when this Session switched to ${name}.`
         : `${configuredAgent(target.agent).title} keeps each profile's conversations apart, so Pane started a new one when this Session switched to ${name}.`;
       // Chat sends bypass the Session lock. Keep the transcript current until the switch commits.
@@ -1128,7 +1143,10 @@ export class OrchestrationSessionManager extends EventEmitter {
         // The outgoing conversation is saved before anything changes; a failure, or history not at hand, refuses the switch (review F-3).
         let transcript: string | undefined;
         if (effect === 'new-conversation') {
-          try { transcript = this.chatTabs().exportConversation(fromPanel.id).transcript; }
+          try {
+            transcript = this.chatTabs().exportConversation(fromPanel.id).transcript;
+            if (limit && !transcript) throw new PaneError('SESSION_PROFILE_TRANSCRIPT', 'The conversation is empty.', 'Open the Session and check its history.');
+          }
           catch (error) {
             throw new PaneError('SESSION_PROFILE_TRANSCRIPT', `${current.name}'s conversation could not be saved for ${name} (${reasonOf(error).replace(/\.$/, '')}). ${outcome}`, error instanceof PaneError && error.next ? error.next : 'Try the switch again.');
           }
@@ -2199,7 +2217,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * with the time the turn ended, so the sidebar bolds the Session until it is opened, and keeps the
    * message's preview as `latestMessage` unless the turn was cut off.
    */
-  async notifyLiveActivity(panelId: string, state: AgentState, evidence: { turnEndedWithText?: boolean; turnText?: string; turnCutOff?: boolean } = {}): Promise<void> {
+  async notifyLiveActivity(panelId: string, state: AgentState, evidence: { turnEndedWithText?: boolean; turnText?: string; turnCutOff?: boolean; turnError?: string; agentType?: string } = {}): Promise<void> {
     const endedTurns: Array<{ sessionId: string; turn: number; endedAt: string }> = [];
     // One after another, as they came: whoever waits for the lock may get it in any order.
     const recorded = this.lastRecorded.then(() => withLock('orchestration-sessions', async () => {
@@ -2228,6 +2246,23 @@ export class OrchestrationSessionManager extends EventEmitter {
           updatedAt: now,
           activity: [...current.activity, this.activity(state, `Agent state changed to ${state}.`, 'agent', association?.paneId, panelId)],
         };
+        const agent = evidence.agentType;
+        if (state === 'idle' && lastForPanel?.kind === 'working' && isConfiguredAgent(agent) && plainProfileRef(agent)
+          && (association || current.panelIds[current.agent] === panelId)) {
+          const time = Date.parse(now);
+          const hit = sessionLimit(panel?.type === 'terminal'
+            ? { screen: terminalPanelManager.getTerminalSnapshot(panelId)?.screenText }
+            : evidence, time);
+          const existing = current.usageLimits?.find(item => item.agent === agent);
+          const lead = current.panelIds[current.agent] === panelId && current.agent === agent;
+          if (hit && (!existing || (lead && existing.panelId !== panelId) || (existing.resetAt && existing.resetAt <= time))) {
+            nextRecord.usageLimits = [...(current.usageLimits ?? []).filter(item => item.agent !== agent), {
+              agent, panelId, detectedAt: time, resetAt: hit.resetAt, pending: lead,
+            }];
+          } else if (existing && !hit && existing.panelId === panelId && !evidence.turnError && !evidence.turnCutOff) {
+            nextRecord.usageLimits = current.usageLimits?.filter(item => item !== existing);
+          }
+        }
         // The Session's own agent finished a turn: it takes its place in the read order now, so a
         // view while its text is still being checked wins. A chat tab says at once how it ended.
         if (isOrchestratorPanel && state === 'idle' && lastForPanel?.kind === 'working') {
@@ -3156,12 +3191,34 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /** `paneIds` names the Panes an associate or detach added or removed; the workspace journal records them. */
+  /** Reconnect outstanding cards and reset timers to the persisted limits at startup. */
+  watchUsageLimits(listener: (session: OrchestrationSessionRecord) => void): () => void {
+    this.on('usage-limits', listener);
+    for (const session of this.store.look().sessions) if (session.usageLimits?.length) listener(session);
+    return () => this.off('usage-limits', listener);
+  }
+
+  async settleUsageLimit(sessionId: string, limit: SessionUsageLimit): Promise<void> {
+    await withLock('orchestration-sessions', async () => {
+      const data = this.store.look();
+      const current = this.findSession(data, { sessionId });
+      const item = current.usageLimits?.find(entry => entry.agent === limit.agent && entry.detectedAt === limit.detectedAt);
+      if (!item || item.previous !== limit.previous) return;
+      const usageLimits = current.usageLimits?.filter(entry => entry !== item) ?? [];
+      if (!item.resetAt || item.resetAt > Date.now()) usageLimits.push({ ...item, pending: false });
+      const next = { ...current, usageLimits, revision: current.revision + 1 };
+      await this.store.save(replaceSession(data, next));
+      this.emitChanged(next, 'updated');
+    });
+  }
+
   private emitChanged(
     record: OrchestrationSessionRecord,
     kind: OrchestrationActivity['kind'] | 'selected',
     selectionChanged = false,
     paneIds?: string[],
   ): void {
+    if (record.usageLimits) this.emit('usage-limits', record);
     const change = selectionChanged ? { sessionId: record.id, kind, selectionChanged: true } : { sessionId: record.id, kind };
     this.emit('changed', paneIds ? { ...change, sessionName: record.name, paneIds } : change);
   }

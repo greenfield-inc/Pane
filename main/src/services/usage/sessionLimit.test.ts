@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { sessionLimit } from './sessionLimit';
+
+const now = Date.parse('2026-12-28T01:00:00Z');
+
+describe('agent usage limit notices', () => {
+  it.each([
+    ["You've hit your limit · resets 7pm (America/Los_Angeles)", '2026-12-28T03:00:00Z'],
+    ['Claude Code usage limit reached, resets at 12:05 AM (America/Los_Angeles)', '2026-12-28T08:05:00Z'],
+    ['You’ve hit your weekly limit · resets Jan 3 at 12pm (UTC)', '2027-01-03T12:00:00Z'],
+    ["You've hit your usage limit. Upgrade to Pro or try again at 03:40 (UTC).", '2026-12-28T03:40:00Z'],
+    ["You've hit your usage limit. Try again at 00:10 UTC.", '2026-12-29T00:10:00Z'],
+    ['Rate limit exceeded. Please try again in 20 minutes.', '2026-12-28T01:20:00Z'],
+    ['Usage limit reached. Resets at 2026-12-28T05:00:00+02:00', '2026-12-28T03:00:00Z'],
+  ])('parses %s', (turnText, expected) => {
+    expect(sessionLimit({ turnText }, now)?.resetAt).toBe(Date.parse(expected));
+  });
+
+  it('reads a failed chat prompt, even when it generated partial text', () => {
+    expect(sessionLimit({ turnText: 'Working...', turnError: 'The agent reported an error: Usage limit reached.' }, now)).toEqual({ resetAt: undefined });
+  });
+
+  it('recognizes wrapped terminal notices above the composer', () => {
+    expect(sessionLimit({ screen: "Previous output\n■ You've hit your usage limit. Upgrade to Pro or\n try again at 3:40 PM UTC.\n› " }, now)?.resetAt).toBe(Date.parse('2026-12-28T15:40:00Z'));
+    expect(sessionLimit({ screen: '⎿  You’ve hit your limit · resets 3pm (UTC)\n─────────\n❯' }, now)?.resetAt).toBe(Date.parse('2026-12-28T15:00:00Z'));
+  });
+
+  it.each(['25:99', '12:79pm', '8pm (Mars/Olympus)', 'Feb 31 at 9am UTC'])('keeps the limit without guessing a reset for %s', time => {
+    expect(sessionLimit({ turnText: 'Usage limit reached, resets at ' + time }, now)).toEqual({ resetAt: undefined });
+  });
+
+  it.each([
+    { screen: '⏺ Bash(test)\n  ⎿  usage limit reached\n──────\n❯' },
+    { screen: 'echo test\nusage limit reached\n❯' },
+    { screen: '⎿  grep "usage limit reached" index.ts\n2 matches\n❯' },
+    { turnText: 'The test prints "usage limit reached".' },
+    { turnText: 'Usage limit reached is an error in the example.' },
+    { turnText: 'const message = "Usage limit reached";' },
+    { turnText: '429 Too Many Requests' },
+    { turnText: 'You have 10% of your usage limit left.' },
+  ])('ignores ordinary output %j', output => {
+    expect(sessionLimit(output, now)).toBeUndefined();
+  });
+});

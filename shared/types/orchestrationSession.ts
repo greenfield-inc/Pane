@@ -189,6 +189,7 @@ export interface OrchestrationSessionRecord {
    * to another conversation or agent since, and on older records.
    */
   latestMessage?: { text: string; at: string };
+  usageLimits?: SessionUsageLimit[];
   /**
    * The host's order of the Session's last reply and last view, so no clock decides unread
    * (sessionIsUnread). `clock` counts every finished turn of the Session's agent and every view
@@ -593,6 +594,18 @@ export interface OrchestrationSessionArchivedPanes {
 
 export interface OrchestrationSessionArchiveResult extends OrchestrationSessionArchivedPanes {
   session: OrchestrationSessionRecord;
+}
+
+export interface SessionUsageLimit {
+  agent: PaneChatAgent;
+  panelId: string;
+  detectedAt: number;
+  resetAt?: number;
+  /** Only an interrupted lead can request a handoff. */
+  pending?: boolean;
+  /** The profile to restore, and the one that took over. */
+  previous?: string;
+  fallback?: string;
 }
 
 export interface OrchestrationSessionSelector {
