@@ -2,6 +2,12 @@ import { constants } from 'fs';
 import { access } from 'fs/promises';
 import path from 'path';
 import { shellPathWhenReady } from './shellPath';
+import { configuredAgent, type ConfiguredAgentId } from '../../../shared/agents';
+
+export async function isAgentOnPath(id: ConfiguredAgentId): Promise<boolean> {
+  const matches = await Promise.all(configuredAgent(id).executables.map(name => isOnPath(name)));
+  return matches.some(Boolean);
+}
 
 /**
  * Whether `name` is an executable on the PATH terminal agent tabs use, checked without blocking

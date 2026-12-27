@@ -1,18 +1,14 @@
 import { ExternalLink } from 'lucide-react';
 import { Button } from './ui/Button';
 import { getCliBrandIcon } from './ui/brandIconRegistry';
-import { AGENT_LAUNCH_PRESETS, type AgentLaunchPreset } from '../../../shared/constants/agentLaunchPresets';
+import { firstRunAgentPresets } from '../../../shared/constants/agentLaunchPresets';
 import { configuredAgent } from '../../../shared/agents';
-import { visibleAgentPresets } from '../utils/agentPresets';
+import { rendererPlatform } from '../utils/platformUtils';
 import type { FirstRunAgent } from '../../../shared/types/onboarding';
 import type { PaneChatAgent } from '../../../shared/types/paneChat';
 import type { ImportSession } from '../../../shared/types/sessionImport';
 import { TOOL_NAMES } from './sessionImport/sessionImportCopy';
 import { Bone, Skeleton, SkeletonSwap, TextBone, LoadingStatus } from './ui/Skeleton';
-
-/** Placeholders while Pane looks for the CLIs: one row per agent the first-run screen offers, so the list keeps its height. */
-/** The rows main's find-agents returns on this platform, so the list keeps its height when they arrive. */
-const loadingRows = (): readonly AgentLaunchPreset[] => visibleAgentPresets().filter(preset => configuredAgent(preset.id).onboarding);
 
 /** The Yes button and the scanning indicator share this box, so the footer never shifts. */
 const ANSWER_BOX = 'h-9 w-24';
@@ -39,7 +35,7 @@ export function AgentStep({ agents, disabled, onPick }: AgentStepProps) {
       <SkeletonSwap loading={agents === null} skeleton={
         <div role="group" aria-label="Agents" aria-busy="true">
           <Skeleton className="space-y-1.5">
-            {loadingRows().map(preset => (
+            {firstRunAgentPresets(rendererPlatform()).map(preset => (
               <div key={preset.id} className="flex h-10 items-center gap-2.5 rounded-lg border border-border-secondary bg-surface-secondary px-3 text-sm font-medium leading-none">
                 <Bone className="h-4 w-4 flex-shrink-0" />
                 <TextBone text={preset.title} />
@@ -50,8 +46,7 @@ export function AgentStep({ agents, disabled, onPick }: AgentStepProps) {
       }>
         <div role="group" aria-label="Agents" className="space-y-1.5">
           {agents?.map(agent => {
-            const preset = AGENT_LAUNCH_PRESETS.find(candidate => candidate.id === agent.id);
-            const title = preset?.title ?? agent.id;
+            const { title, icon, install } = configuredAgent(agent.id);
             return agent.found ? (
               <button
                 key={agent.id}
@@ -60,17 +55,18 @@ export function AgentStep({ agents, disabled, onPick }: AgentStepProps) {
                 onClick={() => onPick(agent.id)}
                 className="flex h-10 w-full items-center gap-2.5 rounded-lg border border-border-secondary bg-surface-secondary px-3 text-left text-sm font-medium text-text-primary transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive disabled:cursor-default disabled:opacity-50"
               >
-                {getCliBrandIcon(preset?.iconKey ?? agent.id, 'h-4 w-4 flex-shrink-0')}
+                {getCliBrandIcon(icon, 'h-4 w-4 flex-shrink-0')}
                 {title}
               </button>
             ) : (
               <div key={agent.id} className="flex h-10 items-center gap-2.5 rounded-lg border border-border-secondary px-3 text-sm">
-                <span className="opacity-50">{getCliBrandIcon(preset?.iconKey ?? agent.id, 'h-4 w-4 flex-shrink-0')}</span>
+                <span className="opacity-50">{getCliBrandIcon(icon, 'h-4 w-4 flex-shrink-0')}</span>
                 <span className="font-medium text-text-tertiary">{title}</span>
                 <span className="text-text-tertiary">Not found on this computer</span>
                 <button
                   type="button"
-                  onClick={() => window.electronAPI.openExternal(configuredAgent(agent.id).install.url)}
+                  aria-label={`Install ${title}`}
+                  onClick={() => window.electronAPI.openExternal(install.url)}
                   className="ml-auto inline-flex items-center gap-1 text-xs text-interactive hover:underline"
                 >
                   Install

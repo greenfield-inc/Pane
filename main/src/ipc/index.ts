@@ -67,8 +67,8 @@ import { registerPaneLinkHandler } from '../services/paneLinks';
 import { RepositoryIdentities } from '../services/repositoryIdentity';
 import { registerStartLinkConfirm } from './startLinkConfirm';
 import { submitOnlyToAgent } from './runpane';
-import { isOnPath } from '../utils/onPath';
-import { configuredAgent, CONFIGURED_AGENT_IDS } from '../../../shared/agents';
+import { isAgentOnPath } from '../utils/onPath';
+import { CONFIGURED_AGENT_IDS } from '../../../shared/agents';
 import { normalizePaneChatAgent } from '../../../shared/types/paneChat';
 import { getPaneEventSink } from '../core/runtime';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
@@ -185,8 +185,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
       return projects.map((project, index) => ({ id: project.id, name: project.name, identity: identities[index] ?? null }));
     },
     installedAgents: async () => {
-      const installed = await Promise.all(CONFIGURED_AGENT_IDS.map(async (id) =>
-        (await Promise.all(configuredAgent(id).executables.map((executable) => isOnPath(executable)))).some(Boolean)));
+      const installed = await Promise.all(CONFIGURED_AGENT_IDS.map(isAgentOnPath));
       return CONFIGURED_AGENT_IDS.filter((_id, index) => installed[index]);
     },
     defaultAgent: () => normalizePaneChatAgent(services.configManager.getConfig().defaultOrchestratorAgent),

@@ -862,7 +862,8 @@
           }
         },
         "onboarding": {
-          "description": "Offered on the first-run screen.",
+          "description": "Offer this agent on the first-run screen on supported platforms.",
+          "default": true,
           "type": "boolean"
         },
         "onboardingPanelId": {
