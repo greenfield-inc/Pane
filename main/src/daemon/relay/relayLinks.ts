@@ -686,6 +686,7 @@ export class RelayLinks {
    * with its key, and the call is made again with that.
    */
   async callPeer(profile: LinkedComputer, channel: string, args: unknown[]): Promise<JsonValue | undefined> {
+    this.refuseIfSeparate(`nothing was asked of ${profile.label}`);
     const full = tokenAccess(profile.token) !== 'read';
     // Another call may have renewed it already.
     const saved = full ? this.linked().find((candidate) => candidate.relay.computerId === profile.relay.computerId) : undefined;

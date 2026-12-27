@@ -54,14 +54,16 @@ While it is on, that computer neither gives nor takes keys, Pane secrets, 1Passw
 
 - It answers a request for its shared keys with none, and refuses to apply keys another computer sends. Other computers, and your phone, skip it when they sync.
 - It gets no keys from your other computers, the shared APNs push key included. Set what it needs on that computer itself. Until it has an APNs key (Settings → Integrations, or its environment), it reports "No Apple push key" to the phone, as any computer without one does.
+- It takes no voice key typed on a phone or another computer.
 - It links with no other computer ([Add a device](QR_PAIRING.md#keep-a-computer-separate)). Pairing a phone with it still works.
 
 You can change it only on the computer itself. A remote caller, a linked computer or your phone cannot turn it on or off there, and an agent's tab there can turn it on but not off.
 
 What it does not do:
 
-- Computers linked with it before you turned it on stay linked until you unlink them. Nothing more is shared or handed out over those links, but the link is still there.
-- It does not cover Tailscale Workspaces (`runpane workspace`), profile sync or the Approvals switch, which sync as before.
+- Keys and secrets already copied to another computer stay there, and a secret already leased to one stays until the lease expires. This computer can no longer end that lease: end it, or remove the copy, before turning the switch on, or change the key.
+- Links made before you turned it on are refused, not deleted. Remove them, and any device you do not recognise: a device added by connection code with a program other than the Pane desktop app looks like a phone to this computer.
+- It does not stop agents or other programs on this computer: they can edit `config.json`, use SSH or Tailscale themselves, or run a second Pane with its own data directory.
 - A device with full access can still run commands on that computer, so it can still read what the computer has.
 - A phone app from before this change is refused by the separate computer. It still tells the other computer the separate computer's name and address when it tries to link them.
 

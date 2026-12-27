@@ -806,7 +806,7 @@ function KeepSeparateRow() {
     <SettingRow
       settingId="remote-keep-separate"
       label="Keep this computer separate"
-      description="Pane here links with no other computer and neither gives nor takes keys, Pane secrets, 1Password references or secret leases. Your phone can still pair with it. Computers already linked stay linked until you unlink them. This computer then does not get keys you set on your other computers, the push key included."
+      description="Pane here links with and connects to no other computer, and neither gives nor takes keys, Pane secrets, 1Password references or secret leases. Your phone can still pair with it. Computers already linked are refused; keys already copied to them stay there. This computer then does not get keys you set on your other computers, the push key included."
       saveState={saveState}
       align="start"
       className={CARD_ROW}

@@ -1,4 +1,5 @@
 import os from 'os';
+import { refuseWhileSeparate } from '../computerSeparation';
 import { app } from 'electron';
 import { boundary as runpaneBoundary } from '../../../../packages/runpane/src/boundaryDecoder';
 import { invokeDaemon, invokeRemoteDaemon, PaneDaemonClientError, type RemoteDaemonTarget, type RemoteRoute } from '../../../../packages/runpane/src/daemonClient';
@@ -51,6 +52,7 @@ function tailnetPeer(name: string, configManager: Pick<ConfigManager, 'getConfig
   return {
     name,
     async invoke(channel, args, schema, timeoutMs) {
+      refuseWhileSeparate(configManager.getConfig(), `nothing was sent to ${name}`);
       const { candidate, domain, mine } = await locateTailnetCandidate(name, readTailscaleStatus);
       if (!mine) {
         throw new PaneError('ERR_MOVE_TEAMMATE_MACHINE', `${name} is a teammate's machine, and a whole Session moves only between your own machines. Nothing was sent.`, 'Use Hand off with a note… to hand the work to them instead.');
@@ -111,6 +113,7 @@ function linkedPeer(name: string, computerId: string, configManager: MoveConfig)
   return {
     name,
     async invoke(channel, args, schema, timeoutMs) {
+      refuseWhileSeparate(configManager.getConfig(), `nothing was sent to ${name}`);
       const computer = savedComputers(configManager).find(candidate => candidate.id === computerId);
       if (!computer || !isLinkedComputer(computer)) {
         throw new PaneError('ERR_MOVE_NOT_LINKED', `This computer isn't linked with ${name} with full access. Nothing was sent.`, 'Link the two in Settings › Remote Access › Computers, then try again.');

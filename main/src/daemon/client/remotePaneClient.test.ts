@@ -1,4 +1,5 @@
 import http, { type IncomingMessage, type ServerResponse } from 'http';
+import { ConfigManager } from '../../services/configManager';
 import https from 'https';
 import tls from 'tls';
 import path from 'path';
@@ -88,6 +89,18 @@ const resolvesNothing: LookupFunction = (hostname, _options, callback) => {
   const error: NodeJS.ErrnoException = Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND' });
   queueMicrotask(() => callback(error, '', 0));
 };
+
+describe('"Keep this computer separate" in the remote client', () => {
+  it('connects to no other computer', async () => {
+    const configManager = new ConfigManager();
+    vi.spyOn(configManager, 'getConfig').mockReturnValue({ gitRepoPath: '', verbose: false, keepSeparate: true });
+    const controller = createController();
+    controller.initialize({ configManager, rendererEventSink: { send() {} } });
+
+    await expect(controller.activateProfile({ id: 'studio', label: 'Studio', baseUrl: 'http://127.0.0.1:1/', token: 't', transport: 'http+sse' }))
+      .rejects.toMatchObject({ code: 'ERR_COMPUTER_SEPARATE' });
+  });
+});
 
 describe('RemotePaneClient', () => {
   it('sends authenticated invoke requests to the remote daemon', async () => {

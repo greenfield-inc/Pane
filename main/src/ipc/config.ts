@@ -1,9 +1,10 @@
 import { IpcMain } from 'electron';
+import { refuseWhileSeparate } from '../services/computerSeparation';
 import { execFile } from 'child_process';
 import type { AppServices } from './types';
 import type { AppConfig } from '../types/config';
 import type { UpdateConfigRequest } from '../../../shared/types/config';
-import { glassesPaneCaller, readOnlyPaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { glassesPaneCaller, isRemotePaneCommand, readOnlyPaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { RemotePwaAffordances, RemotePwaSessionAgents, RemoteSettingsPatch } from '../../../shared/types/remoteDaemon';
 import { SHORTCUT_LETTER, sharedShortcutLetter } from '../../../shared/utils/terminalShortcuts';
 import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
@@ -107,6 +108,10 @@ export function registerConfigHandlers(
       const unknown = Object.keys(decodeBoundary(patch, boundary.jsonObject)).filter(field => !(field in remoteSettingsFields));
       if (unknown.length > 0) throw new Error(`remote:settings:update does not accept ${unknown.join(', ')}`);
       const decoded: RemoteSettingsPatch = decodeBoundary(patch, boundary.object(remoteSettingsFields));
+      // A kept-separate computer takes no integration key from another device.
+      if (isRemotePaneCommand() && (decoded.deepgramApiKey || decoded.openRouterApiKey || decoded.falApiKey)) {
+        refuseWhileSeparate(configManager.getConfig(), 'it took no voice key and nothing was changed');
+      }
       const taken = sharedShortcutLetter(decoded.terminalShortcuts ?? []);
       if (taken) throw new Error(`Two enabled shortcuts use the letter ${taken}`);
       assertVoiceKeys(decoded);

@@ -2286,3 +2286,35 @@ describe('stopping with kept-alive clients', () => {
     await expect(outcome).resolves.toBe('cut off');
   });
 });
+
+describe('"Keep this computer separate" at the HTTP server', () => {
+  it('serves paired phones alone: no linked computer, desktop Pane or Tailscale login without a token', async () => {
+    const registry = new PaneCommandRegistry();
+    registry.register('sessions:get-all', () => []);
+    const config = createDefaultRemoteDaemonConfig();
+    const createdAt = '2026-11-15T00:00:00Z';
+    config.host.clients = [
+      { id: 'mac', label: 'Mac', createdAt, tokenHash: hashRemoteDaemonToken('mac-link'), kind: 'computer', computerId: 'macmacmacmacmac0' },
+      { id: 'phone', label: 'iPhone', createdAt, tokenHash: hashRemoteDaemonToken('phone-token') },
+    ];
+    let keepSeparate = false;
+    const server = new PaneRemoteHttpApiServer(registry, { getConfig: () => ({ remoteDaemon: config, keepSeparate }) }, {
+      workspace: {
+        listenPort: 0,
+        pathSecret: 'serve-secret',
+        access: () => ({ ownerLogin: 'owner@example.com', visibility: 'owner', tailnetLogins: new Set(['owner@example.com']), verifySecret: null }),
+      },
+    });
+    activeServers.push(server);
+    await server.start();
+    const ask = async (token?: string, extra: Record<string, string> = {}) => requestJson(server, 'POST', '/serve-secret/invoke', { channel: 'sessions:get-all', args: [] }, token, { 'Tailscale-User-Login': 'owner@example.com', ...extra });
+    const desktop = { 'X-Pane-Machine-Id': 'install-2' };
+
+    for (const answer of [await ask(), await ask('mac-link'), await ask('phone-token', desktop)]) expect(answer.statusCode).toBe(200);
+    keepSeparate = true;
+    for (const answer of [await ask(), await ask('mac-link'), await ask('phone-token', desktop)]) {
+      expect(answer).toMatchObject({ statusCode: 403, body: { error: { code: 'ERR_COMPUTER_SEPARATE' } } });
+    }
+    expect((await ask('phone-token')).statusCode).toBe(200);
+  });
+});
