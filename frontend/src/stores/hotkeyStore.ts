@@ -194,6 +194,11 @@ export function coverWorkspace(): () => void {
   };
 }
 
+/** Whether such a page is open now. */
+export function workspaceCovered(): boolean {
+  return workspaceCovers > 0;
+}
+
 /** Acts on the shown Pane or its tabs, so not while the workspace is covered. */
 function actsOnWorkspace(id: HotkeyId): boolean {
   const entry = getCatalogEntry(id);

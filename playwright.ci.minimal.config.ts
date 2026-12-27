@@ -34,6 +34,7 @@ const BROWSER_SPECS = [
   'command-palette.spec.ts',
   'controller.spec.ts',
   'create-new.spec.ts',
+  'create-new-navigation.spec.ts',
   'commit-dialog.spec.ts',
   'desktop-notifications.spec.ts',
   'discord-presence.spec.ts',

@@ -1,4 +1,5 @@
 import { useConfigStore } from '../stores/configStore';
+import { workspaceCovered } from '../stores/hotkeyStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
@@ -204,7 +205,7 @@ export async function restoreLaunchChat(): Promise<void> {
   prepareLaunchChat();
   const chat = await launchChat;
   const sessions = useSessionStore.getState();
-  if (!chat || sessions.activeSessionId || useNavigationStore.getState().activeView !== 'sessions'
+  if (!chat || sessions.activeSessionId || workspaceCovered() || useNavigationStore.getState().activeView !== 'sessions'
     || !sessions.sessions.some(session => session.id === chat.paneId)) {
     dropLaunchOutline();
     return;
@@ -213,7 +214,7 @@ export async function restoreLaunchChat(): Promise<void> {
   // loading fallback (and its 300 ms reveal throttle).
   await loadChatTabRoute().catch(() => undefined);
   const now = useSessionStore.getState();
-  if (now.activeSessionId || useNavigationStore.getState().activeView !== 'sessions') {
+  if (now.activeSessionId || workspaceCovered() || useNavigationStore.getState().activeView !== 'sessions') {
     dropLaunchOutline();
     return;
   }

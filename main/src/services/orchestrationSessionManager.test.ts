@@ -4081,6 +4081,19 @@ describe('OrchestrationSessionManager', () => {
     expect(preserved).toMatchObject({ name: 'Alpha', context: 'Keep this context', revision: first.session.revision });
   });
 
+  it('gives two default-named Sessions created together the next free name, and still refuses a typed one', async () => {
+    const fixture = createFixture();
+    // Both clients read the list before either Session existed, so both ask for the first default name.
+    const made = await Promise.all([1, 2, 3].map(() => fixture.manager.create({ name: 'New chat', nameFromFirstMessage: true })));
+    expect(made.map(view => view.session.name)).toEqual(['New chat', 'New chat 2', 'New chat 3']);
+    expect(made.every(view => view.session.nameIsDefault)).toBe(true);
+    await expect(fixture.manager.create({ name: 'New chat' })).rejects.toThrow('already exists');
+
+    // An archived holder still gives its name up (D-764).
+    await fixture.manager.update({ sessionId: made[0].session.id }, { archived: true });
+    expect((await fixture.manager.create({ name: 'New chat', nameFromFirstMessage: true })).session.name).toBe('New chat');
+  });
+
   it('gives an archived Session\'s name to a new or renamed Session, renaming the archived one, and still refuses an active one\'s (D-764)', async () => {
     const fixture = createFixture();
     let old: Awaited<ReturnType<typeof fixture.manager.create>>;

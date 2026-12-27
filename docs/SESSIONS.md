@@ -79,8 +79,12 @@ comes back when you leave. **Esc** (on the page or in the sidebar), **Close** or
 going anywhere from the sidebar, Home included, leaves it; opened from a
 maximized sidebar, it gives the main area back. While it is open, the covered
 view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
-sidebar's and the app's keep working. A create keeps the page until it is done,
-and one you leave meanwhile finishes without moving you. Opened from Approvals,
+sidebar's and the app's keep working. A Session's create keeps the page until it
+is done, and a Pane is set up after the page closes. Either opens when it is
+ready if you are still where you left it; go anywhere else meanwhile, New
+included, and it waits in the sidebar without moving you. What Pane moves by
+itself (a Session or Pane archived elsewhere, a list still loading) leaves the
+page, its draft and its project as they are. Opened from Approvals,
 it leaves Approvals for the view and Session it was opened from, as going
 anywhere else does, and covers the whole main area.
 
