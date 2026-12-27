@@ -120,6 +120,11 @@ describe('a worker at its usage limit', () => {
     expect(status(terminalShowing(agent, screen))).toMatchObject({ state: 'usage-limit', detail: expect.stringMatching(/^You/u) });
   });
 
+  it('gives a wrapped notice whole, so its reset time is in the event', () => {
+    expect(usageLimitNotice(codexScreen('› add the search page', '', ...CODEX_NOTICE), 'codex')).toBe(CODEX_NOTICE.join(' ').slice(2));
+    expect(usageLimitNotice(CLAUDE_MENU, 'claude')).toBe('You\'ve hit your weekly limit · resets Dec 22 at 9pm (Europe/Berlin)');
+  });
+
   it('is a limit while Claude has a command running in the background, which reads as working', () => {
     const terminal = terminalShowing('claude', claudeScreen(CLAUDE_NOTICE));
     const working = { ...terminal, status: 'working' as const, detection: { ...terminal.detection!, visibleIdle: false, visibleWorking: true }, rests: true };

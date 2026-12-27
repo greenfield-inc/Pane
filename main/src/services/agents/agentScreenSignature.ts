@@ -366,11 +366,14 @@ const CLAUDE_LIMIT_MENU = /^\s*(?:❯\s*)?\d+\.\s+Stop and wait for limit to res
 export const USAGE_LIMIT_WORDS = /^(?:You['’]ve hit your (?:[\w'’-]+ )*limit|(?:You['’]re|The organization you['’]re using is|Your (?:organization|workspace) is) out of (?:usage credits|extra usage|credits)|You hit your spend cap)\b|^(?:(?:Claude (?:Code )?)?[Uu]sage|[Rr]ate) limit (?:reached|exceeded)(?=[.,!]|\s*·|$)/u;
 const CLAUDE_LIMIT_NOTICE = /^\s*⎿\s+(.*)$/u;
 const CODEX_LIMIT_NOTICE = /^■\s+(.*)$/u;
-/** Anything the agent or the person said after the notice: the notice is history then. A reply's lines are indented by two, a notice's own by five. */
-const CLAUDE_LATER = /^(?:⏺ (?!Automatic continue)|❯ \S| {2}[^\s⎿])/u;
+/** Anything the agent or the person said after the notice: the notice is history then. A reply's lines are indented by two, a notice's own by five. Claude opens its limit menu with a command of its own. */
+const CLAUDE_LATER = /^(?:⏺ (?!Automatic continue)|❯ (?!\/rate-limit-options)\S| {2}[^\s⎿])/u;
 const CODEX_LATER = /^• /u;
 /** Where a notice wrapped over several lines ends: a blank line, a rule, an input line, or Claude's hint under it. */
 const NOTICE_END = /^\s*(?:$|[─━▔]{4,}|[❯›⏺•⎿■]|\/[a-z])/u;
+
+/** Claude's limit menu is on the screen, waiting for a choice. */
+export const showsLimitMenu = (screenText: string): boolean => screenText.split(/\r?\n/u).some(line => CLAUDE_LIMIT_MENU.test(line));
 
 /** The vendor's own usage-limit notice when it is the last thing on the screen; undefined otherwise. */
 export function usageLimitNotice(screenText: string, agentType: CliAgentType | undefined): string | undefined {

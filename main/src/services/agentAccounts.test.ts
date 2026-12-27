@@ -10,7 +10,7 @@ import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHandleLike, type PtyH
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import { panelManager as panelManagerMock } from '../test/setup';
 import type { AppConfig } from '../types/config';
-import { accountEnv, accountFolder, accountShellPrefix, accountsLeftBehind, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount, signedOutAccount } from './agentAccounts';
+import { accountEnv, addedAccountReady, accountFolder, accountShellPrefix, accountsLeftBehind, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount, signedOutAccount } from './agentAccounts';
 import { ArchiveProcessTracker } from './archiveProcessTracker';
 import { AgentChatLauncher, type ChatAgentEnv } from './chatTabs/launch';
 import { ConfigManager } from './configManager';
@@ -218,6 +218,14 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
     saveSession({ id: 'signed-in', accounts: { claude: WORK } });
     expect(await signedOutAccount({ paneId: 'signed-in-internal', orchestrationSessionId: 'signed-in' }, 'claude')).toBeUndefined();
     expect(await signedOutAccount({ paneId: 'elsewhere' }, 'claude')).toBeUndefined();
+  });
+
+  it('says whether a Session\'s own account can take over, whatever the default login is', async () => {
+    saveSession({ id: 'launch', accounts: { claude: SIDE } });
+    expect(await addedAccountReady({ paneId: 'launch-internal', orchestrationSessionId: 'launch' }, 'claude')).toBe(false);
+    saveSession({ id: 'signed-in', accounts: { claude: WORK } });
+    expect(await addedAccountReady({ paneId: 'signed-in-internal', orchestrationSessionId: 'signed-in' }, 'claude')).toBe(true);
+    expect(await addedAccountReady({ paneId: 'elsewhere' }, 'claude')).toBeUndefined();
   });
 
   describe('another tab in the Session\'s own Pane', () => {

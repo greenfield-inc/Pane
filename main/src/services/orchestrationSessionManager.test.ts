@@ -28,9 +28,11 @@ import type {
   OrchestrationLink,
   OrchestrationSessionCreateInput,
   OrchestrationSessionRecord,
+  SessionUsageLimit,
   OrchestrationSessionStoreData,
   OrchestrationSessionUpdateInput,
 } from '../../../shared/types/orchestrationSession';
+import type { AccountChoices } from '../../../shared/types/agentAccounts';
 import { LEGACY_ORCHESTRATION_SESSION_ID, SESSION_LIST_SUMMARY } from '../../../shared/types/orchestrationSession';
 import { getPaneChatPanelId, PANE_CHAT_SESSION_ID, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
@@ -2029,6 +2031,22 @@ describe('OrchestrationSessionManager', () => {
     const fixture = createFixture();
     const created = await fixture.manager.create({ name: 'On work', agent: 'claude', accounts: { claude: 'claude/work' } });
     expect((await fixture.manager.get({ sessionId: created.session.id })).accounts).toEqual({ claude: 'claude/work' });
+  });
+
+  it('drops an agent\'s usage limit when the Session moves to another of its accounts, but keeps a switch-back', async () => {
+    const fixture = createFixture();
+    const { session } = await fixture.manager.create({ name: 'On work', agent: 'claude' });
+    const pending = { agent: 'claude' as const, panelId: 'c', detectedAt: 100, pending: true };
+    const other = { agent: 'codex' as const, panelId: 'x', detectedAt: 100 };
+    const switchBack = { ...pending, pending: false, previous: 'team/lead', fallback: 'pane/codex' };
+    const limitsAfter = async (usageLimits: SessionUsageLimit[], accounts: AccountChoices) => {
+      const data = fixture.store.read();
+      await fixture.store.save({ ...data, sessions: data.sessions.map(record => record.id === session.id ? { ...record, accounts: undefined, usageLimits } : record) });
+      return (await fixture.manager.update({ sessionId: session.id }, { accounts })).usageLimits;
+    };
+    expect(await limitsAfter([pending, other], { claude: 'claude/work' })).toEqual([other]);
+    expect(await limitsAfter([pending, other], {})).toEqual([pending, other]);
+    expect(await limitsAfter([switchBack], { claude: 'claude/work' })).toEqual([switchBack]);
   });
 
   it('reopens WSL Sessions with Linux paths, native commands, and durable distro choice', async () => {

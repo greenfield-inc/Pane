@@ -1,5 +1,6 @@
 import type { SessionUsageLimit } from '../../../../shared/types/orchestrationSession';
-import { USAGE_LIMIT_WORDS, usageLimitNotice } from '../agents/agentScreenSignature';
+import { agentAccountVendor } from '../../../../shared/types/agentAccounts';
+import { showsLimitMenu, USAGE_LIMIT_WORDS, usageLimitNotice } from '../agents/agentScreenSignature';
 import { isKnownZone, zonedInstant, zonedParts } from '../todos/snoozeClock';
 
 function resetTime(value: string, now: number): number | undefined {
@@ -79,10 +80,9 @@ export function sessionLimit(output: LimitEvidence, now: number): Pick<SessionUs
     const reply = replyLimit(output.turnText, now);
     return reply && { ...reply, advisory: true };
   }
-  if (output.agent !== 'claude' && output.agent !== 'codex') return undefined;
-  const notice = usageLimitNotice(output.screen, output.agent);
+  const notice = usageLimitNotice(output.screen, agentAccountVendor(output.agent));
   if (!notice) return undefined;
   const resetAt = resetOf(notice, now);
-  // A notice alone can be pasted or printed by a tool. Only Claude's live limit menu confirms it.
-  return output.agent === 'claude' && output.blocked ? { resetAt } : { resetAt, advisory: true };
+  // A notice alone can be pasted or printed by a tool. Only a live limit menu confirms it.
+  return output.blocked && showsLimitMenu(output.screen) ? { resetAt } : { resetAt, advisory: true };
 }
