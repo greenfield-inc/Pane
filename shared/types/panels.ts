@@ -65,6 +65,8 @@ export interface TerminalAgentReport {
   questions?: NotifySubQuestion[];
   /** A blocked report's small text (`--headline`, `--subhead`, or needs_you.compact), as notify takes it. */
   compact?: NotifyCompact;
+  /** A done report's `--keep`: why what the tab still runs (a dev server, a simulator) was left running. */
+  keep?: string;
   /** A blocked report's `--act-in`: the tab of the worker's Pane the person must act in, and its title then. */
   actIn?: { panel: string; label: string };
   /** To-dos (D-408): `--todo T-14`, the to-do the report (and its question) is about. */
@@ -220,6 +222,8 @@ export function accountSignInOf(panel: Pick<ToolPanel, 'type' | 'state'>): Accou
 }
 
 export interface TerminalPanelState {
+  /** Wait for this Session's first snapshot before starting the terminal. */
+  pendingSnapshotSessionId?: string;
   // Basic state (implemented in Phase 1-2)
   isInitialized?: boolean;       // Whether PTY process has been started
   cwd?: string;                  // Current working directory

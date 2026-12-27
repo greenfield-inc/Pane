@@ -71,7 +71,7 @@ interface ProjectSessionListProps {
   remoteDesktopTooltip?: string;
 }
 
-export function ProjectSessionList({
+export const ProjectSessionList = memo(function ProjectSessionList({
   projects,
   onProjectsChange,
   onProjectsRefresh,
@@ -715,7 +715,7 @@ export function ProjectSessionList({
       )}
     </>
   );
-}
+});
 
 // --- Approvals nav entry ---
 

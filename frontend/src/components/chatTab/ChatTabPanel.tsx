@@ -1,7 +1,7 @@
 import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import {
-  AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive,
+  AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive, type ThreadMessage,
   useAuiState, useExternalStoreRuntime, useThreadViewport, useThreadViewportStore,
 } from '@assistant-ui/react';
 import { ArrowDown, ArrowRightToLine, ArrowUp, ListPlus, Paperclip, Square } from 'lucide-react';
@@ -12,7 +12,6 @@ import { rejectOption } from '../../../../shared/chatTabPermissions';
 import { chatTabViewer, firstPaintWindow, type ChatTabViewer } from '../../../../shared/chatTabViewer';
 import { switchMark } from '../../../../shared/switchMarks';
 import { useSessionShow } from '../../contexts/SessionShowContext';
-import { toAssistantMessage } from '../agentChat/convertMessage';
 import type { ActiveMachine } from '../../stores/activeMachineStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { ChatProblem } from './ChatProblem';
@@ -121,33 +120,34 @@ function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObjec
     const root = rootRef.current;
     const footer = footerRef.current;
     if (!root || !footer) return;
-    const measure = () => {
-      root.style.setProperty('--chat-dock-height', `${footer.offsetHeight}px`);
-      root.style.setProperty('--chat-height', `${root.clientHeight}px`);
-    };
-    measure();
+    // Reserve the dock before useTurnWindow restores the last line. The first
+    // ResizeObserver delivery comes after that scroll position has been chosen.
+    root.style.setProperty('--chat-dock-height', `${footer.offsetHeight}px`);
     const observer = new ResizeObserver(entries => {
-      measure();
-      // Measure the footer because switching layouts changes the row's own width (D-118).
-      const dock = entries.find(entry => entry.target === footer);
-      if (dock) setPhone(dock.contentRect.width < 480);
+      for (const entry of entries) {
+        const dock = entry.target === footer;
+        root.style.setProperty(dock ? '--chat-dock-height' : '--chat-height', `${entry.borderBoxSize[0].blockSize}px`);
+        // Measure the footer because switching layouts changes the row's own width (D-118).
+        if (dock) setPhone(entry.contentRect.width < 480);
+      }
     });
     observer.observe(root);
-    observer.observe(footer);
+    observer.observe(footer, { box: 'border-box' });
     return () => observer.disconnect();
   }, [rootRef, footerRef]);
   return phone;
 }
 
 /**
- * The input fits its height to its text only when it renders or the window resizes, so a draft
- * also renders again when the chat itself gets narrower or wider (a side panel, a split).
+ * Where the browser doesn't size the input (`GROWING_INPUT`), it fits its height to its text only when it
+ * renders or the window resizes, so a draft also renders again when the chat gets narrower or wider (a side
+ * panel, a split).
  */
 function useDraftRefit(inputRef: RefObject<HTMLTextAreaElement | null>) {
   const [, refit] = useState(0);
   useEffect(() => {
     const input = inputRef.current;
-    if (!input) return;
+    if (!input || GROWING_INPUT) return;
     let width = input.clientWidth;
     const observer = new ResizeObserver(() => {
       if (input.clientWidth === width) return;
@@ -217,7 +217,7 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
     }
   }, []);
   const previous = useRef({ start, length });
-  /** The row just placed, held there for about 10 frames: assistant-ui sees the same prepend a commit later and moves the scroll by the height change, which is wrong when the window also trimmed its newest end. */
+  /** Hold the restored row while the newly paged turns settle. A gesture releases it. */
   const held = useRef<{ id: string; offset: number; frames: number } | undefined>(undefined);
   const hold = useCallback(() => {
     const element = viewport.current;
@@ -272,7 +272,7 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
       for (const gesture of ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const) element.removeEventListener(gesture, release);
     };
   }, [viewport, hold, record, start, length]);
-  return record;
+  return { record, recordImmediate };
 }
 
 /** Where a fresh conversation started after /clear: "Cleared · 2:04 PM". */
@@ -334,9 +334,15 @@ export interface ChatTabPanelProps {
 
 /** Input that arrives whole: pasted or dropped text opens no menu. */
 const PASTE_INPUTS: ReadonlySet<string> = new Set(['insertFromPaste', 'insertFromDrop', 'insertFromYank']);
+/**
+ * The message box where the browser grows it with its text (`field-sizing` in agentChat.css). Elsewhere
+ * assistant-ui's own box measures a hidden copy of the text, which lays the page out on every render.
+ */
+const GROWING_INPUT = globalThis.CSS?.supports?.('field-sizing', 'content') ? <textarea /> : undefined;
 
 /** A chat tab: one agent conversation over ACP, with no terminal (D-20). */
 const NO_ACTIONS: ChatTurnActions = {};
+const NO_MESSAGES: ThreadMessage[] = [];
 /** How long after the handover an Enter pressed before the chat loaded may still send. */
 const LAUNCH_SEND_MS = 5_000;
 const NO_RENDERING: ChatRendering = {};
@@ -391,8 +397,10 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const viewportRef = useRef<HTMLDivElement>(null);
   // ⌘F searches the whole loaded conversation and the cards docked under it (approvals, questions).
   const findRootRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const phone = useDockSize(findRootRef, footerRef);
   useSurfaceFind(panelId, findRootRef);
-  const recordAnchor = useWindowAnchor(viewportRef, snapshot.transcript?.start, messages.length, !!snapshot.hasNewer);
+  const { record: recordAnchor, recordImmediate } = useWindowAnchor(viewportRef, snapshot.transcript?.start, messages.length, !!snapshot.hasNewer);
   const onViewportScroll = () => {
     recordAnchor();
     const element = viewportRef.current;
@@ -421,6 +429,11 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   }, []);
   const findOpen = useFindBarOpen(panelId);
   const turnWindow = useTurnWindow({ chatId: panelId, turns, viewportRef, listRef, all: findOpen, follows: !snapshot.hasNewer && !paged });
+  // A reopen can prepend older messages to the cached tail before the first
+  // scroll event. Capture the restored row while it is still in place.
+  useLayoutEffect(() => {
+    if (turnWindow.restoredAway) recordImmediate();
+  }, [turnWindow.restoredAway, recordImmediate]);
   const waiting = useMemo(() => waitingToolIds(view?.permissions, view?.questions), [view?.permissions, view?.questions]);
   // T-105: messages this tab sent and received (M-n), for their senders, state and replies.
   // Read far enough back to cover the oldest turn loaded, which moves when the reader pages back.
@@ -483,8 +496,6 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const composerRow = useMemo(() => arrangeComposerControls(view?.controls ?? []), [view?.controls]);
   const openMode = useRef<() => void>(null);
   const settingsLocked = disabled || view?.status !== 'idle' || !!view.permissions.length;
-  const footerRef = useRef<HTMLDivElement>(null);
-  const phone = useDockSize(findRootRef, footerRef);
 
   const isPending = (request: ChatTabSend) => viewer.snapshot().pendingDelivery?.operationId === request.operationId;
   /** True when the host took the message. */
@@ -532,7 +543,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // A restored file not back in the box yet would be left out of the message.
   const sendDisabled = disabled || !!snapshot.pendingDelivery || copying > 0 || (keptDraft.filesDue && !!attachments);
   const runtime = useExternalStoreRuntime({
-    messages, convertMessage: toAssistantMessage,
+    // ChatTurnView renders the transcript. The composer and viewport need no second
+    // message tree for assistant-ui to reconcile on every streaming update.
+    messages: NO_MESSAGES,
     // The host queues a message sent while the agent works, so the composer never locks
     // for a running turn; Stop is Pane's own button below.
     isRunning: false,
@@ -913,6 +926,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           </button>}
           {view?.clearedAt && (snapshot.transcript?.start ?? 0) === 0 && <ClearedDivider at={view.clearedAt} />}
           {notRunning && <p role="status" className="chat-notice">This chat isn’t running. Its messages show here once its owner opens it.</p>}
+          {view?.openingMessage && !messages.length && (
+            <div className="chat-user-row"><div className="chat-user whitespace-pre-wrap">{view.openingMessage}</div></div>
+          )}
           {!snapshot.transcript && !view?.problem && (view?.status === 'starting' || !view) && <p role="status" className="chat-notice">Starting {agentName}…</p>}
           <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !!view && view.status !== 'starting' && !notRunning} skeleton={<TurnsSkeleton />}>
             <ChatBlocksContext.Provider value={blocks}><ChatReferencesContext.Provider value={references}><AgentMessagesContext.Provider value={agentMessages}>
@@ -964,7 +980,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
-          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || dictation.sending || watchOnly !== undefined} aria-label={`Message ${agentName}`}
+          <ComposerPrimitive.Input ref={inputRef} render={GROWING_INPUT} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || dictation.sending || watchOnly !== undefined} aria-label={`Message ${agentName}`}
             aria-description={suggestion ? `Press Tab or Right Arrow to use this suggestion, or Escape to dismiss it. ${suggestion}` : undefined}
             placeholder={dictationPlaceholder(dictation.phase) ?? (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
             addAttachmentOnPaste={false} onPaste={upload.onPaste}

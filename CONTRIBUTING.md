@@ -77,12 +77,12 @@ app:
   `daemon.endpoint.path`. Never `rm` a `/tmp/pane-daemon-*` glob: it also takes
   the installed Pane's socket, and the local `runpane` CLI and `pane` MCP
   server fail with ENOENT until Pane re-creates it (within 5 s).
-- **Analytics** are on by default in a fresh data directory. To keep a QA
-  instance quiet, write `analytics.enabled: false` to its `config.json` before
+- **Analytics** are off in an unpackaged build and wherever `CI` is set. A
+  packaged build sends them by default, also in a fresh data directory. To keep
+  a packaged QA instance quiet, write `analytics.enabled: false` to its `config.json` before
   the first launch, or launch it with `RUNPANE_TELEMETRY_DISABLED=1`; either
   stops all analytics, error reports and the heartbeat. Instances with their
-  own `PANE_DIR` or `--pane-dir`, and unpackaged builds, send no install
-  heartbeat.
+  own `PANE_DIR` or `--pane-dir` send no install heartbeat.
 - **Pane data** (`sessions.db`, `config.json`, skills): a dev (unpackaged)
   build with neither `PANE_DIR` nor `--pane-dir` uses `~/.pane_dev`, never the
   installed app's `~/.pane`, and says so at startup. `~/.pane_dev` lasts across
@@ -413,7 +413,12 @@ happened, why, what changed, and what to do next.
 CI runs typecheck, lint, a markdown link check, unit tests on Linux and
 Windows, and the Playwright smoke suite. CI retries nothing: a test, link
 check or download that fails once fails the run. A flaky test is a bug to fix
-in its own PR. React Doctor also comments on new React
+in its own PR. `Repeat Changed Tests` runs the test files your PR adds or
+changes 10 times (fewer when 10 would take over 12 minutes; the job summary
+says how many), so a new flaky test fails on your PR. It leaves out specs that
+launch Electron. To run it on your branch's commits:
+`REPEAT_BASE=origin/main node scripts/repeat-changed-tests.mjs unit` (or
+`browser`). React Doctor also comments on new React
 findings in `frontend/`; it is advisory. To see its findings before you push:
 
 ```bash

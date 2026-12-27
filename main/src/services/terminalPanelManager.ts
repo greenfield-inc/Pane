@@ -2461,6 +2461,18 @@ export class TerminalPanelManager extends EventEmitter {
       return;
     }
 
+    const waiting = terminalCustomState(panel.state).pendingSnapshotSessionId;
+    if (waiting) {
+      const snapshot = await panelManager.initialSnapshot(waiting);
+      const current = panelManager.getPanel(panel.id);
+      if (!current) return;
+      const customState = { ...terminalCustomState(current.state), pendingSnapshotSessionId: undefined, agentFarmSnapshot: snapshot };
+      await panelManager.updatePanel(panel.id, { state: { ...current.state, customState } });
+      if (terminalCustomState(current.state).agentFarmSnapshot !== snapshot) {
+        throw new PaneError('AGENT_FARM_SNAPSHOT_FAILED', 'Pane could not save the snapshot on this terminal.', 'Check free disk space and retry.');
+      }
+      panel = current;
+    }
     const sessionState = terminalCustomState(panel.state);
     const unsentOneTimePrompt = !sessionState.initialInputSentAt
       && sessionState.initialInput?.startsWith(PANE_ONE_TIME_PROMPT_OPENING) === true;

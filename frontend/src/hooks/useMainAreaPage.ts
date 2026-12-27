@@ -5,6 +5,7 @@ import { coverWorkspace } from '../stores/hotkeyStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useSessionStore } from '../stores/sessionStore';
+import { notePageOpened, personPlace } from '../utils/personPlace';
 
 /** Sidebar rows (by `data-sidebar-key`) that open something in the main area, so leave the page. */
 const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|profile:|(profiles|todos|approvals|mission-control)$)/;
@@ -53,12 +54,13 @@ interface LeaveMainAreaPage {
   onClose: () => void;
   /** A menu or a field on the page takes Esc for now. */
   escapeBlocked?: boolean;
-  /** Keeps the page while its own work moves the view underneath. */
-  staysOpen?: () => boolean;
   onApprovalsLeft?: () => void;
 }
 
-/** Closes a page over the main area when you go anywhere else, or on Esc from the sidebar. */
+/**
+ * Closes a page over the main area when you go anywhere else, or on Esc from the sidebar. What the
+ * app moves underneath by itself (see `personPlace`) leaves it, and its draft, as they are.
+ */
 export function useLeaveMainAreaPage(options: LeaveMainAreaPage): void {
   // Callers hand new functions each render; the listeners below keep the latest.
   const latest = useRef(options);
@@ -66,11 +68,8 @@ export function useLeaveMainAreaPage(options: LeaveMainAreaPage): void {
 
   // The page covers whatever the main area showed; going anywhere else from the sidebar leaves it.
   useEffect(() => {
-    const where = () => {
-      const navigation = useNavigationStore.getState();
-      return [navigation.activeView, navigation.activeProjectId, useSessionStore.getState().activeSessionId, useOrchestrationSessionStore.getState().selectedSessionId].join('|');
-    };
-    let opened = where();
+    notePageOpened();
+    let opened = personPlace();
     // A page leaves Approvals, as going anywhere else does, rather than opening beside its queue (T-63
     // build 17, item 1). The page stays while the view and Pane Approvals was opened from come back.
     let leavingApprovals = useNavigationStore.getState().activeView === 'notify';
@@ -79,15 +78,15 @@ export function useLeaveMainAreaPage(options: LeaveMainAreaPage): void {
       void leaveApprovalsFor({ restorePlace: false }).catch(() => undefined).finally(() => {
         leavingApprovals = false;
         if (!live) return;
-        opened = where();
+        opened = personPlace();
         latest.current.onApprovalsLeft?.();
       });
     }
     const leaveOnMove = () => {
-      if (latest.current.staysOpen?.() || leavingApprovals) { opened = where(); return; }
-      if (where() === opened) return;
+      if (leavingApprovals) { opened = personPlace(); return; }
+      if (personPlace() === opened) return;
       // A page that asks before it closes may stay: it is asked once for each move.
-      opened = where();
+      opened = personPlace();
       latest.current.onClose();
     };
     const unsubscribe = [useNavigationStore.subscribe(leaveOnMove), useSessionStore.subscribe(leaveOnMove), useOrchestrationSessionStore.subscribe(leaveOnMove)];

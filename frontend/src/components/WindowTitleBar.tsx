@@ -41,6 +41,8 @@ const MAC_CONTROLS_RIGHT: CSSProperties = { right: GUTTER };
 const OVERLAY_CONTROLS_RIGHT: CSSProperties = {
   right: `calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%) + ${GUTTER}px)`,
 };
+/** Padding never over half the bar: two wider than the window would stretch the bar past its edge, controls and all. */
+const pad = (px: number) => `min(${px}px, 50%)`;
 // SAFETY: Electron supports WebkitAppRegion although React's CSSProperties omits it.
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as CSSProperties;
 // An rtl line box overflows at its left edge, so the ellipsis lands on the head
@@ -208,8 +210,8 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
   // On macOS the name stays centered on the window, so both sides clear the wider of the two.
   const macInset = clearance ? Math.max(MAC_INSET, clearance.left, clearance.right) : MAC_INSET;
   const clearanceStyle: CSSProperties | null = !clearance ? null
-    : isMac() ? { paddingLeft: macInset, paddingRight: macInset }
-      : { paddingLeft: clearance.left, paddingRight: clearance.right };
+    : isMac() ? { paddingLeft: pad(macInset), paddingRight: pad(macInset) }
+      : { paddingLeft: pad(clearance.left), paddingRight: pad(clearance.right) };
 
   return (
     <div

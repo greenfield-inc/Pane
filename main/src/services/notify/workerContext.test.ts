@@ -139,7 +139,7 @@ describe("a worker's card as runpane report posts it", () => {
 
 describe("a worker's .html --summary-file", () => {
   it('is its Explainer page, never its subtitle', () => {
-    const card = workerCard('<!doctype html><html><body><h1>Q-80</h1></body></html>', 'Q-80: Sign in to gcloud?', { summaryPath: '/w/Q-80-summary.html' });
+    const card = workerCard('<!doctype html><html><body><h1>Q-80</h1></body></html>', 'Q-80: Rebuild the staging index?', { summaryPath: '/w/Q-80-summary.html' });
     expect(card.context).toBeUndefined();
   });
 });

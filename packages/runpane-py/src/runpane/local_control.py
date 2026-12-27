@@ -1534,6 +1534,9 @@ def run_report(parsed: Any, env: Optional[Dict[str, str]] = None) -> int:
         **optional_value("summaryPath", summary_path),
         **optional_value("question", parsed.question),
         **(options or {}),
+        # A done report is checked for what its tab still runs: the pid tells Pane which processes are this command's.
+        **(optional_value("keep", parsed.report_keep) if parsed.report_state == "done" else {}),
+        **({"callerPid": os.getpid()} if parsed.report_state == "done" else {}),
         **optional_value("todo", parsed.todo),
     }
     result = invoke_daemon("runpane:report", [request], pane_dir=parsed.pane_dir)

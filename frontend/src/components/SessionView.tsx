@@ -1078,6 +1078,10 @@ export const SessionView = memo(() => {
   const handlePanelCreate = useCallback(
     async (type: ToolPanelType, options?: PanelCreateOptions) => {
       if (!activeSession || isReadOnlyHost()) return;
+      if (activeSession.archived) {
+        showActionError('No tab was opened', 'This Pane is archived. Restore it from the archive icon at the bottom of the sidebar first.');
+        return;
+      }
       const sid = activeSession.id;
 
       // For terminal panels with initialCommand (e.g., Terminal (Claude))
@@ -1301,6 +1305,8 @@ export const SessionView = memo(() => {
   // shortcut beside it) from a running tool, instead of a placeholder.
   const emptyStage = useMemo(() => readOnly ? (
     <div className="flex h-full flex-1 items-center justify-center text-sm text-text-tertiary">This Pane has no terminal or chat tab to watch.</div>
+  ) : activeSession?.archived ? (
+    <div className="flex h-full flex-1 items-center justify-center p-6 text-center text-sm text-text-tertiary">This Pane is archived. To work in it again, restore it from the archive icon at the bottom of the sidebar.</div>
   ) : (
     <div className="flex h-full flex-1 items-center justify-center">
       <div className="w-64">
@@ -1337,7 +1343,8 @@ export const SessionView = memo(() => {
           <button
             key={item.key}
             type="button"
-            onClick={item.onClick}
+            // A double click opens one tab: these buttons stay until the first click's tab is made.
+            onClick={event => { if (event.detail < 2) void item.onClick(); }}
             className="flex h-7 w-full items-center gap-2 rounded px-2 text-left text-[13px] text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
           >
             <span className="flex-shrink-0 text-text-tertiary">{item.icon}</span>
@@ -1648,7 +1655,7 @@ export const SessionView = memo(() => {
   const hasTriedCreatingTerminal = useRef(false);
   useEffect(() => {
     // Any terminal or chat tab counts, so an agent-only pane gains no shell.
-    if (!ownsPanelLoad || panelLoad?.error || !activeSession?.id || sessionPanels.some(p => p.type === 'terminal' || p.type === 'chat') || hasTriedCreatingTerminal.current) return;
+    if (!ownsPanelLoad || panelLoad?.error || !activeSession?.id || activeSession.archived || sessionPanels.some(p => p.type === 'terminal' || p.type === 'chat') || hasTriedCreatingTerminal.current) return;
     // Only attempt once per session to avoid loops
     hasTriedCreatingTerminal.current = true;
 
@@ -1667,7 +1674,7 @@ export const SessionView = memo(() => {
         console.error('[SessionView] Failed to auto-create terminal panel:', err);
       });
     });
-  }, [activeSession?.id, ownsPanelLoad, panelLoad?.error, sessionPanels, addPanel]);
+  }, [activeSession?.id, activeSession?.archived, ownsPanelLoad, panelLoad?.error, sessionPanels, addPanel]);
 
   // Reset the flag when session changes
   useEffect(() => {

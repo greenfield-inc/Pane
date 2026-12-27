@@ -1330,9 +1330,14 @@ async function iosMemory(udid: string, simslim: string | undefined): Promise<num
       if (measured) return measured.bytes;
     } catch { /* fall through */ }
   }
+  return deviceMemory(udid);
+}
+
+/** Bytes held by the processes that name a device: a simulator's udid or an emulator's AVD. 0 when `ps` can't say. */
+export async function deviceMemory(id: string): Promise<number> {
   try {
     const { stdout } = await execFileAsync('ps', ['-axo', 'rss=,command=']);
-    return stdout.split('\n').filter(line => line.includes(udid)).reduce((sum, line) => sum + (Number(line.trim().split(/\s+/)[0]) || 0) * 1024, 0);
+    return stdout.split('\n').filter(line => line.includes(id)).reduce((sum, line) => sum + (Number(line.trim().split(/\s+/)[0]) || 0) * 1024, 0);
   } catch {
     return 0;
   }

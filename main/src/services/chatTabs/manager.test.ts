@@ -728,6 +728,40 @@ describe('chat tab manager', () => {
     await manager.cancel('p1').catch(() => undefined);
   });
 
+  it('shows the opening message while waiting for a frozen launch, ahead of any follow-up', async () => {
+    let finish!: (folder: string) => void;
+    const copy = new Promise<string>(resolve => { finish = resolve; });
+    const { manager, store, directory, launcher } = harness(undefined, {}, undefined, { initialSnapshot: () => copy });
+    const resolve = vi.spyOn(launcher, 'resolve');
+    store.add('p1', { ...newTab(directory), launch: { kind: 'profile', profile: 'pane/claude' },
+      pendingSnapshotSessionId: 's1', initialInput: newSessionFirstMessagePrompt('First') });
+    const starting = manager.ensure('p1');
+    expect(manager.view('p1')).toMatchObject({ status: 'starting', openingMessage: 'First' });
+    manager.send('p1', { operationId: 'follow-up', text: 'Second' });
+    expect(resolve).not.toHaveBeenCalled();
+    finish('/frozen');
+    await starting;
+    expect(resolve).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      agentFarmSnapshot: '/frozen', launch: { kind: 'profile', profile: 'pane/claude', snapshot: '/frozen' },
+    }));
+    await expect.poll(() => userTexts(manager.view('p1'))).toEqual(['First', 'Second']);
+    expect(manager.view('p1').openingMessage).toBeUndefined();
+  });
+
+  it('ignores a snapshot failure after the Session closed', async () => {
+    let fail!: (reason: Error) => void;
+    const copy = new Promise<string>((_, reject) => { fail = reject; });
+    const { manager, store, directory, launcher } = harness(undefined, {}, undefined, { initialSnapshot: () => copy, stopTimeoutMs: 1 });
+    const resolve = vi.spyOn(launcher, 'resolve');
+    store.add('p1', { ...newTab(directory), pendingSnapshotSessionId: 's1' });
+    const starting = manager.ensure('p1');
+    await manager.stopSession('pane-1', async () => store.remove('p1'));
+    fail(new Error('Session folder removed'));
+    await starting;
+    expect(resolve).not.toHaveBeenCalled();
+    expect(store.state('p1')).toBeUndefined();
+  });
+
   it('sends a New Session first message as only what the person typed, so their bubble shows just that (T-118)', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', { ...newTab(directory), initialInput: newSessionFirstMessagePrompt('How are you doing?') });
@@ -1266,8 +1300,9 @@ describe('chat tab manager', () => {
     expect(replyText(view)).toBe('You said: waiting');
     expect(view.controls.find(control => control.id === 'model')?.currentValue).toBe('fast');
     // The new session was created, not loaded: the agent never saw the old messages in it.
-    const saved = JSON.parse(readFileSync(path.join(directory, 'agent', `${after.acpSessionId}.json`), 'utf8'));
-    expect(JSON.stringify(saved.updates)).not.toContain('opening');
+    const saved = readFileSync(path.join(directory, 'agent', `${after.acpSessionId}.updates.jsonl`), 'utf8');
+    expect(saved).toContain('waiting');
+    expect(saved).not.toContain('opening');
   });
 
   it('never starts the agent of an Autopilot chat tab left from before Autopilot was removed (D-770)', async () => {

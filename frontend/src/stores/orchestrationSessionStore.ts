@@ -37,6 +37,11 @@ interface OrchestrationSessionState {
    * Session layout may override.
    */
   selectionRevision: number;
+  /**
+   * Counts the Sessions the person went to (a click, a link, the cursor settling), never a select
+   * the app made itself or a create's own: how a page or a create under way tells you moved on.
+   */
+  personSelections: number;
   selectionVisits: Record<string, number>;
   /** Bumps on every host switch, so host-scoped UI state (such as a pending Undo) can tell hosts apart. */
   hostRevision: number;
@@ -89,7 +94,12 @@ interface OrchestrationSessionState {
   select: (selector: OrchestrationSessionSelector, options?: { automatic?: boolean }) => Promise<void>;
   /** The host switch's restore ended: a landing it took stays held one more second, then lets go. */
   settleLanding: () => void;
-  create: (input: OrchestrationSessionCreateInput) => Promise<OrchestrationSessionView<Session>>;
+  /**
+   * Creates a Session, lists it and selects it as a click on its row would. It is only listed when
+   * you went to another Session or started a newer one meanwhile, or when `opens` (asked once it
+   * exists) says no.
+   */
+  create: (input: OrchestrationSessionCreateInput, options?: { opens?: () => boolean }) => Promise<OrchestrationSessionView<Session>>;
   update: (selector: OrchestrationSessionSelector, input: OrchestrationSessionUpdateInput) => Promise<OrchestrationSessionRecord>;
   /** Switch profile (T-63); the record comes back at once, the agent restarts after its reply. */
   switchProfile: (sessionId: string, request: OrchestrationSessionProfileSwitchRequest) => Promise<OrchestrationSessionProfileSwitch>;
@@ -105,6 +115,7 @@ interface OrchestrationSessionState {
 let loadPromise: Promise<void> | null = null;
 let loadSequence = 0;
 let operationGeneration = 0;
+let createSequence = 0;
 let refreshSequence = 0;
 /** The newest refresh shown. One that started before it is out of date; a later one replaces it. */
 let shownRefresh = 0;
@@ -198,20 +209,32 @@ function landedState(state: OrchestrationSessionState, { sessionId, quiet }: { s
     selectedSessionId: sessionId,
     quietSessionId: quiet ? sessionId : undefined,
     selectionRevision: state.selectionRevision + 1,
+    personSelections: state.personSelections + 1,
     selectionVisits: { ...state.selectionVisits, [sessionId]: (state.selectionVisits[sessionId] ?? 0) + 1 },
     selectionError: null,
   };
+}
+
+/** A host's list is all new objects. A Session that did not change keeps its old one, so nothing that shows it renders again. */
+function keepUnchanged(shown: OrchestrationSessionSummary[], listed: OrchestrationSessionSummary[]): OrchestrationSessionSummary[] {
+  const byId = new Map(shown.map(session => [session.id, session]));
+  const sessions = listed.map(session => {
+    const old = byId.get(session.id);
+    return old && JSON.stringify(old) === JSON.stringify(session) ? old : session;
+  });
+  return sessions.length === shown.length && sessions.every((session, index) => session === shown[index]) ? shown : sessions;
 }
 
 function applyList(data: OrchestrationSessionListResult<OrchestrationSessionSummary>, ownSelectionId?: string): void {
   listsApplied += 1;
   useOrchestrationSessionStore.setState((state) => {
     const landed = takeLanding(data.sessions);
-    if (landed) return { sessions: data.sessions, availability: 'ready', error: null, ...landedState(state, landed) };
+    const sessions = keepUnchanged(state.sessions, data.sessions);
+    if (landed) return { sessions, availability: 'ready', error: null, ...landedState(state, landed) };
     const selectedSessionId = activeSessionIdFromList(data.sessions, ownSelectionId)
       ?? activeSessionIdFromList(data.sessions, data.selectedSessionId);
     return {
-      sessions: data.sessions,
+      sessions,
       selectedSessionId,
       selectionRevision: revisionAfter(state, selectedSessionId),
       availability: 'ready',
@@ -227,6 +250,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
   error: null,
   selectionError: null,
   selectionRevision: 0,
+  personSelections: 0,
   selectionVisits: {},
   hostRevision: 0,
   cursorSessionId: undefined,
@@ -281,7 +305,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     const resume = options?.resume !== false;
     const listsBefore = listsApplied;
     // What the cursor showed becomes the selection in the same render: the tile keeps it.
-    set(state => ({ selectedSessionId: intended.id, cursorSessionId: undefined, quietSessionId: resume ? undefined : intended.id, selectionRevision: state.selectionRevision + 1, availability: 'ready', error: null, selectionError: null }));
+    set(state => ({ selectedSessionId: intended.id, cursorSessionId: undefined, quietSessionId: resume ? undefined : intended.id, selectionRevision: state.selectionRevision + 1, personSelections: state.personSelections + 1, availability: 'ready', error: null, selectionError: null }));
     try {
       const result = await openSessionView({ sessionId: intended.id, internalSessionId: intended.internalSessionId, hostId }, { select: true, resume });
       // `resume: false` leaves it to main (#1777 review F-2). The chat stops being quiet only when main
@@ -355,7 +379,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
       if (!outOfDate) shownRefresh = sequence;
       listsApplied += 1;
       set((state) => {
-        const sessions = outOfDate ? state.sessions : data.sessions;
+        const sessions = outOfDate ? state.sessions : keepUnchanged(state.sessions, data.sessions);
         const landed = takeLanding(sessions);
         if (landed) return { sessions, availability: state.availability === 'idle' ? 'ready' : state.availability, error: null, ...landedState(state, landed) };
         // Adopting starts from this desktop's own choice and falls back to the
@@ -414,7 +438,8 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     }
     const generation = ++operationGeneration;
     pendingSelectionGeneration = generation;
-    set({ selectionRevision: get().selectionRevision + 1, selectionError: null, cursorSessionId: undefined, quietSessionId: undefined });
+    set(state => ({ selectionRevision: state.selectionRevision + 1, personSelections: state.personSelections + (options?.automatic ? 0 : 1),
+      selectionError: null, cursorSessionId: undefined, quietSessionId: undefined }));
     const intended = get().sessions.find(session => session.id === selector.sessionId || session.name === selector.name);
     if (intended && !isArchivedOrchestrationSession(intended)) {
       set(state => ({ selectedSessionId: intended.id, availability: 'ready', error: null, selectionError: null,
@@ -438,20 +463,32 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     }
   },
 
-  create: async (input) => {
+  create: async (input, options) => {
     const orchestrationApi = getOrchestrationApi();
     if (!orchestrationApi) throw new Error('Sessions are unavailable in this Pane runtime');
-    const generation = ++operationGeneration;
+    const sequence = ++createSequence;
+    const { hostRevision, personSelections } = get();
     // New in a chosen group starts the Session inside it, so its agent reads the group's instructions from its first start.
     const groupId = input.groupId ?? chosenGroupIdNow() ?? undefined;
     const view = ensureSuccess(await API.orchestrationSessions.create(groupId ? { ...input, groupId } : input), 'Failed to create Session');
-    if (generation !== operationGeneration) return view;
-    set((state) => ({
-      sessions: [view.session, ...state.sessions.filter(session => session.id !== view.session.id)],
-      selectedSessionId: view.session.id,
-      availability: 'ready',
-      error: null,
-    }));
+    // The window shows another computer's Sessions by now.
+    if (get().hostRevision !== hostRevision) return view;
+    const { id } = view.session;
+    const opens = sequence === createSequence && get().personSelections === personSelections && (options?.opens?.() ?? true);
+    set(state => ({ sessions: [view.session, ...state.sessions.filter(session => session.id !== id)] }));
+    if (opens) {
+      // A list or an automatic select that started before this must not take the selection back.
+      operationGeneration += 1;
+      pendingSelectionGeneration = null;
+      heldLanding = undefined;
+      set(state => ({
+        selectedSessionId: id, cursorSessionId: undefined, quietSessionId: undefined, selectionRevision: state.selectionRevision + 1,
+        selectionVisits: { ...state.selectionVisits, [id]: (state.selectionVisits[id] ?? 0) + 1 },
+        availability: 'ready', error: null, selectionError: null,
+      }));
+    }
+    // The list the create's own event asked for may be one of those dropped above.
+    void get().refresh();
     return view;
   },
 
@@ -510,5 +547,5 @@ keepSessionListsFrom(() => {
   return availability === 'ready' ? { sessions, selectedSessionId } : undefined;
 });
 useOrchestrationSessionStore.subscribe((state, previous) => {
-  if (state.sessions !== previous.sessions && state.availability === 'ready') noteSessionListShown();
+  if (state.availability === 'ready' && (state.sessions !== previous.sessions || previous.availability !== 'ready')) noteSessionListShown();
 });

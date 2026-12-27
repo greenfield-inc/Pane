@@ -1524,6 +1524,13 @@ export interface RunpaneReportRequest {
   compact?: NotifyCompact;
   /** `--state blocked` only: the panel id of the tab the person must act in (`--act-in`). */
   actIn?: string;
+  /** `--state done` only: why what the tab still runs stays up (`--keep`). Without it a tab that left something running is refused. */
+  keep?: string;
+  /**
+   * `--state done`: the reporting process's own pid, so Pane can tell the agent and the command that reports from
+   * what the agent left running. A CLI from before `--keep` sends none, and its reports are not checked.
+   */
+  callerPid?: number;
   /** To-dos (D-408): "T-14"; links a blocked question to that to-do. */
   todo?: string;
 }

@@ -24,6 +24,11 @@ type RendererErrorValue = Error | string | RendererErrorDetails | null | undefin
 
 const REMOTE_HOST_UNREACHABLE = /'daemon:invoke'.*\b(?:ENETUNREACH|EHOSTUNREACH|ENETDOWN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\b/;
 
+/** How Monaco ends work it no longer needs, such as word highlights for an editor that just closed. */
+function isEditorCancellation(value: RendererErrorValue): boolean {
+  return value instanceof Error && value.name === 'Canceled' && value.message === 'Canceled';
+}
+
 function getErrorMessage(value: RendererErrorValue): string {
   if (value instanceof Error) return value.message;
   try {
@@ -58,6 +63,11 @@ export function mountDesktopRenderer(): void {
 
   // Global error handlers catch failures outside React error boundaries.
   window.addEventListener('unhandledrejection', (event) => {
+    if (isEditorCancellation(event.reason)) {
+      // Nothing failed: switching Panes quickly closes editors that are still working.
+      event.preventDefault();
+      return;
+    }
     const remoteMessage = event.reason instanceof Error ? event.reason.message : String(event.reason);
     if (remoteFailureKind(remoteMessage)) {
       reportUnknownRemoteDelivery(remoteMessage);

@@ -250,7 +250,6 @@ function logDetectionStart(): void {
  */
 export function getShellPath(): string {
   if (cachedPath) {
-    console.log('[ShellPath] Using cached PATH');
     return cachedPath;
   }
   logDetectionStart();
