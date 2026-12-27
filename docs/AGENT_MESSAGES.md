@@ -58,9 +58,11 @@ contents.
 
 ## Replying
 
-As a worker, put the full result in `runpane report`. Your orchestrator gets
-it through `runpane watch`. If the report answers a pending message from
-your orchestrator, reply in one line using the message id, for example
+As a worker, put the full result in `runpane report`. The `runpane watch`
+event tells your orchestrator when to read the report with
+`runpane agents status --panel <id> --json` or open your summary file.
+If the report answers a pending message from your orchestrator, reply in
+one line using the message id, for example
 `runpane reply M-12 "Done; see my report."`. The reply line on messages
 from your orchestrator includes this reminder.
 

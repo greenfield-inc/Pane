@@ -7348,17 +7348,20 @@ async function archivePaneAndRemoveWorktree(
   // The archive checks once more, right before it deletes; --force is the person's word to go on anyway.
   const options = { ...(removesWorktree && pane.worktreeOwnership === 'external' && { removeExternalWorktree: true }), ...(force && { checked: true }) };
   const deleteArgs: PaneCommandValue[] = Object.keys(options).length > 0 ? [pane.id, options] : [pane.id];
+  const deadline = Date.now() + DEFAULT_ARCHIVE_CLEANUP_TIMEOUT_MS;
   const deleteResult = decodeBoundary(
     await commandRegistry.invoke('sessions:delete', deleteArgs),
     boundary.object({
       success: boundary.boolean,
       error: boundary.optional(boundary.string),
       code: boundary.optional(boundary.string),
+      causeCode: boundary.optional(boundary.string),
       next: boundary.optional(boundary.string),
     }),
   );
   if (!deleteResult.success) {
-    const { code, error, next } = deleteResult;
+    const { error, next } = deleteResult;
+    const code = deleteResult.causeCode ?? deleteResult.code;
     const retry = `runpane panes archive --pane ${pane.id}${options.removeExternalWorktree ? ' --remove-worktree' : ''} --yes`;
     let advice = 'Resolve the reported problem.';
     if (['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(code ?? '')) advice = 'Close programs using the path and check its permissions.';
@@ -7368,7 +7371,7 @@ async function archivePaneAndRemoveWorktree(
   }
 
   if (!removesWorktree) return { worktreeCleanup: 'not-applicable' };
-  if (services.archiveProgressManager) return waitForArchiveProgressCompletion(services.archiveProgressManager, pane.id, DEFAULT_ARCHIVE_CLEANUP_TIMEOUT_MS);
+  if (services.archiveProgressManager) return waitForArchiveProgressCompletion(services.archiveProgressManager, pane.id, Math.max(0, deadline - Date.now()));
   return { worktreeCleanup: await waitForWorktreeRemovalByPolling(pane.worktreePath, DEFAULT_ARCHIVE_CLEANUP_TIMEOUT_MS) };
 }
 

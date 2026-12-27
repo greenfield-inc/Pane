@@ -9,7 +9,7 @@ import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { ArchiveCleanupManager } from '../services/archiveCleanupManager';
 import { ArchiveProgressManager } from '../services/archiveProgressManager';
 import { ConfigManager } from '../services/configManager';
-import { rememberCheckout, rememberedCheckout } from '../services/archivedCheckout';
+import * as checkout from '../services/archivedCheckout';
 import { forgetWorktree, workOnlyHere } from '../services/gitPlumbingCommands';
 import { SessionManager } from '../services/sessionManager';
 import { WorktreeManager } from '../services/worktreeManager';
@@ -108,7 +108,7 @@ describe('deleting an archived Pane for good', { timeout: 30_000 }, () => {
 });
 
 describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
-  it('reports a lock after a clean preview and archives on retry once the lock clears', async () => {
+  it.each(['checkout', 'cleanup'] as const)('reports a lock during %s after a clean preview and archives on retry', async stage => {
     services.configManager = new ConfigManager();
     const progress = new ArchiveProgressManager();
     services.archiveProgressManager = progress;
@@ -119,7 +119,9 @@ describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
 
     const locked = path.join(worktree, '.git');
     const cause = Object.assign(new Error('file in use'), { code: 'EBUSY', path: locked });
-    vi.spyOn(services.archiveCleanupManager!, 'prepare').mockRejectedValueOnce(new Error('Cannot inspect worktree', { cause }));
+    const failure = new Error('Cannot inspect worktree', { cause });
+    if (stage === 'checkout') vi.spyOn(checkout, 'rememberCheckout').mockRejectedValueOnce(failure);
+    else vi.spyOn(services.archiveCleanupManager!, 'prepare').mockRejectedValueOnce(failure);
     await expect(archive()).rejects.toMatchObject({
       code: 'EBUSY', message: expect.stringContaining(`Cannot inspect worktree: EBUSY: file in use (${locked})`),
       next: expect.stringMatching(/Close programs.*runpane panes archive --pane pane --yes/),
@@ -182,8 +184,8 @@ describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
       },
     };
     expect(await workOnlyHere(worktree, oldGit)).toBeUndefined();
-    await rememberCheckout(repo, worktree, 'pane', oldGit);
-    expect(await rememberedCheckout(repo, 'pane', oldGit)).toEqual({ branch: 'feature', commit: git(worktree, 'rev-parse', 'HEAD') });
+    await checkout.rememberCheckout(repo, worktree, 'pane', oldGit);
+    expect(await checkout.rememberedCheckout(repo, 'pane', oldGit)).toEqual({ branch: 'feature', commit: git(worktree, 'rev-parse', 'HEAD') });
     pauseRebase(worktree);
     expect(await workOnlyHere(worktree, oldGit)).toContain('A rebase is in progress in it.');
   });
