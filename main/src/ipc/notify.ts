@@ -5,6 +5,8 @@ import { readOriginalImage } from '../services/pageAssets/originalImage';
 import { readCommentImage } from '../services/commentImage';
 import { getAppSubdirectory } from '../utils/appDirectory';
 import { getChatTabManager, setChatTabNotify } from '../services/chatTabs';
+import { panelProfileRef } from '../services/chatTabs/launch';
+import { profilesOn } from '../services/agentFarm/profilesFeature';
 import { app, BrowserWindow, powerMonitor, type IpcMain } from 'electron';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
@@ -59,6 +61,7 @@ import { allowSecretInGroup, secretsFor, type SecretGroupAsk } from '../services
 import { secretLeaseService } from '../services/secretLeaseRuntime';
 import type { SecretLeaseStart } from '../services/secretLeaseService';
 import { agentLabel } from '../../../shared/agents';
+import { plainProfileAgent } from '../../../shared/agentProfiles';
 import { openExternalUrl } from '../utils/openExternalUrl';
 import { DEFAULT_BROWSER_SETTINGS } from '../../../shared/types/browser';
 import { activeTodoService } from '../services/todos/todosFeature';
@@ -320,6 +323,7 @@ const notifyItemSchema = boundary.object({
     panelId: boundary.optional(boundary.string),
     name: boundary.string,
     agent: boundary.string,
+    profile: boundary.optional(boundary.nonEmptyString),
     project: boundary.optional(boundary.string),
     session: boundary.optional(sessionSchema),
     autopilot: boundary.optional(boundary.boolean),
@@ -652,6 +656,11 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     wslDistros: () => (services.databaseService?.getAllProjects() ?? [])
       .flatMap(project => project.wsl_enabled && project.wsl_distribution ? [project.wsl_distribution] : []),
     sessionOf: (paneId, panelId) => services.orchestrationSessionManager?.approvalSession(paneId, panelId),
+    profileOf: (panelId) => {
+      // With Profiles off a chat shows its agent alone, even where the tab runs a profile.
+      const ref = profilesOn() ? panelProfileRef(panelManager.getPanel(panelId)) : undefined;
+      return ref && !plainProfileAgent(ref) ? ref : undefined;
+    },
     projectOf: (paneId) => {
       const projectId = services.databaseService?.getSession?.(paneId)?.project_id;
       return projectId === undefined || projectId === null ? undefined : services.databaseService?.getAllProjects().find(project => project.id === projectId)?.name;

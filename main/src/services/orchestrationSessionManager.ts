@@ -24,7 +24,7 @@ import { decodeChatPanelState } from './chatTabs/state';
 import { getChatTabManager } from './chatTabs';
 import { computedTrigger, pausedTrigger, savedTrigger, stoppedTrigger, type SessionWithTriggers } from './sessionTriggers';
 import { TRIGGER_SENT_KEPT, triggerNameFrom, type SessionTrigger, type SessionTriggerInput, type SessionTriggerSent, type SessionTriggerSetBy } from '../../../shared/types/sessionTrigger';
-import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
+import { agentFarmRunProfile, panelProfileRef, sessionChatLaunch } from './chatTabs/launch';
 import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness, panePluginProblem } from './agentFarm/bundledAgentFarm';
 import { ReceiptHashes, snapshotLocation, snapshotPluginHashes, type SessionSnapshot } from './agentFarm/sessionSnapshot';
 import { retiredProfileError } from './agentFarm/retiredProfiles';
@@ -2349,13 +2349,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    */
   private effectiveProfile(record: Pick<OrchestrationSessionRecord, 'agent' | 'agentProfile' | 'startedThrough' | 'panelIds'>): SessionEffectiveProfile | undefined {
     if (record.agentProfile && this.throughAgentFarm(record)) return { ref: record.agentProfile.ref, source: 'agentProfile' };
-    const lead = panelManager.getPanel(record.panelIds[record.agent]);
-    const chat = lead?.type === 'chat' ? decodeChatPanelState(lead.state.customState) : undefined;
-    // SAFETY: a Session's terminal lead keeps its launch in TerminalPanelState (buildTerminalState).
-    const terminal = lead?.type === 'terminal' ? lead.state.customState as TerminalPanelState | undefined : undefined;
-    // A terminal resumes the launch it saved, whose profile Agent Farm recorded; its command can have changed since (plan §3.4).
-    const fromLead = chat ? launchProfileRef(chat.agent, withoutPaneProfile(chat).launch)
-      : agentFarmLaunchProfile(terminal?.agentSessionId) ?? agentFarmRunProfile(terminal?.initialCommand);
+    const fromLead = panelProfileRef(panelManager.getPanel(record.panelIds[record.agent]));
     if (fromLead) return { ref: fromLead, source: 'lead-tab' };
     const plain = plainProfileRef(record.agent);
     return plain ? { ref: plain, source: 'agent' } : undefined;

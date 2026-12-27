@@ -64,7 +64,7 @@ import { CommentFiles } from './CommentFiles';
 import { QuestionBlock } from './ApprovalOptions';
 import { ReplyBox } from './ReplyBox';
 import { splitAttached, withoutPaths } from '../../../../shared/attachedFiles';
-import { answersFirst, isSubmission, openWords, submitCommand, submittedLine, wordsReader } from '../../../../shared/approvalTalk';
+import { answersFirst, askingAgent, isSubmission, openWords, submitCommand, submittedLine, wordsReader } from '../../../../shared/approvalTalk';
 import { noteSaid, useApprovalReply, wordsGoing } from './useApprovalReply';
 import { useReplyDrop } from './useReplyDrop';
 import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './replyAttachments';
@@ -677,7 +677,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     <AddComment onOpen={() => replyBox.current?.focus()}>
       <ReplyBox card={item.id} box="reply" label={commentWords} placeholder={commentWords} boxRef={replyBox} attach={attach} canAttach={canAttach} comments rests={questions.length > 0}
         onSend={() => { const submit = submitNext.current; submitNext.current = false; void say(submit); }}
-        canSend={!sending && !attach.copying && !item.unreachable && (going.trim() !== '' || reply.dictating)} sendTip={<KeyTip label={`Comment: ${item.source.agent} replies and the card stays`} keys="↩" />}
+        canSend={!sending && !attach.copying && !item.unreachable && (going.trim() !== '' || reply.dictating)} sendTip={<KeyTip label={`Comment: ${askingAgent(item)} replies and the card stays`} keys="↩" />}
         testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-comment" />
     </AddComment>
   );
@@ -779,7 +779,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
               onSend={() => void send()} canSend={!sendDisabled} sendTip={sendTip} testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-send" />
           ))}
           {waiting && closing && composing && (
-            <p className="mt-2 text-[12.5px] text-status-warning-on-tint" role="status" data-testid="approval-close-hint">Closing this: {item.source.agent} is told. A note is optional.</p>
+            <p className="mt-2 text-[12.5px] text-status-warning-on-tint" role="status" data-testid="approval-close-hint">Closing this: {askingAgent(item)} is told. A note is optional.</p>
           )}
           {waiting && closing && !composing && <ItemCloseForm item={item} onCommand={(command) => { void closeItem(command); }} onCancel={() => setClosing(false)} className="mt-2" />}
           {waiting && !closing && (

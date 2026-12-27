@@ -1,5 +1,6 @@
 import type { NotifyItem, NotifyUi } from '../../../../shared/types/notify';
 import { originLine } from '../../../../shared/approvalReceipts';
+import { askingAgent } from '../../../../shared/approvalTalk';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { THIS_COMPUTER } from '../../utils/machineList';
 
@@ -91,7 +92,7 @@ export function leaseSummary(item: NotifyItem, now: number): string {
 
 /** Who asked: "notify-remote · Claude", plus the machine while two machines' questions show. */
 export function askedBy(item: NotifyItem): string {
-  return [item.source.name, item.source.agent, machineLabel(item)].filter(Boolean).join(' · ');
+  return [item.source.name, askingAgent(item), machineLabel(item)].filter(Boolean).join(' · ');
 }
 
 /** On a question whose machine is out of reach; the card stays answerable for when it returns. */

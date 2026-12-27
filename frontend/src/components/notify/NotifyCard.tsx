@@ -4,6 +4,7 @@ import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyC
 import { showActionError } from '../../stores/errorStore';
 import { approvalTime } from '../../../../shared/approvalOrder';
 import { boxText } from '../../../../shared/approvalReply';
+import { askingAgent } from '../../../../shared/approvalTalk';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
@@ -204,7 +205,7 @@ function KeepsWaiting({ item }: { item: NotifyItem }) {
   return (
     <>
       <div className="mx-1.5 my-1 h-px bg-border-secondary" />
-      <div className="px-2.5 py-[7px] text-text-tertiary">{item.source.agent} keeps waiting meanwhile</div>
+      <div className="px-2.5 py-[7px] text-text-tertiary">{askingAgent(item)} keeps waiting meanwhile</div>
     </>
   );
 }
@@ -698,7 +699,7 @@ function QuestionCard({
             />
           ))}
         </div>
-        <div className="px-4 pb-3.5">{replyBox(takesReply ? 'Reply, or ask about it' : `Add a note for ${item.source.agent}`)}</div>
+        <div className="px-4 pb-3.5">{replyBox(takesReply ? 'Reply, or ask about it' : `Add a note for ${askingAgent(item)}`)}</div>
       </>
     );
   } else if (item.ui === 'options') {
@@ -777,7 +778,7 @@ function QuestionCard({
             {item.detail}
           </pre>
         )}
-        <div className="px-4 pb-3.5">{replyBox(reply.picks[0] === 'Deny' ? `Reason for ${item.source.agent} (optional)` : 'Reply, or ask about it')}</div>
+        <div className="px-4 pb-3.5">{replyBox(reply.picks[0] === 'Deny' ? `Reason for ${askingAgent(item)} (optional)` : 'Reply, or ask about it')}</div>
       </>
     );
   } else if (item.ui === 'ask') {
@@ -901,7 +902,7 @@ function QuestionCard({
         ? <div className={cn(contextClass, 'overflow-y-auto whitespace-pre-line', item.profileUpdate ? 'max-h-[360px]' : 'max-h-[40vh]')}>{item.context}</div>
         : <ClampedText text={item.context} className={contextClass} testId="notify-card-context" />)}
       {form === 'inbox' && (onCancelOverride
-        ? <div className={contextClass} data-testid="notify-override-hint">Your answer goes to {item.source.agent} as a correction.</div>
+        ? <div className={contextClass} data-testid="notify-override-hint">Your answer goes to {askingAgent(item)} as a correction.</div>
         : <ReceiptLines item={item} className={contextClass} />)}
       {related}
       {body}
@@ -923,7 +924,7 @@ function QuestionCard({
               </FooterLink>
             )}
             {canClose(item) && !item.unreachable && (
-              <button type="button" onClick={() => setClosing(true)} data-testid="notify-close" title={`Close this: ${item.source.agent} is told`} className="whitespace-nowrap hover:text-text-primary">
+              <button type="button" onClick={() => setClosing(true)} data-testid="notify-close" title={`Close this: ${askingAgent(item)} is told`} className="whitespace-nowrap hover:text-text-primary">
                 Close
               </button>
             )}
@@ -1050,7 +1051,7 @@ function SentLine({ item, onCommand }: NotifyCardProps) {
       <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-status-success text-text-on-status-success" aria-hidden="true">
         <Check className="h-3 w-3" strokeWidth={3} />
       </span>
-      <span className="shrink-0 text-[14px] font-semibold text-text-primary">{item.answeredOn ? `Answered on ${item.answeredOn}` : `Sent to ${item.source.agent}`}</span>
+      <span className="shrink-0 text-[14px] font-semibold text-text-primary">{item.answeredOn ? `Answered on ${item.answeredOn}` : `Sent to ${askingAgent(item)}`}</span>
       {item.answerSummary && <span className="min-w-0 truncate">· {withoutPaths(item.answerSummary)}</span>}
       <button
         type="button"
@@ -1095,7 +1096,7 @@ function InTerminalCard({ item, form, queue, narrow, onCommand, menuPlacement, m
       </div>
       <div className={inbox ? 'px-3.5 pb-3.5 pt-3' : 'px-[22px] pb-[18px] pt-3'}>
         <NoticePill testId="notify-in-terminal">
-          <span className="min-w-0 flex-1">{item.source.agent} is asking in the terminal now.</span>
+          <span className="min-w-0 flex-1">{askingAgent(item)} is asking in the terminal now.</span>
           {item.source.paneId && !item.elsewhere && (
             <FooterLink onClick={() => onCommand({ type: 'open-in-pane', id: item.id })}>Open</FooterLink>
           )}
@@ -1113,7 +1114,7 @@ function ExpiredCard({ item, form, narrow, onCommand, menuPlacement, machineMark
       {/* On Approvals, the same type and inset as the answered and waiting cards beside it. */}
       <div className={form === 'inbox' ? 'line-clamp-3 px-3.5 pt-1 text-[14.5px] font-semibold leading-snug text-text-tertiary' : 'line-clamp-3 px-[22px] pt-1.5 text-[18px] font-semibold leading-[1.35] tracking-[-0.015em] text-text-tertiary'}>{item.title}</div>
       <div className={form === 'inbox' ? 'px-3.5 pb-3 pt-2.5' : 'px-[22px] pb-[18px] pt-3'}>
-        <NoticePill testId="notify-receipt">{receiptLine(item) ?? `${item.source.agent} stopped waiting. Nothing to answer.`}</NoticePill>
+        <NoticePill testId="notify-receipt">{receiptLine(item) ?? `${askingAgent(item)} stopped waiting. Nothing to answer.`}</NoticePill>
       </div>
       {related}
       {reopen && (

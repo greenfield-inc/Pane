@@ -3,6 +3,7 @@ import { Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOutDown } from 'react-native-reanimated';
 
 import { boxText } from '@shared/approvalReply';
+import { askingAgent } from '@shared/approvalTalk';
 import type { NotifyItem } from '@shared/types/notify';
 import { dictationPreview } from '@shared/voice/dictationMic';
 
@@ -94,7 +95,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
     onDone();
   };
   const canSay = !busy && Boolean(text.trim()) && uploads.copying.length === 0;
-  const placeholder = closing ? `Your message to ${item.source.agent}` : !comments ? 'Your answer' : item.ui === 'ask' ? 'Ask or comment' : 'Add a comment';
+  const placeholder = closing ? `Your message to ${askingAgent(item)}` : !comments ? 'Your answer' : item.ui === 'ask' ? 'Ask or comment' : 'Add a comment';
   const ripple = { color: chat.border, borderless: true, radius: 22 };
   return (
     // It fades in and slides away around its round button, which floats over it and stays put. The fade
@@ -141,7 +142,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
           : <DictationMic testID="answer-mic" variant="chat" voice={voice} blocked={false} onSetup={() => sheets.openSetup()} onOptions={sheets.openOptions} timer="none" />}
         {/* While it records, the round button is the floating one (FloatingRecording), drawn over this slot. */}
         {dictating ? <View ref={knob} onLayout={measureKnob} testID="answer-knob-slot" style={styles.target} /> : comments ? (
-          <Pressable testID="answer-comment" accessibilityRole="button" accessibilityLabel="Comment" accessibilityHint={`${item.source.agent} replies and the approval stays`} accessibilityState={{ disabled: !canSay }} disabled={!canSay} onPress={say}
+          <Pressable testID="answer-comment" accessibilityRole="button" accessibilityLabel="Comment" accessibilityHint={`${askingAgent(item)} replies and the approval stays`} accessibilityState={{ disabled: !canSay }} disabled={!canSay} onPress={say}
             style={({ pressed }) => [styles.comment, { borderColor: chat.border, opacity: canSay ? pressedOpacity(pressed) : 0.5 }]}>
             <Text variant="rowValue" maxScale={1.5} style={[styles.chipText, { color: chat.foreground }]}>Comment</Text>
           </Pressable>

@@ -1,5 +1,5 @@
 import { approvalStatus } from '@shared/approvalStatus';
-import { isSubmission } from '@shared/approvalTalk';
+import { askingAgent, isSubmission } from '@shared/approvalTalk';
 import { withoutPaths } from '@shared/attachedFiles';
 import type { NotifyAnswer, NotifyItem, NotifySharedState, NotifyUi } from '@shared/types/notify';
 
@@ -19,7 +19,7 @@ export function waitingQuestions(state: NotifySharedState | undefined): NotifyIt
 
 /** An agent prompt whose agent stopped waiting on Pane: only its terminal can answer it now. */
 export function inTerminalMessage(item: NotifyItem): string {
-  return `${item.source.agent} is asking in the terminal now. Open the Pane to answer.`;
+  return `${askingAgent(item)} is asking in the terminal now. Open the Pane to answer.`;
 }
 
 /** How a reply's status line is coloured: green taken as the answer, amber asked about, blue ready again. */
