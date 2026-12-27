@@ -825,6 +825,12 @@ describe('Approvals items, through the registered handlers', () => {
     void pane.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [pr], caller: orchestrator }]);
     await flush();
     expect(pane.notify.snapshot().items[0].links).toEqual([signIn, { ...pr, ...relayed }]);
+
+    // A relay whose own links open no sign-in still has the worker's tab, so it isn't refused for missing one.
+    const again = await startWithSessions(inboxOf([{ ...item, report: { ...item.report, state: 'blocked', reportedAt: item.at, actIn: { panel: 'signin-tab', label: 'Stripe sign-in' } } }]));
+    await flush();
+    await expect(again.registry.invoke('runpane:notify:check', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [{ label: 'Approval', approval: 'Q-1' }], caller: orchestrator }])).resolves.toMatchObject({ card: { title: 'Sign in to Stripe?' } });
+    again.notify.dispose();
     pane.notify.dispose();
   });
 

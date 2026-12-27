@@ -1044,7 +1044,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
         data-testid="sidebar"
         data-pane-part="sidebar"
         data-focus-region="sidebar"
-        className={`pane-sidebar-shell${allMachines ? ' pane-sidebar-roomy' : ''} bg-surface-secondary text-text-primary h-full flex flex-col relative flex-shrink-0`}
+        className={`pane-sidebar-shell${allMachines ? ' pane-sidebar-roomy' : ''} bg-surface-secondary text-text-primary h-full max-w-full flex flex-col relative flex-shrink-0`}
         style={{ width: maximized ? '100%' : `${width}px` }}
       >
         {maximized && (

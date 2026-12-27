@@ -2487,10 +2487,21 @@ Inside a Pane terminal `runpane report` finds its own panel through
 `--question` is required with `--state blocked`, `--pr` is a positive integer,
 and `--head` is 7 to 40 hex characters.
 
+A `--state done` report is refused (`ERR_REPORT_LEFTOVERS`) while the tab still
+runs what its agent started: a simulator or emulator it opened with Pane's
+device tools, or a dev server or other command still running in the background,
+in the tab or detached from it. The error names each one with its memory. The
+agent stops them and reports again, or passes `--keep "<reason>"`, which stays on
+the report as `keep`. The agent itself, its MCP and language servers, the command
+that reports and daemons the machine shares (adb, Gradle, gpg-agent) never count
+(`main/src/services/machineHealth/tabLeftovers.ts`). Pane
+can't see a simulator booted with `simctl` directly, a process inside WSL, or, on
+Windows, one detached from the tab.
+
 The daemon then:
 
 - keeps the latest report in the panel's custom state, so it survives a
-  restart: `{ state, pr, head, summary, summaryPath, question, reportedAt }`,
+  restart: `{ state, pr, head, summary, summaryPath, question, keep, reportedAt }`,
   with up to 16,000 characters of summary (a longer one ends with a truncation
   marker and sets `summaryTruncated`);
 - journals an `agent.report` entry with the same fields (summary cut to 2,000

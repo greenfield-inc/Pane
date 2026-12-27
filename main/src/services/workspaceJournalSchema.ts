@@ -8,7 +8,7 @@ const reportChoiceSchema = boundary.object({
   needsText: boundary.optional(boundary.boolean),
   image: boundary.optional(boundary.string),
 });
-/** A blocked report's buttons (`--choices`, `--questions`), wherever a report is kept. */
+/** What a report carries beyond its result, wherever a report is kept: a blocked one's buttons, a done one's `--keep`. */
 export const agentReportOptionFields = {
   choices: boundary.optional(boundary.array(reportChoiceSchema)),
   questions: boundary.optional(boundary.array(boundary.object({
@@ -20,6 +20,7 @@ export const agentReportOptionFields = {
   compact: boundary.optional(boundary.object({ headline: boundary.optional(boundary.string), subhead: boundary.optional(boundary.string) })),
   /** The tab the person must act in (--act-in): its panel id, and its title when the report was made. */
   actIn: boundary.optional(boundary.object({ panel: boundary.nonEmptyString, label: boundary.nonEmptyString })),
+  keep: boundary.optional(boundary.string),
 };
 /** A `runpane report` as the journal and overviews carry it. */
 export const agentReportFields = {

@@ -61,6 +61,7 @@ const BROWSER_SPECS = [
   'mission-control.spec.ts',
   'motion-remote.spec.ts',
   'motion.spec.ts',
+  'narrow-widths.spec.ts',
   'native-mobile.spec.ts',
   'notify.spec.ts',
   'orchestration-sessions.spec.ts',

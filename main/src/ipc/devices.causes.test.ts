@@ -9,7 +9,7 @@ import type { ToolPanel } from '../../../shared/types/panels';
 import { PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { panelManager } from '../services/panelManager';
 import type { ProbeEnvironment } from '../services/devices/deviceProbe';
-import { disposeDevices, registerDeviceHandlers } from './devices';
+import { devicesOpenedBy, disposeDevices, registerDeviceHandlers } from './devices';
 import type { AppServices } from './types';
 
 // The device tab's channels and the agent's device tools, run for real against stand-in helpers: a
@@ -109,6 +109,16 @@ async function openAndRecord(): Promise<void> {
   await tab('devices:record', tabId(), 'start');
   expect(tabState().recording?.startedAt).toEqual(expect.any(Number));
 }
+
+describe('devicesOpenedBy', () => {
+  it('names the simulator an agent opened, for its own tab only, until it closes it', async () => {
+    await tool('runpane:devices:open', { platform: 'ios' });
+    expect(await devicesOpenedBy({ id: 'agent-tab', sessionId: 'pane-a' })).toMatchObject([{ name: 'Pane iPhone', platform: 'ios' }]);
+    expect(await devicesOpenedBy({ id: 'other-tab', sessionId: 'pane-a' })).toEqual([]);
+    await tool('runpane:devices:close', {});
+    expect(await devicesOpenedBy({ id: 'agent-tab', sessionId: 'pane-a' })).toEqual([]);
+  }, 30_000);
+});
 
 describe('what main records as the cause of each stop', () => {
   it('records the person\'s Stop, with the saved video', async () => {
