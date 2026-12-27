@@ -9134,7 +9134,7 @@ describe('runpane IPC handlers', () => {
 
     // Real processes: a shell standing in for the tab's, with a server its agent left in the background.
     it.skipIf(process.platform === 'win32')('refuses done while the tab still runs what it started, until that is stopped or --keep says why', async () => {
-      const shell = spawn('/bin/sh', ['-c', '"$0" -e "setInterval(() => {}, 1000)" & echo $!; read line', process.execPath], { stdio: ['pipe', 'pipe', 'ignore'] });
+      const shell = spawn('/bin/sh', ['-c', 'sleep 600 & echo $!; read line'], { stdio: ['pipe', 'pipe', 'ignore'] });
       const [line] = await once(shell.stdout, 'data');
       const server = Number(String(line));
       try {
@@ -9144,7 +9144,7 @@ describe('runpane IPC handlers', () => {
 
         await expect(report()).rejects.toMatchObject({
           code: 'ERR_REPORT_LEFTOVERS',
-          message: expect.stringMatching(new RegExp(`pid ${server} .*setInterval.*, \\d+ MB`, 'u')),
+          message: expect.stringMatching(new RegExp(`pid ${server} sleep 600, \\d+ MB`, 'u')),
           next: expect.stringContaining('--keep "<reason>"'),
         });
         expect(stored.state.customState).not.toHaveProperty('agentReport');
