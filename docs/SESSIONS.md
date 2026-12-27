@@ -1438,7 +1438,9 @@ an older Pane's window clears the icon of a group it edits.
 
 Each Session's agent reads its group's instructions when it starts: Pane
 writes them into the Session's `AGENTS.md` (the `pane-session-group` block).
-Its workers get what it passes on. Groups sync to your other computers and the
+Its workers get what it passes on. The **Secrets** row on a group's page opens
+the secrets its Sessions can use, and you can
+[keep a secret to some groups](PANE_SECRETS.md#kept-to-some-session-groups). Groups sync to your other computers and the
 phone.
 
 On the phone the tiles sit above Home's list, and above the sidebar's on an

@@ -198,14 +198,14 @@ interface ElectronAPI {
   };
   paneSecrets: {
     list: () => Promise<IPCResponse<PaneSecretsOverview>>;
-    /** Data is true when it replaced a saved value. Without `website`, a saved secret keeps the one it has. */
-    set: (project: string, name: string, value: string, website?: PaneSecretWebsite) => Promise<IPCResponse<boolean>>;
+    /** Data is true when it replaced a saved value. Without `website` or `groups`, a saved secret keeps what it has; null groups means every group. */
+    set: (project: string, name: string, value: string, website?: PaneSecretWebsite, groups?: string[] | null) => Promise<IPCResponse<boolean>>;
     /** Saves what the person changed in a secret's Edit form. A website with no sites means any website. */
     edit: (project: string, name: string, edit: PaneSecretEdit) => Promise<IPCResponse<boolean>>;
     /** Deletes a typed secret, or removes a 1Password reference. */
     delete: (project: string, name: string) => Promise<IPCResponse<boolean>>;
     /** Points a name at a 1Password item. Data is true when it replaced (deleted) a typed secret of that name. */
-    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite) => Promise<IPCResponse<boolean>>;
+    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite, groups?: string[] | null) => Promise<IPCResponse<boolean>>;
     /** Reads 1Password once (it may ask for Touch ID or Windows Hello) and leases to the machines named. */
     startLease: (request: SecretLeaseStartRequest) => Promise<IPCResponse<SecretLeaseStartResult>>;
     /** Ends a lease here and on every machine that holds it. */

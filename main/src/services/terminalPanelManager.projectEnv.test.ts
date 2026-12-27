@@ -12,6 +12,8 @@ import { panelManager as panelManagerMock } from '../test/setup';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import { TerminalPanelManager } from './terminalPanelManager';
 import { ProjectEnvService } from './projectEnvVars';
+import type { PaneSecretStore } from './paneSecrets';
+import { TabSecrets } from './secretUse';
 import { FakeKeychain } from '../test/fakeKeychain';
 import { memorySecretStore } from '../test/memorySecretStore';
 
@@ -63,6 +65,7 @@ describe('terminal panels and project environment variables', () => {
   let lastManager: TerminalPanelManager | undefined;
   let keychain: FakeKeychain;
   let projectEnv: ProjectEnvService;
+  let secrets: PaneSecretStore;
 
   beforeEach(async () => {
     // The fake PTY pid may belong to a real process here: never snapshot or reap it when a terminal closes.
@@ -71,8 +74,8 @@ describe('terminal panels and project environment variables', () => {
     ptyHost = new FakePtyHost();
     managers = [];
     keychain = new FakeKeychain();
-    const secrets = memorySecretStore(keychain);
-    projectEnv = new ProjectEnvService(databaseService, () => keychain, () => secrets);
+    secrets = memorySecretStore(keychain);
+    projectEnv = new ProjectEnvService(databaseService, () => keychain, () => secrets, () => secrets);
     configManager = new ConfigManager();
     vi.spyOn(configManager, 'getUsePtyHost').mockReturnValue(true);
     setPaneRuntime({
@@ -244,5 +247,26 @@ describe('terminal panels and project environment variables', () => {
 
     expect(spawned.env.UIVERIFY_API_KEY).toBe('sk-test-secret');
     expect(spawned.env.WSLENV?.split(':')).toEqual(expect.arrayContaining(['UIVERIFY_API_KEY', 'NODE_ENV']));
+  });
+
+  it('forwards a secret kept to one Session Group into WSL only while the Session is in it, also after a restart', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    const shop = { id: 'shop', name: 'Storefront' };
+    const clinic = { id: 'clinic', name: 'Clinic' };
+    let group = shop;
+    const places = { placeOf: () => ({ session: { id: 's', name: 'Work' }, group }), groups: () => [shop, clinic] };
+    projectEnv = new ProjectEnvService(databaseService, () => keychain, () => secrets, tab => new TabSecrets(tab, secrets, places));
+    await secrets.setGroups('cura', 'UIVERIFY', [shop.id]);
+
+    const inside = await start(panelIn('cura', 'terminal'), { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/cura' });
+    expect(inside.env.UIVERIFY_API_KEY).toBe('sk-test-secret');
+    expect(inside.env.WSLENV.split(':')).toContain('UIVERIFY_API_KEY');
+
+    group = clinic;
+    await lastManager!.respawnAll();
+    const moved = ptyHost.spawnOptions[1];
+    expect(moved.env.UIVERIFY_API_KEY).toBeUndefined();
+    expect(moved.env.WSLENV.split(':')).not.toContain('UIVERIFY_API_KEY');
+    expect(moved.env.NODE_ENV).toBe('development');
   });
 });

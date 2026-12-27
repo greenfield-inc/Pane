@@ -18,6 +18,8 @@ export interface PaneSecretSummary {
   sites?: string[];
   /** Where agents start with a normal secret. It works on other sites and in commands too. */
   startSites?: string[];
+  /** Present when it works only in some Session Groups: their ids. A deleted group's id stays, and matches no Session. */
+  groups?: string[];
 }
 
 /** The website the person saves with a secret in Settings. `strict` keeps the secret to it. */
@@ -31,6 +33,8 @@ export interface PaneSecretEdit {
   value?: string;
   /** `was` is the website the form showed: when it has changed since, nothing is saved. */
   website?: PaneSecretWebsite & { was: PaneSecretWebsite };
+  /** The groups it works in from now on, or null for every group. `was` is what the form showed. */
+  groups?: { to: string[] | null; was: string[] | null };
 }
 
 /** Where this host keeps secret values. */
@@ -143,6 +147,7 @@ export interface PaneSecretReferenceSummary {
   /** As on a typed secret. */
   sites?: string[];
   startSites?: string[];
+  groups?: string[];
 }
 
 /** A lease's secret as the person approves it: where its value comes from and, for a strict one, its sites. A machine on an older Pane compares this text, so it stays as it is. */

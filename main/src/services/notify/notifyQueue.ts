@@ -239,6 +239,8 @@ export interface NotifyQueueEnvironment {
   secrets?: {
     exists(project: string, name: string): boolean;
     save(project: string, name: string, value: string): Promise<void>;
+    /** The person's yes: the group may use the secret from now on. */
+    allowGroup(project: string, name: string, groupId: string): Promise<void>;
   };
   /** What a lease card shows about this machine's side of a lease. */
   leases?: {
@@ -700,7 +702,7 @@ export class NotifyQueue extends EventEmitter {
     if (!entry) {
       throw new PaneError('ERR_NOTIFY_GONE', `That question is no longer on ${this.machine()}: it finished earlier. Nothing was sent.`, 'Nothing to do: the agent is no longer waiting on it.');
     }
-    if (teammate && (entry.item.ui === 'secret' || entry.item.lease) && command.type !== 'dismiss' && command.type !== 'skip' && command.type !== 'remind') {
+    if (teammate && (entry.item.ui === 'secret' || entry.item.lease || entry.item.secretGroup) && command.type !== 'dismiss' && command.type !== 'skip' && command.type !== 'remind') {
       const card = entry.item.lease ? 'a lease card' : 'a secret card';
       throw teammateSecretRefusal(teammate, command.type === 'answer' ? `answer ${card}` : `${command.type} ${card}`);
     }
@@ -1062,6 +1064,8 @@ export class NotifyQueue extends EventEmitter {
     for (const entry of this.entries.values()) {
       const { item } = entry;
       if (item.state !== 'waiting' || item.agentPrompt || item.source.panelId !== source.panelId) continue;
+      // Pane words its own card about a secret: no other question joins it, or becomes it.
+      if (JSON.stringify(item.secretGroup) !== JSON.stringify(question.secretGroup)) continue;
       if (qn ? leadingQn(item.title) === qn : item.title === question.title) return entry;
     }
     return undefined;
@@ -1479,6 +1483,7 @@ export class NotifyQueue extends EventEmitter {
   update(caller: NotifyReaderCaller, ref: string, update: NotifyUpdate, returnAfterMs?: number, signal?: AbortSignal): Promise<NotifyResult> {
     const entry = this.forReader(caller, ref, 'update');
     const { item } = entry;
+    if (item.secretGroup) throw new PaneError('ERR_NOTIFY_INVALID', 'Pane words this approval itself, so it takes no update. Nothing was changed.', 'Wait for its answer, or withdraw it with runpane notify --close.');
     const answers = unansweredWords(item).filter(said => said.state === 'delivered');
     const inWords = update.whatChanged.trim();
     if (!update.title?.trim() && update.context === undefined && !update.choices && !update.questions && !update.links && !update.compact && !update.summaryPage) {
@@ -1781,6 +1786,7 @@ export class NotifyQueue extends EventEmitter {
     if (!entry || entry.item.state !== 'answered') {
       throw new PaneError('ERR_NOTIFY_NOT_ANSWERED', "That question has no answer to correct. Nothing was sent.", 'Answer it instead.');
     }
+    if (entry.item.secretGroup) throw new PaneError('ERR_NOTIFY_INVALID', 'This answer is already in effect, so it can\'t be corrected here. Nothing was changed.', 'Change where the secret works in Settings → Secrets.');
     const summary = summarize(entry.item, toResult(entry.item, answer));
     entry.item.corrections = [...entry.item.corrections ?? [], { summary, by, at: Date.now() }];
     this.save(entry);
@@ -2047,10 +2053,10 @@ export class NotifyQueue extends EventEmitter {
    * Which saved machine holds this card, and the id that machine knows it by; null for this
    * machine's own card. Its commands go to that machine.
    */
-  remoteTarget(key: string): { machineId: string; machine: string; online: boolean; id: string; ui?: NotifyItem['ui'] } | null {
+  remoteTarget(key: string): { machineId: string; machine: string; online: boolean; id: string; ownerOnly: boolean } | null {
     for (const remote of this.remotes.values()) {
       if (!remote.items.has(key)) continue;
-      return { machineId: remote.machineId, machine: remote.machine, online: remote.online, id: key.slice(remote.machineId.length + 1), ui: remote.items.get(key)?.ui };
+      return { machineId: remote.machineId, machine: remote.machine, online: remote.online, id: key.slice(remote.machineId.length + 1), ownerOnly: remote.items.get(key)?.ui === 'secret' || remote.items.get(key)?.secretGroup !== undefined };
     }
     return null;
   }
@@ -2601,6 +2607,7 @@ export class NotifyQueue extends EventEmitter {
     }
     if (entry.item.ui === 'secret') return this.answerSecret(entry, answer, device);
     if (entry.item.lease) return this.answerLease(entry, answer, device);
+    if (entry.item.secretGroup) return this.answerSecretGroup(entry, answer, device);
     const typed = 'picks' in answer ? answer.text?.trim() ?? '' : '';
     if ('picks' in answer && typed && entry.item.optionsOnly) {
       throw new Error('This question takes only one of its options: pick one, or answer in its chat.');
@@ -2699,6 +2706,28 @@ export class NotifyQueue extends EventEmitter {
       `Leased until ${new Date(expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} on ${machines.join(', ')}${missed}`,
       device,
     );
+  }
+
+  /**
+   * Whether a group may use a secret. A yes is made here, before the card ends, so a change that fails leaves
+   * the card waiting; like a saved value it has no Undo, and Settings takes it back.
+   */
+  private async answerSecretGroup(entry: Entry, answer: NotifyAnswer, device?: string): Promise<void> {
+    const target = entry.item.secretGroup;
+    if (!target || !this.env.secrets) throw new Error('This Pane cannot change where a secret works.');
+    if (entry.saving) return;
+    const result = toResult(entry.item, answer);
+    const allowed = 'answer' in result && result.answer === target.allow;
+    if (allowed) {
+      entry.saving = true;
+      try {
+        await this.env.secrets.allowGroup(target.project, target.name, target.groupId);
+      } finally {
+        entry.saving = false;
+      }
+      if (entry.item.state !== 'waiting') return;
+    }
+    this.finishSecret(entry, result, summarize(entry.item, result), device);
   }
 
   private finishSecret(entry: Entry, result: NotifyResult, summary: string, device?: string): void {
