@@ -197,15 +197,26 @@ function landedState(state: OrchestrationSessionState, { sessionId, quiet }: { s
   };
 }
 
+/** A host's list is all new objects. A Session that did not change keeps its old one, so nothing that shows it renders again. */
+function keepUnchanged(shown: OrchestrationSessionSummary[], listed: OrchestrationSessionSummary[]): OrchestrationSessionSummary[] {
+  const byId = new Map(shown.map(session => [session.id, session]));
+  const sessions = listed.map(session => {
+    const old = byId.get(session.id);
+    return old && JSON.stringify(old) === JSON.stringify(session) ? old : session;
+  });
+  return sessions.length === shown.length && sessions.every((session, index) => session === shown[index]) ? shown : sessions;
+}
+
 function applyList(data: OrchestrationSessionListResult<OrchestrationSessionSummary>, ownSelectionId?: string): void {
   listsApplied += 1;
   useOrchestrationSessionStore.setState((state) => {
     const landed = takeLanding(data.sessions);
-    if (landed) return { sessions: data.sessions, availability: 'ready', error: null, ...landedState(state, landed) };
+    const sessions = keepUnchanged(state.sessions, data.sessions);
+    if (landed) return { sessions, availability: 'ready', error: null, ...landedState(state, landed) };
     const selectedSessionId = activeSessionIdFromList(data.sessions, ownSelectionId)
       ?? activeSessionIdFromList(data.sessions, data.selectedSessionId);
     return {
-      sessions: data.sessions,
+      sessions,
       selectedSessionId,
       selectionRevision: revisionAfter(state, selectedSessionId),
       availability: 'ready',
@@ -349,7 +360,8 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
       listsApplied += 1;
       set((state) => {
         const landed = takeLanding(data.sessions);
-        if (landed) return { sessions: data.sessions, availability: state.availability === 'idle' ? 'ready' : state.availability, error: null, ...landedState(state, landed) };
+        const sessions = keepUnchanged(state.sessions, data.sessions);
+        if (landed) return { sessions, availability: state.availability === 'idle' ? 'ready' : state.availability, error: null, ...landedState(state, landed) };
         // Adopting starts from this desktop's own choice and falls back to the
         // host's last-used Session only when it has none.
         const selectedSessionId = options?.adoptServerSelection && mayAdoptSelection
@@ -358,7 +370,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
             ?? activeSessionIdFromList(data.sessions, data.selectedSessionId)
           : activeSessionIdFromList(data.sessions, state.selectedSessionId);
         return {
-          sessions: data.sessions,
+          sessions,
           selectedSessionId,
           selectionRevision: revisionAfter(state, selectedSessionId),
           selectionVisits: selectedSessionId && selectedSessionId !== state.selectedSessionId
