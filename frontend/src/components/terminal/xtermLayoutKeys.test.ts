@@ -12,7 +12,7 @@ import { Terminal } from '@xterm/xterm';
  *   interrupt. Every other key is left as xterm sends it: a Latin-script
  *   letter (German ü, French é, Spanish ñ, Turkish ı) and a symbol (Swedish §,
  *   Danish ½, French ², Spanish ¡, German °).
- * - A mouse report whose position is not a number is not sent. Unpatched, a
+ * - Mouse reports require finite coordinates. Unpatched, a
  *   touch scroll that kept gliding typed "NaN;NaNM" into the program.
  */
 interface KeyInit {
@@ -224,7 +224,7 @@ describe('xterm keys on a non-Latin layout (patched)', () => {
 describe('xterm mouse reports without a position (patched)', () => {
   const wheel = (col: number, row: number): MouseReport => ({ col, row, x: col * 8, y: row * 16, button: 4, action: 0, ctrl: false, alt: false, shift: false });
 
-  it('sends a wheel report with a position and drops one whose position is not a number', async () => {
+  it('requires finite cell coordinates for SGR wheel reports', async () => {
     const terminal = open();
     // Any-event mouse tracking with SGR encoding, as an agent's interface asks for.
     await terminal.write(`${ESC}[?1003h${ESC}[?1006h`);
@@ -233,6 +233,19 @@ describe('xterm mouse reports without a position (patched)', () => {
     expect(mouse.encodeMouseEvent(wheel(5, 7))).toBe(`${ESC}[<64;5;7M`);
     expect(mouse.restrictMouseEvent(wheel(Number.NaN, Number.NaN))).toBe(false);
     expect(mouse.restrictMouseEvent(wheel(5, Number.NaN))).toBe(false);
+    expect(mouse.restrictMouseEvent(wheel(Infinity, 7))).toBe(false);
+    expect(mouse.restrictMouseEvent(wheel(5, -Infinity))).toBe(false);
+    terminal.dispose();
+  });
+
+  it('checks pixel coordinates too when an application requests SGR pixels', async () => {
+    const terminal = open();
+    await terminal.write('\x1b[?1003h\x1b[?1016h');
+    const mouse = terminal.core.mouseStateService;
+    expect(mouse.restrictMouseEvent(wheel(5, 7))).toBe(true);
+    expect(mouse.encodeMouseEvent(wheel(5, 7))).toBe('\x1b[<64;40;112M');
+    expect(mouse.restrictMouseEvent({ ...wheel(5, 7), x: NaN })).toBe(false);
+    expect(mouse.restrictMouseEvent({ ...wheel(5, 7), y: Infinity })).toBe(false);
     terminal.dispose();
   });
 });
