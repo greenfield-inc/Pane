@@ -44,16 +44,28 @@ export interface FindStrayProcessesOptions {
 }
 
 interface NormalizedRoot {
-  key: string;
-  commandForms: string[];
+  keys: string[];
 }
 
-export function archiveStrayRoots(paneId: string, worktreePath: string): string[] {
-  return [
+function pathFor(platform: NodeJS.Platform) {
+  return platform === 'win32' ? path.win32 : path.posix;
+}
+
+function isWindowsHostPath(value: string): boolean {
+  return /^[A-Za-z]:[\\/]/u.test(value) || value.startsWith('\\\\');
+}
+
+export function archiveStrayRoots(
+  paneId: string,
+  worktreePath: string,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const roots = [
     worktreePath,
     path.join(worktreePath, ...PANE_SCRATCH_FOLDER.split('/')),
     appScratchDirectory(paneId),
   ];
+  return platform === 'win32' ? roots.filter(isWindowsHostPath) : roots;
 }
 
 export function summarizeStrayProcess(process: ArchiveStrayProcess): ArchiveStrayProcessSummary {
@@ -66,66 +78,176 @@ export function summarizeStrayProcess(process: ArchiveStrayProcess): ArchiveStra
 }
 
 function pathKey(value: string, platform: NodeJS.Platform): string {
-  const resolved = path.resolve(value);
-  const normalized = platform === 'win32' ? resolved.toLowerCase() : resolved;
+  const resolved = pathFor(platform).resolve(value);
+  const normalized = platform === 'win32' || platform === 'darwin' ? resolved.toLowerCase() : resolved;
   return normalized.length > 1 ? normalized.replace(/[\\/]+$/u, '') : normalized;
 }
 
-function isFilesystemRoot(value: string): boolean {
-  const resolved = path.resolve(value);
-  return path.parse(resolved).root === resolved;
+function isFilesystemRoot(value: string, platform: NodeJS.Platform): boolean {
+  const api = pathFor(platform);
+  const resolved = api.resolve(value);
+  return api.parse(resolved).root === resolved;
 }
 
 async function normalizeRoots(roots: readonly string[], platform: NodeJS.Platform): Promise<NormalizedRoot[]> {
   const normalized = new Map<string, NormalizedRoot>();
   for (const root of roots) {
-    if (!root || isFilesystemRoot(root)) continue;
-    const resolved = path.resolve(root);
-    const real = await realpath(resolved).catch(() => resolved);
-    const key = pathKey(real, platform);
-    if (!key || normalized.has(key)) continue;
-    const forms = new Set<string>();
-    for (const candidate of [resolved, real]) {
-      const raw = platform === 'win32' ? candidate.toLowerCase() : candidate;
-      forms.add(raw);
-      forms.add(raw.split(path.sep).join(platform === 'win32' ? '/' : path.sep));
-      if (platform === 'win32') forms.add(raw.split('/').join('\\'));
+    if (!root) continue;
+    if (platform === 'win32' && !isWindowsHostPath(root)) continue;
+    const resolved = pathFor(platform).resolve(root);
+    if (isFilesystemRoot(resolved, platform)) continue;
+    const real = platform === process.platform
+      ? await realpath(resolved).catch(() => resolved)
+      : resolved;
+    const keys = [...new Set([pathKey(resolved, platform), pathKey(real, platform)])].filter(Boolean);
+    if (keys.length === 0) continue;
+    const existing = normalized.get(keys[0]);
+    if (existing) {
+      existing.keys = [...new Set([...existing.keys, ...keys])];
+      continue;
     }
-    normalized.set(key, {
-      key,
-      commandForms: [...forms].map(form => form.replace(/[\\/]+$/u, '')).filter(Boolean),
-    });
+    normalized.set(keys[0], { keys });
   }
   return [...normalized.values()];
 }
 
-function isLeftBoundary(char: string): boolean {
-  return char === '' || /[\s"'`=:(,;[]/u.test(char);
+function tokenizePosixCommand(command: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let started = false;
+  let quote: "'" | '"' | undefined;
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i];
+    if (quote === "'") {
+      if (char === "'") quote = undefined;
+      else current += char;
+      started = true;
+      continue;
+    }
+    if (quote === '"') {
+      if (char === '"') quote = undefined;
+      else if (char === '\\' && i + 1 < command.length && ['"', '\\', '$', '`', '\n'].includes(command[i + 1])) {
+        i++;
+        if (command[i] !== '\n') current += command[i];
+      } else current += char;
+      started = true;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      started = true;
+      continue;
+    }
+    if (/\s/u.test(char)) {
+      if (started) {
+        tokens.push(current);
+        current = '';
+        started = false;
+      }
+      continue;
+    }
+    if (char === '\\' && i + 1 < command.length) {
+      current += command[++i];
+      started = true;
+      continue;
+    }
+    current += char;
+    started = true;
+  }
+  if (started) tokens.push(current);
+  return tokens;
 }
 
-function isRightBoundary(char: string): boolean {
-  return char === '' || char === '/' || char === '\\' || /[\s"'`),;:\]}]/u.test(char);
+function tokenizeWindowsCommand(command: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let started = false;
+  let quoted = false;
+  let i = 0;
+  while (i < command.length) {
+    const char = command[i];
+    if (/\s/u.test(char)) {
+      if (quoted) current += char;
+      else if (started) {
+        tokens.push(current);
+        current = '';
+        started = false;
+      }
+      i++;
+      continue;
+    }
+    if (char === '"') {
+      quoted = !quoted;
+      started = true;
+      i++;
+      continue;
+    }
+    if (char === '\\') {
+      let end = i;
+      while (end < command.length && command[end] === '\\') end++;
+      const count = end - i;
+      if (command[end] === '"') {
+        current += '\\'.repeat(Math.floor(count / 2));
+        if (count % 2 === 1) {
+          current += '"';
+        } else {
+          quoted = !quoted;
+        }
+        started = true;
+        i = end + 1;
+        continue;
+      }
+      current += '\\'.repeat(count);
+      started = true;
+      i = end;
+      continue;
+    }
+    current += char;
+    started = true;
+    i++;
+  }
+  if (started) tokens.push(current);
+  return tokens;
 }
 
-function commandReferencesRoot(command: string, root: NormalizedRoot): boolean {
-  for (const form of root.commandForms) {
-    let from = 0;
-    while (from <= command.length - form.length) {
-      const index = command.indexOf(form, from);
-      if (index < 0) break;
-      const before = index === 0 ? '' : command[index - 1];
-      const after = command[index + form.length] ?? '';
-      if (isLeftBoundary(before) && isRightBoundary(after)) return true;
-      from = index + form.length;
+function tokenizeCommand(command: string, platform: NodeJS.Platform): string[] {
+  return platform === 'win32' ? tokenizeWindowsCommand(command) : tokenizePosixCommand(command);
+}
+
+function commandPathKey(value: string, platform: NodeJS.Platform): string | undefined {
+  if (platform === 'win32') {
+    if (!isWindowsHostPath(value)) return undefined;
+  } else if (!value.startsWith('/')) {
+    return undefined;
+  }
+  return pathKey(value, platform);
+}
+
+function keyInsideRoots(key: string, rootKeys: readonly string[], platform: NodeJS.Platform): boolean {
+  const separator = platform === 'win32' ? '\\' : '/';
+  return rootKeys.some(rootKey => key === rootKey || key.startsWith(rootKey.endsWith(separator) ? rootKey : rootKey + separator));
+}
+
+function commandReferencesRoot(command: string, root: NormalizedRoot, platform: NodeJS.Platform): boolean {
+  for (const token of tokenizeCommand(command, platform)) {
+    const candidates = [token];
+    for (let index = token.indexOf('='); index >= 0; index = token.indexOf('=', index + 1)) {
+      const suffix = token.slice(index + 1);
+      if (suffix) candidates.push(suffix);
+    }
+    for (const candidate of candidates) {
+      const key = commandPathKey(candidate, platform);
+      if (key && keyInsideRoots(key, root.keys, platform)) return true;
     }
   }
   return false;
 }
 
-function pathInside(candidate: string, root: NormalizedRoot, platform: NodeJS.Platform): boolean {
-  const key = pathKey(candidate, platform);
-  const separator = platform === 'win32' ? '\\' : '/';
-  return key === root.key || key.startsWith(root.key.endsWith(separator) ? root.key : root.key + separator);
+async function pathInside(candidate: string, root: NormalizedRoot, platform: NodeJS.Platform): Promise<boolean> {
+  if (keyInsideRoots(pathKey(candidate, platform), root.keys, platform)) return true;
+  if (platform !== process.platform) return false;
+  const real = await realpath(candidate).catch(() => undefined);
+  return real !== undefined && keyInsideRoots(pathKey(real, platform), root.keys, platform);
 }
 
 function ownProcessPids(snapshot: readonly StrayProcessSnapshotRow[]): Set<number> {
@@ -405,9 +527,16 @@ export async function findStrayProcesses(
   const found: ArchiveStrayProcess[] = [];
   for (const row of snapshot) {
     if (excluded.has(row.pid)) continue;
-    const cwdMatch = row.cwd !== undefined && normalized.some(root => pathInside(row.cwd!, root, platform));
-    const command = platform === 'win32' ? row.command.toLowerCase() : row.command;
-    const commandMatch = normalized.some(root => commandReferencesRoot(command, root));
+    let cwdMatch = false;
+    if (row.cwd !== undefined) {
+      for (const root of normalized) {
+        if (await pathInside(row.cwd, root, platform)) {
+          cwdMatch = true;
+          break;
+        }
+      }
+    }
+    const commandMatch = !cwdMatch && normalized.some(root => commandReferencesRoot(row.command, root, platform));
     if (!cwdMatch && !commandMatch) continue;
     found.push({
       pid: row.pid,

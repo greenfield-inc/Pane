@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { findStrayProcesses, stopStrayProcesses } from './archiveStrayProcesses';
+import { archiveStrayRoots, findStrayProcesses, parseWindowsSnapshot, stopStrayProcesses, type StrayProcessSnapshotRow } from './archiveStrayProcesses';
 
 const children = new Set<ChildProcess>();
 const roots: string[] = [];
@@ -37,6 +37,21 @@ function fixture() {
   fs.mkdirSync(root);
   fs.mkdirSync(sibling);
   return { root, sibling };
+}
+
+let syntheticPid = 900_000;
+function snapshotRow(command: string, cwd?: string): StrayProcessSnapshotRow {
+  syntheticPid += 1;
+  return { pid: syntheticPid, parentPid: 1, started: 'Mon Nov 16 09:00:00 2026', command, cwd };
+}
+
+async function matchingPids(
+  roots: string[],
+  rows: StrayProcessSnapshotRow[],
+  platform: NodeJS.Platform,
+): Promise<number[]> {
+  const found = await findStrayProcesses(roots, { platform, snapshot: Promise.resolve(rows) });
+  return found.map(process => process.pid);
 }
 
 describe('archive stray processes', { timeout: 120_000 }, () => {
@@ -81,5 +96,89 @@ describe('archive stray processes', { timeout: 120_000 }, () => {
     const found = await findStrayProcesses([root], { excludePids: [child.pid!] });
 
     expect(found.map(process => process.pid)).not.toContain(child.pid);
+  });
+
+  it('does not match sibling folders with spaces, punctuation, or parent escapes in command paths', async () => {
+    const { root } = fixture();
+    const separator = process.platform === 'win32' ? '\\' : '/';
+    const rows = [
+      snapshotRow(`node "${root} 2${separator}server.js"`),
+      snapshotRow(`node "${root},old${separator}server.js"`),
+      snapshotRow(`node "${root}:old${separator}server.js"`),
+      snapshotRow(`node "${root}${separator}..${separator}other${separator}server.js"`),
+      snapshotRow(`node "${root}${separator}src${separator}server.js"`),
+      snapshotRow(`node --config=${root}${separator}pane.json`),
+    ];
+
+    const pids = await matchingPids([root], rows, process.platform);
+
+    expect(pids).toEqual([rows[4].pid, rows[5].pid]);
+  });
+
+  it('treats a backslash as a plain character in POSIX command paths', async () => {
+    const root = '/tmp/pane-stray-root';
+    const rows = [
+      snapshotRow(`node "${root}/server.js"`),
+      snapshotRow(`node "${root}\\..\\other\\server.js"`),
+    ];
+
+    const pids = await matchingPids([root], rows, 'linux');
+
+    expect(pids).toEqual([rows[0].pid]);
+  });
+
+  it('ignores WSL POSIX roots on a Windows host', async () => {
+    const rows = [
+      snapshotRow('node C:\\home\\user\\repo\\server.js', 'C:\\home\\user\\repo\\src'),
+    ];
+
+    await expect(matchingPids(['/home/user/repo'], rows, 'win32')).resolves.toEqual([]);
+    await expect(matchingPids(['C:\\home\\user\\repo'], rows, 'win32')).resolves.toEqual([rows[0].pid]);
+  });
+
+  it('leaves a WSL worktree path out of Windows host scanning roots', () => {
+    const roots = archiveStrayRoots('pane-wsl', '/home/user/repo', 'win32');
+
+    expect(roots.length).toBeGreaterThan(0);
+    expect(roots.some(root => root.includes('/home/user/repo'))).toBe(false);
+  });
+
+  it('matches macOS cwd paths case-insensitively', async () => {
+    const rows = [snapshotRow('node server.js', '/users/test/worktree/src')];
+
+    await expect(matchingPids(['/Users/Test/Worktree'], rows, 'darwin')).resolves.toEqual([rows[0].pid]);
+  });
+
+  it('parses both normal and constrained-language Windows snapshot rows', () => {
+    const cwd = 'C:/work/tree';
+    const command = 'node "C:/work/tree/server.js"';
+    const base64Row = [
+      '101',
+      '2',
+      '133000000000000000',
+      Buffer.from(cwd).toString('base64'),
+      Buffer.from(command).toString('base64'),
+    ].join('\t');
+    const plainRow = ['PANE1', '202', '3', '133000000000000000', cwd, 'node C:/work/tree/server.js'].join('\t');
+
+    expect(parseWindowsSnapshot(`${base64Row}\r\n${plainRow}\r\n`)).toEqual([
+      { pid: 101, parentPid: 2, started: '133000000000000000', command, cwd },
+      { pid: 202, parentPid: 3, started: '133000000000000000', command: 'node C:/work/tree/server.js', cwd },
+    ]);
+  });
+
+  it.skipIf(process.platform !== 'win32')('matches and stops a process whose cwd is a junction to the worktree', async () => {
+    const { root } = fixture();
+    const junction = path.join(path.dirname(root), 'worktree-junction');
+    fs.symlinkSync(root, junction, 'junction');
+    const child = await start(['-e', 'setInterval(() => {}, 60000)'], junction);
+    const exited = once(child, 'exit');
+
+    const found = await findStrayProcesses([root]);
+    expect(found.map(process => process.pid)).toContain(child.pid);
+
+    const stopped = await stopStrayProcesses([root]);
+    expect(stopped.map(process => process.pid)).toContain(child.pid);
+    await exited;
   });
 });
