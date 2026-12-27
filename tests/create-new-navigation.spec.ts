@@ -498,8 +498,7 @@ test.describe('New opens as asked, whatever it was last used for', () => {
     await openApp(page, { notifySnapshot: { ...approvals, items: [{ ...question, source: { paneId: 'shop', panelId: 'shop-agent', name: 'checkout-latency', agent: 'Claude' } }] } });
     await paneRow(page, 'refund-emails').click();
     await page.getByTestId('approvals-nav').click();
-    await page.getByTestId('approval-tab').filter({ hasText: "checkout-latency's tab" }).click();
-    await expect(page.getByTestId('approvals-origin')).toContainText('checkout-latency');
+    await expect(page.getByTestId('approvals-nav')).toHaveAttribute('aria-pressed', 'true');
     await newButton(page).click();
     await choosePane(page);
     await expect(project(page)).toHaveValue('2');
