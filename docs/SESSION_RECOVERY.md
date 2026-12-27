@@ -31,7 +31,9 @@ Hover over **Limit** beside the Session name to see which agent is limited
 and when it resets, if known. Worker limits also appear here. A worker
 reaching a limit leaves the lead in place.
 
-Handoffs require Chat tabs and Profiles. For a terminal lead, Pane first
+Handoffs require Chat tabs and Profiles on a native Session. WSL Sessions
+are excluded. Ask also requires Approvals. Pane asks before acting on a
+message it cannot confirm, even in Auto. For a terminal lead, Pane first
 moves the identified conversation to chat. If it cannot identify the
 conversation, check the terminal history before using **Switch to chat**
 and **Switch profile** yourself.

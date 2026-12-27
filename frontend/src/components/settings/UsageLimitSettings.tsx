@@ -20,13 +20,13 @@ export function UsageLimitSettings({ persistence }: { persistence: Pick<Settings
   const order = config.usageLimitFallbacks ?? agents;
   return <>
     <SettingRow settingId="usage-limit-mode" label="When a Session hits a usage limit"
-      description="Continue with another signed-in agent. It gets the transcript in a new chat. Pane moves terminal leads to chat first."
+      description="Share the transcript with a signed-in agent in a new chat. Ask requires Approvals. Auto still asks about unconfirmed notices. WSL Sessions are excluded."
       saveState={persistence.saveStates['usage-limit-mode']}>
       <SegmentedControl<UsageLimitMode> label="Switch at usage limit" columns={3} options={modes} value={config.usageLimitMode ?? 'ask'}
         onChange={usageLimitMode => void persistence.saveConfig('usage-limit-mode', { usageLimitMode })} />
     </SettingRow>
     <SettingRow settingId="usage-limit-fallbacks" label="Fallback agents"
-      description="Choose which agents can take over. Pane skips the current agent and anyone already at their limit."
+      description="Choose who can take over. Pane skips agents at their limit and moves terminal leads to chat first."
       saveState={persistence.saveStates['usage-limit-fallbacks']}>
       <SegmentedControl label="Fallback agents" columns={3} options={directions} value={order.length === 1 ? order[0] : 'both'}
         onChange={id => void persistence.saveConfig('usage-limit-fallbacks', { usageLimitFallbacks: directions.find(option => option.id === id)?.order })} />

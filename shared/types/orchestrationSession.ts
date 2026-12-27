@@ -603,6 +603,8 @@ export interface SessionUsageLimit {
   resetAt?: number;
   /** Only an interrupted lead can request a handoff. */
   pending?: boolean;
+  /** Text alone needs confirmation even in automatic mode. */
+  advisory?: boolean;
   /** The profile to restore, and the one that took over. */
   previous?: string;
   fallback?: string;

@@ -146,7 +146,7 @@ import {
   type PaneChatAgent,
 } from '../../../shared/types/paneChat';
 import { isAgentSupportedOnPlatform } from '../../../shared/constants/agentLaunchPresets';
-import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { openAppStore, type RemoteJournalCursor, type RemoteMemberRecord } from './orchestrationSessionStore';
 import { SessionActivityService, type SessionActivityMembers } from './sessionActivity';
 import type { WorkspaceSessionMembership } from './workspaceJournal';
@@ -969,6 +969,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       // An unchanged command echoed back by a get, edit, update round trip changes nothing (review #1863).
       const commandChanging = input.launchCommand !== undefined && input.launchCommand.trim() !== (current.launchCommand ?? '').trim();
       const resumeChanging = input.customResume !== undefined && JSON.stringify(input.customResume) !== JSON.stringify(current.customResume);
+      if (agentChanging || commandChanging || resumeChanging || input.archived) nextRecord.usageLimits = [];
       if (current.agentProfile && (agentChanging || commandChanging || resumeChanging)) {
         let agentProfile = await this.implicitAgentProfile(nextRecord);
         // A named profile stays while the agent does: a new launch command for the same agent doesn't drop it,
@@ -1082,7 +1083,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * switch's effect changed since (review F-1), and when the outgoing conversation can't be saved
    * whole for a new one (review F-3).
    */
-  async switchProfile(selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest | OrchestrationSessionProfileSwitchCommand, source: 'user' | 'agent' = 'user', limit?: SessionUsageLimit): Promise<OrchestrationSessionProfileSwitch> {
+  async switchProfile(selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest | OrchestrationSessionProfileSwitchCommand, source: 'user' | 'agent' = 'user', handoff?: { limit: SessionUsageLimit; conversationId?: string }): Promise<OrchestrationSessionProfileSwitch> {
     const outcome = 'The Session was not switched.';
     const ref = request.ref;
     this.refuseProfilesOff(outcome);
@@ -1099,6 +1100,11 @@ export class OrchestrationSessionManager extends EventEmitter {
       const data = this.store.look();
       const current = this.findSession(data, selector);
       const { fromPanel, toPanel, effect, agentChanging, previous } = this.switchChecks(current, target, ref, request, outcome);
+      const limit = handoff?.limit;
+      if (handoff && (this.leadConversation(fromPanel.id) !== handoff.conversationId
+        || (limit?.pending && limit.resetAt && limit.resetAt <= Date.now()))) {
+        throw new PaneError('SESSION_PROFILE_CHANGED', 'The conversation or usage limit changed. The Session was not switched.', 'Check the Session before switching profiles.');
+      }
       if (effect === 'current') return { session: this.withComputed(clone(current)), previous, effect, applied: 'now' };
       if (fromPanel.type === 'terminal') {
         const applied = await this.relaunchTerminalLead(data, current, fromPanel, {
@@ -1117,7 +1123,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (limit) {
         // Save the return profile with the switch, so a restart cannot lose it.
         next.usageLimits = current.usageLimits?.filter(item => item.agent !== limit.agent);
-        if (!limit.previous && limit.resetAt) next.usageLimits?.push({ ...limit, pending: false, previous: previous.ref, fallback: ref });
+        if (!limit.previous) next.usageLimits?.push({ ...limit, pending: false, previous: previous.ref, fallback: ref });
       } else if (current.usageLimits) {
         // A manual switch supersedes any automatic return.
         next.usageLimits = current.usageLimits.map(({ agent, detectedAt, panelId, resetAt }) => ({ agent, detectedAt, panelId, resetAt }));
@@ -2217,7 +2223,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * with the time the turn ended, so the sidebar bolds the Session until it is opened, and keeps the
    * message's preview as `latestMessage` unless the turn was cut off.
    */
-  async notifyLiveActivity(panelId: string, state: AgentState, evidence: { turnEndedWithText?: boolean; turnText?: string; turnCutOff?: boolean; turnError?: string; agentType?: string } = {}): Promise<void> {
+  async notifyLiveActivity(panelId: string, state: AgentState, evidence: { turnEndedWithText?: boolean; turnText?: string; turnCutOff?: boolean; turnError?: string; quota?: { resetsAt?: string }; agentType?: string } = {}): Promise<void> {
     const endedTurns: Array<{ sessionId: string; turn: number; endedAt: string }> = [];
     // One after another, as they came: whoever waits for the lock may get it in any order.
     const recorded = this.lastRecorded.then(() => withLock('orchestration-sessions', async () => {
@@ -2247,19 +2253,19 @@ export class OrchestrationSessionManager extends EventEmitter {
           activity: [...current.activity, this.activity(state, `Agent state changed to ${state}.`, 'agent', association?.paneId, panelId)],
         };
         const agent = evidence.agentType;
-        if (state === 'idle' && lastForPanel?.kind === 'working' && isConfiguredAgent(agent) && plainProfileRef(agent)
+        if ((state === 'idle' || (state === 'blocked' && panel?.type === 'terminal')) && lastForPanel?.kind === 'working' && isConfiguredAgent(agent) && plainProfileRef(agent)
           && (association || current.panelIds[current.agent] === panelId)) {
           const time = Date.parse(now);
           const hit = sessionLimit(panel?.type === 'terminal'
-            ? { screen: terminalPanelManager.getTerminalSnapshot(panelId)?.screenText }
+            ? { screen: terminalPanelManager.getTerminalSnapshot(panelId)?.screenText, blocked: state === 'blocked' }
             : evidence, time);
           const existing = current.usageLimits?.find(item => item.agent === agent);
           const lead = current.panelIds[current.agent] === panelId && current.agent === agent;
           if (hit && (!existing || (lead && existing.panelId !== panelId) || (existing.resetAt && existing.resetAt <= time))) {
             nextRecord.usageLimits = [...(current.usageLimits ?? []).filter(item => item.agent !== agent), {
-              agent, panelId, detectedAt: time, resetAt: hit.resetAt, pending: lead,
+              agent, panelId, detectedAt: time, ...hit, pending: lead,
             }];
-          } else if (existing && !hit && existing.panelId === panelId && !evidence.turnError && !evidence.turnCutOff) {
+          } else if (existing && state === 'idle' && !hit && existing.panelId === panelId && !evidence.turnError && !evidence.turnCutOff) {
             nextRecord.usageLimits = current.usageLimits?.filter(item => item !== existing);
           }
         }
@@ -2345,8 +2351,16 @@ export class OrchestrationSessionManager extends EventEmitter {
       await this.ensureInitializedUnlocked();
       const data = this.store.look();
       const current = data.sessions.find(session => session.panelIds[session.agent] === panelId);
-      if (!current?.latestMessage) return;
-      await this.store.save(replaceSession(data, { ...current, latestMessage: undefined }));
+      if (!current) return;
+      const interrupted = current.usageLimits?.some(limit => limit.pending && limit.panelId === panelId);
+      if (!current.latestMessage && !interrupted) return;
+      const next = { ...current, latestMessage: undefined };
+      if (interrupted) {
+        next.usageLimits = current.usageLimits?.filter(limit => limit.panelId !== panelId);
+        next.revision++;
+      }
+      await this.store.save(replaceSession(data, next));
+      if (interrupted) this.emit('usage-limits', next);
       this.emit('changed', { sessionId: current.id, kind: 'cleared' });
     });
   }
@@ -3191,6 +3205,12 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /** `paneIds` names the Panes an associate or detach added or removed; the workspace journal records them. */
+  leadConversation(panelId: string): string | undefined {
+    const panel = panelManager.getPanel(panelId);
+    if (panel?.type === 'chat') return decodeChatPanelState(panel.state.customState)?.acpSessionId;
+    return decodeOptionalBoundary(panel?.state.customState, boundary.object({ agentSessionId: boundary.optional(boundary.string) }))?.agentSessionId;
+  }
+
   /** Reconnect outstanding cards and reset timers to the persisted limits at startup. */
   watchUsageLimits(listener: (session: OrchestrationSessionRecord) => void): () => void {
     this.on('usage-limits', listener);

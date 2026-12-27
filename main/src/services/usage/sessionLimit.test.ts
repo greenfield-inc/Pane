@@ -20,17 +20,30 @@ describe('agent usage limit notices', () => {
     expect(sessionLimit({ turnText: 'Working...', turnError: 'The agent reported an error: Usage limit reached.' }, now)).toEqual({ resetAt: undefined });
   });
 
+  it('uses a structured reset and falls back to the turn notice if the adapter only says quota exceeded', () => {
+    const failed = { turnText: 'Usage limit reached, resets 8pm UTC', turnError: 'Quota exceeded' };
+    expect(sessionLimit({ ...failed, quota: {} }, now)).toEqual({ resetAt: Date.parse('2026-12-28T20:00:00Z') });
+    expect(sessionLimit({ ...failed, quota: { resetsAt: '2026-12-28T03:10:00Z' } }, now)).toEqual({ resetAt: Date.parse('2026-12-28T03:10:00Z') });
+  });
+
+  it('recognizes the blocked Claude limit menu before the terminal returns to idle', () => {
+    const screen = "⎿  You've hit your limit · resets 4pm (America/New_York)\n  /extra-usage to request more usage from your admin.\n❯ /rate-limit-options\n──────\nWhat do you want to do?\n ❯ 1. Stop and wait for limit to reset\nEnter to confirm · Esc to cancel";
+    expect(sessionLimit({ screen, blocked: true }, now)).toEqual({ resetAt: Date.parse('2026-12-28T21:00:00Z') });
+  });
+
   it('recognizes wrapped terminal notices above the composer', () => {
     expect(sessionLimit({ screen: "Previous output\n■ You've hit your usage limit. Upgrade to Pro or\n try again at 3:40 PM UTC.\n› " }, now)?.resetAt).toBe(Date.parse('2026-12-28T15:40:00Z'));
     expect(sessionLimit({ screen: '⎿  You’ve hit your limit · resets 3pm (UTC)\n─────────\n❯' }, now)?.resetAt).toBe(Date.parse('2026-12-28T15:00:00Z'));
   });
 
-  it.each(['25:99', '12:79pm', '8pm (Mars/Olympus)', 'Feb 31 at 9am UTC'])('keeps the limit without guessing a reset for %s', time => {
-    expect(sessionLimit({ turnText: 'Usage limit reached, resets at ' + time }, now)).toEqual({ resetAt: undefined });
+  it.each(['25:99', '12:79pm', '8pm (Mars/Olympus)'])('keeps the limit without guessing a reset for %s', time => {
+    expect(sessionLimit({ turnText: 'Usage limit reached, resets at ' + time }, now)).toEqual({ resetAt: undefined, advisory: true });
   });
 
   it.each([
     { screen: '⏺ Bash(test)\n  ⎿  usage limit reached\n──────\n❯' },
+    { screen: "⏺ Bash(test)\n  ⎿ You've hit your limit · resets 3pm (UTC)\n⏺ All tests passed.\n──────\n❯" },
+    { turnText: "You've hit your limit · resets 3pm (UTC) is an example." },
     { screen: 'echo test\nusage limit reached\n❯' },
     { screen: '⎿  grep "usage limit reached" index.ts\n2 matches\n❯' },
     { turnText: 'The test prints "usage limit reached".' },

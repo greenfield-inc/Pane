@@ -14,6 +14,7 @@ function setup(config: AppConfig = {}, available = ['claude', 'codex']) {
   let publish: () => void = () => undefined;
   let answer: (label: string) => void = () => undefined;
   const ask = vi.fn<NotifyQueue['ask']>(() => new Promise(resolve => { answer = label => resolve({ answer: label }); }));
+  const leadConversation = vi.fn(() => 'conversation-A');
   const switchProfile = vi.fn();
   const settleUsageLimit = vi.fn();
   const alwaysSwitch = vi.fn();
@@ -25,14 +26,14 @@ function setup(config: AppConfig = {}, available = ['claude', 'codex']) {
   });
   const stop = startUsageHandoffs({
     sessions: {
-      get: async () => session, switchProfile, settleUsageLimit,
+      get: async () => session, leadConversation, switchProfile, settleUsageLimit,
       watchUsageLimits: listener => { publish = () => listener(session); return vi.fn(); },
     },
-    queue: { ask }, available: async () => available, alwaysSwitch, replying, toChat,
+    queue: { ask, find: vi.fn(), withdraw: vi.fn() }, available: async () => available, alwaysSwitch, replying, toChat,
     settings: () => ({ chatTabsEnabled: true, sessionProfilesEnabled: true, ...config }),
   });
   return {
-    session, switchProfile, settleUsageLimit, ask, alwaysSwitch, replying, toChat, stop,
+    session, leadConversation, switchProfile, settleUsageLimit, ask, alwaysSwitch, replying, toChat, stop,
     publish: () => { publish(); return vi.advanceTimersByTimeAsync(0); },
     pick: (label: string) => { answer(label); return vi.advanceTimersByTimeAsync(0); },
   };
@@ -57,7 +58,7 @@ describe('Session handoffs', () => {
       expect(host.settleUsageLimit).toHaveBeenCalledWith('s', expect.objectContaining({ agent: 'claude' }));
     } else {
       expect(host.switchProfile).toHaveBeenCalledWith({ sessionId: 's' },
-        { ref: 'pane/codex', agent: 'codex', newConversation: true, expectedRevision: 5 }, 'user', expect.objectContaining({ resetAt: 5000 }));
+        { ref: 'pane/codex', agent: 'codex', newConversation: true, expectedRevision: 5 }, 'user', { limit: expect.objectContaining({ resetAt: 5000 }), conversationId: 'conversation-A' });
     }
     expect(host.alwaysSwitch).toHaveBeenCalledTimes(choice === 'Always switch automatically' ? 1 : 0);
     host.stop();
@@ -68,8 +69,29 @@ describe('Session handoffs', () => {
     host.session.terminalLead = {};
     await host.publish();
     expect(host.ask).not.toHaveBeenCalled();
-    expect(host.toChat).toHaveBeenCalledWith('c');
+    expect(host.toChat).toHaveBeenCalledWith('c', 'conversation-A');
     expect(host.switchProfile).toHaveBeenCalledOnce();
+    host.stop();
+  });
+
+  it('requires a decision for an unconfirmed notice even in automatic mode', async () => {
+    const host = setup({ usageLimitMode: 'auto' });
+    host.session.usageLimits![0].advisory = true;
+    await host.publish();
+    expect(host.ask).toHaveBeenCalledOnce();
+    expect(host.switchProfile).not.toHaveBeenCalled();
+    host.stop();
+  });
+
+  it.each(['conversation', 'availability', 'settings'])('rejects stale approval after a change in %s', async change => {
+    const config: AppConfig = {};
+    const host = setup(config);
+    await host.publish();
+    if (change === 'conversation') host.leadConversation.mockReturnValue('conversation-B');
+    if (change === 'settings') config.usageLimitFallbacks = ['claude'];
+    if (change === 'availability') host.session.usageLimits!.push({ agent: 'codex', panelId: 'worker', detectedAt: 1100 });
+    await host.pick('Switch to Codex');
+    expect(host.switchProfile).not.toHaveBeenCalled();
     host.stop();
   });
 

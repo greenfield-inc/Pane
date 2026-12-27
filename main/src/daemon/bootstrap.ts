@@ -958,10 +958,10 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       return readUsageAccounts().map(account => account.provider).filter(id => installed.some(entry => entry.id === id && entry.installed));
     },
     replying: panelId => getChatTabManager().replying(panelId),
-    toChat: async panelId => {
+    toChat: async (panelId, conversationId) => {
       const ports = switchPorts(services, commandRegistry);
       const prepared = await prepareSwitch(panelId, ports);
-      if (!prepared.conversation.sure || !prepared.conversation.messages) {
+      if (!prepared.conversation.sure || !prepared.conversation.messages || (conversationId && prepared.conversation.id !== conversationId)) {
         throw new PaneError('SESSION_LIMIT_TRANSCRIPT', 'Pane could not identify the conversation to hand over.', 'Open the terminal and switch to chat manually.');
       }
       const chat = await switchPrepared(prepared, ports);

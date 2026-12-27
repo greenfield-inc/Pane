@@ -33,7 +33,7 @@ import { CONFIGURED_AGENT_IDS, agentLabel, configuredAgentSchema, type Configure
 const paneChatAgentSchema = configuredAgentSchema;
 const usageLimitsSchema = boundary.array(boundary.object({
   agent: paneChatAgentSchema, panelId: boundary.nonEmptyString, detectedAt: boundary.number,
-  resetAt: boundary.optional(boundary.number), pending: boundary.optional(boundary.boolean),
+  resetAt: boundary.optional(boundary.number), pending: boundary.optional(boundary.boolean), advisory: boundary.optional(boundary.boolean),
   previous: boundary.optional(boundary.nonEmptyString), fallback: boundary.optional(boundary.nonEmptyString),
 }));
 const sourceSchema = boundary.enumeration('user', 'agent', 'system');

@@ -215,10 +215,7 @@ async function prompt({ params, client }) {
     }
     await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
     const [word, ...rest] = text.trim().split(/\s+/);
-    if (word === 'quota') {
-      await say("You've hit your limit · resets 11pm (UTC)");
-      return { stopReason: 'end_turn' };
-    }
+    if (word === 'quota') throw new RequestError(-32003, 'Quota exceeded', { resetsAt: '2099-01-02T23:00:00Z' });
     if (word === 'signout') throw RequestError.authRequired();
     if (word === 'bench-stream') {
       const messageId = randomUUID();
