@@ -1123,8 +1123,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Panels API for Claude panels and other panel types
   panels: {
-    createPanel: (sessionId: string, type: string, name: string, config?: JsonObject): Promise<IPCResponse> =>
-      invokeIpc('panels:create', { sessionId, type, title: name, initialState: config }),
+    createPanel: (sessionId: string, type: string, name: string, config?: JsonObject, metadata?: JsonObject): Promise<IPCResponse> =>
+      invokeIpc('panels:create', { sessionId, type, title: name, initialState: config, metadata }),
     getSessionPanels: (sessionId: string): Promise<IPCResponse> => invokeIpc('panels:list', sessionId, { chatTabs: true, chatAgents: true, computerTabs: true }),
     deletePanel: (panelId: string): Promise<IPCResponse> => invokeIpc('panels:delete', panelId),
     renamePanel: (panelId: string, name: string): Promise<IPCResponse> => invokeIpc('panels:update', panelId, { title: name }),

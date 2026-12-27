@@ -27,6 +27,9 @@ AI & Agents**, choose which agents can take over and whether to ask, switch
 automatically or stay put. Switch-back has its own setting. Pane offers to
 restore the original profile only when it knows the reset time.
 
+Pane checks the account the Session uses for that agent. Choosing another
+account for the limited agent in the Session's **Account** menu clears its limit.
+
 Hover over **Limit** beside the Session name to see which agent is limited
 and when it resets, if known. Worker limits also appear here. A worker
 reaching a limit leaves the lead in place.

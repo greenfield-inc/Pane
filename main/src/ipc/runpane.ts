@@ -53,6 +53,7 @@ import {
   selectPanelScreenText,
 } from '../services/panels/terminalScreenText';
 import { panelManager } from '../services/panelManager';
+import { claudeDefaultTitle } from '../services/claudeTabTitle';
 import { readTabLeftovers } from '../services/machineHealth/tabLeftovers';
 import { devicesOpenedBy } from './devices';
 import { terminalPanelManager, type PauseOutcome, type TerminalPanelSnapshot } from '../services/terminalPanelManager';
@@ -801,7 +802,7 @@ export function registerRunpaneHandlers(
         undefined,
         undefined,
         undefined,
-        'ignore',
+        undefined,
         undefined,
         registration.wsl_enabled || undefined,
         registration.wsl_distribution,
@@ -1363,7 +1364,7 @@ export function registerRunpaneHandlers(
             storedWorktreePath,
             '',
             path.basename(storedWorktreePath),
-            'ignore',
+            undefined,
             repo.id,
             false,
             item.folder
@@ -1392,6 +1393,7 @@ export function registerRunpaneHandlers(
           });
           const launch = item.launch === true;
           const { panel, readiness, initialInput } = await createTerminalPanelForSession(services, stoppedSession, tool, {
+            explicitTitle: item.tool.title !== undefined,
             activate: normalized.focus === true,
             launch,
             agentSessionId: item.resume,
@@ -1550,6 +1552,7 @@ export function registerRunpaneHandlers(
       const tool = resolveToolSpec(normalized.tool, new PathResolver(repo).environment);
       assertResumableTool(tool, normalized.resume);
       const { panel, readiness, initialInput, promptFile, attachments, warnings } = await createTerminalPanelForSession(services, pane, tool, {
+        explicitTitle: normalized.tool.title !== undefined,
         expectReport: shouldExpectReport(normalized, Boolean(tool.initialInput)),
         openedBy: panelOpener(normalized.source, normalized.callerPanelId),
         activate: resolvePanelCreateActivation(normalized, tool),
@@ -3338,6 +3341,7 @@ interface PaneCreateItemOptions {
 }
 
 interface TerminalPanelCreateOptions {
+  explicitTitle: boolean;
   /** This is the agent the Pane was created with, so `panels list` stops calling its tab pending. */
   paneAgent?: true;
   /** Who is opening the tab; stored on the panel for `panels close`. */
@@ -3537,6 +3541,9 @@ async function createTerminalPanelForSession(
   };
   if (options.openedBy || options.replacesPanelId) {
     createRequest.metadata = { openedBy: options.openedBy, replacesPanelId: options.replacesPanelId };
+  }
+  if (options.explicitTitle && tool.title === claudeDefaultTitle) {
+    createRequest.metadata = { ...createRequest.metadata, autoTitle: false };
   }
   if (options.activate === false) {
     createRequest.activate = false;
@@ -4075,6 +4082,7 @@ async function createPaneItem(
     }
 
     const { panel, readiness, initialInput, promptFile, attachments, warnings } = await createTerminalPanelForSession(services, session, tool, {
+      explicitTitle: item.tool.title !== undefined,
       paneAgent: true,
       expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
       openedBy: panelOpener(options.source, options.callerPanelId),
@@ -4161,6 +4169,7 @@ function launchAgentAfterSetup(
       const current = services.sessionManager.getSession(session.id);
       if (!current || current.archived) throw new Error('its Pane was archived or deleted first');
       await createTerminalPanelForSession(services, session, tool, {
+        explicitTitle: item.tool.title !== undefined,
         paneAgent: true, activate: options.activate, agentSessionId: item.resume, replacesPanelId: item.replacesPanelId, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
         openedBy: panelOpener(options.source, options.callerPanelId),
       });

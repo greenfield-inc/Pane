@@ -97,7 +97,7 @@ function decodeStringCwd(cwd: string | URL): string | undefined {
  */
 function withWSLENV(env: NodeJS.ProcessEnv, mergedEnv?: Record<string, string | undefined>): NodeJS.ProcessEnv {
   const extra = getExtraEnvVars(mergedEnv);
-  return extra ? { ...env, WSLENV: buildWSLENV(Object.keys(extra)) } : env;
+  return extra ? { ...env, WSLENV: buildWSLENV(Object.keys(extra), env) } : env;
 }
 
 /**

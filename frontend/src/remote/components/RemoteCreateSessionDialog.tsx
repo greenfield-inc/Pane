@@ -200,7 +200,6 @@ export function RemoteCreateSessionDialog({
         worktreeTemplate: cleanedName,
         count: 1,
         toolType: 'none',
-        permissionMode: 'ignore',
         projectId: project.id,
         isMainRepo: !useWorktree,
         baseBranch,

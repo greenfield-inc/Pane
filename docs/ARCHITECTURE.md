@@ -149,7 +149,7 @@ in browser" and "Open as file". A browser tab showing a worktree file offers
 "Open file in the editor" in its **…** menu, and an HTML editor tab offers "Preview", which works like a click. `panels open --file` always
 opens the source; `--url file://...` renders.
 
-Choose **Download** in the file toolbar to save the last version on disk to
+Choose **Download** in the file toolbar, or in a browser tab's **…** menu, to save the last version on disk to
 the device you are viewing it on. The host serves worktree files and linked
 approval files up to 8 MiB. File pages in browser tabs use the tab's existing
 folder grant and 16 MiB limit. HTML downloads contain the original source.

@@ -130,6 +130,17 @@ Each panel type has specific capabilities defined in `PANEL_CAPABILITIES`:
 
 Example: Diff panels are singleton + permanent + worktree-only, consuming `files:changed` and `terminal:command_executed` events to auto-refresh.
 
+### Claude Code terminal tabs
+
+In **Add Tool (+)**, choose **Claude Code in Terminal** (or **Claude Code**
+when chat tabs are off). The tab shows **Claude Code** until Claude sends
+a conversation title through the terminal (OSC 0 or 2).
+The tab and `runpane panels list` then follow that title.
+
+To keep a name, right-click the tab and choose **Rename tab…**. A saved
+command name or a title supplied with `runpane panels create --title` also
+stays in place.
+
 ### Named custom commands
 
 In a worktree's **Add Tool (+)** menu, choose **Add custom command…** and enter
