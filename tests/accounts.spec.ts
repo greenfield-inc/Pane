@@ -219,7 +219,7 @@ test('a Session uses another account, and the title bar says so until it goes ba
 test('a Session shows its group\'s account, and picking that one leaves it following the group', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' });
-    const group = { id: 'client', name: 'Client', icon: { kind: 'letter', letter: 'C' }, color: '#3c7aa8', position: 0, updatedAt: 1, permissions: { accounts: { claude: 'claude/work' }, at: 1 } };
+    const group = { id: 'client', name: 'Client', icon: { kind: 'letter', letter: 'C' }, color: '#3c7aa8', position: 0, updatedAt: 1, permissions: { accounts: { chosen: { claude: 'claude/work' }, at: 1 } } };
     window.sessionGroupsHere = [group];
   });
   await open(page, [...ORIGINAL, account('claude', 'work', 'work')], 'light-rounded', undefined, {}, { groupId: 'client' });

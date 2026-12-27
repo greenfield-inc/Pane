@@ -72,8 +72,8 @@ function GroupPage({ group }: { group: SessionGroup }) {
   const projects = useGroupProjects();
   const accounts = useAccountsStore(state => state.accounts);
   const permissions = {
-    accounts: draft.accounts ?? group.permissions?.accounts ?? {},
-    projects: draft.projects === undefined ? group.permissions?.projects ?? null : draft.projects,
+    accounts: draft.accounts ?? group.permissions?.accounts?.chosen ?? {},
+    projects: draft.projects === undefined ? group.permissions?.projects?.chosen ?? null : draft.projects,
   };
   const pageRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);

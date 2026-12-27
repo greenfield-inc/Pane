@@ -1475,29 +1475,32 @@ group's Sessions work as any other.
   computer's default. A Session's own choice still comes first: see
   [Which account an agent uses](ACCOUNTS.md#which-account-an-agent-uses).
 - **Projects**: **Any project**, or **Only these**. With some ticked, an agent in one of the group's
-  Sessions opens new Panes only in those.
+  Sessions starts new work only in those.
 
 An agent that asks for another project is refused with `PROJECT_NOT_IN_GROUP`, which names the group, its
-projects and the next step; nothing is created. That covers `runpane start`, `panes create`, `panes adopt`,
-`agents start` and `handoff` when they make a Pane, and the same tools over MCP. It holds for the Session's
-orchestrator and its workers, also with `--no-associate`, and for anyone who names the Session. You can still
-open a Pane in any project from Pane's own window.
+projects and the next step; nothing is created. That covers a new Pane and a new tab in a Pane the Session
+doesn't have yet: `runpane start`, `panes create`, `panes adopt`, `panels create`, `agents start` and
+`handoff`, and the same tools over MCP. It holds for the Session's orchestrator and its workers, also with
+`--no-associate`, and for anyone who names the Session. You can still open a Pane in any project from Pane's
+own window.
 
 A change counts for new agents and new Panes, and so does moving a Session into or out of a group. Running
-agents keep their account. Panes that are already there stay, new tabs in them included. Deleting a group
-ends its choices, which count also while the Session Groups switch is off.
+agents keep their account. Panes the Session already has stay with it, and new tabs in them are allowed
+whatever their project. Deleting a group ends its choices. They count also while the Session Groups switch
+is off; turn it on to see or change them.
 
-Both sync with the group:
+Both sync with the group, each by its own newest change:
 
 - **An account** is matched by its name in Pane, and each computer signs in for itself. Where the account
   is missing or signed out, the agent isn't started and the tab says so. The first account of each kind
-  is the login each computer already had, so choosing it means that computer's own. A worker on another computer uses
-  that computer's default, not the group's account.
+  is the login each computer already had, so choosing it means that computer's own. A worker on another
+  computer uses that computer's default, not the group's account.
 - **A project** is matched by its repository (`host/owner/repo`), whatever its folder is called, or by its
-  folder's name when it has no origin remote. The page lists this computer's projects, and marks a ticked one that is only
-  on another computer.
+  folder's name and first commit when it has no origin remote. One with neither a remote nor a commit yet is
+  its own project; tick it again after its first commit. The page lists this computer's projects, and marks
+  a ticked one that is only on another computer.
 - **A worker on another computer** is held to the group's projects too: `runpane` sends them along with the
-  request. It can't for a command run in that computer's shell (`runpane workspace <computer> exec`).
+  request.
 - **An older Pane** ignores both: its agents sign in with the Session's choice or that computer's default,
   and open Panes in any project. Editing the group there keeps the choices.
 

@@ -184,7 +184,7 @@ export function accountLabel(accounts: readonly AgentAccount[], vendor: AccountV
 
 /** The accounts a group gives its Sessions, also with Session Groups off, as main applies them. */
 export function useGroupAccounts(groupId: string | null | undefined): AccountChoices | undefined {
-  return useSessionGroupsStore(state => state.groups.find(group => group.id === groupId)?.permissions?.accounts);
+  return useSessionGroupsStore(state => state.groups.find(group => group.id === groupId)?.permissions?.accounts?.chosen);
 }
 
 /** The account a Session's agents use in place of the computer's default; undefined while they use the default. */

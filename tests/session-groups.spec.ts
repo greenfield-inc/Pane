@@ -58,7 +58,7 @@ async function openGroups(page: Page, groups = GROUPS, saveMs = 0, mock: Paramet
       const name = input.name ?? before.name;
       const letter = name.slice(0, 1).toUpperCase();
       const picked = icon?.kind === 'glyph' ? { icon: { kind: 'letter' as const, letter }, glyph: { name: icon.glyph, letter, at: 1 } } : icon ? { icon, glyph: undefined } : {};
-      const permissions = { ...before.permissions, ...(accounts && { accounts }), ...(projects !== undefined && { projects: projects ?? undefined }), at: 1 };
+      const permissions = { ...before.permissions, ...(accounts && { accounts: { chosen: accounts, at: 1 } }), ...(projects !== undefined && { projects: { chosen: projects, at: 1 } }) };
       const after = { ...before, ...rest, ...picked, ...((accounts || projects !== undefined) && { permissions }) };
       groups = [...groups.filter(item => item.id !== id), after].sort((a, b) => a.position - b.position);
       return after;
@@ -479,12 +479,12 @@ test('a group\'s page names the accounts its agents sign in with, and goes back 
   await page.getByRole('option', { name: 'work', exact: true }).click();
   await expect(row).toHaveText('PermissionsClaude · work');
   await expect(panel.getByRole('combobox', { name: 'ChatGPT account' })).toHaveText('The computer\u2019s default');
-  await expect.poll(chosen).toMatchObject({ accounts: { claude: 'claude/work' } });
+  await expect.poll(chosen).toMatchObject({ accounts: { chosen: { claude: 'claude/work' } } });
 
   await claude.click();
   await page.getByRole('option', { name: 'The computer\u2019s default' }).click();
   await expect(row).toHaveText('PermissionsNo limits');
-  await expect.poll(chosen).toMatchObject({ accounts: {} });
+  await expect.poll(chosen).toEqual({ accounts: { chosen: {}, at: 1 } });
 });
 
 test('a group\'s page says which projects its Sessions open Panes in: any until one is ticked, and never none', async ({ page }) => {
@@ -502,11 +502,11 @@ test('a group\'s page says which projects its Sessions open Panes in: any until 
   await panel.getByRole('checkbox', { name: 'blog' }).check();
   await expect(row).toHaveText('Permissions2 projects');
   await shop.uncheck();
-  await expect.poll(async () => (await chosen())?.projects).toEqual([{ key: 'github.com/acme/blog', name: 'blog' }]);
+  await expect.poll(async () => (await chosen())?.projects?.chosen).toEqual([{ key: 'github.com/acme/blog', name: 'blog' }]);
 
   await panel.getByRole('radio', { name: 'Any project' }).check();
   await expect(row).toHaveText('PermissionsNo limits');
-  await expect.poll(async () => (await chosen())?.projects).toBeUndefined();
+  await expect.poll(async () => (await chosen())?.projects?.chosen).toBeNull();
   // Esc closes the panel, then the page.
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
@@ -515,14 +515,14 @@ test('a group\'s page says which projects its Sessions open Panes in: any until 
 
 test('choices made on another computer show here even when this one has neither the account nor the project', async ({ page }) => {
   const { row, panel, chosen } = await openPlatformPermissions(page, GROUPS.map(item => (item.id === 'platform'
-    ? { ...item, permissions: { accounts: { claude: 'claude/studio' }, projects: [{ key: 'github.com/acme/depot', name: 'depot' }], at: 1 } } : item)));
+    ? { ...item, permissions: { accounts: { chosen: { claude: 'claude/studio' }, at: 1 }, projects: { chosen: [{ key: 'github.com/acme/depot', name: 'depot' }], at: 1 } } } : item)));
   await expect(row).toHaveText('PermissionsClaude · studio, 1 project');
   await row.click();
   await expect(panel.getByRole('combobox', { name: 'Claude account' })).toHaveText('studio (not on this computer)');
   await expect(panel.getByRole('checkbox', { name: /depot/ })).toBeChecked();
   await expect(panel.getByText('not on this computer', { exact: true })).toBeVisible();
   await panel.getByRole('checkbox', { name: 'shop' }).check();
-  await expect.poll(async () => (await chosen())?.projects?.map(project => project.name)).toEqual(['depot', 'shop']);
+  await expect.poll(async () => (await chosen())?.projects?.chosen?.map(project => project.name)).toEqual(['depot', 'shop']);
 });
 
 const AT = '2026-12-20T08:00:00.000Z';

@@ -90,6 +90,7 @@ function setup({ state = 'busy', answers = {}, place, gh, composer = 'empty', ow
     // SAFETY: This double answers the commands under test with their documented results.
     commands: { invoke } as never,
     branchPlace: async () => place,
+    checkProject: async () => undefined,
     checkAccount: async () => undefined,
     agentOf: () => 'claude',
     composerFor: () => composer,
@@ -139,13 +140,22 @@ describe('runpane start', () => {
   });
 
   it('passes on the projects another computer keeps its caller to, however it makes the Pane', async () => {
-    const projectLimit = { group: 'Client', projects: [{ key: 'github.com/acme/shop', name: 'shop' }] };
+    const projectLimit = { group: 'Client', projects: [{ key: 'github.com/acme/shop', name: 'shop' }], panes: [] };
     const answers = { 'panes:adopt': say({ items: [BEGUN] }), 'panes:create': say({ items: [BEGUN] }) };
     for (const place of [undefined, { worktreePath: path.join(parent, 'search') }]) {
       const { host, calls } = setup({ answers, place });
       await startWorker(host, repo, request({ projectLimit }));
       expect(calls[0][1]).toMatchObject({ projectLimit });
     }
+  });
+
+  it('asks whether the Session\'s group allows a Pane that is already there, before that Pane joins', async () => {
+    const { host, sessions, called } = setup({ answers: { 'panels:create': say(BEGUN) }, place: { worktreePath: path.join(parent, 'search'), pane: { id: 'pane-1', name: 'Search' } } });
+    const checkProject = vi.fn(async () => { throw new PaneError('PROJECT_NOT_IN_GROUP', 'Not there.', 'Ask.'); });
+    await expect(startWorker({ ...host, checkProject }, repo, request())).rejects.toMatchObject({ code: 'PROJECT_NOT_IN_GROUP' });
+    expect(checkProject).toHaveBeenCalledWith(request(), repo, 'pane-1');
+    expect(sessions.associate).not.toHaveBeenCalled();
+    expect(called()).toEqual([]);
   });
 
   it('says to look, not to start again, while a slow creation goes on', async () => {

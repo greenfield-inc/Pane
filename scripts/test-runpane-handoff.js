@@ -830,7 +830,7 @@ const runToRemote = (f, ...args) => spawnSync(process.execPath, [cli, 'handoff',
 
 test('a handoff to another machine copies the sender\'s session into its store and resumes the same id there', (t) => {
   const f = fixture(t); fs.writeFileSync(path.join(f.root, 'note.md'), filled());
-  const projectLimit = { group: 'Client', projects: [{ key: 'example.invalid/acme/app', name: 'app' }] };
+  const projectLimit = { group: 'Client', projects: [{ key: 'example.invalid/acme/app', name: 'app' }], panes: [] };
   receiver(f, { projectLimit, sender: { agentType: 'claude', resumeId: SENDER, resumeSource: 'agent' } });
   const claude = claudeSession(f);
   const remote = remoteMachine(f, { screenText: `● Done.\n  ${LAST} now.` });

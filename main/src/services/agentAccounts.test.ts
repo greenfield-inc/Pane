@@ -256,6 +256,10 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
 
       await expect(startTerminal('follows-pane', claude)).rejects.toMatchObject({ code, message: expect.stringMatching(message), next: expect.stringContaining('on the Client group\'s page > Permissions') });
       expect(ptyHost.spawnOptions).toEqual([]);
+      const off = 'first turn on Settings > Advanced > Experimental > Session Groups';
+      await expect(startTerminal('follows-pane', claude)).rejects.toMatchObject({ next: expect.stringContaining(off) });
+      config = { ...config, sessionGroupsEnabled: true };
+      await expect(startTerminal('follows-pane', claude)).rejects.toMatchObject({ next: expect.not.stringContaining(off) });
     });
   });
 

@@ -52,10 +52,15 @@ export interface GroupProject {
 /** What a group's Sessions may use, beside its secrets. */
 export interface SessionGroupPermissions {
   /** The accounts its agents sign in with; a vendor that isn't named uses the computer's default. */
-  accounts?: AccountChoices;
-  /** The only projects its Sessions open new Panes in; absent for any. */
-  projects?: GroupProject[];
-  /** Epoch ms of the last change. Synced on its own, like `glyph`, so an older Pane's edit to the group doesn't lose it. */
+  accounts?: DatedChoice<AccountChoices>;
+  /** The only projects its Sessions open new Panes in; null for any. */
+  projects?: DatedChoice<GroupProject[] | null>;
+}
+
+/** A choice synced on its own, like `glyph`: neither an older Pane's edit to the group nor another choice made elsewhere loses it. */
+interface DatedChoice<Choice> {
+  chosen: Choice;
+  /** Epoch ms of the last change. */
   at: number;
 }
 
@@ -195,11 +200,14 @@ const groupProjectSchema: BoundarySchema<GroupProject> = boundary.object({ key: 
 export interface ProjectLimit {
   group: string;
   projects: GroupProject[];
+  /** The Panes the Session already has, on any computer: new tabs in them stay allowed. */
+  panes: string[];
 }
 
 export const projectLimitSchema: BoundarySchema<ProjectLimit> = boundary.object({
   group: boundary.nonEmptyString,
   projects: boundary.array(groupProjectSchema),
+  panes: boundary.array(boundary.nonEmptyString),
 });
 
 export const sessionGroupSchema: BoundarySchema<SessionGroup> = boundary.object({
@@ -211,9 +219,8 @@ export const sessionGroupSchema: BoundarySchema<SessionGroup> = boundary.object(
   color: colorSchema,
   instructions: boundary.optional(boundary.string),
   permissions: boundary.optional(boundary.object({
-    accounts: boundary.optional(accountChoicesSchema),
-    projects: boundary.optional(boundary.array(groupProjectSchema)),
-    at: boundary.number,
+    accounts: boundary.optional(boundary.object({ chosen: accountChoicesSchema, at: boundary.number })),
+    projects: boundary.optional(boundary.object({ chosen: boundary.nullable(boundary.array(groupProjectSchema)), at: boundary.number })),
   })),
   position: boundary.number,
   updatedAt: boundary.number,
@@ -232,7 +239,7 @@ export const sessionGroupInputSchema: BoundarySchema<SessionGroupInput> = bounda
 
 /**
  * Merges groups from several computers: per id, the newest change wins (equal times: the deleted one,
- * then the larger JSON). The picked icon and the permissions are merged by their own times, so a group
+ * then the larger JSON). The picked icon and each permission are merged by their own times, so a group
  * changed on an older Pane, which drops them, gets them back from any computer that has them.
  */
 export function mergeSessionGroups(...lists: ReadonlyArray<readonly SessionGroup[]>): SessionGroup[] {
@@ -241,7 +248,9 @@ export function mergeSessionGroups(...lists: ReadonlyArray<readonly SessionGroup
     const current = byId.get(group.id);
     if (!current) { byId.set(group.id, group); continue; }
     const glyph = latest(group.glyph, current.glyph);
-    const permissions = latest(group.permissions, current.permissions);
+    const accounts = latest(group.permissions?.accounts, current.permissions?.accounts);
+    const projects = latest(group.permissions?.projects, current.permissions?.projects);
+    const permissions = (accounts || projects) && { ...(accounts && { accounts }), ...(projects && { projects }) };
     byId.set(group.id, { ...(newer(group, current) ? group : current), ...(glyph && { glyph }), ...(permissions && { permissions }) });
   }
   return [...byId.values()].sort(byPosition);

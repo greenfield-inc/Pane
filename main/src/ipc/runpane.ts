@@ -1041,6 +1041,7 @@ export function registerRunpaneHandlers(
       const context = sessionManager.getProjectContextByProjectId(repo.id);
       return context ? branchPlace(services, repo, branch, context.pathResolver, context.commandRunner) : undefined;
     },
+    checkProject: ({ callerPanelId, associateSession, projectLimit }, repo, paneId) => refuseOtherProject(repo, { tab: callingTab(callerPanelId), sessionId: associateSession }, projectLimit, paneId),
     checkAccount: async ({ tool, command, associateSession }, repo, paneId = '') => {
       const accounts = tabAccounts({ paneId, orchestrationSessionId: associateSession });
       const vendor = agentAccountVendor(('agent' in tool ? tool.agent : tool.agentType) ?? resolveAgentTypeFromCommand(command));
@@ -1554,13 +1555,14 @@ export function registerRunpaneHandlers(
     return withRunpaneAction(services, 'panels:create', {}, async () => {
       const normalized = parsePanelCreateRequest(request);
       const pane = resolvePane(sessionManager, normalized.paneId);
+      const repo = sessionManager.getProjectForSession(pane.id);
+      if (repo) await refuseOtherProject(repo, { tab: callingTab(normalized.callerPanelId) }, normalized.projectLimit, pane.id);
       const todoStart = todoAgentStart(services, request, normalized.callerPanelId, normalized.type !== 'chat' ? Boolean(normalized.tool) : true);
       if (normalized.type === 'chat' && normalized.chat) {
         const chat = await createRunpaneChatTab(services, pane.id, normalized, normalized.chat);
         todoStart?.assign(chat.panelId);
         return chat;
       }
-      const repo = sessionManager.getProjectForSession(pane.id);
       if (!repo) {
         throw new Error(`No Pane repo found for pane ${pane.id}`);
       }
@@ -6399,6 +6401,7 @@ function parsePanelCreateRequest(value: PaneCommandValue): RunpanePanelCreateReq
       callerPanelId: optionalString(value.callerPanelId)?.trim() || undefined,
       waitReady: optionalBoolean(value.waitReady), readyTimeoutMs: parsePositiveInteger(value.readyTimeoutMs, 'readyTimeoutMs'),
       expectReport: optionalBoolean(value.expectReport),
+      projectLimit: decodeBoundary(value.projectLimit, boundary.optional(projectLimitSchema)),
     };
   }
 
@@ -6415,6 +6418,7 @@ function parsePanelCreateRequest(value: PaneCommandValue): RunpanePanelCreateReq
     expectReport: optionalBoolean(value.expectReport),
     resume: parseResumeId(value.resume, 'Panel create request'),
     replacesPanelId: optionalString(value.replacesPanelId)?.trim() || undefined,
+    projectLimit: decodeBoundary(value.projectLimit, boundary.optional(projectLimitSchema)),
   };
 }
 

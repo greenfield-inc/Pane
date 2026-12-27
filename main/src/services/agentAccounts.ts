@@ -32,7 +32,7 @@ import { normalizeCodexUsage, probeCodexUsage } from './agentUsageService';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { savedSessions } from './orchestrationSessionStore';
 import { ensurePrivateFolder } from './privateFolder';
-import { sessionGroupStore } from './sessionGroups';
+import { groupPermissionsPage, sessionGroupStore } from './sessionGroups';
 
 /*
  * The person's Claude and ChatGPT accounts (docs/ACCOUNTS.md). An added account is a folder the
@@ -286,7 +286,7 @@ export function accountsLeftBehind(id: AccountId, sessionId: string | undefined,
   const sessions = savedSessions();
   return others.filter(agent => {
     const session = sessionOfTab(agent, sessions);
-    return (sessionId === undefined || session?.id === sessionId) && (chosenAccount(vendor, session?.accounts, groupOf(session)?.permissions?.accounts) ?? fallback) === id;
+    return (sessionId === undefined || session?.id === sessionId) && (chosenAccount(vendor, session?.accounts, groupOf(session)?.permissions?.accounts?.chosen) ?? fallback) === id;
   }).map(agent => agent.id);
 }
 
@@ -300,9 +300,9 @@ export function tabAccounts(tab: AccountTab): TabAccounts {
   const session = sessionOfTab(tab, savedSessions());
   const group = groupOf(session);
   for (const vendor of ACCOUNT_VENDORS) {
-    const id = chosenAccount(vendor, session?.accounts, group?.permissions?.accounts) ?? config.agentAccountDefaults?.[vendor];
+    const id = chosenAccount(vendor, session?.accounts, group?.permissions?.accounts?.chosen) ?? config.agentAccountDefaults?.[vendor];
     if (!id || isOriginalAccount(id)) continue;
-    if (group?.permissions?.accounts?.[vendor] && !session?.accounts?.[vendor]) accounts.groups = { ...accounts.groups, [vendor]: group.name };
+    if (group?.permissions?.accounts?.chosen[vendor] && !session?.accounts?.[vendor]) accounts.groups = { ...accounts.groups, [vendor]: group.name };
     accounts.ids[vendor] = id;
     Object.assign(accounts.env, accountEnv(id));
     if (isKept(config, id)) prepareAccountFolder(id);
@@ -582,7 +582,7 @@ export async function requireTabAccount(accounts: TabAccounts, vendor: AccountVe
   const group = accounts.groups?.[vendor];
   const name = title(config, id);
   const { tool } = ACCOUNT_VENDOR_INFO[vendor];
-  const choose = `choose another account in the Session's menu > Account or ${group ? `on the ${group} group's page > Permissions` : 'in Settings > Accounts'}, then start the agent again.`;
+  const choose = `choose another account in the Session's menu > Account or ${group ? groupPermissionsPage(group) : 'in Settings > Accounts'}, then start the agent again.`;
   if (group && !config.agentAccounts?.[id]) {
     throw new PaneError('ACCOUNT_NOT_HERE', `The ${group} group uses the account ${name}, which isn't on this computer, so ${tool} was not started. Pane never moves an agent to another account by itself.`, `Add it in Settings > Accounts, or ${choose}`);
   }

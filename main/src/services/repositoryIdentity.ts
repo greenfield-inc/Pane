@@ -53,6 +53,13 @@ export function readRepositoryIdentity(project: ProjectLocation, readOrigin: Rea
     .catch(() => null);
 }
 
+/** The commit a project's history starts from; null before its first one. */
+export function readFirstCommit(project: ProjectLocation): Promise<string | null> {
+  return commandExecutor.execFileAsync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: project.path, silent: true, timeout: 5_000 }, getWSLContextFromProject(project))
+    .then(({ stdout }) => stdout.trim().split('\n').pop() || null)
+    .catch(() => null);
+}
+
 /**
  * Each project's repository identity, read from git once per project path for as long as the
  * host runs. The project list is asked for on many events; only a new or moved project runs git.

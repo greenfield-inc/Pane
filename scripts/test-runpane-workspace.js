@@ -980,8 +980,8 @@ test('a worker on another computer is started there and named here, then message
   });
 });
 
-test('a tab asks its own Pane which projects its group keeps it to, and sends that with each new Pane on another computer', posixOnly, async () => {
-  const limit = { group: 'Client', projects: [{ key: 'github.com/acme/shop', name: 'shop' }] };
+test('a tab asks its own Pane which projects its group keeps it to, and sends that with each new Pane or tab on another computer', posixOnly, async () => {
+  const limit = { group: 'Client', projects: [{ key: 'github.com/acme/shop', name: 'shop' }], panes: ['pane-1'] };
   const asked = [];
   const sent = [];
   let older = false;
@@ -992,13 +992,14 @@ test('a tab asks its own Pane which projects its group keeps it to, and sends th
     return older ? UNKNOWN_CHANNEL : { ok: true, limit };
   };
   const there = (channel, [request]) => {
-    if (!['runpane:panes:create', 'runpane:panes:adopt', 'runpane:workers:start'].includes(channel)) return undefined;
+    if (!['runpane:panes:create', 'runpane:panes:adopt', 'runpane:panels:create', 'runpane:workers:start'].includes(channel)) return undefined;
     sent.push([channel, request.projectLimit]);
     return { ok: true, name: 'fix', paneId: 'pane-9', panelId: 'tab-9', branch: 'fix', warnings: [], repo: { id: 7, name: 'shop', path: '/shop' }, items: [] };
   };
   const ways = {
     'runpane:panes:create': ['panes', 'create', '--repo', 'shop', '--name', 'fix', '--agent', 'claude', '--yes', '--json'],
     'runpane:panes:adopt': ['panes', 'adopt', '--repo', 'shop', '--path', '/shop-fix', '--name', 'fix', '--agent', 'claude', '--yes', '--json'],
+    'runpane:panels:create': ['panels', 'create', '--pane', 'pane-9', '--agent', 'claude', '--yes', '--json'],
     'runpane:workers:start': ['start', 'fix', '--agent', 'claude', '--repo', 'shop', '--branch', 'fix', '--brief', cli, '--session', 's-1', '--json'],
   };
   const tab = { PANE_SESSION_ID: 'pane-1', PANE_PANEL_ID: 'tab-1', PANE_ORCHESTRATION_SESSION_ID: 's-1' };
@@ -1008,15 +1009,15 @@ test('a tab asks its own Pane which projects its group keeps it to, and sends th
       const { output } = await runFrom(tab, 'workspace', 'travel-laptop', ...args);
       assert.deepEqual(sent, [[channel, limit]], output);
     }
-    assert.deepEqual(asked, Array(3).fill({ sessionId: 's-1' }));
+    assert.deepEqual(asked, Array(4).fill({ sessionId: 's-1' }));
 
     // A shell outside Pane has no group, and a Pane from before group permissions knows of none.
     sent.length = 0;
     await run('workspace', 'travel-laptop', ...ways['runpane:panes:create']);
-    assert.equal(asked.length, 3);
+    assert.equal(asked.length, 4);
     older = true;
     await runFrom(tab, 'workspace', 'travel-laptop', ...ways['runpane:panes:create']);
-    assert.equal(asked.length, 4);
+    assert.equal(asked.length, 5);
     assert.deepEqual(sent, Array(2).fill(['runpane:panes:create', undefined]));
   });
 });

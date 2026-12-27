@@ -958,6 +958,7 @@ interface PanelCreateRequest {
   expectReport?: boolean;
   /** `agents start --todo <T-n>`: the to-do the new agent works on. */
   todo?: string;
+  projectLimit?: JsonValue;
 }
 
 /** The report Pane waits for after `--expect-report`. */
@@ -4634,6 +4635,12 @@ function chatSettingFlags(parsed: ParsedArgs): string[] {
 }
 
 export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<PanelCreateRequest> {
+  const request = await readPanelCreateRequest(parsed);
+  if (routedOtherMachine()) request.projectLimit = await callersProjectLimit(parsed.paneDir);
+  return request;
+}
+
+async function readPanelCreateRequest(parsed: ParsedArgs): Promise<PanelCreateRequest> {
   // --model and --effort name a handoff's receiver; on these two commands they are the chat tab's own.
   const ownsChatSettings = parsed.command === 'panels create' || parsed.command === 'agents start';
   if (!parsed.paneId) {

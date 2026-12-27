@@ -207,7 +207,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         <SettingRow
           settingId="session-groups"
           label="Session Groups"
-          description="Show group tiles above your Sessions, on this computer and on phones paired to it: filter by group, drag Sessions onto a group, and give each group instructions for its agents. Turning it off hides groups and keeps them, with the Sessions in them."
+          description="Show group tiles above your Sessions, on this computer and on phones paired to it: filter by group, drag Sessions onto a group, and give each group instructions for its agents. Turning it off hides groups and keeps them, with the Sessions in them. What you chose for a group, such as its accounts and projects, still counts."
           saveState={persistence.saveStates['session-groups']}
         >
           <ImmediateToggle

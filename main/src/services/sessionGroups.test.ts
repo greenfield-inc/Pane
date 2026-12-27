@@ -107,14 +107,34 @@ describe('SessionGroupStore', () => {
     now = 2_000;
     there.update(id, { description: 'Edited there' });
     for (const merged of [mergeSessionGroups(here.all(), there.all()), mergeSessionGroups(there.all(), here.all())]) {
-      expect(merged).toEqual([expect.objectContaining({ description: 'Edited there', permissions: { accounts: { claude: 'claude/work' }, projects: [shop], at: 1_500 } })]);
+      expect(merged).toEqual([expect.objectContaining({ description: 'Edited there', permissions: { accounts: { chosen: { claude: 'claude/work' }, at: 1_500 }, projects: { chosen: [shop], at: 1_500 } } })]);
     }
     there.apply(here.all());
     now = 3_000;
     // Each choice is kept when the other changes; null lets the group open Panes anywhere again.
-    expect(there.update(id, { projects: null }).permissions).toEqual({ accounts: { claude: 'claude/work' }, at: 3_000 });
+    there.update(id, { projects: null });
     here.apply(there.all());
-    expect(here.get(id).permissions).toEqual({ accounts: { claude: 'claude/work' }, at: 3_000 });
+    expect(here.get(id).permissions).toEqual({ accounts: { chosen: { claude: 'claude/work' }, at: 1_500 }, projects: { chosen: null, at: 3_000 } });
+  });
+
+  it('keeps accounts chosen on one computer and projects chosen on another before they sync, also through an older Pane\'s edit', () => {
+    let now = 1_000;
+    const here = store(() => now).groups;
+    const there = store(() => now).groups;
+    const older = store(() => now).groups;
+    const shop = { key: 'github.com/acme/shop', name: 'shop' };
+    const { id } = here.create({ name: 'Client' });
+    there.apply(here.all());
+    now = 2_000;
+    here.update(id, { accounts: { claude: 'claude/work' } });
+    now = 3_000;
+    there.update(id, { projects: [shop] });
+    older.apply(mergeSessionGroups(here.all(), there.all()).map(({ permissions: _dropped, ...rest }) => rest));
+    now = 4_000;
+    older.update(id, { description: 'Edited there' });
+    const lists = [here.all(), there.all(), older.all()];
+    for (const store of [here, there]) for (const list of lists) store.apply(list);
+    for (const store of [here, there]) expect(store.get(id)).toMatchObject({ description: 'Edited there', permissions: { accounts: { chosen: { claude: 'claude/work' }, at: 2_000 }, projects: { chosen: [shop], at: 3_000 } } });
   });
 
   it('keeps instructions exactly as written', () => {

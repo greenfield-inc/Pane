@@ -1343,6 +1343,8 @@ export interface RunpanePanelCreateRequest {
   expectReport?: boolean;
   /** `handoff`: the tab this one takes over from, whose worker name it gets. */
   replacesPanelId?: string;
+  /** From another computer: as `RunpanePaneCreateRequest.projectLimit`. */
+  projectLimit?: ProjectLimit;
 }
 
 export interface RunpanePanelCreateResult {

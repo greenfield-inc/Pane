@@ -19,13 +19,13 @@ import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import type { Project } from '../database/models';
-import type { ConfigManager } from '../services/configManager';
+import { ConfigManager as RealConfigManager, type ConfigManager } from '../services/configManager';
 import type { AppConfig } from '../types/config';
 import type { Session } from '../types/session';
 import type { AppServices } from './types';
 import type { CreatePanelRequest, TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
 import type { NotifyItem } from '../../../shared/types/notify';
-import type { RunpaneCommandToolSpec, RunpanePaneCreateRequest, RunpanePaneListResult, RunpanePanelListResult, RunpaneToolSpec } from '../../../shared/types/runpaneOrchestration';
+import type { RunpaneCommandToolSpec, RunpanePaneCreateRequest, RunpanePanelCreateRequest, RunpanePaneListResult, RunpanePanelListResult, RunpaneToolSpec } from '../../../shared/types/runpaneOrchestration';
 import type { OrchestrationSessionCreateInput } from '../../../shared/types/orchestrationSession';
 
 import { RUNPANE_CONTRACT } from '../../../shared/types/generatedRunpaneContract';
@@ -6852,6 +6852,7 @@ describe('runpane IPC handlers', () => {
     const paneDir = () => process.env.PANE_DIR!;
     let projects: Project[];
     let groupId: string;
+    let groupsOn: boolean;
 
     const saveSession = (group: string | undefined) => fs.writeFileSync(path.join(paneDir(), 'orchestration-sessions.json'), JSON.stringify({ version: 1, sessions: [{
       id: 's-1', name: 'Checkout', agent: 'claude', internalSessionId: 'lead-pane', panelIds: { claude: 'lead-tab' }, goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
@@ -6865,12 +6866,19 @@ describe('runpane IPC handlers', () => {
         return { ...project, id: index + 1, name, path: folder };
       });
       const groups = sessionGroupStore(paneDir());
+      const config = new RealConfigManager().getConfig();
+      setPaneRuntime({
+        eventSink: { send: () => undefined }, getConfigManager: () => configStub({ getConfig: () => ({ ...config, sessionGroupsEnabled: groupsOn }) }),
+        getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map(),
+      });
+      groupsOn = true;
       groupId = groups.create({ name: 'Client' }).id;
       groups.update(groupId, { projects: [{ key: 'example.invalid/acme/shop', name: 'shop' }] });
       saveSession(groupId);
     });
     afterEach(() => {
       sessionGroupStore(paneDir()).delete(groupId);
+      resetPaneRuntimeForTests();
       fs.rmSync(path.join(paneDir(), 'orchestration-sessions.json'), { force: true });
     });
 
@@ -6880,7 +6888,7 @@ describe('runpane IPC handlers', () => {
       const registry = createRegistry({ ...services, databaseService: { ...services.databaseService, getAllProjects: () => projects } as never });
       return registry.invokeConnected(`runpane:panes:${way}`, [{ repo: { name: repo }, panes: panes[way], dryRun: true, ...extra }], new AbortController().signal, caller);
     };
-    const refused = { code: 'PROJECT_NOT_IN_GROUP', message: expect.stringContaining('Sessions in the Client group open new Panes only in these projects: shop. blog isn\'t one of them'), next: expect.stringContaining('ask the person to add blog on the Client group\'s page > Permissions') };
+    const refused = { code: 'PROJECT_NOT_IN_GROUP', message: expect.stringContaining('Sessions in the Client group start work only in these projects: shop. blog isn\'t one of them'), next: expect.stringContaining('ask the person to add blog on the Client group\'s page > Permissions') };
 
     it.each(['create', 'adopt'] as const)('refuses panes %s in another project to its lead, its workers and whoever names the Session, and makes nothing', async (way) => {
       for (const [caller, extra] of [
@@ -6903,8 +6911,62 @@ describe('runpane IPC handlers', () => {
       await expect(ask('create', 'blog', inOwnTab)).resolves.toMatchObject({ ok: true });
     });
 
+    it('says to turn Session Groups on first while the page it sends the person to is hidden', async () => {
+      const off = 'first turn on Settings > Advanced > Experimental > Session Groups';
+      await expect(ask('create', 'blog', inOwnTab)).rejects.toMatchObject({ next: expect.not.stringContaining(off) });
+      groupsOn = false;
+      await expect(ask('create', 'blog', inOwnTab)).rejects.toMatchObject({ next: expect.stringContaining(off) });
+    });
+
+    describe('in a Pane that is already there', () => {
+      const fromElsewhere = { paneId: 'their-pane', panelId: 'their-tab' };
+      const limit = (...paneIds: string[]) => ({ group: 'Client', projects: [{ key: 'example.invalid/acme/shop', name: 'shop' }], panes: paneIds });
+      /** `paneId` is a Pane in the project called `repo`, on its branch `there`. */
+      function placed(repo: string, paneId: string) {
+        const at = projects.find(item => item.name === repo)!;
+        const pane = { ...session, id: paneId, projectId: at.id };
+        const services = createServices();
+        const associate = vi.fn(async () => ({}));
+        const worktree = createTempGitRepo('there');
+        // SAFETY: only what a new tab and `runpane start` read of the database, the Panes and the Session.
+        return { associate, services: {
+          ...services,
+          databaseService: { ...services.databaseService, getAllProjects: () => projects, getAllSessions: () => [{ id: paneId, name: 'There', worktree_path: worktree }] },
+          sessionManager: { ...services.sessionManager, getSession: () => pane, getProjectForSession: () => at, getProjectContextByProjectId: () => ({ commandRunner: new CommandRunner(at), pathResolver: new PathResolver(at) }) },
+          worktreeManager: { ...services.worktreeManager, listWorktrees: async () => [{ path: worktree, branch: 'there' }] },
+          orchestrationSessionManager: { associate, approvalSession: () => undefined, get: async () => ({ id: 's-1', associations: [] }) },
+        } as never };
+      }
+      const openTab = (repo: string, paneId: string, caller: PaneDaemonCaller | undefined, extra: Partial<RunpanePanelCreateRequest> = {}) => {
+        vi.mocked(panelManager.createPanel).mockResolvedValue(terminalPanel);
+        vi.mocked(terminalPanelManager.initializeTerminal).mockResolvedValue(undefined);
+        return createRegistry(placed(repo, paneId).services).invokeConnected('runpane:panels:create', [{ paneId, tool: { agent: 'codex' }, ...extra }], new AbortController().signal, caller);
+      };
+
+      it('refuses a new tab in another project\'s Pane, unless the Session already has that Pane', async () => {
+        for (const caller of [inOwnTab, inWorkerTab]) await expect(openTab('blog', 'blog-pane', caller)).rejects.toMatchObject(refused);
+        await expect(openTab('blog', 'blog-pane', inOwnTab, { type: 'chat', chat: { agent: 'claude' }, tool: undefined })).rejects.toMatchObject(refused);
+        await expect(openTab('blog', 'blog-pane', fromElsewhere, { projectLimit: limit('worker-pane') })).rejects.toMatchObject(refused);
+        expect(panelManager.createPanel).not.toHaveBeenCalled();
+
+        await expect(openTab('blog', 'worker-pane', inOwnTab)).resolves.toMatchObject({ paneId: 'worker-pane' });
+        await expect(openTab('blog', 'blog-pane', fromElsewhere, { projectLimit: limit('blog-pane') })).resolves.toMatchObject({ paneId: 'blog-pane' });
+        await expect(openTab('shop', 'shop-pane', inOwnTab)).resolves.toMatchObject({ paneId: 'shop-pane' });
+        await expect(openTab('blog', 'blog-pane', undefined)).resolves.toMatchObject({ paneId: 'blog-pane' });
+      });
+
+      it('refuses a worker there before the Pane joins the Session, here and from another computer', async () => {
+        for (const [caller, extra] of [[inOwnTab, { associateSession: 's-1' }], [fromElsewhere, { projectLimit: limit() }]] as const) {
+          const { services, associate } = placed('blog', 'blog-pane');
+          await expect(createRegistry(services).invokeConnected('runpane:workers:start', [{ name: 'fix', repo: 'blog', branch: 'there', tool: { command: 'git' }, ...extra }], new AbortController().signal, caller)).rejects.toMatchObject(refused);
+          expect(associate).not.toHaveBeenCalled();
+        }
+        expect(panelManager.createPanel).not.toHaveBeenCalled();
+      });
+    });
+
     it('tells a tab its group\'s projects, and keeps to the ones another computer sends along', async () => {
-      const limit = { group: 'Client', projects: [{ key: 'example.invalid/acme/shop', name: 'shop' }] };
+      const limit = { group: 'Client', projects: [{ key: 'example.invalid/acme/shop', name: 'shop' }], panes: ['lead-pane', 'worker-pane'] };
       const askLimit = (caller: PaneDaemonCaller) => createRegistry().invokeConnected('runpane:sessions:project-limit', [{}], new AbortController().signal, caller);
       expect(await askLimit(inWorkerTab)).toEqual({ ok: true, limit });
       expect(await askLimit({ paneId: 'elsewhere', panelId: 'other-tab' })).toEqual({ ok: true, limit: undefined });

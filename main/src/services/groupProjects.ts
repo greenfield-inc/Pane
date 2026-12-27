@@ -1,12 +1,14 @@
+import { createHash } from 'crypto';
+import os from 'os';
 import path from 'path';
 import { PaneError } from '../../../shared/paneError';
 import type { GroupProject, ProjectLimit } from '../../../shared/types/sessionGroups';
 import type { Project } from '../database/models';
 import { getAppDirectory } from '../utils/appDirectory';
 import { savedSessions } from './orchestrationSessionStore';
-import { readRepositoryIdentity } from './repositoryIdentity';
+import { readFirstCommit, readRepositoryIdentity } from './repositoryIdentity';
 import { sessionOf, type SecretTab } from './secretUse';
-import { sessionGroupStore } from './sessionGroups';
+import { groupPermissionsPage, sessionGroupStore } from './sessionGroups';
 
 /** Who asks for a Pane: its tab, and the Session its new Pane is to join. */
 interface Asker {
@@ -19,15 +21,22 @@ export function projectLimitOf({ tab, sessionId }: Asker): ProjectLimit | undefi
   const groups = sessionGroupStore(getAppDirectory()).list();
   for (const session of [sessionOf(tab ?? {}), savedSessions().find(item => item.id === sessionId)]) {
     const group = groups.find(item => item.id === session?.groupId);
-    if (group?.permissions?.projects) return { group: group.name, projects: group.permissions.projects };
+    const projects = group?.permissions?.projects?.chosen;
+    if (session && group && projects) return { group: group.name, projects, panes: [session.internalSessionId, ...session.associations.map(association => association.paneId)] };
   }
   return undefined;
 }
 
-/** How a group names a project: by its repository, or by its folder's name when it has no remote. */
+/**
+ * How a group names a project: by its repository, or, with no remote, by its folder's name and first
+ * commit. Before a first commit nothing says whether two folders are one project, so each is its own.
+ */
 async function groupProject(project: Project): Promise<GroupProject> {
   const identity = await readRepositoryIdentity(project);
-  return { key: identity ?? `folder:${path.basename(project.path.replace(/[\\/]+$/, '').replace(/\\/g, '/'))}`, name: project.name };
+  if (identity) return { key: identity, name: project.name };
+  const folder = path.basename(project.path.replace(/[\\/]+$/, '').replace(/\\/g, '/'));
+  const start = await readFirstCommit(project) ?? createHash('sha256').update(`${os.hostname()}\n${project.path}`).digest('hex');
+  return { key: `folder:${folder}:${start}`, name: project.name };
 }
 
 /** This computer's projects for a group's page; two folders of one repository are one project. */
@@ -38,12 +47,14 @@ export async function groupProjects(projects: readonly Project[]): Promise<Group
 }
 
 /**
- * Refuses a new Pane in a project outside the asker's group (docs/SESSIONS.md, "A group's accounts and
- * projects"). Every agent's way to a new Pane ends in `panes create` or `panes adopt`, which both ask here;
- * Pane's own window doesn't, so the person can still open one. `sent` is the limit another computer sent along.
+ * Refuses new work in a project outside the asker's group (docs/SESSIONS.md, "A group's accounts and
+ * projects"). Every agent's way to a new Pane ends in `panes create` or `panes adopt`, and to a new tab in
+ * `panels create`; those ask here, and `runpane start` does before a Pane that is already there joins the
+ * Session. Pane's own window doesn't, so the person can still open one. `sent` is the limit another
+ * computer sent along; `paneId` is the Pane a new tab goes in, allowed when the Session already has it.
  */
-export async function refuseOtherProject(project: Project, asker: Asker, sent: ProjectLimit | undefined): Promise<void> {
-  const limits = [projectLimitOf(asker), sent].filter(limit => limit !== undefined);
+export async function refuseOtherProject(project: Project, asker: Asker, sent: ProjectLimit | undefined, paneId?: string): Promise<void> {
+  const limits = [projectLimitOf(asker), sent].filter(limit => limit !== undefined).filter(limit => !paneId || !limit.panes.includes(paneId));
   if (limits.length === 0) return;
   const { key } = await groupProject(project);
   const limit = limits.find(item => !item.projects.some(allowed => allowed.key === key));
@@ -51,7 +62,7 @@ export async function refuseOtherProject(project: Project, asker: Asker, sent: P
   const names = limit.projects.map(allowed => allowed.name).join(', ');
   throw new PaneError(
     'PROJECT_NOT_IN_GROUP',
-    `Sessions in the ${limit.group} group open new Panes only in ${names ? `these projects: ${names}` : 'no project'}. ${project.name} isn't one of them, so nothing was created.`,
-    `${names ? 'Use one of those projects, or ask' : 'Ask'} the person to add ${project.name} on the ${limit.group} group's page > Permissions, or to open the Pane themselves in Pane's window.`,
+    `Sessions in the ${limit.group} group start work only in ${names ? `these projects: ${names}` : 'no project'}. ${project.name} isn't one of them, so nothing was created.`,
+    `${names ? 'Use one of those projects, or ask' : 'Ask'} the person to add ${project.name} ${groupPermissionsPage(limit.group)}, or to open it themselves in Pane's window.`,
   );
 }
