@@ -2488,8 +2488,9 @@ runs what its agent started: a simulator or emulator it opened with Pane's
 device tools, or a dev server or other command still running in the background,
 in the tab or detached from it. The error names each one with its memory. The
 agent stops them and reports again, or passes `--keep "<reason>"`, which stays on
-the report as `keep`. The agent itself, its MCP servers and the command that
-reports never count (`main/src/services/machineHealth/tabLeftovers.ts`). Pane
+the report as `keep`. The agent itself, its MCP and language servers, the command
+that reports and daemons the machine shares (adb, Gradle, gpg-agent) never count
+(`main/src/services/machineHealth/tabLeftovers.ts`). Pane
 can't see a simulator booted with `simctl` directly, a process inside WSL, or, on
 Windows, one detached from the tab.
 

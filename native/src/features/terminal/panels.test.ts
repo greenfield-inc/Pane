@@ -74,7 +74,7 @@ describe('phoneTab', () => {
     expect(phoneTab(panel('s', 'setup-tasks', 0))).toMatchObject({ title: 'Setup tasks', reason: 'Setup tasks run once, on the computer.' });
   });
 
-  it('names a tab of a type only a newer computer knows, instead of failing', () => {
+  it('gives a tab type only a newer computer knows a placeholder named by its title', () => {
     // SAFETY: a computer on a newer Pane sends types this build's union does not list.
     const fromNewer = panel('Sketch', 'whiteboard' as ToolPanel['type'], 0);
     expect(tabView(fromNewer)).toBe('placeholder');

@@ -160,14 +160,14 @@ describe('checking an approval card', () => {
     });
 
     it('is found however the title or one of its questions asks', () => {
-      for (const title of ['Q-80: Sign in to gcloud so staging can continue', 'Please log in again', 'Log into Vercel?', 'Stripe is blocked: log back in to continue?', 'Can you sign in to Stripe?', 'You need to sign in at stripe.com', 'Login to the staging admin']) {
+      for (const title of ['Q-80: Sign in to gcloud so staging can continue', 'Please log in again', 'Log into Vercel?', 'Stripe is blocked: log back in to continue?', 'Can you sign in to Stripe?', 'Can you log in now?', 'You need to sign in at stripe.com', 'Staging is blocked until you sign in to gcloud', 'Login to the staging admin']) {
         expect(check(title).refusal?.code, title).toBe('ERR_NOTIFY_SIGNIN_LINK');
       }
       expect(check('Two things before the release', { questions: [{ title: 'Which build?', choices }, { title: 'Sign in to Play Console?', choices }] }).refusal?.code).toBe('ERR_NOTIFY_SIGNIN_LINK');
     });
 
     it('is not a card about signing in', () => {
-      for (const title of ['Okta sign-out: keep other orgs’ sessions?', 'Ship the sign-in fix today?', 'Should people sign in again after the update?', 'Sign in with Apple: add it to the phone app?', 'Move the log in the footer?']) {
+      for (const title of ['Okta sign-out: keep other orgs’ sessions?', 'Ship the sign-in fix today?', 'Should people sign in again after the update?', 'When you sign in to the app, should it open Home or the last Session?', 'What should people see after you sign in?', 'Sign in with Apple: add it to the phone app?', 'Move the log in the footer?']) {
         expect(check(title), title).toEqual({ warnings: [] });
       }
     });

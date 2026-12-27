@@ -6532,6 +6532,8 @@ function reportActIn(actIn: string | undefined, paneId: string): { panel: string
   return { panel: tab.id, label: tab.title?.trim() || 'the tab' };
 }
 
+/** A status line, a hook or a process still shutting down is gone when it is looked for again this much later. */
+const LEFTOVER_RECHECK_MS = 1_500;
 /** How many leftovers a refused report names; the biggest come first. */
 const LEFTOVERS_NAMED = 10;
 
@@ -6542,13 +6544,16 @@ const LEFTOVERS_NAMED = 10;
  */
 async function refuseLeftovers(panel: ToolPanel, callerPid: number): Promise<void> {
   const roots = [...terminalPanelManager.getPanelPids(), ...getChatTabManager().getPanelPids()].filter(root => root.panelId === panel.id);
-  const [devices, processes] = await Promise.all([
-    devicesOpenedBy(panel),
-    readTabLeftovers(panel.id, roots, callerPid).catch((error) => {
-      console.warn('[runpane report] could not read what the tab still runs:', error);
-      return [];
-    }),
-  ]);
+  const readProcesses = () => readTabLeftovers(panel.id, roots, callerPid).catch((error) => {
+    console.warn('[runpane report] could not read what the tab still runs:', error);
+    return [];
+  });
+  const [devices, seen] = await Promise.all([devicesOpenedBy(panel), readProcesses()]);
+  let processes = seen;
+  if (seen.length) {
+    await sleep(LEFTOVER_RECHECK_MS);
+    processes = (await readProcesses()).filter(proc => seen.some(before => before.pid === proc.pid));
+  }
   const left = [
     ...devices.map(device => `${device.name} (${device.platform === 'ios' ? 'iOS simulator' : 'Android emulator'}), ${memoryText(device.memoryMB)}`),
     ...processes.map(proc => `pid ${proc.pid} ${proc.command ?? proc.name}, ${memoryText(proc.rssMB)}`),

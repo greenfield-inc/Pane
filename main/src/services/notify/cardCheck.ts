@@ -121,10 +121,10 @@ export function agentFacingLinks(links: NotifyLink[] | undefined): string[] {
 
 /**
  * Words asking the reader to sign in: "Sign in to Stripe?", "Please log in again", "You need to log
- * into gcloud". Only an ask opening a sentence or put to "you" counts, so a card about sign-in ("Ship
- * the sign-in fix?", "Should people sign in again?", "Sign in with Apple: add it?") is not one.
+ * into gcloud". Only an ask opening a sentence or put to the reader counts, so a card about sign-in
+ * ("Ship the sign-in fix?", "What should people see after you sign in?", "Sign in with Apple: add it?") is not one.
  */
-const SIGN_IN_ASK = /(?:^\s*|[.!?:;]\s+|\bplease\s+|\byou(?:'ll|’ll)?\s+(?:(?:need|have)\s+to\s+|must\s+)?)((?:sign|log)\s?(?:back\s)?in(?:to\b|\b(?=\s+(?:to|at|again|so|first|here)\b|\s*(?:[.!?,;]|$))))/iu;
+const SIGN_IN_ASK = /(?:^\s*|[.!?:;]\s+|\bplease\s+|\b(?:can|could|would|will|until)\s+you\s+|\byou(?:'ll|’ll)?\s+(?:(?:need|have)\s+to|must)\s+)((?:sign|log)\s?(?:back\s)?in(?:to\b|\b(?=\s+(?:to|at|again|now|so|first|here)\b|\s*(?:[.!?,;]|$))))/iu;
 
 /** Whether the card opens somewhere the person can sign in: a web page, or a tab of a Pane. */
 function opensSignIn(card: CardFields): boolean {

@@ -59,6 +59,18 @@ describe('tabLeftovers', () => {
     expect(leftovers([...CLAUDE_TAB, orphan], [[400, { sessionId: 'pane-1', panelId: 'tab-1' }]]).map(proc => proc.pid)).toEqual([400]);
   });
 
+  it('leaves out a language server the agent starts when it first opens a file of that language', () => {
+    for (const command of ['/usr/bin/rust-analyzer', 'node /opt/pyright-langserver --stdio', 'gopls serve']) {
+      expect(leftovers([...CLAUDE_TAB, row(410, 110, 'server', 1200, { command })]), command).toEqual([]);
+    }
+  });
+
+  it('leaves out a daemon every tab shares, which the first tool to need it started here', () => {
+    for (const command of ['adb -L tcp:5037 fork-server server --reply-fd 4', 'java -Xmx512m org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.1', 'gpg-agent --daemon']) {
+      expect(leftovers([...CLAUDE_TAB, row(420, 1, 'daemon', 1200, { command })], [[420, { sessionId: 'pane-1', panelId: 'tab-1' }]]), command).toEqual([]);
+    }
+  });
+
   it('finds a job a tab with no agent runs from its shell, however soon it started', () => {
     const shell = [row(100, 1, '-zsh', 0), row(500, 100, 'node', 2, { command: 'node server.js' }), row(901, 100, 'node', 5, { command: 'node runpane report --state done' })];
     expect(leftovers(shell).map(proc => proc.pid)).toEqual([500]);
