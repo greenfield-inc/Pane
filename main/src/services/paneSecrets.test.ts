@@ -482,6 +482,73 @@ describe('PaneSecretStore normal secrets on websites', () => {
     expect(JSON.stringify((await one.store.exportForSync()).paneSecretSites)).not.toContain(VALUE);
   });
 
+  describe('kept to some Session Groups', () => {
+    type Machine = Awaited<ReturnType<typeof machine>>;
+    /** Sends `from`'s secrets to `to`; one from before groups reads only the maps it knows. */
+    async function send(from: Machine, to: Machine, old = false) {
+      const { paneSecrets, paneLogins, paneSecretReferences, paneLimitedSecrets } = await from.store.exportForSync();
+      if (!old) await to.store.applyLimitedFromSync(paneLimitedSecrets);
+      await to.store.applyFromSync(paneSecrets);
+      await to.store.applyLoginsFromSync(paneLogins);
+      await to.store.applyReferencesFromSync(paneSecretReferences);
+    }
+
+    it('keeps the limit through a new value, a website, strict and a 1Password address, until the person lifts it', async () => {
+      const { store } = await machine();
+      await store.set('shop', 'KEY', VALUE);
+      await store.setGroups('shop', 'KEY', ['g1'], null);
+      await store.set('shop', 'KEY', 'newer');
+      await store.setStartSites('shop', 'KEY', [SITE]);
+      expect(await store.readLogin('shop', 'KEY')).toEqual({ value: 'newer', sites: [SITE], anySite: true });
+      await store.setSites('shop', 'KEY', [SITE]);
+      await expect(store.read('shop', 'KEY')).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' });
+      expect(await store.readLogin('shop', 'KEY')).toEqual({ value: 'newer', sites: [SITE] });
+      await store.setNormal('shop', 'KEY', []);
+      expect(await store.read('shop', 'KEY')).toBe('newer');
+      await store.setReference('shop', 'KEY', 'op://Dev/Shop/key');
+      expect(store.listReferences()).toMatchObject([{ name: 'KEY', groups: ['g1'] }]);
+      await expect(store.setGroups('shop', 'KEY', null, ['g2'])).rejects.toMatchObject({ code: 'SECRET_CHANGED' });
+      await store.setGroups('shop', 'KEY', null, ['g1']);
+      expect(store.referenceOf('shop', 'KEY')).toBe('op://Dev/Shop/key');
+      expect(store.groupsOf('shop', 'KEY')).toBeNull();
+    });
+
+    it('syncs the value and its groups together, and an older Pane loses the secret instead of offering it everywhere', async () => {
+      const [one, two, older] = [await machine(), await machine(), await machine()];
+      await one.store.set('shop', 'KEY', VALUE);
+      await send(one, two);
+      await send(one, older, true);
+      expect(await older.store.read('shop', 'KEY')).toBe(VALUE);
+      await new Promise(resolve => setTimeout(resolve, 5));
+
+      await one.store.setGroups('shop', 'KEY', ['g1']);
+      await send(one, two);
+      await send(one, older, true);
+      expect(await two.store.read('shop', 'KEY')).toBe(VALUE);
+      expect(two.store.groupsOf('shop', 'KEY')).toEqual(['g1']);
+      expect(older.store.list()).toEqual([]);
+
+      // What the older Pane sends back changes nothing, even a value of its own under that name.
+      await send(older, one);
+      expect(one.store.groupsOf('shop', 'KEY')).toEqual(['g1']);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await older.store.set('shop', 'KEY', 'typed on the older one');
+      await send(older, one);
+      expect(await one.store.read('shop', 'KEY')).toBe(VALUE);
+      expect(one.store.groupsOf('shop', 'KEY')).toEqual(['g1']);
+      await send(one, older, true);
+      expect(older.store.list()).toEqual([]);
+
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await one.store.setGroups('shop', 'KEY', null);
+      await send(one, two);
+      await send(one, older, true);
+      expect(two.store.groupsOf('shop', 'KEY')).toBeNull();
+      expect(await two.store.read('shop', 'KEY')).toBe(VALUE);
+      expect(await older.store.read('shop', 'KEY')).toBe(VALUE);
+    });
+  });
+
   it('from 1Password, fills under its live lease, and a lease started while strict keeps it strict', async () => {
     const { store, leases } = await machine();
     const reference = 'op://Dev/Shop/password';

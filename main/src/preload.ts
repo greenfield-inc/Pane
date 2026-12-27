@@ -399,10 +399,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Settings → Secrets: this computer's Pane secret store. Values go in only; nothing returns one. */
   paneSecrets: {
     list: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:list'),
-    set: (project: string, name: string, value: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set', project, name, value, website),
+    set: (project: string, name: string, value: string, website?: PaneSecretWebsite, groups?: string[] | null): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set', project, name, value, website, groups),
     edit: (project: string, name: string, edit: PaneSecretEdit): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:edit', project, name, edit),
     delete: (project: string, name: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:delete', project, name),
-    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-reference', project, name, reference, website),
+    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite, groups?: string[] | null): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-reference', project, name, reference, website, groups),
     startLease: (request: SecretLeaseStartRequest): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:start-lease', request),
     endLease: (leaseId: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-lease', leaseId),
     endAllLeases: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-all-leases'),

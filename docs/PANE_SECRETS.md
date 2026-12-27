@@ -1,7 +1,8 @@
 # Pane secrets
 
 Pane secrets are named values, such as API keys and passwords, that any agent on your
-machines can use, in a command or on a website, without the value showing up in chat. A secret is addressed as
+machines can use, in a command or on a website, without the value showing up in chat. You can
+keep one to some [Session Groups](#kept-to-some-session-groups). A secret is addressed as
 `<project>/<NAME>`: the agent picks the project (`stripe`, `qa`, a repo's name) and
 the name follows environment-variable rules, so it can be injected as-is.
 
@@ -144,6 +145,42 @@ Turn on **Only on this website** for a password or PIN agents should use in one 
   that had the normal secret deletes it when it syncs; one that had a normal 1Password
   reference keeps that until you update it.
 
+## Kept to some Session Groups
+
+With [Session Groups](SESSIONS.md#session-groups) on, a secret of either kind works **in every
+group** or **only in the groups you tick**. Every secret starts as every group, except one you add
+from a group's page, which starts with that group alone. Set it in Settings → Secrets, or on the
+group's page under **Secrets**.
+
+A Session, its workers and its helpers can use their group's secrets and the shared ones. A Session
+in no group, a tab in no Session, and a tab whose group Pane can't tell get only the shared ones.
+Pane looks the group up at each use, so moving a Session counts at once.
+
+This prevents mix-ups, such as a Session picking up another group's live key. It isn't a wall: agents
+run as you ([Who can read a secret](#who-can-read-a-secret)).
+
+- **Outside its groups** nothing runs. The command fails with `SECRET_NOT_IN_GROUP`, which names the
+  groups the secret works in and the next step. `secrets list` leaves the secret out. A new terminal
+  starts without a project variable that points at it, and says why.
+- **To ask you**, the agent runs `runpane secrets request` for that secret. Instead of a field for a
+  value, you get an approval that names the Session, its group and the secret. Yes lets the whole
+  group use it from now on; no changes nothing. A teammate can't answer it. Like other secret cards
+  it has no Undo: take a group out again in Settings → Secrets.
+- **Only you** change where a secret works. An agent in one of its groups can save a new value, and
+  the secret keeps its groups. No agent can delete it (`SECRET_IS_LIMITED`).
+- **Deleting a group** leaves its secrets kept to it. One that worked nowhere else then says "Works in
+  no group" in Settings, until you pick other groups. Renaming a group changes nothing.
+- **Turning Session Groups off** doesn't share anything: Settings still shows where a limited secret
+  works, and you can let it out there.
+- **On another computer**, Pane there can't tell which group a worker's Session is in, so the worker
+  gets only the shared secrets.
+
+The groups and the value sync together. A computer whose Pane is from before this deletes its copy of
+the secret when it syncs, so the secret stops working there rather than working everywhere. Until it
+syncs, it keeps the copy it had. Saving the same name on it doesn't replace the limited secret. An
+older phone that carries secrets between computers doesn't carry limited ones; a newer device does. A
+[lease](#leases) on a limited secret isn't sent to such a computer, and one it holds is ended.
+
 ## Leases
 
 A secret from 1Password has no value on any machine until you approve a lease.
@@ -249,7 +286,7 @@ machine only when you start it.
 
 | Where | What |
 | --- | --- |
-| Settings → Secrets | Typed secrets and references by project, with when and where each was set, where each works, and its latest fills; Add, Add from 1Password, Edit (the value and the website), Move to 1Password and Delete; live leases per machine with End now and End all; lease length per project. Values are never shown again. |
+| Settings → Secrets | Typed secrets and references by project, with when and where each was set, where each works, and its latest fills; Add, Add from 1Password, Edit (the value, the website and the groups), Move to 1Password and Delete; live leases per machine with End now and End all; lease length per project. Values are never shown again. |
 | `runpane secrets list [--project P] [--json]` | Typed secrets with their updated time, machine and website (`starts at …`, or `only on …`), then references with when their lease ends, such as `stripe/STRIPE_LIVE_KEY  from 1Password (op://Dev/Stripe/live key)  leased until <time>` or `no lease`. MCP: `secrets_list` in the `secrets` toolset. |
 | `runpane secrets set --project P --name N --yes` | Reads the value from stdin only, so it never lands in your shell history or a process list. There is no MCP tool for it. |
 | `runpane secrets set --project P --name N --site URL --yes < /dev/null` | Saves the website agents start at, and keeps the value. Pipe a value in to save both; `--site ''` (or `'*'`) means any website. |
@@ -281,6 +318,8 @@ The other `ERR_BROWSER_*` codes of a fill are in [Filling secrets](BROWSER_AGENT
 | --- | --- | --- |
 | `SECRET_NOT_FOUND` | No secret by that name on this machine. | Request it, or open Pane on a desktop connected to that machine so it syncs. |
 | `SECRET_IS_LOGIN` | The person keeps the secret to its website, and the command would have put it in an environment, changed it or deleted it. Nothing was run or changed. | Fill it with `runpane browser fill`. Only the person changes it, in Settings → Secrets. |
+| `SECRET_NOT_IN_GROUP` | The secret works only in some Session Groups, and this tab isn't in one of them. Nothing was run or changed. | Ask for it with `runpane secrets request`, or run with `--only` and the names the message gives. |
+| `SECRET_IS_LIMITED` | An agent tried to delete a secret kept to some Session Groups. Nothing was changed. | Ask the person to delete it in Settings → Secrets. |
 | `ERR_BROWSER_CONFIRM_SITE` | `browser fill` was about to put a secret on a site it isn't saved for, or on a page that is not encrypted. Nothing was filled. | Check the two addresses in the message. If the page is the right one, run it again with `--confirm-site`. |
 | `SECRET_UNREADABLE` | Pane could not read a stored value (a typed secret or a leased one), for example because the keychain is locked. | Unlock the login keychain (macOS). Otherwise set a typed secret again with `runpane secrets set`, or end the lease in Settings → Secrets and run `runpane secrets lease --project <p> <NAME>`. |
 | `CONFIG_INVALID` | Pane can't read its settings file, `config.json`, so it can't save a change to a secret. Nothing was changed. | Fix the file so it is valid JSON, then try again. |
@@ -307,8 +346,9 @@ The other `ERR_BROWSER_*` codes of a fill are in [Filling secrets](BROWSER_AGENT
 | Linux without a keyring (a headless server) | The same 0600 file, as plain text. `runpane secrets list` on that host says so. | Memory only, never on disk. |
 
 The index of names, times and machines lives in `config.json` under `paneSecrets`,
-references under `paneSecretReferences`, websites under `paneSecretSites` and typed
-secrets kept to their website under `paneLogins`. A delete removes the stored value first. If the keychain refuses, the
+references under `paneSecretReferences`, websites under `paneSecretSites` typed
+secrets kept to their website under `paneLogins`, and those kept to some Session Groups under
+`paneLimitedSecrets`. A delete removes the stored value first. If the keychain refuses, the
 secret stays saved and listed, and the delete can be run again once the keychain is
 unlocked.
 
@@ -322,6 +362,8 @@ secret changes and when a saved host reconnects. A host that was offline keeps i
 copy until a device that carries keys reaches it. Hosts from before secrets ignore
 them.
 
+A secret [kept to some Session Groups](#kept-to-some-session-groups) travels with its groups.
+
 A secret's website travels the same way. A host from before websites ignores it and
 keeps the secret.
 
@@ -332,7 +374,8 @@ never receives a lease value.
 ## Who can read a secret
 
 Any agent, and any program running as you, on any of your hosts, can use every typed
-Pane secret, except those [kept to their website](#only-on-this-website), and every secret from 1Password while its lease is live on that host.
+Pane secret, except those [kept to their website](#only-on-this-website) or
+[to other Session Groups](#kept-to-some-session-groups), and every secret from 1Password while its lease is live on that host.
 That is the point: agents keep and share their own secrets across projects. The
 safeguards stop accidental exposure; they don't sandbox anything. Setting "Everyone
 on tailnet" on any host gives everyone on the tailnet the same access to typed
@@ -345,6 +388,7 @@ secrets.
 | Your paired phone, with full access | Relays, never stores | The same rule as shared keys: a paired device can already open terminals on the host. It never receives a lease value. |
 | A device or computer paired [Read only](QR_PAIRING.md#full-access-or-read-only) | Only what appears on screen | The host refuses it every secret request, shared key sync, file and command. It sees your agents' transcripts and terminal output, so a value an agent or terminal prints reaches it. Launch commands, repository scripts and prompts, Session settings, waiting approvals and unsent prompts are left out of what it sees. |
 | A secret kept to its website | Agents fill it there, and no `runpane` command returns it. A program running as you can still read the OS store directly, and on macOS so can a Keychain project variable pointed at Pane's own item. | The rows above describe the store, not `runpane`. |
+| A secret kept to some Session Groups | Agents in other groups get it from no `runpane` command. A program running as you can still read the OS store directly. | The groups prevent mix-ups between agents that all run as you. |
 | Teammates (other Tailscale logins on your tailnet), when any one of your hosts is set to "Everyone on tailnet" | Typed secrets: yes. From 1Password: no, since that host can't receive a lease. | Their `workspace exec` commands and the terminals they open there run as you, so they can read the keychain or `secrets.json`, run `runpane`, and reach every typed secret. Each synced host keeps a copy of your typed secrets, so that setting on any one host exposes them all. Pane refuses only their direct secret requests: secret and lease cards, secret variables, chat tab keys, chat tab sign-in and [shared key sync](SHARED_CREDENTIALS.md), and their terminals and chat tabs start without secret variables or chat tab keys, including after the owner switches one of their terminals to chat. Keep "Only me" on every host unless you trust everyone on the tailnet with all your typed secrets. |
 | A Linux host without a keyring | Typed secrets at rest in a 0600 file, unencrypted. Lease values in memory only. | `runpane secrets list` on that host says so. |
 | Chat, MCP output, Notify history and broadcasts, push payloads, Pane logs (including the lease log), analytics, `sessions.db`, `config.json` | No | Pane never writes or returns a value to any of them. |

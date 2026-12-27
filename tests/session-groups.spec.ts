@@ -411,3 +411,112 @@ test('a save that fails after the page closes keeps the words, and the page says
   await expect.poll(saved).toBe('One two three four');
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+const AT = '2026-12-20T08:00:00.000Z';
+const secret = (project: string, name: string, groups?: string[]) => ({ project, name, updatedAt: AT, machine: 'studio', ...(groups && { groups }) });
+const SECRETS = {
+  secrets: [secret('stripe', 'LIVE_KEY', ['platform', 'support']), secret('stripe', 'OLD_KEY', ['deleted-group']), secret('github', 'TOKEN')],
+  references: [{ ...secret('mail', 'INBOX_PASSWORD', ['support']), reference: 'op://Dev/Inbox/password' }],
+};
+const secretCalls = (page: Page) => page.evaluate(() => (
+  // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+  window as typeof window & { __paneTestElectronMock: { getPaneSecretCalls: () => JsonValue[] } }
+).__paneTestElectronMock.getPaneSecretCalls());
+
+async function openPlatformSecrets(page: Page) {
+  await openGroups(page, GROUPS, 0, { paneSecrets: SECRETS });
+  const tile = page.getByTestId('session-group-tile-platform').getByRole('tab');
+  await tile.click();
+  await tile.click();
+  // An empty editor takes focus once it loads.
+  await expect(page.getByTestId('group-instructions')).toBeFocused();
+  const row = page.getByTestId('session-group-page').getByRole('button', { name: /^Secrets/ });
+  await expect(row).toHaveText('Secrets1 for this group, 1 shared');
+  await row.click();
+  return { row, panel: page.getByTestId('group-secrets') };
+}
+
+test('a group\'s page says how many secrets it has, and opens them beside the page', async ({ page }) => {
+  const { row, panel } = await openPlatformSecrets(page);
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel.getByRole('region', { name: 'For this group' }).getByTestId('group-secret')).toHaveText([/LIVE_KEYstripe · also in Support/]);
+  await expect(panel.getByRole('region', { name: 'Shared by every group' }).getByTestId('group-secret')).toHaveText([/TOKENgithub/]);
+  // Esc closes the panel, then the page.
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId('session-group-page')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('session-group-page')).toHaveCount(0);
+});
+
+test('a secret added on a group\'s page works only there, and one already saved is never replaced', async ({ page }) => {
+  const { row, panel } = await openPlatformSecrets(page);
+  await panel.getByRole('button', { name: 'Add', exact: true }).click();
+  const form = panel.getByRole('form', { name: 'Add a secret' });
+  const add = form.getByRole('button', { name: 'Add secret' });
+  await expect(form.getByRole('radio', { name: 'Only in these groups' })).toBeChecked();
+  await expect(form.getByRole('checkbox', { name: 'Platform' })).toBeChecked();
+  await expect(form.getByRole('checkbox', { name: 'Support' })).not.toBeChecked();
+  await form.getByRole('textbox', { name: 'Secret project' }).fill('github');
+  await form.getByRole('textbox', { name: 'Secret name' }).fill('TOKEN');
+  await form.getByLabel('Secret value', { exact: true }).fill('not-a-real-secret');
+  await expect(form.getByText('You already have this one. Change where it works instead.')).toBeVisible();
+  await expect(add).toBeDisabled();
+  await form.getByRole('textbox', { name: 'Secret name' }).fill('DEPLOY_KEY');
+  await form.getByRole('checkbox', { name: 'Platform' }).uncheck();
+  await expect(add).toBeDisabled();
+  await form.getByRole('checkbox', { name: 'Platform' }).check();
+  await add.click();
+  await expect(row).toHaveText('Secrets2 for this group, 1 shared');
+  expect(await secretCalls(page)).toEqual([{ action: 'set', project: 'github', name: 'DEPLOY_KEY', groups: ['platform'] }]);
+});
+
+test('changing where a shared secret works sends what the person saw', async ({ page }) => {
+  const { row, panel } = await openPlatformSecrets(page);
+  await panel.getByRole('button', { name: 'Change where github/TOKEN works' }).click();
+  await panel.getByRole('radio', { name: 'Only in these groups' }).check();
+  await panel.getByRole('checkbox', { name: 'Platform' }).check();
+  await panel.getByRole('button', { name: 'Done' }).click();
+  await expect(row).toHaveText('Secrets2 for this group, 0 shared');
+  expect(await secretCalls(page)).toEqual([{ action: 'edit', project: 'github', name: 'TOKEN', groups: { to: ['platform'], was: null } }]);
+});
+
+async function openSecretsSettings(page: Page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Secrets', exact: true }).click();
+  return (name: string) => page.locator(`[data-secret="${name}"]`);
+}
+
+test('Settings says where each secret works, and changes it', async ({ page }) => {
+  await openGroups(page, GROUPS, 0, { paneSecrets: SECRETS });
+  const row = await openSecretsSettings(page);
+  await expect(row('stripe/LIVE_KEY').getByTestId('pane-secret-site')).toContainText('Any website · Only in Platform and Support · set');
+  await expect(row('stripe/OLD_KEY').getByTestId('pane-secret-site')).toContainText('Works in no group');
+  await expect(row('github/TOKEN').getByTestId('pane-secret-site')).toContainText('Every group');
+  await expect(row('mail/INBOX_PASSWORD').getByTestId('pane-secret-site')).toContainText('Only in Support');
+
+  await row('stripe/LIVE_KEY').getByRole('button', { name: 'Edit stripe/LIVE_KEY' }).click();
+  await row('stripe/LIVE_KEY').getByRole('checkbox', { name: 'Support' }).uncheck();
+  await row('stripe/LIVE_KEY').getByRole('button', { name: 'Save' }).click();
+  await expect(row('stripe/LIVE_KEY').getByTestId('pane-secret-site')).toContainText('Only in Platform');
+
+  // A new one starts as every group.
+  await page.getByRole('button', { name: 'Add secret' }).click();
+  await expect(page.getByRole('form', { name: 'Add a secret' }).getByRole('radio', { name: 'In every group' })).toBeChecked();
+  expect(await secretCalls(page)).toEqual([{ action: 'edit', project: 'stripe', name: 'LIVE_KEY', groups: { to: ['platform'], was: ['platform', 'support'] } }]);
+});
+
+test('with Session Groups off, Settings shows nothing new but on a limited secret, which can be let out again', async ({ page }) => {
+  await openGroups(page, GROUPS, 0, { paneSecrets: SECRETS, initialConfig: { appearanceMode: 'system', sessionGroupsEnabled: false } });
+  const row = await openSecretsSettings(page);
+  await expect(row('github/TOKEN')).toBeVisible();
+  await expect(row('github/TOKEN')).not.toContainText('Every group');
+  await page.getByRole('button', { name: 'Add secret' }).click();
+  await expect(page.getByRole('form', { name: 'Add a secret' })).not.toContainText('Where it works');
+
+  await row('stripe/OLD_KEY').getByRole('button', { name: 'Edit stripe/OLD_KEY' }).click();
+  await row('stripe/OLD_KEY').getByRole('radio', { name: 'In every group' }).check();
+  await row('stripe/OLD_KEY').getByRole('button', { name: 'Save' }).click();
+  await expect(row('stripe/OLD_KEY')).not.toContainText('Works in no group');
+  expect(await secretCalls(page)).toEqual([{ action: 'edit', project: 'stripe', name: 'OLD_KEY', groups: { to: null, was: ['deleted-group'] } }]);
+});

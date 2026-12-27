@@ -1,4 +1,4 @@
-import type { PaneLoginMeta, PaneSecretMeta, PaneSecretReferenceMeta, PaneSecretSitesMeta } from '../services/paneSecrets';
+import type { PaneLimitedSecretMeta, PaneLoginMeta, PaneSecretMeta, PaneSecretReferenceMeta, PaneSecretSitesMeta } from '../services/paneSecrets';
 import type { AppConfig as SharedAppConfig } from '../../../shared/types/config';
 import type { LeaderboardConfig } from '../../../shared/types/leaderboard';
 import type { WorkspaceAccessConfig } from '../../../shared/types/workspaceAccess';
@@ -16,6 +16,8 @@ export interface AppConfig extends SharedAppConfig {
   paneSecretSites?: Record<string, PaneSecretSitesMeta>;
   /** Typed strict secrets (logins) by `<project>/<NAME>` and their sites. The stored value holds the sites too, and a fill needs both to agree. */
   paneLogins?: Record<string, PaneLoginMeta>;
+  /** Secrets that work only in some Session Groups, by `<project>/<NAME>`. One listed here is in none of the lists above. */
+  paneLimitedSecrets?: Record<string, PaneLimitedSecretMeta>;
   /** Lease length per secret project, in ms (default 24 h). */
   secretLeaseLengths?: Record<string, number>;
   /** The 1Password vault "Move to 1Password" writes into. */

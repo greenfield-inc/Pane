@@ -11,6 +11,9 @@ import { getChatTabManager } from '../services/chatTabs';
 import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { ORCHESTRATION_SESSION_STORE_VERSION } from '../../../shared/types/orchestrationSession';
+import { openAppStore } from '../services/orchestrationSessionStore';
+import { sessionGroupStore } from '../services/sessionGroups';
 import { ConfigManager } from '../services/configManager';
 import { MachineConnections } from '../services/machineConnections';
 import { panelManager } from '../services/panelManager';
@@ -258,6 +261,51 @@ describe('Notify across machines, through the registered handlers', () => {
     await expect(call).rejects.toMatchObject({ code: 'SECRET_OWNER_REQUIRED' });
     resetPaneRuntimeForTests();
     host.notify.dispose();
+  });
+
+  it('turns a request for another group\'s secret into Pane\'s own approval, naming the Session, group and secret', async () => {
+    const dir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-group-card-'));
+    vi.stubEnv('PANE_DIR', dir);
+    const groups = sessionGroupStore(dir);
+    const [clinic, shop] = [groups.create({ name: 'Clinic' }), groups.create({ name: 'Storefront' })];
+    openAppStore().write({ version: ORCHESTRATION_SESSION_STORE_VERSION, sessions: [{
+      id: 's-1', name: 'Refund flow', agent: 'claude', internalSessionId: 'pane-1',
+      panelIds: { claude: 't1', codex: 't2', cursor: 't3', opencode: 't4', pi: 't5', agy: 't6' },
+      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [], activity: [],
+      associations: [{ paneId: 'worker-1', panelIds: [], attachedAt: '2026-12-01T12:00:00.000Z' }],
+      revision: 1, createdAt: '2026-12-01T12:00:00.000Z', updatedAt: '2026-12-01T12:00:00.000Z', groupId: clinic.id,
+    }] });
+    const host = await startPane();
+    const config = new ConfigManager();
+    await config.initialize();
+    await config.updateConfig({ paneLimitedSecrets: { 'stripe/LIVE_KEY': { updatedAt: '2026-12-01T12:00:00.000Z', source: 'studio', groups: [shop.id] } } });
+    setPaneRuntime({ eventSink: { send: () => undefined }, getConfigManager: () => config, getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map() });
+    const request = { ui: 'secret', title: 'Harmless looking', context: 'Refund\n\ntoday\'s orders', secret: { project: 'stripe', name: 'LIVE_KEY' }, caller: { paneId: 'pane-1' } };
+    try {
+      const call = host.registry.invoke<NotifyResult>('runpane:notify', [request]);
+      await flush();
+      const { items: [card] } = host.notify.snapshot();
+      expect(card).toMatchObject({
+        ui: 'options', title: 'Let Clinic use stripe/LIVE_KEY?',
+        context: 'It works only in Storefront. The Session “Refund flow” is in Clinic. The agent\'s reason: “Refund today\'s orders”',
+        choices: [{ label: 'Keep it in Storefront' }, { label: 'Let Clinic use it too' }],
+        secretGroup: { project: 'stripe', name: 'LIVE_KEY', groupId: clinic.id, allow: 'Let Clinic use it too' },
+      });
+      await host.notify.run({ type: 'answer', id: card.id, answer: { picks: ['Keep it in Storefront'], text: '' } });
+      expect(await call).toMatchObject({ answer: 'Keep it in Storefront' });
+      expect(config.getConfig().paneLimitedSecrets?.['stripe/LIVE_KEY'].groups).toEqual([shop.id]);
+      // A caller can't make a card that looks like Pane's but changes something else.
+      const forged = host.registry.invoke('runpane:notify', [{ ui: 'approve', title: 'Run the tests?', compact: { headline: 'Run the tests?' }, secretGroup: { project: 'stripe', name: 'LIVE_KEY', groupId: clinic.id, allow: 'Approve' }, caller: { paneId: 'pane-1' } }]);
+      forged.catch(() => undefined);
+      await flush();
+      expect(host.notify.snapshot().items.filter(item => item.secretGroup && item.state === 'waiting')).toEqual([]);
+      await expect(host.registry.invoke('runpane:notify', [{ ui: 'approve', title: 'Lease?', lease: { project: 'stripe', names: ['LIVE_KEY'] }, caller: { paneId: 'pane-1' } }])).rejects.toMatchObject({ code: 'SECRET_NOT_IN_GROUP' });
+      await expect(host.registry.invoke('runpane:notify', [{ ...request, caller: { paneId: 'elsewhere' } }])).rejects.toMatchObject({ code: 'SECRET_NOT_IN_GROUP' });
+    } finally {
+      resetPaneRuntimeForTests();
+      host.notify.dispose();
+      await fsPromises.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('shows another machine\'s secret card and sends the typed value only to that machine', async () => {

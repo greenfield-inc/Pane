@@ -38,6 +38,8 @@ export interface HostLeaseList {
   memoryOnly: boolean;
   /** Why this machine refuses leases, or null. */
   refusal: string | null;
+  /** Its Pane keeps a secret to its groups; absent on one from before that. */
+  groups?: boolean;
   /** The newest fills of secrets there; absent on a machine from before browser fill. */
   loginUses?: PaneLoginUse[];
 }
@@ -56,6 +58,7 @@ const hostLeaseListSchema = boundary.object({
   leases: boundary.array(leaseSummarySchema),
   memoryOnly: boundary.boolean,
   refusal: boundary.nullable(boundary.string),
+  groups: boundary.optional(boundary.boolean),
   loginUses: boundary.optional(loginUsesSchema),
 });
 
@@ -237,6 +240,17 @@ export class SecretLeaseService {
     return { leaseId: lease.id, expiresAt: lease.expiresAt, machines: [this.deps.hostLabel(), ...pushed.map(machine => machine.name)], refused };
   }
 
+  /** Whether a lease holds a secret kept to some groups. */
+  private isLimited(lease: { project: string; secrets: ReadonlyArray<{ name: string }> }): boolean {
+    return lease.secrets.some(({ name }) => this.deps.secrets().groupsOf(lease.project, name) !== null);
+  }
+
+  /** The person limited a secret: leases on it end on machines whose Pane is too old to keep it to its groups. An offline one is checked when it reconnects. */
+  async endWhereGroupsUnknown(): Promise<void> {
+    const machines = new Set(this.deps.store.list().flatMap(lease => this.deps.store.get(lease.id)?.pushedTo ?? []));
+    await Promise.all([...machines].map(id => this.repushTo(id)));
+  }
+
   /** Sends lease `id`, with its time remaining, to each machine in `ids`. */
   private async pushTo(ids: readonly string[], id: string): Promise<{ pushed: LeaseMachineLink[]; refused: Array<{ machine: string; reason: string }> }> {
     const lease = this.deps.store.get(id);
@@ -251,6 +265,7 @@ export class SecretLeaseService {
       if (stored) logins.push({ name, reference, login: encodeLogin(stored) });
       else secrets.push({ name, reference, value: await this.deps.store.read(lease.project, name) });
     }
+    const limited = this.isLimited(lease);
     await Promise.all(ids.map(async machineId => {
       const link = links.find(candidate => candidate.id === machineId);
       if (!link) {
@@ -262,6 +277,10 @@ export class SecretLeaseService {
         return;
       }
       try {
+        if (limited && !decodeBoundary(await link.invoke('secrets:lease:list', []), hostLeaseListSchema).groups) {
+          refused.push({ machine: link.name, reason: `Pane on ${link.name} needs an update to keep this secret to its groups` });
+          return;
+        }
         await link.invoke('secrets:lease:push', [{
           id,
           project: lease.project,
@@ -343,7 +362,7 @@ export class SecretLeaseService {
   /**
    * A machine reconnected: push it each of this desktop's leases it missed. A memory-only machine
    * that restarted lost them; any machine may have slept through a renewal, still holding the old
-   * end or having already swept it at that end. A lease an agent ended there on purpose (gone before
+   * end or having already swept it at that end. One too old for limited secrets has its leases on them ended. A lease an agent ended there on purpose (gone before
    * the end it was last sent) stays ended.
    */
   async repushTo(machineId: string): Promise<void> {
@@ -357,6 +376,11 @@ export class SecretLeaseService {
       for (const lease of due) {
         const ends = Date.parse(lease.expiresAt);
         const there = held.get(lease.id);
+        const record = this.deps.store.get(lease.id);
+        if (!list.groups && record && this.isLimited(record)) {
+          if (there !== undefined) await link.invoke('secrets:lease:end', [{ id: lease.id }]);
+          continue;
+        }
         const lastSent = this.deps.store.get(lease.id)?.pushedUntil?.[machineId];
         // Gone from a machine that keeps leases at rest: it swept the old end if that end has passed.
         const sweptOldEnd = lastSent !== undefined && Date.parse(lastSent) <= this.now() && Date.parse(lastSent) < ends - 60_000;

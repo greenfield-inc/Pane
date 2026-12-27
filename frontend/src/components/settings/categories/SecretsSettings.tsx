@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { AlertTriangle, ExternalLink, KeyRound, Lock, MoreHorizontal, Plus, Search } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import { Button } from '../../ui/Button';
@@ -34,7 +34,11 @@ import {
   type SecretLeaseStartRequest,
   type SecretLeaseStartResult,
 } from '../../../../../shared/types/paneSecrets';
+import { usePaneSecrets, type RunSecretChange } from '../../../hooks/usePaneSecrets';
 import { reportActionFailure } from '../../../stores/errorStore';
+import { useOffersGroups, useSessionGroupsStore } from '../../../stores/sessionGroupsStore';
+import { canSaveGroups, whereItWorks, type SecretGroups } from '../../secrets/secretGroups';
+import { WhereItWorks } from '../../secrets/WhereItWorks';
 
 const DOCS_URL = 'https://github.com/greenfield-inc/Pane/blob/main/docs/PANE_SECRETS.md';
 const HOUR = 60 * 60 * 1000;
@@ -50,9 +54,6 @@ const LEASE_LENGTHS: Array<{ ms: number; label: string }> = [
 function lengthLabel(ms: number): string {
   return LEASE_LENGTHS.find((length) => length.ms === ms)?.label ?? formatDuration(ms);
 }
-
-type Outcome<T> = { ok: true; data: T | undefined } | { ok: false };
-type Run = <T>(change: () => Promise<{ success: boolean; data?: T; error?: string }>, failure: string) => Promise<Outcome<T>>;
 
 function ConfirmBar({ label, text, action, onConfirm, onCancel }: { label: string; text: string; action: string; onConfirm: () => void; onCancel: () => void }) {
   return (
@@ -163,15 +164,29 @@ function WebsiteFields({ address, draft, onChange }: { address: string; draft: W
   );
 }
 
+/** Where a new secret works: everywhere, sent only once the person picks, so adding over a saved name keeps its groups. */
+function useNewSecretGroups() {
+  const groups = useSessionGroupsStore((state) => state.groups);
+  const [chosen, choose] = useState<SecretGroups | undefined>(undefined);
+  return { groups, chosen, choose, ready: chosen === undefined || canSaveGroups(chosen, groups) };
+}
+
+/** Whether a secret's row says where it works: when there are groups to choose, or it is kept to some. */
+function useShowsGroups(secret: PaneSecretSummary | PaneSecretReferenceSummary): boolean {
+  const offered = useOffersGroups();
+  return secret.groups !== undefined || offered;
+}
+
 /** A listed secret's website, as its Edit form shows it. */
 function listedWebsite(secret: PaneSecretSummary | PaneSecretReferenceSummary): PaneSecretWebsite {
   return { sites: secret.sites ?? secret.startSites ?? [], strict: Boolean(secret.sites) };
 }
 
+const sameGroups = (a: SecretGroups, b: SecretGroups) => JSON.stringify(a) === JSON.stringify(b);
 const sameWebsite = (a: PaneSecretWebsite, b: PaneSecretWebsite) => a.strict === b.strict && a.sites.join(' ') === b.sites.join(' ');
 
 /**
- * Edit: a new value (typed secrets only) and the website. It sends only what the person changed. The website
+ * Edit: a new value (typed secrets only), the website and the groups. It sends only what the person changed. The website
  * follows the saved one until they touch it. If it then changes elsewhere, saving is refused and the form
  * shows what is saved now, keeping a typed value.
  */
@@ -186,22 +201,29 @@ function EditForm({ secret, leased, onSave, onCancel }: {
   const current = listedWebsite(secret);
   const [value, setValue] = useState('');
   const [touched, setTouched] = useState<{ draft: WebsiteDraft; was: PaneSecretWebsite } | null>(null);
+  const groups = useSessionGroupsStore((state) => state.groups);
+  const showsGroups = useShowsGroups(secret);
+  const currentGroups = secret.groups ?? null;
+  const [regrouped, setRegrouped] = useState<{ to: SecretGroups; was: SecretGroups } | null>(null);
   const [refused, setRefused] = useState(false);
   const [busy, setBusy] = useState(false);
   // The list is fresh by the time a refused save returns here.
   if (refused) {
     setRefused(false);
     if (touched && !sameWebsite(touched.was, current)) setTouched(null);
+    if (regrouped && !sameGroups(regrouped.was, currentGroups)) setRegrouped(null);
   }
   const draft = touched?.draft ?? { saved: current.sites.length > 0, typed: current.sites.join(' '), strict: current.strict };
   const website = websiteOf(draft);
+  const ready = website && (!regrouped || canSaveGroups(regrouped.to, groups));
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!website) return;
+    if (!website || !ready) return;
     const edit: PaneSecretEdit = {};
     if (value) edit.value = value;
     if (touched && !sameWebsite(touched.was, website)) edit.website = { ...website, was: touched.was };
-    if (!edit.value && !edit.website) {
+    if (regrouped && !sameGroups(regrouped.was, regrouped.to)) edit.groups = regrouped;
+    if (!edit.value && !edit.website && !edit.groups) {
       onCancel();
       return;
     }
@@ -227,10 +249,11 @@ function EditForm({ secret, leased, onSave, onCancel }: {
         </label>
       )}
       <WebsiteFields address={address} draft={draft} onChange={(changed) => setTouched({ draft: changed, was: touched?.was ?? current })} />
+      {showsGroups && <WhereItWorks key={currentGroups?.join() ?? 'every'} address={address} value={regrouped ? regrouped.to : currentGroups} groups={groups} onChange={(to) => setRegrouped({ to, was: regrouped ? regrouped.was : currentGroups })} />}
       {leased && <p className="text-xs text-text-tertiary">The lease running now keeps its rules, except that a removed website stops at once. The rest starts with the next lease.</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" size="sm" disabled={!website || busy}>Save</Button>
+        <Button type="submit" size="sm" disabled={!ready || busy}>Save</Button>
       </div>
     </form>
   );
@@ -238,12 +261,15 @@ function EditForm({ secret, leased, onSave, onCancel }: {
 
 /** Where a secret works, when it was set, and its latest fills. */
 function SecretDetails({ secret, uses }: { secret: PaneSecretSummary | PaneSecretReferenceSummary; uses: PaneLoginUse[] }) {
+  const groups = useSessionGroupsStore((state) => state.groups);
+  const showsGroups = useShowsGroups(secret);
   return (
     <div className="mt-1 space-y-0.5 text-xs text-text-tertiary">
       <p className="break-words" data-testid="pane-secret-site">
         {secret.sites && <><Lock className="mr-1 inline h-3 w-3 align-[-1px] text-text-secondary" aria-hidden="true" /><span className="text-text-secondary">Only on <span className="break-all font-mono">{secret.sites.join(', ')}</span></span></>}
         {!secret.sites && secret.startSites && <span className="text-text-secondary">Starts at <span className="break-all font-mono">{secret.startSites.join(', ')}</span></span>}
         {!secret.sites && !secret.startSites && 'Any website'}
+        {showsGroups && <span className={cn(secret.groups && 'text-text-secondary')}> · {whereItWorks(secret.groups ?? null, groups)}</span>}
         <span title={`Set on ${secret.machine}`}> · set {formatDistanceToNow(secret.updatedAt)}</span>
       </p>
       {shownUses(uses).map((use) => (
@@ -378,29 +404,31 @@ function ReferenceRow({ reference, uses, leasedUntil, now, onSave, onDelete }: {
   );
 }
 
-function AddReferenceForm({ typed, onAdd, onCancel }: {
+function AddReferenceForm({ typed, chooseGroups, onAdd, onCancel }: {
+  chooseGroups: boolean;
   typed: PaneSecretSummary[];
-  onAdd: (project: string, name: string, reference: string, website?: PaneSecretWebsite) => Promise<boolean>;
+  onAdd: (project: string, name: string, reference: string, website?: PaneSecretWebsite, groups?: SecretGroups) => Promise<boolean>;
   onCancel: () => void;
 }) {
   const [project, setProject] = useState('');
   const [name, setName] = useState('');
   const [reference, setReference] = useState('');
   const [draft, setDraft] = useState(NO_WEBSITE);
+  const where = useNewSecretGroups();
   const website = websiteOf(draft);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const projectProblem = project ? paneSecretProjectProblem(project.trim()) : null;
   const nameProblem = name ? paneSecretNameProblem(name.trim()) : null;
   const referenceProblem = reference ? paneSecretReferenceProblem(reference.trim()) : null;
-  const ready = project.trim() && name.trim() && reference.trim() && !projectProblem && !nameProblem && !referenceProblem && website;
+  const ready = project.trim() && name.trim() && reference.trim() && !projectProblem && !nameProblem && !referenceProblem && website && where.ready;
   const replacesTyped = typed.some((secret) => secret.project === project.trim() && secret.name === name.trim());
   const address = paneSecretKey(project.trim(), name.trim());
   const add = async () => {
     setBusy(true);
     let added = false;
     try {
-      added = await onAdd(project.trim(), name.trim(), reference.trim(), savedWebsite(draft));
+      added = await onAdd(project.trim(), name.trim(), reference.trim(), savedWebsite(draft), where.chosen);
     } finally {
       setBusy(false);
     }
@@ -433,6 +461,7 @@ function AddReferenceForm({ typed, onAdd, onCancel }: {
         fullWidth
       />
       <WebsiteFields address="the new reference" draft={draft} onChange={setDraft} />
+      {chooseGroups && <WhereItWorks address="the new reference" value={where.chosen ?? null} groups={where.groups} onChange={where.choose} />}
       {confirming ? (
         <ConfirmBar
           label={`Replace ${address}`}
@@ -566,7 +595,7 @@ function StartLeaseForm({ project, references, machines, lengthMs, now, onStart,
 }
 
 /** "1Password vault for moved secrets": loads vault names on request, since listing them may prompt. */
-function MoveVaultPicker({ moveVault, run }: { moveVault: string | null; run: Run }) {
+function MoveVaultPicker({ moveVault, run }: { moveVault: string | null; run: RunSecretChange }) {
   const [vaults, setVaults] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(false);
   const load = async () => {
@@ -600,7 +629,7 @@ function MoveVaultPicker({ moveVault, run }: { moveVault: string | null; run: Ru
 }
 
 /** Active leases, one row per lease with every machine that holds it. */
-function ActiveLeases({ leases, now, run }: { leases: SecretLeaseOnMachine[]; now: number; run: Run }) {
+function ActiveLeases({ leases, now, run }: { leases: SecretLeaseOnMachine[]; now: number; run: RunSecretChange }) {
   const [confirmingAll, setConfirmingAll] = useState(false);
   const groups = new Map<string, SecretLeaseOnMachine[]>();
   for (const lease of leases) groups.set(lease.id, [...(groups.get(lease.id) ?? []), lease]);
@@ -644,23 +673,24 @@ function ActiveLeases({ leases, now, run }: { leases: SecretLeaseOnMachine[]; no
   );
 }
 
-function AddSecretForm({ onAdd, onCancel }: { onAdd: (project: string, name: string, value: string, website?: PaneSecretWebsite) => Promise<boolean>; onCancel: () => void }) {
+function AddSecretForm({ chooseGroups, onAdd, onCancel }: { chooseGroups: boolean; onAdd: (project: string, name: string, value: string, website?: PaneSecretWebsite, groups?: SecretGroups) => Promise<boolean>; onCancel: () => void }) {
   const [project, setProject] = useState('');
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const [draft, setDraft] = useState(NO_WEBSITE);
+  const where = useNewSecretGroups();
   const website = websiteOf(draft);
   const [busy, setBusy] = useState(false);
   const projectProblem = project ? paneSecretProjectProblem(project.trim()) : null;
   const nameProblem = name ? paneSecretNameProblem(name.trim()) : null;
-  const ready = project.trim() && name.trim() && value && !projectProblem && !nameProblem && website;
+  const ready = project.trim() && name.trim() && value && !projectProblem && !nameProblem && website && where.ready;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!ready) return;
     setBusy(true);
     const sent = value;
     setValue('');
-    const added = await onAdd(project.trim(), name.trim(), sent, savedWebsite(draft));
+    const added = await onAdd(project.trim(), name.trim(), sent, savedWebsite(draft), where.chosen);
     setBusy(false);
     if (added) onCancel();
   };
@@ -676,6 +706,7 @@ function AddSecretForm({ onAdd, onCancel }: { onAdd: (project: string, name: str
       </div>
       <SecretValueInput aria-label="Secret value" placeholder="Value" value={value} onValueChange={setValue} className="font-mono text-sm" />
       <WebsiteFields address="the new secret" draft={draft} onChange={setDraft} />
+      {chooseGroups && <WhereItWorks address="the new secret" value={where.chosen ?? null} groups={where.groups} onChange={where.choose} />}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
         <Button type="submit" size="sm" disabled={!ready || busy}>Save securely</Button>
@@ -690,7 +721,7 @@ function ProjectSection({ project, overview, query, now, run, edit, remove }: {
   overview: PaneSecretsOverview;
   query: string;
   now: number;
-  run: Run;
+  run: RunSecretChange;
   edit: (project: string, name: string, edit: PaneSecretEdit) => Promise<boolean>;
   remove: (project: string, name: string) => Promise<boolean>;
 }) {
@@ -777,43 +808,25 @@ function ProjectSection({ project, overview, query, now, run, edit, remove }: {
 
 /** Settings → Secrets: this computer's Pane secrets and 1Password leases. Values go in only; none is ever shown. */
 export function SecretsSettings() {
-  const [overview, setOverview] = useState<PaneSecretsOverview | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { overview, error, run } = usePaneSecrets();
   const [adding, setAdding] = useState<'typed' | 'reference' | null>(null);
   const [search, setSearch] = useState('');
   const now = useNow();
 
-  const refresh = useCallback(async () => {
-    const response = await window.electronAPI.paneSecrets.list().catch((err: Error) => ({ success: false as const, error: err.message, data: undefined }));
-    if (response.success && response.data) {
-      setOverview(response.data);
-    } else {
-      setError(response.error || 'Pane could not list your secrets.');
-    }
-  }, []);
-  useEffect(() => {
-    void refresh();
-    return window.electronAPI.paneSecrets.onChanged(() => void refresh());
-  }, [refresh]);
+  const listed = [...(overview?.secrets ?? []), ...(overview?.references ?? [])];
+  // With groups turned off, a secret kept to some still says so and can be let out again.
+  const anyLimited = listed.some((secret) => secret.groups);
+  const offered = useOffersGroups();
 
-  /** Runs one change, shows its error as main wrote it, and reloads the list. */
-  const run: Run = async (change, failure) => {
-    setError(null);
-    const response = await change().catch((err: Error) => ({ success: false, error: err.message, data: undefined }));
-    if (!response.success) setError(response.error || failure);
-    await refresh();
-    return response.success ? { ok: true, data: response.data } : { ok: false };
-  };
-  const set = async (project: string, name: string, value: string, website?: PaneSecretWebsite) =>
-    (await run(() => window.electronAPI.paneSecrets.set(project, name, value, website), `Pane could not save ${paneSecretKey(project, name)}.`)).ok;
+  const set = async (project: string, name: string, value: string, website?: PaneSecretWebsite, groups?: SecretGroups) =>
+    (await run(() => window.electronAPI.paneSecrets.set(project, name, value, website, groups), `Pane could not save ${paneSecretKey(project, name)}.`)).ok;
   const remove = async (project: string, name: string) =>
     (await run(() => window.electronAPI.paneSecrets.delete(project, name), `Pane could not delete ${paneSecretKey(project, name)}.`)).ok;
   const edit = async (project: string, name: string, changes: PaneSecretEdit) =>
     (await run(() => window.electronAPI.paneSecrets.edit(project, name, changes), `Pane could not save ${paneSecretKey(project, name)}.`)).ok;
-  const setReference = async (project: string, name: string, reference: string, website?: PaneSecretWebsite) =>
-    (await run(() => window.electronAPI.paneSecrets.setReference(project, name, reference, website), `Pane could not add ${paneSecretKey(project, name)}.`)).ok;
+  const setReference = async (project: string, name: string, reference: string, website?: PaneSecretWebsite, groups?: SecretGroups) =>
+    (await run(() => window.electronAPI.paneSecrets.setReference(project, name, reference, website, groups), `Pane could not add ${paneSecretKey(project, name)}.`)).ok;
 
-  const listed = [...(overview?.secrets ?? []), ...(overview?.references ?? [])];
   const projects = [...new Set(listed.map((secret) => secret.project))].sort((a, b) => a.localeCompare(b));
   const query = search.trim().toLowerCase();
   const shownProjects = projects.filter((project) => listed.some((secret) => secret.project === project && rowMatches(secret, usesOf(overview?.loginUses ?? [], secret), query)));
@@ -823,7 +836,9 @@ export function SecretsSettings() {
       <div id={settingDomId('pane-secrets')} data-setting-id="pane-secrets" tabIndex={-1} className="space-y-6 outline-none">
         <div className="space-y-2">
           <p className="text-sm text-text-secondary">
-            Any agent on your machines can use these, in a command or to sign in to a website. Values are never shown again.
+            {offered || anyLimited
+              ? 'Your agents can use these in a command or to sign in to a website, in the groups each one works in. That prevents mix-ups; agents run as you, so it isn\u2019t a lock.'
+              : 'Any agent on your machines can use these, in a command or to sign in to a website.'} Values are never shown again.
             One marked <Lock className="inline h-3 w-3 align-[-1px]" aria-label="with a lock" /> works only on its website, not in commands.
             A 1Password secret has a value only while a lease you start is active.{' '}
             <button type="button" className="inline-flex items-center gap-1 text-interactive hover:underline" onClick={() => void reportActionFailure('Could not open the link', window.electronAPI.openExternal(DOCS_URL))}>
@@ -854,8 +869,8 @@ export function SecretsSettings() {
             {shownProjects.length === 0 && <p className="text-sm text-text-tertiary">No secrets match “{search.trim()}”.</p>}
           </div>
         )}
-        {adding === 'typed' && <AddSecretForm onAdd={set} onCancel={() => setAdding(null)} />}
-        {adding === 'reference' && <AddReferenceForm typed={overview?.secrets ?? []} onAdd={setReference} onCancel={() => setAdding(null)} />}
+        {adding === 'typed' && <AddSecretForm chooseGroups={offered} onAdd={set} onCancel={() => setAdding(null)} />}
+        {adding === 'reference' && <AddReferenceForm typed={overview?.secrets ?? []} chooseGroups={offered} onAdd={setReference} onCancel={() => setAdding(null)} />}
         {!adding && (
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="secondary" size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding('typed')}>

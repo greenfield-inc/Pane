@@ -12,7 +12,7 @@ import {
   type PaneSecretSummary,
   type SecretLeaseSummary,
 } from '../../../shared/types/paneSecrets';
-import { isRemotePaneCommand, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, paneCommandCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { getRuntimeConfigManager } from '../core/runtime';
 import type { AppConfig } from '../types/config';
 
@@ -24,6 +24,7 @@ interface LeaseConfig {
 import { onePassword } from '../services/onePassword';
 import { localHostLabel } from '../utils/computerName';
 import { loginUseLog, paneSecretStore, secretLeaseStore, secretNotFound, validatePaneSecretAddress, type PaneSecretStore } from '../services/paneSecrets';
+import { TabSecrets, type SecretPlaces } from '../services/secretUse';
 import { secretIsLogin, type LoginUseLog } from '../services/paneLogins';
 import { leaseEndedNext, type SecretLeaseStore } from '../services/secretLeases';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
@@ -54,6 +55,7 @@ interface PaneSecretResolveResult { ok: true; values: Record<string, string> }
 const listSchema = boundary.object({ project: boundary.optional(boundary.string) });
 const addressSchema = boundary.object({ project: boundary.string, name: boundary.string });
 const setSchema = boundary.object({ project: boundary.string, name: boundary.string, value: boundary.optional(boundary.string), sites: boundary.optional(boundary.array(boundary.string)) });
+const groupsSchema = boundary.nullable(boundary.array(boundary.nonEmptyString));
 const websiteSchema = boundary.object({ sites: boundary.array(boundary.string), strict: boundary.boolean });
 const editSchema = boundary.object({
   project: boundary.string,
@@ -61,6 +63,7 @@ const editSchema = boundary.object({
   edit: boundary.object({
     value: boundary.optional(boundary.string),
     website: boundary.optional(boundary.object({ sites: boundary.array(boundary.string), strict: boundary.boolean, was: websiteSchema })),
+    groups: boundary.optional(boundary.object({ to: groupsSchema, was: groupsSchema })),
   }),
 });
 const resolveSchema = boundary.object({ project: boundary.string, names: boundary.optional(boundary.array(boundary.string)) });
@@ -123,7 +126,10 @@ export function registerPaneSecretHandlers(
   service: () => SecretLeaseService | null = secretLeaseService,
   config: LeaseConfig = getRuntimeConfigManager(),
   uses: () => LoginUseLog = loginUseLog,
+  places?: SecretPlaces,
 ): void {
+  /** The secrets the calling tab may use. A caller that names no tab gets the shared ones. */
+  const callers = () => new TabSecrets(paneCommandCaller() ?? {}, secrets(), places);
   registerSettingsChannels(ipcMain, secrets, service, uses);
   registerLeaseHostCommands(commandRegistry, leases, config, uses);
   // Every Pane process builds its lease store now, so leases that expired while it was closed are deleted at start.
@@ -140,12 +146,14 @@ export function registerPaneSecretHandlers(
     refuseRemote();
     const { project } = decode(request ?? {}, listSchema);
     await leases().ready();
+    const mine = callers();
     return {
       ok: true,
-      secrets: secrets().list(project),
+      secrets: mine.list(project),
       storage: secrets().storage(),
-      references: secrets().listReferences(project),
-      leases: leases().list().filter(lease => project === undefined || lease.project === project),
+      references: mine.listReferences(project),
+      leases: leases().list().filter(lease => project === undefined || lease.project === project)
+        .map(lease => ({ ...lease, names: mine.usableNames(lease.project, lease.names) })).filter(lease => lease.names.length > 0),
     };
   });
 
@@ -163,16 +171,16 @@ export function registerPaneSecretHandlers(
     const { project, name, value, sites } = decode(request, setSchema);
     if (value === undefined) {
       if (!sites) throw invalidRequest();
-      return { ok: true, replaced: false, secret: await secrets().setStartSites(project, name, sites) };
+      return { ok: true, replaced: false, secret: await callers().setStartSites(project, name, sites) };
     }
-    const { replaced, secret } = await secrets().set(project, name, value, sites);
+    const { replaced, secret } = await callers().set(project, name, value, sites);
     return { ok: true, replaced, secret };
   });
 
   commandRegistry.register('runpane:secrets:delete', async (request: PaneCommandValue): Promise<PaneSecretDeleteResult> => {
     refuseRemote();
     const { project, name } = decode(request, addressSchema);
-    await secrets().delete(project, name, 'agent');
+    await callers().delete(project, name);
     return { ok: true, deleted: { project, name } };
   });
 
@@ -180,6 +188,7 @@ export function registerPaneSecretHandlers(
     refuseRemote();
     const { project, names } = decode(request, resolveSchema);
     const store = secrets();
+    const mine = callers();
     await leases().ready();
     // Without --only: every secret of the project. A 1Password one with no live lease fails the whole
     // exec with its lease command, rather than running the command without it.
@@ -187,6 +196,8 @@ export function registerPaneSecretHandlers(
       // A strict secret is never in a command's environment.
       ...[...store.list(project), ...store.listReferences(project)].filter(secret => !secret.sites).map(secret => secret.name),
     ];
+    // One its group may not use fails the whole exec too, so a command never runs without a value it needs.
+    mine.check(project, wanted, names ? undefined : wanted);
     for (const name of wanted) {
       validatePaneSecretAddress(project, name);
       if (!store.has(project, name)) throw secretNotFound(project, name);
@@ -202,7 +213,7 @@ export function registerPaneSecretHandlers(
       );
     }
     const values: Record<string, string> = {};
-    for (const name of wanted) values[name] = await store.read(project, name);
+    for (const name of wanted) values[name] = await mine.read(project, name);
     return { ok: true, values };
   });
 }
@@ -242,25 +253,27 @@ function registerSettingsChannels(ipcMain: Pick<IpcMain, 'handle'>, secrets: () 
       loginUses: [...(await uses().recent()).map(use => ({ ...use, machine: localHostLabel() })), ...loginUses].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
     };
   }));
-  ipcMain.handle('pane-secrets:set-reference', (_event, project: PaneCommandValue, name: PaneCommandValue, reference: PaneCommandValue, website: PaneCommandValue) => respond(async () => {
-    const request = decode({ project, name, reference, website }, boundary.object({ project: boundary.string, name: boundary.string, reference: boundary.string, website: boundary.optional(websiteSchema) }));
+  ipcMain.handle('pane-secrets:set-reference', (_event, project: PaneCommandValue, name: PaneCommandValue, reference: PaneCommandValue, website: PaneCommandValue, groups: PaneCommandValue) => respond(async () => {
+    const request = decode({ project, name, reference, website, groups }, boundary.object({ project: boundary.string, name: boundary.string, reference: boundary.string, website: boundary.optional(websiteSchema), groups: boundary.optional(groupsSchema) }));
     const { sites, strict } = request.website ?? {};
-    return (await secrets().setReference(request.project, request.name, request.reference.trim(), strict ? sites : undefined, strict ? undefined : sites)).replacedTyped;
+    return (await secrets().setReference(request.project, request.name, request.reference.trim(), strict ? sites : undefined, strict ? undefined : sites, request.groups)).replacedTyped;
   }));
   // Edit: what the person changed, and nothing else. A secret becomes strict, or stops being, only here and in
   // Add: renderer channels, which no agent, CLI or other machine reaches.
   ipcMain.handle('pane-secrets:edit', (_event, project: PaneCommandValue, name: PaneCommandValue, edit: PaneCommandValue) => respond(async () => {
-    const { project: inProject, name: named, edit: { value, website } } = decode({ project, name, edit }, editSchema);
+    const { project: inProject, name: named, edit: { value, website, groups } } = decode({ project, name, edit }, editSchema);
     const store = secrets();
-    if (!website) {
-      if (value === undefined) throw invalidRequest();
-      await store.replaceValue(inProject, named, value, true);
-      return true;
-    }
-    const { sites, strict, was } = website;
-    if (!strict) await store.setNormal(inProject, named, sites, value, was);
-    else if (value === undefined) await store.setSites(inProject, named, sites, was);
-    else await store.setLogin(inProject, named, value, sites, was);
+    if (groups) store.checkGroups(inProject, named, groups.was);
+    if (website) {
+      const { sites, strict, was } = website;
+      if (!strict) await store.setNormal(inProject, named, sites, value, was, groups?.to);
+      else if (value === undefined) await store.setSites(inProject, named, sites, was, groups?.to);
+      else await store.setLogin(inProject, named, value, sites, was, groups?.to);
+    } else if (value !== undefined) await store.replaceValue(inProject, named, value, true, groups?.to);
+    else if (groups) await store.setGroups(inProject, named, groups.to, groups.was);
+    else throw invalidRequest();
+    // A computer whose Pane is too old to keep the secret to its groups may hold a lease on it.
+    if (groups?.to) void service()?.endWhereGroupsUnknown();
     return true;
   }));
   ipcMain.handle('pane-secrets:start-lease', (_event, request: PaneCommandValue) => respond(async () => {
@@ -289,16 +302,16 @@ function registerSettingsChannels(ipcMain: Pick<IpcMain, 'handle'>, secrets: () 
     const request = decode({ project, name }, addressSchema);
     return moveToOnePassword(secrets(), request.project, request.name);
   }));
-  ipcMain.handle('pane-secrets:set', (_event, project: PaneCommandValue, name: PaneCommandValue, value: PaneCommandValue, website: PaneCommandValue) => respond(async () => {
-    const request = decode({ project, name, value, website }, boundary.object({ project: boundary.string, name: boundary.string, value: boundary.string, website: boundary.optional(websiteSchema) }));
+  ipcMain.handle('pane-secrets:set', (_event, project: PaneCommandValue, name: PaneCommandValue, value: PaneCommandValue, website: PaneCommandValue, groups: PaneCommandValue) => respond(async () => {
+    const request = decode({ project, name, value, website, groups }, boundary.object({ project: boundary.string, name: boundary.string, value: boundary.string, website: boundary.optional(websiteSchema), groups: boundary.optional(groupsSchema) }));
     if (request.website) {
       const { sites, strict } = request.website;
       const replaced = secrets().has(request.project, request.name);
-      if (strict) await secrets().setLogin(request.project, request.name, request.value, sites);
-      else await secrets().setNormal(request.project, request.name, sites, request.value);
+      if (strict) await secrets().setLogin(request.project, request.name, request.value, sites, undefined, request.groups);
+      else await secrets().setNormal(request.project, request.name, sites, request.value, undefined, request.groups);
       return replaced;
     }
-    return (await secrets().replaceValue(request.project, request.name, request.value)).replaced;
+    return (await secrets().replaceValue(request.project, request.name, request.value, false, request.groups)).replaced;
   }));
   ipcMain.handle('pane-secrets:delete', (_event, project: PaneCommandValue, name: PaneCommandValue) => respond(async () => {
     const request = decode({ project, name }, addressSchema);
@@ -377,6 +390,6 @@ function registerLeaseHostCommands(commandRegistry: PaneCommandRegistry, leases:
   commandRegistry.register('secrets:lease:list', async (_input: PaneCommandValue, trusted: PaneCommandValue): Promise<HostLeaseList> => {
     trust(trusted, 'list leases');
     await leases().ready();
-    return { leases: leases().list(), memoryOnly: leases().memoryOnly(), refusal: hostLeaseRefusal(config.getConfig()), loginUses: await uses().recent() };
+    return { leases: leases().list(), memoryOnly: leases().memoryOnly(), refusal: hostLeaseRefusal(config.getConfig()), groups: true, loginUses: await uses().recent() };
   });
 }
