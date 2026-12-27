@@ -158,7 +158,7 @@ describe('sessionSnapshotForTab', () => {
     expect(sessionSnapshotForTab(sessions, { paneId: 'worker-1' }, folderOf)).toEqual({ agentFarmSnapshot: path.join('/pane/sessions/s1', '.agent-farm', 'snapshots', 'd1') });
   });
   it('waits for the first snapshot in a Pane added while the Session opens', () => {
-    const pending = { ...sessions[1], snapshotPending: true as const };
+    const pending = { ...sessions[1], firstAgentFarmSnapshot: null };
     expect(sessionSnapshotForTab([pending], { paneId: 'worker-2' }, folderOf)).toEqual({ pendingSnapshotSessionId: 's2' });
   });
   it('gives none outside a Session, for a Session without one, an archived one, or a Pane on another machine', () => {

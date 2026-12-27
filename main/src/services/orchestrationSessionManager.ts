@@ -805,7 +805,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       }
       // T-110 (D-4): every Profiles-on Session gets one snapshot, before its lead first starts.
       const profiles = this.profilesOn();
-      if (profiles && backgroundSnapshot) record.snapshotPending = true;
+      if (profiles && backgroundSnapshot) record.firstAgentFarmSnapshot = null;
       else if (profiles) {
         try { record.agentFarmSnapshot = (await this.agentFarm().snapshot(sessionWorkspacePath(record.id))).path; }
         catch (error) {
@@ -843,7 +843,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         this.createInternalSession(record);
         const panel = await this.ensurePanelForAgent(record, terminal(record.agent));
         // A chat starts right away. A terminal may not mount until later, so start its copy here too.
-        if (record.snapshotPending && panel.type === 'terminal') {
+        if (record.firstAgentFarmSnapshot === null && panel.type === 'terminal') {
           void this.initialSnapshot(record.id).catch(error => console.warn(reasonOf(error)));
         }
         const view = await this.viewFromRecord(record, panel);
@@ -874,11 +874,11 @@ export class OrchestrationSessionManager extends EventEmitter {
   /** Chat and terminal starts share one copy. Only the short commit holds the Sessions lock. */
   async initialSnapshot(id: string): Promise<string> {
     const current = this.store.look().sessions.find(session => session.id === id);
-    if (!current || current.archived || current.move || (!current.snapshotPending && !current.agentFarmSnapshot)) {
+    if (!current || current.archived || current.move || current.firstAgentFarmSnapshot === undefined) {
       throw new PaneError('ERR_SESSION_UNAVAILABLE', 'The Session is no longer open here.', 'Open the Session again to start its agent.');
     }
     const folder = sessionWorkspacePath(id);
-    if (current.agentFarmSnapshot) return snapshotLocation(folder, current.agentFarmSnapshot);
+    if (current.firstAgentFarmSnapshot !== null) return snapshotLocation(folder, current.firstAgentFarmSnapshot);
     const pending = this.initialSnapshots.get(id);
     if (pending) return pending;
     const copy: Promise<string> = this.agentFarm().snapshot(folder).then(snapshot => withLock('orchestration-sessions', async () => {
@@ -887,13 +887,13 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (!latest || latest.archived || latest.move || this.initialSnapshots.get(id) !== copy) {
         throw new PaneError('ERR_SESSION_UNAVAILABLE', 'The Session closed while saving its profile files.', 'Open the Session again to start its agent.');
       }
-      if (latest.agentFarmSnapshot) return snapshotLocation(folder, latest.agentFarmSnapshot);
-      const next = { ...latest, agentFarmSnapshot: snapshot.path, revision: latest.revision + 1, updatedAt: new Date().toISOString() };
-      delete next.snapshotPending;
+      const next = { ...latest, firstAgentFarmSnapshot: snapshot.path, agentFarmSnapshot: snapshot.path, revision: latest.revision + 1, updatedAt: new Date().toISOString() };
       this.store.write(replaceSession(data, next));
       this.emitChanged(next, 'updated');
       return snapshotLocation(folder, snapshot.path);
     })).catch(error => {
+      // Undo may have reopened the Session while its invalidated start was still waiting.
+      if (this.initialSnapshots.get(id) !== copy) return this.initialSnapshot(id);
       if (error instanceof PaneError && error.code === 'ERR_SESSION_UNAVAILABLE') throw error;
       const message = error instanceof PaneError ? error.message : `Could not save the Session's profile files. ${reasonOf(error)}`;
       throw new PaneError('AGENT_FARM_SNAPSHOT_FAILED', message, 'Restart the agent to try saving the files again.');
@@ -975,6 +975,13 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.assertAgentSupported(nextRecord.agent, nextRecord.runtime);
       if (nextRecord.archived === true && nextRecord.agent !== current.agent) {
         throw new Error(`Session ${current.name} is archived; restore it before changing its agent`);
+      }
+      if (nextRecord.agent !== current.agent && current.openingPrompt && current.firstAgentFarmSnapshot !== undefined) {
+        // SAFETY: Both kinds of Session lead store the opening prompt and its delivery time here.
+        const lead = panelManager.getPanel(current.panelIds[current.agent])?.state.customState as ChatPanelState | TerminalPanelState | undefined;
+        if (lead?.initialInput === current.openingPrompt && !lead.initialInputSentAt) {
+          throw new PaneError('ERR_SESSION_OPENING', 'The current agent still has the first message to send.', 'Wait for the first message to send, or restart the agent if it stopped. Then change agents.');
+        }
       }
       const renamed = input.name !== undefined && nextRecord.name !== current.name;
       const updateMessage = input.report ? `Reported: ${input.report.summary}` : renamed ? `Renamed to “${nextRecord.name}”.` : 'Updated Session context.';
@@ -1271,7 +1278,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * Anything else is refused, with `outcome`.
    */
   private reloadMode(record: OrchestrationSessionRecord, outcome: string): 'lead' | 'terminal' | 'snapshot' {
-    if (record.archived === true || record.move) {
+    if (record.firstAgentFarmSnapshot === null || record.archived === true || record.move) {
       this.profileChatPanel(record, 'reloaded');
     }
     const lead = panelManager.getPanel(record.panelIds[record.agent]);
@@ -1334,7 +1341,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    */
   private profileChatPanel(record: OrchestrationSessionRecord, done: 'switched' | 'reloaded', terminals = false): ToolPanel {
     const outcome = done === 'switched' ? 'The Session was not switched.' : 'Nothing was reloaded.';
-    if (record.snapshotPending) throw new PaneError('ERR_SESSION_SNAPSHOT_PENDING', `The Session still needs its first profile snapshot. ${outcome}`, 'Wait for the agent to start, or retry from the Session if saving failed.');
+    if (record.firstAgentFarmSnapshot === null) throw new PaneError('ERR_SESSION_SNAPSHOT_PENDING', `The Session still needs its first profile snapshot. ${outcome}`, 'Wait for the agent to start, or retry from the Session if saving failed.');
     if (record.archived === true) throw new PaneError('SESSION_ARCHIVED', `${record.name} is archived. ${outcome}`, 'Restore it first.');
     if (record.move) throw new PaneError('ERR_SESSION_MOVING', `${record.name} ${record.move.state === 'moved' ? `moved to ${record.move.machine}` : record.move.state === 'arriving' ? `is arriving from ${record.move.machine}` : `is moving to ${record.move.machine}`}. ${outcome}`, record.move.state === 'moved' ? `Change it on ${record.move.machine}.` : 'Wait for the move to finish.');
     const panel = panelManager.getPanel(record.panelIds[record.agent]);
@@ -2582,7 +2589,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       const workspace = sessionRuntimePath(sessionWorkspacePath(record.id), record);
       const state: ChatPanelState = { agent: record.agent, launch: chat.launch, cwd: workspace, status: 'starting', orchestrationSessionId: record.id, sessionFolder: workspace };
       const opening = switched ? switched.transcript && transcriptPrompt(switched.transcript, switched.reason) : this.firstPrompt(record);
-      if (record.snapshotPending) state.pendingSnapshotSessionId = record.id;
+      if (record.firstAgentFarmSnapshot === null) state.pendingSnapshotSessionId = record.id;
       if (opening) state.initialInput = opening;
       // The model and effort the Session was created with, for its first chat only.
       const { agent: chosenFor, ...choices } = record.openingChoices ?? {};
@@ -2891,7 +2898,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       initialInputDeliveryVersion: ORCHESTRATION_BOOTSTRAP_VERSION,
       agentType: resolvedAgent ?? record.agent,
       orchestrationSessionId: record.id,
-      ...(record.snapshotPending && { pendingSnapshotSessionId: record.id }),
+      ...(record.firstAgentFarmSnapshot === null && { pendingSnapshotSessionId: record.id }),
       orchestrationWorkspace: sessionRuntimePath(sessionWorkspacePath(record.id), record),
       orchestrationProfile: record.profile,
       preserveLaunchCommand: !nativeCommand,

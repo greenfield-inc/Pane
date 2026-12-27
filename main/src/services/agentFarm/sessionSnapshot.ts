@@ -196,7 +196,7 @@ export async function snapshotPluginHashes(folder: string): Promise<Record<strin
 }
 
 /** What of a Session record finds the snapshot a tab in its Panes gets. */
-export type SnapshotHolder = Pick<OrchestrationSessionRecord, 'id' | 'internalSessionId' | 'associations' | 'agentFarmSnapshot' | 'snapshotPending' | 'archived'>;
+export type SnapshotHolder = Pick<OrchestrationSessionRecord, 'id' | 'internalSessionId' | 'associations' | 'agentFarmSnapshot' | 'firstAgentFarmSnapshot' | 'archived'>;
 
 /**
  * The snapshot folder a new tab in Pane `paneId` gets (T-110, D-4): its Session's, whether the tab is
@@ -207,7 +207,7 @@ export function sessionSnapshotForTab(sessions: readonly SnapshotHolder[], tab: 
   const session = sessions.find(item => item.archived !== true && (item.id === tab.orchestrationSessionId || item.internalSessionId === tab.paneId))
     ?? sessions.find(item => item.archived !== true && item.associations.some(association => association.paneId === tab.paneId && !association.machine));
   if (session?.agentFarmSnapshot) return { agentFarmSnapshot: snapshotLocation(folderOf(session.id), session.agentFarmSnapshot) };
-  if (session?.snapshotPending) return { pendingSnapshotSessionId: session.id };
+  if (session?.firstAgentFarmSnapshot === null) return { pendingSnapshotSessionId: session.id };
   return undefined;
 }
 

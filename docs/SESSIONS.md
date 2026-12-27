@@ -314,13 +314,18 @@ device with full access can already run commands on the computer
   lead (`applied`: `snapshot-only`), so only tabs opened afterwards use it; that
   lead keeps the snapshot it started with, even across a Pane restart, and its tab
   can't be closed: to run it on the new snapshot, start a new Session. If a Reload or Switch can't save its snapshot, it changes nothing and
-  says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded."). When you create a
-  Session in the app, it opens while Agent Farm saves the snapshot. The agent
-  waits for the copy. If saving fails, the Session shows the error and keeps
-  your first message. Choose **Restart** in chat or **Retry** in a terminal
-  to try again. `runpane sessions create` still waits for the snapshot attempt.
-  If that attempt fails, Session activity says "No Agent Farm snapshot" and
-  agents read the installed plugins. Sessions from before snapshots have none.
+  says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded.").
+
+  When you create a Session in the app, it opens while Agent Farm saves the
+  snapshot. The agent waits for the copy. If saving fails, the Session shows
+  the error and keeps your first message. Choose **Restart** in chat or
+  **Retry** in a terminal to try again.
+
+  `runpane sessions create` waits for the snapshot attempt. If it fails,
+  Session activity says "No Agent Farm snapshot". Agents read the installed
+  plugins until you reload the profile. If the Session has no profile to
+  reload, start a new Session to get a snapshot. Sessions from before
+  snapshots have none.
 - When a profile's plugin changes after a Session took it, the row shows an amber
   dot and Reload profile is marked. For a Session with a snapshot, the dot means
   that some plugin in the snapshot differs from the installed copy (a worker may
