@@ -133,8 +133,7 @@ and auto-save.
 Images, PDFs, fonts, video and audio load through `pane-media`, registered in
 `main/src/services/mediaPreview.ts`. A revocable URL grants access to one file;
 each request rechecks the existing worktree/symlink boundary through
-`file:getPath`. `mediaStream.ts` streams byte ranges from disk. File bodies do
-not pass through text/base64 IPC. On a remote desktop, the URL is bound to the
+`file:getPath`. `mediaStream.ts` streams byte ranges from disk. Preview bodies stay out of text/base64 IPC. On a remote desktop, the URL is bound to the
 connected host, and each request streams from the host's authenticated `/media`
 route with the same boundary check and byte ranges. Archive and SQLite listings
 (`file:preview-list`) run on the host. "Open with system app" on a remote desktop
@@ -149,6 +148,12 @@ editable source, and an HTML file's right-click menu offers both "Open preview
 in browser" and "Open as file". A browser tab showing a worktree file offers
 "Open file in the editor" in its **…** menu, and an HTML editor tab offers "Preview", which works like a click. `panels open --file` always
 opens the source; `--url file://...` renders.
+
+Choose **Download** in the file toolbar to save the last version on disk to
+the device you are viewing it on. The host serves worktree files and linked
+approval files up to 8 MiB. File pages in browser tabs use the tab's existing
+folder grant and 16 MiB limit. HTML downloads contain the original source.
+Keep any linked assets beside the file when opening it elsewhere.
 
 Markdown, CSV/TSV and structured text fetch at most 1 MiB. Markdown renders
 with a source toggle.

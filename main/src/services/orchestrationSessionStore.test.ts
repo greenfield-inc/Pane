@@ -71,6 +71,17 @@ function createData(record = createRecord()): OrchestrationSessionStoreData {
 }
 
 describe('OrchestrationSessionStore', () => {
+  it('keeps the reset and original profile with a Session after a handoff', async () => {
+    const file = createStorePath();
+    const store = new OrchestrationSessionStore(file);
+    await store.save(createData(createRecord({ agent: 'codex', usageLimits: [{
+      agent: 'claude', panelId: 'c', detectedAt: 100, resetAt: 500, previous: 'team/lead', fallback: 'pane/codex',
+    }] })));
+    expect(new OrchestrationSessionStore(file).read().sessions[0].usageLimits).toMatchObject([
+      { agent: 'claude', resetAt: 500, previous: 'team/lead', fallback: 'pane/codex' },
+    ]);
+  });
+
   it('flushes the latest queued snapshot and preserves a remote cursor saved during the write', async () => {
     const filePath = createStorePath();
     const store = new OrchestrationSessionStore(filePath);

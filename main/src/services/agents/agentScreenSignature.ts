@@ -363,12 +363,14 @@ export function detectAgentFromScreen(text: string | undefined): CliAgentType | 
 // What each vendor prints when a turn stops at a usage limit, as Claude Code 2.1 and Codex 0.166 draw it.
 const CLAUDE_LIMIT_MENU = /^\s*(?:❯\s*)?\d+\.\s+Stop and wait for limit to reset\s*$/u;
 /** The vendors' own words for it, from the installed programs: a limit, credits or a spend cap used up. */
-export const USAGE_LIMIT_WORDS = /^(?:You['’]ve hit your (?:[\w'’-]+ )*limit|(?:You['’]re|The organization you['’]re using is|Your (?:organization|workspace) is) out of (?:usage credits|extra usage|credits)|You hit your spend cap)\b/u;
+export const USAGE_LIMIT_WORDS = /^(?:You['’]ve hit your (?:[\w'’-]+ )*limit|(?:You['’]re|The organization you['’]re using is|Your (?:organization|workspace) is) out of (?:usage credits|extra usage|credits)|You hit your spend cap)\b|^(?:(?:Claude (?:Code )?)?[Uu]sage|[Rr]ate) limit (?:reached|exceeded)(?=[.,!]|\s*·|$)/u;
 const CLAUDE_LIMIT_NOTICE = /^\s*⎿\s+(.*)$/u;
 const CODEX_LIMIT_NOTICE = /^■\s+(.*)$/u;
 /** Anything the agent or the person said after the notice: the notice is history then. A reply's lines are indented by two, a notice's own by five. */
 const CLAUDE_LATER = /^(?:⏺ (?!Automatic continue)|❯ \S| {2}[^\s⎿])/u;
 const CODEX_LATER = /^• /u;
+/** Where a notice wrapped over several lines ends: a blank line, a rule, an input line, or Claude's hint under it. */
+const NOTICE_END = /^\s*(?:$|[─━▔]{4,}|[❯›⏺•⎿■]|\/[a-z])/u;
 
 /** The vendor's own usage-limit notice when it is the last thing on the screen; undefined otherwise. */
 export function usageLimitNotice(screenText: string, agentType: CliAgentType | undefined): string | undefined {
@@ -398,5 +400,7 @@ function lastNotice(lines: readonly string[], notice: RegExp, later: RegExp): st
   // The first `⎿` under a `⏺ Bash(…)` call is that command's output.
   const above = lines.slice(0, index).reverse().find(line => /^(?:\S|\s*⎿|$)/u.test(line));
   if (above && /^⏺ [\w ]+\(/u.test(above)) return undefined;
-  return words[index];
+  const rest = lines.slice(index + 1);
+  const end = rest.findIndex(line => NOTICE_END.test(line));
+  return [words[index], ...rest.slice(0, end < 0 ? undefined : end).map(line => line.trim())].join(' ');
 }

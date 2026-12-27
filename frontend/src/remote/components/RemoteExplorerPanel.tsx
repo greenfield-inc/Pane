@@ -7,9 +7,11 @@ import type { RemoteFileEntry, RemoteRuntimeAdapter } from '../runtime/remoteRun
 import { isNativeMobile, openNativeExternalUrl } from '../runtime/nativeMobile';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../components/ui/Skeleton';
 import { recalledScroll, rememberScroll } from '../../components/todos/phone/phoneParts';
+import { downloadBytes } from '../../components/documents/documentFiles';
+import { DownloadButton } from '../../components/documents/DownloadButton';
 import { TextFileNotices } from '../../components/panels/editor/TextFileNotices';
 import { OpenTextFile } from '../../services/openTextFile';
-import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { textEdits } from '../../../../shared/utils/mergeText';
 import { phoneMediaUrl } from '../../../../shared/utils/phonePage';
 import { unsavedFileKey, unsavedFiles } from '../utils/unsavedFiles';
@@ -107,7 +109,7 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
     const kind = filePreviewKind(openFile.path);
     const close = () => setOpenFile(null);
     return kind && MEDIA_KINDS.has(kind)
-      ? <MediaFileView file={openFile} kind={kind} media={phoneMediaUrl(openFile.path, ports, sessionId)} onBack={close} onError={onError} />
+      ? <MediaFileView adapter={adapter} sessionId={sessionId} file={openFile} kind={kind} media={phoneMediaUrl(openFile.path, ports, sessionId)} onBack={close} onError={onError} />
       : <TextFileView adapter={adapter} sessionId={sessionId} file={openFile} host={ports?.host ?? null} onBack={close} />;
   }
 
@@ -248,7 +250,7 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-bg-primary">
-      <FileHeader file={file} dirty={dirty} onBack={() => (dirty ? setConfirmingDiscard(true) : onBack())}>
+      <FileHeader adapter={adapter} sessionId={sessionId} file={file} dirty={dirty} onBack={() => (dirty ? setConfirmingDiscard(true) : onBack())}>
         <button
           type="button"
           disabled={!dirty || saving}
@@ -293,7 +295,9 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
 }
 
 /** An image, PDF, video or audio file, streamed from the host's files address with Range support. */
-function MediaFileView({ file, kind, media, onBack, onError }: {
+function MediaFileView({ adapter, sessionId, file, kind, media, onBack, onError }: {
+  adapter: RemoteRuntimeAdapter;
+  sessionId: string;
   file: RemoteFileEntry;
   kind: FilePreviewKind;
   media: { url: string } | { reason: string };
@@ -330,7 +334,7 @@ function MediaFileView({ file, kind, media, onBack, onError }: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-bg-primary">
-      <FileHeader file={file} onBack={onBack}>
+      <FileHeader adapter={adapter} sessionId={sessionId} file={file} onBack={onBack}>
         <button type="button" className={TOOL_BUTTON} aria-label="Open in Safari" title="Open in Safari" disabled={!url} onClick={openOutside}>
           <ExternalLink className="h-4 w-4" />
         </button>
@@ -340,7 +344,7 @@ function MediaFileView({ file, kind, media, onBack, onError }: {
   );
 }
 
-function FileHeader({ file, dirty = false, onBack, children }: { file: RemoteFileEntry; dirty?: boolean; onBack(): void; children: ReactNode }) {
+function FileHeader({ adapter, sessionId, file, dirty = false, onBack, children }: { adapter: RemoteRuntimeAdapter; sessionId: string; file: RemoteFileEntry; dirty?: boolean; onBack(): void; children: ReactNode }) {
   return (
     <div className="flex flex-shrink-0 items-center gap-1 border-b border-border-primary bg-bg-secondary px-2 py-1.5">
       <button type="button" className={TOOL_BUTTON} aria-label="Back to files" title="Back to files" onClick={onBack}>
@@ -350,6 +354,7 @@ function FileHeader({ file, dirty = false, onBack, children }: { file: RemoteFil
         {file.name}
         {dirty && <span className="ml-1 text-text-tertiary" aria-label="unsaved">•</span>}
       </p>
+      <DownloadButton path={file.path} read={() => adapter.invoke<JsonValue>('file:download', [{ sessionId, filePath: file.path }]).then(downloadBytes)} />
       {children}
     </div>
   );

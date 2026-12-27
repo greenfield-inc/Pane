@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { agentLabel } from '../../../shared/agents';
 import { Check, ChevronRight, RotateCw } from 'lucide-react';
 import type { AgentFarmProfileList } from '../../../shared/types/agentFarmProfiles';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
@@ -258,7 +259,18 @@ export function ProfileSwitchConfirm({ pending, onCancel, onConfirm }: {
  * The amber dot on a Session row whose profile changed since it took it: Reload profile takes the new
  * one. A profile Agent Farm no longer has gets a red dot that asks the person to pick one again (T-83 P3).
  */
-export function ProfileChangedDot({ session }: { session: Pick<OrchestrationSessionSummary, 'agentProfileChanged' | 'agentProfileGone'> }) {
+export function ProfileChangedDot({ session }: { session: Pick<OrchestrationSessionSummary, 'agentProfileChanged' | 'agentProfileGone' | 'usageLimits'> }) {
+  const limits = session.usageLimits?.filter(limit => !limit.resetAt || limit.resetAt > Date.now());
+  return <>
+    {limits?.length ? <span className="shrink-0 rounded bg-status-warning/10 px-1 text-xs text-status-warning" title={limits.map(limit =>
+      `${agentLabel(limit.agent)} usage limit${limit.resetAt ? `, resets ${new Date(limit.resetAt).toLocaleString()}` : ''}`).join('\n')}>
+      Limit
+    </span> : null}
+    <ProfileStatus session={session} />
+  </>;
+}
+
+function ProfileStatus({ session }: { session: Pick<OrchestrationSessionSummary, 'agentProfileChanged' | 'agentProfileGone'> }) {
   if (session.agentProfileGone) {
     return (
       <span className="pointer-events-none flex h-3 w-3 flex-shrink-0 items-center justify-center" data-testid="session-profile-gone" title="Profile gone from Agent Farm: right-click › Switch profile to pick one again">

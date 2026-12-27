@@ -1,8 +1,10 @@
+import { useBrowserDownload } from '../../documents/DownloadButton';
 import React, { useState, useRef, useEffect, useCallback, useMemo, useReducer } from 'react';
-import { FileCode, ExternalLink, Radio } from 'lucide-react';
+import { Download, FileCode, ExternalLink, Radio } from 'lucide-react';
 import type { ToolPanel, BrowserPanelState } from '../../../../../shared/types/panels';
 import { panelApi } from '../../../services/panelApi';
 import { usePanelStore } from '../../../stores/panelStore';
+import { useReadOnlyHost } from '../../../stores/readOnlyHostStore';
 import { useResizable } from '../../../hooks/useResizable';
 import type { ListeningPortsSnapshot } from '../../../../../shared/types/listeningPorts';
 import { restingAddress } from './restingAddress';
@@ -199,6 +201,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   const [shownUrl, setShownUrl] = useState(currentUrlFromPanelState);
   const worktreePath = useSessionStore((state) => state.sessions.find(session => session.id === panel.sessionId)?.worktreePath);
   const sourceFile = worktreeFileOf(shownUrl, worktreePath);
+  const download = useBrowserDownload(panel.id, shownUrl);
+  const readOnlyHost = useReadOnlyHost();
   const sourceUrlRef = useRef(currentUrlFromPanelState ?? '');
   // A URL this tab asked the guest to load whose navigation hasn't landed yet.
   const pendingLoadRef = useRef<string | null>(null);
@@ -803,6 +807,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
           },
           ...(onViewLive ? [{ label: "View live from the agent's computer", icon: Radio, title: 'Show the page live from the computer the agent works on', onClick: onViewLive }] : []),
           ...(sourceFile ? [{ label: 'Open file in the editor', icon: FileCode, title: `Open ${sourceFile} in the editor`, onClick: handleViewSource }] : []),
+          ...(download.name && !readOnlyHost ? [{ label: 'Download', icon: Download, title: `Download ${download.name}`, busy: download.busy, disabled: download.busy, onClick: () => void download.save() }] : []),
         ]}
         ports={{
           snapshot: ports,
@@ -819,6 +824,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         expandId={expandId}
         onMenuOpen={setMenuOpen}
       />
+      {download.error}
 
       {/* Error feedback */}
       {urlError && (

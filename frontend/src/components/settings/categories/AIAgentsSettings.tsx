@@ -10,6 +10,7 @@ import { ImmediateToggle, SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { API } from '../../../utils/api';
 import { isChatTabsEnabled, isProfilesEnabled } from '../../../stores/configStore';
+import { UsageLimitSettings } from '../UsageLimitSettings';
 import { ChatTabKeys } from '../ChatTabKeys';
 import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, type PaneChatAgent } from '../../../../../shared/types/paneChat';
 import { SessionLaunchFields } from '../../SessionLaunchFields';
@@ -141,6 +142,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
             onSave={(value) => persistence.saveConfig('answer-prompts-from-pane', { answerPromptsFromPane: value })}
           />
         </SettingRow>
+        {isProfilesEnabled(config) && chatTabsOn && <UsageLimitSettings persistence={persistence} />}
         {/* Profiles off (T-63): Agent Farm's own telemetry setting decides, as before, so there is no switch. */}
         {isProfilesEnabled(config) && <SettingRow
           settingId="agent-farm-telemetry"

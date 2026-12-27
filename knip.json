@@ -53,7 +53,9 @@
         "chokidar",
         "croner",
         "electron-updater",
+        "koffi",
         "smol-toml",
+        "tldts",
         "ws",
         "electron-builder-squirrel-windows"
       ]

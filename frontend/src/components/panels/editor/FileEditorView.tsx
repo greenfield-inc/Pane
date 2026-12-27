@@ -270,6 +270,7 @@ export function FileEditorView({
         <div className="flex-1 min-w-0 overflow-hidden"><CodeSkeleton label="Loading file" /></div>
       </>}>{!selectedFile ? <div className="flex-1 flex items-center justify-center text-text-secondary">Select a file to edit</div> : <>
       <FileEditorHeader
+        sessionId={sessionId}
         filePath={selectedFile.path}
         hasUnsavedChanges={hasUnsavedChanges}
         notSaved={Boolean(textState?.problem) || (offline && hasUnsavedChanges)}
