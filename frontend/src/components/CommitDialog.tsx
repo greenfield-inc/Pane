@@ -8,6 +8,7 @@ import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { Textarea } from './ui/Textarea';
 import { areKeyboardShortcutsEnabled, useConfigStore } from '../stores/configStore';
+import { showActionError, useErrorStore } from '../stores/errorStore';
 import { useCommittedRef } from '../hooks/useCommittedRef';
 
 export interface CommitResult {
@@ -29,6 +30,9 @@ interface CommitFailure {
   message: string;
   details?: string;
 }
+
+/** Shown when the dialog that would have said why is closed. */
+const COMMIT_FAILED_TITLE = 'Your changes were not committed';
 
 export const CommitDialog: React.FC<CommitDialogProps> = ({
   isOpen,
@@ -54,6 +58,12 @@ export const CommitDialog: React.FC<CommitDialogProps> = ({
   const invalidateIdentityReads = useCallback(() => { identityRequest.current++; }, []);
   const titleRef = useRef<HTMLInputElement>(null);
   const keyboardShortcutsEnabled = useConfigStore((state) => areKeyboardShortcutsEnabled(state.config));
+  // A commit keeps running after Escape or a Pane switch, as a pre-commit hook can take minutes.
+  const isShownRef = useRef(false);
+  useEffect(() => {
+    isShownRef.current = isOpen;
+    return () => { isShownRef.current = false; };
+  }, [isOpen]);
 
   // The form starts over each time the dialog opens. The list of changes can reload under an
   // open dialog with another count, which must leave what the person typed.
@@ -139,6 +149,8 @@ export const CommitDialog: React.FC<CommitDialogProps> = ({
       const result = await onCommit(composeCommitMessage(title, description));
       if (result.success) {
         onClose();
+      } else if (!isShownRef.current) {
+        useErrorStore.getState().showError({ title: COMMIT_FAILED_TITLE, error: result.error || 'Failed to commit changes', details: result.details });
       } else if (result.code === GIT_IDENTITY_MISSING) {
         setNeedsIdentity(true);
         void loadIdentity();
@@ -146,7 +158,8 @@ export const CommitDialog: React.FC<CommitDialogProps> = ({
         setFailure({ message: result.error || 'Failed to commit changes', details: result.details });
       }
     } catch (err) {
-      setFailure({ message: err instanceof Error ? err.message : 'Failed to commit changes' });
+      if (!isShownRef.current) showActionError(COMMIT_FAILED_TITLE, err);
+      else setFailure({ message: err instanceof Error ? err.message : 'Failed to commit changes' });
     } finally {
       setIsCommitting(false);
     }

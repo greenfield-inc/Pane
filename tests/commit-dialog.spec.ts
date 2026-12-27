@@ -333,6 +333,24 @@ test('review commit dialog shows a short git error with expandable details', asy
   await capture(page, testInfo, '04-review-commit-dialog-error-details.png');
 });
 
+test('a review commit that fails after Escape closed its dialog still says so and why', async ({ page }) => {
+  const dialog = await openReviewCommitDialog(page);
+  await page.evaluate((error) => {
+    const invoke = window.electronAPI.invoke;
+    const held = new Promise(resolve => { Object.assign(window, { failCommit: () => resolve({ success: false, error }) }); });
+    Object.assign(window.electronAPI, { invoke: (channel: string, ...args: never[]) => (channel === 'git:commit' ? held : invoke(channel, ...args)) });
+  }, HOOK_FAILED);
+  await dialog.getByLabel('Title').press('Control+Enter');
+  await expect(dialog.getByRole('button', { name: 'Committing...' })).toBeVisible();
+  await dialog.getByLabel('Title').press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // SAFETY: the page defined failCommit just above.
+  await page.evaluate(() => (window as typeof window & { failCommit(): void }).failCommit());
+  await expect(page.getByText('Your changes were not committed')).toBeVisible();
+  await expect(page.getByText(HOOK_FAILED)).toBeVisible();
+});
+
 test('review commit dialog switches to the identity form when the commit reports a missing identity', async ({ page }) => {
   const dialog = await openReviewCommitDialog(page, {
     gitIdentity: { configured: true, name: '', email: '' },
