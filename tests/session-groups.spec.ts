@@ -518,6 +518,15 @@ for (const [where, rows] of [['one computer', '[data-testid^="orchestration-sess
     await expect.poll(() => names(page)).toEqual(['Launch plan', 'Tax rounding', 'Release notes', 'Queue tuning', 'Cache warmup', 'Refund replies']);
   });
 
+  test(`in a window too short for the list, In groups' rows keep their size and all can be reached (${where})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 520 });
+    await open(page);
+    await inGroupsHead(page).click();
+    const tops = await inGroups(page).locator('[data-sidebar-row]').evaluateAll(all => all.map(one => Math.round(one.getBoundingClientRect().top)));
+    expect(tops.slice(1).map((top, index) => top - tops[index])).toEqual([39, 39]);
+    await row(page, 'Refund replies').click({ trial: true });
+  });
+
   test(`Move to group shows the same note (${where})`, async ({ page }) => {
     await open(page);
     await row(page, 'Release notes').click({ button: 'right' });

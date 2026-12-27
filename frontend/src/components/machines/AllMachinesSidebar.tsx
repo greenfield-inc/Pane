@@ -782,7 +782,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
             </>
           )}
           {grouped.length > 0 && (
-            <div role="group" aria-label="In groups" data-testid="in-groups-section">
+            <div role="group" aria-label="In groups" data-testid="in-groups-section" className="flex shrink-0 flex-col">
               <SidebarSectionHeader label="In groups" count={grouped.length} caretWhenFolded expanded={isOpen(IN_GROUPS_OPEN)} onToggle={() => toggleOpen(IN_GROUPS_OPEN)} />
               {isOpen(IN_GROUPS_OPEN) && grouped.map((row) => renderListedSession(row, groupedList, grouped, groups.find((group) => group.id === row.session.groupId)))}
             </div>
