@@ -14,7 +14,7 @@ export interface SecretTab {
 interface Named { id: string; name: string }
 
 /** The Session a tab works in and that Session's group, each only when Pane can tell. */
-export interface SecretPlace {
+interface SecretPlace {
   session?: Named;
   group?: Named;
 }

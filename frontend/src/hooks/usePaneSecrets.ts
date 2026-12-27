@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PaneSecretsOverview } from '../../../shared/types/paneSecrets';
 
-export type Outcome<T> = { ok: true; data: T | undefined } | { ok: false };
+type Outcome<T> = { ok: true; data: T | undefined } | { ok: false };
 export type RunSecretChange = <T>(change: () => Promise<{ success: boolean; data?: T; error?: string }>, failure: string) => Promise<Outcome<T>>;
 
 /** This computer's Pane secrets, never their values, and a way to change them that shows main's error and reloads the list. */
