@@ -225,3 +225,31 @@ test('a long talk folds all but its last six messages', async ({ page }) => {
   await page.getByTestId('approval-conversation-earlier').click();
   await expect(talk).toContainText('Question 1');
 });
+
+/** The agent's answer, then the person's next comment waiting on it. */
+const talked = (page: Page) => page.evaluate(() => {
+  window.approvalTalkTest.say('looks', { text: 'Why not the grid?', state: 'delivered' });
+  window.approvalTalkTest.say('looks', { text: 'Three across is too small on a phone.', by: 'the Checkout redesign orchestrator' });
+  window.approvalTalkTest.say('looks', { text: 'And two across?', state: 'delivered' }, { talkStatus: { kind: 'working', panelId: 'orch' } });
+});
+
+for (const [where, query, face] of [['this computer', 'profile', 'picture'], ['another computer', 'profile&machine', 'initials']] as const) {
+  test(`an agent with a profile, on ${where}, talks under its name with its ${face}`, async ({ page }) => {
+    await open(page, /Two looks/, query);
+    await talked(page);
+    const talk = page.getByTestId('approval-conversation');
+    await expect(page.getByTestId('approval-answered')).toContainText('Garden lead');
+    await expect(status(page)).toContainText('Garden lead is working on it');
+    await expect(talk.getByTestId('profile-avatar')).toHaveCount(2);
+    for (const mark of await talk.getByTestId('profile-avatar').all()) await expect(mark).toHaveAttribute('data-avatar', face);
+    await expect(talk).not.toContainText('Claude');
+  });
+}
+
+test('an agent with no profile keeps its own name and mark', async ({ page }) => {
+  await open(page, /Two looks/);
+  await talked(page);
+  await expect(page.getByTestId('approval-answered')).toContainText('Claude');
+  await expect(status(page)).toContainText('Claude is working on it');
+  await expect(page.getByTestId('approval-conversation').getByTestId('profile-avatar')).toHaveCount(0);
+});

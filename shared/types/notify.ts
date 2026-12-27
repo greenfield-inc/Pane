@@ -479,6 +479,8 @@ export interface NotifySource {
   name: string;
   /** Claude, Codex, Cursor, or the client's own name. */
   agent: string;
+  /** The named Agent Farm profile the asking tab runs (`plugin/profile[:variant]`), as its chat shows it. Absent for an agent on its own, with Profiles off, or from an older machine. */
+  profile?: string;
   /** The Session the asking Pane works in, resolved by the host when the item is made. Absent: "Not in a Session". */
   session?: NotifySession;
   /** The asking Pane's project, for Approvals' By project sort (D-176). Absent outside a project or from an older machine. */

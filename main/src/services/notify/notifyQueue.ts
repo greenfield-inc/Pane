@@ -39,7 +39,7 @@ import { boundary, decodeBoundary } from '../../../../shared/validation/boundary
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { leadingQn } from '../../../../shared/leadingQn';
 import { answerLine, askerRef, closedLine, closedTail, correctedAnswerLine, correctionLine, idTag, NOT_ANSWERED, oneLine, picksText, replyLine, wordsLine } from '../../../../shared/notifyTabLines';
-import { canTakeComments, isHardToUndo, isSubmission, joinedWords, keptUnread, openWords, submissionReply, submitsAnswer, unansweredWords, wordsNext } from '../../../../shared/approvalTalk';
+import { askingAgent, canTakeComments, isHardToUndo, isSubmission, joinedWords, keptUnread, openWords, submissionReply, submitsAnswer, unansweredWords, wordsNext } from '../../../../shared/approvalTalk';
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
 import { withOrigins } from './linkOrigin';
@@ -251,6 +251,8 @@ export interface NotifyQueueEnvironment {
   sessionOf?: (paneId: string, panelId?: string) => NotifySession | undefined;
   /** The machines saved on this screen (Settings → Remote), read from config: listed before their connections start. */
   savedMachineIds?: () => string[];
+  /** The named profile a tab runs, filed on each new item. */
+  profileOf?: (panelId: string) => string | undefined;
   /** The project a Pane belongs to, filed on each new item. */
   projectOf?: (paneId: string) => string | undefined;
   /** This machine's table. Without one the queue only remembers while it runs. */
@@ -872,7 +874,7 @@ export class NotifyQueue extends EventEmitter {
       return new PaneError('ERR_NOTIFY_EXPIRED', `Already closed by ${who(item.closed.by)} on ${on}${item.closed.reason ? ` (${item.closed.reason})` : ''}. Nothing was sent.`, 'Nothing to do: it is no longer waiting.');
     }
     if (item.state === 'expired') {
-      return new PaneError('ERR_NOTIFY_EXPIRED', `${item.source.agent} stopped waiting on this question. Nothing was sent.`, 'Nothing to do: the agent moved on.');
+      return new PaneError('ERR_NOTIFY_EXPIRED', `${askingAgent(item)} stopped waiting on this question. Nothing was sent.`, 'Nothing to do: the agent moved on.');
     }
     return new PaneError('ERR_NOTIFY_ANSWERED', `Already answered by ${who(item.answeredBy?.by)} on ${on}. Nothing was sent.`, 'Nothing to do: the agent has its answer.');
   }
@@ -1724,7 +1726,7 @@ export class NotifyQueue extends EventEmitter {
       throw this.alreadyEnded(entry.item);
     }
     if (entry.item.agentPrompt) {
-      throw new PaneError('ERR_NOTIFY_IN_TERMINAL', `"${entry.item.title}" is a permission prompt, so closing it wouldn't end it: ${entry.item.source.agent} still waits for its answer. Nothing was changed.`, 'Answer it, on its card or in its terminal.');
+      throw new PaneError('ERR_NOTIFY_IN_TERMINAL', `"${entry.item.title}" is a permission prompt, so closing it wouldn't end it: ${askingAgent(entry.item)} still waits for its answer. Nothing was changed.`, 'Answer it, on its card or in its terminal.');
     }
     entry.item.answeredOn = device;
     // Between resume rounds a tab's asker may never call again, so its tab hears it too.
@@ -2603,7 +2605,7 @@ export class NotifyQueue extends EventEmitter {
     if (!entry || entry.item.state !== 'waiting') return;
     const answer = withButtonLabels(entry.item, oneReply(entry.item, given));
     if (entry.item.agentPrompt?.inTerminal) {
-      throw new PaneError('ERR_NOTIFY_IN_TERMINAL', `${entry.item.source.agent} stopped waiting on Pane and is asking in its terminal now. Nothing was sent.`, 'Open the tab and answer in the terminal.');
+      throw new PaneError('ERR_NOTIFY_IN_TERMINAL', `${askingAgent(entry.item)} stopped waiting on Pane and is asking in its terminal now. Nothing was sent.`, 'Open the tab and answer in the terminal.');
     }
     if (entry.item.ui === 'secret') return this.answerSecret(entry, answer, device);
     if (entry.item.lease) return this.answerLease(entry, answer, device);
@@ -2625,7 +2627,7 @@ export class NotifyQueue extends EventEmitter {
     const before = { ...entry.item };
     // A built-in question in a chat tab: the paused turn resumes with the person's words (J12).
     if ('picks' in answer && typed && entry.item.replyIsAnswer) {
-      entry.item.reply = { id: randomUUID(), text: typed, at: Date.now(), state: 'sent', reader: { kind: 'asker', name: entry.item.source.agent }, deliveredAt: Date.now() };
+      entry.item.reply = { id: randomUUID(), text: typed, at: Date.now(), state: 'sent', reader: { kind: 'asker', name: askingAgent(entry.item) }, deliveredAt: Date.now() };
       if (answer.picks.some(Boolean)) entry.item.reply.picks = [...answer.picks];
     }
     entry.item.readyAgain = undefined;
@@ -2939,12 +2941,13 @@ export class NotifyQueue extends EventEmitter {
     return id ? { kind: 'question', itemId: id } : null;
   }
 
-  /** Files the item under its Pane's Session, unless the asker already named one. */
+  /** Files the item under its Pane's Session, unless the asker already named one, with the profile its tab runs. */
   private withSession(source: NotifySource): NotifySource {
     if (!source.paneId) return source;
     const project = source.project ?? this.env.projectOf?.(source.paneId);
     const session = source.session ?? this.env.sessionOf?.(source.paneId, source.panelId);
-    return { ...source, ...(session && { session }), ...(project && { project }) };
+    const profile = source.profile ?? (source.panelId && this.env.profileOf?.(source.panelId));
+    return { ...source, ...(session && { session }), ...(project && { project }), ...(profile && { profile }) };
   }
 
   /** This machine's item, or another machine's this screen follows (keyed `<machineId>:<id>`). */

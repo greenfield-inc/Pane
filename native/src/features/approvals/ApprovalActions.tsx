@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { canClose, canOverride, canReopen } from '@shared/approvalReceipts';
+import { askingAgent } from '@shared/approvalTalk';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { openOnce } from '@/features/app/openOnce';
@@ -57,7 +58,7 @@ export function ApprovalActions({ item, style }: { item: NotifyItem; style?: Sty
   const pending = command.isPending ? command.variables[0].type : null;
 
   // Reopen needs the tab that asked (canReopen); a question asked from a plain shell has none.
-  const closeNote = `${item.source.agent} is told you closed it${item.source.panelId ? '. You can reopen it from Answered.' : ', with your reason if you give one.'}`;
+  const closeNote = `${askingAgent(item)} is told you closed it${item.source.panelId ? '. You can reopen it from Answered.' : ', with your reason if you give one.'}`;
   const close = () => {
     const trimmed = reason.trim();
     command.mutate([trimmed ? { type: 'close', id: item.id, reason: trimmed } : { type: 'close', id: item.id }]);

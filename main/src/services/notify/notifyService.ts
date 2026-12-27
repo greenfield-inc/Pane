@@ -98,6 +98,8 @@ export interface NotifyServiceDependencies {
   wslDistros?: () => string[];
   /** The Session a Pane (and tab) works in; Approvals files each item under it. */
   sessionOf?: (paneId: string, panelId?: string) => NotifySession | undefined;
+  /** The named profile a tab runs, if any. */
+  profileOf?: (panelId: string) => string | undefined;
   /** The project a Pane belongs to. */
   projectOf?: (paneId: string) => string | undefined;
   /** A Session's name and state, archived too; undefined once it's gone. */
@@ -215,6 +217,7 @@ export class NotifyService {
       sessionOf: deps.sessionOf,
       savedMachineIds: () => (deps.configManager.getConfig().remoteDaemon?.client.computers ?? []).map(computer => computer.id),
       projectOf: deps.projectOf,
+      profileOf: deps.profileOf,
       store: deps.store,
       askerGone: (item) => this.askerGone(item),
       askerClosing: deps.askerClosing,

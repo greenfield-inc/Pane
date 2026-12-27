@@ -10,6 +10,7 @@ import { useNavigationStore } from '../src/stores/navigationStore';
 import { useNotifyStore } from '../src/stores/notifyStore';
 import type { CommentImageRead } from '../../shared/types/approvalPage';
 import type { AppConfig } from '../../shared/types/config';
+import type { ProfilePhotos } from '../../shared/types/profileEditor';
 import '../src/index.css';
 
 // Comment and Submit on the real Approvals screen. The transport is faked: it records each command,
@@ -24,8 +25,14 @@ const params = new URLSearchParams(location.search);
 // ?theme= fixes the theme, for pictures; without it the theme follows the system.
 const theme = params.get('theme');
 const appearance = isTheme(theme) ? { ...DEFAULT_APPEARANCE, appearanceMode: 'fixed' as const, theme } : DEFAULT_APPEARANCE;
+/** This computer's own picture for the profile, which another computer's card must not show. */
+const photos: ProfilePhotos = {
+  profiles: { 'garden/lead': `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#2f7d4f"/><path d="M12 19V10M12 12C7 12 6 8 6 6c4 0 6 2 6 6Zm0-2c0-4 2-5 6-5 0 4-2 6-6 6Z" fill="#cfe8b4" stroke="#fff"/></svg>')}` },
+  sources: { 'garden/lead': 'yours' }, titles: {},
+};
 const api = {
   appearanceSnapshot: appearance,
+  profiles: { photos: async () => ({ success: true, data: photos }) },
   events: new Proxy({}, { get: () => () => () => undefined }),
   notify: { run: async (command: NotifyCommand) => {
     commands.push(command);
@@ -46,8 +53,8 @@ const api = {
 // SAFETY: the fixture implements the Electron methods this screen calls; any other resolves a benign empty reply.
 Object.defineProperty(window, 'electronAPI', { configurable: true, value: new Proxy(api, { get: (target, key) => (key in target ? target[key as keyof typeof target] : () => Promise.resolve({ success: true, data: null })) }) });
 
-const source = { name: 'Session: Checkout redesign', agent: 'Claude', panelId: 'orch', session: { id: 's1', name: 'Checkout redesign', paneId: 'sp', orchestrator: true } };
-const base = { ui: 'options' as const, source, state: 'waiting' as const, ...(params.get('host') !== 'older' && { takesComments: true as const }) };
+const source = { name: 'Session: Checkout redesign', agent: 'Claude', panelId: 'orch', session: { id: 's1', name: 'Checkout redesign', paneId: 'sp', orchestrator: true }, ...(params.has('profile') && { profile: 'garden/lead' }) };
+const base = { ui: 'options' as const, source, state: 'waiting' as const, ...(params.get('host') !== 'older' && { takesComments: true as const }), ...(params.has('machine') && { machine: 'studio-mac', machineId: 'm2' }) };
 const items: NotifyItem[] = [
   { ...base, id: 'looks', title: 'Q-20: Two looks for the gift card page', context: 'I can build the page once I have both.', createdAt: Date.now() - 60_000, questions: [
     { title: 'Which design comes first?', choices: [{ label: 'Plain color', recommended: true }, { label: 'Product photo' }] },
@@ -62,7 +69,7 @@ const snapshot: NotifySnapshot = {
 };
 useNotifyStore.setState({ snapshot });
 // SAFETY: a fixture config with the fields this screen reads.
-useConfigStore.setState({ config: { ...appearance, remoteDaemon: createDefaultRemoteDaemonConfig(), analytics: { enabled: false, ...(params.get('git') !== 'none' && { gitUserName: 'Mara Ruiz' }) }, customCommands: [], defaultOrchestratorAgent: 'claude' } as AppConfig });
+useConfigStore.setState({ config: { ...appearance, remoteDaemon: createDefaultRemoteDaemonConfig(), analytics: { enabled: false, ...(params.get('git') !== 'none' && { gitUserName: 'Mara Ruiz' }) }, customCommands: [], defaultOrchestratorAgent: 'claude', sessionProfilesEnabled: true } as AppConfig });
 
 const change = (id: string, next: Partial<NotifyItem>) => {
   const now = useNotifyStore.getState().snapshot!;

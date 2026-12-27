@@ -7,6 +7,7 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
+import { readProfilesSwitchFrom } from '../services/agentFarm/profilesFeature';
 import { getChatTabManager } from '../services/chatTabs';
 import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
@@ -593,6 +594,7 @@ describe('Approvals items, through the registered handlers', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    readProfilesSwitchFrom(() => undefined);
   });
 
   const panes = new Map([
@@ -688,6 +690,34 @@ describe('Approvals items, through the registered handlers', () => {
       ['Rename the guide?', undefined],
     ]);
     pane.notify.dispose();
+  });
+
+  it("files the named profile the asking tab's chat runs, and none for an agent on its own or with Profiles off", async () => {
+    const pane = await startWithSessions();
+    let profiles = true;
+    readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: profiles }));
+    vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => ({
+      id: panelId, sessionId: 'session-pane', type: 'chat', title: panelId,
+      state: { isActive: true, customState: { generation: 1, agent: 'claude', cwd: '/w', status: 'idle', launch: { kind: 'profile', profile: panelId === 'plain' ? 'pane/claude' : 'garden/lead' } } },
+      metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    }));
+    const ask = (panelId: string, title: string) => void pane.registry.invoke('runpane:notify', [{ ui: 'approve', title, caller: { paneId: 'session-pane', panelId } }]);
+    ask('named', 'Post Q-3?');
+    ask('plain', 'Post Q-4?');
+    await flush();
+    profiles = false;
+    ask('named', 'Post Q-5?');
+    await flush();
+
+    const { items } = await pane.registry.invoke<NotifySharedState>('notify:remote-snapshot', []);
+    expect(items.map(item => [item.title, item.source.profile])).toEqual([['Post Q-3?', 'garden/lead'], ['Post Q-4?', undefined], ['Post Q-5?', undefined]]);
+    pane.notify.dispose();
+
+    const other = await startPane();
+    followSavedMachines(savedMachines({ studio: stateOf('mac-studio', items[0]) }).machines);
+    await flush();
+    expect(other.notify.snapshot().items.map(item => item.source.profile)).toEqual(['garden/lead']);
+    other.notify.dispose();
   });
 
   it("sends a Session worker's notify back to its orchestrator instead of showing it", async () => {

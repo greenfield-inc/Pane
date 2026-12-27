@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { create } from 'zustand';
 
 import { boxText } from '@shared/approvalReply';
+import { askingAgent } from '@shared/approvalTalk';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { canClose } from '@shared/approvalReceipts';
@@ -140,7 +141,7 @@ export function CloseWithMessage({ item }: { item: NotifyItem }) {
         <Icon ios="pencil" android="edit" size={14} color={message ? colors.accentText : colors.textMuted} />
         <Text variant="callout" tone={message ? 'primary' : 'muted'} numberOfLines={3} style={styles.shrink}>{message || 'Add a message (optional)'}</Text>
       </Pressable>
-      <Text variant="footnote" tone="secondary">{`${item.source.agent} is told you closed it${message ? ', with your message' : ''}.`}</Text>
+      <Text variant="footnote" tone="secondary">{`${askingAgent(item)} is told you closed it${message ? ', with your message' : ''}.`}</Text>
       <View style={styles.actions}>
         <Button testID="close-message-send" title={message ? 'Close with message' : 'Close'} variant="destructive" loading={command.isPending || pending || voice.phase === 'transcribing'} disabled={voice.phase === 'starting'}
           onPress={() => { if (!voice.finishAndSend()) closeAfterWords(); }} />
