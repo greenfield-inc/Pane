@@ -6,6 +6,7 @@ import {
   flattenSessionsByProjects,
   getPinnedSessions,
   groupSessionsByProject,
+  mainSessionIdsByProject,
 } from './sessionOrdering';
 
 function session(overrides: Partial<Session> & Pick<Session, 'id' | 'projectId'>): Session {
@@ -87,7 +88,24 @@ describe('sessionOrdering', () => {
     expect(grouped.get(1)?.map(item => item.id)).toEqual(['new', 'old']);
   });
 
-  it('leaves out the open repository Pane, which the host never lists', () => {
+  it('keeps a single main link per project across initial load and opening another repository', () => {
+    const projects = [{ ...project(1), mainSessionId: 'first' }, project(2), project(3)];
+    const main = { ...session({ id: 'first', projectId: 1 }), isMainRepo: true, isFavorite: true };
+    const opened = { ...main, id: 'second', projectId: 2 };
+    expect([...mainSessionIdsByProject(projects, [])]).toEqual([[1, 'first']]);
+    expect([...mainSessionIdsByProject(projects, [main, opened])]).toEqual([[1, 'first'], [2, 'second']]);
+    expect(getPinnedSessions([main], new Map())).toEqual([]);
+  });
+
+  it('omits archived and hidden repository sessions even before projects refresh', () => {
+    const main = { ...session({ id: 'first', projectId: 1 }), isMainRepo: true };
+    const ids = mainSessionIdsByProject([{ ...project(1), mainSessionId: 'first' }, project(2)], [
+      { ...main, archived: true }, { ...main, projectId: 2, isHidden: true },
+    ]);
+    expect([...ids]).toEqual([]);
+  });
+
+  it('keeps the repository link outside worktree order', () => {
     const grouped = groupSessionsByProject([
       { ...session({ id: 'repository', projectId: 1 }), isMainRepo: true },
       session({ id: 'listed', projectId: 1 }),

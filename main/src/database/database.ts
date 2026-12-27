@@ -3443,6 +3443,16 @@ export class DatabaseService {
     return rows.map(row => row.id);
   }
 
+  /** Existing repository views for sidebar links and their initial agent statuses. */
+  getVisibleMainSessionIds(): Map<number, string> {
+    // SAFETY: The query selects only session IDs with a project.
+    const rows = this.db.prepare(
+      `SELECT project_id, id FROM sessions WHERE is_main_repo = 1 AND project_id IS NOT NULL
+       AND (archived = 0 OR archived IS NULL) AND (is_hidden = 0 OR is_hidden IS NULL)`,
+    ).all() as Array<{ project_id: number; id: string }>;
+    return new Map(rows.map(row => [row.project_id, row.id]));
+  }
+
   getMainRepoSession(projectId: number): Session | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
     return this.db

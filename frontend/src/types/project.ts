@@ -4,6 +4,7 @@ export interface Project {
   id: number;
   name: string;
   path: string;
+  mainSessionId?: string;
   system_prompt?: string | null;
   run_script?: string | null;
   build_script?: string | null;

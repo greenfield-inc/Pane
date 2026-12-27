@@ -31,9 +31,12 @@ describe('panel status snapshot IPC', () => {
       return undefined;
     });
     vi.spyOn(terminalPanelManager, 'isTerminalInitialized').mockImplementation(panelId => panelId !== 'stopped');
-    const services = partial<AppServices>({ sessionManager: partial<AppServices['sessionManager']>({
-      getAllSessions: () => [partial<Session>({ id: 'background', archived: false })],
-    }) });
+    const services = partial<AppServices>({
+      sessionManager: partial<AppServices['sessionManager']>({
+        getAllSessions: () => [partial<Session>({ id: 'background', archived: false })],
+      }),
+      databaseService: partial<AppServices['databaseService']>({ getVisibleMainSessionIds: () => new Map() }),
+    });
     const registry = new PaneCommandRegistry();
     const handle = vi.fn();
     registerPanelHandlers(partial<IpcMain>({ handle }), services, registry);
@@ -46,18 +49,20 @@ describe('panel status snapshot IPC', () => {
     ] });
   });
 
-  it('includes the hidden owner Pane of each named Session, so its status shows before its next change', async () => {
+  it('includes agents on main and in named Sessions before their next status change', async () => {
     vi.spyOn(panelManager, 'getPanelsForSession').mockImplementation(sessionId => sessionId === 'release-owner'
       ? [panel('release-agent', sessionId)]
-      : []);
-    vi.spyOn(terminalPanelManager, 'getAgentStatus').mockImplementation(panelId => panelId === 'release-agent' ? 'blocked' : undefined);
+      : sessionId === 'main' ? [panel('main-agent', sessionId)] : []);
+    vi.spyOn(terminalPanelManager, 'getAgentStatus').mockReturnValue('blocked');
     const services = partial<AppServices>({
       sessionManager: partial<AppServices['sessionManager']>({ getAllSessions: () => [] }),
+      databaseService: partial<AppServices['databaseService']>({ getVisibleMainSessionIds: () => new Map([[7, 'main']]) }),
       orchestrationSessionManager: partial<NonNullable<AppServices['orchestrationSessionManager']>>({ ownerPaneIds: () => ['release-owner'] }),
     });
     const registry = new PaneCommandRegistry();
     registerPanelHandlers(partial<IpcMain>({ handle: vi.fn() }), services, registry);
     await expect(registry.invoke('panels:agent-statuses')).resolves.toEqual({ success: true, data: [
+      { panelId: 'main-agent', sessionId: 'main', state: 'blocked', reason: null },
       { panelId: 'release-agent', sessionId: 'release-owner', state: 'blocked', reason: null },
     ] });
   });

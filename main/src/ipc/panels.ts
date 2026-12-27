@@ -665,6 +665,7 @@ export function registerPanelHandlers(
     const sessionIds = new Set(services.sessionManager.getAllSessions()
       .filter(session => !session.archived)
       .map(session => session.id));
+    for (const id of services.databaseService.getVisibleMainSessionIds().values()) sessionIds.add(id);
     sessionIds.add(PANE_CHAT_SESSION_ID);
     // Named Sessions run in hidden owner Panes, which `getAllSessions` leaves out.
     for (const ownerId of services.orchestrationSessionManager?.ownerPaneIds() ?? []) sessionIds.add(ownerId);
