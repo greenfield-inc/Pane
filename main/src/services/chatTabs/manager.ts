@@ -1039,9 +1039,13 @@ export class ChatTabManager {
       if (tab.generation !== generation) return;
       this.stopWith(panelId, { code: 'exited', message: reason.message, next: reason.next });
     })();
+    this.trackStop(tab, stopping);
+    await stopping;
+  }
+
+  private trackStop(tab: Tab, stopping: Promise<void>): void {
     const settled: Promise<void> = stopping.catch(() => undefined).finally(() => { if (tab.stopping === settled) tab.stopping = undefined; });
     tab.stopping = settled;
-    await stopping;
   }
 
   /** Pane is quitting: end every agent. Saved state is left as it was, so each tab comes back on the next launch. */
@@ -1276,6 +1280,7 @@ export class ChatTabManager {
         this.queueTranscript(panelId, handed, `${this.name(state.agent)} couldn't continue this Session's conversation after its profile changed, so Pane started a new one.`);
       };
       await open();
+      if (tab.run !== generation) return;
       let withoutFullAccess = false;
       if (launch.mode) {
         await runtime.setMode(launch.mode).catch(error => {
@@ -1599,7 +1604,21 @@ export class ChatTabManager {
   private exited(panelId: string, generation: number, exit: RuntimeExit): void {
     const tab = this.tabs.get(panelId);
     if (!tab || tab.run !== generation || exit.expected) return;
-    tab.runtime = undefined;
+    if (tab.runtime?.isAlive()) {
+      // The adapter outlived the agent. Detach it before publishing the stop so even
+      // an immediate Restart waits for teardown. Its late prompt result is ignored.
+      console.warn(`[ChatTabs] ${panelId}: ${exit.message} Stopping adapter ${tab.runtime.pid}.`);
+      this.trackStop(tab, this.release(tab));
+      const turn = this.options.store.state(panelId)?.turn;
+      if (turn) {
+        const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason: 'exited', startedAt: turn.startedAt, endedAt: new Date().toISOString() });
+        if (marker) this.options.send('chat-tab:event', marker);
+        this.update(panelId, state => ({
+          ...state, turn: undefined,
+          receipts: state.receipts?.map(receipt => receipt.operationId === turn.operationId ? { ...receipt, state: 'failed', error: exit.message } : receipt),
+        }));
+      }
+    } else tab.runtime = undefined;
     if (!this.options.store.state(panelId)) return;
     const detail = exit.stderr.split('\n').filter(Boolean).at(-1);
     this.stopWith(panelId, { code: 'exited', message: `${exit.message}${detail ? ` Last output: ${detail}` : ''}`, next: 'Press Restart to start it again. The conversation is kept.', action: 'restart' });
