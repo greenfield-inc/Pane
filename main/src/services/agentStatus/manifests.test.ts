@@ -519,6 +519,11 @@ describe('CODEX_MANIFEST', () => {
     expect(r.state).toBe('blocked');
   });
 
+  it.each(['›', '»'])('leaves a footerless %s composer question idle instead of a weak blocker', (glyph) => {
+    const r = detectAgentState(CODEX_MANIFEST, screen(`${glyph} do you want to refactor?`));
+    expect(r.state).toBe('idle');
+  });
+
   it('detects working from the "Working (… esc to interrupt)" status line', () => {
     const s = ['some output', '• Working (5s • esc to interrupt) · thinking'].join('\n');
     const r = detectAgentState(CODEX_MANIFEST, screen(s));

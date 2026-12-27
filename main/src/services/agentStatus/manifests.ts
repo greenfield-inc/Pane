@@ -336,8 +336,8 @@ export const CODEX_MANIFEST: AgentManifest = {
       any: [
         { contains: ['[y/n]'] },
         { contains: ['yes (y)'] },
-        { contains: ['do you want to'], any: [{ contains: ['yes'] }, { contains: ['❯'] }, { contains: ['»'] }] },
-        { contains: ['would you like to'], any: [{ contains: ['yes'] }, { contains: ['❯'] }, { contains: ['»'] }] },
+        { contains: ['do you want to'], any: [{ contains: ['yes'] }, { contains: ['❯'] }] },
+        { contains: ['would you like to'], any: [{ contains: ['yes'] }, { contains: ['❯'] }] },
       ],
     },
     {
