@@ -86,6 +86,8 @@ export interface ChatPanelState {
   sessionFolder?: string;
   /** The Session's Agent Farm snapshot when the tab opened, exported as AGENT_FARM_SNAPSHOT (T-110, as on terminal tabs). */
   agentFarmSnapshot?: string;
+  /** Wait for this Session's first snapshot before resolving the launch. */
+  pendingSnapshotSessionId?: string;
   /** Set on the chat tab of an Autopilot run (Autopilot was removed): the tab keeps its conversation but never starts again. */
   autopilotRunId?: string;
   agentReport?: TerminalAgentReport;
@@ -290,6 +292,8 @@ export interface ChatTabView {
   questions: ChatTabQuestion[];
   queue: ChatTabQueuedPrompt[];
   transcript?: ChatTabTranscript;
+  /** The person's first message from New Session, until accepted by the chat. */
+  openingMessage?: string;
   /** Total messages in this generation, including those before the window. */
   messageCount: number;
   /** A live follow-up offered by the idle agent. It is neither a draft nor a message. */

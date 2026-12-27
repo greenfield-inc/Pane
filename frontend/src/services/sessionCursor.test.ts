@@ -148,11 +148,19 @@ describe('Arrow keys open chat Sessions (T-87)', () => {
 
 describe('settling from a click or Enter (T-87)', () => {
   it('opens nothing again for the Session already settled and shown', async () => {
-    const { cursor, settle } = await setup();
+    const { cursor, store, settle } = await setup();
+    store.setState({ selectionRevision: 1 });
     await cursor.settleOnSession('a');
     expect(settle).not.toHaveBeenCalled();
     await cursor.settleOnSession('b');
     expect(settle).toHaveBeenCalledWith('b', null, { record: records[1] });
+  });
+
+  it('a first click on the Session the host had selected counts, so the saved layout cannot replace it', async () => {
+    const { cursor, store, settle } = await setup();
+    expect(store.getState().selectionRevision).toBe(0);
+    await cursor.settleOnSession('a');
+    expect(settle).toHaveBeenCalledWith('a', null, { record: records[0] });
   });
 });
 

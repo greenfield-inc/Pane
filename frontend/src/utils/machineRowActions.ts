@@ -45,7 +45,7 @@ export async function runOnMachine(machineId: string, command: MachineCommand, f
   }
 }
 
-/** Opens a row of the machine the app is on. */
+/** Opens a row of the machine the window shows, as a click on it in the sidebar does. */
 export function openHere(target: MachineTarget): void {
   const navigation = useNavigationStore.getState();
   if (target.kind === 'pane') {

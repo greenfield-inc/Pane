@@ -24,18 +24,18 @@ import { PageSkeleton } from '@/features/pages/StaticPage';
 import { useTheme } from '@/theme';
 import { Icon, KeyboardAvoider, pressedOpacity, Text } from '@/ui';
 
-import { PillButton } from './DuoTabHead';
-import { BACK, back, backTarget, dismissApproval, openApproval, showPart, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
+import { Pill, PillButton } from './DuoTabHead';
+import { BACK, back, backTarget, dismissApproval, openApproval, showPart, type BackTarget, type DuoItem } from './duoSteps';
 import { useDuo } from './duoStore';
 
 /**
  * What opens beside the chat on the Duo on its side: X (or ‹ Approval, or ⤡) at its top left, which
- * goes back exactly one step, its name, and a pill of actions at its top right, as Claude has it.
+ * goes back exactly one step, its name, and at its top right the approval's trash button or the file's •••. Full screen is a thumb
+ * button (`ThumbRail`).
  * A panel that isn't the front one (the approval on the left of a pair) has neither.
  */
 export function DuoPanel({ item, front }: { item: DuoItem; front: boolean }) {
   const { colors } = useTheme();
-  const full = useDuo(state => state.full);
   const target = useDuo(backTarget);
   const go = useDuo(state => state.go);
   const title = useItemTitle(item);
@@ -46,13 +46,9 @@ export function DuoPanel({ item, front }: { item: DuoItem; front: boolean }) {
       <View style={styles.head}>
         {front ? <BackButton target={target} onPress={() => go(back)} /> : null}
         <Text testID="duo-panel-title" variant="headline" numberOfLines={1} accessibilityRole="header" style={styles.title}>{title}</Text>
-        {front ? (
-          <View style={[styles.pill, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            {item.kind === 'approval' ? <DismissButton notifyId={item.notifyId} onDismissed={() => go(state => dismissApproval(state, item.notifyId))} /> : null}
-            {full ? null : <PillButton testID="duo-full" label="Full screen" ios="arrow.up.left.and.arrow.down.right" android="open_in_full" onPress={() => go(toggleFull)} />}
-            {item.kind === 'approval' ? null : <PillButton testID="duo-file-more" label="Share and more" ios="ellipsis" android="more_horiz" onPress={() => openInViewer(item)} />}
-          </View>
-        ) : null}
+        {!front ? null : item.kind === 'approval'
+          ? <DismissButton notifyId={item.notifyId} onDismissed={() => go(state => dismissApproval(state, item.notifyId))} />
+          : <Pill><PillButton testID="duo-file-more" label="Share and more" ios="ellipsis" android="more_horiz" onPress={() => openInViewer(item)} /></Pill>}
       </View>
       {item.kind === 'approval' ? <ApprovalBody notifyId={item.notifyId} /> : <FileBody item={item} />}
     </KeyboardAvoider>
@@ -100,10 +96,12 @@ function DismissButton({ notifyId, onDismissed }: { notifyId: string; onDismisse
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
   if (!item || !canClose(item)) return null;
   return (
-    <PillButton testID="duo-dismiss" label="Dismiss approval" ios="trash" android="delete" onPress={() => showTrashMenu(item, 'page', () => {
-      closeNow(item);
-      onDismissed();
-    })} />
+    <Pill>
+      <PillButton testID="duo-dismiss" label="Dismiss approval" ios="trash" android="delete" onPress={() => showTrashMenu(item, 'page', () => {
+        closeNow(item);
+        onDismissed();
+      })} />
+    </Pill>
   );
 }
 
@@ -178,7 +176,6 @@ const styles = StyleSheet.create({
   title: { flex: 1, minWidth: 0 },
   x: { width: 40, height: 40, borderRadius: 20, marginRight: 4, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth * 2, shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } },
   backText: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 2, paddingRight: 8 },
-  pill: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 2, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth * 2 },
   float: { position: 'absolute', left: 0, right: 0, bottom: 16, alignItems: 'center', paddingHorizontal: 18 },
   dock: { width: '100%', maxWidth: 620, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 16, paddingRight: 6, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth * 2, shadowOpacity: 0.18, shadowRadius: 16, shadowOffset: { width: 0, height: 6 } },
   answer: { height: 44, borderRadius: 22, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },

@@ -9,6 +9,7 @@ import { commitGitMessage } from '../utils/gitCommit';
 import { getGitAttributionEnv } from '../utils/attribution';
 import { worktreePoolManager } from './worktreePoolManager';
 import { ensureFastGitConfig, forceRemoveWorktree } from './gitPerformanceConfig';
+import { currentBranch } from './gitPlumbingCommands';
 import { removeWorktreeViaTrash, sweepWorktreeTrash, type WorktreeTrashDeletion } from './worktreeTrash';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { withArchiveRepositoryLock } from './archiveRepositoryLock';
@@ -820,11 +821,7 @@ export class WorktreeManager {
       // checked-out branch. Fall through to legacy behavior in that case.
       if (session.worktreePath) {
         try {
-          const { stdout } = await ctx.commandRunner.execAsync(
-            'git branch --show-current',
-            session.worktreePath,
-          );
-          if (stdout.trim() !== session.baseBranch) {
+          if (await currentBranch(session.worktreePath, ctx.commandRunner) !== session.baseBranch) {
             return session.baseBranch; // user-chosen, stable, the right answer
           }
           // Falls through to the legacy fallback path below.
@@ -903,11 +900,7 @@ export class WorktreeManager {
     // integration branch just as we do for legacy HEAD sessions.
     if (session.worktreePath && session.baseBranch && session.baseBranch !== 'HEAD') {
       try {
-        const { stdout } = await ctx.commandRunner.execAsync(
-          'git branch --show-current',
-          session.worktreePath,
-        );
-        if (stdout.trim() === session.baseBranch) {
+        if (await currentBranch(session.worktreePath, ctx.commandRunner) === session.baseBranch) {
           ref = await this.getProjectMainBranch(ctx.project.path, ctx.commandRunner);
         }
       } catch {
@@ -937,11 +930,10 @@ export class WorktreeManager {
 
     try {
       // ONLY check the current branch in the project root directory
-      const currentBranchResult = await commandRunner.execAsync(`git branch --show-current`, projectPath);
-      const currentBranch = currentBranchResult.stdout.trim();
+      const branch = await currentBranch(projectPath, commandRunner);
       
-      if (currentBranch) {
-        return currentBranch;
+      if (branch) {
+        return branch;
       }
       
       // Throw error if we're in detached HEAD state
@@ -1554,8 +1546,7 @@ export class WorktreeManager {
    * worktree of a repository and starts each entry with the branch it was made on.
    */
   private async findOwnStash(worktreePath: string, commandRunner: CommandRunner): Promise<number> {
-    const { stdout: branchOutput } = await commandRunner.execFile('git', ['branch', '--show-current'], worktreePath);
-    const branch = branchOutput.trim();
+    const branch = await currentBranch(worktreePath, commandRunner);
     if (!branch) return -1;
     const { stdout: stashes } = await commandRunner.execFile('git', ['stash', 'list', '--format=%gs'], worktreePath);
     const newestOn = (name: string) => stashes.split('\n').findIndex(stash => stash.startsWith(`On ${name}: `) || stash.startsWith(`WIP on ${name}: `));
@@ -1645,7 +1636,7 @@ export class WorktreeManager {
 
   async getUpstream(worktreePath: string, commandRunner: CommandRunner): Promise<string | null> {
     try {
-      const { stdout } = await commandRunner.execAsync('git rev-parse --abbrev-ref --symbolic-full-name @{u}', worktreePath);
+      const { stdout } = await commandRunner.execFile('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], worktreePath);
       return stdout.trim() || null;
     } catch {
       return null;

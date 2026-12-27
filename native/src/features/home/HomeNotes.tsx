@@ -15,8 +15,8 @@ export function useClock(): number {
   return now;
 }
 
-/** "Mac mini is offline. Its Sessions show what it last sent, at 9:14 AM.", with Retry. */
-export function OfflineNote({ title, text, detail, retry, testID }: { title?: string; text: string; detail?: string; retry?: { label: string; onPress: () => void }; testID: string }) {
+/** "Mac mini is offline. Its Sessions show what it last sent, at 9:14 AM.", with Retry, and an x where it can be dismissed. */
+export function OfflineNote({ title, text, detail, retry, onDismiss, testID }: { title?: string; text: string; detail?: string; retry?: { label: string; onPress: () => void }; onDismiss?: () => void; testID: string }) {
   const theme = useTheme();
   return (
     <View testID={testID} accessibilityLiveRegion="polite" style={[styles.offline, { backgroundColor: theme.colors.skeleton }]}>
@@ -31,6 +31,11 @@ export function OfflineNote({ title, text, detail, retry, testID }: { title?: st
       {retry ? (
         <Pressable testID={`${testID}-retry`} accessibilityRole="button" accessibilityLabel={retry.label} hitSlop={12} onPress={retry.onPress}>
           <Text variant="subhead" tone="accent" style={styles.bold}>Retry</Text>
+        </Pressable>
+      ) : null}
+      {onDismiss ? (
+        <Pressable testID={`${testID}-dismiss`} accessibilityRole="button" accessibilityLabel="Dismiss" onPress={onDismiss} style={({ pressed }) => [styles.dismiss, { opacity: pressed ? 0.6 : 1 }]}>
+          <Icon ios="xmark" android="close" size={14} color={theme.colors.textSecondary} />
         </Pressable>
       ) : null}
     </View>
@@ -55,6 +60,8 @@ const styles = StyleSheet.create({
   bold: { fontWeight: '600' },
   center: { textAlign: 'center' },
   offline: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 2, marginHorizontal: 16, marginBottom: 8, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10 },
+  // A 44 pt button in the note's corner, over its padding, so the note grows no taller.
+  dismiss: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginVertical: -10, marginLeft: -6, marginRight: -14 },
   empty: { alignItems: 'center', gap: 6, paddingHorizontal: 44, paddingVertical: 60 },
   emptyIcon: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
   emptyTitle: { fontSize: 18 },

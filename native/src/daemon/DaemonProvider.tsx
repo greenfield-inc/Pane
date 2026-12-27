@@ -5,6 +5,7 @@ import { AppState } from 'react-native';
 import type { RemoteDaemonClient, RemoteDaemonConnectionState } from '@shared/remoteClient';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
+import { useOfflineDismissed } from '@/features/home/offlineDismissed';
 import { requestSharedCredentialSync } from '@/features/hosts/SharedCredentialSync';
 import { AFTER_RETURN_MS, requestPushRegistration } from '@/features/notifications/usePushSetup';
 import { connectionMark, markNextFrame, startJourney } from '@/features/perf/perfMarks';
@@ -67,6 +68,7 @@ export function DaemonProvider({ profile, children }: { profile: RemotePaneConne
       if (lastStatus === 'connected' && state.status !== 'connected') since = Date.now();
       // Open from 'restoring' on; it can also be lost again before it settles.
       if (state.status !== 'restoring' && state.status !== 'connected') setListsSince(Infinity);
+      if (state.status === 'connected' && lastStatus !== 'connected') useOfflineDismissed.getState().reached(profile.id);
       lastStatus = state.status;
       setConnection(state);
     });

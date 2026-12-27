@@ -37,13 +37,14 @@ export function SettingRow({
       data-setting-id={settingId}
       tabIndex={-1}
       className={cn(
-        'grid gap-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring-subtle sm:grid-cols-[minmax(0,1fr)_minmax(180px,auto)]',
+        // The control stands beside its label, and under it where that would leave the label less than 12rem.
+        'flex flex-col gap-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring-subtle sm:flex-row sm:flex-wrap',
         align === 'center' ? 'sm:items-center' : 'sm:items-start',
         disabled && 'opacity-60',
         className,
       )}
     >
-      <div className="flex min-w-0 items-start gap-2">
+      <div className="flex min-w-0 items-start gap-2 sm:flex-1 sm:basis-48">
         {leading}
         <div className="min-w-0">
           <div className="text-sm font-medium text-text-primary">{label}</div>
@@ -51,8 +52,10 @@ export function SettingRow({
           <SaveState state={saveState} />
         </div>
       </div>
-      <div className="min-w-0 sm:justify-self-end">{children}</div>
-      {details && <div className="min-w-0 sm:col-span-2">{details}</div>}
+      <div className="min-w-0 sm:min-w-[180px] sm:max-w-full">
+        <div className="sm:ml-auto sm:w-fit sm:max-w-full sm:[&>*]:max-w-full">{children}</div>
+      </div>
+      {details && <div className="w-full min-w-0">{details}</div>}
     </div>
   );
 }

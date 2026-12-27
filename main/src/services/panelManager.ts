@@ -29,6 +29,10 @@ function logsPanelState(panel: ToolPanel): LogsPanelState {
 }
 
 class PanelManager {
+  initialSnapshot: (sessionId: string) => Promise<string> = async () => {
+    throw new PaneError('ERR_SESSION_UNAVAILABLE', 'Pane is still starting.', 'Try again in a moment.');
+  };
+
   private readonly deletedListeners = new Set<(panelId: string, panel?: ToolPanel) => void>();
 
   /** Hears a tab closing for good (not a move to another Pane), with the tab as it was when its Pane is still there. */
@@ -174,12 +178,11 @@ class PanelManager {
       }
       // T-110 (D-2, D-4): a tab in a Session's Panes takes the Session's Agent Farm snapshot as it opens, and keeps it.
       // SAFETY: terminal and chat custom state both carry these optional fields (TerminalPanelState, ChatPanelState).
-      const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot'>;
+      const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot' | 'pendingSnapshotSessionId'>;
       if ((request.type === 'terminal' || request.type === 'chat') && profilesOn() && tabState.agentFarmSnapshot === undefined) {
         try {
           const sessions = savedSessions();
-          const snapshot = sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath);
-          if (snapshot) tabState.agentFarmSnapshot = snapshot;
+          Object.assign(tabState, sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath));
         } catch (error) {
           console.warn(`[PanelManager] Tab ${panelId} opens without its Session's Agent Farm snapshot, so agent-farm in it reads the installed plugins: ${reasonOf(error)}`);
         }
@@ -311,11 +314,6 @@ class PanelManager {
         return;
       }
 
-      // Calculate panel lifetime for analytics
-      const createdAt = new Date(panel.metadata.createdAt);
-      const now = new Date();
-      const lifetimeSeconds = Math.floor((now.getTime() - createdAt.getTime()) / 1000);
-
       // Clean up event subscriptions
       panelEventBus.unsubscribePanel(panelId);
 
@@ -351,14 +349,6 @@ class PanelManager {
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: panel.sessionId });
       this.announcePanelsDeleted([panelId], panel);
-
-      // Track panel closure
-      if (this.analyticsManager) {
-        this.analyticsManager.track('panel_closed', {
-          panel_type: panel.type,
-          panel_lifetime_seconds: lifetimeSeconds
-        });
-      }
 
       console.log(`[PanelManager] Deleted panel ${panelId} and marked ${panel.type} as closed for session`);
     });

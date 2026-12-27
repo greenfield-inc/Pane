@@ -61,7 +61,7 @@ function parsePostHogBody(body: Buffer): CapturedPostHogPayload {
 test.beforeEach(async ({ page }) => {
   // Exercise desktop capture; the SDK drops WebDriver and HeadlessChrome client hints.
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'webdriver', { get: () => false });
+    Object.defineProperty(navigator, 'webdriver', { configurable: true, get: () => false });
     // SAFETY: Chromium exposes these optional structured user-agent client hints.
     const clientHints = (navigator as Navigator & {
       userAgentData?: { brands: Array<{ brand: string; version: string }> };
@@ -157,7 +157,7 @@ test('bundled analytics preserves identity and opt-out without remote code, conf
   await expect.poll(() => parseCapturedEvents(requests).map((event) => event.event)).toContain('analytics_settings_disclosure_viewed');
 
   await expect.poll(() => parseCapturedEvents(requests).map((event) => event.event)).toEqual(
-    expect.arrayContaining(['$identify', '$autocapture'])
+    expect.arrayContaining(['$identify', '$create_alias'])
   );
   const identified = parseCapturedEvents(requests).find((event) => event.event === '$identify');
   expect(identified?.properties?.distinct_id).toBe(identity.distinctId);
@@ -204,14 +204,7 @@ test('bundled analytics preserves identity and opt-out without remote code, conf
   expect(remoteScripts).toEqual([]);
 });
 
-test('a click on a link is counted without the link\'s address', async ({ page }) => {
-  const links = [
-    'https://github.com/secret-company/secret-repo/pull/12',
-    'https://example.test/reset?key=secret-key#part',
-    'file:///Users/ada/secret-repo/src/billing.ts',
-    'src/secret-repo/billing.ts',
-    'C:\\Users\\Ada\\secret-repo\\',
-  ];
+test('a launch sends its identity once however often settings are read again, and no clicks', async ({ page }) => {
   const requests: CapturedPostHogRequest[] = [];
   await page.route(`${POSTHOG_HOST}/**`, async (route) => {
     requests.push({ url: route.request().url(), body: route.request().postDataBuffer() ?? Buffer.alloc(0) });
@@ -219,30 +212,54 @@ test('a click on a link is counted without the link\'s address', async ({ page }
   });
   await installElectronApiMock(page, {
     analyticsConsentShown: true,
+    analyticsIdentity: {
+      distinctId: 'email:ada@example.com', installId: 'install_ada', identitySource: 'email',
+      appVersion: '2.1.2-test', platform: 'linux', isFirstLaunch: false,
+    },
     initialConfig: { analytics: { enabled: true, posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST } },
+    mainAnalyticsEvents: [{ eventName: 'app_opened', properties: { is_first_launch: false } }],
   });
   await gotoApp(page);
-  await expect.poll(() => parseCapturedEvents(requests).map((event) => event.event)).toContain('$pageview');
+  const names = () => parseCapturedEvents(requests).map((event) => event.event);
+  await expect.poll(names).toContain('app_opened');
 
-  await page.evaluate((hrefs) => {
-    for (const href of hrefs) {
-      const link = document.createElement('a');
-      link.setAttribute('href', href);
-      // PostHog listens on the document first; the app must not open the link.
-      link.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); });
-      document.body.append(link);
-      link.click();
-      link.remove();
-    }
-  }, links);
-
-  const clicks = () => parseCapturedEvents(requests).filter((event) => event.event === '$autocapture');
-  await expect.poll(() => clicks().length).toBe(links.length);
-  for (const click of clicks()) {
-    expect(click.properties).toMatchObject({ $event_type: 'click', $elements_chain: expect.stringMatching(/^a:nth-child="\d+"nth-of-type="1";body:/) });
+  // Another setting changes 20 times, as a phone that keeps reconnecting does to its last-seen time.
+  for (let i = 0; i < 20; i++) {
+    await page.evaluate((recentCount) => {
+      // SAFETY: installElectronApiMock installs __paneTestElectronMock before navigation.
+      const mockWindow = window as typeof window & { __paneTestElectronMock: { emitConfigUpdated(updates: JsonObject): void } };
+      mockWindow.__paneTestElectronMock.emitConfigUpdated({ uiScale: 1 + recentCount / 1000 });
+    }, i + 1);
   }
-  const sent = JSON.stringify(parseCapturedEvents(requests));
-  for (const part of ['secret-', 'github.com', 'example.test', 'file:']) expect(sent).not.toContain(part);
+  await page.getByRole('button', { name: 'Settings' }).first().click();
+  // Opening Privacy sends this one, after everything above.
+  await page.getByRole('button', { name: 'Privacy', exact: true }).click();
+  await expect.poll(names).toContain('analytics_settings_disclosure_viewed');
+  // Longer than the SDK holds events before it sends them (3 s).
+  await page.waitForTimeout(4_000);
+
+  expect(names().sort()).toEqual(['$create_alias', '$identify', 'analytics_settings_disclosure_viewed', 'app_opened']);
+});
+
+test('a browser that a program drives sends nothing', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { get: () => true }));
+  const requests: string[] = [];
+  await page.route(`${POSTHOG_HOST}/**`, async (route) => {
+    requests.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await installElectronApiMock(page, {
+    analyticsConsentShown: false,
+    initialPreferences: { analytics_default_applied: 'false' },
+    initialConfig: { analytics: { enabled: true, posthogHost: POSTHOG_HOST } },
+  });
+  await gotoApp(page);
+  await page.getByRole('button', { name: 'Settings' }).first().click();
+  await page.getByRole('button', { name: 'Privacy', exact: true }).click();
+  await expect(page.getByRole('switch', { name: 'Allow product analytics' })).toBeChecked();
+  await page.waitForTimeout(4_000);
+
+  expect(requests).toEqual([]);
 });
 
 for (const [name, analyticsConsentShown] of [

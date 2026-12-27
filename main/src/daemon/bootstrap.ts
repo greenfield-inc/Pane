@@ -438,6 +438,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     gitStatusManager,
   );
   bindMovedAway(panelId => orchestrationSessionManager.movedAway(panelId));
+  panelManager.initialSnapshot = id => orchestrationSessionManager.initialSnapshot(id);
   orchestrationSessionManager.liveActivity.start();
   // A terminal lead's restart on a new profile that fails puts its Session back, including one applied after a quit (T-171 PR B).
   orchestrationSessionManager.attachTerminals(hostSessionTerminals());
@@ -1279,6 +1280,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       if (paneDaemonServer) {
         await paneDaemonServer.stop();
       }
+      await orchestrationSessionManager.flush();
       versionChecker.stopPeriodicCheck();
       logger.close();
     },
