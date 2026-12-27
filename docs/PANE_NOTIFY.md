@@ -750,12 +750,27 @@ does every card of a computer too old to take comments (`takesComments`).
 **Who reads a reply**, in order:
 
 1. The asker: its open call, else its tab (a busy tab gets it when it's next
-   idle).
-2. For a worker's question an orchestrator relayed, that orchestrator's tab.
+   idle, unless a call starts to wait on the card first: that call gets it).
+2. For a worker's question an orchestrator relayed, that orchestrator: its open
+   relay call, else its tab.
 3. None: the approval reads "No agent can read replies right now. You can
-   still pick an option." The reply stays unread, and picks still answer.
+   still pick an option." The reply stays unread, and picks still answer. It
+   goes out once a reader is back.
 
-A reader that turns out gone passes the reply to the next one.
+Comments and submissions go the same way. A reader that turns out gone, or on a
+computer that is offline, passes the words to the next one. While a pick with
+words is on its way, the card stays the version the person picked on:
+`--update` with a new version is refused (`ERR_NOTIFY_ANSWERED`), and a relay
+changes nothing.
+
+| The asker | Answer (picks alone) | Comment, or Submit with words |
+| --- | --- | --- |
+| Has a call waiting | The call returns it | The call returns it; the card stays open |
+| Tab at its prompt | Typed once | Typed once; the card stays open |
+| Tab busy, or its agent stopped | Typed when it's next at its prompt | The same |
+| Tab closed | "Its tab closed", on the answered card | The relaying orchestrator, else unread |
+| On a computer that is offline | Typed when it's back | The relaying orchestrator, else unread and typed when it's back |
+| On a computer that never confirmed it | Never sent again; the card says to check the tab | The same; the card goes back to the person |
 
 For a relayed worker question that the worker reads, the orchestrator's relay
 call gets the reply as its answer. When the worker updates the card for it, Pane
