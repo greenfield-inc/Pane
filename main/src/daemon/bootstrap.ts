@@ -429,6 +429,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     paneChatManager,
     gitStatusManager,
   );
+  panelManager.initialSnapshot = id => orchestrationSessionManager.initialSnapshot(id);
   orchestrationSessionManager.liveActivity.start();
   // A terminal lead's restart on a new profile that fails puts its Session back, including one applied after a quit (T-171 PR B).
   orchestrationSessionManager.attachTerminals(hostSessionTerminals());

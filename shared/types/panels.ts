@@ -211,6 +211,8 @@ export function commandOf(panel: Pick<ToolPanel, 'type' | 'state'>): TerminalCom
 }
 
 export interface TerminalPanelState {
+  /** Wait for this Session's first snapshot before starting the terminal. */
+  pendingSnapshotSessionId?: string;
   // Basic state (implemented in Phase 1-2)
   isInitialized?: boolean;       // Whether PTY process has been started
   cwd?: string;                  // Current working directory

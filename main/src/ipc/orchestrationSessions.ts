@@ -191,7 +191,7 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(() => requireManager().create(
       decodeOrchestrationSessionPayload(value, createSchema, 'create'),
       undefined,
-      { terminal: agent => !clientShowsChatTab(options, agent) },
+      { terminal: agent => !clientShowsChatTab(options, agent), backgroundSnapshot: true },
     ));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:create');
