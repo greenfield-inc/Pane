@@ -1,7 +1,7 @@
 import { registerChatTabHandlers } from './chatTabs';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
-import { app, dialog, ipcMain, powerMonitor, type BrowserWindow, type MessageBoxOptions } from 'electron';
+import { app, dialog, ipcMain, powerMonitor, session, type BrowserWindow, type MessageBoxOptions } from 'electron';
 import type { AppServices } from './types';
 import { registerAppHandlers } from './app';
 import { registerNotesHandlers } from './notes';
@@ -74,6 +74,7 @@ import { getPaneEventSink } from '../core/runtime';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { registerWorkspaceAccessHandlers } from './workspaceAccess';
 import { registerBrowserHandlers } from './browser';
+import { SHARED_BROWSER_PARTITION } from '../../../shared/constants/browserPartitions';
 import { electronBrowserHost } from '../services/browser/browserHost';
 import { registerDeviceHandlers } from './devices';
 import { readTailscaleStatus, resolveTailnetMachineUrl, tailnetRelayKey } from '../services/tailnetMachines';
@@ -131,7 +132,12 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerSharedCredentialHandlers(services, commandRegistry);
   registerPaneSecretHandlers(ipcMain, commandRegistry);
   registerDeviceHandlers(ipcMain, services, commandRegistry);
-  registerBrowserHandlers(services, commandRegistry, electronBrowserHost(services.getMainWindow, commandRegistry, services.sessionManager));
+  registerBrowserHandlers({
+    sessionManager: services.sessionManager,
+    configManager: services.configManager,
+    databaseService: services.databaseService,
+    cookies: session.fromPartition(SHARED_BROWSER_PARTITION).cookies,
+  }, commandRegistry, electronBrowserHost(services.getMainWindow, commandRegistry, services.sessionManager));
   registerCustomThemeHandlers(ipcMain, commandRegistry, services.configManager, services.getMainWindow);
   registerDialogHandlers(ipcMain, services);
   registerExportHandlers(ipcMain, services);

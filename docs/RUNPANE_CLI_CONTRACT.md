@@ -370,6 +370,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `devices usage`: Report every simulator and emulator on this machine, and the memory and disk they, Pane's device tools and build checkouts use.
 - `devices free`: Shut down unused devices (--idle), or also delete every unused device Pane made and the build checkouts no Pane holds (--all).
 - `browser open`: Pane's browser, shared with the person, signed in as them. Open a URL in a browser tab beside you, in a split, owned by you. Its page stays alive while the person looks elsewhere; you can drive up to 4 tabs this way, and one idle 15 minutes goes to sleep.
+- `browser signed-in`: Check Pane's browser for signs of a session on a site, even outside a Pane tab.
 - `browser tabs`: Pane's browser, shared with the person, signed in as them. List this Pane's browser tabs: id, URL, title, who opened it, who is driving, any pending dialog, whether an agent holds it or it is asleep, which of the person's screens show it, its page size while a person's screen controls it, and files you downloaded.
 - `browser close`: Pane's browser, shared with the person, signed in as them. Close a browser tab you opened.
 - `browser snapshot`: Pane's browser, shared with the person, signed in as them. Read the page as an accessibility tree with element refs (e12), plus its URL and title.
@@ -549,6 +550,7 @@ runpane devices close [--platform <ios|android>] [--json] [--pane-dir <path>]
 runpane devices usage [--json] [--pane-dir <path>]
 runpane devices free (--idle|--all) --yes [--json] [--pane-dir <path>]
 runpane browser open --url <url> [--json] [--pane-dir <path>]
+runpane browser signed-in --site <domain> [--all-machines] [--json] [--pane-dir <path>]
 runpane browser tabs [--json] [--pane-dir <path>]
 runpane browser close [--tab <tab-id>] [--json] [--pane-dir <path>]
 runpane browser snapshot [--tab <tab-id>] [--json] [--pane-dir <path>]

@@ -20,7 +20,7 @@ import { EXIT_NOT_RUN, runCommandInTab } from './run';
 import { isTodoCommand, todosDisabledError, todosOn } from './todosFeature';
 import { runLink } from './pairingLink';
 import { runSecretsDelete, runSecretsExec, runSecretsLease, runSecretsLeaseEnd, runSecretsList, runSecretsRequest, runSecretsSet } from './secrets';
-import { BROWSER_VERBS, runBrowser } from './browser';
+import { runBrowser, runBrowserSignedIn } from './browser';
 import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevicesOpen, runDevicesRun, runDevicesScreenshot, runDevicesUsage } from './devices';
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
 import { runMachineCleanup, runMachineHealth } from './machine';
@@ -109,6 +109,8 @@ import { handOffToManagedCli } from './managedCli';
 import { assertSupportedCliRuntime } from './nodeRuntime';
 import {
   findMachine,
+  browserWorkspaceNext,
+  SIGN_IN_CHECK,
   readWorkspaceSummary,
   runWorkspaceExec,
   runWorkspaceList,
@@ -178,13 +180,18 @@ const THIS_MACHINE_ONLY = new Set<string>([
   'secrets list', 'secrets set', 'secrets delete', 'secrets exec', 'secrets request', 'secrets lease', 'secrets lease end',
   // Device tools act for the calling tab's Pane; a machine without Xcode reaches its Mac itself.
   'devices list', 'devices open', 'devices screenshot', 'devices act', 'devices run', 'devices close', 'devices usage', 'devices free',
-  // Browser tools act on the browser tabs of the calling tab's Pane.
-  ...BROWSER_VERBS.map((verb) => `browser ${verb}`),
 ]);
 
 /** `runpane workspace <machine> <command...>`: the same command, answered by that machine's Pane. */
 async function runOnMachine(machineQuery: string, command: string[]): Promise<number> {
   const parsed = parseRunpaneArgs(command);
+  if (parsed.command === 'help' && parsed.helpTopic?.startsWith('browser')) return main(command);
+  if (parsed.command === 'browser signed-in') {
+    throw new RunpaneError('ERR_BROWSER_LOCAL_ONLY', 'Run the sign-in check here to include your other computers. Nothing ran.', SIGN_IN_CHECK);
+  }
+  if (parsed.command.startsWith('browser ')) {
+    throw new RunpaneError('ERR_BROWSER_LOCAL_ONLY', 'Browser actions need a tab in a Pane on the computer running the command. Nothing ran.', browserWorkspaceNext(machineQuery));
+  }
   if (THIS_MACHINE_ONLY.has(parsed.command)) {
     throw new Error(`runpane ${parsed.command} runs on this machine only. On ${machineQuery}, use: runpane workspace ${machineQuery} exec -- runpane ${command.join(' ')}`);
   }
@@ -291,6 +298,7 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'devices close': async (parsed) => runDevicesClose(parsed),
   'devices usage': async (parsed) => runDevicesUsage(parsed),
   'devices free': async (parsed) => runDevicesFree(parsed),
+  'browser signed-in': runBrowserSignedIn,
   'browser open': async (parsed) => runBrowser(parsed),
   'browser tabs': async (parsed) => runBrowser(parsed),
   'browser close': async (parsed) => runBrowser(parsed),

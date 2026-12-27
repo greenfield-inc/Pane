@@ -383,6 +383,7 @@ const RUNPANE_CHANNELS = [
   'runpane:devices:close',
   'runpane:devices:usage',
   'runpane:devices:free',
+  'runpane:browser:signed-in',
   'runpane:browser:open',
   'runpane:browser:tabs',
   'runpane:browser:close',

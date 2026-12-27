@@ -6,7 +6,7 @@ import { boundary, decodeBoundary } from './boundaryDecoder';
 import type { BoundarySchema, JsonValue } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
 import { answeringRoute, invokeDaemon, invokeRemoteDaemon, PaneDaemonClientError, READ_ONLY_ACCESS_CODE, resolvePaneDirectory, routeLabel, type RemoteDaemonTarget, type RemoteRoute } from './daemonClient';
-import { RunpaneError } from './errors';
+import { failureJson, RunpaneError } from './errors';
 
 /**
  * Tailnet port where each joined machine's Pane serves workspaces. Pane reads PANE_WORKSPACES_PORT
@@ -46,6 +46,8 @@ export interface TailnetMachine {
   owner: string;
   /** Signed in to this machine's own login. Other people's machines let in only who their visibility allows. */
   mine: boolean;
+  /** A saved computer with a read-only pairing or an ownership exclusion gets no site queries. */
+  excludeBrowser?: boolean;
   /** A computer saved in Pane: its routes in the order they are tried. A Tailscale machine Pane has not saved has none. */
   routes?: RemoteRoute[];
   /** Other names it answers to, lowercased: its Pane id, install id, relay id, and route host names. */
@@ -377,6 +379,7 @@ const savedComputerSchema = boundary.object({
   id: boundary.nonEmptyString,
   label: boundary.nonEmptyString,
   machineId: boundary.optional(boundary.json),
+  mineOverride: boundary.optional(boundary.boolean),
   os: boundary.optional(boundary.json),
   routes: boundary.optional(boundary.array(boundary.json)),
 });
@@ -384,6 +387,7 @@ interface SavedComputer {
   id: string;
   label: string;
   machineId?: string;
+  mineOverride?: boolean;
   os?: MachineOs;
   /** Empty for a computer that is turned off in Pane: its name still counts. */
   routes: Array<ReturnType<typeof savedRouteSchema.decode>>;
@@ -471,6 +475,7 @@ function readableComputers(saved: readonly JsonValue[]): SavedComputers {
       id: computer.id,
       label: computer.label,
       machineId: decoded(computer.machineId, boundary.nonEmptyString),
+      mineOverride: computer.mineOverride,
       os: decoded(computer.os, boundary.enumeration('macOS', 'Windows', 'Linux')),
       routes: (computer.routes ?? []).flatMap((route) => decoded(route, savedRouteSchema) ?? []),
     };
@@ -629,6 +634,7 @@ function computerMachine(computer: SavedComputer, peer: TailnetMachine | undefin
     self: false,
     owner: peer?.owner ?? 'you',
     mine: true,
+    excludeBrowser: computer.routes.some(route => isReadOnlyToken(route.token)) || !(computer.mineOverride ?? peer?.mine ?? true),
     routes,
     aliases: lowercased([...ownIds, typedName(computer.label), ...computer.routes.map((route) => route.tailnetMachine)]),
     ownIds,
@@ -799,7 +805,7 @@ export async function runWorkspaceList(parsed: ParsedArgs): Promise<number> {
       ok: true,
       self: { ...tailnet.self, workspace: local, relay },
       // Route tokens stay internal: the list names where each route goes and which key it holds.
-      machines: rows.map(({ machine: { routes, aliases, unreachable: _unreachable, needsPaneHere: _needsPaneHere, computerId: _computerId, ownIds: _ownIds, ...machine }, probe, route }) => ({
+      machines: rows.map(({ machine: { routes, aliases, unreachable: _unreachable, needsPaneHere: _needsPaneHere, computerId: _computerId, ownIds: _ownIds, excludeBrowser: _excludeBrowser, ...machine }, probe, route }) => ({
         ...machine,
         ids: aliases,
         routes: routes?.map((candidate) => ({ kind: candidate.kind, baseUrl: candidate.baseUrl, fingerprint: candidate.fingerprint, access: candidate.access, answered: candidate === route })),
@@ -858,6 +864,18 @@ export async function runWorkspaceWrite(parsed: ParsedArgs): Promise<number> {
   return 0;
 }
 
+export const SIGN_IN_CHECK = 'runpane browser signed-in --site <domain> --all-machines --json';
+
+export function browserWorkspaceNext(machine: string): string {
+  const workspace = `runpane workspace ${machine === '<machine>' ? machine : quoteArg(machine)}`;
+  return [
+    `Pick a Pane with ${workspace} panes list --json.`,
+    `Open an agent tab with ${workspace} panels create --pane <id> --agent codex --no-focus --yes --json`,
+    `or send the task with ${workspace} exec -- 'runpane agents start --pane <id> --agent codex --prompt "<browser task>" --yes --json'.`,
+    `Tabs on that screen may be copies of another computer's tabs. Sign-ins stay on the computer where the person signed in. Check with ${SIGN_IN_CHECK}.`,
+  ].join(' ');
+}
+
 export async function runWorkspaceExec(parsed: ParsedArgs): Promise<number> {
   const command = parsed.execCommand?.join(' ').trim();
   if (!command) throw new Error('runpane workspace exec needs a command: runpane workspace <machine> exec -- <command>');
@@ -869,13 +887,30 @@ export async function runWorkspaceExec(parsed: ParsedArgs): Promise<number> {
   } else {
     throw new Error('runpane workspace exec needs a machine: runpane workspace <machine> exec -- <command>. List machines with: runpane workspace list');
   }
-  const result = await invokeRemoteDaemon(
+  const response = await invokeRemoteDaemon(
     workspaceTarget(machine),
     'runpane:machine:exec',
     [{ command, cwd: parsed.cwd, timeoutMs: parsed.timeoutMs }],
     execResultSchema,
     (parsed.timeoutMs ?? 120_000) + 30_000,
   );
+  const result = { ...response };
+  // Keep the target's list of Panes. Give commands the agent can run from this computer.
+  if (result.exitCode && /^runpane\s+browser\s/.test(command)) {
+    const here = os.hostname();
+    const guidance = `From ${here}, use these commands for ${machine.name}. ${browserWorkspaceNext(parsed.workspaceMachine ?? machine.id)}`;
+    if (result.stdout.includes('"ERR_BROWSER_NO_PANE"')) {
+      try {
+        const { error } = decodeBoundary(JSON.parse(result.stdout), boundary.object({
+          error: boundary.object({ code: boundary.literal('ERR_BROWSER_NO_PANE'), message: boundary.string, next: boundary.string }),
+        }));
+        result.stdout = failureJson({ ...error, next: `${guidance} On ${machine.name} itself, ${error.next}` });
+      } catch {
+        // Shell startup output can precede the JSON. Leave that output intact.
+      }
+    }
+    result.stderr += `\n${guidance}\n`;
+  }
   if (parsed.json) {
     console.log(JSON.stringify({ ok: result.exitCode === 0, machine: machine.name, machineId: machine.id, ...result }, null, 2));
   } else {
