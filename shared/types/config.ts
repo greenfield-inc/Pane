@@ -77,6 +77,8 @@ export interface SettingsFileProblem {
   neverRead: boolean;
 }
 
+export type UsageLimitMode = 'ask' | 'auto' | 'off';
+
 /**
  * The settings both processes read: the renderer's whole view of the config.
  * Main adds the fields only it reads in main/src/types/config.ts.
@@ -230,6 +232,9 @@ export interface AppConfig {
   sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).
   answerPromptsFromPane?: boolean;
+  usageLimitMode?: UsageLimitMode;
+  usageLimitFallbacks?: PaneChatAgent[];
+  usageLimitReturn?: UsageLimitMode;
   // Settings › AI & Agents: Pane's Agent Farm saves launch telemetry under <PANE_DIR>/agent-farm/telemetry on this computer (off when absent).
   agentFarmTelemetry?: boolean;
   // Profiles pinned in the Profiles tab (`plugin/profile`), shown first there and in New Session (T-63).
@@ -368,6 +373,9 @@ export interface UpdateConfigRequest {
   sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).
   answerPromptsFromPane?: boolean;
+  usageLimitMode?: UsageLimitMode;
+  usageLimitFallbacks?: PaneChatAgent[];
+  usageLimitReturn?: UsageLimitMode;
   // Settings › AI & Agents: Pane's Agent Farm saves launch telemetry under <PANE_DIR>/agent-farm/telemetry on this computer (off when absent).
   agentFarmTelemetry?: boolean;
   // Profiles pinned in the Profiles tab (`plugin/profile`), shown first there and in New Session (T-63).

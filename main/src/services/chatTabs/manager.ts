@@ -13,7 +13,7 @@ import { withTimeoutFallback } from '../../utils/withTimeout';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { REMOVED_FROM_QUEUE } from '../../../../shared/chatTabQueue';
 import type { AgentCommand } from './agentProcess';
-import { ChatTabRuntime, chatFailure, isAuthRequired, type RuntimeExit } from './runtime';
+import { ChatQuotaError, ChatTabRuntime, chatFailure, isAuthRequired, type RuntimeExit } from './runtime';
 import { ChatTranscript, type TurnMarker } from './transcript';
 import type { PauseOutcome } from '../terminalPanelManager';
 import { QueuedBodies } from './queuedBodies';
@@ -70,7 +70,7 @@ export interface ChatTabStore {
 }
 
 /** A status as the host's listeners get it: with the text of the turn it ended. */
-type HostStatusEvent = PanelAgentStatusEvent & { turnText?: string; turnCutOff?: boolean };
+type HostStatusEvent = PanelAgentStatusEvent & { turnText?: string; turnCutOff?: boolean; turnError?: string; quota?: { resetsAt?: string } };
 
 export interface ChatTabManagerOptions {
   store: ChatTabStore;
@@ -110,6 +110,7 @@ interface Tab {
   /** The public generation: viewers drop any state older than the newest they saw, so it only grows. */
   generation: number;
   /** The text the last turn that ended ended with, if any; goes with the next idle status, then forgotten. */
+  turnError?: PaneError;
   turnText?: string;
   /** That turn was stopped or failed partway, so its text is not a finished message. */
   turnCutOff?: boolean;
@@ -1447,6 +1448,7 @@ export class ChatTabManager {
       if (!this.options.store.state(panelId)) return;
       const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason, startedAt, endedAt: new Date().toISOString() });
       if (marker) this.options.send('chat-tab:event', marker);
+      tab.turnError = error;
       tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : tab.noticeAfterOpening;
       tab.noticeAfterOpening = undefined;
       this.update(panelId, current => ({
@@ -1726,10 +1728,12 @@ export class ChatTabManager {
     if (agentState === 'idle' && previous === 'working') event.turnEndedWithText = tab.turnText !== undefined;
     const turnText = event.turnEndedWithText ? tab.turnText : undefined;
     const turnCutOff = event.turnEndedWithText ? tab.turnCutOff : undefined;
-    if (agentState === 'idle') tab.turnText = tab.turnCutOff = undefined;
+    const turnError = agentState === 'idle' ? tab.turnError : undefined;
+    if (agentState === 'idle') tab.turnText = tab.turnError = tab.turnCutOff = undefined;
     this.options.send('panel:agentStatus', event);
     // The text itself stays on the host: viewers have it from the transcript.
-    this.announce({ ...event, turnText, turnCutOff });
+    const quota = turnError instanceof ChatQuotaError ? { resetsAt: turnError.resetsAt } : undefined;
+    this.announce({ ...event, turnText, turnCutOff, turnError: turnError?.message, quota });
   }
 
   /**
