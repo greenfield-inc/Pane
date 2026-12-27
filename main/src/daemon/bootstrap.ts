@@ -1,4 +1,5 @@
 import { prepareNotifyForQuit } from '../ipc/notify';
+import { installWindowsPtyJobs } from '../ptyHost/windowsPtyJobs';
 import { getChatAgentCatalog, getChatTabManager } from '../services/chatTabs';
 import { prepareSwitch, switchPrepared } from '../services/chatTabs/switchToChat';
 import { switchPorts } from '../ipc/chatTabs';
@@ -201,6 +202,7 @@ function megabytes(bytes: number | null): string {
 const KEPT_PROCESSES_PREFERENCE = 'machine_health_kept_processes';
 
 export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Promise<PaneDaemonHost> {
+  installWindowsPtyJobs();
   const mode = options.mode ?? 'desktop';
   // First, before anything reads panels: the retention sweep must trim them before they are cached.
   const duties = decideInstanceDuties({
