@@ -1,6 +1,7 @@
 import { plainAnswer } from '@shared/approvalConversation';
 import { receiptLine } from '@shared/approvalReceipts';
 import { questionsOf } from '@shared/approvalReply';
+import { splitAttached, withoutPaths, type AttachedFile } from '@shared/attachedFiles';
 import { isSubmission, speakerName, talkLine } from '@shared/approvalTalk';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
@@ -84,13 +85,18 @@ export function answeredLine(item: NotifyItem, answer: NotifyAnswer): string {
 export function doneDetail(item: NotifyItem): string | undefined {
   const receipt = receiptLine(item);
   const byYou = item.answeredBy === undefined || item.answeredBy.by === 'you';
-  return [item.answerSummary, item.answerSummary && byYou && !item.undelivered ? undefined : receipt].filter(Boolean).join(' · ') || undefined;
+  return [item.answerSummary && withoutPaths(item.answerSummary), item.answerSummary && byYou && !item.undelivered ? undefined : receipt].filter(Boolean).join(' · ') || undefined;
 }
 
 export type ActivityLine =
-  | { key: string; at: number; kind: 'event'; icon: 'asked' | 'updated' | 'done' | 'closed'; who: string; verb: string; text: string }
+  | { key: string; at: number; kind: 'event'; icon: 'asked' | 'updated' | 'done' | 'closed'; who: string; verb: string; text: string; /** Sent with the answer. */ files?: AttachedFile[] }
   /** The person's own words. */
   | { key: string; at: number; kind: 'you'; text: string };
+
+function sentWith(answer: string): { text: string; files: AttachedFile[] } {
+  const { words, files } = splitAttached(answer);
+  return { text: words, files };
+}
 
 /** Everything that happened to an approval, oldest first: asked, each update and what it answers, the person's reply, and how it ended. */
 export function activityLines(item: NotifyItem): ActivityLine[] {
@@ -116,10 +122,10 @@ export function activityLines(item: NotifyItem): ActivityLine[] {
   if (item.reply && !isSubmission(item) && !lines.some(line => line.kind === 'you' && line.at > (item.reply?.at ?? 0))) lines.push({ key: `reply-${item.reply.id}`, at: item.reply.at, kind: 'you', text: item.reply.text });
   if (item.state === 'sent' || item.state === 'answered') {
     const by = item.answeredBy?.by;
-    lines.push({ key: 'answered', at: item.resolvedAt ?? item.createdAt, kind: 'event', icon: 'done', who: by === 'autopilot' ? 'Autopilot' : by === 'orchestrator' ? 'The orchestrator' : 'You', verb: 'Answered', text: item.answerSummary ?? '' });
+    lines.push({ key: 'answered', at: item.resolvedAt ?? item.createdAt, kind: 'event', icon: 'done', who: by === 'autopilot' ? 'Autopilot' : by === 'orchestrator' ? 'The orchestrator' : 'You', verb: 'Answered', ...sentWith(item.answerSummary ?? '') });
   }
   for (const [index, correction] of (item.corrections ?? []).entries()) {
-    lines.push({ key: `correction-${index}`, at: correction.at, kind: 'event', icon: 'updated', who: correction.by === 'you' ? 'You' : correction.by === 'autopilot' ? 'Autopilot' : 'The orchestrator', verb: 'Corrected', text: correction.summary });
+    lines.push({ key: `correction-${index}`, at: correction.at, kind: 'event', icon: 'updated', who: correction.by === 'you' ? 'You' : correction.by === 'autopilot' ? 'Autopilot' : 'The orchestrator', verb: 'Corrected', ...sentWith(correction.summary) });
   }
   if (item.closed) lines.push({ key: 'closed', at: item.closed.at, kind: 'event', icon: 'closed', who: item.closed.by === 'you' ? 'You' : item.closed.by === 'autopilot' ? 'Autopilot' : item.closed.by === 'orchestrator' ? 'The orchestrator' : 'Pane', verb: 'Closed', text: item.closed.reason });
   return lines.sort((a, b) => a.at - b.at);

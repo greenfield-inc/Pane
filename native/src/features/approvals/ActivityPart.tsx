@@ -52,7 +52,7 @@ function Line({ approval, line, now }: { approval: string; line: ActivityLine; n
       </>
     );
   }
-  return (
+  const event = (
     <View accessible accessibilityLabel={[`${line.who} ${line.verb.toLowerCase()}`, line.text, time].filter(Boolean).join(', ')} style={styles.line}>
       <View style={[styles.icon, { backgroundColor: colors.skeleton }]}><Icon {...ICONS[line.icon]} size={15} /></View>
       <View style={styles.fill}>
@@ -67,6 +67,8 @@ function Line({ approval, line, now }: { approval: string; line: ActivityLine; n
       </View>
     </View>
   );
+  // Beside the line, not inside it: a chip has a tap of its own.
+  return line.files?.length ? <View>{event}<View style={styles.answerFiles}><CommentFiles approval={approval} files={line.files} /></View></View> : event;
 }
 
 const styles = StyleSheet.create({
@@ -74,6 +76,8 @@ const styles = StyleSheet.create({
   bold: { fontWeight: '600' },
   lines: { paddingHorizontal: 18, paddingTop: 14, gap: 13 },
   line: { flexDirection: 'row', gap: 12 },
+  // Under the line's text: past the icon and the gap.
+  answerFiles: { paddingLeft: 40 },
   icon: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   top: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
   you: { alignSelf: 'flex-end', maxWidth: '84%', borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9 },

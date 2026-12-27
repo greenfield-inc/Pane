@@ -81,6 +81,32 @@ test('a comment the agent answered, with no words, is only its chips', async ({ 
   await expect(page.getByTestId('approval-said').locator('p').filter({ hasNotText: /^You/ })).toHaveCount(0);
 });
 
+test('a finished approval shows the files sent with its answer, and the lines that quote it show no path', async ({ page }) => {
+  await open(page, 'Earlier words');
+  const answer = `Plain color · List — "Like these\n${sent('one.png')}\n${sent('two.png')}"`;
+  await page.evaluate((text) => window.approvalTalkTest.change('looks', { state: 'answered', resolvedAt: Date.now(), answerSummary: text, answeredBy: { by: 'you' }, delivered: { via: 'tab', at: Date.now() } }), answer);
+  await page.getByRole('tab', { name: /Done today/ }).click();
+  const row = page.getByTestId('approvals-row').filter({ hasText: /Two looks/ });
+  await expect(row.getByTestId('approvals-row-receipt')).toHaveText('→ Plain color · List — "Like these" · Answered by you');
+  await row.click();
+  const card = page.locator('[data-notify-view="answered"]');
+  await expect(card.getByTestId('notify-receipt')).toContainText('Plain color · List — "Like these" · Answered by you');
+  await expect(card.getByTestId('comment-file')).toHaveText(['one.png', 'two.png']);
+  await expect(chip(page, 'two.png').locator('img')).toBeVisible();
+  await chip(page, 'one.png').click();
+  await expect.poll(() => shownWidth(page)).toBe(101);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => shownWidth(page)).toBe(102);
+  await page.keyboard.press('Escape');
+  await expect(chip(page, 'one.png')).toBeFocused();
+  // An answer that is only a file is quoted by the file's name.
+  await page.evaluate((text) => window.approvalTalkTest.change('looks', { answerSummary: text, reply: { id: 'r1', text, at: Date.now(), state: 'answer' } }), sent('one.png'));
+  await expect(card.getByTestId('notify-receipt')).toContainText('one.png · Answered by you');
+  await expect(page.getByTestId('approval-reply-line')).toHaveText('Taken as your answer: “one.png”');
+  await expect(chips(page)).toHaveCount(1);
+  await expect(page.locator('body')).not.toContainText('/home/mara');
+});
+
 test('a comment on its way shows its picture before its computer could be asked for it', async ({ page }) => {
   await open(page, 'Earlier words', { source: { name: 'Session: Checkout redesign', agent: 'Claude', panelId: 'orch', paneId: 'sp' } });
   await page.evaluate(() => window.approvalTalkTest.hold());

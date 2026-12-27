@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitAttached } from '../../../shared/attachedFiles';
+import { splitAttached, withoutPaths } from '../../../shared/attachedFiles';
 
 const kept = (name: string) => `/home/mara/.pane/files/pane-1_1766850000000_ab12cd/${name}`;
 
@@ -19,6 +19,20 @@ describe('splitAttached', () => {
 
   it('takes them out from between comments read as one text', () => {
     expect(splitAttached(`One\n${kept('a.png')}\nTwo\n${kept('b.png')}`)).toMatchObject({ words: 'One\nTwo', files: [{ name: 'a.png' }, { name: 'b.png' }] });
+  });
+
+  it('takes them out of an answer, whose note stands in quotes after the pick', () => {
+    const file = [{ name: 'a.png', path: kept('a.png') }];
+    expect(splitAttached(`Approved — "Like this\n${kept('a.png')}"`)).toMatchObject({ words: 'Approved — "Like this"', files: file });
+    expect(splitAttached(`Grid · List — "${kept('a.png')}"`)).toMatchObject({ words: 'Grid · List', files: file });
+    expect(splitAttached(`Use — "fast" — "${kept('b.png')}\n${kept('a.png')}"`)).toMatchObject({ words: 'Use — "fast"', files: [{ name: 'b.png' }, { name: 'a.png' }] });
+    expect(splitAttached('Approved — "Like this"')).toEqual({ words: 'Approved — "Like this"', files: [] });
+  });
+
+  it('is quoted in a line as its words, or its files’ names when it has none', () => {
+    expect(withoutPaths(`Approved — "Like this\n${kept('a.png')}"`)).toBe('Approved — "Like this"');
+    expect(withoutPaths(`${kept('a.png')}\n${kept('brief.pdf')}`)).toBe('a.png, brief.pdf');
+    expect(withoutPaths('Ship it')).toBe('Ship it');
   });
 
   it.each([`Look at ${kept('a.png')} again`, '/home/mara/projects/files/header.png', 'files/pane-1_1766850000000_ab12cd/a.png', 'No files here.\n'])('leaves what the person typed as text: %s', text => {

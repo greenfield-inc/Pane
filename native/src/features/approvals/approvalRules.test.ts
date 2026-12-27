@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { activityLines, nothingWaitingWords, offlineWaiting, questionStep, rowAnswers, rowCommand, sentAnswers, submittedAsItStands } from './approvalRules';
+import { activityLines, doneDetail, nothingWaitingWords, offlineWaiting, questionStep, rowAnswers, rowCommand, sentAnswers, submittedAsItStands } from './approvalRules';
 
 const item = (extra: Partial<NotifyItem> = {}): NotifyItem => ({
   id: 'q', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1_000, source: { name: 'worker', agent: 'Claude' }, choices: [{ label: 'Ship', recommended: true }, { label: 'Wait' }], ...extra,
@@ -92,6 +92,10 @@ describe('activityLines', () => {
   it('shows a reply still being read, then who answered', () => {
     expect(said(item({ reply: { id: 'r', text: 'Which one?', at: 2_000, state: 'reading' } }))).toEqual(['worker Asked: Ship it?', 'you: Which one?']);
     expect(said(item({ state: 'answered', resolvedAt: 3_000, answerSummary: 'Ship' })).at(-1)).toBe('You Answered: Ship');
+    const photo = '/home/mara/.pane/files/pane-1_1766850000000_ab12cd/photo.png';
+    const withFile = item({ state: 'answered', resolvedAt: 3_000, answerSummary: `Ship — "Like this\n${photo}"` });
+    expect(activityLines(withFile).at(-1)).toMatchObject({ text: 'Ship — "Like this"', files: [{ path: photo, name: 'photo.png' }] });
+    expect(doneDetail(withFile)).toBe('Ship — "Like this"');
   });
 });
 

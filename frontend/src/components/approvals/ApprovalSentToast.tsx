@@ -4,6 +4,7 @@ import { notifyItem, runNotify, useNotifyStore } from '../../stores/notifyStore'
 import { useApprovalSentToastStore } from '../../stores/approvalSentToastStore';
 import { usePausableDismiss } from '../../hooks/usePausableDismiss';
 import { cn } from '../../utils/cn';
+import { withoutPaths } from '../../../../shared/attachedFiles';
 
 /** How long the toast shows before it fades, paused while hovered or focused. */
 const SHOWN_MS = 4000;
@@ -33,7 +34,7 @@ function SentToast({ itemId, reopen }: { itemId: string; reopen: () => void }) {
   }, [fading, clear]);
   const pause = usePausableDismiss(fade, SHOWN_MS);
   if (!item) return null;
-  const summary = item.answerSummary ? `“${item.answerSummary}”` : 'your answer';
+  const summary = item.answerSummary ? `“${withoutPaths(item.answerSummary)}”` : 'your answer';
   return (
     <div
       role="status"

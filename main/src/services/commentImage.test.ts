@@ -40,7 +40,7 @@ describe('a picture sent with a comment', () => {
 
   it('is refused when none of the person’s comments on that approval names it', async () => {
     const other = write(made('other.png'), PNG);
-    const refused = { kind: 'missing', message: 'That file was not sent with a comment on this approval.' };
+    const refused = { kind: 'missing', message: 'That file was not sent with a comment or answer on this approval.' };
     expect(await readCommentImage(commented(made('photo.png')), other, [files])).toEqual(refused);
     expect(await readCommentImage(undefined, other, [files])).toEqual(refused);
     const agents = commented();
@@ -48,6 +48,28 @@ describe('a picture sent with a comment', () => {
     expect(await readCommentImage(agents, other, [files])).toEqual(refused);
     // A path in a sentence is text, not a file.
     expect(await readCommentImage(commented(`See ${other} please`), other, [files])).toEqual(refused);
+  });
+
+  it('is read from the person’s own answer, also once the approval is done, and never from words an agent wrote', async () => {
+    const file = write(made('answer.png'), PNG);
+    const done = (next: Partial<NotifyItem>): NotifyItem => ({ ...commented(), talk: undefined, state: 'answered', ...next });
+    const note = `Approved — "Like this\n${file}"`;
+    const refused = { kind: 'missing', message: 'That file was not sent with a comment or answer on this approval.' };
+    for (const item of [
+      done({ answerSummary: note, answeredBy: { by: 'you' } }), done({ answerSummary: file, answeredBy: { by: 'you' }, state: 'sent' }),
+      done({ reply: { id: 'r1', text: file, at: 2, state: 'answer' } }),
+      done({ answerSummary: 'Approved', answeredBy: { by: 'autopilot' }, corrections: [{ summary: note, by: 'you', at: 3 }] }),
+    ]) expect(await readCommentImage(item, file, [files])).toEqual(whole);
+    for (const item of [
+      done({ answerSummary: note, answeredBy: { by: 'autopilot' } }), done({ answerSummary: note, answeredBy: { by: 'orchestrator' } }), done({ answerSummary: note }),
+      done({ answerSummary: 'Approved', answeredBy: { by: 'you' }, corrections: [{ summary: note, by: 'orchestrator', at: 3 }] }),
+      // The person picked it, but the agent wrote it.
+      done({ answerSummary: file, answeredBy: { by: 'you' }, choices: [{ label: file }] }),
+      done({ answerSummary: file, answeredBy: { by: 'you' }, suggestions: [file], reply: { id: 'r1', text: file, at: 2, state: 'answer' } }),
+      done({ context: file, title: file, links: [{ label: file, path: file }] }),
+    ]) expect(await readCommentImage(item, file, [files])).toEqual(refused);
+    // Every other limit holds for an answer too.
+    expect(await readCommentImage(done({ answerSummary: outside, answeredBy: { by: 'you' } }), outside, [files])).toMatchObject({ kind: 'missing', message: expect.stringContaining('outside the folders') });
   });
 
   it('is refused outside the folders: by its path, by .. and by a link', async () => {

@@ -1,6 +1,8 @@
 import { use, useEffect, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
+import { withoutPaths } from '@shared/attachedFiles';
+
 import { useReadOnlyHost, useDaemon } from '@/daemon';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
@@ -144,7 +146,7 @@ function ApprovalsRow({ row, sessionId }: { row: SessionApprovalRow; sessionId: 
   if (row.kind === 'card') return <View style={styles.row}><AnswerCard item={row.item} sessionId={sessionId} /></View>;
   const { item } = row;
   const closed = item.state === 'expired';
-  const summary = item.answerSummary ?? item.closed?.reason;
+  const summary = item.answerSummary ? withoutPaths(item.answerSummary) : item.closed?.reason;
   return (
     <RowTouch>
       <Pressable

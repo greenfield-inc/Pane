@@ -97,7 +97,7 @@ export function AddComment({ onOpen, children }: { onOpen: () => void; children:
   );
 }
 
-const openImages: OpenCommentImages = (item, list, at) => openImageViewer({ itemId: item.id, tabKey: list[at].tabKey, src: list[at].src, list });
+export const openCommentImages: OpenCommentImages = (item, list, at) => openImageViewer({ itemId: item.id, tabKey: list[at].tabKey, src: list[at].src, list });
 
 function You({ item, at, text, note }: { item: NotifyItem; at?: string; text: string; note?: string }) {
   const { words, files } = splitAttached(text);
@@ -106,7 +106,7 @@ function You({ item, at, text, note }: { item: NotifyItem; at?: string; text: st
       <div className="talk-box rounded-xl border border-border-primary bg-surface-secondary px-3.5 py-2">
         <Words name="You" at={at}>
           {words && <p className="whitespace-pre-wrap">{words}</p>}
-          <CommentFiles item={item} files={files} onOpen={openImages} />
+          <CommentFiles item={item} files={files} onOpen={openCommentImages} />
           {note && <p className="text-[13px] text-text-secondary">{note}</p>}
         </Words>
       </div>

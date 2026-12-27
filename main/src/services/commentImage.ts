@@ -1,6 +1,6 @@
 import fsp from 'fs/promises';
 import path from 'path';
-import { commentCarries } from '../../../shared/attachedFiles';
+import { personSent } from '../../../shared/attachedFiles';
 import type { CommentImageRead } from '../../../shared/types/approvalPage';
 import { NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem } from '../../../shared/types/notify';
 import { imageSize } from '../../../shared/utils/imageSize';
@@ -16,11 +16,11 @@ const SMALL_LIMIT_BYTES = 200 * 1024;
 const PIXEL_LIMIT = 50_000_000;
 
 /**
- * A picture the person sent with a comment on `item`, as a data URL, or why not. `folders` are where Pane keeps sent
- * files: the file must be in one of them once its links are followed, whatever path the comment gives.
+ * A picture the person sent with a comment or answer on `item`, as a data URL, or why not. `folders` are where Pane keeps sent
+ * files: the file must be in one of them once its links are followed, whatever path the text gives.
  */
 export async function readCommentImage(item: NotifyItem | undefined, file: string, folders: readonly string[], small = false, resize: ImageResizer = nativeImageResizer()): Promise<CommentImageRead> {
-  if (!item || !commentCarries(item, file)) return { kind: 'missing', message: 'That file was not sent with a comment on this approval.' };
+  if (!item || !personSent(item, file)) return { kind: 'missing', message: 'That file was not sent with a comment or answer on this approval.' };
   const name = path.basename(file);
   const type = TYPES.get(path.extname(file).toLowerCase());
   const notAnImage: CommentImageRead = { kind: 'missing', message: `${name} is not a picture Pane can show.` };

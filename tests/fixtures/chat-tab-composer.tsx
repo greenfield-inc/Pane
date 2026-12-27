@@ -14,7 +14,7 @@ import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
 import { setHostAccess } from '../../frontend/src/stores/readOnlyHostStore';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem } from '../../shared/types/notify';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabEvent, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
-import { wordsLine } from '../../shared/notifyTabLines';
+import { answerLine, wordsLine } from '../../shared/notifyTabLines';
 import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
@@ -310,12 +310,14 @@ if (approval) {
     shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,
   } });
 }
-// ?commented=1: your comment on an approval, with its files, as Pane typed it into this chat.
+// ?commented=1: your comment on an approval, with its files, as Pane typed it into this chat. ?commented=answer: your answer.
 if (params.has('commented')) {
   const files = '/home/mara/.pane/files/pane-1_1766850000000_ab12cd';
   const said = { id: 't1', at: Date.now(), state: 'delivered' as const, text: ['Like these two.', `${files}/one.png`, `${files}/brief.pdf`, `${files}/two.png`].join('\n') };
   const card: NotifyItem = { id: 'look', ui: 'approve', title: 'Which header?', source: { name: 'orchestrator', agent: 'Claude', panelId: 'composer' }, state: 'waiting', createdAt: Date.now(), takesComments: true, talk: [said] };
-  view.transcript!.messages.push({ id: 'user:pane:said', role: 'user', parts: [{ type: 'text', text: wordsLine(card, said).replace(/\p{Cc}+/gu, ' ') }] });
+  const answers = params.get('commented') === 'answer';
+  if (answers) Object.assign(card, { state: 'answered', talk: undefined, answerSummary: `Approved — "${said.text}"`, answeredBy: { by: 'you' } });
+  view.transcript!.messages.push({ id: 'user:pane:said', role: 'user', parts: [{ type: 'text', text: (answers ? answerLine(card) : wordsLine(card, said)).replace(/\p{Cc}+/gu, ' ') }] });
   useNotifyStore.setState({ snapshot: {
     settings: DEFAULT_NOTIFY_SETTINGS, items: [card], queue: [card.id], hidden: [], strip: null, stripSurface: null, pausedUntil: null,
     shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,

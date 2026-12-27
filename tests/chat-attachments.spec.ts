@@ -219,8 +219,8 @@ test('a sent picture opens in the viewer, with the others an arrow key away', as
   await expect(pictures(page).nth(3)).toBeFocused();
 });
 
-test('your comment on an approval shows its files as chips, and its pictures open in the viewer', async ({ page }) => {
-  await open(page, 'commented=1');
+for (const [words, query] of [['comment on', 'commented=1'], ['answer to', 'commented=answer']]) test(`your ${words} an approval shows its files as chips, and its pictures open in the viewer`, async ({ page }) => {
+  await open(page, query);
   const said = page.getByTestId('pane-approval-said');
   await expect(said).toContainText('Like these two.');
   await expect(said).not.toContainText('/home/mara');
