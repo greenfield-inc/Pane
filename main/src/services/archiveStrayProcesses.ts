@@ -1,5 +1,4 @@
 import { execFile } from 'child_process';
-import { createHash } from 'crypto';
 import { readdir, readlink, realpath } from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -295,51 +294,64 @@ public static class PaneStrayProcessCwd {
 }
 `;
 
-const WINDOWS_CWD_DLL = path.join(
-  os.tmpdir(),
-  `pane-stray-cwd-${createHash('sha256').update(WINDOWS_CWD_TYPE).digest('hex').slice(0, 20)}.dll`,
-);
-
 function windowsSnapshotScript(): string {
-  const dll64 = Buffer.from(WINDOWS_CWD_DLL, 'utf8').toString('base64');
   return [
     "$ErrorActionPreference = 'Stop'",
-    `$dll = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${dll64}'))`,
     '$canReadCwd = $false',
-    'if (Test-Path -LiteralPath $dll) { try { Add-Type -Path $dll -ErrorAction Stop; $canReadCwd = $true } catch {} }',
-    'if (-not $canReadCwd) {',
-    '  $tmp = "$dll.$PID.tmp.dll"',
-    '  try {',
-    "    Add-Type -OutputAssembly $tmp -TypeDefinition @'",
+    'try {',
+    "  Add-Type -TypeDefinition @'",
     WINDOWS_CWD_TYPE,
-    "'@",
-    '    Copy-Item -LiteralPath $tmp -Destination $dll -Force -ErrorAction SilentlyContinue',
-    '    Add-Type -Path $tmp -ErrorAction Stop',
-    '    $canReadCwd = $true',
-    '  } catch {}',
-    '}',
+    "'@ -ErrorAction Stop",
+    '  $canReadCwd = $true',
+    '} catch {}',
     '$sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId',
     '$rows = @(Get-CimInstance -Query "SELECT ProcessId,ParentProcessId,CreationDate,CommandLine FROM Win32_Process WHERE SessionId = $sessionId" | Where-Object { $_.CreationDate })',
     '$pids = @($rows | ForEach-Object { [int]$_.ProcessId })',
     '$cwds = @()',
-    'if ($canReadCwd -and $pids.Count -gt 0) { $cwds = @([PaneStrayProcessCwd]::ReadMany([int[]]$pids)) }',
+    'if ($canReadCwd -and $pids.Count -gt 0) { try { $cwds = @([PaneStrayProcessCwd]::ReadMany([int[]]$pids)) } catch { $canReadCwd = $false } }',
+    '$useBase64 = $true',
     'for ($i = 0; $i -lt $rows.Count; $i++) {',
     '  $row = $rows[$i]',
-    '  [long]$ticks = $row.CreationDate.ToUniversalTime().Ticks',
-    '  $born = ($ticks - ($ticks % [long]10)).ToString()',
+    "  $born = ''",
+    '  try {',
+    '    [long]$ticks = $row.CreationDate.ToUniversalTime().Ticks',
+    '    $born = ($ticks - ($ticks % [long]10)).ToString()',
+    '  } catch { $born = [string]$row.CreationDate }',
     "  $cwd = ''",
     '  if ($canReadCwd -and $i -lt $cwds.Count) { $cwd = [string]$cwds[$i] }',
-    '  $command64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$row.CommandLine))',
-    '  $cwd64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$cwd))',
-    '  "$($row.ProcessId)`t$($row.ParentProcessId)`t$born`t$cwd64`t$command64"',
+    '  if ($useBase64) {',
+    '    try {',
+    '      $command64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$row.CommandLine))',
+    '      $cwd64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$cwd))',
+    '      "$($row.ProcessId)`t$($row.ParentProcessId)`t$born`t$cwd64`t$command64"',
+    '    } catch { $useBase64 = $false }',
+    '  }',
+    '  if (-not $useBase64) {',
+    '    $safeCwd = ([string]$cwd) -replace "[\\t\\r\\n]", " "',
+    '    $safeCommand = ([string]$row.CommandLine) -replace "[\\t\\r\\n]", " "',
+    '    "PANE1`t$($row.ProcessId)`t$($row.ParentProcessId)`t$born`t$safeCwd`t$safeCommand"',
+    '  }',
     '}',
   ].join('\n');
 }
 
-function parseWindowsSnapshot(stdout: string): StrayProcessSnapshotRow[] {
+export function parseWindowsSnapshot(stdout: string): StrayProcessSnapshotRow[] {
   const rows: StrayProcessSnapshotRow[] = [];
   for (const line of stdout.split(/\r?\n/u)) {
     const parts = line.split('\t');
+    if (parts[0] === 'PANE1') {
+      if (parts.length < 6 || !/^\d+$/u.test(parts[1]) || !/^\d+$/u.test(parts[2])) continue;
+      const cwd = parts[4];
+      const command = parts.slice(5).join('\t').replace(/\s+/gu, ' ').trim();
+      rows.push({
+        pid: Number(parts[1]),
+        parentPid: Number(parts[2]),
+        started: parts[3],
+        command,
+        cwd: cwd || undefined,
+      });
+      continue;
+    }
     if (parts.length < 5 || !/^\d+$/u.test(parts[0]) || !/^\d+$/u.test(parts[1])) continue;
     const cwd = Buffer.from(parts[3], 'base64').toString('utf8');
     const command = Buffer.from(parts[4], 'base64').toString('utf8').replace(/\s+/gu, ' ').trim();
