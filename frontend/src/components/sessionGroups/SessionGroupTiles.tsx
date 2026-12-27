@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { LayoutGrid, MoreHorizontal, Plus, SquareDashed } from 'lucide-react';
+import { Cloud, LayoutGrid, MoreHorizontal, Plus, SquareDashed } from 'lucide-react';
 import type { SwitchGroupId } from '../../../../shared/constants/keyboardShortcuts';
 import type { SessionGroup } from '../../../../shared/types/sessionGroups';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
 import { moveSessionsToGroup } from '../../stores/groupMoveStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
+import { useOrganizationName, usePaneCloudStore } from '../../stores/paneCloudStore';
 import { useSessionGroupsStore } from '../../stores/sessionGroupsStore';
 import { carriesMachineSession, carriesSession, readDraggedMachineSessions, readDraggedSessionIds } from '../../utils/sessionDrag';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
@@ -32,6 +33,8 @@ export function SessionGroupTiles() {
   const creating = useSessionGroupsStore(state => state.creating);
   const { choose, openPage, setCreating, reorder } = useSessionGroupsStore.getState();
   const counts = useGroupCounts();
+  const cloud = usePaneCloudStore(state => state.cloud?.available === true);
+  const nameOf = useOrganizationName();
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const firstTile = groups.length > 0 ? { label: 'No group', Icon: SquareDashed } : { label: 'All', Icon: LayoutGrid };
@@ -95,6 +98,7 @@ export function SessionGroupTiles() {
               key={group.id} label={group.name} selected={chosen === group.id} testId={`session-group-tile-${group.id}`}
               keyId={GROUP_KEY_IDS[index]}
               waiting={counts.get(group.id)?.waiting}
+              savedTo={cloud && group.save?.to ? nameOf(group.save.to) : undefined}
               onClick={() => chosen === group.id ? openPage(group.id) : choose(group.id)}
               onMore={() => { choose(group.id); openPage(group.id); }}
               onDragStart={event => { event.dataTransfer.setData(GROUP_DRAG_MIME, group.id); event.dataTransfer.effectAllowed = 'move'; }}
@@ -131,6 +135,8 @@ interface TileProps {
   dropping: boolean;
   /** Cards waiting on you from its Sessions: their count, on the tile's corner. */
   waiting?: number;
+  /** The organization its Sessions are saved to: a cloud on the tile's other corner. */
+  savedTo?: string;
   testId?: string;
   children: React.ReactNode;
   onClick: () => void;
@@ -142,13 +148,13 @@ interface TileProps {
   onDrop: (event: DragEvent) => void;
 }
 
-function Tile({ label, keyId, selected, dropping, waiting = 0, testId, children, onClick, onMore, onDragStart, onDragOver, onDragLeave, onDrop }: TileProps) {
+function Tile({ label, keyId, selected, dropping, waiting = 0, savedTo, testId, children, onClick, onMore, onDragStart, onDragOver, onDragLeave, onDrop }: TileProps) {
   const keys = useHotkeyStore(state => keyId && state.hotkeys.get(keyId)?.keys);
   return (
     <div className={TILE_COLUMN} draggable={Boolean(onDragStart)} onDragStart={onDragStart} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop} data-testid={testId}>
       <div className="relative">
         <Tooltip content={keys ? <span className="flex items-center gap-2">{label}<Kbd>{formatKeyDisplay(keys)}</Kbd></span> : label} side="bottom">
-          <button type="button" role="tab" aria-selected={selected} aria-label={waiting > 0 ? `${label}, ${waiting} waiting on you` : label} onClick={onClick}
+          <button type="button" role="tab" aria-selected={selected} aria-label={[label, savedTo && `saved to ${savedTo}`, waiting > 0 && `${waiting} waiting on you`].filter(Boolean).join(', ')} onClick={onClick}
             data-chosen={selected || undefined}
             className={cn(TILE, dropping && 'ring-2 ring-inset ring-interactive')}>
             {children}
@@ -156,6 +162,7 @@ function Tile({ label, keyId, selected, dropping, waiting = 0, testId, children,
         </Tooltip>
         {/* As the Session rows' count looks (SessionApprovalsCount). It ends above the icon, so more digits grow over the tile's edge only. */}
         {waiting > 0 && <span aria-hidden="true" data-testid="session-group-waiting" className="pointer-events-none absolute -right-2 -top-2 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning">{waiting}</span>}
+        {savedTo && <span aria-hidden="true" data-testid="session-group-cloud" className="pointer-events-none absolute -bottom-1 -left-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-surface-primary text-text-secondary ring-1 ring-border-primary"><Cloud className="h-3 w-3" /></span>}
         {onMore && (
           <button type="button" aria-label={`Open ${label}`} onClick={onMore}
             className="absolute -bottom-1 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-surface-primary text-text-secondary opacity-0 shadow ring-1 ring-border-primary hover:text-text-primary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-interactive group-hover/tile:opacity-100">

@@ -38,7 +38,7 @@ function SaveQuestion({ question: { ask, what, answer } }: { question: Of<'save'
     <Modal isOpen onClose={() => answer(false)} className="max-w-[460px] p-6" showCloseButton={false} ariaLabel={title} initialFocusRef={cancel}>
       <h2 aria-hidden="true" className="text-[16px] font-semibold text-text-primary">{title}</h2>
       <p className={TEXT}>
-        Everyone in {to}, now or later, will be able to read {them}: the conversations, the workers’ too, the files, and Agent Farm’s record of each launch, which names this computer, your user name and folders. Agents in Sessions saved to {to} can search {them} too.
+        Everyone in {to}, now or later, will be able to read {them}: the conversations, the workers’ too, the files, and Agent Farm’s record of each launch, which names this computer, your user name, folders and the agent’s account email. Agents in Sessions saved to {to} can search {them} too.
       </p>
       <p className={TEXT}>
         {names.length > 0 && 'Everything said before is included. '}An older conversation resumed there is saved from its start.
@@ -49,7 +49,7 @@ function SaveQuestion({ question: { ask, what, answer } }: { question: Of<'save'
       {out.length === 1 && <p className={TEXT}>“{out[0].name}” stays out: {out[0].reason}.</p>}
       {out.length > 1 && <p className={TEXT}>These stay out:</p>}
       <Names label="Sessions that stay out" names={out.map(({ name, reason }) => `${name}: ${reason}`)} />
-      {what.is === 'rule' && <p className={TEXT}>It also counts for Sessions you start here later. Your other computers with Pane Cloud on ask you before they save theirs.</p>}
+      {what.is === 'rule' && <p className={TEXT}>It also counts for Sessions you start here later. Your other computers ask you before they save theirs.</p>}
       {what.is === 'start' && <p className={TEXT}>Your rules save {names.length === 1 ? 'it' : 'them'} from this computer. Nothing is sent before you say yes. To leave one out, choose Not now and move it to a group that isn’t saved.</p>}
       <div className="mt-5 flex justify-end gap-2">
         <Button ref={cancel} type="button" variant="ghost" onClick={() => answer(false)}>{what.is === 'start' ? 'Not now' : 'Cancel'}</Button>

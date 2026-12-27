@@ -10,7 +10,7 @@ export function NeverSaveToggle({ projectId }: { projectId: number }) {
   const cloud = usePaneCloudStore(state => state.cloud);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!cloud?.on) return null;
+  if (!cloud?.available) return null;
 
   const change = async (never: boolean) => {
     setBusy(true);

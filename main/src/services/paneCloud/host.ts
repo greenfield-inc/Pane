@@ -51,7 +51,6 @@ export function startPaneCloud(services: AppServices): PaneCloud | undefined {
   };
   const cloud = new PaneCloud({
     directory: getAppDirectory(),
-    on: () => configManager.getConfig().paneCloudEnabled === true,
     available: () => available,
     serviceAddress: () => configManager.getConfig().paneCloudService ?? '',
     agentFarm: args => paneAgentFarmProcess(getAppDirectory(), args, { profiles: profilesOn(), bundle }),
@@ -75,9 +74,8 @@ export function startPaneCloud(services: AppServices): PaneCloud | undefined {
   instance = cloud;
   manager.setPaneCloud({ markOf: id => cloud.markOf(id), neverSaves: paneId => cloud.neverSaves(projectOf(paneId)) });
   manager.on('changed', () => cloud.apply());
-  configManager.on('config-updated', () => cloud.sync());
   cloud.on('changed', (sessionIds: string[]) => manager.notifyPaneCloud(sessionIds));
-  cloud.sync();
+  cloud.start();
   return cloud;
 }
 

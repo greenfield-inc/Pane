@@ -19,7 +19,7 @@ function previewOf(name: string, icon: SessionGroupIconInput | undefined, color:
 /** New under the tiles: a name, and optionally an icon and what it's for. Creating opens the group's page. */
 export function NewGroupDialog({ onClose }: { onClose: () => void }) {
   const groups = useSessionGroupsStore(state => state.groups);
-  const cloudOn = usePaneCloudStore(state => state.cloud?.on);
+  const cloudAvailable = usePaneCloudStore(state => state.cloud?.available);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [icon, setIcon] = useState<SessionGroupIconInput>();
@@ -67,7 +67,7 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
                 className="mt-1 h-5 w-full bg-transparent text-[14px] text-text-secondary placeholder:text-text-muted focus:outline-none" />}
           </div>
         </div>
-        {cloudOn && <p className="px-[22px] pt-4 text-[13px] text-text-tertiary">Its Sessions aren’t saved to Pane Cloud. You can turn that on from the group’s page.</p>}
+        {cloudAvailable && <p className="px-[22px] pt-4 text-[13px] text-text-tertiary">Its Sessions aren’t saved to Pane Cloud. You can turn that on from the group’s page.</p>}
         <div className="flex justify-end gap-2 px-4 pb-4 pt-5">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" disabled={!name.trim() || Boolean(taken)} loading={busy} loadingText="Creating…">Create group</Button>

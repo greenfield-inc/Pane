@@ -28,21 +28,21 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-interface World { on: boolean; address: string; sessions: CloudSession[]; tabs: CloudTab[]; alive: boolean }
+interface World { address: string; sessions: CloudSession[]; tabs: CloudTab[]; alive: boolean }
 
 const work: SessionGroup = { id: 'work', name: 'Work', icon: { kind: 'letter', letter: 'W' }, color: '#4b8467', position: 0, updatedAt: 1 };
 const names = [{ key: 'acme', name: 'Acme' }, { key: 'globex', name: 'Globex' }];
 const maya = { id: 'person-1', login: 'maya-example', organizations: names.map(({ key }) => key) };
 
-function setup(options: { on?: boolean; available?: boolean; remote?: () => Promise<boolean | undefined>; registry?: string } = {}) {
-  const world: World = { on: options.on ?? true, address: 'http://127.0.0.1:1', sessions: [], tabs: [], alive: false };
+function setup(options: { unused?: boolean; available?: boolean; remote?: () => Promise<boolean | undefined>; registry?: string } = {}) {
+  const world: World = { address: 'http://127.0.0.1:1', sessions: [], tabs: [], alive: false };
   const groups = new SessionGroupStore(path.join(root, 'session-groups.json'));
   if (!existsSync(path.join(root, 'session-groups.json'))) groups.apply([work]);
   mkdirSync(path.join(root, 'agent-farm'), { recursive: true });
   const registry = options.registry ?? 'http://127.0.0.1:1';
   const signIn = (token = 'made-up') => writeFileSync(path.join(root, 'agent-farm', 'history-sign-in.json'), JSON.stringify({ registry, token }));
   // As the last run left it: signed in, and remembering only who that is.
-  if (options.on !== false) {
+  if (!options.unused) {
     signIn();
     const hash = createHash('sha256').update(JSON.stringify([{ registry, token: 'made-up' }, world.address])).digest('hex');
     writeFileSync(path.join(root, 'pane-cloud.json'), JSON.stringify({ version: 1, neverProjects: [], sessions: {}, deleted: [], signIn: hash, account: maya, names }));
@@ -57,13 +57,13 @@ function setup(options: { on?: boolean; available?: boolean; remote?: () => Prom
     process.stdin.resume().once('end', () => process.exit());
     setInterval(() => { try { for (const s of JSON.parse(fs.readFileSync(file, 'utf8')).sessions) console.log(JSON.stringify({ session: s.id, organization: s.organization, state: 'saved' })); } catch {} }, 20);`);
   const deps: PaneCloudDeps = {
-    directory: root, on: () => world.on, available: () => options.available ?? true, serviceAddress: () => world.address,
+    directory: root, available: () => options.available ?? true, serviceAddress: () => world.address,
     agentFarm: args => ({ executable: process.execPath, args: [program, ...args], env: { PATH: process.env.PATH } }),
     groups, sessions: () => world.sessions, tabs: () => world.tabs,
     project: id => [clinic, shop].find(project => project.id === id),
     remoteNever: options.remote ?? (async () => undefined), running: async () => world.alive, computer: 'maya-laptop',
   };
-  const start = () => { const cloud = new PaneCloud(deps); running.push(cloud); cloud.sync(); return cloud; };
+  const start = () => { const cloud = new PaneCloud(deps); running.push(cloud); cloud.start(); return cloud; };
   const file = path.join(root, 'agent-farm', 'session-history.json');
   // SAFETY: PaneCloud wrote the file with writeHistory, as HistoryEntry items.
   const listed = (): HistoryEntry[] => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).sessions : [];
@@ -140,7 +140,7 @@ describe('what is saved', () => {
     const later = new Date(Date.now() + 1_000).toISOString();
     world.sessions = [session('a', { groupId: undefined }), session('new', { groupId: undefined, startedAt: later }), session('odd', { groupId: id, startedAt: later })];
     cloud.apply();
-    expect([ids(), cloud.state().ask, ...world.sessions.map(one => cloud.markOf(one.id))]).toEqual([[], undefined, undefined, undefined, undefined]);
+    expect([ids(), cloud.state().asks, ...world.sessions.map(one => cloud.markOf(one.id))]).toEqual([[], [], undefined, undefined, undefined]);
     expect(refusal(() => cloud.change({ kind: 'rule', group: id, to: 'acme' }))).toMatchObject({ code: 'ERR_GROUP_NOT_FOUND' });
   });
 
@@ -258,7 +258,7 @@ describe('what is saved', () => {
     expect(refusal(() => cloud.change({ kind: 'rule', group: 'work', to: 'acme' }))).toMatchObject({ ask: { sessions: [{ id: 'b' }], out } });
     // The question about a rule from another computer says it too.
     groups.setSaveRule('work', 'acme');
-    expect(cloud.state().ask).toMatchObject({ sessions: [{ id: 'b' }], out, fresh: true });
+    expect(cloud.state().asks?.[0]).toMatchObject({ sessions: [{ id: 'b' }], out, fresh: true });
     cloud.change({ kind: 'answer', organization: 'acme', sessions: ['b'], yes: true });
     expect(ids()).toEqual(['b']);
   });
@@ -507,39 +507,48 @@ describe('the person’s yes', () => {
     expect(ids()).toEqual(['a']);
   });
 
-  it('ends every yes when the switch goes on again, also after a restart, and when signing out', async () => {
-    const { world, start, ids } = setup();
-    world.sessions = [session('a')];
+  it('ends every yes in a group turned off and on again, here or on another computer, also after a restart, and when signing out', async () => {
+    const { world, groups, start, ids } = setup();
+    const other = groups.create({ name: 'Other' });
+    world.sessions = [session('a'), session('b', { groupId: other.id })];
     let cloud = start();
     agree(cloud, { kind: 'rule', group: 'work', to: 'acme' });
-    world.on = false;
-    cloud.sync();
-    world.on = true;
-    cloud.sync();
+    agree(cloud, { kind: 'rule', group: other.id, to: 'acme' });
+    expect(cloud.state().agreed).toEqual(['work', other.id]);
+    cloud.change({ kind: 'rule', group: 'work', to: null });
+    expect(ids()).toEqual(['b']);
+    expect(refusal(() => cloud.change({ kind: 'rule', group: 'work', to: 'acme' }))).toMatchObject({ ask: { sessions: [{ id: 'a' }] } });
+    agree(cloud, { kind: 'rule', group: 'work', to: 'acme' });
+    expect(ids().sort()).toEqual(['a', 'b']);
     cloud.stop();
-    // Nothing else changed, and the yes is gone from the file too.
+    // Another computer turned it off and on while Pane was closed here: only the time of the rule tells.
+    groups.setSaveRule('work', null);
+    groups.setSaveRule('work', 'acme');
     cloud = start();
-    expect(ids()).toEqual([]);
-    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['a'], yes: true });
-    expect(ids()).toEqual(['a']);
-    world.on = false;
-    cloud.sync();
-    // What came and went meanwhile is in its activity.
-    world.sessions = [session('a'), session('chart', { past: [clinic] }), session('while-off')];
-    world.on = true;
-    cloud.sync();
-    expect(ids()).toEqual([]);
-    expect(cloud.state().ask).toMatchObject({ sessions: [{ id: 'a' }, { id: 'chart' }, { id: 'while-off' }], fresh: true });
-    cloud.stop();
-    const again = start();
+    expect([ids(), cloud.state().agreed]).toEqual([['b'], [other.id]]);
     world.sessions = [...world.sessions, session('new', { startedAt: later() })];
-    again.apply();
-    // Nor does the yes to the group's rule count for one started now.
+    cloud.apply();
+    expect(ids()).toEqual(['b']);
+    expect(cloud.state().asks).toMatchObject([{ sessions: [{ id: 'a' }, { id: 'new' }], fresh: true }]);
+    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['a', 'new'], yes: true });
+    // Saying yes to that rule here leaves it, and the yes on the other computer, as they are.
+    const { save } = groups.get('work');
+    agree(cloud, { kind: 'rule', group: 'work', to: 'acme' });
+    expect([groups.get('work').save, cloud.state().agreed]).toEqual([save, ['work', other.id]]);
+    expect(ids()).toHaveLength(3);
+    await cloud.signOut();
     expect(ids()).toEqual([]);
-    again.change({ kind: 'answer', organization: 'acme', sessions: ['a', 'chart', 'while-off', 'new'], yes: true });
-    expect(ids()).toHaveLength(4);
-    await again.signOut();
-    expect(ids()).toEqual([]);
+  });
+
+  it('keeps what is still to be asked about each organization apart', () => {
+    const { world, groups, start } = setup();
+    const other = groups.create({ name: 'Other' });
+    world.sessions = [session('a'), session('b', { groupId: other.id })];
+    const cloud = start();
+    groups.setSaveRule('work', 'acme');
+    groups.setSaveRule(other.id, 'globex');
+    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['a'], yes: false });
+    expect(cloud.state().asks).toMatchObject([{ organization: 'acme', sessions: [{ id: 'a' }], fresh: false }, { organization: 'globex', sessions: [{ id: 'b' }], fresh: true }]);
   });
 
   it('ends with the group: one deleted here that another computer brings back sends nothing before a new yes', () => {
@@ -555,7 +564,7 @@ describe('the person’s yes', () => {
     world.sessions = [...world.sessions, session('new', { startedAt: later() })];
     cloud.apply();
     expect(ids()).toEqual([]);
-    expect(cloud.state().ask?.sessions.map(({ id }) => id)).toEqual(['a', 'new']);
+    expect(cloud.state().asks?.[0]?.sessions.map(({ id }) => id)).toEqual(['a', 'new']);
   });
 
   it('counts archived Sessions in the question, and restoring one never starts saving it', () => {
@@ -605,7 +614,7 @@ describe('a Session from another computer', () => {
     expect(cloud.markOf('older')).toMatchObject({ state: 'off', reason: expect.stringContaining('couldn’t say') });
   });
 
-  it('takes along whether it may be saved, also from a third computer, with the switch off, and what is held back', async () => {
+  it('takes along whether it may be saved, also from a third computer, and what is held back', async () => {
     let never: boolean | undefined;
     const { world, start } = setup({ remote: async () => never });
     const far = { paneId: 'far', panelIds: [], computer: 'mini' };
@@ -614,8 +623,6 @@ describe('a Session from another computer', () => {
     const cloud = start();
     cloud.change({ kind: 'project', projectId: clinic.id, never: true });
     world.sessions = [session('a'), ...world.sessions.slice(1)];
-    world.on = false;
-    cloud.sync();
     expect(await cloud.arrival('a')).toEqual({ may: 'never' });
     expect(await cloud.arrival('b')).toEqual({ may: 'unknown' });
     never = false;
@@ -821,29 +828,44 @@ describe('who is signed in', () => {
   }, 12_000);
 });
 
-describe('the switch and the sender', () => {
-  it('leaves no trace while off, and takes its file away when turned off', async () => {
-    const { world, start, signIn, file, runs } = setup({ on: false, registry: await serve(() => ({ status: 200, body: me() })) });
+describe('starting and the sender', () => {
+  it('leaves no trace until it is used, then goes on after a restart', async () => {
+    const { world, groups, start, signIn, file, runs } = setup({ unused: true, registry: await serve(() => ({ status: 200, body: me() })) });
+    const memory = path.join(root, 'pane-cloud.json');
     world.sessions = [session('a')];
     world.tabs = [tab('lead', 'a-own')];
-    const cloud = start();
-    expect([existsSync(file), existsSync(path.join(root, 'pane-cloud.json')), runs()]).toEqual([false, false, []]);
-    expect(() => agree(cloud, { kind: 'rule', group: 'work', to: 'acme' })).toThrow(/off/);
-    world.on = true;
-    cloud.sync();
+    let cloud = start();
+    groups.create({ name: 'Storefront' });
+    expect([existsSync(file), existsSync(memory), runs()]).toEqual([false, false, []]);
+    // What signing in starts with.
+    cloud.startSignIn();
+    expect(existsSync(memory)).toBe(true);
+    await until(() => cloud.state().signIn === undefined);
     signIn();
     await cloud.readAccount();
     agree(cloud, { kind: 'rule', group: 'work', to: 'acme' });
     await until(() => cloud.markOf('a')?.state === 'saved');
-    world.on = false;
-    cloud.sync();
-    expect(existsSync(file)).toBe(false);
-    expect(cloud.markOf('a')).toBeUndefined();
+    cloud.stop();
+    cloud = start();
+    await until(() => cloud.markOf('a')?.state === 'saved');
+  }, 12_000);
+
+  it('a rule from another computer starts it, and nothing is sent', () => {
+    const { world, groups, start, ids, runs } = setup({ unused: true });
+    world.sessions = [session('a')];
+    const cloud = start();
+    groups.setSaveRule('work', 'acme');
+    expect([ids(), runs(), cloud.markOf('a')?.state]).toEqual([[], [], 'waiting']);
   });
 
-  it('stays off with an Agent Farm that cannot save', () => {
-    const { start } = setup({ available: false });
-    expect(start().state()).toMatchObject({ on: false, available: false });
+  it('stays off with an Agent Farm that cannot save, and takes away the file one that could left', () => {
+    const { groups, file, start } = setup({ available: false });
+    writeFileSync(file, '{"sessions":[]}');
+    groups.setSaveRule('work', 'acme');
+    const cloud = start();
+    expect(cloud.state()).toMatchObject({ available: false });
+    expect(existsSync(file)).toBe(false);
+    expect(refusal(() => cloud.change({ kind: 'rule', group: 'work', to: 'acme' }))).toMatchObject({ code: 'ERR_PANE_CLOUD_OFF' });
   });
 
   it('starts one sender again when it ends, and goes on after a restart', async () => {

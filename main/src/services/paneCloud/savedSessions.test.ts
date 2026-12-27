@@ -10,7 +10,7 @@ interface Answer { status: number; body: string; retryAfter?: number }
 let answer: Answer;
 let asked: Array<{ method?: string; url?: string; authorization?: string; body: string }>;
 let organizations: string[];
-let on: boolean;
+let available: boolean;
 /** Whether the service says who is signed in. */
 let known: boolean;
 let reader: SavedSessionReader;
@@ -18,7 +18,7 @@ let reader: SavedSessionReader;
 beforeEach(async () => {
   asked = [];
   organizations = ['acme'];
-  on = true;
+  available = true;
   known = true;
   server = http.createServer((request, response) => {
     let body = '';
@@ -30,7 +30,7 @@ beforeEach(async () => {
   await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
   // SAFETY: a server listening on a port has an AddressInfo.
   const { port } = server.address() as AddressInfo;
-  const state = (): PaneCloudState => ({ on, available: true, signedIn: { id: 'person-1', login: 'maya-example', organizations }, names: [{ key: 'acme', name: 'Acme' }], neverProjects: [] });
+  const state = (): PaneCloudState => ({ available, agreed: [], signedIn: { id: 'person-1', login: 'maya-example', organizations }, names: [{ key: 'acme', name: 'Acme' }], neverProjects: [] });
   reader = new SavedSessionReader({ signIn: { registry: `http://127.0.0.1:${port}`, token: 'made-up' }, state, readAccount: async () => known });
 });
 afterEach(() => { vi.restoreAllMocks(); server.closeAllConnections(); server.close(); });
@@ -48,7 +48,7 @@ describe('reading what an organization saved', () => {
   });
 
   it('asks nothing while the switch is off', async () => {
-    on = false;
+    available = false;
     expect(await code(reader.search({ organization: 'acme', q: 'refund' }))).toBe('ERR_PANE_CLOUD_OFF');
     expect(asked).toEqual([]);
   });

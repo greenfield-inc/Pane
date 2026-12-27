@@ -29,8 +29,8 @@ export function toggleCloud(organization: string): void {
   navigation.navigateToCloud(organization, { returnPaneId: useSessionStore.getState().activeSessionId });
 }
 
-/** Pane Cloud is on, and this window shows this computer, whose sign-in the pages read with. */
+/** Pane can save here, and this window shows this computer, whose sign-in the pages read with. */
 export function useCloudHere(): boolean {
   const here = useConfigStore(state => !state.config || getActiveRemoteHostId(state.config.remoteDaemon) === null);
-  return usePaneCloudStore(state => state.cloud?.on === true) && here;
+  return usePaneCloudStore(state => state.cloud?.available === true) && here;
 }

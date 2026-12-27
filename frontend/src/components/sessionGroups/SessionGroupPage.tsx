@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, KeyRound, MoreHorizontal, Pencil, Plus, SmilePlus, Trash2 } from 'lucide-react';
+import { ChevronRight, Cloud, KeyRound, MoreHorizontal, Pencil, Plus, SmilePlus, Trash2 } from 'lucide-react';
 import type { SessionGroup } from '../../../../shared/types/sessionGroups';
 import { usePaneSecrets } from '../../hooks/usePaneSecrets';
+import { offerToDelete, stoppedBy, useOrganizationName, usePaneCloudStore } from '../../stores/paneCloudStore';
 import { useCoveredMainArea, useLeaveMainAreaPage } from '../../hooks/useMainAreaPage';
 import { groupNameTaken, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
 import { isImeComposing } from '../../utils/ime';
@@ -13,11 +14,10 @@ import { Button } from '../ui/Button';
 import { Dropdown } from '../ui/Dropdown';
 import { Modal } from '../ui/Modal';
 import { useAutosave } from './groupEdits';
+import { cloudSummary, GroupCloud } from './GroupCloud';
 import { GroupIcon } from './GroupIcon';
 import { GroupSecrets } from './GroupSecrets';
 import { IconPicker } from './IconPicker';
-import { offerToDelete, stoppedBy, usePaneCloudStore } from '../../stores/paneCloudStore';
-import { SaveRuleMenu } from '../paneCloud/SaveRuleMenu';
 import { useGroupCounts, useListedSessions } from './useGroupCounts';
 
 // The editor is loaded only when a group's page opens.
@@ -63,15 +63,16 @@ function GroupPage({ group }: { group: SessionGroup }) {
   const [name, setName] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const cloudOn = usePaneCloudStore(state => state.cloud?.on === true);
+  const cloud = usePaneCloudStore(state => state.cloud?.available ? state.cloud : null);
+  const nameOf = useOrganizationName();
   const asking = usePaneCloudStore(state => state.question !== null);
-  const listed = useListedSessions();
-  const [ruleOpen, setRuleOpen] = useState(false);
+  const ofThisGroup = useListedSessions().filter(({ session }) => session.groupId === group.id);
+  const listed = ofThisGroup.filter(({ session }) => !session.archived);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [iconButton, setIconButton] = useState<HTMLButtonElement | null>(null);
   const secrets = usePaneSecrets();
-  const [beside, setBeside] = useState<'secrets' | null>(null);
+  const [beside, setBeside] = useState<'cloud' | 'secrets' | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const nameBefore = useRef(group.name);
@@ -90,9 +91,10 @@ function GroupPage({ group }: { group: SessionGroup }) {
   }, [saved, unsaved]);
 
   const close = () => openPage(null);
+  const to = group.save?.to ?? null;
   const closeBeside = () => { setBeside(null); pageRef.current?.focus({ preventScroll: true }); };
   const ofGroup = secrets.overview && secretsOfGroup(secrets.overview, group.id);
-  useLeaveMainAreaPage({ onClose: close, escapeBlocked: picking || menuOpen || ruleOpen || asking || deleting });
+  useLeaveMainAreaPage({ onClose: close, escapeBlocked: picking || menuOpen || asking || deleting });
   useEffect(() => {
     // With instructions to read, the page itself takes focus, so Esc reaches it.
     if (typed.current) pageRef.current?.focus({ preventScroll: true });
@@ -105,7 +107,7 @@ function GroupPage({ group }: { group: SessionGroup }) {
   const startSession = () => { choose(group.id); close(); requestOpenNewSession(); };
   const deleteGroup = () => {
     setDeleteError(null);
-    const stopped = stoppedBy(listed.filter(({ session }) => session.groupId === group.id), null);
+    const stopped = stoppedBy(ofThisGroup, null);
     remove(group.id).then(() => offerToDelete(stopped)).catch(cause => setDeleteError(ipcErrorMessage(cause, 'The group was not deleted.')));
   };
 
@@ -151,13 +153,13 @@ function GroupPage({ group }: { group: SessionGroup }) {
           className="mt-1 block w-full bg-transparent text-[16px] text-text-secondary placeholder:text-text-tertiary focus:outline-none" />
         <p className="mt-3.5 flex items-center gap-4 text-[14px] text-text-tertiary">
           {counts.sessions ? plural(counts.sessions) : 'No Sessions yet'}
-          {cloudOn && <SaveRuleMenu group={group} to={group.save?.to ?? null} className="-mx-1.5" onOpenChange={setRuleOpen} />}
           {counts.waiting > 0 && <span className="flex items-center gap-2"><span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-status-warning" />{counts.waiting} waiting on you</span>}
         </p>
         {error && <p role="alert" className="mt-3 text-[14px] text-status-error">{error}</p>}
-        {ofGroup && (
+        {(cloud || ofGroup) && (
           <div className="mt-6">
-            <SummaryRow icon={KeyRound} label="Secrets" summary={secretsSummary(ofGroup.own.length, ofGroup.shared.length)} open={beside === 'secrets'} onToggle={() => setBeside(beside === 'secrets' ? null : 'secrets')} />
+            {cloud && <SummaryRow icon={Cloud} label="Pane Cloud" summary={cloudSummary(to, to ? nameOf(to) : '', cloud, listed)} open={beside === 'cloud'} onToggle={() => setBeside(beside === 'cloud' ? null : 'cloud')} />}
+            {ofGroup && <SummaryRow icon={KeyRound} label="Secrets" summary={secretsSummary(ofGroup.own.length, ofGroup.shared.length)} open={beside === 'secrets'} onToggle={() => setBeside(beside === 'secrets' ? null : 'secrets')} />}
           </div>
         )}
         <div className="mb-4 mt-9 flex items-baseline gap-2.5">
@@ -170,6 +172,7 @@ function GroupPage({ group }: { group: SessionGroup }) {
         </Suspense>
       </div>
       </div>
+      {beside === 'cloud' && cloud && <GroupCloud group={group} cloud={cloud} sessions={listed} onClose={closeBeside} onLeave={close} />}
       {beside === 'secrets' && <GroupSecrets group={group} overview={secrets.overview} error={secrets.error} run={secrets.run} onClose={closeBeside} />}
       {picking && iconButton && <IconPicker group={group} anchor={iconButton} side="right" onChange={save} onClose={() => setPicking(false)} />}
       <Modal isOpen={deleting} onClose={() => setDeleting(false)} className="max-w-[420px] p-6" showCloseButton={false} ariaLabel={`Delete ${group.name}?`}>
