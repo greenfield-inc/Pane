@@ -28,6 +28,11 @@ describe('getWSLShellSpawn', () => {
 });
 
 describe('validateWSLAvailable', () => {
+  it('names the missing WSL executable and keeps the Windows error', async () => {
+    const problem = await validateWSLAvailable('Ubuntu', async () => { throw new Error('ENOENT'); });
+    expect(problem).toMatch(/wsl\.exe.*ENOENT/);
+  });
+
   function fakeWsl(listOutput: Buffer) {
     return async (args: string[]) => (args[0] === '-l' ? listOutput : Buffer.alloc(0));
   }

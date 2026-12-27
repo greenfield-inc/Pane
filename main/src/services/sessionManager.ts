@@ -1648,6 +1648,7 @@ export class SessionManager extends EventEmitter {
       if (dbSession.is_hidden && !owner) continue;
 
       const worktreePath = dbSession.worktree_path;
+      const wslContext = this.getProjectContext(sessionId)?.commandRunner.wslContext;
       const panels = this.db.getPanelsForSession(sessionId);
       console.log(`[SessionManager] Session ${sessionId} has ${panels.length} panel(s): ${panels.map(p => `${p.id} (${p.type})`).join(', ')}`);
       let resumedPanelCount = 0;
@@ -1675,7 +1676,7 @@ export class SessionManager extends EventEmitter {
         const reloadedPanel = panelManager.getPanel(panel.id) ?? this.db.getPanel(panel.id);
         if (reloadedPanel && !pausedMarkOf(reloadedPanel)) {
           try {
-            await terminalPanelManager.initializeTerminal(reloadedPanel, worktreePath);
+            await terminalPanelManager.initializeTerminal(reloadedPanel, worktreePath, wslContext);
             console.log(`[SessionManager] Resumed terminal panel ${panel.id} via launch-time ${agentType} resolver`);
             resumedPanelCount++;
           } catch (error) {
