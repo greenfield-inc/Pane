@@ -27,7 +27,9 @@ its question and `why`, adds its `files` as links, and turns an `ask` with no
 `suggestions` into an `options` card with the question's `options` as choices;
 other JSON shows one `summary`, `step` or `title` line, or none. On `--update`
 the new context is read the same way, but the card keeps its `ui`, and its
-choices and links unless the update passes them. Prose stays as written, even
+choices and links unless the update passes them (`--choices`, `--questions`, `--links`), and its Explainer page
+unless the context names one in `summary`. A context with a `summary` page and no words for
+the person keeps the card's text. Prose stays as written, even
 when it starts with `[` or `{`. A card shows up to 6 links; when a status file's `files` add more, the context's
 last line names the rest (`More links: …`). Any card also
 takes up to 6 `links` (`--links`), related files and pages shown as chips:
@@ -777,12 +779,16 @@ new version's `--asked` and adds a warning to the result quoting them. The
 reader of a reply still has to pass `--asked`, and the refusal quotes the reply
 so nothing is hidden. It replaces whichever of
 `--title`, `--context`, `--choices`, `--questions`
-and `--links` it passes. A reworded choice carries `"was"`, its old label.
+and `--links` it passes. To add or replace the Explainer page, pass
+`--context '{"needs_you":{"summary":"/abs/page.html"}}'`, with `why` to change the text
+too; after editing the page's file, pass the same path again and open screens read it again. A reworded choice carries `"was"`, its old label.
 `--update` then waits for the answer like any notify call (`waiting` and
 `unavailable` work the same). It never adds a second approval.
 
 **Versions.** Each `--update` saves a new version on the same item: the
-question asked, What changed, who changed it and when. An item keeps at most 10
+question asked, What changed, who changed it and when. "See what changed" lists the Explainer as added or
+replaced when its path changed. For the same path it lists nothing, since Pane keeps no copy to compare:
+name the change in `--what-changed`. An earlier version's page isn't kept. An item keeps at most 10
 versions; older ones fold into the oldest. They live in the item's saved JSON,
 so older items simply have none.
 

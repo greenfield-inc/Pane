@@ -58,6 +58,14 @@ describe('approvalRounds', () => {
     expect(round.changes).toEqual([{ kind: 'Added', of: 'question', label: 'Zero?' }]);
   });
 
+  it('names an Explainer page the update brought, and nothing on a card saved before Pane noted it', () => {
+    const same = { ...card, versions: [{ ...card.versions![0], choices: card.choices, links: card.links }], summaryPage: '/w/page.html' };
+    expect(approvalRounds(same)[0].changes).toEqual([]);
+    const [round] = approvalRounds({ ...same, revision: { ...card.revision!, explainer: 'Replaced' } });
+    expect(round.changes).toEqual([{ kind: 'Replaced', of: 'file', label: 'Explainer' }]);
+    expect(round.summary).toBe('Changed 1 file');
+  });
+
   it('compares no versions across the ones that folded away, and says nothing changed when nothing did', () => {
     const [folded] = approvalRounds({ ...card, version: 5 });
     expect(folded.changes).toEqual([]);
