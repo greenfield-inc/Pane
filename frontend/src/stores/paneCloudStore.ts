@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { type PaneCloudAsk, type PaneCloudChange, type PaneCloudState } from '../../../shared/types/paneCloud';
+import { organizationName, type PaneCloudAsk, type PaneCloudChange, type PaneCloudState } from '../../../shared/types/paneCloud';
 import type { SessionGroup } from '../../../shared/types/sessionGroups';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { AskToSave, refusalError } from '../utils/askToSave';
@@ -15,7 +15,7 @@ export type PaneCloudQuestion =
   | { kind: 'stopped'; sessions: StoppedSession[] };
 
 /** What starts the saving, for the dialog's words. */
-export type SaveAction = { is: 'move' } | { is: 'delete-group'; group: string } | { is: 'rule'; group: string | null } | { is: 'project' } | { is: 'start' };
+export type SaveAction = { is: 'move' } | { is: 'rule'; group: string } | { is: 'project' } | { is: 'start' };
 
 interface PaneCloudStore {
   /** Null until read, and on a computer whose Pane has no Pane Cloud. */
@@ -53,9 +53,9 @@ export async function askingFirst(change: (yes: PaneCloudAsk[]) => Promise<void>
   }
 }
 
-/** Sets where a group's Sessions (null: those in no group) are saved, asking first. False when the person said no. */
-export const setSaveRule = (group: { id: string; name: string } | null, to: string | null): Promise<boolean> =>
-  askingFirst(async yes => { await changeCloud({ kind: 'rule', group: group?.id ?? null, to }, yes); }, { is: 'rule', group: group?.name ?? null });
+/** Sets where a group's Sessions are saved, asking first. False when the person said no. */
+export const setSaveRule = (group: { id: string; name: string }, to: string | null): Promise<boolean> =>
+  askingFirst(async yes => { await changeCloud({ kind: 'rule', group: group.id, to }, yes); }, { is: 'rule', group: group.name });
 
 export function askToSave(ask: PaneCloudAsk, what: SaveAction): Promise<boolean> {
   return new Promise(resolve => {
@@ -88,8 +88,7 @@ export function stoppedBy(sessions: ReadonlyArray<{ session: Pick<OrchestrationS
 
 /** Of `sessions`, those that moving to `groupId` (null: to no group) stops saving where they are saved now. */
 export function stoppedByMove(sessions: Parameters<typeof stoppedBy>[0], groupId: string | null): StoppedSession[] {
-  const to = groupId === null ? usePaneCloudStore.getState().cloud?.noGroup : useSessionGroupsStore.getState().groups.find(group => group.id === groupId)?.save?.to;
-  return stoppedBy(sessions, to ?? null);
+  return stoppedBy(sessions, useSessionGroupsStore.getState().groups.find(group => group.id === groupId)?.save?.to ?? null);
 }
 
 export async function cloudAnswer<Data>(request: Promise<IPCResponse<Data>> | undefined): Promise<Data> {
@@ -100,7 +99,13 @@ export async function cloudAnswer<Data>(request: Promise<IPCResponse<Data>> | un
 
 export const changeCloud = (change: PaneCloudChange, yes?: PaneCloudAsk[]): Promise<string[]> => cloudAnswer(window.electronAPI?.paneCloud?.change(change, yes));
 
-/** Where Sessions in this group (null: in none) are saved; null too while Pane Cloud is off. */
+/** An organization's name by its key, for anything on screen. */
+export function useOrganizationName(): (key: string) => string {
+  const names = usePaneCloudStore(state => state.cloud?.names);
+  return key => organizationName(names, key);
+}
+
+/** Where Sessions in this group are saved; null while Pane Cloud is off. */
 export function useSavedTo(groups: readonly SessionGroup[], groupId: string | null): string | null {
-  return usePaneCloudStore(state => !state.cloud?.on ? null : groupId === null ? state.cloud.noGroup : groups.find(group => group.id === groupId)?.save?.to ?? null);
+  return usePaneCloudStore(state => state.cloud?.on ? groups.find(group => group.id === groupId)?.save?.to ?? null : null);
 }

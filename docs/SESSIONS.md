@@ -1460,18 +1460,22 @@ Advanced**, shows only when Pane's Agent Farm can send Sessions
 nothing about it.
 
 **Sign in** under **Settings › Privacy › Pane Cloud**: enter the service's
-address, then the code Pane shows on GitHub. Sign-in is per computer.
+address, then the code Pane shows on GitHub. Sign-in is per computer. Pane
+remembers who that is and their organizations, so both still show while the service
+can't be reached. An organization is known by a key that never changes; Pane shows
+only its name, or "an organization" where this computer never heard it.
 
-**Rules.** Each group's page says **Not saved** or **Saved to Acme**; click it to
-change it. A group's rule wins for the whole Session, whatever projects it
-touches. Sessions in no group follow the default in Settings, which starts as
-**Not saved**, and a new group starts with it. Rules sync to your other computers
-with the groups; a computer saves its Sessions once it is signed in and has the
-switch on.
+**Rules.** Pane Cloud is turned on group by group. Each group's page says **Not
+saved**, as every new group starts, or **Saved to Acme**; click it to change it. A
+group's rule counts for the whole Session, whatever projects it touches. A Session in
+no group is never saved. Rules sync to your other computers with the groups; a
+computer saves its Sessions once it is signed in and has the switch on.
 
 **Pane says so first.** Setting a rule that saves, or moving a Session so that it
-starts being saved, asks you first and lists the Sessions. All of a Session is
-saved, its past included. Archived Sessions count: they are listed, and are saved
+starts being saved, asks you first and lists the Sessions. Everyone in the
+organization can read them, people who join later too. A group's question also names
+its Sessions that stay out, and why. Nobody is asked about an organization the service
+hasn't said they are in. All of a Session is saved, its past included. Archived Sessions count: they are listed, and are saved
 once restored. There is one question per organization. If the list or the
 organization changed while it was open, nothing changes and Pane asks again. Moving a Session out stops saving at once; what was saved stays, and
 Pane offers to delete it for everyone.
@@ -1485,15 +1489,13 @@ remembers the answer, and asks again only about Sessions not listed before. Afte
 
 A yes covers the Sessions the question listed and no others. Only the question that
 sets a group's rule also covers Sessions you start there later, for that group on
-that computer. A new group that starts as saved asks it once, when you make it in
-Pane's window. For a rule that came from another computer, or a group an agent made,
-pick the same rule again on the group's page to be asked; until then each new
-Session there asks. Every yes ends when the sign-in ends or the service's address
+that computer. For a rule that came from another computer, pick the same rule again on
+the group's page to be asked; until then each new Session there asks. Every yes ends when the sign-in ends or the service's address
 changes, and deleting what was saved ends the yes for that Session.
 
 Only the owner can change any of this, in Pane's own window. Agents, `runpane`,
 phones and teammates are refused (`ERR_PANE_CLOUD_OWNER`, or `ERR_PANE_CLOUD_ASK`
-for a move or a deleted group that would start saving).
+for a move that would start saving).
 
 **Never saved.** A project's settings have **Never save to Pane Cloud**. A Session
 with a Pane in that project, now or before, isn't saved whatever its group says.
@@ -1513,6 +1515,10 @@ whose tab was closed before the Pane joined, is saved from its start.
 
 **Deleting** works only while you are in the organization. If the service doesn't
 say it deleted the Session, Pane says others can still read it.
+
+**When the service can't answer now** (503), nothing changes: Pane waits as long as it
+was told, up to 10 seconds, and asks again, three times in all. Then it says so. It
+never takes that for signed out, no longer a member or a deleted Session.
 
 **The cloud** after a Session's name says what happens to it: saved, saving,
 waiting (with the reason) or left out. Point at it for the words. It names what

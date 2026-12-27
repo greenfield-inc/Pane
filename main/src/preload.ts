@@ -615,7 +615,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     list: (): Promise<IPCResponse> => invokeIpc('session-groups:list'),
     create: (input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:create', input),
     update: (group: string, input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:update', { group }, input),
-    delete: (group: string, yes?: PaneCloudAsk[]): Promise<IPCResponse> => invokeIpc('session-groups:delete', { group, yes }),
+    delete: (group: string): Promise<IPCResponse> => invokeIpc('session-groups:delete', { group }),
     reorder: (ids: string[]): Promise<IPCResponse> => invokeIpc('session-groups:reorder', { ids }),
     assign: (sessionIds: string[], group: string | null, yes?: PaneCloudAsk[]): Promise<IPCResponse> => invokeIpc('session-groups:assign', { sessionIds, group, yes }),
   },

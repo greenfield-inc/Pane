@@ -65,34 +65,29 @@ describe('the Session Groups switch on the host (D-673)', () => {
     expect(new SessionGroupStore(path.join(root, 'session-groups.json')).list()).toMatchObject([{ name: 'Storefront', icon: { kind: 'image' }, instructions: 'Ship small.' }]);
   });
 
-  it('moves nothing and deletes nothing that starts saving to Pane Cloud until the person said yes, whoever asks', async () => {
+  it('moves nothing that starts saving to Pane Cloud until the person said yes, whoever asks', async () => {
     const registry = new PaneCommandRegistry();
     const configManager = Object.assign(new EventEmitter(), { getConfig: () => ({}) });
     setPaneRuntime({ eventSink: { send: () => undefined }, getConfigManager: () => new ConfigManager(), getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map() });
     const orchestrationSessionManager = { get: async ({ sessionId }: { sessionId: string }) => ({ id: sessionId }), assignGroup: vi.fn(async (ids: string[]) => ids), clearGroup: vi.fn(async () => []) };
     const question = { organization: 'acme', sessions: [{ id: 'cards', name: 'Holiday card photos' }] };
     const unlessSaid = (yes: readonly PaneCloudAsk[] | undefined) => {
-      if (!yes?.length) throw new PaneCloudAskError(question);
+      if (!yes?.length) throw new PaneCloudAskError(question, 'Acme');
       expect(yes).toEqual([question]);
       return [{ id: 'cards', to: 'acme' }];
     };
     const answered: string[] = [];
     // SAFETY: the handlers read only these members of the services, and ipcMain only for handle.
     registerSessionGroupHandlers({ handle: () => undefined } as never, { configManager, orchestrationSessionManager } as never, registry, () => ({
-      ruleForNewGroup: () => ({ to: 'acme', at: 1 }),
       refuseUnaskedMove: (_ids, _group, yes) => unlessSaid(yes),
-      refuseUnaskedDelete: (_group, yes) => unlessSaid(yes),
       answer: (sessions, yes) => { answered.push(...sessions.map(({ id, to }) => `${id} ${to} ${yes}`)); },
     }));
-    expect(await registry.invoke('session-groups:create', [{ name: 'Storefront' }])).toMatchObject({ data: { save: { to: 'acme' } } });
+    await registry.invoke('session-groups:create', [{ name: 'Storefront' }]);
     const refused = { success: false, code: 'ERR_PANE_CLOUD_ASK', ask: question };
     expect(await registry.invoke('session-groups:assign', [{ sessionIds: ['cards'], group: 'Storefront' }])).toMatchObject(refused);
-    expect(await registry.invoke('session-groups:delete', [{ group: 'Storefront' }])).toMatchObject(refused);
     expect(orchestrationSessionManager.assignGroup).not.toHaveBeenCalled();
-    expect(await registry.invoke('session-groups:list', [])).toMatchObject({ data: [{ name: 'Storefront' }] });
     expect(await registry.invoke('session-groups:assign', [{ sessionIds: ['cards'], group: 'Storefront', yes: [question] }])).toMatchObject({ success: true, data: { sessionIds: ['cards'] } });
-    expect(await registry.invoke('session-groups:delete', [{ group: 'Storefront', yes: [question] }])).toMatchObject({ success: true });
-    expect(answered).toEqual(['cards acme true', 'cards acme true']);
+    expect(answered).toEqual(['cards acme true']);
     // A yes counts only from the owner's window, not from an agent's tab, runpane, a phone or a teammate.
     await registry.invoke('session-groups:create', [{ name: 'Clinic' }]);
     const request = [{ sessionIds: ['cards'], group: 'Clinic', yes: [question] }];

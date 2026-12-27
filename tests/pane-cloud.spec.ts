@@ -21,8 +21,11 @@ const SESSIONS = [
   session('chart', 'Chart export', 'storefront', { organization: 'acme', state: 'off', reason: 'it has a Pane in Clinic, which is never saved to Pane Cloud' }),
 ];
 
+const MAYA = { id: 'person-1', login: 'maya-example', organizations: ['acme'] };
+const NAMES = [{ key: 'acme', name: 'Acme' }];
+/** Someone else can have a login Maya had, so whose it is goes by the id. */
 const savedSession = (id: string, name: string, login: string): SavedSession =>
-  ({ id, name, owner: { login, name: login === 'maya-example' ? 'Maya Okafor' : 'Omar Haddad' }, computer: 'omar-desktop', started_at: '2026-11-12T09:00:00Z', ended_at: '2026-11-14T09:00:00Z' });
+  ({ id, name, owner: { id: login === 'maya-example' ? MAYA.id : 'person-2', login: MAYA.login, name: login === 'maya-example' ? 'Maya Okafor' : 'Omar Haddad' }, computer: 'omar-desktop', started_at: '2026-11-12T09:00:00Z', ended_at: '2026-11-14T09:00:00Z' });
 /** What Acme saved: a long conversation whose words, and a page, try to load a picture from outside. */
 const SAVED = {
   sessions: [savedSession('mine', 'Empty cart page', 'maya-example'), savedSession('refund', 'Refund button does nothing', 'omar-example'), savedSession('gone', 'Old idea', 'omar-example')],
@@ -75,20 +78,20 @@ async function standInForWebviews(page: Page) {
 }
 
 /** One computer, with a host in the page that decides as main does: it refuses what starts saving until it is confirmed. */
-async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved: Partial<typeof SAVED> = {}) {
+async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved: Partial<typeof SAVED> = {}, out: NonNullable<PaneCloudAsk['out']> = []) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installElectronApiMock(page, {
     platform: 'darwin',
     initialConfig: { appearanceMode: 'light', sessionProfilesEnabled: true, sessionGroupsEnabled: true, paneCloudEnabled: state.on !== false, paneCloudService: 'https://history.example' },
   });
-  await page.addInitScript(({ sessions, groups, initial, saved }: { sessions: ReturnType<typeof session>[]; groups: SessionGroup[]; initial: PaneCloudState; saved: typeof SAVED }) => {
+  await page.addInitScript(({ sessions, groups, initial, saved, outOf }: { outOf: NonNullable<PaneCloudAsk['out']>; sessions: ReturnType<typeof session>[]; groups: SessionGroup[]; initial: PaneCloudState; saved: typeof SAVED }) => {
     let cloud = initial;
     const calls: string[] = [];
     const listeners = new Set<() => void>();
     const changed = () => listeners.forEach(tell => tell());
     const ok = <T,>(data: T) => Promise.resolve({ success: true, data: structuredClone(data) });
     const refuse = (ask: PaneCloudAsk) => Promise.resolve({ success: false, error: 'asked first', code: 'ERR_PANE_CLOUD_ASK', ask });
-    const question = (starting: ReturnType<typeof session>[]): PaneCloudAsk => ({ organization: 'acme', sessions: starting.map(({ id, name }) => ({ id, name })) });
+    const question = (starting: ReturnType<typeof session>[], organization = 'acme'): PaneCloudAsk => ({ organization, sessions: starting.map(({ id, name }) => ({ id, name })) });
     /** As main: only the same question sent back is a yes to it. */
     const said = (yes: PaneCloudAsk[] | undefined, ask: PaneCloudAsk) => yes?.some(item => JSON.stringify(item) === JSON.stringify(ask)) === true;
     const move = (ids: string[], to: string | null) => {
@@ -103,7 +106,7 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved:
       orchestrationSessions: { ...window.electronAPI.orchestrationSessions, list: () => ok({ sessions }) },
       sessionGroups: {
         list: () => ok(groups),
-        create: ({ name }: { name: string }) => { const made: SessionGroup = { ...groups[0], id: 'new', name, position: 9, save: { to: cloud.noGroup, at: 3 } }; groups.push(made); return ok(made); },
+        create: ({ name }: { name: string }) => { const made: SessionGroup = { ...groups[0], id: 'new', name, position: 9, save: undefined }; groups.push(made); return ok(made); },
         assign: (ids: string[], groupId: string | null, yes?: PaneCloudAsk[]) => {
           const to = groups.find(item => item.id === groupId)?.save?.to ?? null;
           const starting = sessions.filter(one => ids.includes(one.id) && to && one.cloud?.organization !== to);
@@ -122,11 +125,11 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved:
           }
           if (change.kind === 'keep') { calls.push(`keep ${change.sessions.join()}`); cloud = { ...cloud, stopped: [] }; }
           if (change.kind !== 'rule') { changed(); return ok([]); }
-          const members = sessions.filter(one => (one.groupId ?? null) === change.group);
-          if (change.to && !said(yes, question(members))) return refuse(question(members));
+          const members = sessions.filter(one => one.groupId === change.group);
+          const ask = { ...question(members.filter(one => one.id !== 'trip' || !outOf.length), change.to ?? undefined), ...(outOf.length > 0 && { out: outOf }) };
+          if (change.to && !said(yes, ask)) return refuse(ask);
           calls.push(`rule ${change.group} ${change.to}`);
           for (const item of groups) if (item.id === change.group) item.save = { to: change.to, at: 2 };
-          if (change.group === null) cloud = { ...cloud, noGroup: change.to };
           changed();
           return ok([]);
         },
@@ -152,9 +155,10 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved:
     Object.assign(window.electronAPI, { events: new Proxy(events, { get: (target, name: keyof typeof events) => name === 'onPaneCloudChanged' || name === 'onSessionGroupsChanged' ? listen : target[name] }) });
   }, {
     sessions: SESSIONS,
+    outOf: out,
     saved: { ...SAVED, ...saved },
     groups: [group('storefront', 'Storefront', 0, '#3c7aa8', 'acme'), group('personal', 'Personal', 1, '#4b8467', null)],
-    initial: { on: true, available: true, signedIn: { login: 'maya-example', organizations: ['acme'] }, noGroup: null, neverProjects: [], ...state },
+    initial: { on: true, available: true, signedIn: MAYA, names: NAMES, neverProjects: [], ...state },
   });
   await gotoApp(page);
 }
@@ -226,15 +230,39 @@ test('a list that changed while the question was open is asked again', async ({ 
   await expect.poll(() => calls(page)).toEqual(['rule personal acme']);
 });
 
-test('a new group that starts as saved asks once for itself', async ({ page }) => {
-  await openCloud(page, { noGroup: 'acme' });
+test('a new group starts as not saved, and says so', async ({ page }) => {
+  await openCloud(page);
   await page.getByTestId('session-group-new').click();
   await page.getByLabel('Group name').fill('Orders');
+  await expect(page.getByTestId('new-group-dialog')).toContainText('Its Sessions aren’t saved to Pane Cloud.');
   await page.getByRole('button', { name: 'Create group' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Save Orders’s Sessions to Acme?' });
-  await expect(dialog).toContainText('Sessions you start here later');
-  await dialog.getByRole('button', { name: 'Save to Acme' }).click();
-  await expect.poll(() => calls(page)).toEqual(['rule new acme']);
+  await expect(page.getByTestId('session-group-page').getByTestId('save-rule')).toHaveText('Not saved');
+  expect(await calls(page)).toEqual([]);
+});
+
+test('organizations go by their key and show their name as given: two alike stay apart, and an unknown one shows no key', async ({ page }) => {
+  await openCloud(page, { signedIn: { ...MAYA, organizations: ['acme', 'org-2'] }, names: [...NAMES, { key: 'org-2', name: 'Acme' }] });
+  await expect(page.getByTestId('cloud-nav')).toHaveText(['AAcme', 'AAcme']);
+  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
+  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
+  await page.getByTestId('session-group-page').getByTestId('save-rule').click();
+  await page.getByRole('menuitem', { name: /Saved to Acme/ }).or(page.getByRole('menuitemradio', { name: /Saved to Acme/ })).nth(1).click();
+  await page.getByRole('dialog', { name: 'Save Personal’s Sessions to Acme?' }).getByRole('button', { name: 'Save to Acme' }).click();
+  await expect.poll(() => calls(page)).toEqual(['rule personal org-2']);
+  await setState(page, { names: [{ key: 'acme', name: 'acme labs' }] });
+  await expect(page.getByTestId('cloud-nav').first()).toHaveText('aacme labs');
+  await expect(page.getByTestId('save-rule')).toHaveText('Saved to an organization');
+  await expect(page.locator('body')).not.toContainText('org-2');
+});
+
+test('signed in while the service can’t say who that is isn’t shown as signed out', async ({ page }) => {
+  await openCloud(page, { signedIn: undefined, signIn: { checking: true } });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.getByRole('button', { name: /^Privacy/ }).click();
+  await expect(page.getByText('Signed in. Waiting for Pane Cloud')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in with GitHub' })).toHaveCount(0);
+  await expect(page.getByText('Sessions in no group')).toHaveCount(0);
 });
 
 test('a delete that didn’t happen says others can still read it', async ({ page }) => {
@@ -294,13 +322,25 @@ test('a group’s page says its rule, and changing it lists the Sessions that st
   expect(await calls(page)).toEqual(['rule personal acme']);
 });
 
+test('the question says who can read it, now or later, and which Session stays out and why', async ({ page }) => {
+  await openCloud(page, {}, {}, [{ name: 'Plan the trip', reason: 'it has a Pane in Clinic, which is never saved to Pane Cloud' }]);
+  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
+  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
+  await page.getByTestId('session-group-page').getByTestId('save-rule').click();
+  await page.getByRole('menuitem', { name: /Saved to Acme/ }).or(page.getByRole('menuitemradio', { name: /Saved to Acme/ })).click();
+  const dialog = page.getByRole('dialog', { name: 'Save Personal’s Sessions to Acme?' });
+  await expect(dialog).toContainText('Everyone in Acme, now or later, will be able to read them');
+  await expect(dialog).toContainText('This starts with “Holiday card photos”.');
+  await expect(dialog).toContainText('“Plan the trip” stays out: it has a Pane in Clinic, which is never saved to Pane Cloud.');
+});
+
 test('Settings › Privacy shows the code to enter on GitHub, then who is signed in', async ({ page }) => {
   await openCloud(page, { signedIn: undefined });
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   await page.getByRole('button', { name: /^Privacy/ }).click();
   await page.getByRole('button', { name: 'Sign in with GitHub' }).click();
   await expect(page.getByTestId('pane-cloud-code')).toContainText('ABCD-1234');
-  await setState(page, { signIn: undefined, signedIn: { login: 'maya-example', organizations: ['acme'] } });
+  await setState(page, { signIn: undefined, signedIn: MAYA });
   await expect(page.getByText('Signed in as maya-example. You belong to Acme.')).toBeVisible();
   await expect(page.getByTestId('pane-cloud-code')).toHaveCount(0);
 });

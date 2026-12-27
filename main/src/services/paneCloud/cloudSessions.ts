@@ -1,4 +1,4 @@
-import { ruleOf, type CloudArrival, type PaneCloudMark } from '../../../../shared/types/paneCloud';
+import { ruleOf, type CloudArrival, type Organization, type PaneCloudMark } from '../../../../shared/types/paneCloud';
 import type { SessionGroup } from '../../../../shared/types/sessionGroups';
 import { boundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
 
@@ -114,8 +114,12 @@ export interface CloudMemory {
   deleted: string[];
   /** Rules the person said yes to in the dialog that sets one, on this computer and for that group: they count for Sessions started there later. */
   agreed?: Array<{ group: string; to: string; at: number }>;
-  /** Which sign-in every yes is for, as a hash. */
+  /** Which sign-in every yes and `account` are for, as a hash. */
   signIn?: string;
+  /** Who that is and the keys of their organizations, as the service last said. */
+  account?: { id: string; login: string; organizations: string[] };
+  /** Names heard so far, to show while signed out too. */
+  names?: Organization[];
   /** Conversations and launches of a Session that also ran in a tab of no Session. */
   outside?: string[];
 }
@@ -126,6 +130,8 @@ export const memorySchema: BoundarySchema<CloudMemory> = boundary.object({
   deleted: boundary.array(boundary.string),
   agreed: boundary.optional(boundary.array(boundary.object({ group: boundary.string, to: boundary.string, at: boundary.number }))),
   signIn: boundary.optional(boundary.string),
+  account: boundary.optional(boundary.object({ id: boundary.string, login: boundary.string, organizations: boundary.array(boundary.string) })),
+  names: boundary.optional(boundary.array(boundary.object({ key: boundary.string, name: boundary.string }))),
   outside: boundary.optional(boundary.array(boundary.string)),
 });
 
@@ -174,8 +180,8 @@ const SENDABLE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export type Decision =
   | { save: string; missing: string[] }
-  /** Its group saves to `organization`, but it is left out. `held`: only until Pane knows more. */
-  | { save: null; organization: string; reason: string; held?: true; /** Only the person's yes is missing. */ ask?: 'unanswered' | 'no' }
+  /** Its group saves to `organization`, but it is left out. `held`: only until Pane knows more, with `member` that the person is in that organization. */
+  | { save: null; organization: string; reason: string; held?: true | 'member'; /** Only the person's yes is missing. */ ask?: 'unanswered' | 'no' }
   | { save: null; organization?: undefined };
 
 /** A Session's id at the service. Pane's own ids start and end with underscores, which Agent Farm doesn't take. */
@@ -201,8 +207,13 @@ export function decide(session: CloudSession, groups: ReadonlyArray<Pick<Session
   if (session.arrival?.may === 'unknown') return out('it came from a computer whose Pane couldn’t say whether it may be saved');
   if (session.wsl) return out('Sessions that run in WSL can’t be saved yet');
   if (!SENDABLE_ID.test(cloudId(session.id))) return out('this Session can’t be saved');
-  if (known.answer?.organization !== organization) return { save: null, organization, held: true, ask: 'unanswered', reason: 'you haven’t said yes to saving it from this computer. Review it under Settings › Privacy' };
-  if (!known.answer.yes) return { save: null, organization, ask: 'no', reason: 'you said no on this computer. Change it under Settings › Privacy' };
+  const answered = known.answer?.organization === organization;
+  // Nobody is asked about an organization the service hasn't said is theirs.
+  if (!(answered && known.answer?.yes) && !memory.account?.organizations.includes(organization)) {
+    return { save: null, organization, held: 'member', reason: memory.account ? 'the account this computer is signed in with isn’t in that organization' : 'Pane Cloud hasn’t said yet which organizations you are in' };
+  }
+  if (!answered) return { save: null, organization, held: true, ask: 'unanswered', reason: 'you haven’t said yes to saving it from this computer. Review it under Settings › Privacy' };
+  if (!known.answer?.yes) return { save: null, organization, ask: 'no', reason: 'you said no on this computer. Change it under Settings › Privacy' };
   const unread = session.panes.find(pane => pane.computer && known.remote[pane.paneId] === undefined);
   if (unread) return { save: null, organization, held: true, reason: `Pane has to reach ${unread.computer} first, to check whether its project there may be saved` };
   const missing = [
@@ -272,7 +283,7 @@ export const sentSchema: BoundarySchema<Sent> = boundary.object({
 
 /** The Session's mark; undefined when its group doesn't save. */
 export function markOf(decision: Decision, known: RememberedSession | undefined, sent: Sent | undefined, problem: string | undefined, unfound: readonly string[] = []): PaneCloudMark | undefined {
-  if (decision.save === null) return decision.organization ? { organization: decision.organization, state: decision.held ? 'waiting' : 'off', reason: decision.ask === 'unanswered' && problem ? problem : decision.reason } : undefined;
+  if (decision.save === null) return decision.organization ? { organization: decision.organization, state: decision.held ? 'waiting' : 'off', reason: decision.held && problem ? problem : decision.reason } : undefined;
   const organization = decision.save;
   const leftOut = (sent?.left_out ?? []).map(launch => known?.agents.find(agent => agent.launches.includes(launch))?.name ?? 'an agent');
   const missing = [...new Set([...decision.missing, ...leftOut, ...unfound])];

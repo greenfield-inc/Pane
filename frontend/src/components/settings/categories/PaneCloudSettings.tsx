@@ -1,20 +1,19 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Copy } from 'lucide-react';
-import { organizationLabel } from '../../../../../shared/types/paneCloud';
-import { askToStart, cloudAnswer, usePaneCloudStore } from '../../../stores/paneCloudStore';
+import { askToStart, cloudAnswer, useOrganizationName, usePaneCloudStore } from '../../../stores/paneCloudStore';
 import { reportActionFailure } from '../../../stores/errorStore';
 import { ipcErrorMessage } from '../../../utils/ipcErrorMessage';
 import { copyTerminalText } from '../../../utils/terminalClipboard';
-import { SaveRuleMenu } from '../../paneCloud/SaveRuleMenu';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow } from '../SettingRow';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 
-/** Privacy › Pane Cloud: the service, who is signed in, and what happens to Sessions in no group. Only while the switch is on. */
+/** Privacy › Pane Cloud: the service, and who is signed in. Only while the switch is on. */
 export function PaneCloudSettings({ persistence }: { persistence: SettingsPersistence }) {
   const cloud = usePaneCloudStore(state => state.cloud);
+  const nameOf = useOrganizationName();
   const saved = persistence.config?.paneCloudService ?? '';
   const [address, setAddress] = useState(saved);
   const [error, setError] = useState<string | null>(null);
@@ -36,9 +35,10 @@ export function PaneCloudSettings({ persistence }: { persistence: SettingsPersis
   });
   const stop = () => run(async () => { await cloudAnswer(window.electronAPI?.paneCloud?.signOut()); });
   const waiting = signIn && !('error' in signIn);
+  const checking = signIn && 'checking' in signIn;
   const code = signIn && 'code' in signIn ? signIn : undefined;
   const problem = error ?? (signIn && 'error' in signIn ? signIn.error : null);
-  const organizations = signedIn?.organizations.map(organizationLabel) ?? [];
+  const organizations = signedIn?.organizations.map(nameOf) ?? [];
 
   return (
     <SettingsSection title="Pane Cloud">
@@ -48,7 +48,8 @@ export function PaneCloudSettings({ persistence }: { persistence: SettingsPersis
       </SettingRow>
       <SettingRow settingId="pane-cloud-account" label="Account"
         description={signedIn ? `Signed in as ${signedIn.login}. ${organizations.length ? `You belong to ${organizations.join(', ')}.` : 'You belong to no organization yet, so nothing can be saved. Ask whoever runs the service to add you.'}`
-          : 'Sign in with GitHub to save Sessions to an organization you belong to.'}
+          : checking ? 'Signed in. Waiting for Pane Cloud to say who you are and where you belong.'
+            : 'Sign in with GitHub to save Sessions to an organization you belong to.'}
         details={(code || problem) && <>
           {code && (
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border-primary p-4" data-testid="pane-cloud-code">
@@ -62,15 +63,12 @@ export function PaneCloudSettings({ persistence }: { persistence: SettingsPersis
           )}
           {problem && <p role="alert" className="text-sm text-status-error">Not signed in: {problem}</p>}
         </>}>
-        {signedIn ? <Button type="button" variant="secondary" size="sm" onClick={() => void stop()}>Sign out</Button>
+        {signedIn || checking ? <Button type="button" variant="secondary" size="sm" onClick={() => void stop()}>Sign out</Button>
           : waiting ? <Button type="button" variant="secondary" size="sm" onClick={() => void stop()}>Cancel</Button>
             : <Button type="button" size="sm" disabled={!address.trim()} onClick={() => void start()}>Sign in with GitHub</Button>}
       </SettingRow>
-      <SettingRow settingId="pane-cloud-default" label="Sessions in no group" description="A group has its own rule, on its page. New groups start with this one.">
-        <SaveRuleMenu group={null} to={cloud.noGroup} className="text-sm text-text-secondary" />
-      </SettingRow>
       {ask && (
-        <SettingRow settingId="pane-cloud-ask" label="Waiting for your yes" description={`Your rules save ${ask.sessions.length === 1 ? 'a Session' : `${ask.sessions.length} Sessions`} on this computer to ${organizationLabel(ask.organization)}. Nothing of ${ask.sessions.length === 1 ? 'it' : 'them'} is sent until you say yes.`}>
+        <SettingRow settingId="pane-cloud-ask" label="Waiting for your yes" description={`Your rules save ${ask.sessions.length === 1 ? 'a Session' : `${ask.sessions.length} Sessions`} on this computer to ${nameOf(ask.organization)}. Nothing of ${ask.sessions.length === 1 ? 'it' : 'them'} is sent until you say yes.`}>
           <Button type="button" variant="secondary" size="sm" onClick={() => void askToStart(ask)}>Review</Button>
         </SettingRow>
       )}

@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
-import { organizationLabel } from '../../../../shared/types/paneCloud';
 import { boundary } from '../../../../shared/validation/boundaryDecoder';
-import { changeCloud, cloudAnswer, usePaneCloudStore, type PaneCloudQuestion } from '../../stores/paneCloudStore';
+import { changeCloud, cloudAnswer, useOrganizationName, usePaneCloudStore, type PaneCloudQuestion } from '../../stores/paneCloudStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { answerFromMachine } from '../../utils/machineRowActions';
 import { Button } from '../ui/Button';
@@ -17,10 +16,10 @@ export function PaneCloudDialog() {
 type Of<Kind> = Extract<PaneCloudQuestion, { kind: Kind }>;
 const TEXT = 'mt-2 text-[14px] leading-relaxed text-text-secondary';
 
-function Names({ names }: { names: string[] }) {
+function Names({ names, label = 'Sessions' }: { names: string[]; label?: string }) {
   if (names.length < 2) return null;
   return (
-    <ul aria-label="Sessions" className="mt-3 max-h-48 overflow-y-auto rounded-md border border-border-primary px-3 py-2 text-[14px] leading-relaxed text-text-primary">
+    <ul aria-label={label} className="mt-3 max-h-48 overflow-y-auto rounded-md border border-border-primary px-3 py-2 text-[14px] leading-relaxed text-text-primary">
       {names.map((name, index) => <li key={index} className="truncate">{name}</li>)}
     </ul>
   );
@@ -30,26 +29,28 @@ const which = (names: string[]) => names.length === 1 ? `“${names[0]}”` : `$
 
 function SaveQuestion({ question: { ask, what, answer } }: { question: Of<'save'> }) {
   const cancel = useRef<HTMLButtonElement>(null);
-  const to = organizationLabel(ask.organization);
+  const to = useOrganizationName()(ask.organization);
   const names = ask.sessions.map(session => session.name);
-  const group = what.is === 'rule' ? what.group : null;
-  const title = what.is === 'rule' ? `Save ${group ? `${group}’s Sessions` : 'Sessions in no group'} to ${to}?` : `Save ${which(names)} to ${to}?`;
+  const out = ask.out ?? [];
+  const title = what.is === 'rule' ? `Save ${what.group}’s Sessions to ${to}?` : `Save ${which(names)} to ${to}?`;
   return (
     <Modal isOpen onClose={() => answer(false)} className="max-w-[460px] p-6" showCloseButton={false} ariaLabel={title} initialFocusRef={cancel}>
       <h2 aria-hidden="true" className="text-[16px] font-semibold text-text-primary">{title}</h2>
       <p className={TEXT}>
-        Everyone in {to} will be able to read {names.length === 1 ? 'it' : 'them'}: the conversations, the workers’ too, and the files.
+        Everyone in {to}, now or later, will be able to read {names.length === 1 && what.is !== 'rule' ? 'it' : 'them'}: the conversations, the workers’ too, and the files.
         {names.length > 0 && ' Everything said before is included.'} An older conversation resumed there is saved from its start.
       </p>
       {names.length === 1 && what.is === 'rule' && <p className={TEXT}>This starts with “{names[0]}”.</p>}
       {names.length > 1 && <p className={TEXT}>These start being saved{names.some(name => name.endsWith(' (archived)')) ? ', archived ones once restored' : ' now'}:</p>}
       <Names names={names} />
-      {what.is === 'rule' && <p className={TEXT}>It also counts for Sessions you start {group ? 'here' : 'in no group'} later. Your other computers with Pane Cloud on ask you before they save theirs.</p>}
-      {what.is === 'delete-group' && <p className={TEXT}>Without {what.group} they are in no group, and those are saved to {to}.</p>}
+      {out.length === 1 && <p className={TEXT}>“{out[0].name}” stays out: {out[0].reason}.</p>}
+      {out.length > 1 && <p className={TEXT}>These stay out:</p>}
+      <Names label="Sessions that stay out" names={out.map(({ name, reason }) => `${name}: ${reason}`)} />
+      {what.is === 'rule' && <p className={TEXT}>It also counts for Sessions you start here later. Your other computers with Pane Cloud on ask you before they save theirs.</p>}
       {what.is === 'start' && <p className={TEXT}>Your rules save {names.length === 1 ? 'it' : 'them'} from this computer. Nothing is sent before you say yes. To leave one out, choose Not now and move it to a group that isn’t saved.</p>}
       <div className="mt-5 flex justify-end gap-2">
         <Button ref={cancel} type="button" variant="ghost" onClick={() => answer(false)}>{what.is === 'start' ? 'Not now' : 'Cancel'}</Button>
-        <Button type="button" onClick={() => answer(true)}>{what.is === 'move' ? 'Move and save' : what.is === 'delete-group' ? 'Delete group and save' : `Save to ${to}`}</Button>
+        <Button type="button" onClick={() => answer(true)}>{what.is === 'move' ? 'Move and save' : `Save to ${to}`}</Button>
       </div>
     </Modal>
   );
@@ -57,10 +58,11 @@ function SaveQuestion({ question: { ask, what, answer } }: { question: Of<'save'
 
 function StoppedNote({ question: { sessions } }: { question: Of<'stopped'> }) {
   const keep = useRef<HTMLButtonElement>(null);
+  const nameOf = useOrganizationName();
   const [left, setLeft] = useState(sessions);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const to = [...new Set(sessions.map(session => organizationLabel(session.organization)))].join(' and ');
+  const to = [...new Set(sessions.map(session => nameOf(session.organization)))].join(' and ');
   const names = left.map(session => session.name);
   const title = `${which(names)} ${names.length === 1 ? 'is' : 'are'} no longer saved to ${to}`;
   const close = () => usePaneCloudStore.setState({ question: null });
@@ -77,7 +79,7 @@ function StoppedNote({ question: { sessions } }: { question: Of<'stopped'> }) {
       const failed = machineId
         ? (await answerFromMachine(machineId, { type: 'delete-saved', sessionId: id, organization }, boundary.object({ data: boundary.array(boundary.string) }))).data
         : await cloudAnswer(window.electronAPI?.paneCloud?.deleteSaved([id], organization));
-      if (failed.length > 0) throw new Error(`Try again. If you are no longer in ${organizationLabel(organization)}, ask someone who is.`);
+      if (failed.length > 0) throw new Error(`Try again. If you are no longer in ${nameOf(organization)}, ask someone who is.`);
     }));
     const failure = results.find(result => result.status === 'rejected');
     if (!failure) { close(); return; }

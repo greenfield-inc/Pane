@@ -386,7 +386,7 @@ interface ElectronAPI {
     list: () => Promise<IPCResponse<SessionGroup[]>>;
     create: (input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
     update: (group: string, input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
-    delete: (group: string, yes?: PaneCloudAsk[]) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
+    delete: (group: string) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
     reorder: (ids: string[]) => Promise<IPCResponse<SessionGroup[]>>;
     assign: (sessionIds: string[], group: string | null, yes?: PaneCloudAsk[]) => Promise<IPCResponse<{ group: SessionGroup | null; sessionIds: string[] }>>;
   };

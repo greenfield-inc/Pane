@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { organizationLabel, SAVED_PROBLEMS, type SavedSession } from '../../../../shared/types/paneCloud';
+import { SAVED_PROBLEMS, type SavedSession } from '../../../../shared/types/paneCloud';
+import { useOrganizationName } from '../../stores/paneCloudStore';
 import type { IPCResponse } from '../../utils/api';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { requestOpenSettings } from '../../utils/openSettings';
@@ -25,11 +26,12 @@ export const endsReading = ({ code }: SavedProblem): boolean => code === SAVED_P
 /** The whole Session is out of reach, not only the piece asked for. */
 export const endsSession = (problem: SavedProblem): boolean => problem.code === SAVED_PROBLEMS.gone || endsReading(problem);
 
-function problemWords({ code, error }: SavedProblem, organization: string): string {
+function problemWords({ code, error }: SavedProblem, name: string): string {
   switch (code) {
     case SAVED_PROBLEMS.signedOut: return 'This computer is signed out of Pane Cloud.';
     case SAVED_PROBLEMS.offline: return 'Pane Cloud can’t be reached. Check the connection, then try again.';
-    case SAVED_PROBLEMS.notMember: return `You’re no longer a member of ${organizationLabel(organization)}, so you can’t read its Sessions.`;
+    case SAVED_PROBLEMS.later: return 'Pane Cloud can’t answer right now. Try again in a moment.';
+    case SAVED_PROBLEMS.notMember: return `You’re no longer a member of ${name}, so you can’t read its Sessions.`;
     case SAVED_PROBLEMS.gone: return 'This is no longer saved: someone deleted it.';
     default: return error;
   }
@@ -37,11 +39,12 @@ function problemWords({ code, error }: SavedProblem, organization: string): stri
 
 /** What went wrong in plain words, with the one thing to do about it. */
 export function ProblemNote({ problem, organization, onRetry }: { problem: SavedProblem; organization: string; onRetry: () => void }) {
+  const name = useOrganizationName()(organization);
   const signedOut = problem.code === SAVED_PROBLEMS.signedOut;
   const final = problem.code === SAVED_PROBLEMS.notMember || problem.code === SAVED_PROBLEMS.gone;
   return (
     <div role="status" className="m-auto flex max-w-sm flex-col items-center gap-3 p-4 text-center text-[13px] text-text-secondary" data-testid="cloud-problem">
-      <p>{problemWords(problem, organization)}</p>
+      <p>{problemWords(problem, name)}</p>
       {!final && <Button type="button" variant="secondary" size="sm" onClick={signedOut ? () => requestOpenSettings({ category: 'privacy' }) : onRetry}>{signedOut ? 'Open Settings' : 'Try again'}</Button>}
     </div>
   );
