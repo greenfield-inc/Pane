@@ -30,14 +30,28 @@ describe('a Codex command in a Session', () => {
     expect(withWholeSessionInstructions({ saved, command, agent: 'codex', platform: 'linux' })).toBe(expected);
   });
 
-  it('reads the whole file through a Windows path', () => {
-    const saved = 'C:\\tools\\codex --yolo';
-    expect(withWholeSessionInstructions({ saved, command: saved, agent: 'codex', platform: 'win32' })).toBe(`C:\\tools\\codex -c ${LIMIT} --yolo`);
+  it.each([
+    ['C:\\tools\\codex', 'codex'],
+    ['& "C:\\Program Files\\codex.exe"', 'codex'],
+    ['codex.cmd', 'codex'],
+    // Pane detects no agent for this one.
+    ['codex.exe', undefined],
+  ])('reads the whole file through a Windows executable: %s', (executable, agent) => {
+    const saved = `${executable} --yolo`;
+    expect(withWholeSessionInstructions({ saved, command: saved, agent, platform: 'win32' })).toBe(`${executable} -c ${LIMIT} --yolo`);
   });
 
-  it('keeps a limit the command names itself, which Codex reads last', () => {
-    const own = 'codex -c project_doc_max_bytes=90000 --yolo';
-    expect(withWholeSessionInstructions({ saved: own, command: own, agent: 'codex', platform: 'linux' })).toBe(`codex -c ${LIMIT} -c project_doc_max_bytes=90000 --yolo`);
+  it.each([
+    'codex -c project_doc_max_bytes=90000 --yolo',
+    'codex --config=project_doc_max_bytes=90000',
+    'agent-farm run pane/codex --native-arg=-c --native-arg=project_doc_max_bytes=90000',
+  ])('keeps a limit the command sets itself: %s', own => {
+    expect(withWholeSessionInstructions({ saved: own, command: own, agent: 'codex', platform: 'linux' })).toBe(own);
+  });
+
+  it('raises the limit when only a prompt mentions it', () => {
+    const command = `codex "why is project_doc_max_bytes=4096?"`;
+    expect(withWholeSessionInstructions({ saved: 'codex', command, agent: 'codex', platform: 'linux' })).toBe(`codex -c ${LIMIT} "why is project_doc_max_bytes=4096?"`);
   });
 
   it('passes the limit through Agent Farm to a Codex profile, on a start and a resume', () => {
@@ -55,20 +69,30 @@ describe('a Codex command in a Session', () => {
 });
 
 describe('a Session file Codex would still cut', () => {
-  it('is logged when Pane can\'t add the limit, with how to fix it', () => {
+  it.each(['./my-codex.sh', "bash -lc 'codex'", 'env -C /opt/codex codex'])('is logged when Pane can\'t add the limit, with how to fix it: %s', saved => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const folder = sessionFolder(55_279);
-    expect(withWholeSessionInstructions({ saved: './my-codex.sh', command: './my-codex.sh', agent: 'codex', platform: 'linux', folder })).toBe('./my-codex.sh');
+    expect(withWholeSessionInstructions({ saved, command: saved, agent: 'codex', platform: 'linux', folder })).toBe(saved);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/55279 bytes.*first 32768.*project_doc_max_bytes/s));
   });
 
-  it('is logged when the command\'s own limit is too small', () => {
+  it('is logged with the last of the command\'s own limits, which Codex uses', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const own = 'codex -c project_doc_max_bytes=40000';
+    const own = 'codex -c project_doc_max_bytes=90000 -c project_doc_max_bytes=40000';
     withWholeSessionInstructions({ saved: own, command: own, agent: 'codex', platform: 'linux', folder: sessionFolder(55_279) });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('first 40000'));
+  });
+
+  it('doesn\'t stop the launch, or log its command, when the file can\'t be checked', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(fs, 'statSync').mockImplementation(() => { throw Object.assign(new Error('denied: private'), { code: 'EACCES' }); });
+    const saved = './my-codex.sh --message private';
+    expect(withWholeSessionInstructions({ saved, command: saved, agent: 'codex', platform: 'linux', folder: '/session' })).toBe(saved);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('EACCES'));
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('private'));
   });
 
   it('is not logged when the whole file fits', () => {
@@ -80,12 +104,18 @@ describe('a Session file Codex would still cut', () => {
 });
 
 describe('a chat in a Session', () => {
-  const configAfter = (agent: string, env: NodeJS.ProcessEnv) => { raiseSessionInstructionLimit(agent, env); return env.CODEX_CONFIG; };
+  const configAfter = (agent: string, env: NodeJS.ProcessEnv, folder = sessionFolder(55_279)) => { raiseSessionInstructionLimit(agent, env, folder); return env.CODEX_CONFIG; };
 
   it('adds the limit to the Codex adapter\'s config and keeps the rest', () => {
     expect(JSON.parse(configAfter('codex', {}) ?? '')).toEqual({ project_doc_max_bytes: 2147483647 });
     expect(JSON.parse(configAfter('codex', { CODEX_CONFIG: '{"model":"m"}' }) ?? '')).toEqual({ project_doc_max_bytes: 2147483647, model: 'm' });
     expect(JSON.parse(configAfter('codex', { CODEX_CONFIG: '{"project_doc_max_bytes":90000}' }) ?? '')).toEqual({ project_doc_max_bytes: 90000 });
+  });
+
+  it('logs when the chat\'s own limit cuts the file', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    configAfter('codex', { CODEX_CONFIG: '{"project_doc_max_bytes":4096}' });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/55279 bytes.*first 4096/));
   });
 
   it('leaves another agent, and a config it can\'t read, alone', () => {

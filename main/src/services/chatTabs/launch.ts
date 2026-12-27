@@ -189,7 +189,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
 
 /** Has a Codex chat in a Session's folder read its whole AGENTS.md, on a new conversation and a reopened one. */
 function wholeSessionInstructions(panel: ToolPanel, state: ChatPanelState, launch: ResolvedLaunch): void {
-  if (state.orchestrationSessionId || isOrchestrationInternalSessionId(panel.sessionId)) raiseSessionInstructionLimit(state.agent, launch.command.env);
+  if (state.orchestrationSessionId || isOrchestrationInternalSessionId(panel.sessionId)) raiseSessionInstructionLimit(state.agent, launch.command.env, launch.command.cwd);
 }
 
 /** The agent process: Pane's bundled adapter run by Electron as Node, or the agent's own CLI in ACP mode. */
