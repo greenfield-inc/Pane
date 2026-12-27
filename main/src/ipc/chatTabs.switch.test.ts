@@ -136,3 +136,19 @@ describe('which tabs a Session switch to chat covers', () => {
     await expect(registry.invoke('chat-tab:preview-session-switch', ['gone'])).rejects.toMatchObject({ code: 'CHAT_SESSION_MISSING' });
   });
 });
+
+it('refuses a chat tab in an archived Pane, says how to get one, and creates none', async () => {
+  setPaneRuntime(partial<PaneRuntime>({ eventSink: { send: vi.fn() }, getConfigManager: () => partial<ConfigManager>({ getConfig: () => partial<AppConfig>({ chatTabsEnabled: true }) }) }));
+  try {
+    const paneId = `archived-${Math.random().toString(36).slice(2)}`;
+    databaseService.createSession({ id: paneId, name: paneId, initial_prompt: '', worktree_name: paneId, worktree_path: '/tmp/pane-archived', project_id: null, tool_type: 'none' });
+    const sessionManager = partial<SessionManager>({ getSession: () => partial<Session>({ name: 'Old feature', worktreePath: '/tmp/pane-archived', archived: true }), getProjectContext: () => null });
+    const registry = new PaneCommandRegistry();
+    registerChatTabHandlers(partial<IpcMain>({ handle: vi.fn() }), partial<AppServices>({ sessionManager }), registry);
+
+    await expect(registry.invoke('chat-tab:create', [{ sessionId: paneId, agent: 'claude' }])).rejects.toMatchObject({ code: 'CHAT_PANE_ARCHIVED', next: expect.stringContaining('Restore it') });
+    expect(databaseService.getPanelsForSession(paneId)).toEqual([]);
+  } finally {
+    resetPaneRuntimeForTests();
+  }
+});

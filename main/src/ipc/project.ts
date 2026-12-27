@@ -296,6 +296,10 @@ export function registerProjectHandlers(
         }
       }
 
+      // Looked up right beside the insert, with nothing awaited between: two quick requests both pass an earlier look.
+      const existing = databaseService.getProjectByPath(actualPath);
+      if (existing) throw new PaneError('PROJECT_ALREADY_ADDED', `No project was added: ${actualPath} is already in Pane as "${existing.name}".`, 'Open it from the Projects list in the sidebar.');
+
       const project = databaseService.createProject(
         projectData.name,
         actualPath,  // Use actualPath (Linux path for WSL, original for non-WSL)
@@ -351,7 +355,9 @@ export function registerProjectHandlers(
       let errorDetails = '';
       let command = '';
 
-      if (error instanceof Error) {
+      if (error instanceof PaneError) {
+        errorMessage = paneErrorText(error);
+      } else if (error instanceof Error) {
         errorMessage = error.message;
         errorDetails = error.stack || error.toString();
 

@@ -39,6 +39,7 @@ const BROWSER_SPECS = [
   'desktop-notifications.spec.ts',
   'discord-presence.spec.ts',
   'dropdown-keyboard-nav.spec.ts',
+  'empty-pane.spec.ts',
   'feedback.spec.ts',
   'file-editor-lifecycle.spec.ts',
   'file-tree-selection.spec.ts',
