@@ -12,6 +12,8 @@ import { panelManager as panelManagerMock } from '../test/setup';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import { TerminalPanelManager } from './terminalPanelManager';
 import { ProjectEnvService } from './projectEnvVars';
+import type { PaneSecretStore } from './paneSecrets';
+import { TabSecrets } from './secretUse';
 import { FakeKeychain } from '../test/fakeKeychain';
 import { memorySecretStore } from '../test/memorySecretStore';
 
@@ -26,7 +28,8 @@ class FakePtyHandle implements PtyHandleLike {
     for (const listener of this.listeners) listener(data);
   }
   onExit() { return { dispose: () => undefined }; }
-  async write(): Promise<void> {}
+  readonly writes: string[] = [];
+  async write(data: string): Promise<void> { this.writes.push(data); }
   async resize(): Promise<void> {}
   async kill(): Promise<void> {}
   async pause(): Promise<void> {}
@@ -56,11 +59,13 @@ class FakePtyHost implements PtyHostRuntime {
 describe('terminal panels and project environment variables', () => {
   let tempDir: string;
   let ptyHost: FakePtyHost;
+  let configManager: ConfigManager;
   let managers: TerminalPanelManager[];
   let curaId: number;
   let lastManager: TerminalPanelManager | undefined;
   let keychain: FakeKeychain;
   let projectEnv: ProjectEnvService;
+  let secrets: PaneSecretStore;
 
   beforeEach(async () => {
     // The fake PTY pid may belong to a real process here: never snapshot or reap it when a terminal closes.
@@ -69,9 +74,9 @@ describe('terminal panels and project environment variables', () => {
     ptyHost = new FakePtyHost();
     managers = [];
     keychain = new FakeKeychain();
-    const secrets = memorySecretStore(keychain);
+    secrets = memorySecretStore(keychain);
     projectEnv = new ProjectEnvService(databaseService, () => keychain, () => secrets, () => secrets);
-    const configManager = new ConfigManager();
+    configManager = new ConfigManager();
     vi.spyOn(configManager, 'getUsePtyHost').mockReturnValue(true);
     setPaneRuntime({
       eventSink: {
@@ -104,6 +109,7 @@ describe('terminal panels and project environment variables', () => {
     panelManagerMock.getPanel.mockReset();
     resetPaneRuntimeForTests();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -184,6 +190,56 @@ describe('terminal panels and project environment variables', () => {
     expect(shown).not.toContain('sk-test-secret');
   });
 
+  it('applies the repository permission mode on a built-in Claude launch and resume in WSL', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    databaseService.updateProject(curaId, { default_permission_mode: 'auto' });
+    const panel = panelIn('cura', 'agent', { agentType: 'claude', initialCommand: 'claude --dangerously-skip-permissions' });
+    await start(panel, { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/cura' });
+    const first = ptyHost.handles.get('pty-1')!;
+    first.emit('$ ');
+    await vi.waitFor(() => expect(first.writes.join('')).toMatch(/^claude --permission-mode auto --session-id /));
+    const id = first.writes.join('').trim().split(' ').at(-1);
+    await lastManager!.respawnAll();
+    const second = ptyHost.handles.get('pty-2')!;
+    second.emit('$ ');
+    await vi.waitFor(() => expect(second.writes.join('').trim()).toBe(`claude --permission-mode auto --resume "${id}"`));
+  });
+
+  it('leaves a custom Claude command with its own settings intact under Auto', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.spyOn(configManager, 'getConfig').mockReturnValue({ defaultPermissionMode: 'auto' });
+    const initialCommand = 'claude --dangerously-skip-permissions --settings mine.json';
+    await start(panelIn('cura', 'custom', { initialCommand }), { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/cura' });
+    const handle = ptyHost.handles.get('pty-1')!;
+    handle.emit('$ ');
+    await vi.waitFor(() => expect(handle.writes.join('')).toContain(`${initialCommand} --session-id`));
+  });
+
+  it('rebuilds WSLENV from populated variables at launch and after a supervisor restart', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.stubEnv('WSLENV', 'MY_PATH/p:GIT_COMMITTER_NAME');
+    vi.stubEnv('GIT_COMMITTER_NAME', undefined);
+    vi.stubEnv('GIT_COMMITTER_EMAIL', '');
+    const config = vi.spyOn(configManager, 'getConfig').mockReturnValue({ gitAttributionEnabled: false });
+    const first = await start(panelIn('cura', 'terminal'), { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/cura' });
+    const names = first.env.WSLENV.split(':');
+    expect(names).toEqual(expect.arrayContaining(['MY_PATH/p', 'PANE_PANEL_ID', 'NODE_ENV']));
+    expect(names).not.toContain('GIT_COMMITTER_NAME');
+    expect(names).not.toContain('GIT_COMMITTER_EMAIL');
+    expect(names).not.toContain('PANE_UPDATE_RESUME_NONCE');
+
+    config.mockReturnValue({ gitAttributionEnabled: true });
+    await lastManager!.respawnAll();
+    const second = ptyHost.spawnOptions[1];
+    expect(second.args).toContain('Ubuntu');
+    expect(second.env.WSLENV.split(':')).toEqual(expect.arrayContaining(['GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']));
+    expect(second.env.GIT_COMMITTER_NAME).toBe('Pane');
+
+    config.mockReturnValue({ gitAttributionEnabled: false });
+    await lastManager!.respawnAll();
+    expect(ptyHost.spawnOptions[2].env.WSLENV).not.toContain('GIT_COMMITTER_');
+  });
+
   it('forwards the project\'s variables into a WSL shell', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
 
@@ -191,5 +247,26 @@ describe('terminal panels and project environment variables', () => {
 
     expect(spawned.env.UIVERIFY_API_KEY).toBe('sk-test-secret');
     expect(spawned.env.WSLENV?.split(':')).toEqual(expect.arrayContaining(['UIVERIFY_API_KEY', 'NODE_ENV']));
+  });
+
+  it('forwards a secret kept to one Session Group into WSL only while the Session is in it, also after a restart', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    const shop = { id: 'shop', name: 'Storefront' };
+    const clinic = { id: 'clinic', name: 'Clinic' };
+    let group = shop;
+    const places = { placeOf: () => ({ session: { id: 's', name: 'Work' }, group }), groups: () => [shop, clinic] };
+    projectEnv = new ProjectEnvService(databaseService, () => keychain, () => secrets, tab => new TabSecrets(tab, secrets, places));
+    await secrets.setGroups('cura', 'UIVERIFY', [shop.id]);
+
+    const inside = await start(panelIn('cura', 'terminal'), { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/cura' });
+    expect(inside.env.UIVERIFY_API_KEY).toBe('sk-test-secret');
+    expect(inside.env.WSLENV.split(':')).toContain('UIVERIFY_API_KEY');
+
+    group = clinic;
+    await lastManager!.respawnAll();
+    const moved = ptyHost.spawnOptions[1];
+    expect(moved.env.UIVERIFY_API_KEY).toBeUndefined();
+    expect(moved.env.WSLENV.split(':')).not.toContain('UIVERIFY_API_KEY');
+    expect(moved.env.NODE_ENV).toBe('development');
   });
 });

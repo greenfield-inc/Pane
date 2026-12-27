@@ -6,10 +6,11 @@ import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
-import { ImmediateToggle, SegmentedControl } from '../SettingsControls';
+import { DefaultPermissions, ImmediateToggle, SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { API } from '../../../utils/api';
 import { isChatTabsEnabled, isProfilesEnabled } from '../../../stores/configStore';
+import { UsageLimitSettings } from '../UsageLimitSettings';
 import { ChatTabKeys } from '../ChatTabKeys';
 import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, type PaneChatAgent } from '../../../../../shared/types/paneChat';
 import { SessionLaunchFields } from '../../SessionLaunchFields';
@@ -141,6 +142,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
             onSave={(value) => persistence.saveConfig('answer-prompts-from-pane', { answerPromptsFromPane: value })}
           />
         </SettingRow>
+        {isProfilesEnabled(config) && chatTabsOn && <UsageLimitSettings persistence={persistence} />}
         {/* Profiles off (T-63): Agent Farm's own telemetry setting decides, as before, so there is no switch. */}
         {isProfilesEnabled(config) && <SettingRow
           settingId="agent-farm-telemetry"
@@ -230,6 +232,17 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
       </SettingsSection>
 
       <SettingsSection title="Claude CLI">
+        <SettingRow
+          settingId="claude-permissions"
+          label="Claude permissions"
+          description="For built-in Claude terminal tabs. Bypass skips permission checks. Auto lets Claude Code assess each action. Approve asks for permission."
+          saveState={persistence.saveStates['claude-permissions']}
+        >
+          <DefaultPermissions
+            value={config.defaultPermissionMode ?? 'ignore'}
+            onChange={defaultPermissionMode => void persistence.saveConfig('claude-permissions', { defaultPermissionMode })}
+          />
+        </SettingRow>
         <SettingRow
           settingId="claude-executable"
           label="Custom Claude executable"

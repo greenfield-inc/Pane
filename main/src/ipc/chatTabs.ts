@@ -371,7 +371,7 @@ const transcriptLookup: TranscriptLookup = id => {
 };
 
 /** Switch to chat over the real terminal, chat tab and Session owners. */
-function switchPorts(services: AppServices, registry: PaneCommandRegistry): SwitchToChatPorts {
+export function switchPorts(services: AppServices, registry: PaneCommandRegistry): SwitchToChatPorts {
   const manager = getChatTabManager();
   const releasePermanent = async (id: string) => {
     const panel = panelManager.getPanel(id);

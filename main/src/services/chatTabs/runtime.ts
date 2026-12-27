@@ -41,6 +41,13 @@ export interface ChatTabRuntimeOptions {
   onApprovedOnce?: (request: RequestPermissionRequest) => void;
 }
 
+/** ACP quota errors may carry a reset even when the adapter supplies no human-readable notice. */
+export class ChatQuotaError extends PaneError {
+  constructor(message: string, readonly resetsAt?: string) {
+    super('CHAT_QUOTA_EXCEEDED', message, 'Wait for the limit to reset or switch agents.');
+  }
+}
+
 /** ACP's JSON-RPC code for "authentication required". */
 const AUTH_REQUIRED = RequestError.authRequired().code;
 /** ACP's JSON-RPC code for "resource not found": a load of a conversation the agent doesn't have. */
@@ -57,6 +64,10 @@ const rpcError = boundary.object({ code: boundary.number, message: boundary.opti
 export function chatFailure(cause: unknown, fallback: { code: string; next: string } = { code: 'CHAT_AGENT_FAILED', next: 'Press Restart.' }): PaneError {
   if (cause instanceof PaneError) return cause;
   const rpc = decodeOptionalBoundary(cause, rpcError);
+  if (rpc?.code === -32003) {
+    const resetsAt = decodeOptionalBoundary(rpc.data, boundary.object({ resetsAt: boundary.string }))?.resetsAt;
+    return new ChatQuotaError(rpc.message ?? 'Quota exceeded', resetsAt);
+  }
   if (rpc?.code === AUTH_REQUIRED) return new PaneError('CHAT_NOT_SIGNED_IN', 'The agent is not signed in on this machine.', 'Sign in with the agent\'s own login in a terminal tab, then press Retry.');
   // An agent's JSON-RPC `data` often says what is wrong (a missing provider, a bad setting).
   const detail = decodeOptionalBoundary(rpc?.data, boundary.string) ?? decodeOptionalBoundary(rpc?.data, boundary.object({ message: boundary.string }))?.message;

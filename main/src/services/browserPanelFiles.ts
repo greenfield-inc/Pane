@@ -5,6 +5,7 @@ import type { BrowserPanelState, ToolPanel, ToolPanelState } from '../../../shar
 import { isRemotePaneCommand } from '../daemon/commandRegistry';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { hasFileProtocol } from '../../../shared/utils/browserUrl';
+import { probe, readInside } from './pageAssets/safeRead';
 import { PaneError } from '../../../shared/paneError';
 
 const browserUrlSchema = boundary.object({ currentUrl: boundary.optional(boundary.string) });
@@ -39,26 +40,21 @@ export async function readBrowserPanelFile(panel: ToolPanel | undefined, request
   if (!(await fs.stat(entryPath)).isFile()) throw new Error('The host entry page is not a regular file');
   const root = await fs.realpath(path.dirname(entryPath));
   const requestedFilePath = fileURLToPath(requestedUrl);
-  const requestedPath = await fs.realpath(requestedFilePath);
-  const relative = path.relative(root, requestedPath);
-  if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+  const found = await probe(requestedFilePath, root);
+  if (found.state === 'outside' || found.canonical === root) {
     throw new PaneError(
       'ERR_BROWSER_FILE_OUTSIDE_FOLDER',
       `Pane did not load ${requestedFilePath} because it is outside this page's folder, ${root}. On a connected desktop, a host file page can load only files in its own folder and the folders inside it.`,
       'Move the file into the page\'s folder, put it inline in the page, or serve the folder over HTTP (for example `python3 -m http.server`) and open the page\'s localhost URL.',
     );
   }
-  const file = await fs.open(requestedPath, 'r');
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.size > 16 * 1024 * 1024) {
-      throw new Error('Browser bundle files must be regular files no larger than 16 MiB');
-    }
-    return {
-      data: (await file.readFile()).toString('base64'),
-      contentType: CONTENT_TYPES[path.extname(requestedFilePath).toLowerCase()] ?? 'application/octet-stream',
-    };
-  } finally {
-    await file.close();
+  const read = await readInside(found, root, 16 * 1024 * 1024);
+  if ('refused' in read) {
+    const message = read.refused === 'too-large' ? 'Browser bundle files must be no larger than 16 MiB.' : 'Pane could not read this browser file.';
+    throw new PaneError('ERR_BROWSER_FILE_READ', message, 'Check the file and try again.');
   }
+  return {
+    data: read.bytes.toString('base64'),
+    contentType: CONTENT_TYPES[path.extname(requestedFilePath).toLowerCase()] ?? 'application/octet-stream',
+  };
 }

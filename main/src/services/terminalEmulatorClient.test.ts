@@ -65,6 +65,16 @@ describe('RemoteTerminalEmulator', () => {
     await expect(emulator.readScrollback(2)).resolves.toBeNull();
   });
 
+  it('reports the screen mode with a last row that looks like the previous shell prompt', async () => {
+    const emulator = inProcessEmulatorHost().createEmulator(25, 12);
+    emulator.write('$ ');
+    await emulator.refresh();
+    emulator.write('\x1b[?1049h\x1b[2J\x1b[HWaiting for input\r\n$ ');
+    expect(await emulator.readScrollback(1)).toBe('$ ');
+    expect(emulator.state.isAlternateScreen).toBe(true);
+    emulator.dispose();
+  });
+
   it('settles reads instead of hanging when the emulator thread dies', async () => {
     const thread = Object.assign(new EventEmitter(), { postMessage: vi.fn(), unref: vi.fn() });
     const emulator = new TerminalEmulatorHostConnection(thread).createEmulator(20, 3);

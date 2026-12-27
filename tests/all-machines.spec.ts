@@ -1527,6 +1527,34 @@ test('a pinned Pane shows its pin at rest and sorts first in its project', async
   await page.screenshot({ path: testInfo.outputPath('all-machines-pinned-light.png') });
 });
 
+function launchWithRemotePane() {
+  const launch = session('s1', 'Spring sale launch', ['a2', 'a1']);
+  const associations = [launch.associations[0], { ...launch.associations[1], machine: { id: 'build', label: 'build-box' } }];
+  return lists(reads.local['sessions:get-all-with-projects'].data, [{ ...launch, associations }]);
+}
+
+test('expanding a Session shows and opens its remote Pane on the member machine', async ({ page }, testInfo) => {
+  const local = launchWithRemotePane();
+  await openAllMachines(page, 'light', { open: false, extra: { machineConnections: { machines, reads: { ...reads, local } } } });
+  const parent = sessionRows(page).filter({ hasText: 'Spring sale launch' });
+  await parent.getByRole('button', { name: 'Expand Spring sale launch' }).click();
+  const members = page.locator('[data-row-key]').filter({ has: parent }).getByTestId('all-machines-pane-row');
+  await expect(members).toHaveCount(2);
+  await expect(members.first().getByRole('button', { name: 'add-dark-mode on studio-mac' })).toBeVisible();
+  const remote = members.last().getByRole('button', { name: 'load-test-checkout on build-box' });
+  await expect(remote).toBeVisible();
+  const tint = (row: Locator) => row.evaluate(el => getComputedStyle(el, '::after').backgroundColor);
+  expect(await tint(members.last())).toBe(await tint(sessionRows(page).filter({ hasText: 'Backup rotation' })));
+  expect(await tint(members.last())).not.toBe(await tint(parent));
+  await remote.click();
+  await expect.poll(async () => (await mock(page)).evaluate(api => api.getNavigationMemory('build')))
+    .toEqual({ view: 'sessions', projectId: null, paneId: 'a1' });
+  await (await mock(page)).evaluate(api => api.emitRemoteDaemonResyncRequested({ hostChanged: true }));
+  await expect(remote).toHaveAttribute('aria-current', 'page');
+  await page.mouse.move(600, 650);
+  await page.getByTestId('all-machines-sidebar').screenshot({ path: testInfo.outputPath('remote-session-member.png') });
+});
+
 test('opening a Pane on another machine switches to it, opens the Pane and keeps the sidebar in All machines', async ({ page }, testInfo) => {
   await asMac(page);
   await openAllMachines(page);
@@ -1811,7 +1839,15 @@ test('with "Arrow keys open chat Sessions" off, no All machines row follows the 
 
 for (const profilesOn of [false, true]) {
   test(`the All machines spinner opens its tooltip with Profiles ${profilesOn ? 'on' : 'off'}, and takes a click itself (T-163)`, async ({ page }) => {
-    const working = { ...reads, local: { ...reads.local, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 1 }] } } };
+    // Both workers are busy. The Session host counts only its own worker in the tooltip.
+    const working = {
+      ...reads,
+      local: {
+        ...launchWithRemotePane(),
+        'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 1 }] },
+      },
+      build: { ...reads.build, 'panels:agent-statuses': { success: true, data: [{ panelId: 'remote', sessionId: 'a1', state: 'working', reason: null }] } },
+    };
     await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: working }, initialConfig: profilesOn ? PROFILES_ON : { appearanceMode: 'system' } } });
     await (await mock(page)).evaluate((api, local) => {
       api.emitMachineEvent({ type: 'event', machineId: 'local', channel: 'panel:agentStatus', args: [] }, { local });

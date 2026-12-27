@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../../shared/types/config';
 import { create } from 'zustand';
 import { API } from '../utils/api';
 
@@ -9,7 +10,7 @@ export interface SessionCreationPreferences {
   };
   claudeConfig: {
     model: 'auto' | 'sonnet' | 'opus' | 'haiku';
-    permissionMode: 'ignore' | 'approve';
+    permissionMode: PermissionMode;
     ultrathink: boolean;
   };
   showAdvanced: boolean;

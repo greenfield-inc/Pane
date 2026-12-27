@@ -914,8 +914,8 @@ export class NotifyQueue extends EventEmitter {
         this.routeReply(entry);
         if (entry.item.reply?.state !== reply.state) dirty = true;
       }
-      // A reopened item counts from the person's Reopen, or it would go straight back to Stale (F-4).
-      if (item.staleSince === undefined && now - (item.reopened?.at ?? item.createdAt) >= staleAfter && !item.summaryOf) {
+      const waitingSince = Math.max(item.createdAt, item.reopened?.at ?? 0, item.revision?.at ?? 0, item.readyAgain ?? 0);
+      if (item.staleSince === undefined && now - waitingSince >= staleAfter && !item.summaryOf) {
         item.staleSince = now;
         clearTimeout(entry.ringTimer);
         this.save(entry);

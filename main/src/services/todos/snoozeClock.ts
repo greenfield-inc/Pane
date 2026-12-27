@@ -37,7 +37,7 @@ interface ZonedParts extends WallTime {
   weekday: string;
 }
 
-function zonedParts(at: number, zone: string | undefined): ZonedParts {
+export function zonedParts(at: number, zone: string | undefined): ZonedParts {
   const parts = new Map(partsFormatter(zone).formatToParts(new Date(at)).map(part => [part.type, part.value]));
   const number = (type: Intl.DateTimeFormatPartTypes) => Number(parts.get(type) ?? 0);
   return { year: number('year'), month: number('month'), day: number('day'), hour: number('hour') % 24, minute: number('minute'), second: number('second'), weekday: parts.get('weekday') ?? '' };

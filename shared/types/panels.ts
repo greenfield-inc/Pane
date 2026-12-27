@@ -221,6 +221,9 @@ export function accountSignInOf(panel: Pick<ToolPanel, 'type' | 'state'>): Accou
   return id && isAccountId(id) ? id : undefined;
 }
 
+/** A running command may have no reliable executable name. */
+export type TerminalCloseCheck = { state: 'idle' | 'unknown' } | { state: 'running'; names: string[] };
+
 export interface TerminalPanelState {
   /** Wait for this Session's first snapshot before starting the terminal. */
   pendingSnapshotSessionId?: string;
@@ -510,6 +513,8 @@ export interface BrowserPageSize {
 }
 
 export interface ToolPanelMetadata {
+  /** A terminal title follows the conversation until someone names the tab. Older tabs have no marker. */
+  autoTitle?: boolean;
   createdAt: string;
   lastActiveAt: string;
   position: number;              // Tab order

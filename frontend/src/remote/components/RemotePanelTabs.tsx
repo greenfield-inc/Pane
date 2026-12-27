@@ -18,6 +18,7 @@ import { phoneShows } from '../stores/remoteSessionStore';
 const agentPresets = AGENT_LAUNCH_PRESETS;
 
 export interface RemoteTerminalCreateOptions {
+  savedCommand?: RemotePwaCustomCommand;
   title?: string;
   initialCommand?: string;
 }
@@ -247,10 +248,7 @@ export function RemotePanelTabs({
                 icon={getCliBrandIcon(command.command, 'h-4 w-4') ?? <TerminalSquare className="h-4 w-4" />}
                 title={command.name}
                 description={command.command}
-                onClick={() => addTerminal({
-                  title: command.name,
-                  initialCommand: command.command,
-                })}
+                onClick={() => addTerminal({ savedCommand: command })}
               />
             ))}
           </div>

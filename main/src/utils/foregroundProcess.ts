@@ -110,3 +110,36 @@ export function shellsWithJobs(psOutput: string): Set<number> {
   const terminals = new Map(rows.map(([pid, , , tty]) => [pid, tty]));
   return new Set(rows.filter(([pid, parent, group, tty]) => pid === group && terminals.get(parent) === tty).map(([, parent]) => Number(parent)));
 }
+
+/** One snapshot so a job moving between foreground and background can't fall between two reads. */
+export async function readTerminalProcesses(shellPid: number) {
+  const { stdout } = await execFileAsync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,tpgid=,tty=,comm='], {
+    encoding: 'utf8', timeout: PS_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
+  });
+  return terminalProcesses(stdout, shellPid);
+}
+
+export function terminalProcesses(psOutput: string, shellPid: number) {
+  const rows = psOutput.split('\n').flatMap(line => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)(?:\s+(.+?))?\s*$/u.exec(line);
+    if (!match) return [];
+    const [, pid, parent, group, foreground, tty, name = ''] = match;
+    return [{ pid: Number(pid), parent: Number(parent), group: Number(group), foreground: Number(foreground), tty, name }];
+  });
+  const shell = rows.find(row => row.pid === shellPid);
+  if (!shell || shell.foreground <= 0 || shell.tty.startsWith('?')) return undefined;
+  // Teardown also reaches orphans on this tty and children that left the tty.
+  // Exempt the prompt workers described in shellsWithJobs, including a detached
+  // powerlevel10k zsh whose process group leader has exited.
+  const jobs = rows.filter(row => {
+    if (row.pid === shellPid || (row.tty !== shell.tty && row.parent !== shellPid)) return false;
+    if (row.group === shell.foreground && shell.foreground !== shellPid) return true;
+    if (/(?:^|\/)gitstatusd(?:$|-)/u.test(row.name) && row.parent !== shellPid) return false;
+    if (/(?:^|\/)-?zsh$/u.test(row.name)) {
+      if (row.tty !== shell.tty && !row.tty.startsWith('?')) return false;
+      if (row.parent === 1 && !rows.some(other => other.pid === row.group)) return false;
+    }
+    return true;
+  });
+  return { shell: shell.name, foreground: shell.foreground, jobs: jobs.map(row => row.name) };
+}

@@ -28,5 +28,6 @@ describe('PanelContainer for a terminal tab', () => {
   it('loads the live terminal for a tab that is not paused', () => {
     const markup = renderToStaticMarkup(<PanelContainer panel={terminalTab()} isActive />);
     expect(markup).not.toContain('Paused');
+    expect(markup).not.toContain('aria-label="Download ');
   });
 });

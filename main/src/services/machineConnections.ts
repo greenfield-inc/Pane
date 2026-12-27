@@ -866,6 +866,7 @@ const paneOverviewResultSchema = boundary.object({
 /** The Session manager's view of the saved machines: remote members' rows and whether each machine sends their reports. */
 export function remoteMachineAccess(machines: MachineConnections): RemoteMachineAccess {
   return {
+    installId: machineId => machines.machineState(machineId)?.installId,
     forwardsReports: machineId => machines.machineState(machineId)?.workspaceEntries,
     readPane: async (machineId, paneId) => {
       const state = machines.machineState(machineId);

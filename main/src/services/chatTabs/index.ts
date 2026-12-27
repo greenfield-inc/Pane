@@ -114,7 +114,10 @@ export function getChatTabManager(): ChatTabManager {
     // update holds and keep-awake follow chat tabs too.
     onStatus: event => terminalPanelManager.emit('agent-status', event),
     paneArchived: paneId => !!databaseService.getSession(paneId)?.archived,
-    onConversationChanged: panelId => { terminalPanelManager.emit('conversation-changed', panelId); },
+    onConversationChanged: panelId => {
+      // The profile switch already cleared the preview and owns the new conversation.
+      if (!manager?.relaunchPending(panelId)) terminalPanelManager.emit('conversation-changed', panelId);
+    },
     onView: view => notifyBridge?.observe(view),
     onClosed: panelId => { notifyBridge?.forget(panelId); forgetTab(panelId); },
     // A chat pausing or resuming can change whether its Pane and Session read as paused (T-134 QA F-1).
