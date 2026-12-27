@@ -333,6 +333,11 @@ export interface ChatTabPanelProps {
 
 /** Input that arrives whole: pasted or dropped text opens no menu. */
 const PASTE_INPUTS: ReadonlySet<string> = new Set(['insertFromPaste', 'insertFromDrop', 'insertFromYank']);
+/**
+ * The message box where the browser grows it with its text (`field-sizing` in agentChat.css). Elsewhere
+ * assistant-ui's own box measures a hidden copy of the text, which lays the page out on every render.
+ */
+const GROWING_INPUT = globalThis.CSS?.supports?.('field-sizing', 'content') ? <textarea /> : undefined;
 
 /** A chat tab: one agent conversation over ACP, with no terminal (D-20). */
 const NO_ACTIONS: ChatTurnActions = {};
@@ -967,7 +972,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
-          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || dictation.sending || watchOnly !== undefined} aria-label={`Message ${agentName}`}
+          <ComposerPrimitive.Input ref={inputRef} render={GROWING_INPUT} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || dictation.sending || watchOnly !== undefined} aria-label={`Message ${agentName}`}
             aria-description={suggestion ? `Press Tab or Right Arrow to use this suggestion, or Escape to dismiss it. ${suggestion}` : undefined}
             placeholder={dictationPlaceholder(dictation.phase) ?? (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
             addAttachmentOnPaste={false} onPaste={upload.onPaste}
