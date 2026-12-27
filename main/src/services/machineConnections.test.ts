@@ -74,6 +74,17 @@ function setup(ids: string[]) {
 }
 
 describe('MachineConnections', () => {
+  it('connects to no saved machine while this computer is kept separate, and closes open ones', () => {
+    const { machines, client, configManager } = setup(['studio']);
+    machines.start();
+    const config = configManager.getConfig();
+    vi.spyOn(configManager, 'getConfig').mockReturnValue({ ...config, keepSeparate: true });
+    configManager.emit('config-updated');
+
+    expect(client('studio').disconnect).toHaveBeenCalled();
+    expect(machines.list().map(machine => machine.kind)).toEqual(['local']);
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
   });

@@ -19,6 +19,8 @@ import { RENEWAL_CHALLENGE_GONE, RenewalChallenges, renewalRequestSchema, Uncoun
 import { ANSWER_DEADLINE_MS, RELAY_COMPUTER_COMMANDS, relayComputerSchema, type CallComputer, type LinkedComputer, type PostToComputer, type RelayLinks, type Replaceable } from './relayLinks';
 import { newDeviceToken } from '../auth';
 import type { ForwardedClient } from './computerTlsServer';
+import { separateRefusal } from '../../services/computerSeparation';
+import { COMPUTER_SEPARATE_CODE } from '../../../../shared/types/relay';
 
 /** The relay service's side of a trade: checking and spending secrets, and this computer's relay identity. */
 interface PairingHost {
@@ -38,7 +40,7 @@ const offerSchema = boundary.object({
   routes: boundary.optional(boundary.json),
 });
 const groupSchema = boundary.array(boundary.object({ id: boundary.nonEmptyString, name: boundary.nonEmptyString }));
-const previewSchema = boundary.object({ ok: boundary.literal(true), group: groupSchema, expiresAt: boundary.nonEmptyString, access: boundary.optional(readOnlyMarkSchema) });
+const previewSchema = boundary.object({ ok: boundary.literal(true), group: groupSchema, expiresAt: boundary.nonEmptyString, access: boundary.optional(readOnlyMarkSchema), separate: boundary.optional(boundary.boolean) });
 const exchangeSchema = boundary.object({
   ok: boundary.literal(true),
   token: boundary.nonEmptyString,
@@ -57,6 +59,9 @@ const tokenSchema = boundary.object({ token: boundary.nonEmptyString });
  * linked computer saved in `client.computers`, and every computer linked with this one hands it a
  * token too. A read-only code runs one way: whoever redeems it gets read-only tokens, and nothing here
  * is saved to call it.
+ *
+ * A computer kept separate pairs phones as before and hands them this computer alone. It refuses
+ * every computer, before the code is spent, and says `separate` in both answers so a phone links nothing with it.
  */
 export function createPairingRoute(deps: {
   host: PairingHost;
@@ -91,6 +96,7 @@ export function createPairingRoute(deps: {
         if (!uncounted.allow(source)) return busy;
         return { ok: false, status: 409, code: RENEWAL_CHALLENGE_GONE, message: 'That challenge was used already or is no longer waiting, so nothing was handed out. Ask for a new one.' };
       }
+      if (links.isSeparate()) return { ok: false, status: 409, code: COMPUTER_SEPARATE_CODE, message: separateRefusal('it was given no new token').message };
       const token = await links.issue(from);
       if (!token && !uncounted.allow(source)) return busy;
       if (!token) return { ok: false, status: 403, code: 'ERR_RELAY_NOT_LINKED', message: 'That computer is not linked with this one, so nothing was handed out.' };
@@ -101,8 +107,10 @@ export function createPairingRoute(deps: {
       if (!checked.ok) return checked;
       const self = host.computerInfo();
       if (!self) return { ok: false, status: 503, code: 'ERR_RELAY_NOT_READY', message: 'Phone access is still starting on this computer. Try again in a moment.' };
-      const group = [{ id: self.id, name: self.name }, ...links.linked().map((profile) => ({ id: profile.relay.computerId, name: profile.label }))];
-      return checked.access ? { ok: true, group, expiresAt: checked.expiresAt, access: checked.access } : { ok: true, group, expiresAt: checked.expiresAt };
+      // A separate computer's code joins nothing, so it names no computer linked before the switch was turned on.
+      const separate = links.isSeparate();
+      const group = [{ id: self.id, name: self.name }, ...(separate ? [] : links.linked()).map((profile) => ({ id: profile.relay.computerId, name: profile.label }))];
+      return { ok: true, group, expiresAt: checked.expiresAt, ...(checked.access && { access: checked.access }), ...(separate && { separate: true }) };
     },
     exchange: async (request) => {
       if (request.computer === undefined) {
@@ -110,9 +118,13 @@ export function createPairingRoute(deps: {
         if (!result.ok) return result;
         const { access } = result.client;
         deps.onPaired(access ? { kind: 'phone', label: result.client.label, access } : { kind: 'phone', label: result.client.label });
+        // `grantsFor` asks no other computer while this one is separate.
         // Paired here itself: its access on the others comes through this computer alone.
-        return { ...result, linked: await links.grantsFor(access ? { label: result.client.label, phoneId: request.phoneId, access } : { label: result.client.label, phoneId: request.phoneId, through: [] }, request.known ?? []) };
+        const linked = await links.grantsFor(access ? { label: result.client.label, phoneId: request.phoneId, access } : { label: result.client.label, phoneId: request.phoneId, through: [] }, request.known ?? []);
+        return links.isSeparate() ? { ...result, linked, separate: true } : { ...result, linked };
       }
+      // Before the offer is read or the secret spent: a separate computer links with none, at any level.
+      if (links.isSeparate()) return { ok: false, status: 409, code: COMPUTER_SEPARATE_CODE, message: separateRefusal('it was not linked and the code was not used').message };
       const offer = decodeOptionalBoundary(request.computer, offerSchema);
       if (!offer) return { ok: false, status: 400, code: 'ERR_PAIRING_BAD_REQUEST', message: 'The computer did not say who it is, so the code was not used.' };
       // Checked before the secret is spent, so a refused computer leaves the code for another.
@@ -196,6 +208,8 @@ function refusal(code: string, maker: string): PaneError {
       return new PaneError(code, `This code expired, so ${maker} was not linked.`, `Copy a new link from Add a device › Computer on ${maker}.`);
     case 'ERR_PAIRING_CODE_INVALID':
       return new PaneError(code, `${maker} has no such link waiting, so it was not linked.`, `Copy a new link from Add a device › Computer on ${maker}.`);
+    case COMPUTER_SEPARATE_CODE:
+      return new PaneError(code, `${maker} is kept separate from other computers, so it was not linked and the link was not used.`, `To link them, turn off Keep this computer separate on ${maker}: Settings › Remote Access.`);
     case 'ERR_PAIRING_LOCKED':
       return new PaneError(code, `${maker} paused pairing for 15 minutes after several wrong codes, so it was not linked.`, 'Try the link again in 15 minutes.');
     case 'ERR_RELAY_ALREADY_LINKED':
@@ -218,8 +232,17 @@ function levelChanged(maker: string): PaneError {
 export class ComputerLinking {
   constructor(private readonly deps: ComputerLinkingDeps) {}
 
+  /**
+   * Refuses while this computer is kept separate, before any other computer is contacted. `preview` and
+   * `redeem` call it first; the command that turns phone access on for a link calls it before that.
+   */
+  refuseIfSeparate(): void {
+    if (this.deps.links.isSeparate()) throw separateRefusal('the link was not opened and nothing was linked');
+  }
+
   /** Who the link joins this computer with, without spending it. */
   async preview(text: string): Promise<LinkPreview> {
+    this.refuseIfSeparate();
     const { group, expiresAt, access } = await this.fetchPreview(this.parse(text));
     if (access === 'read') {
       // One way: nothing of this computer's group joins, so only the maker's side is named.
@@ -238,6 +261,7 @@ export class ComputerLinking {
 
   /** `confirmed`: the level the person agreed to. The link's computer writes every preview, so one that says otherwise now is refused. */
   async redeem(text: string, confirmed: DeviceAccess): Promise<LinkRedeemResult> {
+    this.refuseIfSeparate();
     const { links } = this.deps;
     const link = this.parse(text);
     // A renewal running here would change the tokens this link checks and replaces.
@@ -399,6 +423,8 @@ export class ComputerLinking {
     if (preview.group[0]?.id !== link.computerId) {
       throw new PaneError('ERR_PAIRING_WRONG_COMPUTER', `A different computer answered for ${link.name}, so nothing was linked.`, `Copy a new link from Add a device › Computer on ${link.name}.`);
     }
+    // The maker would refuse the trade; saying so here spends nothing and mints no token for it.
+    if (preview.separate) throw refusal(COMPUTER_SEPARATE_CODE, link.name);
     const fetched: FetchedPreview = { link, group: preview.group, expiresAt: preview.expiresAt };
     if (preview.access) fetched.access = preview.access;
     return fetched;

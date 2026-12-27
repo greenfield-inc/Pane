@@ -494,6 +494,26 @@ const savedConfigSchema = boundary.object({
 
 const configFile = (paneDir?: string) => path.join(resolvePaneDirectory(paneDir), 'config.json');
 
+/**
+ * "Keep this computer separate": these commands reach other computers from this process, not through
+ * Pane, so they read the switch themselves. An unreadable config is left to the readers that report it.
+ */
+function refuseWhileSeparate(paneDir?: string): void {
+  let separate = false;
+  try {
+    separate = decodeBoundary(JSON.parse(fs.readFileSync(configFile(paneDir), 'utf8').replace(/^\uFEFF/u, '')), boundary.object({ keepSeparate: boundary.optional(boundary.json) })).keepSeparate === true;
+  } catch {
+    return;
+  }
+  if (separate) {
+    throw new RunpaneError(
+      'ERR_COMPUTER_SEPARATE',
+      'This computer is kept separate from your other computers, so no other computer was contacted.',
+      'Only the person can turn off Keep this computer separate, on this computer: Settings › Remote Access.',
+    );
+  }
+}
+
 /** What Pane's config file says about other computers. Without that file, Pane never ran here. */
 function clientInConfig(paneDir?: string) {
   const file = configFile(paneDir);
@@ -669,6 +689,7 @@ async function withOs(machine: TailnetMachine, known: boolean): Promise<TailnetM
  * `named` is the text that names the wanted machine: only computers it can mean are asked who they are.
  */
 export async function readMachines(paneDir?: string, named?: string): Promise<Tailnet> {
+  refuseWhileSeparate(paneDir);
   const [tailnet, { computers, unread }] = await Promise.all([readTailnet(), readSavedComputers(paneDir)]);
   const { tailnetUnread } = tailnet;
   const peers = tailnet.ok ? tailnet.machines : [];

@@ -32,6 +32,7 @@ import type { AppConfig } from '../../types/config';
 import { isRelayComputerUnder, relayComputerAddress, relayKeyMatchesId } from '../../../../shared/remoteClient/relay';
 import { RemoteRequestError } from '../../../../shared/remoteClient/remoteDaemonClient';
 import { pinnedComputerId, readChallenge, readToken, RENEWAL_CHALLENGE_GONE, RENEWAL_PATH, type PostRenewal, type RenewalRequest } from './linkRenewal';
+import { isKeptSeparate, refuseWhileSeparate } from '../../services/computerSeparation';
 
 /** Commands only a linked computer may call, with its link token. */
 export const RELAY_COMPUTER_COMMANDS = {
@@ -60,7 +61,7 @@ export const RELAY_COMPUTER_COMMANDS = {
 } as const;
 
 interface RelayLinksConfig {
-  getConfig(): Pick<AppConfig, 'remoteDaemon'>;
+  getConfig(): Pick<AppConfig, 'remoteDaemon' | 'keepSeparate'>;
   updateConfigWith(update: (current: AppConfig) => Partial<AppConfig>): Promise<object>;
 }
 
@@ -429,6 +430,20 @@ export class RelayLinks {
     });
   }
 
+  /** Whether "Keep this computer separate" is on. Read at each call, so the switch takes effect at once. */
+  isSeparate(): boolean {
+    return isKeptSeparate(this.deps.config.getConfig());
+  }
+
+  /**
+   * Refuses while this computer is kept separate. Every way a link is made runs through here before it
+   * changes anything: the commands a phone or computer calls, and the two writes a link is made of
+   * (`addComputerClient`, `saveComputer`), so a path added later cannot link it by leaving the check out.
+   */
+  private refuseIfSeparate(outcome: string): void {
+    refuseWhileSeparate(this.deps.config.getConfig(), outcome);
+  }
+
   private caller(clientId: string, remote = this.remote()): RemoteDaemonClientRecord {
     const record = remote.host.clients.find((client) => client.id === clientId);
     if (!record) throw new PaneError('ERR_RELAY_CALLER_UNKNOWN', 'This device is no longer paired with this computer.', 'Pair again by scanning the code in Pane on this computer.');
@@ -600,6 +615,8 @@ export class RelayLinks {
    * holds, and any token it had before, and any copy of one, stops working. Null when it isn't linked here.
    */
   async issue(computerId: string): Promise<string | null> {
+    // Refused, not null: null reads as "not linked", and the caller would drop the link.
+    this.refuseIfSeparate('it was given no new token');
     const isLinked = (client: RemoteDaemonClientRecord) => client.kind === 'computer' && client.access !== 'read' && client.computerId === computerId;
     // Nothing to replace: no write, so a request from a computer that isn't linked costs no config save.
     if (!this.remote().host.clients.some(isLinked)) return null;
@@ -636,6 +653,8 @@ export class RelayLinks {
 
   /** `again`: once more when the challenge was gone by the time the signed request arrived. */
   private async fetchNow(peer: Peer, again = true): Promise<Fetched> {
+    // Asks no one: 'no-answer' keeps the link as it is, without falling back to the older way.
+    if (this.isSeparate()) return { state: 'no-answer' };
     if (!this.canSign() || !this.deps.renew) return { state: 'old' };
     const asked = await this.challenge(peer);
     if (asked === 'old' || asked === 'no-answer') return { state: asked };
@@ -667,6 +686,7 @@ export class RelayLinks {
    * with its key, and the call is made again with that.
    */
   async callPeer(profile: LinkedComputer, channel: string, args: unknown[]): Promise<JsonValue | undefined> {
+    this.refuseIfSeparate(`nothing was asked of ${profile.label}`);
     const full = tokenAccess(profile.token) !== 'read';
     // Another call may have renewed it already.
     const saved = full ? this.linked().find((candidate) => candidate.relay.computerId === profile.relay.computerId) : undefined;
@@ -752,6 +772,7 @@ export class RelayLinks {
   async renewAll(): Promise<void> {
     if (!this.canSign()) return;
     await this.sendWaiting();
+    if (this.isSeparate()) return;
     const answers = await Promise.all(this.linked().map(async (profile) => {
       if (await this.ask(profile) !== 'refuses') return null;
       return (await this.fetchOwn(this.peerOf(profile))).state === 'not-linked' ? profile.relay.computerId : null;
@@ -966,6 +987,7 @@ export class RelayLinks {
    * nobody has, and gets its own token by asking with its key. The device that introduced it gets a token that opens nothing.
    */
   private async introduce(peer: RelayComputer, maker: RemoteDaemonClientRecord): Promise<{ token: string }> {
+    this.refuseIfSeparate(`it was not linked with ${peer.name}`);
     await this.update((remote) => {
       if (remote.host.clients.some((client) => client.kind === 'computer' && client.access !== 'read' && client.computerId === peer.id)) return remote;
       const record: RemoteDaemonClientRecord = {
@@ -992,6 +1014,7 @@ export class RelayLinks {
 
   /** A client record for a peer computer, replacing any earlier one for it, or only what `replaces` names; the new token is returned once. */
   private async addComputerClient(peer: Pick<RelayComputer, 'id' | 'name'>, maker?: RemoteDaemonClientRecord, replaces?: Replaceable): Promise<{ token: string; clientId: string }> {
+    this.refuseIfSeparate(`${peer.name} was given no token to call it`);
     const { token, tokenHash } = newToken();
     const record: RemoteDaemonClientRecord = {
       id: randomUUID(),
@@ -1052,6 +1075,7 @@ export class RelayLinks {
   /** A phone or linked computer asks this computer for a token its peer computer will use to call this one. */
   async mintLink(peer: RelayComputer, callerClientId: string): Promise<{ token: string }> {
     const linker = this.callerLinker(callerClientId);
+    this.refuseIfSeparate(`it was not linked with ${peer.name}`);
     this.checkPeer(peer);
     const signs = await this.signs(peer);
     if (signs === undefined) throw this.unconfirmed(peer);
@@ -1069,6 +1093,7 @@ export class RelayLinks {
    */
   async saveComputer(peer: { computer: RelayComputer; token: string; routes?: ComputerRoutesReport; linkedBy?: string; sharedBy?: string; replaces?: Replaceable; callerClientId?: string }): Promise<string> {
     const { computer, token, linkedBy, sharedBy, replaces } = peer;
+    this.refuseIfSeparate(`${computer.name} was not saved as one of its computers`);
     const watches = tokenAccess(token) === 'read';
     // A report about another relay id is not this computer's.
     const report = peer.routes && (!peer.routes.relay || peer.routes.relay.id === computer.id) ? peer.routes : undefined;
@@ -1127,6 +1152,7 @@ export class RelayLinks {
    */
   async saveLink(peer: RelayComputer, token: string, callerClientId: string): Promise<void> {
     const linker = this.callerLinker(callerClientId);
+    this.refuseIfSeparate(`it was not linked with ${peer.name}`);
     this.checkPeer(peer);
     const started = Date.now();
     const { state, clients, asked } = await this.standing(peer);
@@ -1154,6 +1180,8 @@ export class RelayLinks {
   /** A linked computer hands out a token for a phone that just paired with it. */
   async grantPhone(phone: { label: string; phoneId?: string; through?: string[] }, callerClientId: string): Promise<{ token: string }> {
     const granter = this.callerComputer(callerClientId);
+    // A computer linked before the switch was turned on brings no new device here.
+    this.refuseIfSeparate(`the phone paired with ${granter.label} was given no access to it`);
     const { token, tokenHash } = newToken();
     const record: RemoteDaemonClientRecord = {
       id: randomUUID(),
@@ -1173,6 +1201,7 @@ export class RelayLinks {
   /** A linked computer hands out a token for a computer that just redeemed its link; unlinking the granter revokes it. */
   async grantComputer(peer: RelayComputer, callerClientId: string): Promise<{ token: string }> {
     const granter = this.callerComputer(callerClientId);
+    this.refuseIfSeparate(`it was not linked with ${peer.name}`);
     this.checkPeer(peer);
     const signs = await this.signs(peer);
     if (signs === undefined) throw this.unconfirmed(peer);
@@ -1188,6 +1217,7 @@ export class RelayLinks {
    */
   async grantRead(device: { label: string; phoneId: string } | { peer: RelayComputer }, callerClientId: string): Promise<{ token: string }> {
     const granter = this.callerComputer(callerClientId);
+    this.refuseIfSeparate(`the device paired with ${granter.label} was given no access to it`);
     const { token, tokenHash } = newToken('read');
     const record: RemoteDaemonClientRecord = {
       id: randomUUID(),
@@ -1220,6 +1250,8 @@ export class RelayLinks {
   }
 
   private async grants(channel: string, request: { label: string; phoneId?: string; through?: string[] } | { peer: RelayComputer }, known: readonly string[], access?: ReadOnlyMark, ms?: number): Promise<RelayComputerGrant[]> {
+    // A separate computer asks no other computer for a token: a phone that pairs with it gets this computer alone.
+    if (this.isSeparate()) return [];
     const asked = this.linked().filter((profile) => !known.includes(profile.relay.computerId)).map(async (profile) => {
       try {
         const grant = () => this.callPeer(profile, channel, [request]);

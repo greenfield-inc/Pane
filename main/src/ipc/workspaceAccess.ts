@@ -1,4 +1,5 @@
 import type { AppServices } from './types';
+import { refuseWhileSeparate } from '../services/computerSeparation';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppConfig } from '../types/config';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -30,8 +31,8 @@ interface IpcMainHandleLike {
 
 interface WorkspaceAccessServices {
   configManager: {
-    getConfig(): Pick<AppConfig, 'remoteDaemon'>;
-    updateConfigWith(update: (current: Pick<AppConfig, 'remoteDaemon'>) => Pick<AppConfig, 'remoteDaemon'>): Promise<object>;
+    getConfig(): Pick<AppConfig, 'remoteDaemon' | 'keepSeparate'>;
+    updateConfigWith(update: (current: Pick<AppConfig, 'remoteDaemon' | 'keepSeparate'>) => Pick<AppConfig, 'remoteDaemon'>): Promise<object>;
   };
 }
 
@@ -129,6 +130,7 @@ export function registerWorkspaceAccessHandlers(
 
   // Saves the machine's Tailscale route on its computer; the caller then activates that computer.
   ipcMain.handle('remote-daemon:save-tailnet-machine', (_event, input) => respond('save the machine', async (): Promise<RemotePaneConnectionProfile> => {
+    refuseWhileSeparate(configManager.getConfig(), 'the machine was not saved');
     const { name, password } = decodeBoundary(input, saveMachineSchema);
     const located = await locateTailnetMachine(name, dependencies.readStatus);
     const routeId = `tailscale:${located.url}`;

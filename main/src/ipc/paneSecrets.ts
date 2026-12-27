@@ -13,6 +13,7 @@ import {
   type SecretLeaseSummary,
 } from '../../../shared/types/paneSecrets';
 import { isRemotePaneCommand, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { isKeptSeparate, refuseWhileSeparate } from '../services/computerSeparation';
 import { getRuntimeConfigManager } from '../core/runtime';
 import type { AppConfig } from '../types/config';
 
@@ -342,6 +343,9 @@ async function moveToOnePassword(store: PaneSecretStore, project: string, name: 
  * remaining), end one, or list them (names and times, never values). The HTTP server lets only the
  * owner's paired devices call them, as for key sharing; a teammate is refused here too.
  */
+/** Why a separate computer takes no lease, as the desktop that asked shows it after the machine's name. */
+const SEPARATE_LEASE_REFUSAL = 'it is kept separate from your other computers';
+
 function registerLeaseHostCommands(commandRegistry: PaneCommandRegistry, leases: () => SecretLeaseStore, config: LeaseConfig, uses: () => LoginUseLog): void {
   /** The paired client that called, after refusing local callers (whose "trusted" argument is their own) and teammates. */
   const trust = (trusted: PaneCommandValue, action: string): string => {
@@ -353,6 +357,8 @@ function registerLeaseHostCommands(commandRegistry: PaneCommandRegistry, leases:
   };
   commandRegistry.register('secrets:lease:push', async (input: PaneCommandValue, trusted: PaneCommandValue) => {
     const clientId = trust(trusted, 'push a lease');
+    // A lease carries secret values and their 1Password references from another computer.
+    refuseWhileSeparate(config.getConfig(), 'it took no lease and nothing was stored');
     const refusal = hostLeaseRefusal(config.getConfig());
     if (refusal) throw leaseRefused(localHostLabel(), refusal);
     const push = decode(input, leasePushSchema);
@@ -376,6 +382,9 @@ function registerLeaseHostCommands(commandRegistry: PaneCommandRegistry, leases:
   });
   commandRegistry.register('secrets:lease:list', async (_input: PaneCommandValue, trusted: PaneCommandValue): Promise<HostLeaseList> => {
     trust(trusted, 'list leases');
+    // The list names secrets and where they were used, so a separate computer answers another one with none of it.
+    // Ending a lease still works: it only removes.
+    if (isKeptSeparate(config.getConfig())) return { leases: [], memoryOnly: false, refusal: SEPARATE_LEASE_REFUSAL, loginUses: [] };
     await leases().ready();
     return { leases: leases().list(), memoryOnly: leases().memoryOnly(), refusal: hostLeaseRefusal(config.getConfig()), loginUses: await uses().recent() };
   });

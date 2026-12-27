@@ -1,4 +1,5 @@
 import type { WebSocket } from 'ws';
+import { isKeptSeparate } from './computerSeparation';
 import { MACHINE_HEALTH_ARCHIVE_FINISHED_CHANNEL, MACHINE_HEALTH_CLEANUP_CHANNEL, MACHINE_HEALTH_IGNORE_LEAK_CHANNEL, MACHINE_HEALTH_PAUSE_IDLE_CHANNEL, MACHINE_HEALTH_RESTART_PROCESS_CHANNEL, MACHINE_HEALTH_STOP_APP_CHANNEL, MACHINE_HEALTH_STOP_PROCESSES_CHANNEL } from '../../../shared/types/machineHealth';
 import os from 'os';
 import { RemotePaneClient, type RemoteRouteCandidate } from '../daemon/client/remotePaneClient';
@@ -428,7 +429,9 @@ export class MachineConnections {
 
   /** One connection per saved computer; a changed route or credential reconnects. */
   private refresh(): void {
-    const computers = this.deps.configManager.getConfig().remoteDaemon?.client.computers ?? [];
+    const config = this.deps.configManager.getConfig();
+    // Kept separate: no saved machine is connected to, and open connections close.
+    const computers = isKeptSeparate(config) ? [] : config.remoteDaemon?.client.computers ?? [];
     const wanted = new Map(computers.map(computer => [computer.id, computer]));
     let changed = false;
     for (const [id, machine] of this.machines) {

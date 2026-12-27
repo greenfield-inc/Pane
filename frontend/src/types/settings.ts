@@ -114,6 +114,7 @@ export type SettingsSettingId =
   | 'remote-glasses'
   | 'remote-pair-phone'
   | 'remote-linked-computers'
+  | 'remote-keep-separate'
   | 'remote-relay-address'
   | 'remote-host-setup'
   | 'remote-host-mode'

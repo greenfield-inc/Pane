@@ -81,6 +81,7 @@ function Details({ machine }: { machine: Machine }) {
           <ListRow testID="machine-address" title="Address" subtitle={address} />
           <ListRow testID="machine-status" title="Status" subtitle={machine.status} />
           {machine.readOnly ? <ListRow testID="machine-access" title={DEVICE_ACCESS_LABELS.read} subtitle="This phone watches this machine and can’t change anything there." /> : null}
+          {machine.separate ? <ListRow testID="machine-separate" title="Kept separate" subtitle="This computer links with no other computer and shares no keys with them. Change it in Pane on the computer." /> : null}
           {machine.current && connection.lastWake ? (
             <ListRow testID="machine-last-wake" title="Last return to Pane" subtitle={describeWake(connection.lastWake)} />
           ) : null}

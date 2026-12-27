@@ -213,6 +213,23 @@ describe('remote daemon IPC', () => {
     });
   });
 
+  it('creates, imports and saves no connection to another computer while this one is kept separate', async () => {
+    const ipcMain = createIpcMainStub();
+    const stub = createConfigManagerStub();
+    const updateConfigWith = vi.spyOn(stub, 'updateConfigWith');
+    const configManager = { ...stub, getConfig: () => ({ ...stub.getConfig(), keepSeparate: true }) };
+    registerTestRemoteDaemonHandlers(ipcMain, { configManager });
+
+    for (const channel of ['setup-host', 'create-connection-pair', 'create-host-connection-code', 'import-connection-code', 'upsert-client-record', 'upsert-connection-profile']) {
+      await expect(ipcMain.handlers.get(`remote-daemon:${channel}`)?.({}, {})).resolves.toMatchObject({
+        success: false,
+        error: expect.stringContaining('kept separate'),
+      });
+    }
+    expect(updateConfigWith).not.toHaveBeenCalled();
+    expect(setupRemoteHost).not.toHaveBeenCalled();
+  });
+
   it('persists connection profiles and client state through dedicated handlers', async () => {
     const ipcMain = createIpcMainStub();
     const configManager = createConfigManagerStub();

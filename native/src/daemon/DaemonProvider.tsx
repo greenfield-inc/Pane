@@ -6,6 +6,8 @@ import type { RemoteDaemonClient, RemoteDaemonConnectionState } from '@shared/re
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { useOfflineDismissed } from '@/features/home/offlineDismissed';
+import { separateChange } from '@/auth/separate';
+import { useHostsStore } from '@/auth/hostsStore';
 import { requestSharedCredentialSync } from '@/features/hosts/SharedCredentialSync';
 import { AFTER_RETURN_MS, requestPushRegistration } from '@/features/notifications/usePushSetup';
 import { connectionMark, markNextFrame, startJourney } from '@/features/perf/perfMarks';
@@ -100,6 +102,14 @@ export function DaemonProvider({ profile, children }: { profile: RemotePaneConne
     void queryClient.invalidateQueries({ queryKey: [profile.id, 'remote:pwa-affordances'] }, { cancelRefetch: false });
     requestSharedCredentialSync();
   }), [client, profile.id, queryClient]);
+
+  // The computer says on every connect whether it is kept separate; the saved profile follows it.
+  useEffect(() => client.onEvent(event => {
+    if (event.type !== 'ready') return;
+    const saved = useHostsStore.getState().profiles.find(candidate => candidate.id === profile.id);
+    const next = saved ? separateChange(saved, event.computer) : undefined;
+    if (next !== undefined) void useHostsStore.getState().setSeparate(profile.id, next);
+  }), [client, profile.id]);
 
   return <DaemonContext value={{ client, profile, connection, listsSince }}>{children}</DaemonContext>;
 }

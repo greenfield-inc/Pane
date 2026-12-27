@@ -64,6 +64,8 @@ export interface Computer {
   pairPhone(link: string, phoneId: string): ReturnType<PairingRoute['exchange']>;
   preview(link: string): Promise<PaneCommandValue>;
   redeem(link: string, access?: 'read' | 'full'): Promise<PaneCommandValue>;
+  /** Turns "Keep this computer separate" on or off, as its own config holds it. */
+  keepSeparate(on: boolean): void;
 }
 
 /**
@@ -200,15 +202,16 @@ export function network(options: { signs?: boolean } = {}) {
     const { id, fingerprint } = relayIdentity(seed);
     const info: RelayComputer = { id, name, domain: DOMAIN, address: `https://${id}.${DOMAIN}`, local: [], fingerprint };
     let config = createDefaultRemoteDaemonConfig();
+    let separate = false;
     let writes = 0;
     const configManager = {
-      getConfig: () => ({ remoteDaemon: config }),
+      getConfig: () => ({ remoteDaemon: config, keepSeparate: separate }),
       updateConfigWith: async (update: (current: AppConfig) => Partial<AppConfig>) => {
         const held = computers.get(id)?.heldWrites;
         if (held) await held;
         writes += 1;
         // SAFETY: the relay code reads and writes only remoteDaemon.
-        const current = { remoteDaemon: config } as AppConfig;
+        const current = { remoteDaemon: config, keepSeparate: separate } as AppConfig;
         const patch = update(current);
         if (patch.remoteDaemon) config = patch.remoteDaemon;
         return { ...current, remoteDaemon: config };
@@ -289,6 +292,7 @@ export function network(options: { signs?: boolean } = {}) {
       },
       link: async (lifetime = '10m', access = 'full') => decodeBoundary(await computer.registry.invoke('relay:pairing-code', [{ expiresIn: lifetime, access }]), boundary.object({ url: boundary.string })).url,
       pairPhone: (link, phoneId) => computer.route.exchange({ secret: new URLSearchParams(new URL(link).hash.slice(1)).get('s') ?? '', label: 'Phone', phoneId, source: '192.168.1.30' }),
+      keepSeparate: (on) => { separate = on; },
       preview: (link) => computer.registry.invoke('relay:link-preview', [{ link }]),
       redeem: async (link, access) => computer.registry.invoke('relay:redeem-link', [{ link, access: access ?? (decodeBoundary(await computer.registry.invoke('relay:link-preview', [{ link }]), boundary.object({ access: boundary.optional(boundary.enumeration('read', 'full')) })).access ?? 'full') }]),
     };

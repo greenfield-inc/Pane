@@ -1,4 +1,5 @@
 import { secretLeaseStore } from '../services/paneSecrets';
+import { refuseWhileSeparate } from '../services/computerSeparation';
 import { secretLeaseService } from '../services/secretLeaseRuntime';
 import { allRouteProfiles, primaryProfile, saveProfileRoute } from '../../../shared/types/remoteComputers';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
@@ -245,6 +246,7 @@ export function registerRemoteDaemonHandlers(
   ipcMain.handle('remote-daemon:setup-host', async (_event, input: PaneCommandValue) => {
     let request: RemoteHostSetupRequest | null = null;
     try {
+      refuseWhileSeparate(configManager.getConfig(), 'it was not set up for another computer to reach');
       request = parseRemoteHostSetupRequest(input);
       trackRemotePaneEvent(analyticsManager, 'remote_pane_host_setup_started', {
         ...getRemoteSetupProperties(request),
@@ -315,6 +317,7 @@ export function registerRemoteDaemonHandlers(
 
   ipcMain.handle('remote-daemon:create-connection-pair', async (_event, input: PaneCommandValue) => {
     try {
+      refuseWhileSeparate(configManager.getConfig(), 'no connection was created');
       const requestInput = decodeBoundary(input, boundary.object({
         label: boundary.string,
         baseUrl: boundary.string,
@@ -355,6 +358,7 @@ export function registerRemoteDaemonHandlers(
 
   ipcMain.handle('remote-daemon:create-host-connection-code', async (_event, input: PaneCommandValue) => {
     try {
+      refuseWhileSeparate(configManager.getConfig(), 'no connection code was created');
       const current = getRemoteDaemonConfig(configManager.getConfig().remoteDaemon);
       const label = readOptionalConnectionCodeLabel(input) ?? `${os.hostname()} Pane daemon`;
       const access = await resolveCurrentHostAccess(current, dependencies.readConfiguredTailscaleServeAccess);
@@ -410,6 +414,7 @@ export function registerRemoteDaemonHandlers(
   ipcMain.handle('remote-daemon:import-connection-code', async (_event, input: PaneCommandValue) => {
     let payload: PaneRemoteConnectionImportPayload | null = null;
     try {
+      refuseWhileSeparate(configManager.getConfig(), 'the code was not imported');
       const requestInput = decodeBoundary(input, boundary.object({
         code: boundary.string,
         connect: boundary.optional(boundary.boolean),
@@ -539,6 +544,7 @@ export function registerRemoteDaemonHandlers(
 
   ipcMain.handle('remote-daemon:upsert-client-record', async (_event, record: PaneCommandValue) => {
     try {
+      refuseWhileSeparate(configManager.getConfig(), 'no device was added');
       if (!isRemoteDaemonClientRecord(record)) {
         throw new Error('Remote daemon client record is invalid');
       }
@@ -577,6 +583,7 @@ export function registerRemoteDaemonHandlers(
 
   ipcMain.handle('remote-daemon:upsert-connection-profile', async (_event, profile: PaneCommandValue) => {
     try {
+      refuseWhileSeparate(configManager.getConfig(), 'the connection was not saved');
       if (!isRemotePaneConnectionProfile(profile)) {
         throw new PaneError(
           'ERR_REMOTE_CONNECTION_INVALID',

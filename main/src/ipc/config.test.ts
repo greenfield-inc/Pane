@@ -342,6 +342,15 @@ describe('config IPC handlers', () => {
       enabled: true,
     };
 
+    it('takes no voice key from another device while this computer is kept separate', async () => {
+      const { registry, configManager } = await registerRemoteSettings();
+      await configManager.updateConfig({ keepSeparate: true });
+
+      await expect(registry.invokeRemote('remote:settings:update', [{ deepgramApiKey: 'from-afar' }])).rejects.toMatchObject({ code: 'ERR_COMPUTER_SEPARATE' });
+      expect(configManager.getConfig().deepgramApiKey).toBeUndefined();
+      await expect(registry.invokeRemote('remote:settings:update', [{ terminalShortcuts: [screenshotShortcut] }])).resolves.toBeDefined();
+    });
+
     it('replaces the shortcut list, and the next read from any client returns it', async () => {
       const { registry } = await registerRemoteSettings();
 

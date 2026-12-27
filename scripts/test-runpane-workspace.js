@@ -1081,3 +1081,16 @@ test('with PANE_DISABLE_TAILSCALE=1 neither CLI runs Tailscale, so no machine is
   assert.deepEqual(JSON.parse(py.stdout), { ok: false, reason: 'Tailscale is not installed', fix: 'Install Tailscale from https://tailscale.com/download and sign in.' });
   assert.equal(fs.existsSync(ran), false, 'the Python CLI ran tailscale');
 });
+
+test('with "Keep this computer separate" on, no command contacts another computer', posixOnly, () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-separate-'));
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ keepSeparate: true }));
+  for (const args of [['workspace', 'list'], ['workspace', 'build-server', 'exec', '--', 'true']]) {
+    const result = spawnSync(process.execPath, [cli, ...args, '--pane-dir', home], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, PANE_DIR: home, DO_NOT_TRACK: '1' },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(`${result.stdout}${result.stderr}`, /kept separate/);
+  }
+});

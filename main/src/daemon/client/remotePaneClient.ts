@@ -1,4 +1,5 @@
 import { tokenAccess } from '../../../../shared/types/accessLevel';
+import { isKeptSeparate, refuseWhileSeparate } from '../../services/computerSeparation';
 import { READ_ONLY_HOST_ANSWERS } from '../../../../shared/remoteClient/readOnlyHost';
 import { decodeUpdateIntent } from '../../../../shared/remoteClient/updateIntent';
 import { pinnedServerIdentity } from '../relay/keyPinning';
@@ -1732,6 +1733,7 @@ export class RemotePaneClientController extends EventEmitter {
     profile: RemotePaneConnectionProfile,
     options: { recheck?: boolean } = {},
   ): Promise<RemotePaneConnectionState> {
+    this.refuseIfSeparate(profile);
     const sameProfile = this.activeClient?.profile.id === profile.id && this.activeClient.adoptRoutes(this.routesFor(profile));
     // Latest wins (D-6): picking the machine the window shows while a switch to another one still
     // dials beside it stops that switch, so the older dial never lands (review 1781 R2-SF-1).
@@ -1977,6 +1979,11 @@ export class RemotePaneClientController extends EventEmitter {
     return this.getConnectionState();
   }
 
+  /** While this computer is kept separate it opens no connection to another one. */
+  private refuseIfSeparate(profile: RemotePaneConnectionProfile): void {
+    if (this.configManager) refuseWhileSeparate(this.configManager.getConfig(), `it did not connect to ${profile.label}`);
+  }
+
   async syncToConfig(): Promise<void> {
     if (!this.configManager) {
       return;
@@ -1984,7 +1991,8 @@ export class RemotePaneClientController extends EventEmitter {
 
     const remoteConfig = normalizeRemoteDaemonConfig(this.configManager.getConfig().remoteDaemon);
     const activeProfileId = remoteConfig.client.activeProfileId;
-    if (remoteConfig.client.mode !== 'remote' || !activeProfileId) {
+    // Kept separate: a connection open when the switch was turned on closes, and none is redialed.
+    if (remoteConfig.client.mode !== 'remote' || !activeProfileId || isKeptSeparate(this.configManager.getConfig())) {
       await this.disconnectActiveClient();
       this.setConnectionState(createDefaultRemotePaneConnectionState());
       return;
@@ -2125,6 +2133,7 @@ export class RemotePaneClientController extends EventEmitter {
     savedProfile: RemotePaneConnectionProfile,
     options: RemotePaneClientConnectOptions,
   ): Promise<void> {
+    this.refuseIfSeparate(savedProfile);
     const generation = ++this.connectionGeneration;
     const staged = options.keepCurrentUntilReady === true && this.activeClient !== null;
     if (staged) {

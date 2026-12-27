@@ -27,7 +27,7 @@ function headless(phases: Array<Pick<RelayStatus, 'phase' | 'lastError'>>) {
     computerInfo: () => (last === 'ready' ? computer : undefined),
   };
   const redeem = vi.fn(async () => ({ linked: ['Mac'] }));
-  const linking = { redeem, preview: vi.fn() };
+  const linking = { redeem, preview: vi.fn(), refuseIfSeparate: vi.fn() };
   const registry = new PaneCommandRegistry();
   registerRelayCommands(
     registry,
@@ -35,7 +35,7 @@ function headless(phases: Array<Pick<RelayStatus, 'phase' | 'lastError'>>) {
     new RelayPreviews({ id: () => null, domain: () => null, isForwardedPort: () => false, clientActive: () => false }),
     // SAFETY: redeeming a link reaches only the relay, linking.redeem and the config, never RelayLinks.
     {} as RelayLinks,
-    // SAFETY: redemption calls only redeem, which this fake provides.
+    // SAFETY: redemption calls only refuseIfSeparate and redeem, which this fake provides.
     linking as ComputerLinking,
     { updateConfigWith: async () => { enabled = true; return {}; } },
   );

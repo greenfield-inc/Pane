@@ -31,6 +31,7 @@ vi.mock('./createClient', () => ({
 vi.mock('./direct/directRoute', () => ({ startDirectRoute: () => undefined }));
 vi.mock('./restoreLists', () => ({ readListsAgain: () => Promise.resolve() }));
 vi.mock('@/features/hosts/SharedCredentialSync', () => ({ requestSharedCredentialSync: () => undefined }));
+vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ profiles: [] }) } }));
 vi.mock('@/features/notifications/usePushSetup', () => ({ AFTER_RETURN_MS: 0, requestPushRegistration: () => undefined }));
 vi.mock('@/features/perf/perfMarks', () => ({ connectionMark: () => undefined, markNextFrame: () => undefined, startJourney: () => undefined }));
 

@@ -65,6 +65,16 @@ describe('setupRemoteHost', () => {
     expect(spawnSyncMock).toHaveBeenCalledWith('tailscale', ['version'], expect.any(Object));
   });
 
+  it('makes no connection code for a computer kept separate, before Tailscale or a service is touched', async () => {
+    const asyncCommandRunner = vi.fn();
+    const writeConfig = vi.fn();
+
+    await expect(setupRemoteHost({ existingConfig: { keepSeparate: true }, installService: false, asyncCommandRunner, writeConfig }))
+      .rejects.toMatchObject({ code: 'ERR_COMPUTER_SEPARATE' });
+    expect(asyncCommandRunner).not.toHaveBeenCalled();
+    expect(writeConfig).not.toHaveBeenCalled();
+  });
+
   it('rejects an undiscoverable packaged executable before changing configuration', async () => {
     const paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-remote-custom-executable-'));
     const executable = path.join(paneDir, 'custom-pane');

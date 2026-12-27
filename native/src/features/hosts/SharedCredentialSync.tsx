@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
+import { isSeparateProfile } from '@shared/remoteClient';
 import { syncSharedCredentials, type SharedCredentialHost, type SharedCredentials } from '@shared/types/sharedCredentials';
 
 import { isReadOnlyProfile } from '@/auth/access';
@@ -37,8 +38,10 @@ async function run(): Promise<void> {
   running = true;
   try {
     // A computer reached over Tailscale shares keys only with its owner and refuses everyone else;
-    // one this phone is paired Read only with neither gives nor takes any.
-    const profiles = useHostsStore.getState().profiles.filter(profile => !isReadOnlyProfile(profile));
+    // one this phone is paired Read only with neither gives nor takes any. Nor does one kept separate:
+    // it would answer with nothing and refuse what it is sent, so it is not asked, and it does not count
+    // towards the two computers a sync needs.
+    const profiles = useHostsStore.getState().profiles.filter(profile => !isReadOnlyProfile(profile) && !isSeparateProfile(profile));
     if (profiles.length < 2) return;
     const hosts = profiles.map((profile): SharedCredentialHost => {
       const client = createDaemonClient(profile);

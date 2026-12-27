@@ -1,4 +1,6 @@
 import { isDeviceHubPort } from '../services/devices/deviceHubPorts';
+import { isKeptSeparate } from '../services/computerSeparation';
+import { COMPUTER_SEPARATE_CODE } from '../../../shared/types/relay';
 import http, { type IncomingMessage, type ServerResponse } from 'http';
 import { pipeline as pipelineCallback, Readable, type Duplex, type Writable } from 'stream';
 import type { ReadableStream as NodeReadableStream } from 'stream/web';
@@ -74,6 +76,19 @@ interface RemoteHttpAddress {
   port: number;
 }
 
+const SEPARATE_AUTH_REFUSAL = {
+  ok: false,
+  statusCode: 403,
+  error: {
+    message: 'This computer is kept separate from your other computers, so nothing was read or run. Next: turn off Keep this computer separate on that computer: Settings › Remote Access.',
+    code: COMPUTER_SEPARATE_CODE,
+  },
+} as const;
+
+function namesPaneInstall(request: IncomingMessage): boolean {
+  return Boolean(getSingleHeaderValue(request.headers['x-pane-machine-id'])?.trim());
+}
+
 const remoteInvokeRequestSchema: BoundarySchema<RemoteInvokeRequest> = boundary.object({
   channel: boundary.nonEmptyString,
   args: boundary.array(boundary.json),
@@ -95,6 +110,8 @@ interface ConnectedRemoteEventClient {
   remoteRuntimeId: string | null;
   /** The Pane install reading this computer's cards on this stream (`readingMachines`); null for anything else. */
   readerMachineId: string | null;
+  /** The stream or socket was opened by a desktop Pane, which names its install. */
+  fromPane?: boolean;
   /** Precomputed visibility prefix matching `terminal:setVisibility` invokes from this client/runtime. */
   visibilityPrefix: string;
   /**
@@ -117,7 +134,7 @@ interface ConnectedRemoteEventClient {
 }
 
 /** Who signed in, kept so access can be checked again after the request was admitted. */
-type AdmittedIdentity = Pick<ConnectedRemoteEventClient, 'remoteClientId' | 'remoteClientTokenHash' | 'access' | 'workspaceCredentials' | 'glassesOrigin'>;
+type AdmittedIdentity = Pick<ConnectedRemoteEventClient, 'remoteClientId' | 'remoteClientTokenHash' | 'access' | 'workspaceCredentials' | 'glassesOrigin' | 'fromPane'>;
 
 interface WorkspaceRefusal {
   statusCode: number;
@@ -285,11 +302,11 @@ type PairingRefusal = { ok: false; status: number; code: string; message: string
 
 /** The new token, what the caller stores about this computer, and the computers it may now reach. */
 type PairingRouteResult =
-  | { ok: true; token: string; client: { id: string }; computer?: RelayComputer; linked?: RelayComputerGrant[]; routes?: ComputerRoutesReport }
+  | { ok: true; token: string; client: { id: string }; computer?: RelayComputer; linked?: RelayComputerGrant[]; routes?: ComputerRoutesReport; separate?: boolean }
   | PairingRefusal;
 
 /** Whose code it is, without spending it: this computer, then every computer linked with it. */
-type PairingPreviewResult = { ok: true; group: Array<{ id: string; name: string }>; expiresAt: string; access?: ReadOnlyMark } | PairingRefusal;
+type PairingPreviewResult = { ok: true; group: Array<{ id: string; name: string }>; expiresAt: string; access?: ReadOnlyMark; separate?: boolean } | PairingRefusal;
 
 export interface PairingRoute {
   exchange(request: PairingRequest): Promise<PairingRouteResult>;
@@ -339,7 +356,7 @@ const SESSION_MOVE_CALLS: ReadonlySet<string> = new Set([...Object.values(SESSIO
 
 const WORKSPACE_LISTEN_HOST = '127.0.0.1';
 
-type RemoteHttpConfig = Pick<ReturnType<ConfigManager['getConfig']>, 'deepgramApiKey' | 'voiceDictationLanguage' | 'remoteDaemon' | 'machineId'>;
+type RemoteHttpConfig = Pick<ReturnType<ConfigManager['getConfig']>, 'deepgramApiKey' | 'voiceDictationLanguage' | 'remoteDaemon' | 'machineId' | 'keepSeparate'>;
 
 interface RemoteHttpConfigProvider {
   getConfig(): RemoteHttpConfig;
@@ -847,6 +864,7 @@ export class PaneRemoteHttpApiServer {
         }
         : null,
       glassesOrigin: null,
+      fromPane: namesPaneInstall(request),
     };
   }
 
@@ -1331,6 +1349,7 @@ export class PaneRemoteHttpApiServer {
         }
         : null,
       glassesOrigin: glassesClient?.origin ?? null,
+      fromPane: !glassesClient && namesPaneInstall(request),
     };
     this.eventClients.set(clientConnectionId, connectedClient);
     if (connectedClient.readerMachineId) readingMachines.add(connectedClient.readerMachineId);
@@ -1692,7 +1711,9 @@ export class PaneRemoteHttpApiServer {
         getAuthorizationHeaderForRequest(request, token),
         this.getRemoteConfig().host.clients.filter((client) => client.kind !== 'glasses'),
       );
-      if (paired.ok && paired.client) return paired;
+      if (paired.ok && paired.client) return this.unlessSeparate(request, paired);
+      // The Tailscale login alone is how your other computers reach this one with no token.
+      if (this.isSeparate()) return SEPARATE_AUTH_REFUSAL;
       return authenticateWorkspaceRequest(
         request.headers['tailscale-user-login'],
         getAuthorizationHeaderForRequest(request, token),
@@ -1725,7 +1746,27 @@ export class PaneRemoteHttpApiServer {
     );
     // Settings › Phones and glasses shows when each phone last reached this computer; the same throttled write records glasses.
     if (auth.ok && auth.client) this.glasses?.touch(auth.client.id);
-    return auth;
+    return auth.ok ? this.unlessSeparate(request, auth) : auth;
+  }
+
+  private isSeparate(): boolean {
+    return isKeptSeparate(this.configManager.getConfig());
+  }
+
+  /**
+   * While this computer is kept separate, a paired phone's token works as before. One held by a linked
+   * computer does not, nor any sent by a desktop Pane, which names its install on each request.
+   */
+  private unlessSeparate(request: IncomingMessage, auth: Extract<RemoteRequestAuthResult, { ok: true }>): RemoteRequestAuthResult {
+    if (!this.isSeparate() || (auth.client?.kind !== 'computer' && !namesPaneInstall(request))) return auth;
+    return SEPARATE_AUTH_REFUSAL;
+  }
+
+  /** Whether a connection admitted earlier is one the switch now ends. */
+  private endedBySeparation({ remoteClientId, fromPane }: AdmittedIdentity): boolean {
+    if (!this.isSeparate()) return false;
+    if (fromPane || (this.workspace && remoteClientId === null)) return true;
+    return this.getRemoteConfig().host.clients.some((client) => client.id === remoteClientId && client.kind === 'computer');
   }
 
   private async readInvokeRequest(
@@ -1823,6 +1864,7 @@ export class PaneRemoteHttpApiServer {
       return Boolean(glasses && remoteClientId && remoteClientTokenHash && !this.funnelRefusesGlasses(glasses)
         && glasses.isCurrent(remoteClientId, remoteClientTokenHash) && glasses.allowsOrigin(client.glassesOrigin));
     }
+    if (this.endedBySeparation(client)) return false;
     if (client.access === 'read' && this.workspace) {
       // A read-only device is admitted by its token alone, whichever Tailscale login carried it.
       return this.hasClient(remoteClientId, remoteClientTokenHash);

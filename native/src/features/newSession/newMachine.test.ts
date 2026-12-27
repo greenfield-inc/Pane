@@ -4,7 +4,7 @@ import type { Machine } from '../machines/machines';
 import { creatable, machineBlocked, machineDetail, startMachine } from './newMachine';
 
 const machine = (key: string, over: Partial<Machine> = {}): Machine => ({
-  key, name: key, os: null, slot: 0, state: 'solid', status: 'Ready', current: false, selectable: true, readOnly: false,
+  key, name: key, os: null, slot: 0, state: 'solid', status: 'Ready', current: false, selectable: true, readOnly: false, separate: false,
   // SAFETY: New reads only whether a machine is saved.
   profile: { id: key } as Machine['profile'], ...over,
 });

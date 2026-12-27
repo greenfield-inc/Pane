@@ -1,4 +1,5 @@
 import { resolvePaneDirEnv } from '../utils/env';
+import { refuseWhileSeparate } from '../services/computerSeparation';
 import { runRemoteSetupCommand, type RemoteSetupCommandRunner } from './remote-setup-command';
 import fs from 'fs/promises';
 import net from 'net';
@@ -120,6 +121,11 @@ export async function setupRemoteHost(options: SetupRemoteHostOptions = {}): Pro
     await step('service', () => assertRemoteDaemonServiceCanBeInstalled(serviceDependencies));
   }
   const configPath = path.join(paneDir, 'config.json');
+  if (!options.printOnly) {
+    // Before Tailscale Serve or a service is touched: setup makes a code another computer connects with.
+    const saved = decodeBoundary(options.existingConfig ?? await readConfigFile(configPath), boundary.jsonObject);
+    refuseWhileSeparate({ keepSeparate: saved.keepSeparate === true }, 'no connection code was created');
+  }
   const listenPort = await step('port', async () => {
     const preferredListenPort = normalizePort(options.listenPort ?? DEFAULT_REMOTE_DAEMON_HOST_CONFIG.listenPort);
     return options.autoSelectListenPort === true
