@@ -180,7 +180,7 @@ function App() {
     }
   }, [sidebarCollapsed, setSidebarCollapsed]);
   const { currentError, clearError } = useErrorStore();
-  const sessions = useSessionStore(state => state.sessions);
+  const permissionSession = useSessionStore(state => currentPermissionRequest ? state.sessions.find(session => session.id === currentPermissionRequest.sessionId) : undefined);
   const isLoaded = useSessionStore(state => state.isLoaded);
   const activeSessionId = useSessionStore(state => state.activeSessionId);
   const fetchConfig = useConfigStore((state) => state.fetchConfig);
@@ -1203,7 +1203,7 @@ function App() {
         <PermissionDialog
           request={currentPermissionRequest}
           onRespond={handlePermissionResponse}
-          session={currentPermissionRequest ? sessions.find(s => s.id === currentPermissionRequest.sessionId) : undefined}
+          session={permissionSession}
         />
         {isResumeDialogOpen && (
           <ResumeSessionsDialog

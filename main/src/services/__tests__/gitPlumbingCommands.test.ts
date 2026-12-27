@@ -3,7 +3,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { CommandRunner } from '../../utils/commandRunner';
-import { fastGetDiffStats } from '../gitPlumbingCommands';
+import { fastCheckWorkingDirectory, fastGetDiffStats } from '../gitPlumbingCommands';
 
 let repo: string;
 
@@ -31,4 +31,26 @@ it('counts staged and unstaged edits together without double counting a file', a
   await git('add', '-A');
   await writeFile(join(repo, 'example.txt'), 'two\nthree\nfour\nfive\n');
   expect(await fastGetDiffStats(repo)).toEqual({ additions: 2, deletions: 1, filesChanged: 1 });
+});
+
+it('tells untracked, unstaged, staged and conflicted changes apart', async () => {
+  const none = { hasModified: false, hasStaged: false, hasUntracked: false, hasConflicts: false };
+  const example = join(repo, 'example.txt');
+  expect(await fastCheckWorkingDirectory(repo)).toEqual(none);
+
+  await writeFile(join(repo, 'new file.txt'), 'new\n');
+  expect(await fastCheckWorkingDirectory(repo)).toEqual({ ...none, hasUntracked: true });
+  await rm(join(repo, 'new file.txt'));
+
+  await writeFile(example, 'ours\n');
+  expect(await fastCheckWorkingDirectory(repo)).toEqual({ ...none, hasModified: true });
+  await git('add', '-A');
+  expect(await fastCheckWorkingDirectory(repo)).toEqual({ ...none, hasStaged: true });
+
+  await git('commit', '-m', 'Ours');
+  await git('checkout', '-b', 'theirs', 'HEAD~1');
+  await writeFile(example, 'theirs\n');
+  await git('commit', '-am', 'Theirs');
+  await expect(git('merge', 'main')).rejects.toThrow();
+  expect(await fastCheckWorkingDirectory(repo)).toEqual({ hasModified: true, hasStaged: true, hasUntracked: false, hasConflicts: true });
 });

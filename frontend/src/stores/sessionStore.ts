@@ -89,6 +89,16 @@ let pendingSelectionFetch: { sessionId: string; promise: ReturnType<typeof API.s
 type PaneOrders = Map<string, number | undefined>;
 
 /**
+ * True when `next` shows nothing `current` doesn't. A host repeats a Pane's state after each git
+ * check and each view, often with only the time of the check changed, which nothing shows; keeping
+ * the old object then spares every list of Panes a render.
+ */
+function showsTheSame<Shown extends Partial<Session> | GitStatus | undefined>(current: Shown, next: Shown): boolean {
+  const text = (value: Shown) => JSON.stringify(value, (key, field) => key === 'lastChecked' ? undefined : field);
+  return current === next || text(current) === text(next);
+}
+
+/**
  * The host's Pane list leaves out repository Panes, so a new list keeps the open repository
  * view's Pane from the old one. `sessions` is the only copy of every Pane the store knows.
  */
@@ -190,14 +200,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     let newSessions = state.sessions;
     for (let i = 0; i < state.sessions.length; i++) {
       if (state.sessions[i].id === normalizedUpdatedSession.id) {
+        const { output, jsonMessages, ...shown } = state.sessions[i];
+        const next = { ...shown, ...normalizedUpdatedSession, output: undefined, jsonMessages: undefined };
+        if (showsTheSame(shown, next)) return state;
         newSessions = state.sessions.slice();
-        const updatedSessionWithOutput = {
-          ...state.sessions[i],
-          ...normalizedUpdatedSession,
-          output: state.sessions[i].output,
-          jsonMessages: state.sessions[i].jsonMessages
-        };
-        newSessions[i] = updatedSessionWithOutput;
+        newSessions[i] = { ...next, output, jsonMessages };
         break;
       }
     }
@@ -408,8 +415,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     stdOutputs.reverse();
     jsonMessages.reverse();
 
+    const current = state.sessions[sessionIndex];
+    if (!stdOutputs.length && !jsonMessages.length && !current.output?.length && !current.jsonMessages?.length) return state;
+
     const updatedSessions = state.sessions.slice();
-    updatedSessions[sessionIndex] = { ...state.sessions[sessionIndex], output: stdOutputs, jsonMessages };
+    updatedSessions[sessionIndex] = { ...current, output: stdOutputs, jsonMessages };
     
     return {
       ...state,
@@ -594,7 +604,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       
       for (let i = 0; i < state.sessions.length; i++) {
         const newStatus = statusUpdates.get(state.sessions[i].id);
-        if (newStatus) {
+        if (newStatus && !showsTheSame(state.sessions[i].gitStatus, newStatus)) {
           if (!sessionsModified) {
             sessions = state.sessions.slice();
             sessionsModified = true;
@@ -644,7 +654,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         let sessionsModified = false;
         for (let i = 0; i < current.sessions.length; i++) {
           const newStatus = statusUpdates.get(current.sessions[i].id);
-          if (newStatus) {
+          if (newStatus && !showsTheSame(current.sessions[i].gitStatus, newStatus)) {
             if (!sessionsModified) {
               nextSessions = current.sessions.slice();
               sessionsModified = true;
