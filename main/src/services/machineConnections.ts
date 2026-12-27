@@ -19,6 +19,8 @@ import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
 import { agentReportFields } from './workspaceJournalSchema';
 import type { RemoteMachineAccess } from './orchestrationSessionManager';
 import { readingMachines } from '../daemon/readingMachines';
+import { personPresence, type ToldComputer } from '../daemon/personPresence';
+import { PERSON_ACTIVE_CHANNEL } from '../../../shared/remoteClient/readChannels';
 import { withTimeoutFallback } from '../utils/withTimeout';
 import { STALE_STREAM_TIMEOUT_MS } from '../../../shared/remoteClient/recoveryCycle';
 import {
@@ -130,6 +132,8 @@ const isFollowedChatChannel = (channel: string): channel is FollowedChatChannel 
 const followedChatSchema = boundary.object({ panelId: boundary.nonEmptyString });
 /** One followed chat's event, as the host sent it on `channel` (plain JSON; the renderer checks its fields). */
 export type FollowedChatListener = (channel: FollowedChatChannel, payload: JsonValue) => void;
+/** A saved computer's name in `personPresence`, for what it says over the connection this one opened. */
+const savedPresenceKey = (computerId: string): string => `saved:${computerId}`;
 const isMachineEventChannel = (channel: string): channel is MachineEventChannel => eventChannels.has(channel);
 const itemSchema = boundary.object({ kind: boundary.enumeration('pane', 'session'), id: boundary.nonEmptyString });
 const commandTypeSchema = boundary.object({
@@ -271,6 +275,17 @@ export class MachineConnections {
    */
   remotes(): Array<{ id: string; invoke: MachineClient['invoke'] }> {
     return [...this.machines.values()].filter(machine => machine.state.access !== 'read').map(machine => ({ id: machine.profile.id, invoke: (channel, args) => machine.client.invoke(channel, args) }));
+  }
+
+  /** The connected computers told whether the person is at this one: full access, and not turned off under "This is my computer". */
+  toldOfActivity(): ToldComputer[] {
+    return [...this.machines.values()]
+      .filter(({ state }) => state.status === 'online' && this.sharesActivity(state))
+      .map(({ state, client }) => ({ id: state.id, tell: active => client.invoke(PERSON_ACTIVE_CHANNEL, [active]) }));
+  }
+
+  private sharesActivity(state: MachineState): boolean {
+    return state.access !== 'read' && this.savedComputer(state.id)?.mineOverride !== false;
   }
 
   /** Runs any host channel on a saved machine, for main-process callers (Session members). Never reaches the renderer. */
@@ -455,6 +470,7 @@ export class MachineConnections {
         continue;
       }
       this.machines.delete(id);
+      personPresence.disconnected(savedPresenceKey(id));
       void this.close(machine);
       changed = true;
     }
@@ -487,6 +503,7 @@ export class MachineConnections {
           send: (channel, ...args) => {
             if (!isCurrent()) return;
             if (isMachineEventChannel(channel)) this.emit({ type: 'event', machineId: id, channel, args });
+            else if (channel === PERSON_ACTIVE_CHANNEL) { if (this.sharesActivity(machine.state)) personPresence.report(savedPresenceKey(id), args[0] === true); }
             else this.passOnChat(id, channel, args[0]);
           },
         },
@@ -497,6 +514,7 @@ export class MachineConnections {
           if (metadata?.routeId && moved) { machine.state.routeId = metadata.routeId; this.emitMachines(); }
           const arrived = status === 'connected' && (machine.state.status !== 'online' || moved);
           this.updateStatus(machine, status, metadata);
+          if (machine.state.status === 'offline') personPresence.disconnected(savedPresenceKey(id));
           // Whether the mark counts depends on the route the connection is on now.
           const saved = this.savedComputer(id);
           if (saved && this.updateMine(machine, saved)) this.emitMachines();

@@ -50,6 +50,13 @@ export function NotificationSettings() {
         subtitle="An agent completed its turn"
         trailing={<Switch testID="notifications-completed" trackColor={trackColor} value={preferences.completedEnabled} onValueChange={value => setPreference('completedEnabled', value)} />}
       />
+      <ListRow
+        title="Only when I’m away from my computer"
+        titleLines={2}
+        subtitle="Alerts wait until 30 seconds after you stop using it, or until it locks"
+        subtitleLines={2}
+        trailing={<Switch testID="notifications-only-when-away" trackColor={trackColor} value={preferences.onlyWhenAway} onValueChange={value => setPreference('onlyWhenAway', value)} />}
+      />
       {board.supported && (
         <ListRow
           title={BOARD_NAME}

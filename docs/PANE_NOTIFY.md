@@ -905,14 +905,16 @@ Alerts interrupt you on the device you're using (D-144):
   notifies from Pane.
 - **The app badge** counts what you can answer now, as Approvals does, on the Dock (macOS) or the launcher
   (Linux desktops that support it). On Windows it is a dot on the taskbar button.
-- **The phone** gets a push about 90 seconds after an approval arrives, only if
-  it is still waiting. Answering it, closing it or turning Approvals off cancels
-  the push.
+- **The phone** gets a push only when you're away: 30 seconds after the last key or
+  mouse input on every computer Pane hears from, or as soon as they lock or sleep
+  ([When an alert waits](NATIVE_MOBILE.md#when-an-alert-waits)). When you're away
+  already, an approval pushes as it arrives. Answering it, closing it or turning
+  Approvals off first cancels the push.
 - A worker's question rings once its orchestrator relays it or after 10 minutes.
 - **An updated approval is quiet** (D-244): "Updated · ready again" shows as a
   notice on the computer in use (a silent system notification while Pane is in the
   background), with no chime, plus its badges and counts. The
-  phone gets a push only when no computer is in use. You started the follow-up,
+  phone's push waits until you're away, like any other. You started the follow-up,
   so it doesn't ring like a new approval.
 - A computer can ring only for machines it has saved; the phone push still
   arrives.
@@ -970,8 +972,8 @@ the agent:
   the screen shows what is waiting there now.
 - **Your phone**: the Pane app lists approvals on home's **Needs you** tile, in
   the same three sorts (chosen on its sort sheet), and an item opens as the
-  first tab, before its references and its Session's tabs and chat. A question still waiting after
-  about 90 seconds sends one alert to every phone signed
+  first tab, before its references and its Session's tabs and chat. A question still waiting when
+  you're away from your computer sends one alert to every phone signed
   in to the host in the Pane app with notifications allowed and **Needs
   Input** on. The alert reads the card's headline, who asked (the Pane's
   name, or the folder name for a call from outside Pane; on iPhone the line

@@ -18,7 +18,7 @@ import { createWriteGate, preferencesFrom, registerEverywhere, type PushHost, ty
 
 /** Per phone, not per computer: every computer gets the same switches. */
 const PREFERENCES_KEY = 'pane.native.pushPreferences';
-const DEFAULT_PREFERENCES: PushPreferences = { needsInputEnabled: true, completedEnabled: true };
+const DEFAULT_PREFERENCES: PushPreferences = { needsInputEnabled: true, completedEnabled: true, onlyWhenAway: true };
 const REGISTER_DEBOUNCE_MS = 500;
 
 interface PushState {
@@ -47,12 +47,13 @@ export const usePushStore = create<PushState>(set => ({
   },
 }));
 
-const preferencesSchema = boundary.object({ needsInputEnabled: boundary.boolean, completedEnabled: boundary.boolean });
+// Switches saved before "Only when I'm away" have none: it starts on.
+const preferencesSchema = boundary.object({ needsInputEnabled: boundary.boolean, completedEnabled: boundary.boolean, onlyWhenAway: boundary.optional(boundary.boolean) });
 // Registration waits for the saved switches, so a default never overwrites one turned off.
 const preferencesLoaded = secureStore.getItem(PREFERENCES_KEY).then(saved => {
   if (!saved) return;
   const preferences = decodeOptionalBoundary(JSON.parse(saved), preferencesSchema);
-  usePushStore.setState(preferences ? { preferences, preferencesSource: 'saved' } : { preferencesSource: 'unreadable' });
+  usePushStore.setState(preferences ? { preferences: { ...preferences, onlyWhenAway: preferences.onlyWhenAway ?? true }, preferencesSource: 'saved' } : { preferencesSource: 'unreadable' });
 }).catch(() => usePushStore.setState({ preferencesSource: 'unreadable' }));
 
 function savePreferences(preferences: PushPreferences): void {

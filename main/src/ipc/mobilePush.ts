@@ -9,6 +9,7 @@ const trustedSchema = boundary.object({ clientId: boundary.nonEmptyString });
 const registrationSchema = boundary.object({
   platform: platformSchema, token: boundary.nonEmptyString, installationId: boundary.nonEmptyString,
   hostProfileId: boundary.nonEmptyString, needsInputEnabled: boundary.optional(boundary.boolean), completedEnabled: boundary.optional(boundary.boolean),
+  onlyWhenAway: boundary.optional(boundary.boolean),
   notifyButtons: boundary.optional(boundary.boolean),
   widgets: boundary.optional(boundary.boolean),
 });
