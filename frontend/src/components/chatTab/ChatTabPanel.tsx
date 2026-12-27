@@ -216,7 +216,7 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
     }
   }, []);
   const previous = useRef({ start, length });
-  /** The row just placed, held there for about 10 frames: assistant-ui sees the same prepend a commit later and moves the scroll by the height change, which is wrong when the window also trimmed its newest end. */
+  /** Hold the restored row while the newly paged turns settle. A gesture releases it. */
   const held = useRef<{ id: string; offset: number; frames: number } | undefined>(undefined);
   const hold = useCallback(() => {
     const element = viewport.current;
@@ -271,7 +271,7 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
       for (const gesture of ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const) element.removeEventListener(gesture, release);
     };
   }, [viewport, hold, record, start, length]);
-  return record;
+  return { record, recordImmediate };
 }
 
 /** Where a fresh conversation started after /clear: "Cleared · 2:04 PM". */
@@ -399,7 +399,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const footerRef = useRef<HTMLDivElement>(null);
   const phone = useDockSize(findRootRef, footerRef);
   useSurfaceFind(panelId, findRootRef);
-  const recordAnchor = useWindowAnchor(viewportRef, snapshot.transcript?.start, messages.length, !!snapshot.hasNewer);
+  const { record: recordAnchor, recordImmediate } = useWindowAnchor(viewportRef, snapshot.transcript?.start, messages.length, !!snapshot.hasNewer);
   const onViewportScroll = () => {
     recordAnchor();
     const element = viewportRef.current;
@@ -428,6 +428,11 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   }, []);
   const findOpen = useFindBarOpen(panelId);
   const turnWindow = useTurnWindow({ chatId: panelId, turns, viewportRef, listRef, all: findOpen, follows: !snapshot.hasNewer && !paged });
+  // A reopen can prepend older messages to the cached tail before the first
+  // scroll event. Capture the restored row while it is still in place.
+  useLayoutEffect(() => {
+    if (turnWindow.restoredAway) recordImmediate();
+  }, [turnWindow.restoredAway, recordImmediate]);
   const waiting = useMemo(() => waitingToolIds(view?.permissions, view?.questions), [view?.permissions, view?.questions]);
   // T-105: messages this tab sent and received (M-n), for their senders, state and replies.
   // Read far enough back to cover the oldest turn loaded, which moves when the reader pages back.
