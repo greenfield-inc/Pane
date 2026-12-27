@@ -1,5 +1,6 @@
 import { exec, execFile, ExecOptions, ExecFileOptions } from 'child_process';
 import { promisify } from 'util';
+import { PaneError } from '../../../shared/paneError';
 import { shellPathWhenReady } from './shellPath';
 import { WSLContext, buildWSLENV, escapeForBash, getWSLExecArgs } from './wslUtils';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -31,13 +32,15 @@ const execFileStoppingTree: FileExecutor = (file, args, options) => {
     const job = createWindowsJob();
     const complete = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => {
       clearTimeout(timer);
-      job?.close();
-      if (!error) {
+      if (!error && !timedOut) {
+        job?.release();
         resolve({ stdout, stderr });
         return;
       }
+      job?.close();
       // Match Node's timeout failure, which callers read as `killed`.
-      reject(Object.assign(error, { stdout, stderr }, timedOut ? { killed: true, signal: 'SIGTERM' } : {}));
+      const failure = error ?? new PaneError('COMMAND_TIMEOUT', 'The command timed out.', 'Retry with a longer timeout.');
+      reject(Object.assign(failure, { stdout, stderr }, timedOut ? { killed: true, signal: 'SIGTERM' } : {}));
     };
     let child;
     try {
@@ -48,15 +51,12 @@ const execFileStoppingTree: FileExecutor = (file, args, options) => {
     }
     const assigned = job?.assign(child.pid);
     if (!assigned) job?.close();
-    // The callback waits for inherited pipes to close. Reap their owners
-    // as soon as the command exits, even if its descendants are still writing.
-    child.once('exit', () => job?.close());
+    // A failed command's descendants can hold the callback's pipes open.
+    child.once('exit', code => { if (code !== 0) job?.close(); });
     if (!timeout) return;
     timer = setTimeout(() => {
       timedOut = true;
       if (assigned) {
-        // A last-handle close alone can give the command exit code zero.
-        child.kill();
         job?.close();
         return;
       }

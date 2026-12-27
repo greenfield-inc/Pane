@@ -5,6 +5,8 @@ import { platformPackageEntry } from './bundledConpty';
 
 interface Agent {
   readonly innerPid: number;
+  readonly outSocket: import('node:net').Socket;
+  readonly _conoutSocketWorker: { dispose(): void };
   _completePtyConnection(): void;
   _$onProcessExit(code: number): void;
 }
@@ -38,7 +40,7 @@ export function installWindowsPtyJobs(): void {
     return;
   }
   installed = true;
-  const jobs = new WeakMap<Agent, () => void>();
+  const jobs = new WeakMap<Agent, NonNullable<ReturnType<typeof createWindowsJob>>>();
   const stopping = new WeakSet<Agent>();
 
   agent._completePtyConnection = function () {
@@ -49,16 +51,21 @@ export function installWindowsPtyJobs(): void {
       job.close();
       return;
     }
-    jobs.set(this, job.close);
+    jobs.set(this, job);
+    // The job takes the place of node-pty's console PID sweep. Its dedicated
+    // output thread still needs disposal once the last bytes have drained.
+    this.outSocket.once('close', () => this._conoutSocketWorker.dispose());
     if (stopping.has(this)) job.close();
   };
   agent._$onProcessExit = function (code) {
-    jobs.get(this)?.();
+    const job = jobs.get(this);
+    if (code === 0) job?.release();
+    else job?.close();
     exit.call(this, code);
   };
   terminal.kill = function (signal) {
-    const close = jobs.get(this._agent);
-    if (close) close();
+    const job = jobs.get(this._agent);
+    if (job) job.close();
     else {
       if (!this._agent.innerPid) stopping.add(this._agent);
       kill.call(this, signal);

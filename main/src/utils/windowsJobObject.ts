@@ -17,7 +17,8 @@ let kernel: ReturnType<typeof loadKernel> | undefined;
 
 // JOBOBJECT_EXTENDED_LIMIT_INFORMATION on Windows x64 and arm64. LimitFlags
 // follows two LARGE_INTEGER fields. Leave both breakaway flags clear.
-const limits = Buffer.alloc(144);
+const noLimits = Buffer.alloc(144);
+const limits = Buffer.alloc(noLimits.length);
 limits.writeUInt32LE(0x2000, 16); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 const JobObjectExtendedLimitInformation = 9;
 const PROCESS_SET_QUOTA = 0x0100;
@@ -42,6 +43,13 @@ export function createWindowsJob() {
     }
     return {
       close,
+      // A launcher that finished successfully may have started a background
+      // server. Remove kill-on-close only after it has finished.
+      release() {
+        if (closed) return;
+        api.configure(handle, JobObjectExtendedLimitInformation, noLimits, noLimits.length);
+        close();
+      },
       assign(pid: number | undefined): boolean {
         if (closed || !pid || pid <= 0) return false;
         const child: bigint | null = api.open(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);

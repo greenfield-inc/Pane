@@ -30,6 +30,12 @@ describe.runIf(process.platform === 'win32')('Windows job lifetime', () => {
         ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'ignore' });
       require('node:fs').writeFileSync('pids', [process.ppid, process.pid, child.pid].join(' '));
       console.log('started');
+      const timer = setInterval(() => {
+        if (require('node:fs').existsSync('finish')) {
+          child.unref();
+          clearInterval(timer);
+        }
+      }, 50);
     `);
     const read = async () => {
       const pids = await vi.waitFor(() => {
@@ -48,7 +54,7 @@ describe.runIf(process.platform === 'win32')('Windows job lifetime', () => {
     return { cwd, read, command: `"${process.execPath}" tree.cjs` };
   }
 
-  it.each(['built-in', 'bundled', 'shell exit', 'host crash'])('reaps a nested terminal tree on close (%s)', async mode => {
+  it.each(['built-in', 'bundled', 'shell killed', 'host crash', 'success'])('handles a nested terminal tree (%s)', async mode => {
     const { cwd, read, command } = tree();
     // A separate PTY host lets us end it without running any JS cleanup.
     const hostFile = join(cwd, 'host.cjs');
@@ -77,12 +83,16 @@ describe.runIf(process.platform === 'win32')('Windows job lifetime', () => {
     host.stdin.write('start');
     const pids = await read();
     if (mode === 'host crash') host.kill();
-    else if (mode === 'shell exit') process.kill(pids[0]);
+    else if (mode === 'shell killed') process.kill(pids[0]);
+    else if (mode === 'success') writeFileSync(join(cwd, 'finish'), '');
     else host.stdin.write('close');
-    expect(await waitForProcessesToExit(pids, 5_000)).toEqual([]);
+    expect(await waitForProcessesToExit(mode === 'success' ? pids.slice(0, 2) : pids, 5_000)).toEqual([]);
     if (mode !== 'host crash') {
       await vi.waitFor(() => expect(output).toContain('exited'), 5_000);
       expect(host.exitCode).toBeNull();
+      host.stdin.end();
+      await vi.waitFor(() => expect(host.exitCode).toBe(0), 5_000);
+      if (mode === 'success') expect(isProcessAlive(pids[2])).toBe(true);
     }
   }, 25_000);
 
@@ -93,6 +103,15 @@ describe.runIf(process.platform === 'win32')('Windows job lifetime', () => {
     const pids = await read();
     await check;
     expect(await waitForProcessesToExit(pids, 5_000)).toEqual([]);
+  }, 20_000);
+
+  it('allows a successful command to leave its detached server running', async () => {
+    const { cwd, read, command } = tree();
+    const result = new CommandExecutor().execAsync(command, { cwd, silent: true });
+    const [, , server] = await read();
+    writeFileSync(join(cwd, 'finish'), '');
+    await result;
+    expect(isProcessAlive(server)).toBe(true);
   }, 20_000);
 
   it('can close twice after the target already exited', async () => {
