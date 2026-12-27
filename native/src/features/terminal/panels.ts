@@ -201,6 +201,7 @@ export function createPanelRequest(sessionId: string, option: NewPanelOption) {
     sessionId,
     type: 'terminal' as const,
     title: option.title,
+    ...(option.id.startsWith('custom-') && { metadata: { autoTitle: false } }),
     initialState: option.initialCommand ? { customState: { initialCommand: option.initialCommand } } : undefined,
   };
 }

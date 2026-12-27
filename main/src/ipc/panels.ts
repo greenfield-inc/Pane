@@ -11,7 +11,6 @@ import { pathToFileURL } from 'url';
 import { rejectWithPaneErrorText, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { getPaneEventSink, getPaneWebviewContextMap } from '../core/runtime';
 import { panelManager } from '../services/panelManager';
-import { claudeDefaultTitle } from '../services/claudeTabTitle';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { checkTerminalClose } from '../services/terminalClose';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
@@ -604,14 +603,6 @@ export function registerPanelHandlers(
       // A chat tab's state is written only by the host, after chat-tab:create checks the setting and the Pane.
       if (request.type === 'chat') {
         throw new PaneError('CHAT_TAB_CREATE_CHANNEL', 'No tab was created: chat tabs open only through chat-tab:create, which checks the Chat tabs setting and the Pane.', 'Call chat-tab:create with the Pane\'s id and the agent.');
-      }
-      // A saved command can have the same name as the built-in Claude preset.
-      if (request.type === 'terminal' && request.title === claudeDefaultTitle && request.initialState) {
-        const state = 'customState' in request.initialState ? request.initialState.customState : request.initialState;
-        const command = decodeOptionalBoundary(state, boundary.object({ initialCommand: boundary.string }))?.initialCommand;
-        if (command && services.configManager.getConfig().customCommands?.some(cmd => cmd.name === request.title && cmd.command === command)) {
-          request = { ...request, metadata: { ...request.metadata, autoTitle: false } };
-        }
       }
       // A client's own new tab moves no other client.
       const panel = await panelManager.createPanel({ ...request, announceActivation: false });

@@ -132,8 +132,9 @@ Example: Diff panels are singleton + permanent + worktree-only, consuming `files
 
 ### Claude Code terminal tabs
 
-Choose **Claude Code** from **Add Tool (+)**. The tab shows **Claude Code**
-until Claude sends a conversation title through the terminal (OSC 0 or 2).
+In **Add Tool (+)**, choose **Claude Code in Terminal** (or **Claude Code**
+when chat tabs are off). The tab shows **Claude Code** until Claude sends
+a conversation title through the terminal (OSC 0 or 2).
 The tab and `runpane panels list` then follow that title.
 
 To keep a name, right-click the tab and choose **Rename tab…**. A saved

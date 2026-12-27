@@ -1,5 +1,5 @@
 import { agentConfig } from '../../../shared/agents';
-import type { ToolPanel } from '../../../shared/types/panels';
+import { commandOf, type ToolPanel } from '../../../shared/types/panels';
 import { CLAUDE_MANIFEST } from './agentStatus/manifests';
 import type { panelManager } from './panelManager';
 
@@ -7,7 +7,7 @@ export const claudeDefaultTitle = agentConfig(CLAUDE_MANIFEST.id)?.title;
 const TITLE_LIMIT = 80;
 
 export function followsClaudeTitle(panel: ToolPanel): boolean {
-  return panel.type === 'terminal' && (panel.metadata.autoTitle ?? panel.title === claudeDefaultTitle);
+  return panel.type === 'terminal' && !commandOf(panel) && (panel.metadata.autoTitle ?? panel.title === claudeDefaultTitle);
 }
 
 /** Claude prefixes OSC 0/2 titles with a star at rest and a spinner during a turn.

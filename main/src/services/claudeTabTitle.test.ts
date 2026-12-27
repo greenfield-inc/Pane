@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { IpcMain } from 'electron';
 import { setPaneRuntime, type PaneRuntime } from '../core/runtime';
-import { PaneCommandRegistry } from '../daemon/commandRegistry';
-import { registerPanelHandlers } from '../ipc/panels';
-import type { AppServices } from '../ipc/types';
 import { syncClaudeTabTitle } from './claudeTabTitle';
 import { databaseService } from './database';
 import { panelManager } from './panelManager';
@@ -85,17 +81,14 @@ describe('Claude terminal tab titles', () => {
     expect(databaseService.getPanel(id)?.title).toBe(title);
   });
 
-  it('keeps a saved command named exactly like the preset', async () => {
-    const registry = new PaneCommandRegistry();
-    const command = { name: 'Claude Code', command: 'claude --verbose' };
-    registerPanelHandlers(partial<IpcMain>({ handle: vi.fn() }), partial<AppServices>({
-      configManager: partial<AppServices['configManager']>({ getConfig: () => partial({ customCommands: [command] }) }),
-    }), registry);
-    await registry.invoke('panels:create', [{
-      sessionId, type: 'terminal', title: command.name, initialState: { customState: { initialCommand: command.command } },
-    }]);
-    const [panel] = panelManager.getPanelsForSession(sessionId);
-    await sync(panel.id, '✳ Fix login');
-    expect(databaseService.getPanel(panel.id)?.title).toBe('Claude Code');
+  it('only renames the preset when a saved shortcut and a run command share its title', async () => {
+    const request = { sessionId, type: 'terminal' as const, title: 'Claude Code', initialState: { initialCommand: 'claude' } };
+    const preset = await panelManager.createPanel(request);
+    const saved = await panelManager.createPanel({ ...request, metadata: { autoTitle: false } });
+    const run = await panelManager.createPanel({ ...request, initialState: { command: { line: 'claude' } } });
+    for (const panel of [preset, saved, run]) await sync(panel.id, '✳ Fix login');
+    expect(databaseService.getPanel(preset.id)?.title).toBe('Fix login');
+    expect(databaseService.getPanel(saved.id)?.title).toBe('Claude Code');
+    expect(databaseService.getPanel(run.id)?.title).toBe('Claude Code');
   });
 });
