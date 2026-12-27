@@ -94,13 +94,67 @@ interface CodexPrompt {
 // Codex's composer is its bottom `›` or `»` prompt line. Numbered menu rows use the
 // same cursor glyphs while a selector is open, so a menu row is not a composer.
 const CODEX_PROMPT_LINE = /^[›»❯]\s*(.*)$/u;
-const CODEX_MENU_ITEM = /^[›»❯]\s*\d+[.)]\s+\S/u;
-const CODEX_MENU_CONTEXT = /enter\s+(?:to\s+)?(?:confirm|continue)|esc\s+(?:to\s+)?(?:back|cancel|dismiss|quit)|press\s+(?:a\s+number|enter)|trust\s+this\s+folder|set\s+up\s+security|background\s+server|do\s+you\s+want|would\s+you\s+like/iu;
+const CODEX_MENU_ITEM = /^[›»]\s*\d+[.)]\s+\S/u;
+const CODEX_MENU_OPTION = /^\s*(?:[›»]\s*)?\d+[.)]\s+\S/u;
+const CODEX_MENU_CONTROLS = /enter\s+(?:to\s+)?(?:confirm|continue)|esc\s+(?:to\s+)?(?:back|cancel|dismiss|quit)|press\s+(?:a\s+number|enter)/iu;
+const CODEX_MENU_STRONG_CONTEXT = /trust\s+this\s+folder|trust\s+and\s+continue|set\s+up\s+security|background\s+server/iu;
+
+interface LineBlock {
+  start: number;
+  end: number;
+}
+
+/** The contiguous non-empty block bounded by rules that holds `index`, when there is one. */
+function framedBlock(lines: readonly string[], index: number): LineBlock | undefined {
+  let start = index;
+  while (start > 0 && lines[start - 1].length > 0 && !isRule(lines[start - 1])) start -= 1;
+  if (start === 0 || !isRule(lines[start - 1])) return undefined;
+  let end = index;
+  while (end + 1 < lines.length && lines[end + 1].length > 0 && !isRule(lines[end + 1])) end += 1;
+  if (end + 1 === lines.length || !isRule(lines[end + 1])) return undefined;
+  return { start: start - 1, end: end + 1 };
+}
+
+/** The run of numbered option rows with no blank line or rule between them that holds `index`. */
+function numberedOptionRun(lines: readonly string[], index: number): LineBlock {
+  let start = index;
+  while (start > 0 && CODEX_MENU_OPTION.test(lines[start - 1])) start -= 1;
+  let end = index;
+  while (end + 1 < lines.length && CODEX_MENU_OPTION.test(lines[end + 1])) end += 1;
+  return { start, end };
+}
+
+/** The non-empty rows directly beyond a blank gap next to a menu, stopping at a blank row or rule. */
+function adjacentBlock(lines: readonly string[], from: number, step: -1 | 1): string {
+  let index = from;
+  while (index >= 0 && index < lines.length && lines[index].length === 0) index += step;
+  const block: string[] = [];
+  while (index >= 0 && index < lines.length && lines[index].length > 0 && !isRule(lines[index])) {
+    block.push(lines[index]);
+    index += step;
+  }
+  return block.join('\n');
+}
 
 export function isCodexMenuRow(lines: readonly string[], index: number): boolean {
   if (!CODEX_MENU_ITEM.test(lines[index])) return false;
-  const otherChoices = lines.some((line, lineIndex) => lineIndex !== index && /^\s*(?:[›»❯]\s*)?\d+[.)]\s+\S/u.test(line));
-  return otherChoices || CODEX_MENU_CONTEXT.test(lines.join('\n'));
+
+  // A composer framed by rules is a composer even when its draft is numbered. Only a menu's own
+  // controls or identifying header inside the frame can make it a selector.
+  const frame = framedBlock(lines, index);
+  if (frame) {
+    const inside = lines.slice(frame.start + 1, frame.end).join('\n');
+    return CODEX_MENU_CONTROLS.test(inside) || CODEX_MENU_STRONG_CONTEXT.test(inside);
+  }
+
+  // An unframed draft can follow transcript numbered lists or questions. Only the numbered run
+  // touching this row and the header/footer blocks directly beside it describe its structure.
+  const run = numberedOptionRun(lines, index);
+  const otherChoices = run.end > run.start;
+  const header = adjacentBlock(lines, run.start - 1, -1);
+  const footer = adjacentBlock(lines, run.end + 1, 1);
+  if (CODEX_MENU_CONTROLS.test(footer)) return true;
+  return otherChoices && (CODEX_MENU_STRONG_CONTEXT.test(header) || CODEX_MENU_STRONG_CONTEXT.test(footer));
 }
 
 function findCodexPrompt(lines: readonly string[]): CodexPrompt | undefined {

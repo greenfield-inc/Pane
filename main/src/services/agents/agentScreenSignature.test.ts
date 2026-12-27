@@ -103,6 +103,36 @@ describe('Codex’s » composer (#2285 Bug 2)', () => {
       expect(detectAgentComposer(menu, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
       expect(readAgentComposerText(menu, 'codex')).toBeUndefined();
     }
+
+    const update = [
+      '  Update available · 0.160.1 → 0.999.0',
+      '» 1. Update now',
+      '  2. Skip',
+      '  3. Skip until next version',
+      '',
+      '  enter continue · esc skip',
+    ].join('\n');
+    expect(detectAgentComposer(update, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+  });
+
+  it('keeps numbered drafts local instead of reading earlier transcript lines as menu structure', () => {
+    const framed = [rule, '» 1. fix the tests', '2. add tests', rule].join('\n');
+    expect(detectAgentComposer(framed, 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(readAgentComposerText(framed, 'codex')).toBe('1. fix the tests');
+
+    const unframed = ['» 1. fix the tests', '2. add tests'].join('\n');
+    expect(detectAgentComposer(unframed, 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+
+    const belowTranscript = [
+      '1. an earlier item',
+      '2. another earlier item',
+      '',
+      'Do you want to proceed?',
+      '',
+      '» 1. fix the bug',
+    ].join('\n');
+    expect(detectAgentComposer(belowTranscript, 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(readAgentComposerText(belowTranscript, 'codex')).toBe('1. fix the bug');
   });
 
   it('recognises the security setup selector with the new marker', () => {
