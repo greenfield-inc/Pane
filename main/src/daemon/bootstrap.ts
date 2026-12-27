@@ -1232,6 +1232,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       if (paneDaemonServer) {
         await paneDaemonServer.stop();
       }
+      await orchestrationSessionManager.flush();
       versionChecker.stopPeriodicCheck();
       logger.close();
     },

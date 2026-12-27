@@ -7,6 +7,7 @@
 //   permission          asks to run a command; replies with the chosen option
 //   question            asks a form question (elicitation); replies with the answer
 //   slow                streams until cancelled, then stops with stopReason "cancelled"
+//   bench-stream        streams one Markdown reply in 240 chunks
 //   crash               exits the process mid-turn
 //   signout             fails the turn with ACP authRequired (sign-in expired mid-conversation)
 //   plan                sends a todo list (plan update)
@@ -215,6 +216,15 @@ async function prompt({ params, client }) {
     await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
     const [word, ...rest] = text.trim().split(/\s+/);
     if (word === 'signout') throw RequestError.authRequired();
+    if (word === 'bench-stream') {
+      const messageId = randomUUID();
+      for (let index = 0; index < 240 && !session.cancelled; index++) {
+        const text = index === 239 ? 'Stream complete.' : ['\n- Check ', '**module** ', 'and run ', '`tests`. '][index % 4];
+        await send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      return { stopReason: session.cancelled ? 'cancelled' : 'end_turn' };
+    }
     if (word === 'crash') { await say('About to stop.'); process.exit(3); }
     if (word === 'slow') {
       while (!session.cancelled) { await say('.'); await new Promise(resolve => setTimeout(resolve, 30)); }

@@ -604,7 +604,7 @@ describe('OrchestrationSessionManager', () => {
       const chatTabs = () => {
         const port = {
           ensure: vi.fn(async () => undefined), isRunning: () => false, agentState: () => 'unknown' as const,
-          setSessionFolder: vi.fn(), relaunch: vi.fn(), exportConversation: vi.fn((): ChatConversationExport => ({ transcript: '/sessions/s/transcripts/old.md' })), stop: vi.fn(async () => undefined), replying: vi.fn(() => false),
+          setSessionFolder: vi.fn(), holdForHandoff: () => () => undefined, relaunch: vi.fn(), exportConversation: vi.fn((): ChatConversationExport => ({ transcript: '/sessions/s/transcripts/old.md' })), stop: vi.fn(async () => undefined), replying: vi.fn(() => false),
         };
         return port;
       };
@@ -1626,7 +1626,7 @@ describe('OrchestrationSessionManager', () => {
 
     it('keeps the chat protected when the record cannot be saved and the chat cannot be released', async () => {
       const { fixture, created, chat, owner } = await prepare();
-      vi.spyOn(fixture.store, 'write').mockImplementationOnce(() => { throw new Error('store is read-only'); });
+      vi.spyOn(fixture.store, 'save').mockImplementationOnce(() => { throw new Error('store is read-only'); });
       const real = panelManager.updatePanel.bind(panelManager);
       let writes = 0;
       vi.spyOn(panelManager, 'updatePanel').mockImplementation(async (id, updates) => {
@@ -1641,7 +1641,7 @@ describe('OrchestrationSessionManager', () => {
 
     it('releases the chat when only the record could not be saved', async () => {
       const { fixture, created, chat, owner } = await prepare();
-      vi.spyOn(fixture.store, 'write').mockImplementationOnce(() => { throw new Error('store is read-only'); });
+      vi.spyOn(fixture.store, 'save').mockImplementationOnce(() => { throw new Error('store is read-only'); });
       await expect(fixture.manager.adoptAgentPanel(created.panel.id, chat.id)).resolves.toMatchObject({ owner: 'terminal', chatReleased: true });
       expect(await owner()).toBe(created.panel.id);
       expect(panelManager.getPanel(chat.id)?.metadata.permanent).toBeFalsy();
@@ -3829,6 +3829,21 @@ describe('OrchestrationSessionManager', () => {
         vi.setSystemTime(new Date('2026-11-26T10:05:00.000Z'));
         await turn(fixture, created.panel.id, { turnEndedWithText: false });
         expect((await listed(fixture.manager, id)).latestMessage).toEqual(expected);
+      });
+
+      it('flushes the last reply even when shutdown starts during the transcript check', async () => {
+        const { fixture, created } = await fixtureWithSession('Terminal lead');
+        let answer: ((value: TurnReply) => void) | undefined;
+        fixture.manager.setReplyProbe({ turnEnded: () => new Promise<TurnReply>(resolve => { answer = resolve; }) });
+        const ended = turn(fixture, created.panel.id);
+        await vi.waitFor(() => expect(answer).toBeDefined());
+        const flushed = fixture.manager.flush();
+        answer?.({ replied: true, text: 'Build complete.' });
+        await flushed;
+        const saved = fixture.store.read().sessions.find(session => session.id === created.session.id)!;
+        expect(saved.latestMessage?.text).toBe('Build complete.');
+        expect(sessionIsUnread(saved)).toBe(true);
+        await ended;
       });
 
       it('keeps a terminal turn\'s reply, also one the person saw arrive, which stays read', async () => {

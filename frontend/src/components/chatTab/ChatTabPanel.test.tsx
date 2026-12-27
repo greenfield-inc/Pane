@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chatTabViewer } from '../../../../shared/chatTabViewer';
-import type { ChatTabClient, ChatTabSend, ChatTabView } from '../../../../shared/types/chatTab';
+import type { ChatTabClient, ChatTabEvent, ChatTabSend, ChatTabView } from '../../../../shared/types/chatTab';
 import { controllerTargetFor } from '../../controller/controllerTargets';
 import ChatTabPanel from './ChatTabPanel';
 
@@ -31,13 +31,14 @@ async function mount(draft = '', options: { canAttachImages?: boolean; status?: 
   if (initialSuggestion !== undefined) view.promptSuggestion = initialSuggestion;
   const send = vi.fn(async (_panelId: string, request: ChatTabSend) => ({ operationId: request.operationId, state: 'accepted' as const, generation: 1, fingerprint: 'fp' }));
   const stateListeners = new Set<(next: ChatTabView) => void>();
+  const eventListeners = new Set<(event: ChatTabEvent) => void>();
   let deferredGet: (() => Promise<ChatTabView>) | undefined;
   const unused = async (): Promise<never> => { throw new Error('Unexpected chat action'); };
   const client: ChatTabClient = {
     get: async () => (deferredGet ? deferredGet() : { ...view }),
     agents: async () => [],
     onState: callback => { stateListeners.add(callback); return () => { stateListeners.delete(callback); }; },
-    onEvent: () => () => {},
+    onEvent: callback => { eventListeners.add(callback); return () => { eventListeners.delete(callback); }; },
     send,
     history: unused, receipt: unused, unqueue: unused, sendNow: unused, editQueued: unused, clear: unused, stopTask: unused,
     configure: unused, cancel: unused, permission: unused, answer: unused, restart: unused, signIn: unused,
@@ -65,8 +66,23 @@ async function mount(draft = '', options: { canAttachImages?: boolean; status?: 
     act(() => { box.dispatchEvent(event); });
     return event.defaultPrevented;
   };
-  return { client, view, viewer, box, press, send, emitState, deferNextGet };
+  const emitEvent = (event: ChatTabEvent) => eventListeners.forEach(listener => listener(event));
+  return { client, view, viewer, box, press, send, emitState, emitEvent, deferNextGet };
 }
+
+it('shows a streamed reply in order while keeping the next draft ready to send', async () => {
+  const { box, view, emitState, emitEvent } = await mount('Next question', { status: 'working' });
+  await act(async () => {
+    for (const [index, text] of ['Read ', 'the ', '**report**.'].entries()) {
+      emitEvent({ panelId: 'chat', generation: 1, revision: index + 1, index: 0,
+        change: { type: 'append', id: 'answer', role: 'assistant', part: { type: 'text', text } } });
+    }
+    view.status = 'idle';
+    emitState();
+  });
+  expect(document.querySelector('[aria-label="Conversation messages"]')?.textContent).toContain('Read the report.');
+  expect(box.value).toBe('Next question');
+});
 
 it.each(['Tab', 'ArrowRight', 'tap'])('fills the editable draft with %s and never sends it', async key => {
   const { box, viewer, press, send } = await mount();
