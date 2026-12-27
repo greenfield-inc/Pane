@@ -202,6 +202,16 @@ describe('terminal panels and project environment variables', () => {
     await vi.waitFor(() => expect(second.writes.join('').trim()).toBe(`claude --permission-mode auto --resume "${id}"`));
   });
 
+  it('leaves a custom Claude command with its own settings intact under Auto', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.spyOn(configManager, 'getConfig').mockReturnValue({ defaultPermissionMode: 'auto' });
+    const initialCommand = 'claude --dangerously-skip-permissions --settings mine.json';
+    await start(panelIn('cura', 'custom', { initialCommand }), { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/cura' });
+    const handle = ptyHost.handles.get('pty-1')!;
+    handle.emit('$ ');
+    await vi.waitFor(() => expect(handle.writes.join('')).toContain(`${initialCommand} --session-id`));
+  });
+
   it('rebuilds WSLENV from populated variables at launch and after a supervisor restart', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     vi.stubEnv('WSLENV', 'MY_PATH/p:GIT_COMMITTER_NAME');

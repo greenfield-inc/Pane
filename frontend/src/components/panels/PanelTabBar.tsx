@@ -19,6 +19,7 @@ import { agentIcon, getCliBrandIcon } from '../ui/brandIconRegistry';
 import { refreshChatAgents, useChatAgents } from '../../stores/chatAgentsStore';
 import { menuChatAgents } from '../../../../shared/chatAgentMenu';
 import { requestOpenSettings } from '../../utils/openSettings';
+import { agentTerminalCommand, DEFAULT_AGENT_ID } from '../../../../shared/agents';
 import { visibleAgentPresets } from '../../utils/agentPresets';
 import { PanelTabStrip } from './PanelTabStrip';
 import { getPanelIcon } from './panelIcon';
@@ -357,7 +358,12 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
     } else {
       // No run script resolved — let Claude set one up
       handleAddPanel('terminal', {
-        initialCommand: `claude --dangerously-skip-permissions "${buildSetupRunScriptPrompt(config?.worktreeFileSync).replace(/\n/g, ' ')}"`,
+        initialState: {
+          customState: {
+            initialCommand: agentTerminalCommand(DEFAULT_AGENT_ID),
+            initialInput: buildSetupRunScriptPrompt(config?.worktreeFileSync),
+          },
+        },
         title: 'Setup Run Script'
       });
     }

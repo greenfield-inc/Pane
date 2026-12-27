@@ -804,6 +804,23 @@ export class DatabaseService {
         .run();
     }
 
+    // Older schemas constrained both columns to approve/ignore and wrote ignore
+    // even when no choice was made. NULL follows the next default at launch.
+    this.db.transaction(() => {
+      for (const [table, column] of [['projects', 'default_permission_mode'], ['sessions', 'permission_mode']]) {
+        const legacy = this.db.prepare(
+          "SELECT 1 FROM pragma_table_info(?) WHERE name = ? AND dflt_value IS NOT NULL",
+        ).get(table, column);
+        if (!legacy) continue;
+        this.db.exec(`
+          ALTER TABLE ${table} RENAME COLUMN ${column} TO old_permission_mode;
+          ALTER TABLE ${table} ADD COLUMN ${column} TEXT CHECK(${column} IN ('approve', 'ignore', 'auto'));
+          UPDATE ${table} SET ${column} = 'approve' WHERE old_permission_mode = 'approve';
+          ALTER TABLE ${table} DROP COLUMN old_permission_mode;
+        `);
+      }
+    })();
+
     // Add open_ide_command column to projects table if it doesn't exist
     const hasOpenIdeCommandColumn = projectsTableInfo.some(
       (col: SqliteTableInfo) => col.name === "open_ide_command",
@@ -2603,23 +2620,6 @@ export class DatabaseService {
       `);
       console.log("[Database] Added credit and limit-state columns to usage_rate_limits table");
     }
-
-    // Older schemas constrained both columns to approve/ignore and wrote ignore
-    // even when no choice was made. NULL follows the next default at launch.
-    this.db.transaction(() => {
-      for (const [table, column] of [['projects', 'default_permission_mode'], ['sessions', 'permission_mode']]) {
-        const legacy = this.db.prepare(
-          "SELECT 1 FROM pragma_table_info(?) WHERE name = ? AND dflt_value IS NOT NULL",
-        ).get(table, column);
-        if (!legacy) continue;
-        this.db.exec(`
-          ALTER TABLE ${table} RENAME COLUMN ${column} TO old_permission_mode;
-          ALTER TABLE ${table} ADD COLUMN ${column} TEXT CHECK(${column} IN ('approve', 'ignore', 'auto'));
-          UPDATE ${table} SET ${column} = 'approve' WHERE old_permission_mode = 'approve';
-          ALTER TABLE ${table} DROP COLUMN old_permission_mode;
-        `);
-      }
-    })();
 
     ensureUsageRollup(this.db);
     ensureArchiveCleanup(this.db);

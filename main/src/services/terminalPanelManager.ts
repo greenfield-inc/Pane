@@ -220,6 +220,7 @@ import {
   usesPanelSessionIdLog,
   withSessionIdLog,
 } from './agents/chosenSessionLaunch';
+import { withSessionFolderAccess } from './agents/sessionFolderAccess';
 import { agentConfig, agentLabel, agentTerminalCommand } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
@@ -996,9 +997,13 @@ export class TerminalPanelManager extends EventEmitter {
     ) {
       // Apply the current preference to Pane's built-in launch, including a
       // Session folder's settings. Saved custom commands own their flags.
-      const preset = nextState.agentType && agentTerminalCommand(nextState.agentType);
+      const agent = nextState.agentType;
+      const preset = agent && agentTerminalCommand(agent);
       const sessionId = this.terminals.get(panelId)?.sessionId;
-      if (sessionId && preset && (initialCommand === preset || initialCommand.startsWith(`${preset} --settings `))) {
+      const folderLaunch = preset && customState.sessionFolder
+        ? withSessionFolderAccess({ agent, title: '', command: preset }, customState.sessionFolder).command
+        : undefined;
+      if (sessionId && preset && (initialCommand === preset || initialCommand === folderLaunch)) {
         const mode = (customState.orchestrationSessionId ? undefined : databaseService.getPermissionMode(sessionId))
           ?? getRuntimeConfigManager().getConfig().defaultPermissionMode;
         if (mode === 'auto' || mode === 'approve') {

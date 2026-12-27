@@ -29,9 +29,9 @@ Restart a running `claude` or `codex` session to pick up a new registration. In 
 
 ## Claude terminal permissions
 
-In **Settings > AI & Agents > Claude CLI**, choose **Auto** under **Claude permissions** to launch built-in Claude terminal tabs with `--permission-mode auto`. Claude Code assesses each action. Pane keeps its MCP configuration, tab settings, prompt hooks and conversation ID. **Bypass** (the default) skips permission checks. **Approve** asks for permission.
+In **Settings > AI & Agents > Claude CLI**, choose **Auto** under **Claude permissions** to launch built-in Claude terminal tabs with `--permission-mode auto`. Claude Code assesses each action. Pane keeps its MCP configuration, tab settings and conversation ID. Local launches also keep Pane's prompt hooks. **Bypass** (the default) skips permission checks. **Approve** uses Claude Code's default permission prompts in the terminal.
 
-To override the app setting for a repository, open **Project Settings > Claude Code**. To override it for one Pane, use **New Pane > Advanced > Claude permissions**. Choose **Repo default** to follow the repository, or **App default** in Project Settings to follow the app. Changes apply the next time Claude launches. Custom commands and chat tabs have their own permission settings.
+To override the app setting for a repository, open **Project Settings > Claude Code**. To override it for one Pane, choose **Claude permissions** under **More options** in Create New or **Advanced** in the classic New Pane dialog. Choose **Repo default** to follow the repository, or **App default** in Project Settings to follow the app. Changes apply the next time Claude launches. Custom commands and chat tabs have their own permission settings.
 
 ## Claude tabs Pane starts: one HTTP server
 

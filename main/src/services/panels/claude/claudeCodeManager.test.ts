@@ -33,9 +33,9 @@ it('keeps project MCP servers when the app selects Auto, even with permission IP
   manager.on('error', () => {});
   // The launch event exposes the complete command before the installation check.
   await expect(manager.startSession('example', repo, 'Review')).rejects.toMatchObject({ code: 'CLAUDE_NOT_AVAILABLE' });
-  expect(output).toHaveBeenCalledWith(expect.objectContaining({
-    data: expect.objectContaining({
-      claude_command: `claude --verbose --output-format stream-json --permission-mode auto -p Review --mcp-config ${join(repo, '.mcp.json')}`,
-    }),
-  }));
+  const command = output.mock.calls[0][0].data.claude_command;
+  expect(command).toContain('--permission-mode auto');
+  expect(command).toContain(`--mcp-config ${join(repo, '.mcp.json')}`);
+  expect(command).not.toContain('--dangerously-skip-permissions');
+  expect(command).not.toContain('--permission-prompt-tool');
 });
