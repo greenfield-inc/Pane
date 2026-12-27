@@ -394,13 +394,13 @@ function executableName(row: ProcessTableRow): string {
  * own children as the programs. Throws when the shell is not in the table, so
  * an unreadable table is never read as "nothing is running".
  */
-export function programsUnderShell(table: readonly ProcessTableRow[], shellPid: number): number[] {
+export function programsUnderShell(table: readonly ProcessTableRow[], shellPid: number, unwrapShell = true): number[] {
   const shell = table.find(row => row.pid === shellPid);
   if (!shell) throw new Error(`Process ${shellPid} is not in the process table`);
   const startedBy = (parentPid: number) => table.filter(row =>
     row.parentPid === parentPid && row.pid !== parentPid && row.pid !== shellPid && !CONSOLE_HOSTS.has(executableName(row)));
   const own = startedBy(shellPid);
-  const isItsSecondProcess = own.length === 1 && executableName(own[0]) === executableName(shell);
+  const isItsSecondProcess = unwrapShell && own.length === 1 && executableName(own[0]) === executableName(shell);
   return (isItsSecondProcess ? startedBy(own[0].pid) : own).map(row => row.pid);
 }
 

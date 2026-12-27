@@ -13,7 +13,7 @@ import { AddProjectDialog } from './AddProjectDialog';
 import ProjectSettings from './ProjectSettings';
 import { Dropdown } from './ui/Dropdown';
 import { Tooltip } from './ui/Tooltip';
-import { AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
+import { AgentActivityDot, AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
 import { resumeIfOpenResumes } from '../utils/pause';
 import type { DropdownItem } from './ui/Dropdown';
 import { useSessionAgentDisplayStatus, useBlockedAgentCount } from '../hooks/useAgentStatus';
@@ -52,6 +52,7 @@ import {
   getPinnedSessions,
   getRepositoryName,
   groupSessionsByProject,
+  mainSessionIdsByProject,
 } from '../utils/sessionOrdering';
 
 interface ProjectSessionListProps {
@@ -186,6 +187,7 @@ export const ProjectSessionList = memo(function ProjectSessionList({
     [sessions]
   );
 
+  const mainSessionIds = useMemo(() => mainSessionIdsByProject(projects, sessions), [projects, sessions]);
   const projectById = useMemo(() => createProjectById(projects), [projects]);
 
   /** Agents across every session that are waiting on the user — the Mission Control badge. */
@@ -558,6 +560,7 @@ export const ProjectSessionList = memo(function ProjectSessionList({
         {/* Projects */}
         {repositoriesSectionExpanded && !inboxActive && projects.map((project) => {
           const isExpanded = expandedProjects.has(project.id);
+          const mainId = readOnly ? undefined : mainSessionIds.get(project.id);
           const projectSessions = sessionsByProject.get(project.id) || [];
 
           const projectMenuItems: DropdownItem[] = [
@@ -655,11 +658,12 @@ export const ProjectSessionList = memo(function ProjectSessionList({
                 </button>
               </div>
 
-              {isExpanded && projectSessions.length > 0 && (() => {
+              {isExpanded && (mainId || projectSessions.length > 0) && (() => {
                 const list = readOnly ? null : paneList(project.id, projectSessions);
                 const reorderSignature = list ? list.keys.join('\0') : undefined;
                 return (
                 <div id={`project-sessions-${project.id}`}>
+                  {mainId && <MainSessionRow project={project} sessionId={mainId} />}
                   {projectSessions.map((session) => (
                     <SessionRow
                       reorder={list ? reorderPane(list, session.id, session.name || 'Untitled') : undefined}
@@ -999,6 +1003,32 @@ export const SessionRowContent = memo(function SessionRowContent({
 
 /** A row's right-click menu, with what the row does for two of its items. */
 type RowMenu = CompactSessionMenuState & { archive: () => void; togglePinned: () => void };
+
+function MainSessionRow({ project, sessionId }: { project: Project; sessionId: string }) {
+  const status = useSessionAgentDisplayStatus(sessionId);
+  const selected = useNavigationStore(s => s.activeView === 'project' && s.activeProjectId === project.id);
+  const navigateToProject = useNavigationStore(s => s.navigateToProject);
+  return (
+    <button
+      type="button"
+      data-sidebar-item
+      data-sidebar-key={`main-${project.id}`}
+      data-sidebar-selected={selected || undefined}
+      aria-current={selected ? 'page' : undefined}
+      aria-label={`${project.name} (Main)`}
+      onClick={() => navigateToProject(project.id)}
+      className={cn(
+        SIDEBAR_ROW,
+        'gap-1.5 pl-6 pr-2 text-left font-medium text-text-primary',
+        selected ? 'bg-surface-selected' : 'hover:bg-surface-hover'
+      )}
+    >
+      <GitBranch className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
+      {status === 'unknown' ? <AgentActivityDot active={false} size="sm" /> : <AgentStatusDot status={status} size="sm" />}
+      <span className="truncate">{project.name} (Main)</span>
+    </button>
+  );
+}
 
 interface SessionRowProps {
   session: Session;

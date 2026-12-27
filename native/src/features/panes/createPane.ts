@@ -93,7 +93,7 @@ export function buildCreatePaneRequest(draft: CreatePaneDraft): CreatePaneReques
       kind: 'folder',
       agent,
       request: {
-        prompt: '', worktreeTemplate: name, count: 1, toolType: 'none', permissionMode: 'ignore', projectId, isMainRepo: true, baseBranch, startPinned: pinned,
+        prompt: '', worktreeTemplate: name, count: 1, toolType: 'none', projectId, isMainRepo: true, baseBranch, startPinned: pinned,
         ...(sessionId ? { associateSessionId: sessionId } : null),
       },
     };

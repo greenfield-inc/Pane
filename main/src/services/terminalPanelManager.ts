@@ -56,7 +56,8 @@ import { AgentStatusMonitor } from './agentStatus/agentStatusMonitor';
 import { runpaneWaits, terminalMidTurn, terminalRestsWithBackgroundWork } from './agentStatus/midTurn';
 import type { TerminalWorkerEvidence } from './sessionWorkers';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
-import { getManifestForAgent } from './agentStatus/manifests';
+import { CLAUDE_MANIFEST, getManifestForAgent } from './agentStatus/manifests';
+import { syncClaudeTabTitle } from './claudeTabTitle';
 import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
 import { paneStartsAgent, prefersBundledConpty, spawnOnBundledConpty, withoutConsoleQueryAnswers } from '../ptyHost/bundledConpty';
 import { isProgramResumeCommand, newProgramResumeToken, PROGRAM_RESUME_TOKEN_ENV, ProgramResumeRecords } from './programResume/programResume';
@@ -222,7 +223,8 @@ import {
   usesPanelSessionIdLog,
   withSessionIdLog,
 } from './agents/chosenSessionLaunch';
-import { agentConfig, agentLabel } from '../../../shared/agents';
+import { withSessionFolderAccess } from './agents/sessionFolderAccess';
+import { agentConfig, agentLabel, agentTerminalCommand } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
 import { forgetTab } from './tabListener';
@@ -990,6 +992,23 @@ export class TerminalPanelManager extends EventEmitter {
       !initialCommand.includes('--session-id') &&
       !hasClaudeResumeFlag(initialCommand)
     ) {
+      // Apply the current preference to Pane's built-in launch, including a
+      // Session folder's settings. Saved custom commands own their flags.
+      const agent = nextState.agentType;
+      const preset = agent && agentTerminalCommand(agent);
+      const sessionId = this.terminals.get(panelId)?.sessionId;
+      const folderLaunch = preset && customState.sessionFolder
+        ? withSessionFolderAccess({ agent, title: '', command: preset }, customState.sessionFolder).command
+        : undefined;
+      if (sessionId && preset && (initialCommand === preset || initialCommand === folderLaunch)) {
+        const mode = (customState.orchestrationSessionId ? undefined : databaseService.getPermissionMode(sessionId))
+          ?? getRuntimeConfigManager().getConfig().defaultPermissionMode;
+        if (mode === 'auto' || mode === 'approve') {
+          const executable = preset.split(' ')[0];
+          const permission = mode === 'auto' ? 'auto' : 'default';
+          initialCommand = `${executable} --permission-mode ${permission}${initialCommand.slice(preset.length)}`;
+        }
+      }
       const existingClaudeSessionId = customState.hasClaudeSessionId && customState.agentSessionId
         ? customState.agentSessionId
         : isValidUuid(customState.agentSessionId)
@@ -2674,29 +2693,6 @@ export class TerminalPanelManager extends EventEmitter {
       accounts.env = {};
     }
     const updateResumeNonce = updateOperationId ? randomUUID() : undefined;
-    const wslEnvVars: Record<string, string> = isWSL
-      ? {
-          WSLENV: buildWSLENV([
-            'GIT_COMMITTER_NAME',
-            'GIT_COMMITTER_EMAIL',
-            'PANE_PORT',
-            'PANE_SESSION_ID',
-            'PANE_PANEL_ID',
-            AGENT_FARM_HOST_ENV.reportSessionId,
-            'PANE_PANEL_KIND',
-            'PANE_UPDATE_RESUME_NONCE',
-            'PANE_ORCHESTRATION_SESSION_ID',
-            'PANE_SESSION_DIR',
-            'PANE_SCRATCH_DIR',
-            'GIT_CEILING_DIRECTORIES',
-            'WORKTREE_PATH',
-            'PANE_WORKSPACE_PATH',
-            PROGRAM_RESUME_TOKEN_ENV,
-            ...Object.keys(projectEnv.env),
-          ]),
-        }
-      : {};
-
     // Build spawn env once so legacy and ptyHost paths receive identical values.
     const spawnCols = initialDimensions?.cols || 80;
     const spawnRows = initialDimensions?.rows || 30;
@@ -2748,7 +2744,6 @@ export class TerminalPanelManager extends EventEmitter {
       PANE_WORKSPACE_PATH: cwd,
       ...programResumeEnv,
       ...sessionDirectoryEnv,
-      ...wslEnvVars,
     } satisfies Record<string, string>;
     // T-110 (D-4): the Session's Agent Farm snapshot from when the tab opened; WSL and SSH shells can't read this machine's path.
     const snapshotEnv = withSnapshotEnv(baseSpawnEnv, terminalSnapshot(panelCustomState, isWSL), profilesOn());
@@ -2763,6 +2758,26 @@ export class TerminalPanelManager extends EventEmitter {
       : withRunpaneOnPath({ name: shellType, args: shellArgs }, roleEnv);
     shellArgs = launch.args;
     const spawnEnv = launch.env;
+    if (isWSL) {
+      spawnEnv.WSLENV = buildWSLENV([
+        'GIT_COMMITTER_NAME',
+        'GIT_COMMITTER_EMAIL',
+        'PANE_PORT',
+        'PANE_SESSION_ID',
+        'PANE_PANEL_ID',
+        AGENT_FARM_HOST_ENV.reportSessionId,
+        'PANE_PANEL_KIND',
+        'PANE_UPDATE_RESUME_NONCE',
+        'PANE_ORCHESTRATION_SESSION_ID',
+        'PANE_SESSION_DIR',
+        'PANE_SCRATCH_DIR',
+        'GIT_CEILING_DIRECTORIES',
+        'WORKTREE_PATH',
+        'PANE_WORKSPACE_PATH',
+        PROGRAM_RESUME_TOKEN_ENV,
+        ...Object.keys(projectEnv.env),
+      ], spawnEnv);
+    }
     if (!command && !isWSL) {
       await requireTabAccount(accounts, accountVendor, spawnEnv, { interactive: true, cwd });
       if (!panelManager.getPanel(panel.id) || this.terminals.has(panel.id)) return;
@@ -3932,6 +3947,11 @@ export class TerminalPanelManager extends EventEmitter {
         const manifest = getManifestForAgent(terminal.agentType);
         let detection = terminal.lastStatusScan?.screen === screen ? terminal.lastStatusScan.detection : null;
         if (!detection) {
+          if (manifest === CLAUDE_MANIFEST && screen.oscTitle !== terminal.lastStatusScan?.screen.oscTitle) {
+            void syncClaudeTabTitle(panelManager, terminal.panelId, screen.oscTitle).catch(error => {
+              console.warn(`[TerminalPanelManager] Could not update tab ${terminal.panelId}'s title:`, error);
+            });
+          }
           terminal.screenChangedAt = Date.now();
           detection = this.detectStatus(manifest, screen);
           terminal.lastStatusScan = { screen, detection };

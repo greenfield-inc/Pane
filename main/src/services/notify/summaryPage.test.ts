@@ -39,6 +39,16 @@ describe("an approval's Explainer page", () => {
     expect(html).not.toMatch(/<script/iu);
   });
 
+  it('omits status details for an oversized file or a directory', async () => {
+    const oversized = path.join(dir, 'large.json');
+    fs.writeFileSync(oversized, '{"step":"Built"}'.padEnd(262145));
+    for (const file of [oversized, dir]) {
+      const page = await summaryPage({ ...q80, statusFile: file });
+      expect(page).toMatchObject({ kind: 'template', html: expect.stringContaining(q80.title) });
+      expect(page.kind === 'template' && page.html).not.toContain('Where it stands.');
+    }
+  });
+
   it("styles Pane's page with the example page's own style sheet", () => {
     const example = fs.readFileSync(path.join(__dirname, '../../../../docs/approval-page.html'), 'utf8');
     expect(/<style>\n([\s\S]*?)<\/style>/u.exec(example)?.[1], 'Copy the style between docs/approval-page.html and approvalPageStyle.ts').toBe(APPROVAL_PAGE_STYLE);

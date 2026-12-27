@@ -538,7 +538,7 @@ def run_notify(parsed: Any, env: Optional[Mapping[str, str]] = None) -> int:
         request["todo"] = parsed.todo
     asks = "resume" not in request and "took" not in request and "close" not in request
     if parsed.notify_check:
-        checked = check_notify_card(request, parsed.pane_dir)
+        checked = check_notify_card(request, parsed.pane_dir, explicit=True)
         if checked is None:
             raise RunpaneError(
                 "ERR_NOTIFY_CHECK_UNAVAILABLE",
@@ -560,23 +560,25 @@ def run_notify(parsed: Any, env: Optional[Mapping[str, str]] = None) -> int:
     try:
         result = invoke_daemon("runpane:notify", [request], pane_dir=parsed.pane_dir, timeout_ms=math.inf)
     except PaneDaemonClientError as error:
-        # An older Pane, or the headless daemon, has no notify channel.
-        if error.connection_failure:
-            reason = "Pane is not running."
+        if error.access_blocked:
+            result = {"unavailable": str(error), "next": error.next}
+        elif error.connection_failure:
+            result = {"unavailable": "Pane is not running.", "next": UNAVAILABLE_NEXT}
         elif error.code == "ERR_UNKNOWN_CHANNEL":
-            reason = "This Pane doesn't support notify yet."
+            result = {"unavailable": "This Pane doesn't support notify yet.", "next": UNAVAILABLE_NEXT}
         else:
             raise
-        result = {"unavailable": reason, "next": UNAVAILABLE_NEXT}
     print(json.dumps(result, indent=2) if parsed.json else describe_notify_result(result))
     return 0
 
 
-def check_notify_card(request: Dict[str, Any], pane_dir: Optional[str]) -> Optional[Dict[str, Any]]:
+def check_notify_card(request: Dict[str, Any], pane_dir: Optional[str], *, explicit: bool = False) -> Optional[Dict[str, Any]]:
     """Pane's card check without posting; None when no Pane is listening or it is older than the check."""
     try:
         result = invoke_daemon("runpane:notify:check", [request], pane_dir=pane_dir)
     except PaneDaemonClientError as error:
+        if explicit and error.access_blocked:
+            raise
         if error.connection_failure or error.code == "ERR_UNKNOWN_CHANNEL":
             return None
         raise

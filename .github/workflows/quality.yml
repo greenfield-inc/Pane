@@ -731,6 +731,16 @@ jobs:
     - name: Build npm wrapper
       run: pnpm --filter runpane build
 
+    - name: Check local socket diagnostics
+      if: matrix.lane == 'package'
+      shell: bash
+      env:
+        PYTHONPATH: packages/runpane-py/src
+        PANE_DISABLE_TAILSCALE: '1'
+      run: |
+        node --test packages/runpane/tests/socketAccess.test.ts
+        "${PYTHON:-python}" -m unittest discover -s packages/runpane-py/tests
+
     # Packing runs runpane's prepack, which rebuilds dist/.
     - name: Run package manager smoke tests
       if: matrix.lane == 'package'

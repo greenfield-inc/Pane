@@ -494,13 +494,21 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   // Fetch projects for collapsed sidebar rendering and always-mounted session hotkeys.
   useEffect(() => {
     loadProjects();
+    const unsubscribe = window.electronAPI.events.onSessionCreated(session => {
+      if (session.isMainRepo) void loadProjects();
+    });
     window.addEventListener('project-changed', loadProjects);
     window.addEventListener('project-sessions-refresh', loadProjects);
     return () => {
+      unsubscribe();
       window.removeEventListener('project-changed', loadProjects);
       window.removeEventListener('project-sessions-refresh', loadProjects);
     };
   }, [loadProjects]);
+
+  useEffect(() => window.electronAPI.events.onSessionDeleted(({ id }) => {
+    if (projects.some(project => project.mainSessionId === id)) void loadProjects();
+  }), [projects, loadProjects]);
 
   const activeProject = useMemo(() => {
     if (activeProjectId) return projects.find(p => p.id === activeProjectId);

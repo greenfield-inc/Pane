@@ -1,11 +1,11 @@
 import type React from 'react';
-import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
+import type { CustomCommand } from '../../../shared/types/config';
 import { ProjectEnvironment, ToolPanel, ToolPanelType } from '../../../shared/types/panels';
 
 type PanelContext = 'project' | 'worktree';
 
 export interface PanelCreateOptions {
-  customResume?: CustomCommandResume | null;
+  savedCommand?: CustomCommand;
   initialCommand?: string;  // Command to run on terminal init
   title?: string;           // Custom panel title
   initialState?: { customState?: unknown };

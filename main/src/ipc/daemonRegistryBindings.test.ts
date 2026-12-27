@@ -117,6 +117,7 @@ const PERMISSION_CHANNELS = [
 const FILE_CHANNELS = [
   'file:read',
   'file:read-binary',
+  'file:download',
   'file:exists',
   'file:write',
   'file:close-kept',
@@ -146,6 +147,7 @@ const PANEL_CHANNELS = [
   'panels:open-html-file',
   'panels:create',
   'panels:delete',
+  'terminal:close-check',
   'panels:update',
   'panels:list',
   'panels:set-active',
