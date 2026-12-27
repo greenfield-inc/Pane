@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 import Svg, { Path } from 'react-native-svg';
 
+import { splitAttached } from '@shared/attachedFiles';
 import { answerMarkdown, approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '@shared/approvalConversation';
 import { speakerName, talkLine, type TalkLine } from '@shared/approvalTalk';
 import type { NotifyItem } from '@shared/types/notify';
@@ -15,6 +16,7 @@ import { LOGO_PATHS } from '@/features/newSession/ProfileAvatar';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
+import { CommentFiles } from './CommentFiles';
 import { useCommentGoing } from './commentsGoing';
 
 /** The marks down the line, and the room between one and its words. */
@@ -48,7 +50,7 @@ export function ApprovalConversation({ item, latest = false, add }: { item: Noti
         if ('round' in entry) return <Round key={`v${entry.round.version}`} round={entry.round} item={item} now={now} />;
         const { said } = entry;
         const at = rowTime(said.at, now);
-        return said.by ? <Answer key={said.id} item={item} by={said.by} at={at} text={said.text} /> : <You key={said.id} text={said.text} at={at} note={submittedNote(said)} />;
+        return said.by ? <Answer key={said.id} item={item} by={said.by} at={at} text={said.text} /> : <You key={said.id} approval={item.id} text={said.text} at={at} note={submittedNote(said)} />;
       })}
       {going ? <You text={going} at="now" /> : null}
       {status ? <Status line={status} item={item} /> : null}
@@ -92,13 +94,16 @@ function TalkRow({ mark, small = false, children }: { mark: ReactNode; small?: b
   );
 }
 
-function You({ text, at, note }: { text: string; at?: string; note?: string }) {
+/** `approval` is absent while the words are on their way. */
+function You({ approval, text, at, note }: { approval?: string; text: string; at?: string; note?: string }) {
   const { colors } = useTheme();
+  const { words, files } = splitAttached(text);
   return (
     <TalkRow mark={<View style={[styles.mark, styles.round, { backgroundColor: withAlpha(colors.accent, 0.14) }]}><Icon ios="person.fill" android="person" size={14} color={colors.accentText} /></View>}>
       <View style={[styles.you, { backgroundColor: colors.surfaceRaised, borderColor: colors.cardBorder }]}>
         <Name name="You" at={at} />
-        {text ? <Text testID="approval-said" variant="body" accessibilityLabel={`You wrote, ${text}`} selectable>{text}</Text> : null}
+        {words ? <Text testID="approval-said" variant="body" accessibilityLabel={`You wrote, ${words}`} selectable>{words}</Text> : null}
+        <CommentFiles approval={approval} files={files} />
         {note ? <Text testID="approval-submitted" variant="rowDetail" tone="muted">{note}</Text> : null}
       </View>
     </TalkRow>
@@ -173,7 +178,7 @@ function Round({ round, item, now }: { round: ApprovalRound; item: NotifyItem; n
   const [open, setOpen] = useState(false);
   return (
     <>
-      {round.said ? <You text={round.said} /> : null}
+      {round.said ? <You approval={item.id} text={round.said} /> : null}
       <Answer item={item} by={round.by} at={rowTime(round.at, now)} putAs={round.putAs} text={round.lines.join('\n')} />
       {round.summary ? (
         <TalkRow small mark={<Icon ios="pencil" android="edit" size={16} />}>

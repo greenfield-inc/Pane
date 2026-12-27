@@ -19,6 +19,7 @@ import { MachineDocument } from './MachineContext';
 import { ApprovalPageArea } from './ApprovalPageArea';
 import { ApprovalPageFrame } from './ApprovalPageFrame';
 import { ApprovalImageViewer } from './imageViewer/ApprovalImageViewer';
+import { noteSentFiles } from './commentImages';
 import { openImageViewer } from './imageViewer/imageViewerStore';
 import { SUMMARY_TAB_KEY, linkTabKey } from './imageViewer/useApprovalImages';
 import { linkedFileReadsHere } from './machineDoc';
@@ -57,9 +58,11 @@ import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { APPROVAL_COLUMN_ID, APPROVAL_REPLY_BOX_ID, approvalStepProps } from './approvalDom';
 import { ApprovalCardMotion } from './ApprovalCardMotion';
 import { noteSwitchIntent, type ApprovalDone } from './approvalMotion';
-import { AddComment, ApprovalConversation } from './ApprovalConversation';
+import { AddComment, ApprovalConversation, openCommentImages } from './ApprovalConversation';
+import { CommentFiles } from './CommentFiles';
 import { QuestionBlock } from './ApprovalOptions';
 import { ReplyBox } from './ReplyBox';
+import { splitAttached, withoutPaths } from '../../../../shared/attachedFiles';
 import { answersFirst, isSubmission, openWords, submitCommand, submittedLine, wordsReader } from '../../../../shared/approvalTalk';
 import { noteSaid, useApprovalReply, wordsGoing } from './useApprovalReply';
 import { useReplyDrop } from './useReplyDrop';
@@ -299,7 +302,7 @@ function SentBefore({ item, left, onUndo }: { item: NotifyItem; left: number; on
   return (
     <div className="relative z-[4] flex shrink-0 items-center gap-2 border-t border-border-primary bg-surface-tertiary px-5 py-1.5 text-[12.5px] text-text-secondary" role="status" data-testid="approval-sent-before">
       <Check className="h-3.5 w-3.5 shrink-0 text-status-success" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">{isSubmission(item) && item.state === 'waiting' ? submittedLine(item) : <>Sent{item.answerSummary ? ` “${item.answerSummary}”` : ''} to {item.source.name}</>}</span>
+      <span className="min-w-0 flex-1 truncate">{isSubmission(item) && item.state === 'waiting' ? submittedLine(item) : <>Sent{item.answerSummary ? ` “${withoutPaths(item.answerSummary)}”` : ''} to {item.source.name}</>}</span>
       {item.state === 'sent' && <button type="button" className="shrink-0 font-medium text-interactive hover:underline" onClick={onUndo} data-testid="approval-sent-undo">Undo</button>}
       <span className="shrink-0 tabular-nums text-text-tertiary" data-testid="approval-left">{left} left</span>
     </div>
@@ -496,6 +499,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     if (sending || !canSendReply(item, going, typed)) return;
     const answer = pickedAnswer(item, going, typed);
     if (!answer) return;
+    noteSentFiles(attached);
     setSending(true);
     let accepted = false;
     try {
@@ -529,6 +533,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     const command: NotifyCommand | null = submit ? submitCommand(item, going, typed)
       : typed.trim() ? { type: 'comment', id: item.id, text: typed, version: item.version ?? 1 } : null;
     if (!command) return;
+    noteSentFiles(attached);
     setSending(true);
     // The words show in the card at once; the box gets them back if they are refused.
     if (typed.trim() && !submit) {
@@ -709,7 +714,8 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
           <p className="mt-4 text-[13px] text-text-tertiary" data-testid="approvals-read-only">{relayReadOnlyLine(item)}</p>
         ) : plain || ended ? (
           <div className="mt-4">
-            <NotifyCard item={item} view={waiting ? 'question' : item.state === 'sent' ? 'sent' : item.state === 'expired' ? 'expired' : 'answered'} form="inbox" menuPlacement="below" onCommand={finishWith} />
+            <NotifyCard item={item} view={waiting ? 'question' : item.state === 'sent' ? 'sent' : item.state === 'expired' ? 'expired' : 'answered'} form="inbox" menuPlacement="below" onCommand={finishWith}
+              related={item.state === 'answered' && <AnswerFiles item={item} />} />
           </div>
         ) : (
           <>
@@ -755,7 +761,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
           {line && <ReplyNotice item={item} />}
           {item.state === 'sent' && (
             <div className="mb-2 flex items-center gap-2 rounded-lg bg-surface-tertiary px-3 py-2 text-[13px] text-text-secondary">
-              <Check className="h-3.5 w-3.5" aria-hidden="true" /> <span className="min-w-0 flex-1">Sent: {item.answerSummary}</span>
+              <Check className="h-3.5 w-3.5" aria-hidden="true" /> <span className="min-w-0 flex-1">Sent: {withoutPaths(item.answerSummary ?? '')}</span>
               <button type="button" className="font-medium text-interactive hover:underline" onClick={() => runNotify({ type: 'undo', id: item.id })}>Undo</button>
             </div>
           )}
@@ -820,6 +826,12 @@ function ReviewSubtitle({ text }: { text: string }) {
 }
 
 /** How the reply on this approval was taken. Shown only on its own approval (Q-343.3). */
+/** The files sent with the person's answer, and with their latest correction of it, under a finished approval's receipt. */
+function AnswerFiles({ item }: { item: NotifyItem }) {
+  const sent = [item.answerSummary, item.corrections?.at(-1)?.summary].map((text) => splitAttached(text ?? '').files);
+  return sent.map((files, at) => files.length > 0 && <div key={at} className="px-3.5 pb-3"><CommentFiles item={item} files={files} onOpen={openCommentImages} /></div>);
+}
+
 function ReplyNotice({ item }: { item: NotifyItem }) {
   const line = replyLine(item);
   if (!line) return null;

@@ -11,6 +11,8 @@ export interface OpenImage {
   /** The tab the image was clicked in, and the image as that tab showed it. */
   tabKey: string;
   src: string;
+  /** The only images to walk: a comment's own. Without it, every image in the approval. */
+  list?: ViewerImage[];
 }
 
 interface ImageViewerState {

@@ -48,6 +48,7 @@ const Latest = vi.hoisted(() => () => {
   return null;
 });
 
+vi.mock('../approvals/CommentFiles', () => ({ CommentFiles: () => null }));
 vi.mock('react-native', async () => {
   const { Pressable } = await import('@/testing/touch');
   return {

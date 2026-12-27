@@ -1,5 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 
+import { splitAttached } from '@shared/attachedFiles';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { rowTime } from '@/features/home/homeSessions';
@@ -8,6 +9,7 @@ import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
 import { ApprovalActions, ConnectedRow } from './ApprovalActions';
+import { CommentFiles } from './CommentFiles';
 import { activityLines, type ActivityLine } from './approvalRules';
 import { connectedLink, receiptLines } from './approvals';
 
@@ -25,7 +27,7 @@ const ICONS = {
 export function ActivityPart({ item, now, machine }: { item: NotifyItem; now: number; machine: string }) {
   return (
     <View testID="approval-activity" style={styles.lines}>
-      {activityLines(item).map(line => <Line key={line.key} line={line} now={now} />)}
+      {activityLines(item).map(line => <Line key={line.key} approval={item.id} line={line} now={now} />)}
       <ReplyStatusLines item={item} />
       {receiptLines(item).map(line => <Text key={line} testID="approval-receipt" variant="rowDetail" tone="secondary" selectable>{line}</Text>)}
       <ConnectedRow link={connectedLink(item, machine)} />
@@ -34,17 +36,23 @@ export function ActivityPart({ item, now, machine }: { item: NotifyItem; now: nu
   );
 }
 
-function Line({ line, now }: { line: ActivityLine; now: number }) {
+function Line({ approval, line, now }: { approval: string; line: ActivityLine; now: number }) {
   const { colors } = useTheme();
   const time = rowTime(line.at, now);
   if (line.kind === 'you') {
+    const { words, files } = splitAttached(line.text);
     return (
-      <View accessible accessibilityLabel={`You wrote, ${line.text}, ${time}`} style={[styles.you, { backgroundColor: colors.bubble }]}>
-        <Text variant="body" selectable>{line.text}</Text>
-      </View>
+      <>
+        {words ? (
+          <View accessible accessibilityLabel={`You wrote, ${words}, ${time}`} style={[styles.you, { backgroundColor: colors.bubble }]}>
+            <Text variant="body" selectable>{words}</Text>
+          </View>
+        ) : null}
+        {files.length > 0 ? <View style={styles.sentFiles}><CommentFiles approval={approval} files={files} /></View> : null}
+      </>
     );
   }
-  return (
+  const event = (
     <View accessible accessibilityLabel={[`${line.who} ${line.verb.toLowerCase()}`, line.text, time].filter(Boolean).join(', ')} style={styles.line}>
       <View style={[styles.icon, { backgroundColor: colors.skeleton }]}><Icon {...ICONS[line.icon]} size={15} /></View>
       <View style={styles.fill}>
@@ -59,6 +67,8 @@ function Line({ line, now }: { line: ActivityLine; now: number }) {
       </View>
     </View>
   );
+  // Beside the line, not inside it: a chip has a tap of its own.
+  return line.files?.length ? <View>{event}<View style={styles.answerFiles}><CommentFiles approval={approval} files={line.files} /></View></View> : event;
 }
 
 const styles = StyleSheet.create({
@@ -66,7 +76,10 @@ const styles = StyleSheet.create({
   bold: { fontWeight: '600' },
   lines: { paddingHorizontal: 18, paddingTop: 14, gap: 13 },
   line: { flexDirection: 'row', gap: 12 },
+  // Under the line's text: past the icon and the gap.
+  answerFiles: { paddingLeft: 40 },
   icon: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   top: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
   you: { alignSelf: 'flex-end', maxWidth: '84%', borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9 },
+  sentFiles: { alignSelf: 'flex-end', maxWidth: '84%' },
 });

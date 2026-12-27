@@ -21,6 +21,7 @@ vi.mock('expo-clipboard', () => ({ setStringAsync: () => Promise.resolve() }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', useTheme: () => ({ scheme: 'dark', uiScale: 1, colors: {}, chat: {} }) }));
 vi.mock('@/ui', () => ({ Icon: 'Icon', pressedOpacity: 0.6, Skeleton: 'Skeleton', Text: 'Text' }));
 vi.mock('../links/LinkMenu', () => ({ MessageLongPress: 'MessageLongPress', SidewaysScroll: 'SidewaysScroll', useLinkRenderer: () => undefined }));
+vi.mock('../approvals/CommentFiles', () => ({ CommentFiles: 'CommentFiles' }));
 vi.mock('./fingerMoved', () => ({ fingerMoved: () => ({ moved: () => false, touch: {} }) }));
 vi.mock('./messageMenu', () => ({ messageMenu: () => ({ accessibility: { accessibilityActions: [] } }) }));
 
@@ -65,4 +66,11 @@ it('opens the approval a line is about, and shows its words whole', () => {
   elements.find(element => element.props.testID === 'chat-approval-said')?.props.onPress?.();
   expect(opened).toEqual(['n1']);
   expect(elements.map(element => element.props.children)).toContain('One\n\nTwo');
+});
+
+it('takes the files off your words on an approval and shows them as chips', () => {
+  const path = '/home/mara/.pane/files/pane-1_1766850000000_ab12cd/header.png';
+  const elements = row({ key: 'p', kind: 'pane', text: 'comment: …', said: { lead: 'You commented on', title: 'Which header?', words: `Like this\n${path}`, itemId: 'n1' } });
+  expect(elements.map(element => element.props.children)).toContain('Like this');
+  expect(elements.find(element => element.type === 'CommentFiles')?.props).toEqual({ approval: 'n1', files: [{ path, name: 'header.png', image: true }] });
 });

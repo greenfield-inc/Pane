@@ -6,6 +6,7 @@ import { wordsReader } from '../../../../shared/approvalTalk';
 import { approvalHolder, type ApprovalHolder } from '../../../../shared/approvalStatus';
 import { todoPlace } from './approvalCard';
 import { approvalListedAt, newestFirst } from '../../../../shared/approvalOrder';
+import { withoutPaths } from '../../../../shared/attachedFiles';
 
 export type ApprovalsTab = 'waiting' | 'answered';
 
@@ -301,7 +302,7 @@ export function approvalRowLines(item: NotifyItem): { acted?: string; origin: st
   const origin = originLine(placedByTodo(item));
   const receipt = receiptLine(item);
   const decision = decisionLine(item);
-  const answered = [item.answerSummary && `→ ${item.answerSummary}`, receipt, decision].filter(Boolean).join(' · ');
+  const answered = [item.answerSummary && `→ ${withoutPaths(item.answerSummary)}`, receipt, decision].filter(Boolean).join(' · ');
   const acted = item.relay ? 'Read-only'
     : item.closed ? receipt
       : item.state === 'expired' ? 'Expired'

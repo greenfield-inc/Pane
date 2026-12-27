@@ -6,6 +6,7 @@ import { todoRefOfItem } from '../../stores/todosStore';
 import { isOpenForSession } from '../../../../shared/approvalOpen';
 import { isSubmission, talkLine, unansweredWords, wordsReader } from '../../../../shared/approvalTalk';
 import { approvalStatus, replyReader, sentenceStart } from '../../../../shared/approvalStatus';
+import { withoutPaths } from '../../../../shared/attachedFiles';
 
 /**
  * The approval column's logic (P3 of the approval card), kept apart from its rendering: its
@@ -28,7 +29,7 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
     case 'reading':
       return { tone: 'muted', text: `${status?.text ?? `${sentenceStart(replyReader(item))} is reading your reply`}…` };
     case 'answer':
-      return { tone: 'success', text: `Taken as your answer${reply.picks?.some(Boolean) ? `: ${reply.picks.map(pick => pick || '—').join(' · ')}, with your note “${reply.text}”` : `: “${reply.text}”`}${item.unconfirmed ? `. ${wordsReader(item)} didn’t confirm.` : ''}` };
+      return { tone: 'success', text: `Taken as your answer${reply.picks?.some(Boolean) ? `: ${reply.picks.map(pick => pick || '—').join(' · ')}, with your note “${withoutPaths(reply.text)}”` : `: “${withoutPaths(reply.text)}”`}${item.unconfirmed ? `. ${wordsReader(item)} didn’t confirm.` : ''}` };
     // Only a reply an older Pane took as a question.
     case 'question':
       return { tone: 'warning', text: `Taken as a question: ${status?.text ?? `${sentenceStart(replyReader(item))} is getting more context`}${status?.text.includes(':') ? '' : '…'}` };

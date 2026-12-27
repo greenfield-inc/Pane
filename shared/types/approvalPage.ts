@@ -54,6 +54,18 @@ export type PageImageRead =
   | { kind: 'missing'; message: string };
 
 /**
+ * Reads a picture sent with one of the person's comments on an approval (`[approvalId, path, { small? }]`): only a path
+ * those comments name, in the folders Pane keeps sent files in. `small` asks for a copy to draw in the comment's chip.
+ */
+export const COMMENT_IMAGE_CHANNEL = 'notify:comment-image';
+
+/** The answer to COMMENT_IMAGE_CHANNEL. `large`: it can be read, but not made small. `deleted`: it was there once. */
+export type CommentImageRead =
+  | { kind: 'image'; dataUrl: string }
+  | { kind: 'large' }
+  | { kind: 'missing'; message: string; deleted?: boolean };
+
+/**
  * Reads the page a link in an approval's page names (`[approvalId, page, { href, from? }]`): `page` is
  * the approval's own page the person started from, `from` the file the link is in once they have
  * followed one (the `path` this answered).

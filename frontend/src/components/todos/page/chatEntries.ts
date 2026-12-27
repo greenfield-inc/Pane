@@ -1,5 +1,6 @@
 import type { NotifyItem } from '../../../../../shared/types/notify';
 import { leadingQn } from '../../../../../shared/leadingQn';
+import { withoutPaths } from '../../../../../shared/attachedFiles';
 
 type ApprovalCardState = 'waiting' | 'answered' | 'closed';
 
@@ -27,7 +28,7 @@ export function approvalCardView(item: NotifyItem): ApprovalCardView {
   const view: ApprovalCardView = { question, state, label };
   if (qn) view.qn = qn;
   if (item.context) view.context = item.context;
-  if (state === 'answered' && item.answerSummary) view.answer = item.answerSummary;
+  if (state === 'answered' && item.answerSummary) view.answer = withoutPaths(item.answerSummary);
   return view;
 }
 

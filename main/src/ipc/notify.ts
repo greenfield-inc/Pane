@@ -1,7 +1,9 @@
 import { ChatTabNotifyBridge } from '../services/chatTabs/notifyBridge';
-import { LINKED_PAGE_CHANNEL, PAGE_IMAGE_CHANNEL, type LinkedPageRead, type PageImageRead, type PageImageSource } from '../../../shared/types/approvalPage';
+import { COMMENT_IMAGE_CHANNEL, LINKED_PAGE_CHANNEL, PAGE_IMAGE_CHANNEL, type CommentImageRead, type LinkedPageRead, type PageImageRead, type PageImageSource } from '../../../shared/types/approvalPage';
 import { readLinkedPage } from '../services/pageAssets/linkedPage';
 import { readOriginalImage } from '../services/pageAssets/originalImage';
+import { readCommentImage } from '../services/commentImage';
+import { getAppSubdirectory } from '../utils/appDirectory';
 import { getChatTabManager, setChatTabNotify } from '../services/chatTabs';
 import { app, BrowserWindow, powerMonitor, type IpcMain } from 'electron';
 import { randomUUID } from 'crypto';
@@ -770,6 +772,13 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     const item = notify.queue.snapshot().items.find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
     if (!item) throw new PaneError('ERR_NOTIFY_GONE', `There's no approval ${wanted} on this machine any more, so it has no Explainer to show. Nothing was changed.`, 'Open the approval again from Approvals.');
     return summaryPage(item, theme, approvalScopes(item, scopeLookup));
+  });
+  // A picture the person sent with a comment: only one that approval's comments name, in the folders sent files land in.
+  commandRegistry.register(COMMENT_IMAGE_CHANNEL, async (id: PaneCommandValue, file: PaneCommandValue, options?: PaneCommandValue): Promise<CommentImageRead> => {
+    const wanted = decodeBoundary(id, boundary.nonEmptyString);
+    const { small } = decodeBoundary(options ?? {}, boundary.object({ small: boundary.optional(boundary.boolean) }));
+    const item = notify.queue.keptItems().find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
+    return readCommentImage(item, decodeBoundary(file, boundary.nonEmptyString), [getAppSubdirectory('files'), getAppSubdirectory('images')], small === true);
   });
   /** One of an approval's own pages here, with the approval it belongs to. */
   const approvalPage = (id: PaneCommandValue, source: PaneCommandValue): { item: NotifyItem; page: string } | { missing: string } => {

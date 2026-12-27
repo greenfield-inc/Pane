@@ -601,6 +601,15 @@ approval (`notify:page-image`, the same files and scope as the page); a
 machine running an older Pane can't send it, and the viewer says "Reduced to
 send".
 
+A file sent with a comment or an answer travels as a path on a line of its own,
+which is what the agent reads. Every screen shows it as a chip under the words instead
+(`shared/attachedFiles.ts`), in the talk, on the finished approval and in the
+Session's chat; a one-line quote of an answer gives only its words, or the file's
+name. A picture's chip opens that comment's pictures in the same viewers; other
+files' chips don't open. The pictures come from `notify:comment-image`, which
+serves only a path in the person's own comments or answer on that approval, inside the folders Pane keeps sent files in,
+PNG, JPEG, GIF or WebP, up to 16 MiB.
+
 ## Where approvals are kept
 
 Each machine keeps one saved list: the `approvals` table in its `sessions.db`,
