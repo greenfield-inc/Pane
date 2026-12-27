@@ -1,8 +1,9 @@
 /**
- * Runs in each browser page's own world before the page's scripts (browserPagePreload.ts). It tells
- * main that the person edited text through a path Electron reports no input event for: IME and
- * composition, a paste into contenteditable, or any other DOM input. It sends no text, no input
- * type and nothing about the page, and a held key costs at most one message a second.
+ * Runs in each browser page's isolated preload world (browserPagePreload.ts), before the page's
+ * scripts and immune to their prototype overrides. It tells main that the person edited text
+ * through a path Electron reports no input event for: IME and composition, a paste into
+ * contenteditable, or any other DOM input. It sends no text, no input type and nothing about the
+ * page, and a held key costs at most one message a second.
  */
 export function reportPageInput(notify: () => void): void {
   const nonTextInputs = new Set(['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit']);
@@ -20,7 +21,9 @@ export function reportPageInput(notify: () => void): void {
 
   const signal = (event: Event) => {
     // A page can dispatch its own input events; only the person's count.
-    if (!event.isTrusted || !editsText(event.target)) return;
+    if (!event.isTrusted) return;
+    const target = event.composedPath?.().find((node): node is Element => node instanceof Element) ?? event.target;
+    if (!editsText(target)) return;
     const now = Date.now();
     if (now - lastSent < 1_000) return;
     lastSent = now;

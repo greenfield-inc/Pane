@@ -681,6 +681,11 @@ describe('browser tabs: what counts as typed text', () => {
     { key: 'Delete', typed: true },
     { key: 'Enter', typed: true },
     { key: ' ', typed: true },
+    { key: 'Space', typed: true },
+    { key: 'Shift+Space', typed: true },
+    { key: 'Control+Space', typed: false },
+    { key: 'Meta+Space', typed: false },
+    { key: 'Alt+Space', typed: false },
   ])('records browser_press $key as typed: $typed', async ({ key, typed }) => {
     const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { held: [] });
     await call(fixture, 'press', { tab: 'mine', key });
@@ -703,7 +708,6 @@ describe('browser tabs: what counts as typed text', () => {
     { name: 'Delete', input: { type: 'rawKeyDown', key: 'Delete' } },
     { name: 'Backspace', input: { type: 'rawKeyDown', key: 'Backspace' } },
     { name: 'Enter', input: { type: 'rawKeyDown', key: 'Enter' } },
-    { name: 'paste', input: { type: 'rawKeyDown', key: 'v', control: true } },
     { name: 'Shift+Insert', input: { type: 'rawKeyDown', key: 'Insert', shift: true } },
   ])('counts a local $name key in a page an agent drives as typed text', async ({ input }) => {
     const held: string[] = [];
@@ -714,6 +718,28 @@ describe('browser tabs: what counts as typed text', () => {
 
     expect((await fifth(fixture)).note).toContain('tab t2 went to sleep');
     expect(held).toContain('t1');
+  });
+
+  const pasteCases: { platform: NodeJS.Platform; input: { type: string; key: string; meta?: boolean; control?: boolean }; typed: boolean }[] = [
+    { platform: 'darwin', input: { type: 'rawKeyDown', key: 'v', meta: true }, typed: true },
+    { platform: 'darwin', input: { type: 'rawKeyDown', key: 'v', control: true }, typed: false },
+    { platform: 'linux', input: { type: 'rawKeyDown', key: 'v', control: true }, typed: true },
+    { platform: 'linux', input: { type: 'rawKeyDown', key: 'v', meta: true }, typed: false },
+  ];
+  it.each(pasteCases)('counts local paste on $platform with $input as typed: $typed', async ({ platform, input, typed }) => {
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+    try {
+      const held: string[] = [];
+      const fixture = setup(tabs(), { held });
+      await call(fixture, 'snapshot', { tab: 't1' });
+      fixture.pages.get('t1')?.emit('input-event', {}, input);
+      await laterTabs(fixture);
+
+      expect((await fifth(fixture)).note).toContain(typed ? 'tab t2 went to sleep' : 'tab t1 went to sleep');
+      expect(held.includes('t1')).toBe(typed);
+    } finally {
+      platformSpy.mockRestore();
+    }
   });
 
   it('counts editing keys in a page before an agent drives it as typed text', async () => {

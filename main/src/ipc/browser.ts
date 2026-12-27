@@ -219,14 +219,16 @@ const NON_TYPING_KEYS: ReadonlySet<string> = new Set([
   'Tab', 'Escape', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown',
 ]);
 /** Keys that edit text although they type no printable character. */
-const EDITING_KEYS: ReadonlySet<string> = new Set(['Backspace', 'Delete', 'Enter', ' ', 'Space']);
+const EDITING_KEYS: ReadonlySet<string> = new Set(['Backspace', 'Delete', 'Enter']);
 /**
  * Whether a key with CDP modifier bits (Alt 1, Ctrl 2, Meta 4, Shift 8) types or edits text.
  * Ctrl and Meta chords are commands; Ctrl+Alt may be a layout's AltGraph, which types characters.
  */
 function keyTypesText(key: string, modifiers: number): boolean {
   if (EDITING_KEYS.has(key)) return true;
-  if (NON_TYPING_KEYS.has(key) || [...key].length !== 1) return false;
+  const char = key === 'Space' ? ' ' : key;
+  if (NON_TYPING_KEYS.has(char) || [...char].length !== 1) return false;
+  if (char === ' ') return (modifiers & 7) === 0;
   return (modifiers & 6) === 0 || (modifiers & 7) === 3;
 }
 /** Whether a person's input can put text into the page, so its tab counts as holding typed text. */
@@ -238,9 +240,7 @@ function typesText(input: BrowserInput): boolean {
 /** Whether an agent's browser_press key types or edits text, so a navigation key doesn't protect the tab. */
 function pressTypesText(chord: string): boolean {
   const { key, modifiers } = parseChord(chord);
-  if (keyTypesText(key, modifiers)) return true;
-  // A paste chord puts the clipboard's text in; PageDriver refuses it for an agent, but it is still an edit.
-  return key.toLowerCase() === 'v' && (modifiers & 6) !== 0;
+  return keyTypesText(key, modifiers);
 }
 /** Whether a successful call leaves text in its page (BrowserPanelState.agentUse). */
 function requestTypesText(request: VerbRequest): boolean {
@@ -257,7 +257,8 @@ function pageInputChangesText(input: PageInputSignal): boolean {
   if (input.type !== 'rawKeyDown' && input.type !== 'keyDown') return false;
   if (input.key === 'Backspace' || input.key === 'Delete' || input.key === 'Enter') return true;
   if (input.key === 'Insert') return input.shift === true;
-  return input.key?.toLowerCase() === 'v' && (input.control === true || input.meta === true);
+  const paste = process.platform === 'darwin' ? input.meta === true : input.control === true;
+  return input.key?.toLowerCase() === 'v' && paste;
 }
 /** How long a frame read waits on the host for a newer frame before answering "unchanged". */
 const FRAME_WAIT_MS = 1_000;

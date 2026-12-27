@@ -11,4 +11,4 @@ import { reportPageInput } from './services/browser/pageInputScript';
 import { failPasskeysFast } from './services/browser/passkeyScript';
 
 contextBridge.executeInMainWorld({ func: failPasskeysFast, args: [() => ipcRenderer.send(BROWSER_PASSKEY_FAILED_CHANNEL)] });
-contextBridge.executeInMainWorld({ func: reportPageInput, args: [() => ipcRenderer.send(BROWSER_PAGE_INPUT_CHANNEL)] });
+reportPageInput(() => ipcRenderer.send(BROWSER_PAGE_INPUT_CHANNEL));

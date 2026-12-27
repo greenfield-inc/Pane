@@ -22,12 +22,12 @@ describe('reportPageInput', () => {
   });
 
   function listen() {
-    const listeners = new Map<string, (event: { isTrusted: boolean; target: unknown }) => void>();
+    const listeners = new Map<string, (event: { isTrusted: boolean; target: unknown; composedPath?: () => unknown[] }) => void>();
     const notify = vi.fn();
     vi.stubGlobal('Element', FakeElement);
     vi.stubGlobal('HTMLInputElement', FakeInputElement);
     vi.stubGlobal('HTMLTextAreaElement', FakeTextAreaElement);
-    vi.stubGlobal('document', { addEventListener: (type: string, listener: (event: { isTrusted: boolean; target: unknown }) => void) => listeners.set(type, listener) });
+    vi.stubGlobal('document', { addEventListener: (type: string, listener: (event: { isTrusted: boolean; target: unknown; composedPath?: () => unknown[] }) => void) => listeners.set(type, listener) });
     reportPageInput(notify);
     return { listeners, notify };
   }
@@ -65,6 +65,17 @@ describe('reportPageInput', () => {
     expect(notify).not.toHaveBeenCalled();
 
     fire(new FakeTextAreaElement(), 'compositionend');
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a text input inside an open shadow root', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    const { listeners, notify } = listen();
+    const input = new FakeInputElement('text');
+    const host = new FakeElement();
+
+    listeners.get('input')?.({ isTrusted: true, target: host, composedPath: () => [input, host] });
+
     expect(notify).toHaveBeenCalledTimes(1);
   });
 });
