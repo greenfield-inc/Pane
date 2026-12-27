@@ -1861,11 +1861,10 @@ export class PaneRemoteHttpApiServer {
       return false;
     }
 
-    if (pairingWaived(remoteConfig)) {
-      return true;
-    }
-
-    return this.hasClient(remoteClientId, remoteClientTokenHash);
+    // Only a caller admitted without a token can keep using the loopback waiver.
+    return remoteClientId === null
+      ? pairingWaived(remoteConfig)
+      : this.hasClient(remoteClientId, remoteClientTokenHash);
   }
 
   /** Whether the device is still paired with this computer, by the token it signed in with. */

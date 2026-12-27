@@ -1337,14 +1337,16 @@ describe('PaneRemoteHttpApiServer', () => {
     stream.close();
   });
 
-  it('drops existing SSE subscribers when the paired client token rotates', async () => {
+  it.each([true, false])('drops SSE subscribers when their token rotates (pairing required locally: %s)', async pairingRequired => {
     const registry = new PaneCommandRegistry();
-    const remoteConfig = createEnabledRemoteConfig();
+    const remoteConfig = createEnabledRemoteConfig({ pairingRequired });
+    remoteConfig.relay = { enabled: false };
     const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(remoteConfig));
     activeServers.push(server);
     await server.start();
 
-    const stream = await openEventStream(server, 'secret-token');
+    // A page on another origin always needs its token, even when local clients can connect without one.
+    const stream = await openEventStream(server, 'secret-token', { Origin: 'https://example.com' });
     await stream.nextEvent();
     await stream.nextEvent();
 
