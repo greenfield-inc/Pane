@@ -16326,6 +16326,36 @@
               },
               "additionalProperties": false,
               "description": "$PANE_SCRATCH_DIR with everything in it (clones, test instances, node_modules); present when the folder exists."
+            },
+            "strayProcesses": {
+              "type": "array",
+              "description": "Processes whose working directory or command line is inside the Pane's worktree or scratch folder; archive stops them before removing the worktree.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "pid",
+                  "command",
+                  "matchedBy"
+                ],
+                "properties": {
+                  "pid": {
+                    "type": "number"
+                  },
+                  "command": {
+                    "type": "string"
+                  },
+                  "cwd": {
+                    "type": "string"
+                  },
+                  "matchedBy": {
+                    "enum": [
+                      "cwd",
+                      "command"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
             }
           },
           "additionalProperties": false
@@ -19783,6 +19813,9 @@
               },
               "scratch": {
                 "$ref": "#/jsonSchemas/paneArchiveResult/oneOf/1/properties/scratch"
+              },
+              "strayProcesses": {
+                "$ref": "#/jsonSchemas/paneArchiveResult/oneOf/1/properties/strayProcesses"
               }
             },
             "additionalProperties": false

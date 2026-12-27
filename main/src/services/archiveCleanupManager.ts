@@ -14,6 +14,7 @@ import { archiveFs, archiveErrorCode, archiveFailure, archivePathKey, directoryI
 import { getAppSubdirectory } from '../utils/appDirectory';
 import { withArchiveRepositoryKey } from './archiveRepositoryLock';
 import { ArchiveProcessTracker, type ArchiveProcessIdentity } from './archiveProcessTracker';
+import { archiveStrayRoots, findStrayProcesses, type ArchiveStrayProcess, type FindStrayProcessesOptions } from './archiveStrayProcesses';
 import { preserveAgentLogs } from './archiveRetention';
 import { PANE_SCRATCH_FOLDER } from '../../../shared/constants/paneFolders';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
@@ -27,6 +28,8 @@ const RETRYABLE_CLEANUP_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'
 
 type CleanupStore = Pick<DatabaseService, 'getArchiveCleanupJobs' | 'saveArchiveCleanupJob' | 'deleteCompletedArchiveCleanupJobs' | 'getSession'>;
 type CleanupSessions = Pick<SessionManager, 'getProjectContextByProjectId' | 'runArchiveScript'>;
+
+type StrayProcessFinder = (roots: readonly string[], options?: FindStrayProcessesOptions) => Promise<ArchiveStrayProcess[]>;
 
 /**
  * The worktree folder a job has not finished removing: at its own path until it is moved, then in
@@ -45,14 +48,19 @@ export class ArchiveCleanupManager {
   private repositories = new Set<string>();
   private waitingForTeardown = new Set<string>();
   private inFlight = new Set<Promise<void>>();
-  private teardownCallbacks = new Map<string, (tracker: ArchiveProcessTracker) => Promise<void>>();
-  private teardownSession?: (sessionId: string, tracker: ArchiveProcessTracker) => Promise<void>;
+  private teardownCallbacks = new Map<string, (tracker: ArchiveProcessTracker, job: ArchiveCleanupJob) => Promise<void>>();
+  private teardownSession?: (sessionId: string, tracker: ArchiveProcessTracker, job: ArchiveCleanupJob) => Promise<void>;
   private processRoots: (sessionId: string) => number[] = () => [];
   private purgeCursors = new Map<string, ArchivePurgeCursor>();
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
 
-  constructor(private db: CleanupStore, private sessions: CleanupSessions, private progress: ArchiveProgressManager) {
+  constructor(
+    private db: CleanupStore,
+    private sessions: CleanupSessions,
+    private progress: ArchiveProgressManager,
+    private findStrays: StrayProcessFinder = findStrayProcesses,
+  ) {
     for (const job of db.getArchiveCleanupJobs()) this.jobs.set(job.sessionId, job);
     progress.setDurableTasks(() => this.getTasks());
   }
@@ -62,7 +70,7 @@ export class ArchiveCleanupManager {
     return context?.pathResolver.environment !== 'wsl' && !context?.commandRunner.wslContext;
   }
 
-  setTeardownHandler(handler: (sessionId: string, tracker: ArchiveProcessTracker) => Promise<void>): void {
+  setTeardownHandler(handler: (sessionId: string, tracker: ArchiveProcessTracker, job: ArchiveCleanupJob) => Promise<void>): void {
     this.teardownSession = handler;
   }
 
@@ -132,7 +140,7 @@ export class ArchiveCleanupManager {
   }
 
   /** Called immediately after the atomic archive/intent commit, before awaiting teardown. */
-  enqueue(job: ArchiveCleanupJob, teardown: (tracker: ArchiveProcessTracker) => Promise<void>): void {
+  enqueue(job: ArchiveCleanupJob, teardown: (tracker: ArchiveProcessTracker, job: ArchiveCleanupJob) => Promise<void>): void {
     this.jobs.set(job.sessionId, job);
     this.teardownCallbacks.set(job.sessionId, teardown);
     this.waitingForTeardown.add(job.sessionId);
@@ -143,7 +151,11 @@ export class ArchiveCleanupManager {
     });
     const pending = Promise.resolve().then(async () => {
       if (job.processes === undefined) throw new Error('Process capture is missing; automatic cleanup cannot verify pre-crash processes');
-      await teardown(tracker);
+      if (job.removeWorktree && job.source) {
+        await tracker.captureStrays(archiveStrayRoots(job.sessionId, job.source), this.findStrays)
+          .catch(error => console.warn(`[ArchiveCleanup] could not find processes running from ${job.source}:`, error));
+      }
+      await teardown(tracker, job);
       await tracker.terminateSurvivors();
       await tracker.verifyExited();
     });
@@ -175,7 +187,7 @@ export class ArchiveCleanupManager {
       } else {
         job.status = 'queued';
         this.save(job);
-        this.enqueue(job, tracker => this.teardownSession?.(job.sessionId, tracker) ?? Promise.resolve());
+        this.enqueue(job, (tracker, current) => this.teardownSession?.(current.sessionId, tracker, current) ?? Promise.resolve());
       }
     }
     this.schedule();
@@ -204,7 +216,7 @@ export class ArchiveCleanupManager {
     job.errorCode = undefined;
     this.save(job);
     const teardown = this.teardownCallbacks.get(sessionId)
-      ?? (this.teardownSession ? (tracker: ArchiveProcessTracker) => this.teardownSession!(sessionId, tracker) : undefined);
+      ?? (this.teardownSession ? (tracker: ArchiveProcessTracker, current: ArchiveCleanupJob) => this.teardownSession!(sessionId, tracker, current) : undefined);
     if (teardown) this.enqueue(job, teardown);
     else this.enqueue(job, async () => {});
   }
