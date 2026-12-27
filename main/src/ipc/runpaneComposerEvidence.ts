@@ -5,7 +5,7 @@ import { CODEX_LOADING_HEADER } from '../services/agentStatus/manifests';
 export type ComposerEvidenceVerdict = 'staged' | 'cleared' | 'unknown';
 
 const COMPOSER_PROMPT_PATTERN = /^[>›»❯▌]/u;
-const CODEX_COMPOSER_PROMPT_PATTERN = /^[›»❯]/u;
+const CODEX_COMPOSER_PROMPT_PATTERN = /^[›»]/u;
 
 function isComposerPromptLine(lines: readonly string[], index: number): boolean {
   const line = lines[index];

@@ -264,6 +264,23 @@ describe('assessComposerEvidence', () => {
       stagedText: ' \n ',
     })).toBe('unknown');
   });
+
+  it('keeps a numbered Claude draft staged below a transcript numbered list', () => {
+    const screen = [
+      '1. an earlier item',
+      '2. another earlier item',
+      '',
+      'Do you want to proceed?',
+      '',
+      '❯ 1. fix the bug',
+    ].join('\n');
+    expect(assessComposerEvidence({
+      beforeText: screen,
+      afterText: screen,
+      stagedText: '1. fix the bug',
+      agentType: 'claude',
+    })).toBe('staged');
+  });
 });
 
 // Pi 1.5.0 frames: the composer between two rules, then the folder and stats footer.
