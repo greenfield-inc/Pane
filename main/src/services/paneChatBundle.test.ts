@@ -36,20 +36,34 @@ describe('Pane Chat skill bundle', () => {
   });
 
   it("keeps prepare-pr's base-branch and stacked PR rules the same as the installed Agent Farm's", async () => {
-    const pane = await fs.readFile(path.join(bundleRoot, 'skills', 'prepare-pr', 'SKILL.md'), 'utf8');
+    const pane = (await fs.readFile(path.join(bundleRoot, 'skills', 'prepare-pr', 'SKILL.md'), 'utf8')).replace(/\r\n/g, '\n');
     const agentFarm = bundledAgentFarm();
     if (!agentFarm) throw new Error('@greenfieldco/agent-farm is not installed, so the shared rules cannot be compared');
     const greenfield = (await fs.readFile(path.join(agentFarm.root, 'plugins', 'greenfield', 'skills', 'prepare-pr', 'SKILL.md'), 'utf8')).replace(/\r\n/g, '\n');
 
-    const shared = [...pane.replace(/\r\n/g, '\n').matchAll(/<!-- greenfield-shared:start -->\n?([\s\S]*?)\n?<!-- greenfield-shared:end -->/g)].map(match => match[1]);
-    // The same four passages in Agent Farm's copy, found by their place there, so a rule added to the section also counts as drift.
-    const passages = [
-      /^3\. (.+)$/m,
-      /^8\. (.+)$/m,
-      /^11\. (Size the PR .+? vendored files\)\.)/m,
+    // Steps 3, 8 and 11 up to the next step, and the whole Stacked PRs section, so a line added to any of them counts as drift.
+    const rules = (text: string) => [
+      /^3\. ([\s\S]+?)(?=\n\d+\. )/m,
+      /^8\. ([\s\S]+?)(?=\n\d+\. )/m,
+      /^11\. ([\s\S]+?)(?=\n\d+\. |\n\nStacked PRs )/m,
       /^(Stacked PRs [\s\S]+?)\n\nRules:$/m,
-    ].map(passage => passage.exec(greenfield)?.[1]);
-    expect(shared).toEqual(passages);
+    ].map(rule => {
+      const found = rule.exec(text)?.[1];
+      if (!found) throw new Error(`prepare-pr has no text matching ${rule}`);
+      return found;
+    });
+    // Step 11 offers each copy's own refactor pass: the one intended difference.
+    const agentFarmRules = (text: string) => rules(text.replace('`greenfield/simplify-and-refactor`', '[refactor](../refactor/SKILL.md)'));
+    const paneRules = rules(pane.replace(/<!-- greenfield-shared:start -->\n?|\n?<!-- greenfield-shared:end -->/g, ''));
+    expect(paneRules).toEqual(agentFarmRules(greenfield));
+
+    const marked = [...pane.matchAll(/<!-- greenfield-shared:start -->\n?([\s\S]*?)\n?<!-- greenfield-shared:end -->/g)].map(match => match[1]);
+    expect(marked.map((text, index) => paneRules[index]?.startsWith(text))).toEqual([true, true, true, true]);
+
+    for (const step of [3, 8, 11]) {
+      const changed = greenfield.replace(new RegExp(`^${step}\\. .+$`, 'm'), '$&\n   Stop if stack lookup fails.');
+      expect(agentFarmRules(changed), `a line added under step ${step}`).not.toEqual(paneRules);
+    }
     // Pane's own steps stay outside the shared text.
     expect(pane).toContain('runpane panels open --file <path> --source agent --yes');
     expect(pane).toContain('[refactor](../refactor/SKILL.md)');
