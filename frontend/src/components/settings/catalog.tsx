@@ -97,8 +97,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'AI & Agents',
     description: 'Agent defaults, context, and CLI installations.',
     icon: Bot,
-    settingIds: ['chat-tabs', 'chat-prompt-suggestions', 'chat-tab-keys', 'default-pane-chat-agent', 'mcp-registration', 'mcp-toolsets', 'answer-prompts-from-pane', 'usage-limit-mode', 'usage-limit-fallbacks', 'usage-limit-return', 'agent-farm-telemetry', 'agent-skill', 'agent-context', 'session-import', 'session-defaults', 'snooze-morning', 'claude-executable'],
-    aliases: ['usage limit', 'fallback', 'switch back', 'chat tabs', 'chat', 'pane chat', 'suggest next prompt', 'autocomplete', 'permission', 'prompts', 'hooks', 'agents.md', 'mcp', 'tools', 'skill', 'import', 'migrate', 'conductor', 'agent farm', 'telemetry', 'snooze', 'morning'],
+    settingIds: ['chat-tabs', 'chat-prompt-suggestions', 'chat-tab-keys', 'default-pane-chat-agent', 'mcp-registration', 'mcp-toolsets', 'answer-prompts-from-pane', 'usage-limit-mode', 'usage-limit-fallbacks', 'usage-limit-return', 'agent-farm-telemetry', 'agent-skill', 'agent-context', 'session-import', 'session-defaults', 'snooze-morning', 'claude-permissions', 'claude-executable'],
+    aliases: ['usage limit', 'fallback', 'switch back', 'chat tabs', 'chat', 'pane chat', 'suggest next prompt', 'autocomplete', 'permission', 'auto mode', 'bypass', 'prompts', 'hooks', 'agents.md', 'mcp', 'tools', 'skill', 'import', 'migrate', 'conductor', 'agent farm', 'telemetry', 'snooze', 'morning'],
   },
   {
     id: 'agents',

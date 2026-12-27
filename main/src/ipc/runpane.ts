@@ -773,7 +773,7 @@ export function registerRunpaneHandlers(
         undefined,
         undefined,
         undefined,
-        'ignore',
+        undefined,
         undefined,
         registration.wsl_enabled || undefined,
         registration.wsl_distribution,
@@ -1281,7 +1281,7 @@ export function registerRunpaneHandlers(
             storedWorktreePath,
             '',
             path.basename(storedWorktreePath),
-            'ignore',
+            undefined,
             repo.id,
             false,
             item.folder

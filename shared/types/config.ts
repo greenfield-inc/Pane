@@ -18,6 +18,9 @@ import type { AnalyticsEnvironment } from './analyticsEnvironment';
 import type { KeyboardShortcutOverrides } from '../utils/keyboardBindings';
 import type { SessionRetention } from './orchestrationSession';
 
+export const PERMISSION_MODES = ['ignore', 'auto', 'approve'] as const;
+export type PermissionMode = typeof PERMISSION_MODES[number];
+
 export interface TerminalShortcut {
   id: string;
   label: string;
@@ -110,7 +113,7 @@ export interface AppConfig {
   // Custom claude executable path (for when it's not in PATH)
   claudeExecutablePath?: string;
   // Permission mode for all sessions
-  defaultPermissionMode?: 'approve' | 'ignore';
+  defaultPermissionMode?: PermissionMode;
   // Default model for new sessions
   defaultModel?: string;
   // Default agent used by the global Pane Chat orchestrator terminal
@@ -183,7 +186,7 @@ export interface AppConfig {
     };
     claudeConfig?: {
       model?: 'auto' | 'sonnet' | 'opus' | 'haiku';
-      permissionMode?: 'ignore' | 'approve';
+      permissionMode?: PermissionMode;
       ultrathink?: boolean;
     };
     showAdvanced?: boolean;
@@ -320,7 +323,7 @@ export interface UpdateConfigRequest {
   voiceDictationLanguage?: VoiceDictationLanguage;
   claudeExecutablePath?: string;
   systemPromptAppend?: string;
-  defaultPermissionMode?: 'approve' | 'ignore';
+  defaultPermissionMode?: PermissionMode;
   defaultModel?: string;
   defaultOrchestratorAgent?: PaneChatAgent;
   chatTabsEnabled?: boolean;

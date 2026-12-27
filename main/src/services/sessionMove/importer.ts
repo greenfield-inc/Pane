@@ -691,7 +691,7 @@ export class MoveImporter {
         pane.id, pane.name, placement.worktreePath,
         pane.record.prompt,
         pane.worktreeName,
-        pane.record.permissionMode === 'approve' ? 'approve' : 'ignore',
+        pane.record.permissionMode ?? undefined,
         placement.projectId, false, undefined,
         pane.record.noTool ? 'none' : undefined,
         pane.baseCommit ?? undefined, pane.baseBranch ?? undefined, false,

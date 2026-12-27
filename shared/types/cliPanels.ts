@@ -1,3 +1,4 @@
+import type { PermissionMode } from './config';
 import { ToolPanel, ToolPanelState } from './panels';
 import type { JsonObject } from '../validation/boundaryDecoder';
 
@@ -48,7 +49,7 @@ export interface CliPanelCustomState {
   model?: string;
   
   /** Permission mode (if applicable) */
-  permissionMode?: 'approve' | 'ignore';
+  permissionMode?: PermissionMode;
   
   /** Configuration specific to the CLI tool */
   toolConfig?: JsonObject;
@@ -159,7 +160,7 @@ export interface CliInputOptions {
   model?: string;
   
   /** Permission mode for this request */
-  permissionMode?: 'approve' | 'ignore';
+  permissionMode?: PermissionMode;
   
   /** Additional files to include in context */
   files?: CliInputFile[];
@@ -250,7 +251,7 @@ export interface CliPanelSettings {
   defaultModel?: string;
   
   /** Default permission mode */
-  defaultPermissionMode?: 'approve' | 'ignore';
+  defaultPermissionMode?: PermissionMode;
   
   /** Whether to show tool calls */
   showToolCalls?: boolean;

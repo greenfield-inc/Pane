@@ -74,3 +74,39 @@ describe('fresh database initialization', () => {
     }
   });
 });
+
+it('upgrades legacy permissions and resolves Pane overrides before repository defaults', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-permissions-'));
+  const file = path.join(directory, 'sessions.db');
+  let db = new DatabaseService(file);
+  try {
+    db.initialize();
+    const project = db.createProject('Test', directory);
+    const pane = { name: 'Example', project_id: project.id, worktree_name: 'example', worktree_path: directory, initial_prompt: '' };
+    db.createSession({ ...pane, id: 'first' });
+    db.createSession({ ...pane, id: 'second' });
+    db.getDb().exec(`
+      ALTER TABLE projects DROP COLUMN default_permission_mode;
+      ALTER TABLE projects ADD COLUMN default_permission_mode TEXT DEFAULT 'ignore' CHECK(default_permission_mode IN ('approve', 'ignore'));
+      ALTER TABLE sessions DROP COLUMN permission_mode;
+      ALTER TABLE sessions ADD COLUMN permission_mode TEXT DEFAULT 'ignore' CHECK(permission_mode IN ('approve', 'ignore'));
+      UPDATE sessions SET permission_mode = 'approve' WHERE id = 'second';
+    `);
+    db.close();
+    db = new DatabaseService(file);
+    db.initialize();
+    expect(db.getPermissionMode('first')).toBeUndefined();
+    db.updateProject(project.id, { default_permission_mode: 'auto' });
+    expect(db.getPermissionMode('first')).toBe('auto');
+    expect(db.getPermissionMode('second')).toBe('approve');
+    db.createSession({ ...pane, id: 'third', permission_mode: 'ignore' });
+    expect(db.getPermissionMode('third')).toBe('ignore');
+    db.createSession({ ...pane, id: 'fourth', permission_mode: 'auto' });
+    db.updateProject(project.id, { default_permission_mode: null });
+    expect(db.getPermissionMode('first')).toBeUndefined();
+    expect(db.getPermissionMode('fourth')).toBe('auto');
+  } finally {
+    db.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
