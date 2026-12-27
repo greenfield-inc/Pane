@@ -1134,6 +1134,13 @@ export class NotifyQueue extends EventEmitter {
   private replyTyped(entry: Entry, message: TabMessage, outcome: 'delivered' | 'offline' | keyof typeof UNDELIVERED_REASONS): void {
     const reply = entry.item.reply;
     if (!this.replyStillOwed(message) || reply?.state !== 'reading') return;
+    // The tab still gets the earlier line, but only a fresh reply clears readyAgain and answers the revision.
+    if (entry.item.readyAgain !== undefined) {
+      entry.item.reply = undefined;
+      this.save(entry);
+      this.changed();
+      return;
+    }
     if (outcome === 'unconfirmed') {
       // The remote tab may already have the words. Keep them for the receipt without sending twice.
       entry.item.undelivered = { reason: UNDELIVERED_REASONS.unconfirmed, at: Date.now() };

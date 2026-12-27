@@ -266,6 +266,21 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(item(queue, 'q20')).toMatchObject({ state: 'answered', answerSummary: 'Why one train?' });
   });
 
+  it('delivers queued text once and waits for a fresh answer to the reworded question', async () => {
+    const queue = restoredQ20();
+    tabs.set('orch', 'busy');
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Why now?' } });
+    await vi.advanceTimersByTimeAsync(1);
+    const revised = queue.update({ panelId: 'orch' }, 'q20', { asked: 'Why now?', whatChanged: 'Explained the timing', title: 'Q-20: Go ahead today?' });
+    tabs.set('orch', 'delivered');
+    queue.flushTabMessages();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['orch', 'reply: Q-20 → "Why now?" (by you)']]);
+    expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', version: 2 });
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Tomorrow' } });
+    await expect(revised).resolves.toMatchObject({ reply: 'Tomorrow' });
+  });
+
   it('returns a reply to an open call, which records it as the answer', async () => {
     const queue = queueWith();
     const call = queue.ask({ question: q20, source: orchestrator, id: 'q20' });
