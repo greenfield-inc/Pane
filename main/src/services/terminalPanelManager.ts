@@ -4251,7 +4251,7 @@ export class TerminalPanelManager extends EventEmitter {
     const detection = detectAgentState(manifest, { screen, oscTitle: state.oscTitle, oscProgress: state.oscProgress });
     if (state.programStatus?.state === 'blocked' || detection.state !== 'idle') return 'waiting';
     // Shell themes also use Codex's prompt glyph. Require the live footer below it.
-    if (manifest === CODEX_MANIFEST && !hasConfiguredCodexScreen(screen)) {
+    if (manifest === CODEX_MANIFEST && !CODEX_FOOTER.test(last) && !hasConfiguredCodexScreen(screen)) {
       return /^\s*›\s*$/u.test(screen) ? 'none' : 'waiting';
     }
     // The status rule also matches a Pi frame with a shell command below its footer.

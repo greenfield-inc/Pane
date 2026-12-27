@@ -592,8 +592,8 @@ process group. A wrapper and the agent it started share that group, so an
 agent-farm worker qualifies. A shell, `ssh` or a REPL in the foreground keeps
 the answer owed. Where the foreground is unavailable (Windows, WSL and the
 PTY host), Pane looks for the identified agent's input box and checks again
-before writing. For Codex, Pane also needs its model or context footer and
-shortcut hint. While the agent is busy or starting, the card reads
+before writing. For Codex, Pane also needs a recognizable model or context
+footer. While the agent is busy or starting, the card reads
 "not delivered to <tab> yet". If the tab closed or shows a shell prompt
 instead of an agent, the card reads
 "not delivered to <tab>: <why>" with Copy answer, and `runpane inbox` lists it
