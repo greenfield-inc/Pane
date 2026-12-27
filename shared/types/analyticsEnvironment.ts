@@ -1,8 +1,9 @@
 /**
  * Where this Pane runs, sent with first open, app open and the heartbeat so
- * dashboards can tell people apart from automated installs. Tags, never a
- * filter: these events are still sent. Older app versions send none of them,
- * so a missing tag means unknown.
+ * dashboards can tell people apart from automated installs. The tags filter
+ * nothing; a Pane from source or with CI set sends no events at all
+ * (`environmentOptOut`). Older app versions send none of the tags, so a missing
+ * tag means unknown.
  */
 export interface AnalyticsEnvironment {
   ci: boolean;

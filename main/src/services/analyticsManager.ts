@@ -15,11 +15,26 @@ type AnalyticsConfig = Pick<ConfigManager, 'isAnalyticsEnabled' | 'getAnalyticsS
 
 const HEARTBEAT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Sent once per UTC day for the same properties: a repeat adds no active user, because PostHog counts a day's
+ * users once and its days are UTC. For Remote Pane that is the host's side only, where one client can reconnect
+ * hundreds of times a day; the client's own connects are all sent, for the connect success rate.
+ */
+const ONCE_A_DAY = new Set([
+  'panel_switched',
+  'remote_pane_client_connected',
+  'remote_pane_client_disconnected',
+  'remote_pane_pwa_client_connected',
+  'remote_pane_pwa_client_disconnected',
+  'remote_pane_host_setup_failed',
+]);
+
 export class AnalyticsManager extends EventEmitter {
   private configManager: AnalyticsConfig;
   private mainWindow: BrowserWindow | null = null;
   private exceptionLimiter = new FailureLimiter();
   private errorRequests = 0;
+  private sentToday = { day: '', keys: new Set<string>() };
   private heartbeatTimer: NodeJS.Timeout | undefined;
 
   constructor(configManager: AnalyticsConfig, private runtime = {
@@ -70,6 +85,12 @@ export class AnalyticsManager extends EventEmitter {
     }
     if (!this.mainWindow || this.mainWindow.isDestroyed() || !this.mainWindow.webContents) return;
 
+    const day = new Date().toISOString().slice(0, 10);
+    if (this.sentToday.day !== day) this.sentToday = { day, keys: new Set() };
+    const onceADayKey = ONCE_A_DAY.has(eventName) && properties?.role !== 'client'
+      ? JSON.stringify([eventName, properties]) : undefined;
+    if (onceADayKey && this.sentToday.keys.has(onceADayKey)) return;
+
     const enhanced = {
       ...properties,
       app_version: this.runtime.getVersion(),
@@ -83,6 +104,7 @@ export class AnalyticsManager extends EventEmitter {
 
     try {
       this.mainWindow.webContents.send('analytics:main-event', { eventName, properties: cleaned });
+      if (onceADayKey) this.sentToday.keys.add(onceADayKey);
     } catch {
       // Renderer may be crashed/reloading — swallow so callers aren't affected
       return;

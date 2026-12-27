@@ -689,20 +689,19 @@ describe('runpane IPC handlers', () => {
       expect(services.analyticsManager?.track).not.toHaveBeenCalled();
     });
 
-    it('caps repeated local failures at 20 in an hour across operations', async () => {
+    it('reports a failure an agent repeats all day once, and again the next day', async () => {
       vi.useFakeTimers();
       const services = createServices();
       const registry = createRegistry(services);
-      for (let minute = 0; minute < 55; minute += 5) {
-        for (const operation of ['input', 'screen', 'submit', 'output']) {
-          await expect(registry.invoke(`runpane:panels:${operation}`, [{ panelId: 'missing', input: 'private' }])).rejects.toThrow();
-        }
-        await vi.advanceTimersByTimeAsync(5 * 60_000);
+      const fail = (operation: string) => expect(registry.invoke(`runpane:panels:${operation}`, [{ panelId: 'missing', input: 'private' }])).rejects.toThrow();
+      for (let hour = 0; hour < 24; hour++) {
+        await fail('input');
+        await fail('screen');
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
       }
-      expect(services.analyticsManager?.track).toHaveBeenCalledTimes(20);
-      await vi.advanceTimersByTimeAsync(5 * 60_000);
-      await expect(registry.invoke('runpane:panels:input', [{ panelId: 'missing', input: 'private' }])).rejects.toThrow();
-      expect(services.analyticsManager?.track).toHaveBeenCalledTimes(21);
+      expect(services.analyticsManager?.track).toHaveBeenCalledTimes(2);
+      await fail('input');
+      expect(services.analyticsManager?.track).toHaveBeenCalledTimes(3);
       vi.useRealTimers();
     });
   });
