@@ -181,11 +181,14 @@ function missingUnixSocketError(socketPath: string, appDirectory: string, paneDi
 /** Why runpane could not reach Pane at all; nothing reached Pane. */
 function connectError(endpoint: PaneDaemonEndpoint, appDirectory: string, error: NodeJS.ErrnoException, paneDir: string | undefined): PaneDaemonClientError {
   if (error.code === 'EPERM' || error.code === 'EACCES') {
+    const pipe = endpoint.transport === 'pipe';
     return new PaneDaemonClientError(
-      `Access to Pane's socket at ${endpoint.path} was blocked (${error.code}), likely by the agent's sandbox.`,
+      `Access to Pane's ${pipe ? 'named pipe' : 'socket'} at ${endpoint.path} was blocked (${error.code}), likely by the agent's sandbox.`,
       error.code,
       true,
-      'Allow this socket only if you trust the agent. This gives it access to Pane commands, including opening terminals outside the sandbox. In Claude Code on macOS, add the socket path to sandbox.network.allowUnixSockets.',
+      (pipe ? 'Check that the agent runs under the same Windows account as Pane and can access the named pipe.'
+        : 'In Claude Code on macOS, add the socket path to sandbox.network.allowUnixSockets.') +
+      ' Allow access only if you trust the agent. It can then use Pane commands, including opening terminals outside the sandbox.',
     );
   }
   // Pane creates its data folder on first launch, so without one Pane has never run here.

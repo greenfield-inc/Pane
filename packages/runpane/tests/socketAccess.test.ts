@@ -29,7 +29,13 @@ for (const code of ['EPERM', 'EACCES', 'ENOENT', 'ECONNREFUSED']) {
     assert.match(unavailable, /blocked.*sandbox/);
     assert.ok(unavailable.includes(code));
     assert.ok(unavailable.includes(path!));
-    assert.match(next, /sandbox\.network\.allowUnixSockets/);
+    if (process.platform === 'win32') {
+      assert.match(unavailable, /named pipe/);
+      assert.match(next, /Windows account/);
+      assert.doesNotMatch(next, /allowUnixSockets/);
+    } else {
+      assert.match(next, /sandbox\.network\.allowUnixSockets/);
+    }
     assert.match(next, /terminals outside the sandbox/);
     await assert.rejects(runNotify(parseRunpaneArgs([...args, '--check']), {}), { code, message: unavailable, next });
 

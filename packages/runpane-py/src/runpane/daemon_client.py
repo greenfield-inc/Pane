@@ -70,12 +70,16 @@ class PaneDaemonClientError(RuntimeError):
         return self.connection_failure and self.code in ("EPERM", "EACCES")
 
 
-def blocked_socket_error(path: str, error: OSError) -> PaneDaemonClientError:
+def blocked_connection_error(path: str, error: OSError, *, pipe: bool = False) -> PaneDaemonClientError:
     code = errno.errorcode[error.errno]
+    step = (
+        "Check that the agent runs under the same Windows account as Pane and can access the named pipe."
+        if pipe else "In Claude Code on macOS, add the socket path to sandbox.network.allowUnixSockets."
+    )
     return PaneDaemonClientError(
-        f"Access to Pane's socket at {path} was blocked ({code}), likely by the agent's sandbox.",
+        f"Access to Pane's {'named pipe' if pipe else 'socket'} at {path} was blocked ({code}), likely by the agent's sandbox.",
         code,
-        "Allow this socket only if you trust the agent. This gives it access to Pane commands, including opening terminals outside the sandbox. In Claude Code on macOS, add the socket path to sandbox.network.allowUnixSockets.",
+        f"{step} Allow access only if you trust the agent. It can then use Pane commands, including opening terminals outside the sandbox.",
         connection_failure=True,
     )
 
@@ -162,7 +166,7 @@ def invoke_unix_socket(
                 raise
             except OSError as error:
                 if error.errno in (errno.EPERM, errno.EACCES):
-                    raise blocked_socket_error(socket_path, error) from error
+                    raise blocked_connection_error(socket_path, error) from error
                 # Pane creates its data folder on first launch; with one, the missing socket is the thing to explain.
                 if isinstance(error, FileNotFoundError) and app_directory is not None and os.path.exists(app_directory):
                     raise missing_unix_socket_error(socket_path, app_directory, pane_dir) from error
@@ -237,7 +241,7 @@ def invoke_windows_pipe(pipe_path: str, encoded_request: bytes, timeout_ms: floa
                 "Check whether the command took effect before running it again; " + next_step[0].lower() + next_step[1:],
             ) from error
         if error.errno in (errno.EPERM, errno.EACCES):
-            raise blocked_socket_error(pipe_path, error) from error
+            raise blocked_connection_error(pipe_path, error, pipe=True) from error
         raise PaneDaemonClientError(
             f"Could not connect to Pane daemon at {pipe_path}: {error}. Pane is not running, or it was started with a different PANE_DIR. Nothing was changed.",
             "ERR_RUNPANE_DAEMON_CONNECT_FAILED",

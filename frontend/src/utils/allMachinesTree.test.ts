@@ -228,6 +228,16 @@ describe('buildAllMachinesTree', () => {
     expect(tree.panes.map(row => row.pane.name)).toEqual(['cart', 'unrelated', 'payments']);
   });
 
+  it('shows this computer’s Pane under a Session hosted elsewhere using the shared install id', () => {
+    const session = record('s1', 'Checkout', ['p1']);
+    session.associations[0].machine = { id: 'studio-on-build', label: 'studio', installId: 'studio-install' };
+    const tree = buildAllMachinesTree([
+      view(build, snapshot([], { sessions: [session] })),
+      view({ ...studio, installId: 'studio-install' }, snapshot([project(1, 'shop', [pane('p1', 'cart')])])),
+    ]);
+    expect(tree.sessions[0].panes.map(row => row.key)).toEqual(['local:p1']);
+  });
+
   it('lists a Session an older computer still marks with a to-do\'s number, and its Panes, once each', () => {
     const tree = buildAllMachinesTree([
       view(build, snapshot([project(1, 'infra', [pane('p1', 'nightly-backup'), pane('p2', 'invoice-pdfs')])], {

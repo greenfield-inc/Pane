@@ -79,6 +79,8 @@ export interface OrchestrationAssociation {
 export interface OrchestrationMemberMachine {
   id: string;
   label: string;
+  /** Added to summaries so another computer can match this host's saved profile to its own. */
+  installId?: string;
 }
 
 export type OrchestrationActivityKind =

@@ -733,12 +733,13 @@ jobs:
 
     - name: Check local socket diagnostics
       if: matrix.lane == 'package'
+      shell: bash
       env:
         PYTHONPATH: packages/runpane-py/src
         PANE_DISABLE_TAILSCALE: '1'
       run: |
         node --test packages/runpane/tests/socketAccess.test.ts
-        python -m unittest discover -s packages/runpane-py/tests
+        "${PYTHON:-python}" -m unittest discover -s packages/runpane-py/tests
 
     # Packing runs runpane's prepack, which rebuilds dist/.
     - name: Run package manager smoke tests

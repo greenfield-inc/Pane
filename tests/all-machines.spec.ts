@@ -1349,10 +1349,14 @@ test('a pinned Pane shows its pin at rest and sorts first in its project', async
   await page.screenshot({ path: testInfo.outputPath('all-machines-pinned-light.png') });
 });
 
-test('expanding a Session shows and opens its remote Pane on the member machine', async ({ page }, testInfo) => {
+function launchWithRemotePane() {
   const launch = session('s1', 'Spring sale launch', ['a2', 'a1']);
   const associations = [launch.associations[0], { ...launch.associations[1], machine: { id: 'build', label: 'build-box' } }];
-  const local = lists(reads.local['sessions:get-all-with-projects'].data, [{ ...launch, associations }]);
+  return lists(reads.local['sessions:get-all-with-projects'].data, [{ ...launch, associations }]);
+}
+
+test('expanding a Session shows and opens its remote Pane on the member machine', async ({ page }, testInfo) => {
+  const local = launchWithRemotePane();
   await openAllMachines(page, 'light', { open: false, extra: { machineConnections: { machines, reads: { ...reads, local } } } });
   const parent = sessionRows(page).filter({ hasText: 'Spring sale launch' });
   await parent.getByRole('button', { name: 'Expand Spring sale launch' }).click();
@@ -1657,7 +1661,15 @@ test('with "Arrow keys open chat Sessions" off, no All machines row follows the 
 
 for (const profilesOn of [false, true]) {
   test(`the All machines spinner opens its tooltip with Profiles ${profilesOn ? 'on' : 'off'}, and takes a click itself (T-163)`, async ({ page }) => {
-    const working = { ...reads, local: { ...reads.local, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 1 }] } } };
+    // Both workers are busy. The Session host counts only its own worker in the tooltip.
+    const working = {
+      ...reads,
+      local: {
+        ...launchWithRemotePane(),
+        'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 1 }] },
+      },
+      build: { ...reads.build, 'panels:agent-statuses': { success: true, data: [{ panelId: 'remote', sessionId: 'a1', state: 'working', reason: null }] } },
+    };
     await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: working }, initialConfig: profilesOn ? PROFILES_ON : { appearanceMode: 'system' } } });
     await (await mock(page)).evaluate((api, local) => {
       api.emitMachineEvent({ type: 'event', machineId: 'local', channel: 'panel:agentStatus', args: [] }, { local });

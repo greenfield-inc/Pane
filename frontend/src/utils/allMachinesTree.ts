@@ -1,5 +1,6 @@
 import { rollupAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
+import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import type { AgentDisplayStatus, AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { NotifySharedState } from '../../../shared/types/notify';
 import type { OrchestrationSessionSummary, SessionActivity } from '../../../shared/types/orchestrationSession';
@@ -11,6 +12,7 @@ import type { MachineOs } from './machineList';
 /** Who a row belongs to: a machine's id (`local` or a saved profile id), name, OS, colour slot and letters. */
 export interface MachineRef {
   id: string;
+  installId?: string;
   name: string;
   os: MachineOs | null;
   slot: number;
@@ -185,10 +187,12 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
   const sessions: AllMachinesSession[] = [];
   const projects = new Map<string, AllMachinesProject>();
   const paneByKey = new Map<string, AllMachinesPane>();
+  const byInstall = new Map<string, string>();
   const repositoryKey = projectKeys(views);
 
   for (const { machine, snapshot, offline, outage: lasting } of views) {
     if (!snapshot) continue;
+    if (machine.installId) byInstall.set(machine.installId, machine.id);
     const outage = offline ? lasting?.phase ?? 'offline' : null;
     const states = statusesBySession(snapshot.statuses);
     const statusOf = (id: string) => toAgentDisplayStatus(rollupAgentState(states.get(id) ?? []), false);
@@ -247,10 +251,14 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
     }
   }
 
-  // A member's machine can come after its Session's machine in the menu.
+  // A saved profile id only identifies a computer on the Session host.
   for (const row of sessions) {
     for (const { machine, paneId } of row.session.associations) {
-      const member = paneByKey.get(`${machine?.id ?? row.machine.id}:${paneId}`);
+      const host = machine && row.machine.id !== LOCAL_MACHINE_ID
+        ? machine.installId && byInstall.get(machine.installId)
+        : machine?.id ?? row.machine.id;
+      if (!host) continue;
+      const member = paneByKey.get(`${host}:${paneId}`);
       if (!member) continue;
       row.panes.push(member);
       if (member.waiting) row.waiting = true;
