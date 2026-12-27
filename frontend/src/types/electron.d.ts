@@ -699,6 +699,8 @@ interface ElectronAPI {
       repositoriesSectionExpanded: boolean;
       sshHostsSectionExpanded: boolean;
       sessionsSectionExpanded: boolean;
+      /** Absent from a Pane too old for it. */
+      inGroupsSectionExpanded?: boolean;
       expandedSessions: string[];
       archivedSectionExpanded: boolean;
       expandedArchivedProjects: number[];
@@ -707,7 +709,7 @@ interface ElectronAPI {
     saveExpandedProjects: (projectIds: number[]) => Promise<IPCResponse>;
     saveExpandedFolders: (folderIds: string[]) => Promise<IPCResponse>;
     saveSessionSortAscending: (ascending: boolean) => Promise<IPCResponse>;
-    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean) => Promise<IPCResponse>;
+    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'inGroups' | 'archived', expanded: boolean) => Promise<IPCResponse>;
     saveExpandedSessions: (sessionIds: string[]) => Promise<IPCResponse>;
     saveExpandedArchivedProjects: (projectIds: number[]) => Promise<IPCResponse>;
     getNavigationMemory: (hostId: string | null) => Promise<IPCResponse<HostNavigationMemory | null>>;

@@ -2,12 +2,15 @@ import { useEffect } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, makeMutable, useAnimatedStyle, useReducedMotion, withRepeat, withTiming } from 'react-native-reanimated';
 
+import type { SessionGroup } from '@shared/types/sessionGroups';
+
 import { Focusable } from '@/features/controller/Focusable';
 import { initials } from '@/features/layout/railRecent';
 import type { Machine } from '@/features/machines/machines';
 import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import type { SwipeRowActions } from '@/features/panes/rowGestures';
+import { GroupIcon } from '@/features/sessionGroups/GroupIcon';
 import { DragToGroup, type Reorder } from '@/features/sessionGroups/DragToGroup';
 import { SessionClock } from '@/features/sessionGroups/SnoozeParts';
 import { useTheme, withAlpha } from '@/theme';
@@ -57,7 +60,7 @@ export function WorkingRing({ size }: { size: number }) {
  * two lines of what, and how much waits on you in it. The count is a button of its own where
  * `onOpenWaiting` is given: the Session on its newest approval.
  */
-export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting, swipe, onDropOnGroup, reorder }: {
+export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting, swipe, group, onDropOnGroup, reorder }: {
   row: SessionRow;
   machine: Pick<Machine, 'name' | 'slot'> | undefined;
   now: number;
@@ -67,6 +70,8 @@ export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting
   onOpenWaiting?: () => void;
   /** Pin, pause and archive, on the machine the phone is on. */
   swipe?: SwipeRowActions;
+  /** Its group, whose icon stands before its time where the list mixes groups. */
+  group?: SessionGroup;
   /** Given while there are Session Groups: hold and drag the row onto a tile to move it there. */
   onDropOnGroup?: (groupId: string | null) => void;
   /** Given on the machine the phone is on: hold and drag the row up or down its list to reorder it. */
@@ -89,7 +94,7 @@ export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting
     <Pressable
       testID={`session-row-${row.key}`}
       accessibilityRole="button"
-      accessibilityLabel={rowSpoken(row, named ? machine?.name : undefined, now)}
+      accessibilityLabel={[rowSpoken(row, named ? machine?.name : undefined, now), group ? `in ${group.name}` : ''].filter(Boolean).join(', ')}
       // The count sits inside the row's focus target, so a screen reader reaches it as an action.
       accessibilityActions={[...(accessibility.accessibilityActions ?? []), ...(count && onOpenWaiting ? [{ name: 'approvals', label: 'Open its newest approval' }] : [])]}
       onAccessibilityAction={event => {
@@ -111,6 +116,7 @@ export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting
       <View style={styles.body}>
         <View style={styles.top}>
           <Text variant="headline" numberOfLines={fontScale > 1.5 ? 2 : 1} style={styles.name}>{name}</Text>
+          {group ? <View testID={`session-group-${row.key}`} style={styles.group}><GroupIcon group={group} size={13} /></View> : null}
           {row.session.isPinned ? <View testID={`session-pinned-${row.key}`}><Icon ios="pin.fill" android="push_pin" size={11} color={colors.textMuted} /></View> : null}
           {row.stale ? null : <SessionClock session={row.session} now={now} />}
           <Text variant="rowDetail" tone="muted" maxScale={1.5} numberOfLines={1} style={styles.time}>{row.stale ? 'Offline' : rowTime(row.at, now)}</Text>
@@ -172,6 +178,7 @@ const styles = StyleSheet.create({
   body: { flex: 1, minWidth: 0, paddingBottom: 10 },
   top: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
   name: { flex: 1, minWidth: 0 },
+  group: { alignSelf: 'center' },
   time: { flexShrink: 0, fontVariant: ['tabular-nums'] },
   preview: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 2 },
   text: { flex: 1, minWidth: 0 },

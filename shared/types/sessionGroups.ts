@@ -227,3 +227,32 @@ export function findSessionGroup(groups: readonly SessionGroup[], selector: stri
     ?? live.find(group => group.name === wanted)
     ?? live.find(group => group.name.toLocaleLowerCase() === wanted.toLocaleLowerCase());
 }
+
+/** The group whose tile lists a Session; null (the first tile) also for one whose group is gone. */
+export function tileOfSession(session: { groupId?: string }, groups: readonly Pick<SessionGroup, 'id'>[]): string | null {
+  return groups.some(group => group.id === session.groupId) ? session.groupId ?? null : null;
+}
+
+/** One tile's rows, and the other tiles' that wait under In groups. */
+export interface TileList<Row> { own: Row[]; grouped: Row[] }
+
+/**
+ * What the chosen tile lists. The first tile (`chosen` null) is All while there are no groups; then
+ * it is No group, and `grouped` holds the rest for its "In groups" section, by the tiles' order. Pass
+ * no groups with Session Groups off.
+ */
+export function listForTile<Row>(
+  rows: readonly Row[], groups: readonly Pick<SessionGroup, 'id'>[], chosen: string | null | undefined, sessionOf: (row: Row) => { groupId?: string },
+): TileList<Row> {
+  if (chosen) return { own: rows.filter(row => sessionOf(row).groupId === chosen), grouped: [] };
+  return {
+    own: rows.filter(row => tileOfSession(sessionOf(row), groups) === null),
+    grouped: groups.flatMap(group => rows.filter(row => sessionOf(row).groupId === group.id)),
+  };
+}
+
+/** What the note says once Sessions have moved, "Moved Loyalty points to Storefront"; `from` is the one group they all left, if it was one. */
+export function groupMoveMessage(names: readonly string[], to: { name: string } | undefined, from: { name: string } | undefined): string {
+  const what = names.length === 1 ? names[0] || 'Session' : `${names.length} Sessions`;
+  return to ? `Moved ${what} to ${to.name}` : `Moved ${what} out of ${from?.name ?? 'their groups'}`;
+}

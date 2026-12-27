@@ -1,4 +1,5 @@
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
+import { listForTile, tileOfSession, type SessionGroup, type TileList } from '@shared/types/sessionGroups';
 import { activeTriggers, triggerFailed, triggerUnseen, triggersPaused } from '@shared/types/sessionTrigger';
 
 /**
@@ -9,27 +10,42 @@ import { activeTriggers, triggerFailed, triggerUnseen, triggersPaused } from '@s
 
 type Listed = { session: Pick<OrchestrationSessionRecord, 'groupId' | 'snooze'> };
 
-/** The rows Home lists: not snoozed, and in `groupId` when one is chosen. */
-export function listedRows<T extends Listed>(rows: readonly T[], groupId: string | null): T[] {
-  return rows.filter(row => !row.session.snooze && (groupId === null || row.session.groupId === groupId));
+/**
+ * The rows the chosen tile lists (`own`), not snoozed; under No group, `grouped` are the other
+ * tiles', for the "In groups" section.
+ */
+export function listedRows<T extends Listed>(rows: readonly T[], groups: readonly SessionGroup[], chosen: string | null): TileList<T> {
+  return listForTile(rows.filter(row => !row.session.snooze), groups, chosen, row => row.session);
 }
 
-/** The snoozed rows (in the chosen group when there is one), soonest to wake first. */
-export function snoozedRows<T extends Listed>(rows: readonly T[], groupId: string | null): T[] {
-  return rows
-    .filter(row => row.session.snooze && (groupId === null || row.session.groupId === groupId))
+/** The chosen tile's snoozed rows, soonest to wake first. */
+export function snoozedRows<T extends Listed>(rows: readonly T[], groups: readonly SessionGroup[], chosen: string | null): T[] {
+  return listForTile(rows.filter(row => row.session.snooze), groups, chosen, row => row.session).own
     .sort((first, second) => Date.parse(first.session.snooze?.until ?? '') - Date.parse(second.session.snooze?.until ?? ''));
+}
+
+/**
+ * Whether the list looks in every group: a search or the Working filter from the first tile, and
+ * Needs you from any tile, so none hides a Session that waits on you.
+ */
+export function looksEverywhere(chosen: string | null, query: string, filter: string): boolean {
+  return filter === 'needs' || (chosen === null && (query.trim() !== '' || filter === 'working'));
+}
+
+/** The tiles and the chosen one to list by: none while the list looks in every group. */
+export function tilesToList(groups: readonly SessionGroup[], chosen: string | null, query: string, filter: string): [readonly SessionGroup[], string | null] {
+  return looksEverywhere(chosen, query, filter) ? [[], null] : [groups, chosen];
 }
 
 export interface GroupCounts { sessions: number; waiting: number }
 
-/** How many Sessions each group has, and how many approvals from them wait on you (a snoozed Session's don't). */
-export function groupCounts(rows: ReadonlyArray<Listed & { waiting: number }>): Map<string, GroupCounts> {
-  const counts = new Map<string, GroupCounts>();
+/** How many Sessions each tile has (null: the first, with those in no group), and how many approvals from them wait on you (a snoozed Session's don't). */
+export function groupCounts(rows: ReadonlyArray<Listed & { waiting: number }>, groups: readonly SessionGroup[]): Map<string | null, GroupCounts> {
+  const counts = new Map<string | null, GroupCounts>();
   for (const { session, waiting } of rows) {
-    if (!session.groupId) continue;
-    const count = counts.get(session.groupId) ?? { sessions: 0, waiting: 0 };
-    counts.set(session.groupId, { sessions: count.sessions + 1, waiting: count.waiting + (session.snooze ? 0 : waiting) });
+    const tile = tileOfSession(session, groups);
+    const count = counts.get(tile) ?? { sessions: 0, waiting: 0 };
+    counts.set(tile, { sessions: count.sessions + 1, waiting: count.waiting + (session.snooze ? 0 : waiting) });
   }
   return counts;
 }
@@ -65,7 +81,7 @@ export function sessionClock(session: Pick<OrchestrationSessionRecord, 'triggers
 /** A tile's place on screen, in window coordinates. */
 export interface TileRect { id: string | null; x: number; y: number; width: number; height: number }
 
-/** The tile a dragged Session was dropped on: a group's id, null for All, undefined for none. */
+/** The tile a dragged Session was dropped on: a group's id, null for the first tile, undefined for none. */
 export function tileAt(tiles: readonly TileRect[], x: number, y: number): string | null | undefined {
   return tiles.find(tile => x >= tile.x && x <= tile.x + tile.width && y >= tile.y && y <= tile.y + tile.height)?.id;
 }

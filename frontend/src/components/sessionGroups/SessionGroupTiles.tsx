@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { LayoutGrid, MoreHorizontal, Plus } from 'lucide-react';
+import { LayoutGrid, MoreHorizontal, Plus, SquareDashed } from 'lucide-react';
 import type { SwitchGroupId } from '../../../../shared/constants/keyboardShortcuts';
 import type { SessionGroup } from '../../../../shared/types/sessionGroups';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
+import { moveSessionsToGroup } from '../../stores/groupMoveStore';
+import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { useSessionGroupsStore } from '../../stores/sessionGroupsStore';
 import { carriesMachineSession, carriesSession, readDraggedMachineSessions, readDraggedSessionIds } from '../../utils/sessionDrag';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
@@ -13,25 +15,26 @@ import { cn } from '../../utils/cn';
 import { GroupIcon } from './GroupIcon';
 import { NewGroupDialog } from './NewGroupDialog';
 import { useGroupCounts } from './useGroupCounts';
-import { groupMachineSessions } from './groupMachineSessions';
 
 const GROUP_DRAG_MIME = 'application/x-pane-session-group';
-const ALL = 'all';
+/** The first tile: All, or No group once there is a group. */
+const FIRST = 'all';
 
 /**
- * The Session Group tiles under Search: All, each group, and New at the end. A click filters the
- * Sessions list in this window to the group; another click, or the tile's •••, opens its page.
- * ⌃1–9 (Alt+1–9 off macOS) pick a group by its place, and 0 picks All.
+ * The Session Group tiles under Search: All (No group once there is one), each group, and New at the
+ * end. A click filters the Sessions list in this window to the group; another click, or the tile's •••, opens its page.
+ * ⌃1–9 (Alt+1–9 off macOS) pick a group by its place, and 0 picks the first tile.
  * Dropping Sessions on a tile moves them into that group; dragging a tile reorders them.
  */
 export function SessionGroupTiles() {
   const groups = useSessionGroupsStore(state => state.groups);
   const chosen = useSessionGroupsStore(state => state.chosenGroupId);
   const creating = useSessionGroupsStore(state => state.creating);
-  const { choose, openPage, setCreating, reorder, assign } = useSessionGroupsStore.getState();
+  const { choose, openPage, setCreating, reorder } = useSessionGroupsStore.getState();
   const counts = useGroupCounts();
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const firstTile = groups.length > 0 ? { label: 'No group', Icon: SquareDashed } : { label: 'All', Icon: LayoutGrid };
   const { rowRef, more } = useMoreToTheRight(groups.length);
 
   useGroupKeys(groups);
@@ -45,7 +48,7 @@ export function SessionGroupTiles() {
 
   const onDragOver = (event: DragEvent, target: string) => {
     const movesGroup = event.dataTransfer.types.includes(GROUP_DRAG_MIME);
-    if (movesGroup ? target === ALL : !carriesSession(event.dataTransfer) && !carriesMachineSession(event.dataTransfer)) return;
+    if (movesGroup ? target === FIRST : !carriesSession(event.dataTransfer) && !carriesMachineSession(event.dataTransfer)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     setDropTarget(target);
@@ -56,22 +59,20 @@ export function SessionGroupTiles() {
     setDropTarget(null);
     const movedGroup = event.dataTransfer.getData(GROUP_DRAG_MIME);
     if (movedGroup) {
-      if (movedGroup === target || target === ALL) return;
+      if (movedGroup === target || target === FIRST) return;
       const ids = groups.map(group => group.id).filter(id => id !== movedGroup);
       // It takes the target's place: after it when dragged right, before it when dragged left.
       ids.splice(groups.findIndex(group => group.id === target), 0, movedGroup);
       void reorder(ids).catch(fail('The tile order was not saved.'));
       return;
     }
-    // Dropping on All takes the Sessions out of their group.
-    const groupId = target === ALL ? null : target;
+    // Dropping on the first tile takes the Sessions out of their group.
+    const groupId = target === FIRST ? null : target;
     const onMachines = readDraggedMachineSessions(event.dataTransfer);
-    if (onMachines.length > 0) {
-      void groupMachineSessions(onMachines, groupId).then(failure => { if (failure) setError(failure); });
-      return;
-    }
-    const sessionIds = readDraggedSessionIds(event.dataTransfer);
-    if (sessionIds.length > 0) void assign(sessionIds, groupId).catch(fail(sessionIds.length === 1 ? 'The Session was not moved.' : 'The Sessions were not moved.'));
+    const { sessions } = useOrchestrationSessionStore.getState();
+    const dragged = onMachines.length > 0 ? onMachines : readDraggedSessionIds(event.dataTransfer)
+      .map(sessionId => ({ sessionId, name: sessions.find(session => session.id === sessionId)?.name ?? '' }));
+    void moveSessionsToGroup(dragged, groupId).then(failure => { if (failure) setError(failure); });
   };
 
   const dropOn = (target: string) => ({
@@ -86,8 +87,8 @@ export function SessionGroupTiles() {
       <div className="-mt-1 flex">
         <div ref={rowRef} role="tablist" aria-label="Session Groups"
           className={cn('flex min-w-0 overflow-x-auto pt-2 [scrollbar-width:none]', more && '[mask-image:linear-gradient(to_right,black_calc(100%-32px),transparent)]')}>
-          <Tile label="All" keyId="switch-group-all" selected={chosen === null} onClick={() => choose(null)} {...dropOn(ALL)}>
-            <LayoutGrid className="h-[18px] w-[18px] text-text-secondary" aria-hidden="true" />
+          <Tile label={firstTile.label} keyId="switch-group-all" selected={chosen === null} waiting={groups.length > 0 ? counts.get(null)?.waiting : undefined} onClick={() => choose(null)} {...dropOn(FIRST)}>
+            <firstTile.Icon className="h-[18px] w-[18px] text-text-secondary" aria-hidden="true" />
           </Tile>
           {groups.map((group, index) => (
             <Tile
@@ -181,7 +182,7 @@ function useGroupKeys(groups: readonly SessionGroup[]) {
       .map((group, index) => ({ id: GROUP_KEY_IDS[index], group }));
     if (groups.length > 0) picks.push({ id: 'switch-group-all', group: null });
     for (const { id, group } of picks) {
-      register({ id, label: group ? `Switch to group ${group.name}` : 'Switch to all groups', category: 'navigation', action: () => choose(group?.id ?? null) });
+      register({ id, label: group ? `Switch to group ${group.name}` : 'Switch to No group', category: 'navigation', action: () => choose(group?.id ?? null) });
     }
     return () => picks.forEach(({ id }) => unregister(id));
   }, [groups]);

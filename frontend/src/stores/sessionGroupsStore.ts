@@ -8,7 +8,7 @@ const CHOSEN_KEY = 'pane.sessionGroups.chosen';
 interface SessionGroupsState {
   groups: SessionGroup[];
   loaded: boolean;
-  /** This window's chosen group; null is All. Kept per window (sessionStorage), so two windows can show two groups. */
+  /** This window's chosen group; null is the first tile: All, or No group once there is a group. Kept per window (sessionStorage), so two windows can show two groups. */
   chosenGroupId: string | null;
   /** The group whose page covers the main area. */
   pageGroupId: string | null;
@@ -67,7 +67,7 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
     if (!groupsApi) return;
     try {
       const groups = unwrap(await groupsApi.list(), 'Pane could not read the Session Groups.');
-      // A chosen group deleted on another computer falls back to All.
+      // A chosen group deleted on another computer falls back to the first tile.
       const chosen = get().chosenGroupId;
       const keep = chosen === null || groups.some(group => group.id === chosen);
       if (!keep) writeStorage(sessionStore, CHOSEN_KEY, null);
@@ -80,7 +80,7 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
 
   choose: groupId => {
     writeStorage(sessionStore, CHOSEN_KEY, groupId);
-    // An open page follows the tile you choose; All has none.
+    // An open page follows the tile you choose; the first tile has none.
     set(state => ({ chosenGroupId: groupId, pageGroupId: state.pageGroupId && groupId }));
   },
 
@@ -138,11 +138,20 @@ export function groupNameTaken(groups: readonly SessionGroup[], name: string, ex
   return taken && taken.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase() ? `You already have a group named ${taken.name}.` : null;
 }
 
-/** The window's chosen group while Session Groups is on (D-673); with it off, every list is All. */
+/** The window's chosen group while Session Groups is on (D-673); with it off, every list holds every Session. */
 export function useChosenGroupId(): string | null {
   const on = useConfigStore(state => isSessionGroupsEnabled(state.config));
   const chosen = useSessionGroupsStore(state => state.chosenGroupId);
   return on ? chosen : null;
+}
+
+const NO_GROUPS: SessionGroup[] = [];
+
+/** The groups that sort Sessions into tiles: none while Session Groups is off. */
+export function useTileGroups(): SessionGroup[] {
+  const on = useConfigStore(state => isSessionGroupsEnabled(state.config));
+  const groups = useSessionGroupsStore(state => state.groups);
+  return on ? groups : NO_GROUPS;
 }
 
 /** Whether a Session's menu offers Move to group: Session Groups is on and there is a group. */
