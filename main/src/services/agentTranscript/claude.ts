@@ -1,4 +1,6 @@
 import { getClaudeConfigDir } from '../../utils/env';
+import { commandExecutor } from '../../utils/commandExecutor';
+import type { WSLContext } from '../../utils/wslUtils';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
@@ -21,6 +23,20 @@ function claudeProjectsRoot(): string {
 /** The directory name Claude Code files a working directory's transcripts under. */
 export function claudeProjectDirName(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/gu, '-');
+}
+
+/** Older WSL Sessions can have transcripts but no saved ID. List only the
+ * Session's own folder in its distro, newest first, without reading messages. */
+export async function wslClaudeConversations(context: WSLContext): Promise<string[]> {
+  const list = 'find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$1" -maxdepth 1 -type f -size +0c '
+    + "-name '*.jsonl' -printf '%T@ %f\\0' | sort -zrn | head -z -n 2000";
+  try {
+    const { stdout } = await commandExecutor.execFileAsync('bash', ['-lc', list, 'bash', claudeProjectDirName(context.linuxPath)],
+      { cwd: context.linuxPath, timeout: 5000, silent: true }, context);
+    return stdout.split('\0').flatMap(row => /^\d+[.,]\d+ (.+)\.jsonl$/.exec(row)?.[1] ?? []);
+  } catch {
+    return [];
+  }
 }
 
 const claudeLine = boundary.union(

@@ -172,6 +172,19 @@ Pane never asks the running Claude.
   Codex signed out), or every one of the newest 2,000 is open elsewhere, it
   starts new and says why. Two chats opened at once never get the same one.
 
+**Restarting a terminal in WSL or over SSH.** Pane skips its Claude hook in
+these terminals. When a WSL Session starts Claude directly, Pane saves the
+conversation ID it passes to Claude and uses it on restart. This also works
+with the default **CLI reports its ID** template. An explicit conversation
+flag or a launcher such as Agent Farm keeps control of its own conversation.
+
+If an older WSL Session used that template and has no saved ID, Pane looks
+in the Session folder's Claude history inside the same WSL distribution.
+It skips conversations open in other tabs and says “Opened the most recent
+conversation here · Pick another with /resume.” If none is available, Pane
+says it started a new conversation. An SSH tab reconnects to its host.
+To continue a conversation there, start Claude and type `/resume`.
+
 Nothing is touched when a turn is in progress (Pane asks you to wait or stop
 it) or when the launch can't be kept: the chat gets the plain agent, whose
 terminal full-access flags become the chat's full access, or the Agent Farm

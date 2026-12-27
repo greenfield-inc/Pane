@@ -10,7 +10,10 @@ import { getAppDirectory, PANE_INSTANCE_ENV, paneInstanceTag } from '../utils/ap
 import { updateHoldIsLive } from './updateRestoration';
 import { noteContextPath } from './noteFiles';
 import { panePortFor } from './panePort';
-import { codexResumeBase, claudeResumeBase, hasClaudeResumeFlag, isPlainAgentCommand } from './agents/agentIdentity';
+import { codexResumeBase, claudeResumeBase, hasClaudeResumeFlag, isPlainAgentCommand, directAgentArguments } from './agents/agentIdentity';
+import { isStandardCustomResume } from '../../../shared/types/customCommandResume';
+import { wslClaudeConversations } from './agentTranscript/claude';
+import { openConversations } from './chatTabs/openConversations';
 import { canReadClaudeTranscripts, findClaudeSessionTranscript } from './claudeSessionTranscript';
 import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
 import * as pty from '@lydell/node-pty';
@@ -242,6 +245,16 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 
 function isValidUuid(value: string | undefined): value is string {
   return value !== undefined && UUID_PATTERN.test(value);
+}
+
+// A Session can save the default "CLI reports its ID" template even for plain
+// Claude. In WSL there is no Pane hook to report it, so use the native launch.
+function plainWslClaudeSession(command: string, state: TerminalPanelState): boolean {
+  if (!state.orchestrationSessionId || state.sshHost || state.preserveLaunchCommand || state.launchMode === 'wrapped'
+    || !state.customResume || !isStandardCustomResume(state.customResume) || !/^claude(?:\s|$)/.test(command)) return false;
+  const args = state.agentType && directAgentArguments(command, state.agentType, 'linux');
+  return !!args && !args.some(arg => arg === '--' || arg.startsWith('#') || arg === '--no-session-persistence')
+    && !command.includes('--session-id') && !hasClaudeResumeFlag(command);
 }
 
 const relaunchRollbackSchema = boundary.object({
@@ -830,7 +843,15 @@ export class TerminalPanelManager extends EventEmitter {
       customState = { ...customState, agentType: 'opencode', preserveLaunchCommand: false };
     }
     const resume = effectiveCustomResume({ initialCommand, customResume: customState.customResume });
-    if (resume) {
+    if (isWSL && plainWslClaudeSession(initialCommand, customState)) {
+      // Orchestrator panel IDs are composite. A new Session already has a UUID.
+      const uuid = /^__orchestration_session_(.+)__$/.exec(customState.orchestrationSessionId ?? '')?.[1];
+      const fresh = !customState.customResumeStarted && !customState.wasInterrupted;
+      customState = {
+        ...customState, customResumeStarted: true, hasClaudeSessionId: !!customState.agentSessionId,
+        agentSessionId: customState.agentSessionId || (fresh && isValidUuid(uuid) ? uuid : undefined),
+      };
+    } else if (resume) {
       const config = validateCustomCommandResume(resume.config);
       const allocated = config.mode === 'claude' || config.mode === 'generated';
       // A panel launched before Pane recognized Agent Farm may still hold its
@@ -2941,8 +2962,20 @@ export class TerminalPanelManager extends EventEmitter {
     
     // Wait for the shell prompt before sending an initial command.
     let commandToRun: string | undefined;
+    let recoveryNotice: string | undefined;
     if (initialCommand && !launchResolution) {
       try {
+        if (terminalProcess.isWSL && wslContext && !existingState.agentSessionId && !existingState.updateResumeId
+          && (existingState.customResumeStarted || existingState.wasInterrupted) && plainWslClaudeSession(initialCommand, existingState)) {
+          const candidates = await wslClaudeConversations(wslContext);
+          if (this.terminals.get(panel.id) !== terminalProcess || terminalProcess.destroying) return;
+          const open = openConversations(panel.id);
+          const id = candidates.find(candidate => isValidUuid(candidate) && !open.has(candidate));
+          if (id) existingState = { ...existingState, agentSessionId: id };
+          recoveryNotice = id
+            ? 'Opened the most recent conversation here · Pick another with /resume.'
+            : 'Started a new conversation. Pane could not find an available conversation here. Type /resume to pick one.';
+        }
         launchResolution = this.resolveCliLaunchCommand(panel.id, initialCommand, existingState, shellType, terminalProcess.isWSL);
       } catch (error) {
         // Leave the shell usable and say why the command did not start.
@@ -2988,6 +3021,7 @@ export class TerminalPanelManager extends EventEmitter {
           if (launchResolution.customState.initialInputMode === 'argument' && launchResolution.customState.initialInputSentAt) {
             this.emit('initial-input-delivery', panelId);
           }
+          if (recoveryNotice) this.showNotice(panelId, recoveryNotice);
           this.releaseHeldInput(terminalProcess, this.bindRelaunch(terminalProcess, launchResolution!, commandToRun!) + '\r');
           terminalProcess.launchCommandWrittenAt = Date.now();
           terminalProcess.launchedCommand = commandToRun!;

@@ -2075,6 +2075,18 @@ describe('TerminalPanelManager hidden output delivery', () => {
     } finally { readable.mockRestore(); lookup.mockRestore(); }
   });
 
+  it.each(['claude --resume old', 'claude --session-id=mine', 'claude -c', 'agent-farm run team/lead'])(
+    'keeps the WSL Session launch when the command owns its conversation: %s', command => {
+      const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
+      const launch = manager.resolveCliLaunchCommand('lead', command, {
+        agentType: 'claude', orchestrationSessionId: 'session',
+        customResume: { mode: 'reported', initialTemplate: '{command}', resumeTemplate: '{command} --resume {sessionId}' },
+      }, 'bash', true);
+      expect(launch.commandToRun).toBe(command);
+      expect(launch.customState.agentSessionId).toBeUndefined();
+    },
+  );
+
   it('does not mistake a Codex option value for a subcommand on resume', () => {
     const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
     const command = 'codex -c model_instructions_file="/tmp/review.md"';
