@@ -1,5 +1,5 @@
 import { execFile } from 'child_process';
-import { readdir, readlink, realpath } from 'fs/promises';
+import { readdir, readFile, readlink, realpath } from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
@@ -34,6 +34,7 @@ export interface StrayProcessSnapshotRow {
   parentPid: number;
   started: string;
   command: string;
+  args?: readonly string[];
   cwd?: string;
 }
 
@@ -111,11 +112,46 @@ async function normalizeRoots(roots: readonly string[], platform: NodeJS.Platfor
   return [...normalized.values()];
 }
 
-function tokenizePosixCommand(command: string): string[] {
-  const tokens: string[] = [];
+interface CommandToken {
+  value: string;
+  quoted: boolean;
+  operator?: boolean;
+}
+
+interface TokenizeOptions {
+  shellOperators?: boolean;
+}
+
+interface FlattenedPathCandidate {
+  value: string;
+  end: number;
+  quoted: boolean;
+}
+
+function shellOperatorAt(command: string, index: number): string | undefined {
+  const pair = command.slice(index, index + 2);
+  if (pair === '&&' || pair === '||') return pair;
+  const char = command[index];
+  return char === ';' || char === '|' || char === '&' ? char : undefined;
+}
+
+function isShellOperator(value: string): boolean {
+  return /^(?:&&|\|\||[;|&<>])/u.test(value);
+}
+
+function tokenizePosixCommand(command: string, options: TokenizeOptions = {}): CommandToken[] {
+  const tokens: CommandToken[] = [];
   let current = '';
   let started = false;
+  let tokenQuoted = false;
   let quote: "'" | '"' | undefined;
+  const pushCurrent = () => {
+    if (!started) return;
+    tokens.push({ value: current, quoted: tokenQuoted });
+    current = '';
+    started = false;
+    tokenQuoted = false;
+  };
   for (let i = 0; i < command.length; i++) {
     const char = command[i];
     if (quote === "'") {
@@ -136,46 +172,66 @@ function tokenizePosixCommand(command: string): string[] {
     if (char === "'" || char === '"') {
       quote = char;
       started = true;
+      tokenQuoted = true;
       continue;
     }
-    if (/\s/u.test(char)) {
-      if (started) {
-        tokens.push(current);
-        current = '';
-        started = false;
+    if (options.shellOperators) {
+      const operator = shellOperatorAt(command, i);
+      if (operator) {
+        pushCurrent();
+        tokens.push({ value: operator, quoted: false, operator: true });
+        i += operator.length - 1;
+        continue;
       }
+    }
+    if (/\s/u.test(char)) {
+      pushCurrent();
       continue;
     }
     current += char;
     started = true;
   }
-  if (started) tokens.push(current);
+  pushCurrent();
   return tokens;
 }
 
-function tokenizeWindowsCommand(command: string): string[] {
-  const tokens: string[] = [];
+function tokenizeWindowsCommand(command: string, options: TokenizeOptions = {}): CommandToken[] {
+  const tokens: CommandToken[] = [];
   let current = '';
   let started = false;
   let quoted = false;
+  let tokenQuoted = false;
+  const pushCurrent = () => {
+    if (!started) return;
+    tokens.push({ value: current, quoted: tokenQuoted });
+    current = '';
+    started = false;
+    tokenQuoted = false;
+  };
   let i = 0;
   while (i < command.length) {
     const char = command[i];
     if (/\s/u.test(char)) {
       if (quoted) current += char;
-      else if (started) {
-        tokens.push(current);
-        current = '';
-        started = false;
-      }
+      else pushCurrent();
       i++;
       continue;
     }
     if (char === '"') {
       quoted = !quoted;
       started = true;
+      tokenQuoted = true;
       i++;
       continue;
+    }
+    if (options.shellOperators && !quoted) {
+      const operator = shellOperatorAt(command, i);
+      if (operator) {
+        pushCurrent();
+        tokens.push({ value: operator, quoted: false, operator: true });
+        i += operator.length;
+        continue;
+      }
     }
     if (char === '\\') {
       let end = i;
@@ -187,6 +243,7 @@ function tokenizeWindowsCommand(command: string): string[] {
           current += '"';
         } else {
           quoted = !quoted;
+          tokenQuoted = true;
         }
         started = true;
         i = end + 1;
@@ -201,12 +258,18 @@ function tokenizeWindowsCommand(command: string): string[] {
     started = true;
     i++;
   }
-  if (started) tokens.push(current);
+  pushCurrent();
   return tokens;
 }
 
-function tokenizeCommand(command: string, platform: NodeJS.Platform): string[] {
-  return platform === 'win32' ? tokenizeWindowsCommand(command) : tokenizePosixCommand(command);
+function tokenizeCommand(
+  command: string,
+  platform: NodeJS.Platform,
+  options: TokenizeOptions = {},
+): CommandToken[] {
+  return platform === 'win32'
+    ? tokenizeWindowsCommand(command, options)
+    : tokenizePosixCommand(command, options);
 }
 
 function commandPathKey(value: string, platform: NodeJS.Platform): string | undefined {
@@ -223,19 +286,90 @@ function keyInsideRoots(key: string, rootKeys: readonly string[], platform: Node
   return rootKeys.some(rootKey => key === rootKey || key.startsWith(rootKey.endsWith(separator) ? rootKey : rootKey + separator));
 }
 
-function commandReferencesRoot(command: string, root: NormalizedRoot, platform: NodeJS.Platform): boolean {
-  for (const token of tokenizeCommand(command, platform)) {
-    const candidates = [token];
-    for (let index = token.indexOf('='); index >= 0; index = token.indexOf('=', index + 1)) {
-      const suffix = token.slice(index + 1);
-      if (suffix) candidates.push(suffix);
+function pathCandidateValues(value: string): string[] {
+  const candidates = [value];
+  for (let index = value.indexOf('='); index >= 0; index = value.indexOf('=', index + 1)) {
+    const suffix = value.slice(index + 1);
+    if (suffix) candidates.push(suffix);
+  }
+  return candidates;
+}
+
+function isShellBoundaryToken(token: CommandToken): boolean {
+  return token.operator === true || isShellOperator(token.value);
+}
+
+function isPathContinuation(value: string, platform: NodeJS.Platform): boolean {
+  if (!value || value.startsWith('/') || value.startsWith('-') || value.startsWith('\\')) return false;
+  if (isWindowsHostPath(value) || isShellOperator(value)) return false;
+  return platform === 'win32' ? /[\\/]/u.test(value) : value.includes('/');
+}
+
+function flattenedPathCandidates(
+  tokens: readonly CommandToken[],
+  platform: NodeJS.Platform,
+): FlattenedPathCandidate[] {
+  const candidates: FlattenedPathCandidate[] = [];
+  for (let start = 0; start < tokens.length; start++) {
+    const token = tokens[start];
+    if (isShellBoundaryToken(token)) continue;
+    for (const pathValue of pathCandidateValues(token.value)) {
+      if (commandPathKey(pathValue, platform) === undefined) continue;
+      let combined = pathValue;
+      candidates.push({ value: combined, end: start, quoted: token.quoted });
+      if (token.quoted) continue;
+      for (let end = start + 1; end < tokens.length; end++) {
+        const next = tokens[end];
+        if (next.quoted || isShellBoundaryToken(next)) break;
+        combined += ` ${next.value}`;
+        candidates.push({ value: combined, end, quoted: false });
+      }
     }
-    for (const candidate of candidates) {
+  }
+  return candidates;
+}
+
+function flattenedCommandReferencesRoot(
+  tokens: readonly CommandToken[],
+  root: NormalizedRoot,
+  platform: NodeJS.Platform,
+): boolean {
+  for (const candidate of flattenedPathCandidates(tokens, platform)) {
+    const key = commandPathKey(candidate.value, platform);
+    if (!key || !keyInsideRoots(key, root.keys, platform)) continue;
+    const last = tokens[candidate.end];
+    if (!last.quoted) {
+      const next = tokens[candidate.end + 1];
+      if (next && !next.quoted && !isShellBoundaryToken(next) && isPathContinuation(next.value, platform)) {
+        continue;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+function exactArgumentsReferenceRoot(
+  args: readonly string[],
+  root: NormalizedRoot,
+  platform: NodeJS.Platform,
+): boolean {
+  for (const arg of args) {
+    for (const candidate of pathCandidateValues(arg)) {
       const key = commandPathKey(candidate, platform);
       if (key && keyInsideRoots(key, root.keys, platform)) return true;
     }
   }
   return false;
+}
+
+function commandReferencesRoot(
+  row: StrayProcessSnapshotRow,
+  root: NormalizedRoot,
+  platform: NodeJS.Platform,
+): boolean {
+  if (row.args !== undefined) return exactArgumentsReferenceRoot(row.args, root, platform);
+  return flattenedCommandReferencesRoot(tokenizeCommand(row.command, platform), root, platform);
 }
 
 async function pathInside(candidate: string, root: NormalizedRoot, platform: NodeJS.Platform): Promise<boolean> {
@@ -276,6 +410,22 @@ function parsePosixSnapshot(stdout: string): StrayProcessSnapshotRow[] {
     });
   }
   return rows;
+}
+
+async function readLinuxArgvs(): Promise<Map<number, readonly string[]>> {
+  const argvs = new Map<number, readonly string[]>();
+  const entries = await readdir('/proc').catch((): string[] => []);
+  await Promise.all(entries.filter(name => /^\d+$/u.test(name)).map(async name => {
+    try {
+      const cmdline = await readFile(`/proc/${name}/cmdline`, 'utf8');
+      const args = cmdline.split('\0');
+      if (args[args.length - 1] === '') args.pop();
+      argvs.set(Number(name), args);
+    } catch {
+      // Another user's process, or it exited.
+    }
+  }));
+  return argvs;
 }
 
 async function readPosixCwds(platform: NodeJS.Platform): Promise<Map<number, string>> {
@@ -494,7 +644,7 @@ async function readStrayProcessSnapshot(platform: NodeJS.Platform = process.plat
     });
     return parseWindowsSnapshot(stdout);
   }
-  const [{ stdout }, cwds] = await Promise.all([
+  const [{ stdout }, cwds, argvs] = await Promise.all([
     execFileAsync('ps', ['-ww', '-Ao', 'pid=,ppid=,lstart=,args='], {
       encoding: 'utf8',
       timeout: SNAPSHOT_TIMEOUT_MS,
@@ -502,10 +652,15 @@ async function readStrayProcessSnapshot(platform: NodeJS.Platform = process.plat
       env: cLocaleEnv(),
     }),
     readPosixCwds(platform),
+    platform === 'linux' ? readLinuxArgvs() : Promise.resolve(new Map<number, readonly string[]>()),
   ]);
   return parsePosixSnapshot(stdout).map(row => {
+    const result: StrayProcessSnapshotRow = { ...row };
     const cwd = cwds.get(row.pid);
-    return cwd ? { ...row, cwd } : row;
+    const args = argvs.get(row.pid);
+    if (cwd) result.cwd = cwd;
+    if (args !== undefined) result.args = args;
+    return result;
   });
 }
 
@@ -531,7 +686,7 @@ export async function findStrayProcesses(
         }
       }
     }
-    const commandMatch = !cwdMatch && normalized.some(root => commandReferencesRoot(row.command, root, platform));
+    const commandMatch = !cwdMatch && normalized.some(root => commandReferencesRoot(row, root, platform));
     if (!cwdMatch && !commandMatch) continue;
     found.push({
       pid: row.pid,

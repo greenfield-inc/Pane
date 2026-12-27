@@ -134,6 +134,55 @@ describe('archive stray processes', { timeout: 120_000 }, () => {
     await expect(matchingPids([root], rows, 'linux')).resolves.toEqual([]);
   });
 
+  it('uses exact Linux argv boundaries instead of flattened ps text', async () => {
+    const rows = [
+      {
+        ...snapshotRow('node /tmp/worktree 2/server.js'),
+        args: ['node', '/tmp/worktree 2/server.js'],
+      },
+      {
+        ...snapshotRow('node /tmp/work tree/server.js'),
+        args: ['node', '/tmp/work tree/server.js'],
+      },
+      {
+        ...snapshotRow(String.raw`node /tmp/pane-stray-root\/other/server.js`),
+        args: ['node', String.raw`/tmp/pane-stray-root\/other/server.js`],
+      },
+    ];
+
+    await expect(matchingPids(['/tmp/worktree'], [rows[0]], 'linux')).resolves.toEqual([]);
+    await expect(matchingPids(['/tmp/work tree'], [rows[1]], 'linux')).resolves.toEqual([rows[1].pid]);
+    await expect(matchingPids(['/tmp/pane-stray-root'], [rows[2]], 'linux')).resolves.toEqual([]);
+  });
+
+  it('handles unquoted flattened ps paths with spaces and literal backslashes', async () => {
+    const rows = [
+      snapshotRow('node /tmp/worktree 2/server.js'),
+      snapshotRow('node /tmp/work tree/server.js'),
+      snapshotRow(String.raw`node /tmp/pane-stray-root\/other/server.js`),
+    ];
+
+    await expect(matchingPids(['/tmp/worktree'], [rows[0]], 'linux')).resolves.toEqual([]);
+    await expect(matchingPids(['/tmp/work tree'], [rows[1]], 'linux')).resolves.toEqual([rows[1].pid]);
+    await expect(matchingPids(['/tmp/pane-stray-root'], [rows[2]], 'linux')).resolves.toEqual([]);
+  });
+
+  it.skipIf(process.platform !== 'linux')('reads exact argv boundaries from /proc', async () => {
+    const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pane-stray-argv-')));
+    roots.push(parent);
+    const root = path.join(parent, 'work  tree');
+    const sibling = `${root} 2`;
+    fs.mkdirSync(root);
+    fs.mkdirSync(sibling);
+    const inRoot = await start(['-e', 'setInterval(() => {}, 60000)', path.join(root, 'server.js')], os.tmpdir());
+    const inSibling = await start(['-e', 'setInterval(() => {}, 60000)', path.join(sibling, 'server.js')], os.tmpdir());
+
+    const pids = (await findStrayProcesses([root])).map(process => process.pid);
+
+    expect(pids).toContain(inRoot.pid);
+    expect(pids).not.toContain(inSibling.pid);
+  });
+
   it('ignores WSL POSIX roots on a Windows host', async () => {
     const rows = [
       snapshotRow('node C:\\home\\user\\repo\\server.js', 'C:\\home\\user\\repo\\src'),
