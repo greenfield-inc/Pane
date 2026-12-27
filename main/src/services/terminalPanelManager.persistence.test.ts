@@ -1288,7 +1288,8 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       expect(lookup).not.toHaveBeenCalled();
       await manager.destroyTerminal(panel.id);
       if (transcript !== 'unknown') {
-        lookup.mockResolvedValue({ stdout: transcript === 'found' ? `2.0 ${id}.jsonl\0` : '', stderr: '', exitCode: 0 });
+        const rows = transcript === 'found' ? `2.0 ${id}.jsonl\0` : '';
+        lookup.mockResolvedValue({ stdout: `Welcome\n\0pane\0${rows}`, stderr: '', exitCode: 0 });
       }
       const restarted = await startTerminal(saved);
       restarted.handle.emit('$ ');
@@ -1312,7 +1313,7 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       state: { isActive: false, customState: { agentType: 'claude', agentSessionId: busy } },
     });
     const lookup = vi.spyOn(commandExecutor, 'execFileAsync').mockResolvedValue({
-      stdout: ['4.0 invalid.jsonl', `3.0 ${busy}.jsonl`, `2.0 ${free}.jsonl`, '1.0 33333333-3333-4333-8333-333333333333.jsonl'].join('\0'),
+      stdout: ['Welcome\n', 'pane', '4.0 invalid.jsonl', `3.0 ${busy}.jsonl`, `2.0 ${free}.jsonl`, '1.0 33333333-3333-4333-8333-333333333333.jsonl'].join('\0'),
       stderr: '', exitCode: 0,
     });
     try {
@@ -1327,7 +1328,7 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       const picked = '33333333-3333-4333-8333-333333333333';
       await manager.recordConversationReport(panel.id, picked, 'resume');
       await manager.destroyTerminal(panel.id);
-      lookup.mockResolvedValue({ stdout: `1.0 ${picked}.jsonl\0`, stderr: '', exitCode: 0 });
+      lookup.mockResolvedValue({ stdout: ['', 'pane', `1.0 ${picked}.jsonl`].join('\0'), stderr: '', exitCode: 0 });
       const restarted = await startTerminal(databaseService.getPanel(panel.id)!);
       restarted.handle.emit('$ ');
       await vi.advanceTimersByTimeAsync(500);

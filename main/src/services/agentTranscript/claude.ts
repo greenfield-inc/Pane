@@ -28,14 +28,22 @@ export function claudeProjectDirName(cwd: string): string {
 /** Check a saved ID across projects, or list only the Session's folder for
  * recovery. An inaccessible distro tells us nothing about a saved ID. */
 export async function wslClaudeConversations(context: WSLContext, id?: string): Promise<string[] | undefined> {
-  const root = 'root="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"; if [[ -x "${root%/*}" ]] && [[ ! -e "$root" ]]; then exit 0; fi';
-  const query = id
-    ? 'find "$root" -mindepth 2 -maxdepth 2 -type f -name "$2.jsonl" -size +0c -printf "%T@ %f\\0" -quit'
-    : 'find "$root/$1" -maxdepth 1 -type f -size +0c -name "*.jsonl" -printf "%T@ %f\\0" | sort -zrn | head -z -n 2000';
+  // Match the Session's login and interactive startup. Its .bashrc can set
+  // CLAUDE_CONFIG_DIR and print a banner before the first transcript.
+  const rc = path.posix.join(context.linuxPath, '.pane-runtime', 'bashrc');
+  const query = [
+    'root="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"',
+    'printf "\\0pane\\0"',
+    'if [[ -x "${root%/*}" && ! -e "$root" ]]; then exit 0; fi',
+    id
+      ? 'find "$root" -mindepth 2 -maxdepth 2 -type f -name "$2.jsonl" -size +0c -printf "%T@ %f\\0" -quit'
+      : 'find "$root/$1" -maxdepth 1 -type f -size +0c -name "*.jsonl" -printf "%T@ %f\\0" | sort -zrn | head -z -n 2000',
+  ].join('\n');
   try {
-    const { stdout } = await commandExecutor.execFileAsync('bash', ['-lc', `${root}; ${query}`, 'bash', claudeProjectDirName(context.linuxPath), id ?? ''],
+    const args = ['-lc', 'exec bash --rcfile "$0" -ic "$@"', rc, query, 'bash', claudeProjectDirName(context.linuxPath), id ?? ''];
+    const { stdout } = await commandExecutor.execFileAsync('bash', args,
       { cwd: context.linuxPath, timeout: 5000, silent: true }, context);
-    return stdout.split('\0').flatMap(row => /^\d+[.,]\d+ (.+)\.jsonl$/.exec(row)?.[1] ?? []);
+    return stdout.split('\0pane\0')[1]?.split('\0').flatMap(row => /^\d+[.,]\d+ (.+)\.jsonl$/.exec(row)?.[1] ?? []);
   } catch {
     return undefined;
   }
