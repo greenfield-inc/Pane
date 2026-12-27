@@ -1,5 +1,7 @@
-import { LegendList, type LegendListProps, type LegendListRef } from '@legendapp/list/react-native';
+import type { LegendListProps, LegendListRef } from '@legendapp/list/react-native';
 import { useRef, useState } from 'react';
+
+import { LegendList } from '@/features/layout/scrollBar';
 
 /** Where a list was left: the row at the top of the screen, and how far into it the screen began. */
 export interface ListPlace {

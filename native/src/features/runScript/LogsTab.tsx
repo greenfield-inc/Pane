@@ -1,4 +1,4 @@
-import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import type { LegendListRef } from '@legendapp/list/react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -6,6 +6,7 @@ import { StyleSheet, View } from 'react-native';
 import type { LogsPanelState, ToolPanel } from '@shared/types/panels';
 
 import { useDaemon, useDaemonEvent, useDaemonQueryKey, useInvokeQuery } from '@/daemon';
+import { LegendList } from '@/features/layout/scrollBar';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { ErrorState, LatestButton, SkeletonSwap, Text } from '@/ui';
 
