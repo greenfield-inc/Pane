@@ -227,7 +227,7 @@ import {
 import { withSessionFolderAccess } from './agents/sessionFolderAccess';
 import { agentConfig, agentLabel, agentTerminalCommand } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
-import { withClaudePromptHooks } from './claudePrompts';
+import { CONVERSATION_HOOK, withClaudePromptHooks } from './claudePrompts';
 import { forgetTab } from './tabListener';
 import { grantPaneMcp, paneMcpConfigEnv, paneMcpTabSettings, terminalUsesPaneMcp, withPaneMcpConfig } from './paneMcpEndpoint';
 import { PANE_MCP_TOKEN_ENV, PANE_MCP_URL_ENV } from './paneMcpNames';
@@ -248,7 +248,7 @@ function isValidUuid(value: string | undefined): value is string {
 }
 
 // A Session can save the default "CLI reports its ID" template even for plain
-// Claude. In WSL there is no Pane hook to report it, so use the native launch.
+// Claude. The native launch assigns an ID before the WSL hook can report one.
 function plainWslClaudeSession(command: string, state: TerminalPanelState): boolean {
   if (!state.orchestrationSessionId || state.sshHost || state.preserveLaunchCommand || state.launchMode === 'wrapped'
     || !state.customResume || !isStandardCustomResume(state.customResume) || !/^claude(?:\s|$)/.test(command)) return false;
@@ -843,12 +843,13 @@ export class TerminalPanelManager extends EventEmitter {
       customState = { ...customState, agentType: 'opencode', preserveLaunchCommand: false };
     }
     const resume = effectiveCustomResume({ initialCommand, customResume: customState.customResume });
-    if (isWSL && plainWslClaudeSession(initialCommand, customState)) {
+    const wslClaude = isWSL && plainWslClaudeSession(initialCommand, customState);
+    if (wslClaude) {
       // Orchestrator panel IDs are composite. A new Session already has a UUID.
       const uuid = /^__orchestration_session_(.+)__$/.exec(customState.orchestrationSessionId ?? '')?.[1];
       const fresh = !customState.customResumeStarted && !customState.wasInterrupted;
       customState = {
-        ...customState, customResumeStarted: true, hasClaudeSessionId: !!customState.agentSessionId,
+        ...customState, customResumeStarted: true, hasClaudeSessionId: customState.hasClaudeSessionId ?? !!customState.agentSessionId,
         agentSessionId: customState.agentSessionId || (fresh && isValidUuid(uuid) ? uuid : undefined),
       };
     } else if (resume) {
@@ -939,6 +940,11 @@ export class TerminalPanelManager extends EventEmitter {
             ? this.resolveOpenCodeLaunch(initialCommand, customState, nextState, isWSL ? 'bash' : shellType)
           : this.resolveSessionFlag(panelId, agentType, initialCommand, customState, nextState, isWSL);
 
+    // Inline only the conversation hook. WSL can reach the Session's runpane
+    // bridge, and Claude accepts only one --settings argument.
+    if (resolution && wslClaude && !initialCommand.includes('--settings') && !customState.updateResumeId) {
+      resolution.commandToRun += ` --settings ${escapeForBash(JSON.stringify(CONVERSATION_HOOK))}`;
+    }
     return resolution ?? { commandToRun: initialCommand, customState: nextState, isCliCommand: true };
   }
 
@@ -2965,16 +2971,22 @@ export class TerminalPanelManager extends EventEmitter {
     let recoveryNotice: string | undefined;
     if (initialCommand && !launchResolution) {
       try {
-        if (terminalProcess.isWSL && wslContext && !existingState.agentSessionId && !existingState.updateResumeId
+        if (terminalProcess.isWSL && wslContext && !existingState.updateResumeId
           && (existingState.customResumeStarted || existingState.wasInterrupted) && plainWslClaudeSession(initialCommand, existingState)) {
-          const candidates = await wslClaudeConversations(wslContext);
+          const saved = existingState.agentSessionId;
+          const candidates = await wslClaudeConversations(wslContext, saved);
           if (this.terminals.get(panel.id) !== terminalProcess || terminalProcess.destroying) return;
-          const open = openConversations(panel.id);
-          const id = candidates.find(candidate => isValidUuid(candidate) && !open.has(candidate));
-          if (id) existingState = { ...existingState, agentSessionId: id };
-          recoveryNotice = id
-            ? 'Opened the most recent conversation here · Pick another with /resume.'
-            : 'Started a new conversation. Pane could not find an available conversation here. Type /resume to pick one.';
+          if (saved) {
+            // A tab closed before its first turn has no transcript to resume.
+            existingState = { ...existingState, hasClaudeSessionId: candidates?.includes(saved) ?? true };
+          } else {
+            const open = openConversations(panel.id);
+            const id = candidates?.find(candidate => isValidUuid(candidate) && !open.has(candidate));
+            if (id) existingState = { ...existingState, agentSessionId: id };
+            recoveryNotice = id
+              ? 'Opened the most recent conversation here · Pick another with /resume.'
+              : 'Started a new conversation. Pane could not find an available conversation here. Type /resume to pick one.';
+          }
         }
         launchResolution = this.resolveCliLaunchCommand(panel.id, initialCommand, existingState, shellType, terminalProcess.isWSL);
       } catch (error) {

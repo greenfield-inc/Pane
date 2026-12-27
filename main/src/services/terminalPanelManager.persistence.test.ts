@@ -1266,12 +1266,16 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
     customResume: { mode: 'reported', initialTemplate: '{command}', resumeTemplate: '{command} --resume {sessionId}' },
   } as const;
 
-  it.each(['claude', 'claude --permission-mode auto'])('saves and reopens the same WSL Session conversation for %s', async initialCommand => {
+  it.each([
+    { initialCommand: 'claude', transcript: 'found' },
+    { initialCommand: 'claude --permission-mode auto', transcript: 'unknown' },
+    { initialCommand: 'claude', transcript: 'missing' },
+  ])('restarts a WSL Session on its saved ID with transcript $transcript', async ({ initialCommand, transcript }) => {
     vi.useFakeTimers();
     const panel = makePanel('wsl-session-claude');
     panel.state.customState = { ...reportedClaude, initialCommand };
     const store = saveWslSession(panel, 'claude');
-    const list = vi.spyOn(commandExecutor, 'execFileAsync').mockRejectedValue(new Error('unexpected lookup'));
+    const lookup = vi.spyOn(commandExecutor, 'execFileAsync').mockRejectedValue(new Error('WSL unavailable'));
     try {
       const { manager, handle } = await startTerminal(panel);
       handle.emit('$ ');
@@ -1279,13 +1283,18 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       const saved = databaseService.getPanel(panel.id)!;
       const id = saved.state.customState?.agentSessionId;
       expect(id).toBe('745030ac-4d77-41b4-b454-cdc2a9bf9597');
-      expect(handle.written).toContain(`${initialCommand} --session-id ${id}\r`);
+      expect(handle.written.join('')).toContain(`${initialCommand} --session-id ${id} --settings `);
+      expect(handle.written.join('')).toContain('panels conversation --hook');
+      expect(lookup).not.toHaveBeenCalled();
       await manager.destroyTerminal(panel.id);
+      if (transcript !== 'unknown') {
+        lookup.mockResolvedValue({ stdout: transcript === 'found' ? `2.0 ${id}.jsonl\0` : '', stderr: '', exitCode: 0 });
+      }
       const restarted = await startTerminal(saved);
       restarted.handle.emit('$ ');
       await vi.advanceTimersByTimeAsync(500);
-      expect(restarted.handle.written).toContain(`${initialCommand} --resume "${id}"\r`);
-      expect(list).not.toHaveBeenCalled();
+      const selector = transcript === 'missing' ? `--session-id ${id}` : `--resume "${id}"`;
+      expect(restarted.handle.written.join('')).toContain(`${initialCommand} ${selector} --settings `);
     } finally {
       store.write({ version: 1, sessions: [] });
     }
@@ -1302,19 +1311,27 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       id: 'other-claude', sessionId: panel.sessionId, type: 'terminal', title: 'Claude',
       state: { isActive: false, customState: { agentType: 'claude', agentSessionId: busy } },
     });
-    vi.spyOn(commandExecutor, 'execFileAsync').mockResolvedValue({
+    const lookup = vi.spyOn(commandExecutor, 'execFileAsync').mockResolvedValue({
       stdout: ['4.0 invalid.jsonl', `3.0 ${busy}.jsonl`, `2.0 ${free}.jsonl`, '1.0 33333333-3333-4333-8333-333333333333.jsonl'].join('\0'),
       stderr: '', exitCode: 0,
     });
     try {
-      const { handle } = await startTerminal(panel);
+      const { manager, handle } = await startTerminal(panel);
       handle.emit('$ ');
       await vi.advanceTimersByTimeAsync(500);
-      expect(handle.written).toContain(`claude --resume "${free}"\r`);
+      expect(handle.written.join('')).toContain(`claude --resume "${free}" --settings `);
       expect(databaseService.getPanel(panel.id)?.state.customState?.agentSessionId).toBe(free);
       expect(events).toContainEqual(expect.objectContaining({
         channel: 'terminal:output', args: [expect.objectContaining({ output: expect.stringContaining('Opened the most recent conversation here · Pick another with /resume') })],
       }));
+      const picked = '33333333-3333-4333-8333-333333333333';
+      await manager.recordConversationReport(panel.id, picked, 'resume');
+      await manager.destroyTerminal(panel.id);
+      lookup.mockResolvedValue({ stdout: `1.0 ${picked}.jsonl\0`, stderr: '', exitCode: 0 });
+      const restarted = await startTerminal(databaseService.getPanel(panel.id)!);
+      restarted.handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(restarted.handle.written.join('')).toContain(`claude --resume "${picked}"`);
     } finally {
       store.write({ version: 1, sessions: [] });
     }

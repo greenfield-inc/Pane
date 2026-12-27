@@ -25,17 +25,19 @@ export function claudeProjectDirName(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/gu, '-');
 }
 
-/** Older WSL Sessions can have transcripts but no saved ID. List only the
- * Session's own folder in its distro, newest first, without reading messages. */
-export async function wslClaudeConversations(context: WSLContext): Promise<string[]> {
-  const list = 'find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$1" -maxdepth 1 -type f -size +0c '
-    + "-name '*.jsonl' -printf '%T@ %f\\0' | sort -zrn | head -z -n 2000";
+/** Check a saved ID across projects, or list only the Session's folder for
+ * recovery. An inaccessible distro tells us nothing about a saved ID. */
+export async function wslClaudeConversations(context: WSLContext, id?: string): Promise<string[] | undefined> {
+  const root = 'root="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"; if [[ -x "${root%/*}" ]] && [[ ! -e "$root" ]]; then exit 0; fi';
+  const query = id
+    ? 'find "$root" -mindepth 2 -maxdepth 2 -type f -name "$2.jsonl" -size +0c -printf "%T@ %f\\0" -quit'
+    : 'find "$root/$1" -maxdepth 1 -type f -size +0c -name "*.jsonl" -printf "%T@ %f\\0" | sort -zrn | head -z -n 2000';
   try {
-    const { stdout } = await commandExecutor.execFileAsync('bash', ['-lc', list, 'bash', claudeProjectDirName(context.linuxPath)],
+    const { stdout } = await commandExecutor.execFileAsync('bash', ['-lc', `${root}; ${query}`, 'bash', claudeProjectDirName(context.linuxPath), id ?? ''],
       { cwd: context.linuxPath, timeout: 5000, silent: true }, context);
     return stdout.split('\0').flatMap(row => /^\d+[.,]\d+ (.+)\.jsonl$/.exec(row)?.[1] ?? []);
   } catch {
-    return [];
+    return undefined;
   }
 }
 
