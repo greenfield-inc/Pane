@@ -141,11 +141,11 @@ span.chat-model { color:var(--color-text-secondary,var(--chat-foreground)); back
 .chat-shelf { display:flex; flex-wrap:wrap; gap:8px; min-height:44px; max-height:min(25vh,12rem); overflow-y:auto; overscroll-behavior:contain; }
 .chat-shelf:empty { display:none; }
 .chat-attachment { display:inline-flex; align-items:center; gap:8px; max-width:min(16rem,100%); padding:5px; border:1px solid var(--chat-border); border-radius:11px; background:var(--chat-muted); color:var(--chat-foreground); font-size:12px; }
-.chat-shelf .chat-attachment[data-kind] {
+:is(.chat-shelf,.comment-files) .chat-attachment[data-kind] {
   position:relative; border-top-right-radius:0;
   clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,0 100%);
 }
-.chat-shelf .chat-attachment[data-kind]::after {
+:is(.chat-shelf,.comment-files) .chat-attachment[data-kind]::after {
   content:''; position:absolute; top:-1px; right:-1px; width:10px; height:10px;
   border-bottom-left-radius:4px; background:var(--chat-border); pointer-events:none;
 }

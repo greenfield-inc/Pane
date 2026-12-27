@@ -14,6 +14,7 @@ import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
 import { setHostAccess } from '../../frontend/src/stores/readOnlyHostStore';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem } from '../../shared/types/notify';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabEvent, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
+import { wordsLine } from '../../shared/notifyTabLines';
 import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
@@ -308,6 +309,22 @@ if (approval) {
     settings: DEFAULT_NOTIFY_SETTINGS, items: [approval], queue: [approval.id], hidden: [], strip: null, stripSurface: null, pausedUntil: null,
     shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,
   } });
+}
+// ?commented=1: your comment on an approval, with its files, as Pane typed it into this chat.
+if (params.has('commented')) {
+  const files = '/home/mara/.pane/files/pane-1_1766850000000_ab12cd';
+  const said = { id: 't1', at: Date.now(), state: 'delivered' as const, text: ['Like these two.', `${files}/one.png`, `${files}/brief.pdf`, `${files}/two.png`].join('\n') };
+  const card: NotifyItem = { id: 'look', ui: 'approve', title: 'Which header?', source: { name: 'orchestrator', agent: 'Claude', panelId: 'composer' }, state: 'waiting', createdAt: Date.now(), takesComments: true, talk: [said] };
+  view.transcript!.messages.push({ id: 'user:pane:said', role: 'user', parts: [{ type: 'text', text: wordsLine(card, said).replace(/\p{Cc}+/gu, ' ') }] });
+  useNotifyStore.setState({ snapshot: {
+    settings: DEFAULT_NOTIFY_SETTINGS, items: [card], queue: [card.id], hidden: [], strip: null, stripSurface: null, pausedUntil: null,
+    shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,
+  } });
+  Object.assign(window, { electronAPI: { machines: { read: async (machineId: string, _channel: string, [, path]: string[]) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: path.endsWith('one.png') ? 101 : 102, height: 60 });
+    canvas.getContext('2d')!.fillRect(0, 0, 102, 60);
+    return { machineId, data: { kind: 'image', dataUrl: canvas.toDataURL('image/png') } };
+  } } } });
 }
 const dock = approval ? <SessionApprovalCards sessionId="s1" chatPanelId="composer" /> : undefined;
 // ?dictation=<state>: the composer's mic as the desktop draws it, in one state of a recording; window.qaDictation(state)

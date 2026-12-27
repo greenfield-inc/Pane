@@ -218,3 +218,19 @@ test('a sent picture opens in the viewer, with the others an arrow key away', as
   await expect(position).toBeHidden();
   await expect(pictures(page).nth(3)).toBeFocused();
 });
+
+test('your comment on an approval shows its files as chips, and its pictures open in the viewer', async ({ page }) => {
+  await open(page, 'commented=1');
+  const said = page.getByTestId('pane-approval-said');
+  await expect(said).toContainText('Like these two.');
+  await expect(said).not.toContainText('/home/mara');
+  await expect(said.getByTestId('comment-file')).toHaveText(['one.png', 'brief.pdf', 'two.png']);
+  await said.getByRole('button', { name: 'Open one.png' }).click();
+  const width = () => page.getByTestId('approval-image-shown').evaluate((img: HTMLImageElement) => img.naturalWidth);
+  await expect.poll(width).toBe(101);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(width).toBe(102);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('approval-image-viewer')).toHaveCount(0);
+  await expect(said.getByRole('button', { name: 'Open one.png' })).toBeFocused();
+});

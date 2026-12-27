@@ -19,6 +19,7 @@ import { MachineDocument } from './MachineContext';
 import { ApprovalPageArea } from './ApprovalPageArea';
 import { ApprovalPageFrame } from './ApprovalPageFrame';
 import { ApprovalImageViewer } from './imageViewer/ApprovalImageViewer';
+import { noteSentFiles } from './commentImages';
 import { openImageViewer } from './imageViewer/imageViewerStore';
 import { SUMMARY_TAB_KEY, linkTabKey } from './imageViewer/useApprovalImages';
 import { linkedFileReadsHere } from './machineDoc';
@@ -496,6 +497,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     if (sending || !canSendReply(item, going, typed)) return;
     const answer = pickedAnswer(item, going, typed);
     if (!answer) return;
+    noteSentFiles(attached);
     setSending(true);
     let accepted = false;
     try {
@@ -529,6 +531,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     const command: NotifyCommand | null = submit ? submitCommand(item, going, typed)
       : typed.trim() ? { type: 'comment', id: item.id, text: typed, version: item.version ?? 1 } : null;
     if (!command) return;
+    noteSentFiles(attached);
     setSending(true);
     // The words show in the card at once; the box gets them back if they are refused.
     if (typed.trim() && !submit) {
