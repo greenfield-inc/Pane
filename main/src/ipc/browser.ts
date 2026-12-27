@@ -12,7 +12,8 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, 
 import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { DeviceDriverGate } from '../services/devices/deviceDriverGate';
 import { teammateSecretRefusal, paneSecretKey, type PaneLoginUse } from '../../../shared/types/paneSecrets';
-import { loginUseLog, paneSecretStore, type FillSites } from '../services/paneSecrets';
+import { loginUseLog, type FillSites } from '../services/paneSecrets';
+import { secretsFor, type SecretTab } from '../services/secretUse';
 import { PageDriver, WAIT_DEFAULT_MS, WAIT_MAX_MS, type BrowserPageContents, type FileChooser, type LoginToFill, type PendingDialog, type ScreencastSettings } from '../services/browser/pageDriver';
 import type { BrowserFrame, BrowserFrameAnswer, BrowserInput, BrowserTabView } from '../../../shared/types/browserStream';
 import { showsBlockPage } from '../services/browser/blockPage';
@@ -92,9 +93,9 @@ export interface BrowserHost {
 
 /** Secrets, as browser_fill reads and records them. Main's default is this computer's Pane secrets. */
 export interface BrowserLogins {
-  /** Where it may be filled, or null when no secret of that name is listed. */
-  sites(project: string, name: string): FillSites | null;
-  read(project: string, name: string): Promise<{ value: string } & FillSites>;
+  /** Where the agent in `tab` may fill it, or null when no secret of that name is listed. */
+  sites(project: string, name: string, tab: SecretTab): FillSites | null;
+  read(project: string, name: string, tab: SecretTab): Promise<{ value: string } & FillSites>;
   record(use: PaneLoginUse): Promise<void>;
 }
 
@@ -104,8 +105,8 @@ function places({ sites, anySite }: FillSites): FillSites {
 }
 
 const savedLogins: BrowserLogins = {
-  sites: (project, name) => paneSecretStore().fillSites(project, name),
-  read: (project, name) => paneSecretStore().readLogin(project, name),
+  sites: (project, name, tab) => secretsFor(tab).fillSites(project, name),
+  read: (project, name, tab) => secretsFor(tab).readLogin(project, name),
   record: use => loginUseLog().record(use),
 };
 
@@ -980,10 +981,10 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     const login: LoginToFill = {
       key: paneSecretKey(project, name),
       // Not listed here: read says so, or has a lease that came before its reference.
-      ...places(logins.sites(project, name) ?? await logins.read(project, name)),
+      ...places(logins.sites(project, name, caller) ?? await logins.read(project, name, caller)),
       agent: callerTab.id,
       confirmed: confirmSite === true,
-      read: () => logins.read(project, name),
+      read: () => logins.read(project, name, caller),
       record: async (site) => {
         const use: PaneLoginUse = { project, name, site, agent: agentName(caller.panelId), pane: services.sessionManager.getSession(caller.paneId)?.name ?? caller.paneId, at: new Date().toISOString() };
         await logins.record(use);

@@ -99,6 +99,7 @@ export class SharedCredentialSync {
         }),
         apply: async credentials => {
           await applySharedCredentials(this.configManager, credentials);
+          if (credentials.paneLimitedSecrets) await this.secrets().applyLimitedFromSync(credentials.paneLimitedSecrets);
           if (credentials.paneSecrets) await this.secrets().applyFromSync(credentials.paneSecrets);
           if (credentials.paneSecretReferences) await this.secrets().applyReferencesFromSync(credentials.paneSecretReferences);
           if (credentials.paneLogins) await this.secrets().applyLoginsFromSync(credentials.paneLogins);
@@ -157,7 +158,7 @@ export class SharedCredentialSync {
   /** Changes when any shared key or Pane secret here is set or cleared, or the switch changes; never contains a value. */
   private fingerprint(): string {
     const config = this.configManager.getConfig();
-    return JSON.stringify([config.sharedCredentials ?? {}, config.paneSecrets ?? {}, config.paneSecretReferences ?? {}, config.paneLogins ?? {}, config.paneSecretSites ?? {}, this.switchFingerprint()]);
+    return JSON.stringify([config.sharedCredentials ?? {}, config.paneSecrets ?? {}, config.paneSecretReferences ?? {}, config.paneLogins ?? {}, config.paneSecretSites ?? {}, config.paneLimitedSecrets ?? {}, this.switchFingerprint()]);
   }
 
   private switchFingerprint(): string {

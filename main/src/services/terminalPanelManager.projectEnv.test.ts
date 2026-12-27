@@ -70,7 +70,7 @@ describe('terminal panels and project environment variables', () => {
     managers = [];
     keychain = new FakeKeychain();
     const secrets = memorySecretStore(keychain);
-    projectEnv = new ProjectEnvService(databaseService, () => keychain, () => secrets);
+    projectEnv = new ProjectEnvService(databaseService, () => keychain, () => secrets, () => secrets);
     const configManager = new ConfigManager();
     vi.spyOn(configManager, 'getUsePtyHost').mockReturnValue(true);
     setPaneRuntime({

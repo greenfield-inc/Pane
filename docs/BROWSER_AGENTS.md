@@ -91,7 +91,7 @@ outside its worktree. The Settings switch is the off button.
 
 ## Filling secrets
 
-Any [Pane secret](PANE_SECRETS.md) can go into a page. An agent names it and a field, and Pane puts
+Any [Pane secret](PANE_SECRETS.md) that works in the agent's Session Group can go into a page. An agent names it and a field, and Pane puts
 the value in:
 
 ```sh

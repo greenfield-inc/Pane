@@ -500,7 +500,10 @@ export class NotifyService {
     if (session && !session.orchestrator && !relays && this.settings().enabled) {
       return Promise.resolve({
         unavailable: 'Not shown to the person: in a Pane Session, only the orchestrator asks the person.',
-        next: `Ask the ${session.name} orchestrator instead: run runpane report --state blocked --question "<your question>", then wait for its answer or carry on with anything that doesn't depend on it.`,
+        // A relayed question changes nothing here: only Pane's own card, asked for by the orchestrator, lets the group in.
+        next: question.secretGroup
+          ? `Ask the ${session.name} orchestrator to run runpane secrets request --project ${question.secretGroup.project} --name ${question.secretGroup.name} --title "<text>" --reason "<why>", which asks the person. Reach it with runpane report --state blocked --question "<that command, and why you need it>".`
+          : `Ask the ${session.name} orchestrator instead: run runpane report --state blocked --question "<your question>", then wait for its answer or carry on with anything that doesn't depend on it.`,
       });
     }
     return this.queue.ask({
@@ -602,7 +605,7 @@ export class NotifyService {
     const target = this.queue.remoteTarget(command.id);
     if (target) {
       // The other machine sees this one as the sender, so a teammate's answer to a secret card stops here.
-      if (teammate && target.ui === 'secret') throw teammateSecretRefusal(teammate, 'answer a secret card');
+      if (teammate && target.ownerOnly) throw teammateSecretRefusal(teammate, 'answer a secret card');
       if (!target.online) throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `${target.machine} is offline, so this item can't change. Nothing was sent.`, `Try again when ${target.machine} is back.`);
       await this.deps.sendToMachine(target.machineId, { ...command, id: target.id });
       return;
