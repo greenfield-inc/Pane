@@ -19,7 +19,8 @@ import { ApprovalPageFrame, pageSafetyWords } from './ApprovalPageFrame';
 import { ApprovalImageViewer } from './imageViewer/ApprovalImageViewer';
 import { openImageViewer } from './imageViewer/imageViewerStore';
 import { SUMMARY_TAB_KEY, linkTabKey } from './imageViewer/useApprovalImages';
-import { linkedFileReadsHere } from './machineDoc';
+import { DownloadButton } from '../documents/DownloadButton';
+import { downloadApprovalFile, linkedFileReadsHere } from './machineDoc';
 import { ItemCloseForm, NotifyCard } from '../notify/NotifyCard';
 import { relayReadOnlyLine } from './approvalGroups';
 import { relativeAge } from '../notify/notifyFormat';
@@ -225,6 +226,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
   // ⌘F searches what the column shows; on the Approvals screen, the screen searches it with its list.
   useSurfaceFind(approvalFindId(surface), rootRef, surface !== 'approvals');
   const expanded = useIsExpanded(expandId ?? '');
+  const file = tab?.kind === 'link' && 'path' in tab.link ? tab.link.path : undefined;
   const expandedBar = expanded && <FindBar panelId={approvalFindId(surface)} />;
   // A card opened here (from a chat's card, the list, the pager) is what ⌘F searches next.
   useEffect(() => { noteFindInteraction(approvalFindId(surface)); }, [surface, itemId]);
@@ -253,7 +255,10 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
         dots={pager.map((id) => dotTone(byId.get(id), id === itemId))}
         chip={cardChip(item)}
       />
-      <TabBar tabs={tabs} active={tab?.key ?? 'qa'} focused={focused} onPick={(key) => setTab(surface, itemId, key)} menuFor={menuFor} trailing={expandId && <ExpandButton id={expandId} className="mr-2 self-center" />} />
+      <TabBar tabs={tabs} active={tab?.key ?? 'qa'} focused={focused} onPick={(key) => setTab(surface, itemId, key)} menuFor={menuFor} trailing={expandId && <>
+        {file && <DownloadButton path={file} read={() => downloadApprovalFile(item, file)} />}
+        <ExpandButton id={expandId} className="mr-2 self-center" />
+      </>} />
       {sentBefore && <SentBefore item={sentBefore} left={left} onUndo={() => { runNotify({ type: 'undo', id: sentBefore.id }); select(sentBefore.id); }} />}
       <ApprovalCardMotion surface={surface} itemId={itemId} order={pager} className="relative min-h-0 flex-1 overflow-hidden">
         {/* Expanded, a page covers the column and makes it inert: its bar shows inside the page instead. */}

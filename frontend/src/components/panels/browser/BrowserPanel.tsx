@@ -1,3 +1,4 @@
+import { BrowserDownload } from '../../documents/DownloadButton';
 import React, { useState, useRef, useEffect, useCallback, useMemo, useReducer } from 'react';
 import { ArrowLeft, ArrowRight, RotateCw, Loader2, ChevronDown, Copy, Check, FileCode, ExternalLink, Radio } from 'lucide-react';
 import type { ToolPanel, BrowserPanelState } from '../../../../../shared/types/panels';
@@ -851,6 +852,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             View live
           </button>
         )}
+        <BrowserDownload panelId={panel.id} url={shownUrl} />
         <button
           type="button"
           onClick={handleCopyUrl}
