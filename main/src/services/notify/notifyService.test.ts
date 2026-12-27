@@ -197,7 +197,7 @@ describe('NotifyService in the background', () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
     const navigated = vi.fn();
     // The main window, with only what navigating uses.
-    const window: BrowserWindow = Object.assign(Object.create(BrowserWindow.prototype), { isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => {}, focus: () => {}, webContents: { send: navigated } });
+    const window: BrowserWindow = Object.assign(Object.create(BrowserWindow.prototype), { isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => {}, showInactive: () => {}, focus: () => {}, webContents: { send: navigated } });
     class FakeConfigManager extends EventEmitter {
       getConfig(): AppConfig { return { machineId: 'mini' }; }
     }
@@ -262,7 +262,7 @@ describe('NotifyService links in a card', () => {
     const navigated = vi.fn();
     const opened = vi.fn(async () => undefined);
     // The main window, with only what navigating uses.
-    const window: BrowserWindow = Object.assign(Object.create(BrowserWindow.prototype), { isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => {}, focus: () => {}, webContents: { send: navigated } });
+    const window: BrowserWindow = Object.assign(Object.create(BrowserWindow.prototype), { isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => {}, showInactive: () => {}, focus: () => {}, webContents: { send: navigated } });
     class FakeConfigManager extends EventEmitter {
       getConfig(): AppConfig { return { machineId: 'mini' }; }
     }

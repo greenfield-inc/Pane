@@ -625,12 +625,15 @@ waiting for its tab, for up to 7 days. Reopening a card takes back a `closed:`
 line its tab hasn't got yet. An answer reaches its asker whether or not its
 call is still open: an open call returns it, and otherwise Pane types `answer:
 Q-n → <answer> (by you)` into the asking tab once, when its agent is idle at
-its prompt and in the terminal's foreground process group. A wrapper and the
-agent it started share that group, so an agent-farm worker (`node
-telemetry.mjs` running `claude`) qualifies. A shell, a nested shell, `ssh` or a
-REPL there keeps the answer owed, and the card reads "not delivered to <tab>
-yet" until it goes. Where Pane can't see what runs in the tab (Windows, WSL and
-the PTY host), or the tab closed, the answer is never typed: the card reads
+its prompt. Pane checks that the agent belongs to the terminal's foreground
+process group. A wrapper and the agent it started share that group, so an
+agent-farm worker qualifies. A shell, `ssh` or a REPL in the foreground keeps
+the answer owed. Where the foreground is unavailable (Windows, WSL and the
+PTY host), Pane looks for the identified agent's input box and checks again
+before writing. For Codex, Pane also needs a recognizable model or context
+footer. While the agent is busy or starting, the card reads
+"not delivered to <tab> yet". If the tab closed or shows a shell prompt
+instead of an agent, the card reads
 "not delivered to <tab>: <why>" with Copy answer, and `runpane inbox` lists it
 as `undelivered`. A `closed:` or `correction:` line for such a tab is dropped,
 and nothing says so: tell the agent yourself. The orchestrator passes on an

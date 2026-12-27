@@ -431,11 +431,7 @@ function idleSeconds(): number {
   }
 }
 
-/**
- * Whether Pane may type an owed answer into a terminal tab: only at a live agent's prompt, with an
- * agent in the terminal's foreground process group (D-5). Typed at a shell, a nested shell, `ssh`
- * or a REPL, `$(…)` in an answer would run (QA N1).
- */
+/** Where the foreground is readable, only an idle agent in that process group takes an answer. */
 export function tabTakesText(status: AgentState | undefined, agentInForeground: boolean): boolean {
   return status === 'idle' && agentInForeground;
 }
@@ -467,17 +463,17 @@ const TURN_START_MS = 10_000;
  * and before each Enter (submitOnlyToAgent). With it, a chat send the agent
  * refuses at once is `busy` too.
  *
- * `foregroundUnread` also types where Pane can't see what runs in the tab; only a caller that checked the tab
- * some other way passes it. There, text the agent wasn't seen to take is `unconfirmed`, and must not be typed
- * again: it may be in a shell, or already taken.
+ * Replies and triggers defer to their own readiness checks when the foreground is unreadable.
+ * On their second pass they verify acceptance so they never retry an unconfirmed write.
  */
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options?: { wanted?: () => boolean }): Promise<TabTypeOutcome>;
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options: { wanted: () => boolean; foregroundUnread: true }): Promise<TabTypeOutcome | 'unconfirmed'>;
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted, foregroundUnread = false }: { wanted?: () => boolean; foregroundUnread?: boolean } = {}): Promise<TabTypeOutcome | 'unconfirmed'> {
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options?: { wanted?: () => boolean; foregroundUnread?: 'defer' }): Promise<TabTypeOutcome>;
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options: { wanted: () => boolean; foregroundUnread: 'verify' }): Promise<TabTypeOutcome | 'unconfirmed'>;
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted, foregroundUnread }: { wanted?: () => boolean; foregroundUnread?: 'defer' | 'verify' } = {}): Promise<TabTypeOutcome | 'unconfirmed'> {
   const panel = panelManager.getPanel(panelId);
   // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
   if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
   let alreadyWorking = false;
+  let checkInputBox = false;
   if (panel.type === 'chat') {
     if (getChatTabManager().isRemovedAutopilotTab(panelId)) return 'gone';
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
@@ -488,25 +484,31 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     const status = alreadyWorking && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : reported;
     if (status !== 'idle') return 'busy';
     const agentInForeground = await terminalPanelManager.readForegroundAgent(panelId);
-    // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it types no answer or reply (F-7).
-    if (agentInForeground === undefined && !foregroundUnread) return 'unsupported';
-    if (!tabTakesText(status, agentInForeground ?? true)) return 'busy';
+    if (agentInForeground === undefined) {
+      if (foregroundUnread === 'defer') return 'unsupported';
+      const box = terminalPanelManager.readAgentInputBox(panelId);
+      if (box === 'none') return 'unsupported';
+      if (box === 'waiting') return 'busy';
+      checkInputBox = true;
+    } else if (!tabTakesText(status, agentInForeground)) return 'busy';
     // The Session waker checks its own staged text. Other messages need an empty prompt.
     if (alreadyWorking && !wanted && composerFor(panelId, undefined) !== 'empty') return 'busy';
   }
   try {
-    const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true, ...(panel.type === 'chat' && { operationId: paneSendId(randomUUID()) }) }]);
+    const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true, agentOnly: checkInputBox, ...(panel.type === 'chat' && { operationId: paneSendId(randomUUID()) }) }]);
     if (wanted?.() === false) return 'busy';
     // Text an earlier try left in the input box, as when a question opened, is sent from there and never typed twice.
     const left = !wanted && panel.type !== 'chat' && composerFor(panelId, text) === 'holds';
     // A long text shows there only as the agent's paste marker, which can be an earlier try or the person's own paste: it is theirs to send.
     if (!wanted && !left && panel.type !== 'chat' && composerFor(panelId, text, true) === 'holds') return 'busy';
-    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, left ? () => true : wanted)),
+    // Without a foreground reading, require the composer to echo this message before Enter.
+    const stillWanted = wanted ?? (left || checkInputBox ? () => true : undefined);
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, stillWanted)),
       boundary.object({
         ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string),
         inputBytes: boundary.optional(boundary.number), verifiedSubmitted: boundary.optional(boundary.boolean),
       }));
-    if (foregroundUnread && result?.inputBytes) {
+    if (foregroundUnread === 'verify' && result?.inputBytes) {
       // Without Enter, or with background work already showing, an agent seen working says nothing about this text.
       const took = result.verifiedSubmitted || (result.ok !== false && !alreadyWorking && await startsTurn(panelId));
       return took ? 'delivered' : 'unconfirmed';
@@ -516,7 +518,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
   } catch (error) {
     // Not started yet, say: the next time it's at its prompt, or the next sweep, tries again.
     console.warn(`[Notify] Couldn't type into tab ${panelId} yet:`, error);
-    return foregroundUnread ? 'unconfirmed' : 'busy';
+    return foregroundUnread === 'verify' ? 'unconfirmed' : 'busy';
   }
 }
 

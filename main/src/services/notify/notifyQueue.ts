@@ -275,7 +275,7 @@ export interface NotifyQueueEnvironment {
   workerQuestionGone?: (inboxId: string) => void;
   /**
    * Types into a tab when an agent is at its prompt. `busy`: try again later. `gone`: the tab is no
-   * more. `unsupported`: Pane can't see what runs in that terminal (Windows, WSL, the PTY host).
+   * more. `unsupported`: no agent's input box shows in a terminal whose foreground Pane can't read (Windows, WSL, the PTY host).
    * `outdated`: the tab is on another machine whose Pane is too old to type into it.
    * `cardKey` names the card's version (`versionKey`) and, for a reply's line, that reply.
    */
