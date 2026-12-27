@@ -567,8 +567,8 @@ test('In groups stays open or folded as it was left', async ({ page }) => {
 test('several selected Sessions move together, and Undo returns them all', async ({ page }) => {
   await openGroups(page, GROUPS, 0, { machineConnections: { machines: MACHINES, reads: { local: lists(SIX.slice(0, 5)), travel: lists(SIX.slice(5)) } } });
   const row = (name: string) => page.getByTestId('all-machines-session-row').filter({ hasText: name });
-  await row('Tax rounding').click({ modifiers: ['Meta'] });
-  await row('Release notes').click({ modifiers: ['Meta'] });
+  await row('Tax rounding').click({ modifiers: ['ControlOrMeta'] });
+  await row('Release notes').click({ modifiers: ['ControlOrMeta'] });
   await row('Tax rounding').dragTo(platformTile(page));
   await expect(moveNote(page)).toContainText('Moved 2 Sessions to Platform');
   await expect(row('Release notes')).toHaveCount(0);
