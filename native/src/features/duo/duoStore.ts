@@ -73,4 +73,7 @@ export interface SessionThumbs {
   openTabs: (() => void) | null;
 }
 
+/** The tab open on the right of another one, for its Full screen thumb button; null with none, or a Session's view there. */
+export const useRightTab = create<{ shown: { expanded: boolean; toggleFull(): void } | null }>(() => ({ shown: null }));
+
 export const useSessionThumbs = create<{ shown: SessionThumbs | null }>(() => ({ shown: null }));
