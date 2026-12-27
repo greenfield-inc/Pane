@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildSync } from 'esbuild';
@@ -17,14 +18,14 @@ it.skipIf(process.platform === 'win32')('leaves other systems alone', () => {
 });
 
 describe.runIf(process.platform === 'win32')('Windows job lifetime', () => {
-  const cleanup: Array<() => void> = [];
-  afterEach(() => { for (const stop of cleanup.splice(0).reverse()) stop(); });
+  const cleanup: Array<() => void | Promise<void>> = [];
+  afterEach(async () => { for (const stop of cleanup.splice(0).reverse()) await stop(); });
 
   // cmd -> node -> detached node. The last process has no console or pipes
   // tying it to the terminal, so hanging up ConPTY alone cannot end it.
   function tree() {
     const cwd = mkdtempSync(join(tmpdir(), 'pane-job-'));
-    cleanup.push(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5 }));
+    cleanup.push(() => rm(cwd, { recursive: true, force: true, maxRetries: 5 }));
     writeFileSync(join(cwd, 'tree.cjs'), `
       const child = require('node:child_process').spawn(process.execPath,
         ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'ignore' });
@@ -44,10 +45,13 @@ describe.runIf(process.platform === 'win32')('Windows job lifetime', () => {
         expect(ids.every(isProcessAlive)).toBe(true);
         return ids;
       }, 10_000);
-      cleanup.push(() => {
-        for (const pid of pids) {
+      cleanup.push(async () => {
+        const remaining = pids.filter(isProcessAlive);
+        for (const pid of remaining) {
           try { process.kill(pid); } catch { /* gone */ }
         }
+        // TerminateProcess returns before Windows releases the working directory.
+        await waitForProcessesToExit(remaining, 3_000);
       });
       return pids;
     };
