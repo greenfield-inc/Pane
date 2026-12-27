@@ -167,6 +167,9 @@ function RepeatsItem({ session, place, trigger, now, onError }: ItemProps) {
       <Heading failed={failed} agent={trigger.setBy?.by === 'agent'}>{failed ? 'Repeats · did not run' : 'Repeats'}</Heading>
       <button type="button" onClick={() => open(false)} className="mt-1 block max-w-full truncate text-left text-[14px] font-semibold text-text-primary hover:underline">{trigger.name}</button>
       <p className="text-[13px] text-text-tertiary">{trigger.scheduleText}</p>
+      <p className="mt-1 text-[12px] text-text-tertiary">
+        An already running agent stays on between runs. If the trigger wakes a paused agent, Pane pauses it again when idle unless you open the Session.
+      </p>
       {failed && <p className="mt-1.5 text-[13px] text-text-primary">{sessionWhenExact(Date.parse(trigger.runs[0].at), now)}: {trigger.runs[0].detail}</p>}
       <TriggerNext trigger={trigger} now={now} className="mt-1.5 text-[13px]" />
       <p className="mt-1.5 line-clamp-2 whitespace-pre-wrap text-[13px] text-text-secondary">“{trigger.prompt}”</p>

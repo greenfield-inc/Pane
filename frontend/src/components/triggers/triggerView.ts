@@ -114,9 +114,12 @@ export function scheduledTriggers(session: Pick<OrchestrationSessionSummary, 'tr
 export function archivePausesText(triggers: readonly SessionTrigger[]): string {
   if (triggers.length === 0) return '';
   const names = nameList(triggers.map(trigger => `“${trigger.name}”`));
-  return triggers.length === 1
+  const warning = triggers.length === 1
     ? `Its trigger ${names} will be paused, and stays paused if you restore the Session later.`
     : `Its triggers ${names} will be paused, and stay paused if you restore the Session later.`;
+  return triggers.some(trigger => trigger.cron && trigger.enabled)
+    ? `${warning} To keep repeating triggers running, use the bolt next to Sessions to hide them instead.`
+    : warning;
 }
 
 /** "api-fix, web-fix and docs", or the first three and how many more. */

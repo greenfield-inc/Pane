@@ -10,6 +10,20 @@ function session(id: string, extra: Partial<OrchestrationSessionRecord> = {}): O
 const ids = (list: readonly OrchestrationSessionRecord[]) => list.map(item => item.id);
 
 describe('visibleOrchestrationSessions', () => {
+  it('hides healthy repeating Sessions on request, keeping pins, failures and one-time reminders visible', () => {
+    const at = '2026-12-16T09:00:00Z';
+    const trigger = { id: 't', name: 'Daily', prompt: 'Check', enabled: true, cron: '0 9 * * *', countedTo: at, runs: [] };
+    const sessions = [
+      session('daily', { triggers: [trigger] }),
+      session('pinned', { triggers: [trigger], isPinned: true }),
+      session('failed', { triggers: [{ ...trigger, runs: [{ at, status: 'failed', detail: 'Agent stopped' }] }] }),
+      session('once', { triggers: [{ ...trigger, cron: undefined, at }] }),
+      session('manual'),
+    ];
+    expect(ids(visibleOrchestrationSessions(sessions, { hideRepeating: true }))).toEqual(['pinned', 'failed', 'once', 'manual']);
+    expect(visibleOrchestrationSessions(sessions, {})).toEqual(sessions);
+  });
+
   it('lists a Session that still carries a to-do\'s number (an older computer sends it), once, in its place', () => {
     const sessions = [session('first'), session('was-todo', { todoNumber: 26 }), session('last')];
     expect(ids(visibleOrchestrationSessions(sessions, {}))).toEqual(['first', 'was-todo', 'last']);
