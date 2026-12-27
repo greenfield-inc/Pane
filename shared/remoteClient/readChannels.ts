@@ -150,12 +150,16 @@ export const REMOTE_READ_CHANNELS = new Set([
 ]);
 
 
+/** A computer tells another whether its person is there, so phone alerts wait. The host's HTTP server answers it (`httpApiServer.ts`). */
+export const PERSON_ACTIVE_CHANNEL = 'presence:active';
+
 /**
  * Writes sent once, with no request id, and never resent after a drop; the person acts again.
  * A click or key on a streamed browser page could land minutes late on a page that changed. A
  * command could run twice: a host that restarted has forgotten the request ids it already served.
+ * "The person is active" would be out of date.
  */
-export const REMOTE_SEND_ONCE_CHANNELS = new Set(['browser:input', 'browser:driver', 'runpane:panels:run', 'runpane:panels:run-again']);
+export const REMOTE_SEND_ONCE_CHANNELS = new Set(['browser:input', 'browser:driver', 'runpane:panels:run', 'runpane:panels:run-again', PERSON_ACTIVE_CHANNEL]);
 
 /** Mutations the host de-duplicates by the operation ID they carry, so a retry cannot apply twice. */
 export const REMOTE_DEDUPLICATED_CHANNELS = new Set(['agent-chat:send', 'chat-tab:send']);

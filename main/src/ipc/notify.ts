@@ -416,8 +416,8 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
   approvalImport?: JsonStoreImportOutcome;
 };
 
-/** Seconds since this computer was used (D-144); QA's profiles on one Mac read theirs from a file (J33). */
-function idleSeconds(): number {
+/** Seconds since this computer was used (D-144), or `unknown` when the OS won't say; QA's profiles on one Mac read theirs from a file (J33). */
+export function idleSeconds(unknown = 0): number {
   const testFile = process.env.PANE_TEST_IDLE_SECONDS_FILE;
   if (testFile) {
     const seconds = Number(fs.readFileSync(testFile, 'utf8'));
@@ -426,8 +426,8 @@ function idleSeconds(): number {
   try {
     return powerMonitor.getSystemIdleState(1) === 'locked' ? Infinity : powerMonitor.getSystemIdleTime();
   } catch {
-    // Before the app is ready, or where the OS won't say: don't silence anything.
-    return 0;
+    // Before the app is ready, or where the OS won't say: 0 silences no card.
+    return unknown;
   }
 }
 

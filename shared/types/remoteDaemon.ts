@@ -265,6 +265,8 @@ export interface RemoteMobilePushRegistration {
   hostProfileId: string;
   needsInputEnabled: boolean;
   completedEnabled: boolean;
+  /** False: alert this phone even while the person is at a computer ("Only when I'm away from my computer" is off). */
+  onlyWhenAway?: false;
   /** The app build draws Notify's answer buttons from a data-only Android message (Pane app 1.1+). */
   notifyButtons?: boolean;
   /** The phone has a Pane widget placed, or Pane on its Apple Watch, so it is told, silently, when this computer's agents change state. */
@@ -286,6 +288,8 @@ export interface RemoteMobilePushSettings {
   attentionSequence: number;
   /** Last observed agent state per panel, retained across daemon restarts. */
   panelStates: Record<string, 'blocked' | 'working' | 'idle' | 'unknown'>;
+  /** Tabs that finished while the person was active, waiting for them to leave: panel id to Pane id. */
+  heldFinished?: Record<string, string>;
 }
 
 export interface RemoteMobilePushStatus {
@@ -296,6 +300,8 @@ export interface RemoteMobilePushStatus {
   message: string;
   needsInputEnabled?: boolean;
   completedEnabled?: boolean;
+  /** Absent from a computer too old to hold alerts while the person is active. */
+  onlyWhenAway?: boolean;
 }
 
 export interface RemoteDaemonClientSettings {
@@ -925,6 +931,7 @@ function normalizeRemoteMobilePushSettings(value: JsonValue | undefined): Remote
     };
     const revokedAt = readOptionalString(raw.revokedAt);
     if (revokedAt) normalized.revokedAt = revokedAt;
+    if (raw.onlyWhenAway === false) normalized.onlyWhenAway = false;
     if (raw.notifyButtons === true) normalized.notifyButtons = true;
     if (raw.widgets === true) normalized.widgets = true;
     if (raw.apnsEnvironment === 'sandbox' || raw.apnsEnvironment === 'production') normalized.apnsEnvironment = raw.apnsEnvironment;
@@ -940,7 +947,8 @@ function normalizeRemoteMobilePushSettings(value: JsonValue | undefined): Remote
     const decoded = decodeOptionalBoundary(state, boundary.enumeration('blocked', 'working', 'idle', 'unknown'));
     return decoded ? [[panelId, decoded]] : [];
   }));
-  return { registrations, attentionSequence, panelStates };
+  const heldFinished = decodeOptionalBoundary(settings.heldFinished, boundary.record(boundary.string));
+  return { registrations, attentionSequence, panelStates, ...(heldFinished && { heldFinished }) };
 }
 
 function normalizeRemoteDaemonHostAccess(value: JsonValue | undefined): RemoteDaemonHostAccess | undefined {

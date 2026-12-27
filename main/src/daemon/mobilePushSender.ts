@@ -18,6 +18,7 @@ import type { ApnsCredentialConfig } from '../../../shared/types/sharedCredentia
 import type { NotifyItem } from '../../../shared/types/notify';
 import { isProgramStatusReason } from '../../../shared/utils/agentStatus';
 import { compactText } from '../../../shared/approvalCompact';
+import type { PersonPresence } from './personPresence';
 
 interface MobilePushConfigManager {
   getConfig(): { remoteDaemon?: RemoteDaemonConfig; apns?: ApnsCredentialConfig };
@@ -31,6 +32,7 @@ export interface MobilePushRegistrationRequest {
   hostProfileId: string;
   needsInputEnabled?: boolean;
   completedEnabled?: boolean;
+  onlyWhenAway?: boolean;
   /** The app build draws Notify's answer buttons itself from a data-only Android message. */
   notifyButtons?: boolean;
   /** The phone has a Pane widget placed, or Pane on its Apple Watch. Sent on every registration, so the nudges stop when the phone registers again (it does when Pane is next opened) after its last widget is removed. */
@@ -87,6 +89,10 @@ export const PROGRAM_ALERT_COOLDOWN_MS = 60_000;
  * background pushes an hour and drops the excess. An alert wakes the app too and counts as one.
  */
 export const WIDGET_NUDGE_MS = 20 * 60_000;
+/** When held alerts that could not be sent are tried again, while the person is still away. */
+export const HELD_RETRY_MS = [30_000, 60_000, 120_000];
+/** How many of the held alerts the one alert for them names. */
+const HELD_ALERT_LINES = 3;
 const PROVIDER_TIMEOUT_MS = 15_000;
 /** Apple refuses a key that signs new tokens more than once per 20 minutes, and any token over an hour old. */
 const APNS_JWT_TTL_MS = 50 * 60_000;
@@ -122,7 +128,30 @@ export interface MobileAlertSubject {
 
 export interface MobilePushSenderOptions {
   resolveSubject?: (paneId: string) => MobileAlertSubject;
+  /** Whether the person is at one of their devices. Without it, every alert goes at once. */
+  presence?: Pick<PersonPresence, 'isActive' | 'onAway'>;
+  /** Whether a tab still exists in a Pane that isn't archived. */
+  tabAlive?: (paneId: string, panelId: string) => boolean;
 }
+
+/** A Notify question that started or stopped waiting. */
+export interface QuestionEvent {
+  item: NotifyItem;
+  open: boolean;
+  /** The question as it is now; undefined once it no longer needs the person. */
+  current?: () => NotifyItem | undefined;
+  /** Its alert went out, or there is no phone to send it to. */
+  sent?: () => void;
+}
+
+/** An alert waiting for the person to go away, and the phones that already have it (their switch is off). */
+type HeldAlert = { done: Set<string> } & (
+  | { kind: 'question'; question: QuestionEvent }
+  | { kind: AttentionKind; event: PanelAgentStatusEvent }
+);
+
+/** An alert's words and where a tap on it goes. */
+interface PlainAlert { routing: JsonObject; title: string; body: string; collapseId: string; threadId: string; }
 
 /**
  * Host-owned sender. Its credentials are read only from operator environment
@@ -152,12 +181,24 @@ export class MobilePushSender {
   /** Fires when the first waiting phone's quiet time ends. */
   private nudgeTimer: ReturnType<typeof setTimeout> | null = null;
   private nudgeSequence = 0;
+  /** Alerts held while the person is active, oldest first, by `notify:<question id>` or `tab:<panel id>`. */
+  private readonly held = new Map<string, HeldAlert>();
+  private heldRetry: ReturnType<typeof setTimeout> | undefined;
+  /** Tabs' own prompts that wait as questions, by question id: such an alert, with buttons, stands for "is blocked". */
+  private readonly prompts = new Map<string, QuestionEvent>();
 
   constructor(
     private readonly configManager: MobilePushConfigManager,
     private readonly transport: MobilePushTransport = createProviderTransport(),
     private readonly options: MobilePushSenderOptions = {},
-  ) {}
+  ) {
+    if (!options.presence) return;
+    // Approvals and blocked tabs come back by themselves after a restart; a finished turn is only known from here.
+    for (const [panelId, sessionId] of Object.entries(this.config().host.mobilePush.heldFinished ?? {})) {
+      this.held.set(tabKey(panelId), { kind: 'completed', event: { sessionId, panelId, state: 'idle', reason: null }, done: new Set() });
+    }
+    options.presence.onAway(() => this.startSendingHeld(0));
+  }
 
   getStatus(clientId: string, platform: RemoteMobilePlatform, installationId: string): RemoteMobilePushStatus {
     const registration = this.config().host.mobilePush.registrations.find(item => (
@@ -167,6 +208,7 @@ export class MobilePushSender {
     if (registration) {
       status.needsInputEnabled = registration.needsInputEnabled;
       status.completedEnabled = registration.completedEnabled;
+      status.onlyWhenAway = registration.onlyWhenAway !== false;
       // Alerts through the relay wait for the phone to hand back its grant (relay/PROTOCOL.md, Alerts).
       if (!registration.relayGrant && relayFor(platform, this.configManager.getConfig().apns)) {
         status.code = 'PUSH_AWAITING_PHONE';
@@ -200,6 +242,7 @@ export class MobilePushSender {
       completedEnabled: request.completedEnabled ?? previous?.completedEnabled ?? true,
       createdAt: previous?.createdAt ?? now, updatedAt: now, recentEventIds: previous?.recentEventIds ?? [],
     };
+    if ((request.onlyWhenAway ?? previous?.onlyWhenAway) === false) registration.onlyWhenAway = false;
     if (request.notifyButtons) registration.notifyButtons = true;
     if (request.widgets) registration.widgets = true;
     if (previous?.apnsEnvironment) registration.apnsEnvironment = previous.apnsEnvironment;
@@ -278,6 +321,16 @@ export class MobilePushSender {
     this.finishTimers.delete(panelId);
     this.unreportedWork.delete(panelId);
     this.armed.add(panelId);
+    this.seen(event => event.panelId === panelId);
+  }
+
+  /** The person opened these tabs, so a finish held for them needs no alert. A blocked tab still does. */
+  seen(isSeen: (event: PanelAgentStatusEvent) => boolean): void {
+    let dropped = false;
+    for (const [key, alert] of this.held) {
+      if (alert.kind === 'completed' && isSeen(alert.event)) dropped = this.held.delete(key);
+    }
+    if (dropped) void this.mutate(() => this.saveHeldFinished()).catch(() => undefined);
   }
 
   /** Terminal input a person typed. Enter submits; ESC CR is a newline inside a pasted prompt. */
@@ -291,7 +344,7 @@ export class MobilePushSender {
     // whose program's blocked report ended unreported still records that the
     // tab moved on, so its next blocked report alerts.
     if (!event.agentType && !isProgramStatusReason(event.reason)) {
-      if (event.state === 'blocked' || this.config().host.mobilePush.panelStates[event.panelId] !== 'blocked') return Promise.resolve();
+      if (event.state === 'blocked' || (!this.held.has(tabKey(event.panelId)) && this.config().host.mobilePush.panelStates[event.panelId] !== 'blocked')) return Promise.resolve();
       return this.mutate(() => this.processStatus(event));
     }
     this.scheduleFinished(event);
@@ -331,15 +384,21 @@ export class MobilePushSender {
    * asked, subhead; D-28) with its button words; when it stops, a silent update lets the app remove
    * that alert.
    */
-  observeQuestion(event: { item: NotifyItem; open: boolean }): Promise<void> {
+  observeQuestion(event: QuestionEvent): Promise<void> {
     if (event.item.ui === 'info') return Promise.resolve();
-    return this.mutate(() => this.processQuestion(event.item, event.open));
+    return this.mutate(() => this.processQuestion(event));
   }
 
-  private async processQuestion(item: NotifyItem, open: boolean): Promise<void> {
+  private async processQuestion(event: QuestionEvent): Promise<void> {
+    const { item, open } = event;
     const config = this.config();
+    if (!open) this.prompts.delete(item.id);
+    else if (item.agentPrompt) this.prompts.set(item.id, event);
     if (!hasLiveRegistration(config)) {
-      if (open) console.log('[Pane mobile push] No phone is registered for alerts on this computer', { kind: 'question' });
+      if (open) {
+        console.log('[Pane mobile push] No phone is registered for alerts on this computer', { kind: 'question' });
+        event.sent?.();
+      }
       return;
     }
     const previous = this.questionRounds.get(item.id) ?? { round: 0, open: false };
@@ -348,9 +407,21 @@ export class MobilePushSender {
     this.questionRounds.set(item.id, { round, open });
     const eventId = `notify:${item.id}:${open ? `ask:${round}` : 'clear'}`;
     const woken = new Set<string>();
+    const key = `notify:${item.id}`;
+    const unsent = open ? undefined : this.held.get(key);
+    this.held.delete(key);
+    const done = new Set<string>();
+    let holds = false;
     for (const registration of config.host.mobilePush.registrations) {
       if (!isLive(config, registration) || !registration.needsInputEnabled) continue;
       if (registration.recentEventIds.includes(eventId)) continue;
+      if (open && this.holdsFor(registration)) {
+        holds = true;
+        continue;
+      }
+      // Still held for this phone: there is no alert to take back.
+      if (unsent && !unsent.done.has(registration.id)) continue;
+      done.add(registration.id);
       // An Android build that can't draw buttons can't remove its alert either; the system one stays.
       if (!open && registration.platform === 'android' && !registration.notifyButtons) continue;
       try {
@@ -363,7 +434,108 @@ export class MobilePushSender {
         await this.deliveryFailed(registration, open ? 'question' : 'question-clear', error instanceof ProviderDeliveryError ? error : null);
       }
     }
+    if (holds) this.held.set(key, { kind: 'question', question: event, done });
+    else if (open) event.sent?.();
     await this.widgetsChanged(woken);
+  }
+
+  /** Whether this phone's alerts wait now: the person is active, and its "Only when I'm away" switch is on. */
+  private holdsFor(registration: RemoteMobilePushRegistration): boolean {
+    return registration.onlyWhenAway !== false && (this.options.presence?.isActive() ?? false);
+  }
+
+  private startSendingHeld(tries: number): void {
+    clearTimeout(this.heldRetry);
+    void this.mutate(() => this.sendHeld(tries)).catch(() => console.warn('[Pane mobile push] Could not send the held alerts'));
+  }
+
+  /** The person went away: each phone gets what still needs them, as one alert however many there are. */
+  private async sendHeld(tries: number): Promise<void> {
+    if (this.options.presence?.isActive()) return;
+    for (const [key, alert] of this.held) if (!this.stillNeeded(alert)) this.held.delete(key);
+    const due = [...this.held];
+    const failed = new Set<HeldAlert>();
+    const woken = new Set<string>();
+    for (const registration of this.config().host.mobilePush.registrations) {
+      if (!isLive(this.config(), registration)) continue;
+      const alerts = due.map(([, alert]) => alert)
+        .filter(alert => !alert.done.has(registration.id) && (alert.kind === 'completed' ? registration.completedEnabled : registration.needsInputEnabled));
+      if (alerts.length === 0) continue;
+      this.askForGrant(registration);
+      try {
+        await this.deliverHeld(registration, alerts);
+        for (const alert of alerts) alert.done.add(registration.id);
+        if (registration.platform === 'ios') woken.add(registration.id);
+        console.log('[Pane mobile push] Delivered', { platform: registration.platform, kind: 'held', count: alerts.length });
+      } catch (error) {
+        // They stay held, and are tried again below, then the next time the person leaves.
+        for (const alert of alerts) failed.add(alert);
+        await this.deliveryFailed(registration, 'held', error instanceof ProviderDeliveryError ? error : null);
+      }
+    }
+    for (const [key, alert] of due) {
+      if (failed.has(alert) || this.held.get(key) !== alert) continue;
+      this.held.delete(key);
+      if (alert.kind === 'question') alert.question.sent?.();
+      else if (alert.kind === 'needs-input') await this.save(withPanelState(this.config(), alert.event));
+    }
+    if (failed.size > 0 && tries < HELD_RETRY_MS.length) {
+      this.heldRetry = setTimeout(() => this.startSendingHeld(tries + 1), HELD_RETRY_MS[tries]);
+      this.heldRetry.unref?.();
+    }
+    await this.saveHeldFinished();
+    if (woken.size > 0) await this.widgetsChanged(woken);
+  }
+
+  private asksAsQuestion(panelId: string): boolean {
+    return [...this.prompts.values()].some(({ item, current }) => item.source.panelId === panelId && (!current || current() !== undefined));
+  }
+
+  private stillNeeded(alert: HeldAlert): boolean {
+    if (alert.kind === 'question') return !alert.question.current || alert.question.current() !== undefined;
+    const { sessionId, panelId } = alert.event;
+    if (this.options.tabAlive?.(sessionId, panelId) === false) return false;
+    return alert.kind === 'completed' || !this.asksAsQuestion(panelId);
+  }
+
+  private async deliverHeld(registration: RemoteMobilePushRegistration, alerts: HeldAlert[]): Promise<void> {
+    const [only] = alerts;
+    if (alerts.length === 1 && only.kind === 'question') {
+      const item = only.question.current?.() ?? only.question.item;
+      const eventId = `notify:${item.id}:ask:${this.questionRounds.get(item.id)?.round ?? 1}`;
+      await this.deliverQuestion(registration, eventId, item, true);
+      await this.markDelivered(registration.id, eventId);
+      return;
+    }
+    const sequence = await this.nextSequence();
+    if (alerts.length === 1 && only.kind !== 'question') {
+      await this.deliver(registration, `pane:${only.event.sessionId}:${only.event.panelId}:${only.kind}:${sequence}`, only.event, only.kind);
+      return;
+    }
+    const lines = alerts.slice(0, HELD_ALERT_LINES).map(alert => (alert.kind === 'question'
+      ? compactText(alert.question.current?.() ?? alert.question.item).headline.text
+      : this.agentAlertText(alert.event, alert.kind).body));
+    if (alerts.length > lines.length) lines.push(`and ${alerts.length - lines.length} more`);
+    // It names only the computer, so a tap opens that computer's list. The next one replaces it.
+    await this.deliverPlain(registration, {
+      routing: { eventId: `held:${sequence}`, hostProfileId: registration.hostProfileId },
+      title: `${alerts.length} things need you`, body: lines.join('\n'),
+      collapseId: createHash('sha256').update(`held:${registration.hostProfileId}`).digest('hex'), threadId: 'held',
+    });
+  }
+
+  private async nextSequence(): Promise<number> {
+    const config = this.config();
+    const attentionSequence = config.host.mobilePush.attentionSequence + 1;
+    await this.save({ ...config, host: { ...config.host, mobilePush: { ...config.host.mobilePush, attentionSequence } } });
+    return attentionSequence;
+  }
+
+  private async saveHeldFinished(): Promise<void> {
+    const config = this.config();
+    const heldFinished = Object.fromEntries([...this.held.values()].flatMap(alert => (alert.kind === 'completed' ? [[alert.event.panelId, alert.event.sessionId]] : [])));
+    if (JSON.stringify(heldFinished) === JSON.stringify(config.host.mobilePush.heldFinished ?? {})) return;
+    await this.save({ ...config, host: { ...config.host, mobilePush: { ...config.host.mobilePush, heldFinished } } });
   }
 
   private async deliverQuestion(registration: RemoteMobilePushRegistration, eventId: string, item: NotifyItem, open: boolean): Promise<void> {
@@ -429,11 +601,16 @@ export class MobilePushSender {
     if (!hasLiveRegistration(config)) return;
     const previous = config.host.mobilePush.panelStates[event.panelId];
     const ended = event.reason === 'exit' || event.reason === 'destroyed';
+    let movedOn = false;
+    if (this.held.get(tabKey(event.panelId))?.kind === 'needs-input') {
+      if (!ended && event.state === 'blocked') return;
+      movedOn = this.held.delete(tabKey(event.panelId));
+    }
     if (!ended && event.state === 'blocked' && previous !== 'blocked' && !this.inProgramAlertCooldown(event)) {
       await this.widgetsChanged(await this.notify(event, 'needs-input'));
       return;
     }
-    if (previous === event.state) return;
+    if (previous === event.state && !movedOn) return;
     await this.save(withPanelState(config, event));
     await this.widgetsChanged();
   }
@@ -542,11 +719,21 @@ export class MobilePushSender {
     if (!hasLiveRegistration(config)) return woken;
     const sequence = config.host.mobilePush.attentionSequence + 1;
     const eventId = `pane:${event.sessionId}:${event.panelId}:${kind}:${sequence}`;
-    const updatedConfig = withPanelState(config, event, sequence);
-    await this.save(updatedConfig);
-    for (const registration of updatedConfig.host.mobilePush.registrations) {
-      if (!isLive(this.config(), registration) || !isEnabled(registration, kind)) continue;
+    const covered = kind === 'needs-input' && this.asksAsQuestion(event.panelId);
+    const holds = !covered && config.host.mobilePush.registrations.some(item => isLive(config, item) && isEnabled(item, kind) && this.holdsFor(item));
+    const done = new Set<string>();
+    if (holds) {
+      this.held.set(tabKey(event.panelId), { kind, event, done });
+      await this.saveHeldFinished();
+    }
+    // A held "blocked" isn't recorded yet, so a tab found blocked after a restart alerts again.
+    if (holds && kind === 'needs-input') await this.nextSequence();
+    else await this.save(withPanelState(this.config(), event, sequence));
+    if (covered) return woken;
+    for (const registration of config.host.mobilePush.registrations) {
+      if (!isLive(this.config(), registration) || !isEnabled(registration, kind) || (holds && registration.onlyWhenAway !== false)) continue;
       if (registration.recentEventIds.includes(eventId)) continue;
+      done.add(registration.id);
       this.askForGrant(registration);
       try {
         await this.deliver(registration, eventId, event, kind);
@@ -564,15 +751,24 @@ export class MobilePushSender {
   }
 
   private async deliver(registration: RemoteMobilePushRegistration, eventId: string, event: PanelAgentStatusEvent, kind: AttentionKind): Promise<void> {
-    const subject: MobileAlertSubject = this.options.resolveSubject?.(event.sessionId) ?? { title: '', groupPaneId: event.sessionId };
-    const title = subject.title.trim() || 'Pane';
-    const body = kind === 'completed' ? `${title} needs your attention` : `${title} is blocked`;
+    const { title, body, threadId } = this.agentAlertText(event, kind);
     // One alert per Pane: a newer one replaces the last. They stack under their Session, and the
     // phone clears a Session's alerts with its own.
     const collapseId = createHash('sha256').update(event.sessionId).digest('hex');
-    const routing = { eventId, hostProfileId: registration.hostProfileId, paneId: event.sessionId, panelId: event.panelId, sessionPaneId: subject.groupPaneId };
+    const routing = { eventId, hostProfileId: registration.hostProfileId, paneId: event.sessionId, panelId: event.panelId, sessionPaneId: threadId };
+    await this.deliverPlain(registration, { routing, title, body, collapseId, threadId });
+  }
+
+  private agentAlertText(event: PanelAgentStatusEvent, kind: AttentionKind): Pick<PlainAlert, 'title' | 'body' | 'threadId'> {
+    const subject: MobileAlertSubject = this.options.resolveSubject?.(event.sessionId) ?? { title: '', groupPaneId: event.sessionId };
+    const title = subject.title.trim() || 'Pane';
+    return { title, body: kind === 'completed' ? `${title} needs your attention` : `${title} is blocked`, threadId: subject.groupPaneId };
+  }
+
+  /** An alert with words and no buttons, by this computer's keys or the relay. */
+  private async deliverPlain(registration: RemoteMobilePushRegistration, { routing, title, body, collapseId, threadId }: PlainAlert): Promise<void> {
     // `content-available` wakes the app behind the alert, which refreshes the home-screen widgets.
-    const payload: JsonObject = { ...routing, aps: { alert: { title, body }, sound: 'default', 'thread-id': subject.groupPaneId, 'content-available': 1 } };
+    const payload: JsonObject = { ...routing, aps: { alert: { title, body }, sound: 'default', 'thread-id': threadId, 'content-available': 1 } };
     if (registration.platform === 'ios') {
       const credentials = readApnsCredentials(this.configManager.getConfig().apns);
       const relay = credentials ? null : relayForPush();
@@ -903,6 +1099,8 @@ function withinOwnerLimit(registrations: RemoteMobilePushRegistration[], clientI
   const dropped = new Set(live.slice(0, Math.max(0, live.length - MAX_OWNER_REGISTRATIONS)).map(item => item.id));
   return registrations.filter(item => !dropped.has(item.id));
 }
+/** How a tab is named among the held alerts: one alert per tab. */
+function tabKey(panelId: string): string { return `tab:${panelId}`; }
 function withPanelState(config: RemoteDaemonConfig, event: PanelAgentStatusEvent, attentionSequence = config.host.mobilePush.attentionSequence): RemoteDaemonConfig {
   const mobilePush = { ...config.host.mobilePush, attentionSequence, panelStates: { ...config.host.mobilePush.panelStates, [event.panelId]: event.state } };
   return { ...config, host: { ...config.host, mobilePush } };

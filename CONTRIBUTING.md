@@ -195,8 +195,8 @@ its references to tsconfigs (such as `native`'s `expo/tsconfig.base`) that the
 frontend-only install of the PWA preview deploy lacks.
 
 To test approvals' timers without waiting, start a dev build with
-`PANE_APPROVALS_STALE_AFTER_MS` (3 days), `PANE_APPROVALS_PUSH_AFTER_MS` (about
-90 seconds) or `PANE_APPROVALS_RELAY_AFTER_MS` (10 minutes).
+`PANE_APPROVALS_STALE_AFTER_MS` (3 days) or `PANE_APPROVALS_RELAY_AFTER_MS`
+(10 minutes).
 
 - `pnpm --filter main test` runs Vitest in watch mode; use `exec vitest run`
   for a single pass, as CI does. Main tests live next to the code as
