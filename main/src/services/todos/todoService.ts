@@ -92,7 +92,7 @@ export interface TodoHost {
   hasUnsentText(panelId: string): Promise<boolean>;
   /** The tab's process stopped or its tab is gone. */
   isPanelDown(panelId: string): Promise<boolean>;
-  typeIntoTab(panelId: string, text: string): Promise<TypeResult>;
+  typeIntoTab(panelId: string, text: string, staged: boolean): Promise<TypeResult | 'staged' | 'unconfirmed'>;
   resumePanel(panelId: string): Promise<boolean>;
   /** Stops a running tab's agent and starts it again in its same conversation; true only when it really started again. */
   restartPanel(panelId: string): Promise<boolean>;
@@ -129,6 +129,7 @@ export interface ReportTodoCheck {
 interface OutboxEntry {
   panelId: string;
   text: string;
+  staged?: boolean;
   todoNumber: number;
   /** The chat row to mark Delivered. */
   activityId?: number;
@@ -1277,16 +1278,22 @@ export class TodoService extends EventEmitter {
     }
     if (entry.unsupported && this.now() < entry.unsupported.retryAt) return;
     if (await this.host.isPanelDown(entry.panelId)) {
+      if (entry.staged) return this.settleUndelivered(entry, 'the agent exited before confirming delivery');
       if (!entry.resumeIfDown || !this.gate.allowsStart() || !this.active()) return;
       // Resume before delivery: the asker's tab is down after a restart.
       if (await this.host.resumePanel(entry.panelId)) this.resumeFailures.delete(entry.panelId);
       else this.resumeFailed(entry, 'it would not restart');
       return;
     }
-    if (this.host.isMidTurn(entry.panelId) || await this.host.hasUnsentText(entry.panelId)) return;
+    if (!entry.staged && (this.host.isMidTurn(entry.panelId) || await this.host.hasUnsentText(entry.panelId))) return;
     if (!this.active()) return;
-    const result = await this.host.typeIntoTab(entry.panelId, entry.text);
+    const result = await this.host.typeIntoTab(entry.panelId, entry.text, entry.staged ?? false);
+    if (result === 'staged') {
+      entry.staged = true;
+      return;
+    }
     if (result === 'busy') return;
+    if (result === 'unconfirmed') return this.settleUndelivered(entry, 'check the tab before sending again');
     if (result === 'unsupported') {
       // A starting agent may need time to draw its first prompt.
       const tries = (entry.unsupported?.tries ?? 0) + 1;

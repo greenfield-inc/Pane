@@ -50,6 +50,8 @@ const NOTIFY_RESUME_GRACE_MS = 30_000;
 const NOTIFY_RESUME_CAP_MS = 15 * 60_000;
 /** An agent whose panel sits idle this long while its call is open has stopped waiting. */
 const NOTIFY_IDLE_BACKSTOP_MS = 10_000;
+/** Give a worker time to get back to its prompt before handing delivery to the relay. */
+const WORKER_DELIVERY_MS = 30_000;
 /** Answered and updates keep at most this many entries on screen; the store keeps the record. */
 const HISTORY_LIMIT = 200;
 /** The Answered list shows this long; the store keeps the record for 7 days. */
@@ -59,6 +61,8 @@ const UNDELIVERED_REASONS = {
   gone: 'its tab closed',
   readonly: 'the linked machine allows read-only access',
   unconfirmed: 'Pane lost confirmation. Check the worker tab before sending again.',
+  unavailable: 'the worker tab did not become ready',
+  disconnected: 'the worker machine is offline',
   unsupported: "Pane can't see what runs in its tab",
   outdated: "the Pane on its machine is too old to type into its tab; update Pane there",
 } as const;
@@ -103,6 +107,8 @@ interface Waiter {
 interface Entry {
   item: NotifyItem;
   waiter?: Waiter;
+  /** A relay outside Pane has no panel to record in relayedBy. */
+  tablessRelay?: boolean;
   /** An answer reached while a resume-loop client was between calls; the next resume takes it. */
   pending?: NotifyResult;
   /** The client returned `waiting` and has time to resume. */
@@ -141,6 +147,8 @@ interface TabMessage {
   itemId: string;
   panelId: string;
   text: string;
+  /** Once staged, a retry only checks whether the terminal took the line. */
+  pending?: 'staged' | 'busy' | 'offline';
   /** Marks the item's answer delivered. A close or correction just needs saying. */
   answer: boolean;
   /** A reply's line: marks that reply delivered, or passes it to the next reader when its tab can't take it. */
@@ -253,7 +261,7 @@ export interface NotifyQueueEnvironment {
    * more. `unsupported`: Pane can't see what runs in that terminal (Windows, WSL, the PTY host).
    * `outdated`: the tab is on another machine whose Pane is too old to type into it.
    */
-  typeIntoTab?: (panelId: string, text: string, paneId?: string) => Promise<'delivered' | 'busy' | 'offline' | keyof typeof UNDELIVERED_REASONS>;
+  typeIntoTab?: (panelId: string, text: string, paneId: string | undefined, staged: boolean) => Promise<'delivered' | 'busy' | 'offline' | 'staged' | keyof typeof UNDELIVERED_REASONS>;
   /** Whether the asking tab is being closed, or its Pane is archived: its agent is ending, so an open call's answer would be lost. */
   askerClosing?: (item: NotifyItem) => boolean;
   /** Whether a tab still exists (an orchestrator that relayed a question). Absent: yes. */
@@ -736,15 +744,15 @@ export class NotifyQueue extends EventEmitter {
   }
 
   /** The inbox let go of a worker's question: the worker moved on, or its orchestrator dealt with it. */
-  endWorkerQuestion(id: string, reason: string, keepReopened = false): void {
+  endWorkerQuestion(id: string, reason: string, acknowledged = false): void {
     for (const entry of [...this.entries.values()]) {
       if (entry.item.id !== id && entry.item.rewrittenFrom?.id !== id) continue;
       if (!isOpen(entry.item)) {
-        this.nameWaitingAnswer(entry);
+        this.endWaitingAnswer(entry, acknowledged);
         continue;
       }
       // The orchestrator acked the answer its relay got, but the worker took that reply as a question.
-      if (keepReopened && (entry.item.reply?.state === 'question' || entry.item.revision !== undefined)) continue;
+      if (acknowledged && (entry.item.reply?.state === 'question' || entry.item.revision !== undefined)) continue;
       // What the person picked, or typed with nobody having read it yet, is their answer: the worker still gets it.
       const { reply } = entry.item;
       const picked = entry.item.state === 'sent';
@@ -753,7 +761,7 @@ export class NotifyQueue extends EventEmitter {
         // A D-n that came with the ack was for the orchestrator's own decision: this answer needs its own.
         entry.questionEnded = { reason, decision: entry.item.decision };
         entry.item.decision = undefined;
-        const typing = [...this.messagesTyping].some(message => message.reply !== undefined && message.reply === reply?.id);
+        const typing = this.tabMessages.some(message => message.reply !== undefined && message.reply === reply?.id && (this.messagesTyping.has(message) || message.pending === 'staged'));
         // A pick in its Undo time, or a reply being typed, is settled when that ends (deliver, undo, replyTyped).
         if (picked || typing) this.save(entry);
         else this.settleEnded(entry);
@@ -763,10 +771,11 @@ export class NotifyQueue extends EventEmitter {
     }
   }
 
-  /** The question ended while its answer waits for a busy tab: the line names it in full, since the worker may use its Q-n again. */
-  private nameWaitingAnswer(entry: Entry): void {
+  /** Hand an unsent answer to the acknowledging relay, or name the question in full in case its worker reuses the Q-n. */
+  private endWaitingAnswer(entry: Entry, acknowledged: boolean): void {
     const line = this.tabMessages.find(message => message.answer && message.itemId === entry.item.id);
     if (!line) return;
+    if (acknowledged && !this.messagesTyping.has(line) && this.handOffDelivery(line, true)) return;
     entry.item.askedEarlier = true;
     line.text = oneLine(answerLine(entry.item));
     this.save(entry);
@@ -960,6 +969,7 @@ export class NotifyQueue extends EventEmitter {
     }
     // It reads a reply when the worker's tab can't (D-258).
     if (by?.panelId && relayer) entry.item.relayedBy = { panelId: by.panelId, name: relayer };
+    else entry.tablessRelay = true;
     this.ring(entry);
     this.save(entry);
     const result = this.wait(entry, returnAfterMs, signal);
@@ -1141,10 +1151,12 @@ export class NotifyQueue extends EventEmitter {
       this.changed();
       return;
     }
-    if (outcome === 'unconfirmed') {
-      // The remote tab may already have the words. Keep them for the receipt without sending twice.
-      entry.item.undelivered = { reason: UNDELIVERED_REASONS.unconfirmed, at: Date.now() };
-      this.unreadAsAnswer(entry, reply);
+    if (outcome === 'unconfirmed' || outcome === 'unavailable') {
+      // Keep the words for the receipt and the waiting relay without queuing a second send.
+      entry.item.undelivered = { reason: UNDELIVERED_REASONS[outcome], at: Date.now() };
+      const relay = entry.waiter && this.relayReader(entry, new Set());
+      if (relay) this.deliverReply(entry, relay);
+      else this.unreadAsAnswer(entry, reply);
       return;
     }
     if (outcome === 'delivered') {
@@ -1573,6 +1585,27 @@ export class NotifyQueue extends EventEmitter {
     this.flushTabMessages();
   }
 
+  /** Stop retrying before the inbox tells the relay to take over. Never interrupt a live write. */
+  private handOffDelivery(message: TabMessage, acknowledged = false): boolean {
+    if (!message.answer && !message.reply) return false;
+    const entry = this.entries.get(message.itemId);
+    // After restart a worker's row may have had a relay outside a tab, with no saved panel id.
+    if (entry?.item.originKind !== 'worker' || !(entry.item.relayedBy || entry.tablessRelay || entry.restored)) return false;
+    // Ack can hand off an unwritten line immediately. A staged line may still be taken.
+    const staged = message.pending === 'staged';
+    if ((!acknowledged || staged) && Date.now() - message.at < WORKER_DELIVERY_MS) return false;
+    this.tabMessages = this.tabMessages.filter(other => other !== message);
+    if (message.reply) {
+      this.replyTyped(entry, message, staged ? 'unconfirmed' : 'unavailable');
+    } else {
+      const reason = staged ? 'unconfirmed' : message.pending === 'offline' ? 'disconnected' : 'unavailable';
+      entry.item.undelivered = { reason: UNDELIVERED_REASONS[reason], at: Date.now() };
+      this.save(entry);
+      this.changed();
+    }
+    return true;
+  }
+
   /** Types what's owed into each tab at its prompt, one at a time, once. Called when a tab goes idle and by the sweep. */
   flushTabMessages(): void {
     const type = this.env.typeIntoTab;
@@ -1580,7 +1613,11 @@ export class NotifyQueue extends EventEmitter {
     // Reopen couldn't take back a close that was being typed. If that try didn't get in, the line goes now.
     this.dropLines(message => message.closed !== undefined && this.entries.has(message.itemId) && !this.entries.get(message.itemId)?.item.closed);
     for (const message of [...this.tabMessages]) {
-      if (this.tabsTyping.has(message.panelId)) continue;
+      if (this.tabsTyping.has(message.panelId)) {
+        // A busy close or correction ahead of this answer must not hide it forever.
+        if (!this.messagesTyping.has(message)) this.handOffDelivery(message);
+        continue;
+      }
       // Checked again before every try: the card may have been withdrawn or closed, or the reply replaced, since it was queued.
       if (message.reply && !this.replyStillOwed(message)) {
         this.tabMessages = this.tabMessages.filter(other => other !== message);
@@ -1589,19 +1626,23 @@ export class NotifyQueue extends EventEmitter {
       this.tabsTyping.add(message.panelId);
       this.messagesTyping.add(message);
       // Archive all on one asker's cards: their closes reach its tab as one line, so one turn.
-      const batch = message.closed ? this.tabMessages.filter(other => other.panelId === message.panelId && other.closed?.tail === message.closed?.tail) : [message];
+      const staged = message.pending === 'staged';
+      const batch = message.closed ? this.tabMessages.filter(other => other.panelId === message.panelId && other.closed?.tail === message.closed?.tail && (other.pending === 'staged') === staged) : [message];
       const text = batch.length > 1 && message.closed ? closedLine(batch.map(other => other.closed?.ref ?? ''), message.closed.tail) : message.text;
       let again = false;
-      void type(message.panelId, text, message.paneId).then((outcome) => {
+      void type(message.panelId, text, message.paneId, staged).then((outcome) => {
         const entry = this.entries.get(message.itemId);
-        // A reply has other possible readers. An answer still belongs to the offline worker.
-        if (outcome === 'busy' || (outcome === 'offline' && !message.reply)) {
-          if (message.reply && entry) this.settleEnded(entry);
-          return;
-        }
-        again = true;
         // An update can take back an answer while the remote machine is responding.
         if (message.answer && !this.tabMessages.includes(message)) return;
+        // An unstaged reply can still go to a different reader if this machine is offline.
+        if (outcome === 'staged' || outcome === 'busy' || (outcome === 'offline' && (!message.reply || staged))) {
+          if (!staged) for (const line of batch) line.pending = outcome;
+          again = this.handOffDelivery(message);
+          if (!again && message.reply && entry && message.pending !== 'staged') this.settleEnded(entry);
+          return;
+        }
+        if (staged && outcome !== 'delivered') outcome = 'unconfirmed';
+        again = true;
         this.tabMessages = this.tabMessages.filter(other => !batch.includes(other));
         for (const { savedId } of batch) if (savedId) this.linesDone.add(savedId);
         this.saveLines();
@@ -2463,7 +2504,7 @@ export class NotifyQueue extends EventEmitter {
     }
     // Answered between resume rounds and never collected, with no line already on its way: the tab gets it (a later --resume still does).
     const lineOwed = this.tabMessages.some(message => message.itemId === item.id && message.answer);
-    if (entry.pending && item.state === 'answered' && !item.delivered && !lineOwed && !this.env.askerGone?.(item)) {
+    if (entry.pending && item.state === 'answered' && !item.delivered && !item.undelivered && !lineOwed && !this.env.askerGone?.(item)) {
       this.enqueueTabMessage(item, answerLine(item), true);
     }
   }

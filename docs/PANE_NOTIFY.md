@@ -600,12 +600,19 @@ instead of an agent, the card reads
 as `undelivered`. A `closed:` or `correction:` line for such a tab is dropped,
 and nothing says so: tell the agent yourself. The orchestrator passes on an
 answer Pane couldn't see to type; one whose tab closed has no one left to tell.
-`runpane inbox ack` names undelivered answers too: for
-each item it clears whose answer Pane could not type into the worker's tab, it prints
-the answer, why, and the `runpane panels submit` command that passes it on
-(`undelivered` in `--json`). An answer still queued for the tab is not
-listed: Pane types it at the tab's next prompt, and passing it on too would
-deliver it twice. A chat tab counts as closing from the moment you close it or
+`runpane inbox ack` and `runpane inbox ack --all` also list undelivered answers
+for the items they clear. If a relayed answer is waiting for a busy or offline
+worker and Pane has yet to type it, acknowledging the item stops retries and
+returns the answer and reason in `undelivered`. Otherwise Pane keeps trying.
+For a relayed answer or typed reply, the first unsuccessful check after 30
+seconds ends retries and records the reason in `runpane inbox`.
+
+If Pane is typing or the text is still in the input box, wait for delivery
+or check the inbox again. When the agent takes the text and the input box
+clears, Pane records delivery without typing it again. If the receipt says
+Pane lost confirmation, check the worker tab before sending another copy.
+
+A chat tab counts as closing from the moment you close it or
 archive its Pane: nothing is typed into it and no agent starts in it. An answer
 or a typed reply given in that time also skips a call the tab's agent still has
 open, and ends as "its tab closed". If the close fails, the tab takes messages
