@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, session, webContents, type WebContents } from 'electron';
 import { hasHeadlessDaemonLaunchArg } from '../../utils/runtimeMode';
 import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPartitions';
-import { BROWSER_PASSKEY_FAILED_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice, type StoppedSignIn } from '../../../../shared/types/browser';
+import { BROWSER_PAGE_INPUT_CHANNEL, BROWSER_PASSKEY_FAILED_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice, type StoppedSignIn } from '../../../../shared/types/browser';
 import path from 'path';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { hardenWebviewPreferences } from '../webviewPreferences';
@@ -173,6 +173,10 @@ export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, c
       panelManager.onPanelDeleted(() => listener());
       sessions.on('session-deleted', () => listener());
     },
+    onPageInput: (listener) => {
+      pageInputListeners.add(listener);
+      return () => pageInputListeners.delete(listener);
+    },
     setHeld: (tabIds, painting) => {
       remotelyWatched = new Set(painting);
       held = [...tabIds];
@@ -265,6 +269,9 @@ let popupHost: { getMainWindow: () => BrowserWindow | null; commandRegistry: Pan
 type SignInListener = (panelId: string, signIn: StoppedSignIn) => void;
 const signInListeners = new Set<SignInListener>();
 
+type PageInputListener = (panelId: string) => void;
+const pageInputListeners = new Set<PageInputListener>();
+
 /**
  * A tab stopped a sign-in: the tab in this window says so, and so does every screen streaming it
  * (browser:view), each offering its own browser.
@@ -292,6 +299,11 @@ function failPasskeyPrompts(): void {
     const tab = tabs.get(sender.id) ?? (opener && tabs.get(opener.id));
     const url = (opener ?? sender).getURL();
     if (tab) refuseSignIn(tab.panelId, hostOf(url), url, true);
+  });
+  ipcMain.on(BROWSER_PAGE_INPUT_CHANNEL, ({ sender }) => {
+    const tab = getPaneWebviewContextMap().get(sender.id);
+    if (!tab || panelManager.getPanel(tab.panelId)?.type !== 'browser') return;
+    for (const listener of pageInputListeners) listener(tab.panelId);
   });
 }
 

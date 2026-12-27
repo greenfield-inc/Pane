@@ -6,7 +6,9 @@
  * Bundled on its own (esbuild, `--external:electron`): a sandboxed preload may require only electron.
  */
 import { contextBridge, ipcRenderer } from 'electron';
-import { BROWSER_PASSKEY_FAILED_CHANNEL } from '../../shared/types/browser';
+import { BROWSER_PAGE_INPUT_CHANNEL, BROWSER_PASSKEY_FAILED_CHANNEL } from '../../shared/types/browser';
+import { reportPageInput } from './services/browser/pageInputScript';
 import { failPasskeysFast } from './services/browser/passkeyScript';
 
 contextBridge.executeInMainWorld({ func: failPasskeysFast, args: [() => ipcRenderer.send(BROWSER_PASSKEY_FAILED_CHANNEL)] });
+contextBridge.executeInMainWorld({ func: reportPageInput, args: [() => ipcRenderer.send(BROWSER_PAGE_INPUT_CHANNEL)] });

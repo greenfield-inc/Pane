@@ -86,6 +86,10 @@ export class BrowserHolds {
    */
   markTyped(tabId: string): void {
     this.typed.add(tabId);
+    // The person typing is action on the tab too: an agent that last acted long ago must not have
+    // the tab sleep from under the person a few minutes later.
+    const hold = this.holds.get(tabId);
+    if (hold) hold.lastAction = this.now();
   }
 
   /** The page no longer holds typed text, as when it loaded a new document. */
@@ -135,6 +139,7 @@ export class BrowserHolds {
     const existing = this.watches.get(tabId);
     // A report with the tab off screen keeps a watch going but never starts one (nor wakes the tab).
     if (!existing && !report.onScreen) return;
+    const wasOnScreen = this.isOnScreen(tabId);
     this.asleep.delete(tabId);
     const watch = existing ?? { viewers: new Map<string, Viewer>(), lastWatched: now, lastOnScreen: now };
     const before = watch.viewers.get(viewerId);
@@ -144,7 +149,9 @@ export class BrowserHolds {
     watch.lastWatched = now;
     if (report.onScreen) watch.lastOnScreen = now;
     if (existing) {
-      if (changed) this.changed();
+      // A tab that just left every screen may be the hold that lets an over-limit agent back under it.
+      const enforced = wasOnScreen && !this.isOnScreen(tabId) ? this.enforceLimits() : false;
+      if (changed || enforced) this.changed();
       return;
     }
     this.watches.set(tabId, watch);
@@ -155,8 +162,11 @@ export class BrowserHolds {
   /** A screen stopped showing the tab; the page stays for the grace time after the last one. */
   unwatch(tabId: string, viewerId: string): void {
     const watch = this.watches.get(tabId);
+    const wasOnScreen = this.isOnScreen(tabId);
     if (!watch?.viewers.delete(viewerId)) return;
     watch.lastWatched = this.now();
+    // A tab that just left every screen may be the hold that lets an over-limit agent back under it.
+    if (wasOnScreen && !this.isOnScreen(tabId)) this.enforceLimits();
     this.changed();
   }
 
@@ -164,7 +174,7 @@ export class BrowserHolds {
    * Puts the agent's longest-idle hold to sleep while it holds more than `limit`; returns the last
    * one. Tabs without typed text go first, however long a typed tab has been idle.
    */
-  private overLimit(agent: string, keep: string): string | undefined {
+  private overLimit(agent: string, keep?: string): string | undefined {
     let evicted: string | undefined;
     for (;;) {
       const mine = [...this.holds].filter(([, other]) => other.agent === agent);
@@ -176,6 +186,18 @@ export class BrowserHolds {
       this.dropHold(idlest);
       evicted = idlest;
     }
+  }
+
+  /**
+   * A tab stopped being on screen: holds that were exempt while it was shown may be evicted now.
+   * Re-applies every agent's limit, with no tab kept back from eviction; returns whether a hold ended.
+   */
+  private enforceLimits(): boolean {
+    let evicted = false;
+    for (const agent of new Set([...this.holds.values()].map(hold => hold.agent))) {
+      if (this.overLimit(agent) !== undefined) evicted = true;
+    }
+    return evicted;
   }
 
   /**
@@ -243,7 +265,9 @@ export class BrowserHolds {
       this.dropWatch(tabId);
       changed = true;
     }
-    if (changed) this.changed();
+    // A silent screen's tab may have been the one hold that kept its agent over the limit.
+    const enforced = this.enforceLimits();
+    if (changed || enforced) this.changed();
   }
 
   /**
@@ -259,7 +283,8 @@ export class BrowserHolds {
       this.dropWatch(tabId);
       changed = true;
     }
-    if (changed) this.changed();
+    const enforced = this.enforceLimits();
+    if (changed || enforced) this.changed();
   }
 
   /** The tab closed: forget it. */

@@ -125,6 +125,8 @@ interface Fixture {
   archive(paneId: string): void;
   /** The tab's page stopped a sign-in that refuses to run inside apps, as the host reports it. */
   refuseSignIn(tabId: string, site: string, url: string): void;
+  /** The tab's page reports that the person typed (IME, composition or a paste), as its preload tells main. */
+  pageInput(tabId: string): void;
   host: BrowserHost;
 }
 
@@ -149,6 +151,7 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
   let nextPage = 1;
   let downloadListener: ((download: TabDownload) => void) | undefined;
   const signInListeners: Array<(panelId: string, signIn: { site: string; url: string }) => void> = [];
+  const pageInputListeners = new Set<(panelId: string) => void>();
   const shownDownloads: Array<[string, string]> = [];
   const shownLogins: Fixture['shownLogins'] = [];
   for (const tab of initial) {
@@ -221,6 +224,7 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
       options.painting?.splice(0, Infinity, ...painting);
     },
     onGone: (listener) => { goneListeners.push(listener); },
+    onPageInput: (listener) => { pageInputListeners.add(listener); return () => pageInputListeners.delete(listener); },
     setBusy: () => undefined,
     onDownload: (listener) => { downloadListener = listener; },
     onSignInRefused: (listener) => { signInListeners.push(listener); },
@@ -249,7 +253,8 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
   onTestFinished(registerBrowserHandlers(services, registry, host, options.holds, options.logins));
   const archive = (paneId: string) => { archived.add(paneId); for (const listener of goneListeners) listener(); };
   const refuseSignIn = (tabId: string, site: string, url: string) => { for (const listener of signInListeners) listener(tabId, { site, url }); };
-  return { registry, tabs, pages, setTools: (on) => { tools = on; }, worktree, download, shownDownloads, shownLogins, archive, refuseSignIn, host };
+  const pageInput = (tabId: string) => { for (const listener of pageInputListeners) listener(tabId); };
+  return { registry, tabs, pages, setTools: (on) => { tools = on; }, worktree, download, shownDownloads, shownLogins, archive, refuseSignIn, pageInput, host };
 }
 
 const signal = new AbortController().signal;
@@ -268,6 +273,11 @@ async function code(work: Promise<unknown>): Promise<string> {
   } catch (cause) {
     return cause instanceof PaneError ? cause.code : String(cause);
   }
+}
+
+/** The person's input from a screen, as `browser:input` receives it. */
+function screenInput(fixture: Fixture, tab: string, batch: JsonObject[]): Promise<PaneCommandValue> {
+  return fixture.registry.invokeRemote('browser:input', [tab, 'phone-1', batch], { caller: undefined });
 }
 
 describe('browser tools: who may call', () => {
@@ -605,6 +615,128 @@ describe('browser tools: tabs an agent holds (P4)', () => {
 
     const fifth = JSON.parse(JSON.stringify(await call(fixture, 'open', { url: 'http://site-5.test/' })));
     expect(fifth.note).toContain('tab t2 went to sleep');
+    expect(held).toContain('t1');
+  });
+});
+
+describe('browser tabs: what counts as typed text', () => {
+  const ids = ['t1', 't2', 't3', 't4'];
+  const tabs = () => ids.map(id => browserTab(id, 'pane-a', 'claude-a', `http://${id}.test/`));
+
+  /** Calls on t2–t4 in order, so t1 is the oldest untyped hold unless its own input marked it typed. */
+  async function laterTabs(fixture: Fixture): Promise<void> {
+    for (const id of ids.slice(1)) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await call(fixture, 'snapshot', { tab: id });
+    }
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+
+  async function fifth(fixture: Fixture): Promise<{ note?: string }> {
+    return JSON.parse(JSON.stringify(await call(fixture, 'open', { url: 'http://site-5.test/' })));
+  }
+
+  it('does not count a failed browser:input as typed text', async () => {
+    const held: string[] = [];
+    const fixture = setup(tabs(), { held });
+    await call(fixture, 'snapshot', { tab: 't1' });
+    const page = fixture.pages.get('t1');
+    // Even the page's own input signal, which arrives while the batch is in flight, must not mark it.
+    if (page) page.insertText = async () => { fixture.pageInput('t1'); throw new Error('the page went away'); };
+
+    expect(await code(screenInput(fixture, 't1', [{ kind: 'text', text: 'ada@example.com' }]))).toContain('the page went away');
+    await laterTabs(fixture);
+    expect((await fifth(fixture)).note).toContain('tab t1 went to sleep');
+    expect(held).not.toContain('t1');
+  });
+
+  it('does not count a timed-out browser:input as typed text', async () => {
+    const held: string[] = [];
+    const fixture = setup(tabs(), { held });
+    await call(fixture, 'snapshot', { tab: 't1' });
+    const page = fixture.pages.get('t1');
+    if (page) page.insertText = () => { fixture.pageInput('t1'); return new Promise<void>(() => undefined); };
+
+    vi.useFakeTimers();
+    try {
+      const pending = screenInput(fixture, 't1', [{ kind: 'text', text: 'ada@example.com' }]);
+      pending.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await code(pending)).toBe('ERR_BROWSER_INPUT_TIMEOUT');
+    } finally {
+      vi.useRealTimers();
+    }
+    await laterTabs(fixture);
+    expect((await fifth(fixture)).note).toContain('tab t1 went to sleep');
+    expect(held).not.toContain('t1');
+  });
+
+  it.each([
+    { key: 'Escape', typed: false },
+    { key: 'Tab', typed: false },
+    { key: 'ArrowLeft', typed: false },
+    { key: 'Meta+A', typed: false },
+    { key: 'a', typed: true },
+    { key: 'Backspace', typed: true },
+    { key: 'Delete', typed: true },
+    { key: 'Enter', typed: true },
+    { key: ' ', typed: true },
+  ])('records browser_press $key as typed: $typed', async ({ key, typed }) => {
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { held: [] });
+    await call(fixture, 'press', { tab: 'mine', key });
+    // SAFETY: browserTab builds every tab's customState as a BrowserPanelState.
+    const state = fixture.tabs.find(tab => tab.id === 'mine')?.state.customState as BrowserPanelState | undefined;
+    expect(state?.agentUse).toBe(typed ? 'typed' : 'used');
+  });
+
+  it.each([{ key: 'Escape', evicted: 't1', keepsTyped: false }, { key: 'a', evicted: 't2', keepsTyped: true }])('evicts $evicted after browser_press $key', async ({ key, evicted, keepsTyped }) => {
+    const held: string[] = [];
+    const fixture = setup(tabs(), { held });
+    await call(fixture, 'press', { tab: 't1', key });
+    await laterTabs(fixture);
+
+    expect((await fifth(fixture)).note).toContain(`tab ${evicted} went to sleep`);
+    expect(held.includes('t1')).toBe(keepsTyped);
+  });
+
+  it.each([
+    { name: 'Delete', input: { type: 'rawKeyDown', key: 'Delete' } },
+    { name: 'Backspace', input: { type: 'rawKeyDown', key: 'Backspace' } },
+    { name: 'Enter', input: { type: 'rawKeyDown', key: 'Enter' } },
+    { name: 'paste', input: { type: 'rawKeyDown', key: 'v', control: true } },
+    { name: 'Shift+Insert', input: { type: 'rawKeyDown', key: 'Insert', shift: true } },
+  ])('counts a local $name key in a page an agent drives as typed text', async ({ input }) => {
+    const held: string[] = [];
+    const fixture = setup(tabs(), { held });
+    await call(fixture, 'snapshot', { tab: 't1' });
+    fixture.pages.get('t1')?.emit('input-event', {}, input);
+    await laterTabs(fixture);
+
+    expect((await fifth(fixture)).note).toContain('tab t2 went to sleep');
+    expect(held).toContain('t1');
+  });
+
+  it('counts editing keys in a page before an agent drives it as typed text', async () => {
+    const held: string[] = [];
+    const fixture = setup(tabs(), { held });
+    await fixture.registry.invokeRemote('browser:watch', ['t1', 'phone-1', { kind: 'desktop', onScreen: true, width: 1280, height: 800 }], { caller: undefined });
+    fixture.pages.get('t1')?.emit('input-event', {}, { type: 'rawKeyDown', key: 'Delete' });
+    await fixture.registry.invokeRemote('browser:watch', ['t1', 'phone-1', null], { caller: undefined });
+    await call(fixture, 'snapshot', { tab: 't1' });
+    await laterTabs(fixture);
+
+    expect((await fifth(fixture)).note).toContain('tab t2 went to sleep');
+    expect(held).toContain('t1');
+  });
+
+  it('counts input a page reports from IME or composition as typed text', async () => {
+    const held: string[] = [];
+    const fixture = setup(tabs(), { held });
+    fixture.pageInput('t1');
+    await call(fixture, 'snapshot', { tab: 't1' });
+    await laterTabs(fixture);
+
+    expect((await fifth(fixture)).note).toContain('tab t2 went to sleep');
     expect(held).toContain('t1');
   });
 });

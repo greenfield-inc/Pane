@@ -252,7 +252,7 @@ and scrolls keep it). Thirty seconds after the last input by anyone, the screen 
 copy at the page's current URL; **Back to my copy** goes back sooner, and the agent's next action
 streams again. Anything on the page that its URL doesn't hold (a half-filled form, the scroll
 position) stays on the host, so a page the agent typed into (`browser_type`, `browser_fill`, `browser_select`,
-`browser_upload` or `browser_press`) keeps streaming until you press **Back to my copy**, the page
+`browser_upload`, or `browser_press` with a key that types) keeps streaming until you press **Back to my copy**, the page
 loads a new document or the tab goes to sleep; a screen that opens the tab later streams it too. **View live** shows the
 host's page on any tab an agent has used, until **Back to my copy**: it sits next to the address bar
 of the own copy, in the tab's right-click menu and the page's right-click menu on a desktop. In the Pane phone app it is
@@ -343,7 +343,7 @@ same time.
 - **Sleep after 15 minutes, or 60 with typed text.** A held tab with no agent action for 15 minutes
   goes to sleep: its page unloads and `browser_tabs` shows it `asleep`. If the page holds text typed
   into it, by an agent (`browser_type`, `browser_fill`, `browser_select`, `browser_upload`,
-  `browser_press`) or by you, it stays for 60 minutes after the last action instead. Loading a new
+  or `browser_press` with a key that types) or by you, it stays for 60 minutes after the last action instead. Loading a new
   document clears the typed mark, as do sleeping and closing the tab. The next agent call reloads a
   slept tab from its URL and its note says so; selecting the tab yourself reloads it too.
 - **When the agent goes.** Closing the agent's tab, or archiving its Pane, puts its held tabs to

@@ -149,4 +149,76 @@ describe('BrowserHolds typed tabs', () => {
     holds.forget('forgotten');
     expect(holds.hasTyped('forgotten')).toBe(false);
   });
+
+  it('starts the idle clock again when the person types in an agent-held tab', () => {
+    const { holds, advance } = setup();
+    holds.begin('agent', 'tab');
+    holds.end('tab');
+    advance(9_000);
+
+    holds.markTyped('tab');
+    advance(1_001);
+    holds.sweep(alive, idle, exists);
+
+    expect(holds.isHeld('tab')).toBe(true);
+    expect(holds.hasTyped('tab')).toBe(true);
+  });
+});
+
+describe('BrowserHolds agent limit while tabs are on screen', () => {
+  const hostScreen: ViewerReport = { kind: 'host', onScreen: true, width: 1280, height: 800 };
+  const ids = ['t1', 't2', 't3', 't4', 't5'];
+
+  /** Five agent holds, each on screen: over the limit of four, and none evictable. */
+  function fiveOnScreen(holds: ReturnType<typeof setup>['holds']): void {
+    for (const id of ids) {
+      holds.watch(id, `screen-${id}`, hostScreen);
+      holds.begin('agent', id);
+      holds.end(id);
+    }
+  }
+
+  function agentHeld(holds: ReturnType<typeof setup>['holds']): string[] {
+    return ids.filter(id => holds.isHeld(id));
+  }
+
+  it('puts a tab to sleep when a screen reports it off screen', () => {
+    const { holds } = setup();
+    fiveOnScreen(holds);
+    expect(agentHeld(holds)).toHaveLength(5);
+
+    holds.watch('t5', 'screen-t5', { ...hostScreen, onScreen: false });
+
+    expect(agentHeld(holds)).toEqual(['t1', 't2', 't3', 't4']);
+  });
+
+  it('puts a tab to sleep when its last screen stops watching it', () => {
+    const { holds } = setup();
+    fiveOnScreen(holds);
+
+    holds.unwatch('t5', 'screen-t5');
+
+    expect(agentHeld(holds)).toEqual(['t1', 't2', 't3', 't4']);
+  });
+
+  it('restores the limit when screens of a kind go away, untyped tabs first', () => {
+    const { holds } = setup();
+    fiveOnScreen(holds);
+    holds.markTyped('t1');
+
+    holds.forgetScreensOfKind('host');
+
+    expect(agentHeld(holds)).toEqual(['t1', 't3', 't4', 't5']);
+    expect(holds.isHeld('t1')).toBe(true);
+  });
+
+  it('restores the limit when silent screens are swept', () => {
+    const { holds, advance } = setup();
+    fiveOnScreen(holds);
+
+    advance(600);
+    holds.sweep(alive, idle, exists);
+
+    expect(agentHeld(holds)).toEqual(['t2', 't3', 't4', 't5']);
+  });
 });

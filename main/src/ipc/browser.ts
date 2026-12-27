@@ -13,7 +13,7 @@ import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, teammatePane
 import { DeviceDriverGate } from '../services/devices/deviceDriverGate';
 import { teammateSecretRefusal, paneSecretKey, type PaneLoginUse } from '../../../shared/types/paneSecrets';
 import { loginUseLog, paneSecretStore, type FillSites } from '../services/paneSecrets';
-import { PageDriver, WAIT_DEFAULT_MS, WAIT_MAX_MS, type BrowserPageContents, type FileChooser, type LoginToFill, type PendingDialog, type ScreencastSettings } from '../services/browser/pageDriver';
+import { PageDriver, WAIT_DEFAULT_MS, WAIT_MAX_MS, parseChord, type BrowserPageContents, type FileChooser, type LoginToFill, type PendingDialog, type ScreencastSettings } from '../services/browser/pageDriver';
 import type { BrowserFrame, BrowserFrameAnswer, BrowserInput, BrowserTabView } from '../../../shared/types/browserStream';
 import { READ_VERBS, runVerb, type VerbOutcome, type VerbRequest } from '../services/browser/pageVerbs';
 import { BrowserHolds, type ViewerKind, type WatchLimits } from '../services/browser/browserHolds';
@@ -71,6 +71,11 @@ export interface BrowserHost {
   setHeld(tabIds: readonly string[], painting: readonly string[]): void;
   /** Hears a tab closing for good or a Pane archived: agents whose tab is gone stop holding pages. */
   onGone(listener: () => void): void;
+  /**
+   * Hears that a tab's page saw the person type through a path Electron reports no input event for
+   * (IME, composition or a paste into contenteditable). No text comes with it, only the tab.
+   */
+  onPageInput(listener: (panelId: string) => void): () => void;
   /** A call runs on the tab: a hidden page paints while it does, so screenshots are current. */
   setBusy(panelId: string, busy: boolean): void;
   /** Calls `listener` for each download a page in a browser tab starts, before anything is saved. */
@@ -206,21 +211,53 @@ const inputSchema: BoundarySchema<BrowserInput[]> = boundary.array(boundary.unio
   boundary.object({ kind: boundary.literal('files'), files: boundary.array(boundary.object({ name: boundary.string, data: boundary.string })) }),
   boundary.object({ kind: boundary.literal('files-cancel') }),
 ));
-/** Agent calls that put input into a page, which its URL doesn't hold (BrowserPanelState.agentUse). */
-const TYPING_VERBS: ReadonlySet<VerbRequest['verb']> = new Set(['type', 'fill', 'select', 'upload', 'press']);
+/** Agent calls that put text into a page, which its URL doesn't hold (BrowserPanelState.agentUse). */
+const TYPING_VERBS: ReadonlySet<VerbRequest['verb']> = new Set(['type', 'fill', 'select', 'upload']);
 /** Keys that only move focus or the caret, or change no page text. */
 const NON_TYPING_KEYS: ReadonlySet<string> = new Set([
   'Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Dead', 'Unidentified', 'Process',
   'Tab', 'Escape', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown',
 ]);
+/** Keys that edit text although they type no printable character. */
+const EDITING_KEYS: ReadonlySet<string> = new Set(['Backspace', 'Delete', 'Enter', ' ', 'Space']);
+/**
+ * Whether a key with CDP modifier bits (Alt 1, Ctrl 2, Meta 4, Shift 8) types or edits text.
+ * Ctrl and Meta chords are commands; Ctrl+Alt may be a layout's AltGraph, which types characters.
+ */
+function keyTypesText(key: string, modifiers: number): boolean {
+  if (EDITING_KEYS.has(key)) return true;
+  if (NON_TYPING_KEYS.has(key) || [...key].length !== 1) return false;
+  return (modifiers & 6) === 0 || (modifiers & 7) === 3;
+}
 /** Whether a person's input can put text into the page, so its tab counts as holding typed text. */
 function typesText(input: BrowserInput): boolean {
   if (input.kind === 'text') return input.text.length > 0;
-  if (input.kind !== 'key' || NON_TYPING_KEYS.has(input.key)) return false;
-  if (['Backspace', 'Delete', 'Enter', ' ', 'Space'].includes(input.key)) return true;
-  if ([...input.key].length !== 1) return false;
-  // Ctrl and Meta chords are commands; Ctrl+Alt may be a layout's AltGraph, which types characters.
-  return (input.modifiers & 6) === 0 || (input.modifiers & 7) === 3;
+  if (input.kind !== 'key') return false;
+  return keyTypesText(input.key, input.modifiers);
+}
+/** Whether an agent's browser_press key types or edits text, so a navigation key doesn't protect the tab. */
+function pressTypesText(chord: string): boolean {
+  const { key, modifiers } = parseChord(chord);
+  if (keyTypesText(key, modifiers)) return true;
+  // A paste chord puts the clipboard's text in; PageDriver refuses it for an agent, but it is still an edit.
+  return key.toLowerCase() === 'v' && (modifiers & 6) !== 0;
+}
+/** Whether a successful call leaves text in its page (BrowserPanelState.agentUse). */
+function requestTypesText(request: VerbRequest): boolean {
+  return request.verb === 'press' ? pressTypesText(request.key) : TYPING_VERBS.has(request.verb);
+}
+/** The part of an Electron input event that says whether the person's key may have changed page text. */
+interface PageInputSignal { type: string; key?: string; control?: boolean; meta?: boolean; shift?: boolean }
+/**
+ * Whether a page input event from the person's own keyboard may have edited text. Electron reports
+ * most text as `char`, but Delete, Backspace, Enter and paste chords arrive as raw key downs.
+ */
+function pageInputChangesText(input: PageInputSignal): boolean {
+  if (input.type === 'char') return true;
+  if (input.type !== 'rawKeyDown' && input.type !== 'keyDown') return false;
+  if (input.key === 'Backspace' || input.key === 'Delete' || input.key === 'Enter') return true;
+  if (input.key === 'Insert') return input.shift === true;
+  return input.key?.toLowerCase() === 'v' && (input.control === true || input.meta === true);
 }
 /** How long a frame read waits on the host for a newer frame before answering "unchanged". */
 const FRAME_WAIT_MS = 1_000;
@@ -327,6 +364,15 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   /** Tabs another device watches: their pages keep painting and running while hidden here. */
   const remotelyWatched = (): string[] => holds.held().filter(tabId => holds.viewers(tabId).some(viewer => viewer.kind !== 'host' && viewer.onScreen));
   const holds = new BrowserHolds({ limit: holdSettings.limit, idleMs: holdSettings.idleMs, typedIdleMs: holdSettings.typedIdleMs, watch: holdSettings.watch, onChange: held => host.setHeld(held, remotelyWatched()) });
+  // The page's preload reports IME, composition and contenteditable input that Electron's own
+  // input-event never shows; it sends no text, only that an edit happened. Input the driver is
+  // sending (an agent's call, or a screen's forwarded batch) is marked by those paths instead.
+  const stopPageInput = host.onPageInput(tabId => {
+    const page = host.page(tabId);
+    const driver = page ? pages.get(page.id) : undefined;
+    if (driver?.isAgentInput() || driver?.isForwardedInput()) return;
+    if (host.tab(tabId)) holds.markTyped(tabId);
+  });
   /** Whether this Pane had a window when the held tabs were last handed over. */
   let hadWindow = host.hasWindow();
   const sweep = () => {
@@ -605,7 +651,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     });
     page.on('did-navigate', () => forgetTyping(tabId, 'its page loaded a new document'));
     page.on('input-event', (_event, input) => {
-      if (input.type !== 'char' || pages.has(page.id)) return;
+      if (pages.has(page.id) || !pageInputChangesText(input)) return;
       holds.markTyped(tabId);
     });
   }
@@ -635,8 +681,9 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       if (input.type === 'mouseDown' || input.type === 'touchStart') driver?.notePress();
       // Input from another screen took over through browser:input already.
       if (!driver || driver.isAgentInput() || driver.isForwardedInput()) return;
-      // The person typing here leaves text in the page, which its URL doesn't hold.
-      if (input.type === 'char') holds.markTyped(tabId);
+      // The person typing here leaves text in the page, which its URL doesn't hold. Delete,
+      // Backspace, Enter and paste chords arrive as raw key downs, without a `char` event.
+      if (pageInputChangesText(input)) holds.markTyped(tabId);
       // The person changed the page under the agent's refs, so they go stale either way.
       driver.notePersonInput();
       void personTouched(tabId, page.id);
@@ -868,7 +915,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     }
     refuseNonWebPage(contents, 'is now on');
     // Typing that loaded a new document (Enter submitting the form) left nothing typed on the page.
-    const typed = TYPING_VERBS.has(request.verb) && documents.get(contents.id) === documentBefore;
+    const typed = requestTypesText(request) && documents.get(contents.id) === documentBefore;
     if (write) await noteAgentUse(tab.id, typed ? 'typed' : 'used');
     if (outcome.cursor) {
       host.showCursor(tab.id, outcome.cursor.x, outcome.cursor.y);
@@ -1293,11 +1340,14 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new PaneError('ERR_BROWSER_INPUT_TIMEOUT', `The page did not take the input within ${INPUT_MS / 1000} seconds. Part of it may have landed.`, 'Look at the page, then try again.')), INPUT_MS);
     });
-    // Mark before applying: typing that loads a new document (Enter) clears it through did-navigate.
-    if (taking && batch.some(typesText)) holds.markTyped(id);
+    // Typing that loads a new document (Enter) clears the mark through did-navigate; a failed or
+    // timed-out batch may not have landed at all, so it marks nothing.
+    const typedInput = taking && batch.some(typesText);
+    const beforeDoc = documents.get(page.id) ?? 0;
     const applying = driver.personInput(batch);
     applying.catch(() => undefined);
     const result = await Promise.race([applying, late]).finally(() => clearTimeout(timer));
+    if (typedInput && (documents.get(page.id) ?? 0) === beforeDoc) holds.markTyped(id);
     // The page takes this screen's size after the batch, so a click lands on the layout the person saw.
     if (taking && viewerId) await takeControl(id, viewerId);
     if (files.length && driver.pendingChooser) {
@@ -1462,6 +1512,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
 
   return () => {
     clearInterval(sweeper);
+    stopPageInput();
     for (const timer of resizeTimers.values()) clearTimeout(timer);
     for (const timer of activeTimers.values()) clearTimeout(timer);
   };

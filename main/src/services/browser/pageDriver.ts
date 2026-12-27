@@ -1400,7 +1400,7 @@ function evaluateTimeout(): PaneError {
 }
 
 /** "Meta+Shift+A" → the key and CDP's modifier bits. */
-function parseChord(chord: string): Chord {
+export function parseChord(chord: string): Chord {
   const parts = chord.split('+');
   // "+" itself, or a chord ending in "+" ("Control++").
   const key = chord.endsWith('++') || chord === '+' ? '+' : parts[parts.length - 1];
