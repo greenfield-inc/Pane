@@ -7345,10 +7345,6 @@ async function archivePaneAndRemoveWorktree(
   removesWorktree: boolean,
   force = false,
 ): Promise<WorktreeCleanupOutcome> {
-  const cleanupWait = removesWorktree && services.archiveProgressManager
-    ? waitForArchiveProgressCompletion(services.archiveProgressManager, pane.id, DEFAULT_ARCHIVE_CLEANUP_TIMEOUT_MS)
-    : null;
-
   // The archive checks once more, right before it deletes; --force is the person's word to go on anyway.
   const options = { ...(removesWorktree && pane.worktreeOwnership === 'external' && { removeExternalWorktree: true }), ...(force && { checked: true }) };
   const deleteArgs: PaneCommandValue[] = Object.keys(options).length > 0 ? [pane.id, options] : [pane.id];
@@ -7357,14 +7353,22 @@ async function archivePaneAndRemoveWorktree(
     boundary.object({
       success: boundary.boolean,
       error: boundary.optional(boundary.string),
+      code: boundary.optional(boundary.string),
+      next: boundary.optional(boundary.string),
     }),
   );
   if (!deleteResult.success) {
-    throw new Error(deleteResult.error ?? `Failed to archive pane ${pane.id}`);
+    const { code, error, next } = deleteResult;
+    const retry = `runpane panes archive --pane ${pane.id}${options.removeExternalWorktree ? ' --remove-worktree' : ''} --yes`;
+    let advice = 'Resolve the reported problem.';
+    if (['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(code ?? '')) advice = 'Close programs using the path and check its permissions.';
+    else if (code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED') advice = 'Wait for the database lock to clear.';
+    else if (error?.includes('PID ')) advice = 'Check whether that process is still running and wait for it to exit.';
+    throw new PaneError(code ?? 'ERR_PANE_ARCHIVE_FAILED', error ?? `Failed to archive Pane ${pane.id}`, next ?? `${advice} Retry with \`${retry}\`.`);
   }
 
   if (!removesWorktree) return { worktreeCleanup: 'not-applicable' };
-  if (cleanupWait) return cleanupWait;
+  if (services.archiveProgressManager) return waitForArchiveProgressCompletion(services.archiveProgressManager, pane.id, DEFAULT_ARCHIVE_CLEANUP_TIMEOUT_MS);
   return { worktreeCleanup: await waitForWorktreeRemovalByPolling(pane.worktreePath, DEFAULT_ARCHIVE_CLEANUP_TIMEOUT_MS) };
 }
 
@@ -7523,7 +7527,7 @@ async function archiveSessionPanes(
             ...cleanup,
           };
         } catch (error) {
-          return { ...entry.base, outcome: 'failed', error: error instanceof Error ? error.message : String(error) };
+          return { ...entry.base, outcome: 'failed', error: error instanceof PaneError ? paneErrorText(error) : reasonOf(error) };
         }
       });
     },
@@ -7759,6 +7763,8 @@ function waitForArchiveProgressCompletion(
     // A slow archive script or git removal keeps running in the background
     // queue; the Pane is already archived, so this is `timeout` with ok:true.
     const timer = setTimeout(() => finish({ worktreeCleanup: 'timeout' }), timeoutMs);
+    // Cleanup can finish before sessions:delete returns. A refused archive needs no listener or timer.
+    onProgress(archiveProgressManager.getProgress());
   });
 }
 

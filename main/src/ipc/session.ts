@@ -40,6 +40,7 @@ import { comparePaneOrder } from '../../../shared/utils/paneOrder';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { clearScratchArchived, markScratchArchived } from '../services/archiveRetention';
+import { archiveFailure } from '../services/archiveCleanupFilesystem';
 
 const DAEMON_SESSION_CHANNELS = [
   'sessions:get-logs',
@@ -440,7 +441,7 @@ export function registerSessionHandlers(
       await rememberCheckout(ctx.project.path, pane.worktree_path, pane.id, ctx.commandRunner);
       return undefined;
     } catch (error) {
-      if (!gone) return `Pane couldn't check it for work that archiving would lose (${reasonOf(error)}).`;
+      if (!gone) return `Pane couldn't check it for work that archiving would lose (${archiveFailure(error).message}).`;
       // Nothing left to delete; git may no longer know what it had checked out.
       console.warn(`[Session IPC] what ${pane.id} had checked out isn't known:`, error);
       return undefined;
@@ -736,8 +737,9 @@ export function registerSessionHandlers(
 
       return { success: true };
     } catch (error) {
-      console.error('Failed to delete session:', error);
-      return { success: false, error: `Pane couldn't archive it: ${reasonOf(error)}` };
+      console.error(`[Session IPC] Could not archive Pane ${sessionId}`, error);
+      const { code, message, next } = archiveFailure(error);
+      return { success: false, code, error: `Could not archive Pane ${sessionId}: ${message}`, next };
     }
   });
 
