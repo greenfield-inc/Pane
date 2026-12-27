@@ -26,7 +26,7 @@ let composer: () => { hasUndeliveredText: boolean };
 let blocked: boolean;
 /** The agent in the sender's tab. */
 let agentType: string;
-interface SubmitAnswer { ok: boolean; inputBytes?: number; verifiedSubmitted?: boolean }
+interface SubmitAnswer { ok: boolean; inputBytes?: number; verifiedSubmitted?: boolean; delivery?: { state: string } }
 /** What `runpane panels submit` says of text it typed. */
 let submitted: SubmitAnswer;
 
@@ -80,6 +80,33 @@ it('keeps a reply the tab would not take, and types it on a later try', async ()
   blocked = false;
   await service.flush();
   expect(typed).toEqual([expect.stringContaining('reply: M-1 → "Yes"')]);
+});
+
+it.each([true, undefined])('records a late take without typing the queued reply again (foreground %s)', async foreground => {
+  vi.mocked(terminalPanelManager.readForegroundAgent).mockResolvedValue(foreground);
+  vi.spyOn(terminalPanelManager, 'seemsAtAgentPrompt').mockResolvedValue(true);
+  vi.spyOn(terminalPanelManager, 'readAgentInputBox').mockReturnValue('ready');
+  submitted = { ok: false, inputBytes: 100, delivery: { state: 'in-composer' } };
+  expect((await reply()).delivery).toBe('queued');
+  // A missing prompt proves nothing. Only the empty composer confirms delivery.
+  await service.flush();
+  expect(service.show(2).message.state).toBe('queued');
+  vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue('working');
+  vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(partial<TerminalSnapshot>({
+    agentType: 'claude', screenText: '────\n❯ \n────',
+  }));
+  await service.flush();
+  expect(service.show(2).message.state).toBe('delivered');
+  expect(typed).toHaveLength(1);
+});
+
+it('keeps delivery unconfirmed if the agent exits with a staged reply', async () => {
+  submitted = { ok: false, inputBytes: 100, delivery: { state: 'in-composer' } };
+  expect((await reply()).delivery).toBe('queued');
+  vi.mocked(terminalPanelManager.hasLaunchCommandExited).mockResolvedValue(true);
+  await service.flush();
+  expect(service.show(2).message).toMatchObject({ state: 'undelivered', undeliveredReason: 'Pane typed it but could not see the agent take it' });
+  expect(resumed).toEqual([]);
 });
 
 it("resumes a sender's tab whose agent exited to its shell before it types the reply", async () => {

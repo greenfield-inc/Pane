@@ -2556,13 +2556,15 @@ export function registerRunpaneHandlers(
       const sessionId = normalized.session
         ? (await requireOrchestrationSessionManager(services).get({ sessionId: normalized.session })).id
         : undefined;
+      let outcome;
       if (normalized.all) {
         if (!sessionId) throw new Error('Clearing every inbox item needs a Session: pass session with all.');
-        return { ok: true, acknowledged: sessionInbox.ackAll(sessionId), unknown: [] };
+        outcome = { acknowledged: sessionInbox.ackAll(sessionId), unknown: [] };
+      } else {
+        const ids = normalized.ids?.map(id => id.trim()).filter(Boolean) ?? [];
+        if (ids.length === 0) throw new Error('Name the inbox items to clear (ids), or pass all with a session.');
+        outcome = sessionInbox.ack(ids, sessionId, normalized.decision);
       }
-      const ids = normalized.ids?.map(id => id.trim()).filter(Boolean) ?? [];
-      if (ids.length === 0) throw new Error('Name the inbox items to clear (ids), or pass all with a session.');
-      const outcome = sessionInbox.ack(ids, sessionId, normalized.decision);
       // #1976: an answer Pane gave up typing into its worker's tab is named here, so the orchestrator
       // passes it on. One still queued is not: Pane types it at the tab's next prompt, and a second
       // copy from the orchestrator would reach the worker twice.

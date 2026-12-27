@@ -421,11 +421,19 @@ const TURN_START_MS = 10_000;
  * On their second pass they verify acceptance so they never retry an unconfirmed write.
  */
 export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options?: { wanted?: () => boolean; foregroundUnread?: 'defer' }): Promise<TabTypeOutcome>;
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options: { staged: boolean; foregroundUnread?: 'defer' } | { staged: false; wanted: () => boolean; foregroundUnread: 'verify' }): Promise<TabTypeOutcome | 'staged' | 'unconfirmed'>;
 export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options: { wanted: () => boolean; foregroundUnread: 'verify' }): Promise<TabTypeOutcome | 'unconfirmed'>;
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted, foregroundUnread }: { wanted?: () => boolean; foregroundUnread?: 'defer' | 'verify' } = {}): Promise<TabTypeOutcome | 'unconfirmed'> {
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted, foregroundUnread, staged }: { wanted?: () => boolean; foregroundUnread?: 'defer' | 'verify'; staged?: boolean } = {}): Promise<TabTypeOutcome | 'unconfirmed' | 'staged'> {
   const panel = panelManager.getPanel(panelId);
   // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
   if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
+  // Submit already tried Enter. A late take can clear the prompt and start a long turn.
+  // Check it even while working, without typing or pressing another key.
+  if (staged) {
+    if (panel.type === 'chat' || composerFor(panelId, text) !== 'empty') return 'busy';
+    const foreground = await terminalPanelManager.readForegroundAgent(panelId);
+    return (foreground ?? terminalPanelManager.readAgentInputBox(panelId) === 'ready') ? 'delivered' : 'busy';
+  }
   let alreadyWorking = false;
   let checkInputBox = false;
   if (panel.type === 'chat') {
@@ -461,7 +469,13 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
       boundary.object({
         ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string),
         inputBytes: boundary.optional(boundary.number), verifiedSubmitted: boundary.optional(boundary.boolean),
+        delivery: boundary.optional(boundary.object({ state: boundary.string })),
       }));
+    if (staged === false && result?.ok === false) {
+      if (result.delivery?.state === 'in-composer') return 'staged';
+      // Pane may have pasted the text before a menu appeared and prevented Enter.
+      if (result.inputBytes) return 'unconfirmed';
+    }
     if (foregroundUnread === 'verify' && result?.inputBytes) {
       // Without Enter, or with background work already showing, an agent seen working says nothing about this text.
       const took = result.verifiedSubmitted || (result.ok !== false && !alreadyWorking && await startsTurn(panelId));
@@ -499,12 +513,12 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   /** Every machine's state, once the machine connections start; "Show cards on" reads it from the first snapshot. */
   let machineList: (() => MachineState[]) | null = null;
   /** Types an owed answer into this computer's tab, only at a live agent's prompt. */
-  const typeHere = (panelId: string, text: string): Promise<TabTypeOutcome> => typeIntoLocalTab(commandRegistry, panelId, text);
+  const typeHere = (panelId: string, text: string, staged: boolean) => typeIntoLocalTab(commandRegistry, panelId, text, { staged });
 
   // Another computer whose Session holds one of this computer's Panes types its answers through here.
   commandRegistry.register(NOTIFY_TYPE_INTO_TAB, (request: PaneCommandValue) => {
-    const { panelId, text } = decodeBoundary(request, boundary.object({ panelId: boundary.nonEmptyString, text: boundary.string }));
-    return typeHere(panelId, text);
+    const { panelId, text, staged } = decodeBoundary(request, boundary.object({ panelId: boundary.nonEmptyString, text: boundary.string, staged: boundary.optional(boundary.boolean) }));
+    return typeHere(panelId, text, staged ?? false);
   });
   const notify = new NotifyService({
     configManager: services.configManager,
@@ -644,12 +658,12 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
         manager.off?.('session-updated', listener);
       };
     },
-    typeIntoTab: async (panelId, text, paneId) => {
+    typeIntoTab: async (panelId, text, paneId, staged) => {
       // A Session member on another machine: that machine's Pane runs the same checks before it types.
       const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
-      if (!member) return typeHere(panelId, text);
+      if (!member) return typeHere(panelId, text, staged);
       // Pane is still starting: the machine connections come after Notify, and the next sweep tries again.
-      return memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : 'busy';
+      return memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text, staged) : 'busy';
     },
     idleSeconds: () => (hasHeadlessDaemonLaunchArg() ? Infinity : idleSeconds()),
     cardsOn: () => cardsOnStatus(services.configManager.getConfig(), readingMachines.has, machineList?.() ?? []),
@@ -875,18 +889,18 @@ const NOTIFY_TYPE_INTO_TAB = 'notify:type-into-tab';
 
 /** What typing an owed answer into a tab came to. */
 export type TabTypeOutcome = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';
-const tabTypeOutcomeSchema = boundary.enumeration('delivered', 'busy', 'gone', 'unsupported');
+const tabTypeOutcomeSchema = boundary.enumeration('delivered', 'busy', 'gone', 'unsupported', 'staged', 'unconfirmed');
 
 /**
  * Types an answer into a Session member's tab on another saved machine. That machine's Pane runs
  * the same checks as for its own tabs (`notify:type-into-tab`), so an answer is never typed blind.
  */
-async function typeIntoMemberTab(machines: NotifyMachines, machineId: string, panelId: string, text: string): Promise<TabTypeOutcome | 'offline' | 'readonly' | 'unconfirmed'> {
+async function typeIntoMemberTab(machines: NotifyMachines, machineId: string, panelId: string, text: string, staged: boolean): Promise<TabTypeOutcome | 'offline' | 'readonly' | 'unconfirmed' | 'staged'> {
   const machine = machines.list().find(candidate => candidate.id === machineId);
   if (!machine || machine.status === 'offline') return 'offline';
   if (machine.access === 'read') return 'readonly';
   try {
-    const outcome = decodeOptionalBoundary(await machines.invokeOn?.(machineId, NOTIFY_TYPE_INTO_TAB, [{ panelId, text }]), tabTypeOutcomeSchema);
+    const outcome = decodeOptionalBoundary(await machines.invokeOn?.(machineId, NOTIFY_TYPE_INTO_TAB, [{ panelId, text, ...staged && { staged } }]), tabTypeOutcomeSchema);
     return outcome ?? 'busy';
   } catch (error) {
     // The connection already retried an unconfirmed write. Another send could type it twice.
