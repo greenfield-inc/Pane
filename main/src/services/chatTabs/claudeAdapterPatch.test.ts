@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync } from 'fs';
+import { rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,7 +12,8 @@ afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await st
 
 async function chat() {
   const directory = mkdtempSync(path.join(tmpdir(), 'pane-claude-adapter-'));
-  cleanup.push(() => rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  // The stub exits just after its adapter, and Windows keeps its folder until then. rmSync doesn't wait for that.
+  cleanup.push(() => rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const entry = adapterEntry('@agentclientprotocol/claude-agent-acp');
   if (!entry) throw new Error('The adapter is not installed.');
   const ownTurns: string[] = [];
