@@ -109,6 +109,8 @@ Every admitted login can also reach any port listening on the machine from deskt
 
 ## Workers on another machine join your Session
 
+In **All machines**, expand a Session in the sidebar to see its local and remote Panes together. Each Pane shows its own machine's colour. Select a remote Pane to open it on that machine. When you filter the sidebar to one machine, it shows only that machine's Panes.
+
 A Session orchestrator on this computer can run workers on your other machines. `runpane workspace parsa-devbox panes create --repo "Pane (win)" --name <name> --tool-command "codex -m gpt-5.5" --prompt "..." --yes --json`, run from inside a Session, creates the Pane on that machine and adds it to this computer's Session; `association.machine` names the machine. Pick a saved WSL repository there to run the worker in WSL. Its `runpane report` states, blocked questions and tab exits reach this computer's `runpane watch --session`, Approvals and phone, and an answer you give goes back to its tab. `sessions overview` and the Session's Overview list it with its machine; a machine that doesn't answer shows its workers as unreachable.
 
 The machine must be saved on this computer (the machine switcher > **Add a device…**): only saved machines send their workers' reports here, over the connection All machines already uses. Creating a Pane on an unsaved machine still works and returns `association.ok: false` with `ERR_MACHINE_NOT_SAVED`. Both machines need a Pane release with remote Session members; a machine on an older one returns `association.code: ERR_MACHINE_OLDER_PANE`, and its row says to update it. Reports sent while either computer was asleep or offline arrive when they reconnect, once each and in order.

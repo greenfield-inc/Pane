@@ -988,6 +988,9 @@ async function readLocalStatus(paneDir?: string): Promise<ReturnType<typeof loca
   try {
     return await invokeDaemon('runpane:workspaces:status', [], localStatusSchema, { paneDir, timeoutMs: LOCAL_STATUS_TIMEOUT_MS });
   } catch (error) {
+    if (error instanceof PaneDaemonClientError && error.accessBlocked) {
+      return { enabled: false, state: 'off', reason: error.message, fix: error.next, machineName: undefined, url: undefined };
+    }
     return error instanceof Error && error.message.includes('No Pane daemon command registered')
       ? { enabled: false, state: 'off', reason: 'this Pane is older than workspaces', fix: 'Update Pane, then restart it.', machineName: undefined, url: undefined }
       : null;

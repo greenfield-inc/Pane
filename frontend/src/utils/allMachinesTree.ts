@@ -97,7 +97,7 @@ export interface AllMachinesSession {
   activity: SessionActivity['state'];
   /** Panes with a tab working, by the same machine's rule. */
   workingPanes: number;
-  /** Its Panes on the same machine. */
+  /** Its visible Panes across machines, in association order. */
   panes: AllMachinesPane[];
 }
 
@@ -184,7 +184,7 @@ function statusesBySession(statuses: PanelAgentStatusEvent[]): Map<string, Agent
 export function buildAllMachinesTree(views: readonly MachineView[], arrangement: AllMachinesArrangement = EMPTY_ARRANGEMENT): AllMachinesTree {
   const sessions: AllMachinesSession[] = [];
   const projects = new Map<string, AllMachinesProject>();
-  const panes: AllMachinesPane[] = [];
+  const paneByKey = new Map<string, AllMachinesPane>();
   const repositoryKey = projectKeys(views);
 
   for (const { machine, snapshot, offline, outage: lasting } of views) {
@@ -200,7 +200,6 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
       if (item.source.session) waitingSessions.add(item.source.session.id);
     }
     const permissions = [...snapshot.permissions].sort((a, b) => a.timestamp - b.timestamp);
-    const paneById = new Map<string, AllMachinesPane>();
 
     for (const project of snapshot.projects) {
       const key = repositoryKey(project);
@@ -225,9 +224,8 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
           waiting: waitingPanes.has(pane.id) || permission !== null,
           permission,
         };
-        paneById.set(pane.id, row);
+        paneByKey.set(row.key, row);
         merged.panes.push(row);
-        panes.push(row);
       }
     }
 
@@ -235,18 +233,27 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
     for (const session of snapshot.sessions) {
       if (session.archived) continue;
       const live = offline ? undefined : activity.get(session.id);
-      const members = session.associations.flatMap(association => paneById.get(association.paneId) ?? []);
       sessions.push({
         key: `${machine.id}:${session.id}`,
         machine,
         offline,
         outage,
         session,
-        waiting: waitingSessions.has(session.id) || members.some(row => row.waiting),
+        waiting: waitingSessions.has(session.id),
         activity: live?.state ?? 'idle',
         workingPanes: live?.workingPanes ?? 0,
-        panes: members,
+        panes: [],
       });
+    }
+  }
+
+  // A member's machine can come after its Session's machine in the menu.
+  for (const row of sessions) {
+    for (const { machine, paneId } of row.session.associations) {
+      const member = paneByKey.get(`${machine?.id ?? row.machine.id}:${paneId}`);
+      if (!member) continue;
+      row.panes.push(member);
+      if (member.waiting) row.waiting = true;
     }
   }
 
@@ -256,7 +263,7 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
   return {
     sessions: arrange(sessions, arrangement.sessions, row => row.key, row => row.session.createdAt, row => Boolean(row.session.isPinned)),
     projects: [...projects.values()],
-    panes,
+    panes: [...paneByKey.values()],
   };
 }
 
