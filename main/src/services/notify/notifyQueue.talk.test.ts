@@ -4,7 +4,7 @@ import { approvalHolder } from '../../../../shared/approvalStatus';
 import { talkLine } from '../../../../shared/approvalTalk';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifyQuestion, type NotifySource } from '../../../../shared/types/notify';
 import { ApprovalStore } from '../approvals/approvalStore';
-import { NotifyQueue, type NotifyQueueEnvironment } from './notifyQueue';
+import { ASKING_TAB_CLOSED, NotifyQueue, type NotifyQueueEnvironment } from './notifyQueue';
 
 const session = { id: 's1', name: 'Garden', paneId: 'sp', orchestrator: true };
 const orchestrator: NotifySource = { name: 'Session: Garden', agent: 'Claude', paneId: 'sp', panelId: 'orch', session };
@@ -671,6 +671,116 @@ describe('NotifyQueue: comment, or submit and move on', () => {
       expect(() => queue.update({ panelId: 'w1' }, 'Q-20', { asked: '', whatChanged: 'Renamed', choices: [{ label: 'Tiles' }] })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
       void queue.ask({ question: { ...layout, choices: [{ label: 'Tiles' }] }, source: orchestrator, relays: 'c1' });
       expect(card(queue).choices).toMatchObject([{ label: 'Grid' }, { label: 'List' }]);
+    });
+
+    describe('a submitted pick no agent has read', () => {
+      const choices = [{ label: 'Tiles' }, { label: 'List' }];
+      const refused = expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED', next: expect.stringContaining('runpane notify --resume c1') });
+      const updateIn = (queue: NotifyQueue, panelId: string, more = {}) => queue.update({ panelId }, 'Q-20', { asked: '', whatChanged: 'Renamed', ...more });
+
+      it.each([['new choices', { choices }], ['words alone', {}]])('refuses %s, and the call it names reads the pick, so the update then goes through', async (_what, more) => {
+        tabs.set('orch', 'gone');
+        const queue = posted();
+        submit(queue, words, ['Grid']);
+        await settle();
+        expect(card(queue).talk).toMatchObject([{ state: 'unread' }]);
+        expect(() => updateIn(queue, 'orch', more)).toThrow(refused);
+        expect(card(queue).version ?? 1).toBe(1);
+        await expect(queue.ask({ resume: 'c1', source: orchestrator })).resolves.toMatchObject({ reply: words, picks: ['Grid'] });
+        void updateIn(queue, 'orch', { choices });
+        expect(card(queue)).toMatchObject({ state: 'waiting', version: 2, talk: [{ ended: 'answered' }] });
+        expect(card(queue).reply).toBeUndefined();
+      });
+
+      it("is read by a worker's own call too", async () => {
+        tabs.set('w1', 'gone');
+        const queue = queueWith();
+        queue.addWorkerQuestion({ id: 'c1', question: layout.title, choices: layout.choices, source: worker, at: Date.now() });
+        submit(queue, words, ['Grid']);
+        await settle();
+        expect(() => updateIn(queue, 'w1', { choices })).toThrow(refused);
+        await expect(queue.ask({ resume: 'c1', source: worker })).resolves.toMatchObject({ reply: words, picks: ['Grid'] });
+      });
+
+      it("on its way to a worker's own busy tab refuses words alone too, and says how that tab gets it", async () => {
+        tabs.set('w1', 'busy');
+        const queue = queueWith();
+        queue.addWorkerQuestion({ id: 'c1', question: layout.title, choices: layout.choices, source: worker, at: Date.now() });
+        submit(queue, words, ['Grid']);
+        await settle();
+        expect(() => updateIn(queue, 'w1')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED', next: expect.stringContaining('end your turn') }));
+        tabs.clear();
+        queue.flushTabMessages();
+        await settle();
+        expect(typed).toHaveLength(1);
+        await updateIn(queue, 'w1', { choices });
+        expect(card(queue)).toMatchObject({ state: 'waiting', version: 2 });
+      });
+
+      it('still ends with its card when its asker goes', async () => {
+        tabs.set('orch', 'gone');
+        let gone: string | undefined;
+        const queue = posted(layout, orchestrator, { askerGone: () => gone });
+        submit(queue, words, ['Grid']);
+        await settle();
+        expect(() => updateIn(queue, 'orch', { choices })).toThrow(refused);
+        gone = 'Session archived';
+        queue.sweep();
+        expect(card(queue)).toMatchObject({ state: 'answered', undelivered: { reason: 'Session archived' } });
+      });
+
+      it('that became the answer when its question ended can still be taken as a question', async () => {
+        tabs.set('w1', 'gone');
+        const queue = queueWith();
+        queue.addWorkerQuestion({ id: 'c1', question: layout.title, choices: layout.choices, source: worker, at: Date.now() });
+        submit(queue, words, ['Grid']);
+        await settle();
+        tabs.clear();
+        queue.endWorkerQuestion('c1', 'the worker moved on');
+        await settle();
+        expect(card(queue).state).toBe('answered');
+        void updateIn(queue, 'w1', { choices });
+        expect(card(queue)).toMatchObject({ state: 'waiting', version: 2 });
+      });
+    });
+
+    it('words typed without confirmation after their question ended are not typed again', async () => {
+      let land: (outcome: 'unconfirmed') => void = () => undefined;
+      const lines: string[] = [];
+      const queue = queueWith({
+        typeIntoTab: (_panelId, text) => {
+          lines.push(text);
+          return new Promise(resolve => { land = resolve; });
+        },
+      });
+      queue.addWorkerQuestion({ id: 'c1', question: layout.title, choices: layout.choices, source: worker, at: Date.now() });
+      submit(queue, words, ['Grid']);
+      queue.endWorkerQuestion('c1', 'the worker moved on');
+      land('unconfirmed');
+      await settle();
+      expect(card(queue)).toMatchObject({ state: 'answered', undelivered: { reason: expect.stringContaining('lost confirmation') } });
+      void queue.update({ panelId: 'w1' }, 'Q-20', { asked: '', whatChanged: 'Names wrap.' });
+      await settle();
+      queue.sweep();
+      await settle();
+      expect(lines).toHaveLength(1);
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ ended: 'answered' }, { text: 'Names wrap.' }] });
+    });
+
+    it("a relay that stopped calling isn't a reader once the worker has updated its card", async () => {
+      let gone: string | undefined;
+      const queue = queueWith({ askerGone: () => gone, tabAlive: () => gone === undefined });
+      queue.addWorkerQuestion({ id: 'c1', question: layout.title, source: worker, at: Date.now() });
+      const round = queue.ask({ question: layout, source: orchestrator, relays: 'c1', returnAfterMs: 100 });
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(round).resolves.toMatchObject({ waiting: true });
+      comment(queue, words);
+      await settle();
+      await queue.update({ panelId: 'w1' }, 'Q-20', { asked: '', whatChanged: 'Names wrap.' });
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      gone = ASKING_TAB_CLOSED;
+      queue.sweep();
+      expect(card(queue)).toMatchObject({ state: 'expired', closed: { reason: ASKING_TAB_CLOSED } });
     });
 
     it("a late failure of a comment's line leaves the relay to the pick that followed", async () => {

@@ -1391,13 +1391,13 @@ export class NotifyQueue extends EventEmitter {
   private wordsUnconfirmed(entry: Entry, said: NotifyTalkEntry): void {
     const { item } = entry;
     const answer = entry.questionEnded && item.state === 'waiting' ? this.unreadAnswer(entry) : undefined;
+    this.setWords(entry, [said.id], { ended: 'silent' });
     if (answer) {
       entry.questionEnded = undefined;
       item.undelivered = { reason: UNDELIVERED_REASONS.unconfirmed, at: Date.now() };
       this.unreadAsAnswer(entry, answer);
       return;
     }
-    this.setWords(entry, [said.id], { ended: 'silent' });
     if (item.reply?.id === said.id) item.reply = undefined;
     this.unannounced.add(item.id);
     this.save(entry);
@@ -1535,7 +1535,7 @@ export class NotifyQueue extends EventEmitter {
     const inWords = update.whatChanged.trim();
     const wordsOnly = !update.title?.trim() && update.context === undefined && !update.choices && !update.questions && !update.links && !update.compact && !update.summaryPage;
     // A text line already queued for a tab can finish. A pending call or pick belongs to this version.
-    if ((item.reply?.state === 'reading' && (!item.reply.reader?.panelId || item.reply.picks?.some(Boolean))) || (!wordsOnly && sendingPick(item))) {
+    if (item.reply?.state === 'reading' && (!item.reply.reader?.panelId || item.reply.picks?.some(Boolean))) {
       throw new PaneError('ERR_NOTIFY_ANSWERED', `A reply to ${refOf(item)} is on its way. The question stayed unchanged.`, 'Read the reply before updating the question. If your notify call returned waiting, resume it first.');
     }
     if (wordsOnly) {
@@ -1550,6 +1550,15 @@ export class NotifyQueue extends EventEmitter {
         this.changed();
         return result;
       }
+    }
+    // Any other update makes a new version, and a submitted pick nobody has read belongs to this one.
+    const pick = item.state === 'waiting' ? openWords(item).find(said => said.state !== 'delivered' && said.picks?.some(Boolean)) : undefined;
+    if (pick) {
+      // A line for a worker's own tab stays there: a call that waits isn't given it (`handUnread`).
+      const next = item.originKind === 'worker' && pick.reader?.panelId !== undefined && pick.reader.panelId === item.source.panelId
+        ? `It goes to ${pick.reader.name}'s tab at its next prompt. If that is your tab, end your turn to get it, then update the question if it still needs it.`
+        : `Run runpane notify --resume ${item.id} to read it now, then update the question if it still needs it.`;
+      throw new PaneError('ERR_NOTIFY_ANSWERED', `The person already submitted a pick on ${refOf(item)}, and no agent has read it yet. The question stayed unchanged.`, next);
     }
     // A version that answers the person's typed question quotes it; the asker's own update has none to quote.
     let asked = update.asked.trim() || joinedWords(answers);
@@ -1631,6 +1640,7 @@ export class NotifyQueue extends EventEmitter {
     item.readyAgain = now;
     this.unannounced.add(item.id);
     clearTimeout(entry.graceTimer);
+    entry.resumeLoop = false;
     item.staleSince = undefined;
     item.dismissedAt = undefined;
     this.hidden.delete(item.id);
@@ -3151,11 +3161,6 @@ function withTalkState({ item, talkStatus }: Entry): NotifyItem {
 /** The person's typed words no reader has got yet. */
 function isUnread(reply: NotifyReply): boolean {
   return reply.state === 'unread' || (reply.state === 'reading' && reply.deliveredAt === undefined);
-}
-
-/** A submitted pick is on its way to its reader. */
-function sendingPick(item: NotifyItem): boolean {
-  return openWords(item).some(said => said.state === 'sending' && said.picks?.some(Boolean));
 }
 
 /** Whether a reply or pick nobody has read ties the card to the version the person saw. */
