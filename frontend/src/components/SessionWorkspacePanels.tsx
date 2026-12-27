@@ -230,7 +230,10 @@ export function SessionWorkspacePanels({
   const keepTerminalOpen = (open: boolean) => { setTerminalOpen(open); hold(TERMINAL_OPEN_KEY, open); };
   const keepSidebarOpen = (open: boolean) => {
     if (open) openSidebar();
-    else setSidebarVisible(false);
+    else {
+      setAsideMaximized(false);
+      setSidebarVisible(false);
+    }
     hold(SIDEBAR_OPEN_KEY, open);
   };
   const keepSidebarTab = (tab: SessionInspectorTab) => { setSidebarTab(tab); hold(SIDEBAR_TAB_KEY, tab); };
@@ -239,10 +242,11 @@ export function SessionWorkspacePanels({
   const [asideMaximized, setAsideMaximized] = useState(false);
   const showStage = useCallback(() => setAsideMaximized(false), []);
   // Too narrow for the chat, an approval and the sidebar, the one opened last shows: asking for the
-  // sidebar closes the approval it gave way to. Set once the approval's place is known, below.
-  const closeForSidebar = useRef<(() => void) | null>(null);
+  // sidebar closes the approval it gave way to, and opens it maximized where it has no room beside
+  // the chat either. Set once the approval's place is known, below.
+  const makeRoomForSidebar = useRef<(() => void) | null>(null);
   const openSidebar = useCallback(() => {
-    closeForSidebar.current?.();
+    makeRoomForSidebar.current?.();
     setSidebarVisible(true);
   }, []);
   useEffect(() => {
@@ -620,15 +624,20 @@ export function SessionWorkspacePanels({
   const placement = approvalMode === 'over' && !right ? 'split' : approvalMode;
   // An approval in a split of its own comes out of the sidebar's room first, so the chat keeps its width.
   // When even the narrowest sidebar doesn't fit beside both, it waits, mounted, until the approval closes.
+  // Beside the chat alone it waits only when no column fits at all.
+  const { bounds: sidebarBounds, legacyMin: sidebarMin } = OUTER_PANEL_CONFIGS.worktreeInspector;
   const sidebarRoom = placement === 'split' ? width - APPROVAL_SPLIT_MIN_PX : width;
-  const sidebarWaits = placement === 'split' && !asideMaximized
-    && OUTER_PANEL_CONFIGS.worktreeInspector.bounds(sidebarRoom).cap < OUTER_PANEL_CONFIGS.worktreeInspector.legacyMin;
+  const sidebarWaits = !asideMaximized && sidebarBounds(sidebarRoom).cap < (placement === 'split' ? sidebarMin : 1);
   const showSidebar = sidebarVisible && !sidebarWaits;
   const filesResize = useOuterPanelResize({ config: OUTER_PANEL_CONFIGS.worktreeInspector, containerPx: sidebarRoom, enabled: showSidebar });
   const closeApproval = approval?.onClose;
   useEffect(() => {
-    closeForSidebar.current = sidebarWaits && closeApproval ? closeApproval : null;
-  }, [sidebarWaits, closeApproval]);
+    // A hidden Session measures 0 wide, which says nothing about its room.
+    makeRoomForSidebar.current = sidebarWaits && width > 0 ? () => {
+      closeApproval?.();
+      if (sidebarBounds(width).cap === 0) setAsideMaximized(true);
+    } : null;
+  }, [sidebarWaits, closeApproval, width, sidebarBounds]);
   const toggleSidebar = () => keepSidebarOpen(!showSidebar);
 
   const sidebarToggle = (
@@ -698,7 +707,7 @@ export function SessionWorkspacePanels({
   const asideRef = useRef<HTMLElement>(null);
   useRegionActions(asideRef, {
     toggleMaximize: () => setAsideMaximized(value => !value),
-    minimize: () => { setAsideMaximized(false); keepSidebarOpen(false); },
+    minimize: () => keepSidebarOpen(false),
   });
   const terminalRegionRef = useRef<HTMLDivElement>(null);
   useRegionActions(terminalRegionRef, { minimize: () => keepTerminalOpen(false) });

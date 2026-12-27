@@ -1114,7 +1114,7 @@ function App() {
           data-sidebar-dock=""
           className={sidebarMaximized
             ? 'pane-sidebar-slot absolute inset-y-0 left-0 right-0 z-30 overflow-hidden'
-            : 'pane-sidebar-slot flex-shrink-0 overflow-hidden'}
+            : 'pane-sidebar-slot max-w-full flex-shrink-0 overflow-hidden'}
           style={sidebarMaximized ? undefined : { width: sidebarDock.shownCollapsed ? `${SIDEBAR_RAIL_WIDTH}px` : `${sidebarWidth}px` }}
         >
           <Sidebar
