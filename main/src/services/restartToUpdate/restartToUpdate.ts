@@ -37,7 +37,7 @@ interface RestartToUpdateDeps {
 
 interface RestoreDeps {
   sessionManager: SessionManager;
-  orchestrationSessionManager?: Pick<OrchestrationSessionManager, 'openSessionOwners'>;
+  orchestrationSessionManager?: Pick<OrchestrationSessionManager, 'resumableSessionOwners'>;
   databaseService: DatabaseService;
   analyticsManager?: AnalyticsManager;
 }
@@ -189,7 +189,7 @@ export async function takeUpdateRestoreResult({ sessionManager, orchestrationSes
   const note = takeRestoreNote(getAppDirectory());
   if (!note) return null;
 
-  const owners = orchestrationSessionManager?.openSessionOwners();
+  const owners = orchestrationSessionManager?.resumableSessionOwners();
   const sessionIds = sessionManager.getResumableSessions('all', owners)
     .map(session => session.sessionId);
   let panesFailed: number;

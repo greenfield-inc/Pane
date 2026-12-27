@@ -1989,7 +1989,7 @@ export function registerSessionHandlers(
     try {
       const resumable = sessionManager.getResumableSessions(
         sessionManager.getActiveProject()?.id,
-        services.orchestrationSessionManager?.openSessionOwners(),
+        services.orchestrationSessionManager?.resumableSessionOwners(),
       );
       return { success: true, data: resumable };
     } catch (error) {
@@ -2002,7 +2002,7 @@ export function registerSessionHandlers(
     try {
       const { failedSessionIds } = await sessionManager.resumeInterruptedSessions(
         sessionIds,
-        services.orchestrationSessionManager?.openSessionOwners(),
+        services.orchestrationSessionManager?.resumableSessionOwners(),
       );
       if (failedSessionIds.length > 0) {
         return { success: false, error: `${failedSessionIds.length} Pane${failedSessionIds.length === 1 ? '' : 's'} could not resume an agent and stay interrupted. Open the Pane to start its agent.` };

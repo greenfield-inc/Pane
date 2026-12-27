@@ -1,9 +1,13 @@
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TerminalPanelState } from '../../../shared/types/panels';
+import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { ArchiveProgressManager } from '../services/archiveProgressManager';
+import { ConfigManager } from '../services/configManager';
 import { databaseService as db } from '../services/database';
+import { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
+import { OrchestrationSessionStore } from '../services/orchestrationSessionStore';
 import { panelManager } from '../services/panelManager';
 import { takeUpdateRestoreResult } from '../services/restartToUpdate/restartToUpdate';
 import { writeRestoreNote } from '../services/restartToUpdate/restoreNote';
@@ -32,17 +36,23 @@ function tab(sessionId: string, id: string, state: TerminalPanelState = {}) {
   });
 }
 
-function host(ownerIds: string[]) {
+function host(leads: Record<string, string>) {
   const sessionManager = new SessionManager(db);
+  const store = new OrchestrationSessionStore(path.join(directory, 'sessions.json'));
+  // SAFETY: Recovery reads only the current agent, its tab, name, owner and availability.
+  const sessions = Object.entries(leads).map(([internalSessionId, panelId]) => ({
+    id: internalSessionId, internalSessionId, name: 'Planning', agent: 'codex', panelIds: { codex: panelId },
+  } as OrchestrationSessionRecord));
+  vi.spyOn(store, 'look').mockReturnValue({ version: 1, sessions });
   const services = {
     databaseService: db, sessionManager, archiveProgressManager: new ArchiveProgressManager(),
-    orchestrationSessionManager: { openSessionOwners: () => new Map(ownerIds.map(id => [id, 'Session: Planning'])) },
+    orchestrationSessionManager: new OrchestrationSessionManager(new ConfigManager(), sessionManager, undefined, undefined, undefined, store),
   };
   const registry = new PaneCommandRegistry();
   // SAFETY: Only the resume handlers run. The registry handles IPC and the Session store supplies owner ids.
   registerSessionHandlers({ handle: vi.fn() } as never, services as AppServices, registry);
   const launch = vi.spyOn(terminalPanelManager, 'initializeTerminal').mockResolvedValue(undefined);
-  return { services, registry, launch };
+  return { services, registry, launch, sessions };
 }
 
 afterEach(() => {
@@ -56,13 +66,15 @@ describe('Session terminal recovery', () => {
     const state = { orchestrationSessionId: '__orchestration_session_demo__', orchestrationWorkspace: directory };
     interruptedPane(owner);
     tab(owner, 'lead', { ...state, agentSessionId: conversation });
-    tab(owner, 'paused', { ...state, agentSessionId: 'another', paused });
-    tab(owner, 'unreported', state);
-    tab(owner, 'wrapper', { ...state, initialCommand: 'bash -lc codex', preserveLaunchCommand: true, agentSessionId: 'saved' });
-    tab(owner, 'stopped', { ...state, agentSessionId: 'old', wasInterrupted: false });
+    tab(owner, 'previous', { ...state, agentSessionId: 'previous-conversation' });
+    interruptedPane('unsaved');
+    tab('unsaved', 'unreported', state);
+    interruptedPane('moving');
+    tab('moving', 'moving-tab', { ...state, agentSessionId: 'moving-conversation' });
     interruptedPane('unrelated');
     tab('unrelated', 'hidden');
-    const { registry, launch } = host([owner]);
+    const { registry, launch, services } = host({ [owner]: 'lead', unsaved: 'unreported', moving: 'moving-tab' });
+    services.orchestrationSessionManager.holdTimersForMove('moving', true);
 
     expect(await registry.invoke('sessions:get-resumable')).toEqual({
       success: true,
@@ -80,10 +92,9 @@ describe('Session terminal recovery', () => {
       orchestrationSessionId: 'planning', initialCommand: 'agent-farm run greenfield/implementer',
       preserveLaunchCommand: true, agentSessionId: conversation,
     });
-    const owners = ['archived'];
-    const { registry, launch } = host(owners);
+    const { registry, launch, sessions } = host({ archived: 'farm' });
     expect(await registry.invoke('sessions:get-resumable')).toMatchObject({ data: [{ sessionId: 'archived' }] });
-    owners.pop();
+    sessions[0].archived = true;
     await registry.invoke('sessions:resume-interrupted', [['archived']]);
     expect(launch).not.toHaveBeenCalled();
     expect(db.getSession('archived')?.status).toBe('interrupted');
@@ -94,6 +105,7 @@ describe('Session terminal recovery', () => {
     const other = db.createProject('other', path.join(directory, 'other'));
     interruptedPane('worker', active.id);
     tab('worker', 'active-tab');
+    tab('worker', 'paused-sibling', { paused });
     interruptedPane('shared', active.id);
     tab('shared', 'shared-tab');
     interruptedPane('elsewhere', other.id);
@@ -104,7 +116,7 @@ describe('Session terminal recovery', () => {
     });
     interruptedPane('sleeping');
     tab('sleeping', 'paused-tab', { paused, agentSessionId: 'sleeping' });
-    const { services, registry, launch } = host(['shared', 'owner', 'owner', 'sleeping']);
+    const { services, registry, launch } = host({ shared: 'shared-tab', owner: 'orchestrator', sleeping: 'paused-tab' });
     services.sessionManager.setActiveProject(active);
     launch.mockImplementation(async panel => {
       if (panel.id !== 'orchestrator') return;

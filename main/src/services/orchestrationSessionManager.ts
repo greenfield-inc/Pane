@@ -2192,14 +2192,27 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** The hidden owner Pane of each Session that is not archived, read like `activeMemberPaneIds`. */
   ownerPaneIds(): string[] {
-    return [...this.openSessionOwners().keys()];
+    return this.store.look().sessions
+      .filter(session => session.archived !== true)
+      .map(session => session.internalSessionId);
   }
 
-  /** The hidden Pane keeps its creation name. Use the current Session name after a rename. */
-  openSessionOwners(): Map<string, string> {
-    return new Map(this.store.memberships()
-      .filter(session => !session.archived)
-      .map(session => [session.internalSessionId, `${ORCHESTRATION_SESSION_TITLE}: ${session.name}`]));
+  /** The hidden Pane can keep a previous agent's tab and its creation name after a switch or rename. */
+  resumableSessionOwners() {
+    const owners = new Map<string, { name: string; panelId: string }>();
+    let sessions: OrchestrationSessionRecord[];
+    try {
+      sessions = this.store.look().sessions;
+    } catch (error) {
+      console.warn(`[Sessions] Could not read Sessions for resume. Continuing with repository Panes: ${reasonOf(error)}`);
+      return owners;
+    }
+    for (const session of sessions) {
+      if (session.archived || session.move || this.movingNow.has(session.id)) continue;
+      const panelId = session.panelIds[session.agent];
+      if (panelId) owners.set(session.internalSessionId, { name: `${ORCHESTRATION_SESSION_TITLE}: ${session.name}`, panelId });
+    }
+    return owners;
   }
 
   /**

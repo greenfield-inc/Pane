@@ -126,9 +126,11 @@ function parseTerminalResumeState(value: ToolPanelState['customState']) {
   return decodeOptionalBoundary(value, terminalResumeStateSchema);
 }
 
+type SessionOwners = ReadonlyMap<string, { name: string; panelId: string }>;
+
 // The dialog selects whole Panes. Check each tab again at launch.
-function resumableTerminal(panel: ToolPanel) {
-  if (panel.type !== 'terminal') return;
+function resumableTerminal(panel: ToolPanel, leadPanelId?: string) {
+  if (panel.type !== 'terminal' || (leadPanelId && panel.id !== leadPanelId)) return;
   const state = parseTerminalResumeState(panel.state.customState);
   if (!state?.wasInterrupted || !state.initialCommand) return;
   if (pausedMarkOf(panel)) {
@@ -1598,7 +1600,7 @@ export class SessionManager extends EventEmitter {
   }
 
   /** Startup uses the active project, if any. An update covers all projects. Both include Session owners. */
-  getResumableSessions(projectId: number | 'all' | undefined, owners?: ReadonlyMap<string, string>): ResumableSession[] {
+  getResumableSessions(projectId: number | 'all' | undefined, owners?: SessionOwners): ResumableSession[] {
     const result: ResumableSession[] = [];
 
     // Scan each open Pane once, even if a Session owner also belongs to a project.
@@ -1606,19 +1608,19 @@ export class SessionManager extends EventEmitter {
       if (session.status !== 'interrupted') continue;
       const inProject = !session.is_hidden && session.project_id != null
         && (projectId === 'all' || session.project_id === projectId);
-      const ownerName = owners?.get(session.id);
-      if (!inProject && !ownerName) continue;
+      const owner = owners?.get(session.id);
+      if (!inProject && !owner) continue;
 
       const resumablePanels: ResumableSession['panels'] = [];
       for (const panel of this.db.getPanelsForSession(session.id)) {
-        const resume = resumableTerminal(panel);
+        const resume = resumableTerminal(panel, owner?.panelId);
         if (resume) resumablePanels.push({ panelId: panel.id, panelType: 'terminal', resumeId: resume.resumeId });
       }
 
       if (resumablePanels.length > 0) {
         result.push({
           sessionId: session.id,
-          sessionName: ownerName ?? session.name,
+          sessionName: owner?.name ?? session.name,
           panels: resumablePanels
         });
       }
@@ -1633,7 +1635,7 @@ export class SessionManager extends EventEmitter {
    * that fails does not stop the others; its Pane stays interrupted and is
    * returned in `failedSessionIds`.
    */
-  async resumeInterruptedSessions(sessionIds: string[], owners?: ReadonlyMap<string, string>): Promise<{ failedSessionIds: string[] }> {
+  async resumeInterruptedSessions(sessionIds: string[], owners?: SessionOwners): Promise<{ failedSessionIds: string[] }> {
     console.log(`[SessionManager] resumeInterruptedSessions called with ${sessionIds.length} session(s): ${sessionIds.join(', ')}`);
     const { terminalPanelManager } = await import('./terminalPanelManager');
     const failedSessionIds: string[] = [];
@@ -1642,7 +1644,8 @@ export class SessionManager extends EventEmitter {
       const dbSession = this.db.getSession(sessionId);
       if (!dbSession || dbSession.archived || dbSession.status !== 'interrupted') continue;
       // A Session can be archived while the dialog is open without archiving its hidden Pane.
-      if (dbSession.is_hidden && !owners?.has(sessionId)) continue;
+      const owner = owners?.get(sessionId);
+      if (dbSession.is_hidden && !owner) continue;
 
       const worktreePath = dbSession.worktree_path;
       const panels = this.db.getPanelsForSession(sessionId);
@@ -1651,7 +1654,7 @@ export class SessionManager extends EventEmitter {
       let failedPanelCount = 0;
 
       for (const panel of panels) {
-        const resume = resumableTerminal(panel);
+        const resume = resumableTerminal(panel, owner?.panelId);
         if (!resume || terminalPanelManager.isTerminalInitialized(panel.id)) continue;
         const { agentType } = resume;
         const state = panel.state;
