@@ -1078,7 +1078,7 @@ export const SessionView = memo(() => {
     async (type: ToolPanelType, options?: PanelCreateOptions) => {
       if (!activeSession || isReadOnlyHost()) return;
       if (activeSession.archived) {
-        showActionError('No tab was opened', 'This Pane is archived and its worktree is gone. Restore it from the archive icon at the bottom of the sidebar first.');
+        showActionError('No tab was opened', 'This Pane is archived. Restore it from the archive icon at the bottom of the sidebar first.');
         return;
       }
       const sid = activeSession.id;
@@ -1654,7 +1654,7 @@ export const SessionView = memo(() => {
   const hasTriedCreatingTerminal = useRef(false);
   useEffect(() => {
     // Any terminal or chat tab counts, so an agent-only pane gains no shell.
-    if (!ownsPanelLoad || panelLoad?.error || !activeSession?.id || sessionPanels.some(p => p.type === 'terminal' || p.type === 'chat') || hasTriedCreatingTerminal.current) return;
+    if (!ownsPanelLoad || panelLoad?.error || !activeSession?.id || activeSession.archived || sessionPanels.some(p => p.type === 'terminal' || p.type === 'chat') || hasTriedCreatingTerminal.current) return;
     // Only attempt once per session to avoid loops
     hasTriedCreatingTerminal.current = true;
 
@@ -1673,7 +1673,7 @@ export const SessionView = memo(() => {
         console.error('[SessionView] Failed to auto-create terminal panel:', err);
       });
     });
-  }, [activeSession?.id, ownsPanelLoad, panelLoad?.error, sessionPanels, addPanel]);
+  }, [activeSession?.id, activeSession?.archived, ownsPanelLoad, panelLoad?.error, sessionPanels, addPanel]);
 
   // Reset the flag when session changes
   useEffect(() => {

@@ -9,6 +9,7 @@ import { Input } from './ui/Input';
 import { Textarea } from './ui/Textarea';
 import { areKeyboardShortcutsEnabled, useConfigStore } from '../stores/configStore';
 import { showActionError, useErrorStore } from '../stores/errorStore';
+import { useSessionStore } from '../stores/sessionStore';
 import { useCommittedRef } from '../hooks/useCommittedRef';
 
 export interface CommitResult {
@@ -31,8 +32,11 @@ interface CommitFailure {
   details?: string;
 }
 
-/** Shown when the dialog that would have said why is closed. */
-const COMMIT_FAILED_TITLE = 'Your changes were not committed';
+/** Shown when the dialog that would have said why is closed, maybe with another Pane in front: it names this one. */
+function commitFailedTitle(sessionId: string): string {
+  const pane = useSessionStore.getState().sessions.find(session => session.id === sessionId);
+  return pane ? `Your changes in "${pane.name}" were not committed` : 'Your changes were not committed';
+}
 
 export const CommitDialog: React.FC<CommitDialogProps> = ({
   isOpen,
@@ -150,7 +154,7 @@ export const CommitDialog: React.FC<CommitDialogProps> = ({
       if (result.success) {
         onClose();
       } else if (!isShownRef.current) {
-        useErrorStore.getState().showError({ title: COMMIT_FAILED_TITLE, error: result.error || 'Failed to commit changes', details: result.details });
+        useErrorStore.getState().showError({ title: commitFailedTitle(sessionId), error: result.error || 'Failed to commit changes', details: result.details });
       } else if (result.code === GIT_IDENTITY_MISSING) {
         setNeedsIdentity(true);
         void loadIdentity();
@@ -158,12 +162,12 @@ export const CommitDialog: React.FC<CommitDialogProps> = ({
         setFailure({ message: result.error || 'Failed to commit changes', details: result.details });
       }
     } catch (err) {
-      if (!isShownRef.current) showActionError(COMMIT_FAILED_TITLE, err);
+      if (!isShownRef.current) showActionError(commitFailedTitle(sessionId), err);
       else setFailure({ message: err instanceof Error ? err.message : 'Failed to commit changes' });
     } finally {
       setIsCommitting(false);
     }
-  }, [description, loadIdentity, onCommit, onClose, title]);
+  }, [description, loadIdentity, onCommit, onClose, sessionId, title]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (isCommitSubmitShortcut(e, keyboardShortcutsEnabled, !isCommitting && !needsIdentity && !!title.trim())) {

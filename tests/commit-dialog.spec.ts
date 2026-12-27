@@ -347,7 +347,7 @@ test('a review commit that fails after Escape closed its dialog still says so an
 
   // SAFETY: the page defined failCommit just above.
   await page.evaluate(() => (window as typeof window & { failCommit(): void }).failCommit());
-  await expect(page.getByText('Your changes were not committed')).toBeVisible();
+  await expect(page.getByText('Your changes in "Commit dialog changes" were not committed')).toBeVisible();
   await expect(page.getByText(HOOK_FAILED)).toBeVisible();
 });
 

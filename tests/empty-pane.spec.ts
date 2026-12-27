@@ -51,6 +51,9 @@ test('an archived Pane says how to work in it again, and opens no tab', async ({
   await page.evaluate((archivedPane) => {
     // SAFETY: the renderer reads this answer as main sends it for an archived Pane.
     Object.assign(window.electronAPI.sessions, { get: async () => ({ success: true, data: archivedPane }) });
+    // As on a host where nobody closed this Pane's terminal, so an empty Pane gets one by itself.
+    const invoke = window.electronAPI.invoke;
+    Object.assign(window.electronAPI, { invoke: (channel: string, ...args: never[]) => (channel === 'panels:shouldAutoCreate' ? Promise.resolve(true) : invoke(channel, ...args)) });
   }, pane('old', 'old feature', true));
   await page.getByTestId('sidebar-archive-button').click();
   const archived = page.getByTestId('archived-list');
