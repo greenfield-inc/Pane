@@ -441,6 +441,25 @@ describe('TodoService', () => {
       expect(service.detail(todo.number).activity.at(-1)?.body).toBe(`Couldn't reach orchestrator: ${why}`);
     });
 
+    it.each(['delivered', 'unsupported'] as const)('backs off between three attempts at a missing prompt, last attempt %s', async last => {
+      const todo = await service.create({ title: 'Starting' }, person);
+      const attempts: number[] = [];
+      host.typeIntoTab = async () => {
+        attempts.push(now - START);
+        return attempts.length < 3 ? 'unsupported' : last;
+      };
+      const message = await service.comment(todo.number, 'continue', person);
+      for (const elapsed of [0, 9_999, 10_000, 29_999, 30_000, 60_000]) {
+        now = START + elapsed;
+        await service.flush();
+      }
+      expect(attempts).toEqual([0, 10_000, 30_000]);
+      expect(service.queuedFor('s1-orch')).toEqual([]);
+      const { activity } = service.detail(todo.number);
+      if (last === 'delivered') expect(activity.find(row => row.id === message.id)?.deliveredAt).toBe(START + 30_000);
+      else expect(activity.at(-1)?.body).toBe("Couldn't reach orchestrator: it takes no typed messages");
+    });
+
     it('resumes a down tab before delivering to it', async () => {
       const todo = await service.create({ title: 'Down' }, person);
       host.down.add('s1-orch');

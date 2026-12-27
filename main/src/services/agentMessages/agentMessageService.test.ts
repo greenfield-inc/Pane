@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3-multiple-ciphers';
+import { classifyChatLine } from '../../../../shared/agentMessagePresentation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentMessageService, type AgentMessageHost, type MessagePanelInfo, type MessageTypeResult } from './agentMessageService';
 import { AgentMessageStore } from './agentMessageStore';
@@ -82,6 +83,17 @@ describe('AgentMessageService', () => {
     expect(sent?.text).toBe('Is the API frozen?\n\nReply with runpane reply M-1 "…": it reaches the "Omni Chat" Session orchestrator, who never sees your own chat.');
     service.finishMessage(1, { ok: true });
     expect(service.show(1).message).toMatchObject({ state: 'delivered', sender: { panelId: 'a' }, receiver: { panelId: 'b' }, text: 'Is the API frozen?' });
+  });
+
+  it('guides a worker to point at its report and keeps the hint out of the chat message', () => {
+    host.add('worker', 'Build', { sessionId: 's1' });
+    const sent = service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'worker', body: 'Run the build.' })!;
+    expect(sent.text).toContain('runpane reply M-1');
+    expect(sent.text).toContain('runpane report');
+    expect(sent.text).toContain('"Done; see my report."');
+    expect(classifyChatLine(sent.text)).toMatchObject({ ref: 'M-1', sender: { name: 'Omni Chat' }, body: 'Run the build.' });
+    // A message that needs no reply doesn't ask for one.
+    expect(service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'worker', body: 'Carry on.', expectReply: false })!.text).not.toContain('see my report');
   });
 
   it('leaves what the person sends untouched: the app, --source user, a shell tab, and a tab writing to itself', () => {

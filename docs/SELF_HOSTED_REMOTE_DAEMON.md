@@ -401,6 +401,13 @@ the workspace dims and the host dot pulses while Pane reconnects. A computer
 with more than one route moves to the next route before the banner, so the
 banner means every route failed. See [Routes](QR_PAIRING.md#routes).
 
+Press **Esc** or choose **Close** to leave a failed checklist. **Cancel**
+stops a pending switch. Once Pane switches computers, **Close** hides the
+checklist while the workspace loads. Opening a Pane or Session in the
+sidebar also closes the checklist. **Retry** starts a fresh check.
+If the current computer is offline, choose **Use this computer** on the
+checklist or the connection banner to work locally.
+
 The host's 5-second heartbeat decides whether a connection is alive: 12 seconds
 without one reconnects. One failed request fails only itself; three requests in
 a row that get no answer reconnect. Reconnects wait 250 ms, 750 ms and 2 s, then

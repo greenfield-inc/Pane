@@ -342,7 +342,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     void selectMachine(next).then((outcome) => {
       if (outcome.ok) return;
       if (outcome.needsPassword) onMachinePasswordRequest(next.name);
-      else showActionError(`Could not switch to ${next.name}`, outcome.error);
+      else if (!outcome.cancelled) showActionError(`Could not switch to ${next.name}`, outcome.error);
     });
   }, [allMachines, machines, onMachinePasswordRequest, selectMachine, setAllMachines]);
   useHotkey({

@@ -65,6 +65,15 @@ contents.
 
 ## Replying
 
+As a worker, put the full result in `runpane report`. The `runpane watch`
+event (or `runpane next`, where the orchestrator gets events) tells your orchestrator
+when to read the report with
+`runpane agents status --panel <id> --json` or open your summary file.
+If the report answers a pending message from your orchestrator, reply in
+one line using the message id, for example
+`runpane reply M-12 "Done; see my report."`. The reply line on messages
+from your orchestrator includes this reminder.
+
 ```sh
 runpane reply M-12 "Yes: the API is frozen until Friday."
 runpane reply M-12 --input-file answer.md
@@ -255,8 +264,8 @@ only at an empty prompt, never over what the person is typing, never into a tab 
 paused. It never types the events themselves. Pane presses Enter only when the input
 box shows exactly what it typed, and an agent's box can show as little as three rows
 of a longer text, or a paste marker. Events within 3 seconds of each other get one
-line. In Windows, WSL and PTY-host terminals, where Pane can't type safely, events
-wait for `next`. These Sessions get no Auto-continue notices.
+line. In Windows, WSL and PTY-host terminals Pane types it only while the agent's input box is on
+screen, and tries again when it isn't. These Sessions get no Auto-continue notices.
 
 The line is typed again after 30 seconds when an orchestrator that isn't working has
 read nothing. After three tries, or when its box has held unsent text for 5 minutes,

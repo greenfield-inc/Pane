@@ -137,6 +137,7 @@ interface OutboxEntry {
   heldIds?: number[];
   /** Resume the tab first when it is down (an answer, a comment). */
   resumeIfDown: boolean;
+  unsupported?: { tries: number; retryAt: number };
 }
 
 const MINUTE = 60_000;
@@ -1275,6 +1276,7 @@ export class TodoService extends EventEmitter {
       this.settleUndelivered(entry, 'its tab closed');
       return;
     }
+    if (entry.unsupported && this.now() < entry.unsupported.retryAt) return;
     if (await this.host.isPanelDown(entry.panelId)) {
       if (!entry.resumeIfDown || !this.gate.allowsStart() || !this.active()) return;
       // Resume before delivery: the asker's tab is down after a restart.
@@ -1286,6 +1288,14 @@ export class TodoService extends EventEmitter {
     if (!this.active()) return;
     const result = await this.host.typeIntoTab(entry.panelId, entry.text);
     if (result === 'busy') return;
+    if (result === 'unsupported') {
+      // A starting agent may need time to draw its first prompt.
+      const tries = (entry.unsupported?.tries ?? 0) + 1;
+      if (tries < 3) {
+        entry.unsupported = { tries, retryAt: this.now() + tries * SETTLE_MS };
+        return;
+      }
+    }
     if (result !== 'delivered') {
       this.settleUndelivered(entry, result === 'gone' ? 'its tab closed' : 'it takes no typed messages');
       return;

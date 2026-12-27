@@ -83,6 +83,8 @@ interface FileSearchRequest {
   projectId?: number;
   pattern: string;
   limit?: number;
+  sidebar?: boolean;
+  fresh?: boolean;
 }
 
 const describeFailure = (cause: unknown) => (cause instanceof PaneError ? paneErrorText(cause) : cause instanceof Error ? cause.message : 'Unknown error');
@@ -665,7 +667,8 @@ export function registerFileHandlers(
           .filter(entry => entry.name !== '.git') // Exclude .git directory only
           .map(async (entry) => {
             const fullPath = path.join(targetPath, entry.name);
-            const relativePath = pathResolver.relative(basePath, fullPath);
+            // Tree item IDs must agree with file:search paths on Windows too.
+            const relativePath = keptUnder(pathResolver.relative(basePath, fullPath));
 
             try {
               const stats = await fs.stat(fullPath);
@@ -772,7 +775,7 @@ export function registerFileHandlers(
       await fs.rename(fullPath, newFullPath);
       const parentRelative = path.dirname(normalizedPath);
       const newPath = parentRelative === '.' ? newName : path.join(parentRelative, newName);
-      return { success: true, path: newPath };
+      return { success: true, path: keptUnder(newPath) };
     } catch (error) {
       console.error('Error renaming file:', error);
       return {
@@ -891,11 +894,11 @@ export function registerFileHandlers(
         throw new Error('Either sessionId or projectId must be provided');
       }
 
-      const pattern = request.pattern.replace(/^@/, '');
+      const pattern = request.sidebar ? request.pattern : request.pattern.replace(/^@/, '');
       const files = leavesFolder(pattern) ? [] : await fileSearch.search(
         { storedPath: storedDir, pathResolver, commandRunner, walk: !!request.sessionId && isOrchestrationInternalSessionId(request.sessionId) },
-        // The Files tab's search box: names that hold the text, listed fresh each time.
-        pattern, request.limit || 50, { fuzzy: false, fresh: true },
+        pattern, request.sidebar ? 100 : request.limit || 50,
+        request.sidebar ? { mode: 'sidebar', fresh: request.fresh } : { mode: 'literal', fresh: true },
       );
       return { success: true, files: files.map(file => ({ ...file, name: path.posix.basename(file.path) })) };
     } catch (error) {

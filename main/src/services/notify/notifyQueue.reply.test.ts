@@ -22,7 +22,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
   let db: Database.Database;
   let store: ApprovalStore;
   let typed: Array<[string, string]>;
-  let tabs: Map<string, 'delivered' | 'busy' | 'gone' | 'unsupported'>;
+  let tabs: Map<string, 'delivered' | 'busy' | 'gone' | 'unsupported' | 'offline'>;
   let gone: Map<string, string>;
   let closedTabs: Set<string>;
 
@@ -175,6 +175,30 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(await queue.ask({ resume: 'q20', source: orchestrator })).toMatchObject({ answer: 'Yes, turn it on · One train', note: 'Only if it can be undone' });
   });
 
+  it('keeps a reply for a resuming notify call when its tab cannot take text', async () => {
+    const queue = queueWith();
+    tabs.set('orch', 'unsupported');
+    const call = queue.ask({ question: q20, source: orchestrator, id: 'q20', returnAfterMs: 100 });
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(call).resolves.toMatchObject({ waiting: true });
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Not yet'], text: 'Check first' } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', reply: { state: 'reading' } });
+    expect(() => queue.update({ panelId: 'orch' }, 'q20', { asked: 'Check first', title: 'A different question?', whatChanged: 'Changed the target' })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
+    await expect(queue.ask({ resume: 'q20', source: orchestrator })).resolves.toMatchObject({ reply: 'Check first', picks: ['Not yet'] });
+    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', delivered: { via: 'call' } });
+  });
+
+  it('preserves uncollected words when a caller outside Pane never resumes', async () => {
+    const queue = queueWith();
+    void queue.ask({ question: q20, source: { name: 'script', agent: 'CLI' }, id: 'q20', returnAfterMs: 100 });
+    await vi.advanceTimersByTimeAsync(100);
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Check first' } });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(store.readItem('q20')).toMatchObject({ state: 'expired', reply: { state: 'unread', text: 'Check first' } });
+    expect(item(queue, 'q20')?.delivered).toBeUndefined();
+  });
+
   it('F-1: a reply to a card whose call was killed reaches the tab, and a later --resume still gets it', async () => {
     const queue = queueWith();
     const controller = new AbortController();
@@ -240,6 +264,21 @@ describe('NotifyQueue replies (the reply contract)', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(typed).toEqual([['orch', 'reply: Q-20 → "Why one train?" (by you)']]);
     expect(item(queue, 'q20')).toMatchObject({ state: 'answered', answerSummary: 'Why one train?' });
+  });
+
+  it('delivers queued text once and waits for a fresh answer to the reworded question', async () => {
+    const queue = restoredQ20();
+    tabs.set('orch', 'busy');
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Why now?' } });
+    await vi.advanceTimersByTimeAsync(1);
+    const revised = queue.update({ panelId: 'orch' }, 'q20', { asked: 'Why now?', whatChanged: 'Explained the timing', title: 'Q-20: Go ahead today?' });
+    tabs.set('orch', 'delivered');
+    queue.flushTabMessages();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['orch', 'reply: Q-20 → "Why now?" (by you)']]);
+    expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', version: 2 });
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Tomorrow' } });
+    await expect(revised).resolves.toMatchObject({ reply: 'Tomorrow' });
   });
 
   it('returns a reply to an open call, which records it as the answer', async () => {
@@ -374,7 +413,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     const queue = restoredQ20();
     tabs.set('orch', 'busy');
     queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Which two?' } });
-    await vi.advanceTimersByTimeAsync(1);
+    // Pane is trying the tab right now, so this call doesn't take the reply.
     const call = queue.ask({ resume: 'q20', source: orchestrator });
     gone.set('orch', reason);
     queue.sweep();
@@ -622,6 +661,102 @@ describe('NotifyQueue replies (the reply contract)', () => {
     // Its relay call is open, so the reply is that call's result.
     expect(item(queue, 'in-1')?.reply?.reader).toEqual({ kind: 'orchestrator', name: 'the Doozy orchestrator' });
     expect(queue.took({ panelId: 'orch' }, 'Q-21', 'answer')).toMatchObject({ took: 'answer' });
+  });
+
+  it('offers an unread worker reply to a relay as soon as it starts waiting outside a tab', async () => {
+    const queue = queueWith();
+    tabs.set('w1', 'gone');
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Test in staging?', choices: [{ label: 'Yes' }, { label: 'No' }], source: worker, at: Date.now() });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: ['Yes'], text: 'Check first' } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(item(queue, 'in-1')).toMatchObject({ state: 'waiting', reply: { state: 'unread' } });
+
+    const relay = queue.ask({ relays: 'in-1', question: q20, source: { name: 'script', agent: 'CLI' } });
+    expect(item(queue, 'in-1')).toMatchObject({ title: 'Test in staging?', state: 'answered', reply: { state: 'answer', reader: { kind: 'orchestrator' } } });
+    await expect(relay).resolves.toMatchObject({ reply: 'Check first', picks: ['Yes'], replyId: expect.any(String) });
+  });
+
+  it('ignores a late tab failure after a newer pick supersedes the reply', async () => {
+    const queue = queueWith();
+    tabs.set('w1', 'gone');
+    queue.addWorkerQuestion({ id: 'in-1', question: q20.title, source: worker, at: Date.now() });
+    const relay = queue.ask({ relays: 'in-1', question: q20, source: orchestrator });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'Check first' } });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: ['Not yet', 'One train'] } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(relay).resolves.toEqual({ answer: 'Not yet · One train', answers: ['Not yet', 'One train'] });
+    expect(item(queue, 'in-1')?.answerSummary).toBe('Not yet · One train');
+  });
+
+  it('does not resend a delivered reply when a newer pick is undone', async () => {
+    const queue = queueWith();
+    queue.addWorkerQuestion({ id: 'in-1', question: q20.title, source: worker, questions: q20.questions, at: Date.now() });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'Check first' } });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: ['Not yet', 'One train'] } });
+    await vi.advanceTimersByTimeAsync(1);
+    queue.run({ type: 'undo', id: 'in-1' });
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['w1', 'reply: Q-20 → "Check first" (by you)']]);
+    expect(item(queue, 'in-1')?.state).toBe('waiting');
+  });
+
+  it('cancels the old answer when the relay updates the question before the worker reconnects', async () => {
+    const queue = queueWith();
+    tabs.set('w1', 'offline');
+    queue.addWorkerQuestion({ id: 'in-1', question: q20.title, source: worker, at: Date.now() });
+    const relay = queue.ask({ relays: 'in-1', question: q20, source: orchestrator });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'Is rollback possible?' } });
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(relay).resolves.toMatchObject({ reply: 'Is rollback possible?' });
+    void queue.update({ panelId: 'orch' }, 'in-1', { asked: 'Is rollback possible?', whatChanged: 'Added rollback steps' });
+    tabs.set('w1', 'delivered');
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([]);
+    expect(item(queue, 'in-1')?.delivered).toBeUndefined();
+  });
+
+  it('keeps a tabless relay waiting when the worker tab closes, even after a sweep', async () => {
+    const queue = queueWith();
+    queue.addWorkerQuestion({ id: 'in-1', question: q20.title, source: worker, at: Date.now() });
+    const relay = queue.ask({ relays: 'in-1', question: q20, source: { name: 'script', agent: 'CLI' } });
+    queue.panelStatus('w1', true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    gone.set('w1', ASKING_TAB_CLOSED);
+    queue.sweep();
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'Check first' } });
+    await expect(relay).resolves.toMatchObject({ reply: 'Check first' });
+    expect(item(queue, 'in-1')?.undelivered?.reason).toBe('its tab closed');
+  });
+
+  it('uses the local orchestrator tab after the relay call ends and the worker tab closes', async () => {
+    const queue = queueWith();
+    const controller = new AbortController();
+    queue.addWorkerQuestion({ id: 'in-1', question: q20.title, source: worker, at: Date.now() });
+    void queue.ask({ relays: 'in-1', question: q20, source: orchestrator }, controller.signal);
+    controller.abort();
+    gone.set('w1', ASKING_TAB_CLOSED);
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'Check first' } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['orch', 'reply: Q-20 → "Check first" (by you)']]);
+    expect(item(queue, 'in-1')?.reply).toMatchObject({ state: 'answer', reader: { kind: 'orchestrator', panelId: 'orch' } });
+  });
+
+  it('leaves the reply unread if neither tab can read it and the relay never resumes', async () => {
+    const queue = queueWith();
+    tabs.set('w1', 'gone');
+    tabs.set('orch', 'unsupported');
+    queue.addWorkerQuestion({ id: 'in-1', question: q20.title, source: worker, at: Date.now() });
+    const relay = queue.ask({ relays: 'in-1', question: q20, source: orchestrator, returnAfterMs: 100 });
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(relay).resolves.toMatchObject({ waiting: true });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'Check first' } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(item(queue, 'in-1')).toMatchObject({ state: 'waiting', reply: { state: 'reading', reader: { kind: 'orchestrator' } } });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(item(queue, 'in-1')).toMatchObject({ state: 'waiting', reply: { state: 'unread' } });
+    await expect(queue.ask({ resume: 'in-1', source: orchestrator })).resolves.toMatchObject({ reply: 'Check first' });
   });
 
   it('J10: with no one left to read it, the reply waits unread', async () => {
