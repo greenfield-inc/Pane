@@ -1,5 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
+import { filePathMatcher } from '../../../shared/filePathMatch';
 import { insertRankedSearchResult, normalizeSearchQuery, scoreQueryMatch, type RankedSearchResult } from '../../../shared/searchRanking';
 import type { ChatTabFile } from '../../../shared/types/chatTab';
 import type { CommandRunner } from '../utils/commandRunner';
@@ -15,6 +16,7 @@ export interface SearchFolder {
 }
 
 interface Entry { path: string; lower: string; nameStart: number; isDirectory: boolean }
+type SearchMode = 'mention' | 'literal' | 'sidebar';
 interface Listing { entries: Promise<Entry[]>; loading: boolean; drop?: ReturnType<typeof setTimeout> }
 
 /** A list is kept this long after the last search. */
@@ -40,21 +42,19 @@ export class FileSearch {
   private readonly newest = new Map<string, number>();
   private searches = 0;
 
-  /**
-   * `fuzzy: false` leaves out names that only hold the query's letters in order (a search box, unlike a menu).
-   * `fresh` lists the folder again for this search, as an empty query does.
-   */
-  async search(folder: SearchFolder, query: string, limit: number, options: { fuzzy?: boolean; fresh?: boolean } = {}): Promise<ChatTabFile[]> {
+  /** `fresh` lists the folder again for this search, as an empty query does. */
+  async search(folder: SearchFolder, query: string, limit: number, options: { mode?: SearchMode; fresh?: boolean } = {}): Promise<ChatTabFile[]> {
     const wanted = normalizeSearchQuery(query).replaceAll('\\', '/');
     const root = folder.pathResolver.toFileSystem(folder.storedPath);
-    const kind = `${options.fuzzy === false ? 'exact' : 'fuzzy'}\0${root}`;
+    const mode = options.mode ?? 'mention';
+    const kind = `${mode}\0${root}`;
     const id = ++this.searches;
     this.newest.set(kind, id);
     const stale = () => this.newest.get(kind) !== id;
     try {
       const entries = await this.entries(root, folder, !wanted || options.fresh === true);
       if (stale()) return [];
-      const candidates = wanted ? await ranked(entries, wanted, limit + SPARE, options.fuzzy !== false, stale) : topLevel(entries, limit + SPARE);
+      const candidates = wanted ? await ranked(entries, wanted, limit + SPARE, mode, stale) : topLevel(entries, limit + SPARE);
       return candidates && !stale() ? await inside(root, candidates, limit) : [];
     } finally {
       if (!stale()) this.newest.delete(kind);
@@ -155,13 +155,14 @@ function topLevel(entries: readonly Entry[], limit: number): Entry[] {
 }
 
 /** Best match first: the name, then the whole path, then letters in order. Undefined once `stale`. */
-async function ranked(entries: readonly Entry[], query: string, limit: number, fuzzy: boolean, stale: () => boolean): Promise<Entry[] | undefined> {
+async function ranked(entries: readonly Entry[], query: string, limit: number, mode: SearchMode, stale: () => boolean): Promise<Entry[] | undefined> {
   const wanted = query.replace(/^\.\//, '').replace(/\/+$/, '');
   if (!wanted) return topLevel(entries, limit);
   const best: RankedSearchResult<Entry>[] = [];
+  const match = mode === 'sidebar' ? filePathMatcher(query) : undefined;
   const pause = slices();
   for (const item of entries) {
-    const score = scoreEntry(item, wanted, fuzzy);
+    const score = match ? match(item.lower, item.nameStart) : scoreEntry(item, wanted, mode === 'mention');
     const worst = best.length === limit ? best[limit - 1] : undefined;
     if (score !== null && (!worst || score <= worst.score)) insertRankedSearchResult(best, { item, score, tieBreaker: item.lower }, limit);
     if (pause.due()) {
@@ -221,5 +222,5 @@ function slices() {
   };
 }
 
-/** Shared by chat tabs and the phone's Files tab, so a folder is listed once. */
+/** Chat, the Files inspector and the phone share the same folder listing. */
 export const fileSearch = new FileSearch();
