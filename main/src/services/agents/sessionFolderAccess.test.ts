@@ -25,6 +25,11 @@ describe('Session folder access', () => {
     expect(claudeResumeBase(`${command} 'Read and follow brief.md'`)).toBe(command);
   });
 
+  it.skipIf(process.platform === 'win32')('gives the approve-mode Claude template the same --settings value (#1658)', () => {
+    const plain = { ...claude, command: 'claude' };
+    expect(withSessionFolderAccess(plain, folder, 'darwin').command).toMatch(/^claude --settings '/u);
+  });
+
   it('leaves Codex, wrappers, custom commands and Windows launches unchanged', () => {
     const codex = { title: 'Codex', command: 'codex --yolo', agent: 'codex' as const };
     const wrapped = { ...claude, command: 'agent-farm run claude', launchMode: 'wrapped' as const };

@@ -19,7 +19,7 @@ import { agentIcon, getCliBrandIcon } from '../ui/brandIconRegistry';
 import { refreshChatAgents, useChatAgents } from '../../stores/chatAgentsStore';
 import { menuChatAgents } from '../../../../shared/chatAgentMenu';
 import { requestOpenSettings } from '../../utils/openSettings';
-import { visibleAgentPresets } from '../../utils/agentPresets';
+import { presetCommand, visibleAgentPresets } from '../../utils/agentPresets';
 import { PanelTabStrip } from './PanelTabStrip';
 import { getPanelIcon } from './panelIcon';
 import { PromoteChatButton } from './PromoteChatButton';
@@ -100,6 +100,9 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
   const session = sessionContext?.session;
   const [resolvedRunScript, setResolvedRunScript] = useState<{ command: string; source: string } | null>(null);
   const { config, fetchConfig, updateConfig } = useConfigStore();
+  // Agent tabs start with their full-access flags only in the Pane's `ignore` mode (#1658).
+  const permissionMode = session?.permissionMode;
+  const defaultPermissionMode = config?.defaultPermissionMode;
   const chatTabs = isChatTabsEnabled(config);
   const chatAgents = menuChatAgents(useChatAgents(chatTabs ? window.electronAPI.chatTab : undefined));
   const [showDropdown, setShowDropdown] = useState(false);
@@ -657,7 +660,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
                       ref={itemRef()}
                       role="menuitem"
                       className={menuItemClass}
-                      onClick={() => handleAddPanel('terminal', { initialCommand: preset.command, title: preset.title })}
+                      onClick={() => handleAddPanel('terminal', { initialCommand: presetCommand(preset, permissionMode, defaultPermissionMode), title: preset.title })}
                     >
                       <Terminal className="w-3.5 h-3.5 flex-shrink-0" />
                       <span className="truncate">{preset.title} in Terminal</span>
@@ -725,7 +728,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
                   role="menuitem"
                   className={menuItemClass}
                   onClick={() => handleAddPanel('terminal', {
-                    initialCommand: preset.command,
+                    initialCommand: presetCommand(preset, permissionMode, defaultPermissionMode),
                     title: preset.title
                   })}
                 >

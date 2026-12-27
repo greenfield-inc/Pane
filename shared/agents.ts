@@ -118,10 +118,30 @@ export function configuredAgent(id: ConfiguredAgentId): AgentConfig {
   return ENTRIES[id];
 }
 
-/** The terminal launch command: the first executable, the full-access flags, then the other args. */
-export function agentTerminalCommand(id: ConfiguredAgentId): string {
+/**
+ * Pane's permission mode for the agents a Pane starts: `ignore` runs them with their full-access
+ * flags, `approve` leaves permission prompts to the agent's own settings.
+ */
+export type AgentPermissionMode = 'approve' | 'ignore';
+
+/** A Pane's permission mode: its own, else the configured default, else `ignore`. */
+export function effectivePermissionMode(own?: AgentPermissionMode | null, configDefault?: AgentPermissionMode | null): AgentPermissionMode {
+  return own ?? configDefault ?? 'ignore';
+}
+
+/**
+ * The terminal launch command: the first executable, the full-access flags in `ignore` mode, then
+ * the other args. In `approve` mode the agent asks under its own permission settings.
+ */
+export function agentTerminalCommand(id: ConfiguredAgentId, permissionMode: AgentPermissionMode = 'ignore'): string {
   const agent = configuredAgent(id);
-  return [agent.executables[0], ...agent.terminal.fullAccessArgs, ...agent.terminal.args].join(' ');
+  const fullAccessArgs = permissionMode === 'ignore' ? agent.terminal.fullAccessArgs : [];
+  return [agent.executables[0], ...fullAccessArgs, ...agent.terminal.args].join(' ');
+}
+
+/** Whether `command` is the agent's built-in terminal launch, in either permission mode. */
+export function isAgentTerminalCommand(id: ConfiguredAgentId, command: string): boolean {
+  return command === agentTerminalCommand(id, 'ignore') || command === agentTerminalCommand(id, 'approve');
 }
 
 /** Whether Pane types this agent's starting message into its input box rather than passing it as an argument. */

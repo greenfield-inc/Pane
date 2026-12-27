@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { FileText, Globe, Plus, Terminal, TerminalSquare } from 'lucide-react';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
 import { isNotesEnabled, useConfigStore } from '../stores/configStore';
-import { visibleAgentPresets } from '../utils/agentPresets';
+import { presetCommand, visibleAgentPresets } from '../utils/agentPresets';
 import { Dropdown, type DropdownItem } from './ui/Dropdown';
 import { getCliBrandIcon } from './ui/brandIconRegistry';
 
@@ -25,6 +25,8 @@ export function SessionAddToolMenu({ onAdd, disabled = false }: {
 }) {
   const customCommands = useConfigStore(state => state.config?.customCommands);
   const notesEnabled = useConfigStore(state => isNotesEnabled(state.config));
+  // A Session keeps no permission mode of its own: its agent tabs follow the configured default (#1658).
+  const defaultPermissionMode = useConfigStore(state => state.config?.defaultPermissionMode);
   const items = useMemo<DropdownItem[]>(() => {
     const labelled = (icon: React.ReactNode, text: string) => (
       <span className="flex min-w-0 items-center gap-2">{icon}<span className="truncate">{text}</span></span>
@@ -36,7 +38,7 @@ export function SessionAddToolMenu({ onAdd, disabled = false }: {
       ...visibleAgentPresets().map(preset => ({
         id: `preset-${preset.id}`,
         label: labelled(getCliBrandIcon(preset.iconKey, 'h-3.5 w-3.5 flex-shrink-0'), preset.title),
-        onClick: () => onAdd({ type: 'terminal', title: preset.title, initialCommand: preset.command }),
+        onClick: () => onAdd({ type: 'terminal', title: preset.title, initialCommand: presetCommand(preset, undefined, defaultPermissionMode) }),
       })),
       ...(customCommands ?? []).map((command, index) => ({
         id: `custom-${index}`,
@@ -47,7 +49,7 @@ export function SessionAddToolMenu({ onAdd, disabled = false }: {
         onClick: () => onAdd({ type: 'terminal', title: command.name, initialCommand: command.command, customResume: command.resume }),
       })),
     ];
-  }, [customCommands, notesEnabled, onAdd]);
+  }, [customCommands, defaultPermissionMode, notesEnabled, onAdd]);
 
   return (
     <Dropdown

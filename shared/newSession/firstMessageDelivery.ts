@@ -1,4 +1,4 @@
-import { agentConfig, agentLabel, agentTerminalCommand, isConfiguredAgent } from '../agents';
+import { agentConfig, agentLabel, isAgentTerminalCommand, isConfiguredAgent } from '../agents';
 import { isStandardCustomResume, type CustomCommandResume } from '../types/customCommandResume';
 import type { SessionRuntimes } from '../types/orchestrationSession';
 
@@ -41,7 +41,7 @@ export function opensInChat(target: FirstMessageTarget): boolean {
   if (!agentConfig(target.agent)?.chat) return false;
   if (target.customResume && !isStandardCustomResume(target.customResume)) return false;
   const command = target.launchCommand.trim();
-  return !command || (isConfiguredAgent(target.agent) && command === agentTerminalCommand(target.agent));
+  return !command || (isConfiguredAgent(target.agent) && isAgentTerminalCommand(target.agent, command));
 }
 
 function checkingRuntimes(target: FirstMessageTarget): string {

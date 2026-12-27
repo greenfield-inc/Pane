@@ -38,7 +38,7 @@ same ids. The schema is `$defs/agent` and `$defs/agentChat` in
 | `icon` | Key into the clients' brand icon registry; an unknown key gets a generic icon |
 | `description` | One line for Settings → Agents |
 | `executables` | CLI names on PATH; the first launches, all of them identify the agent in a command or process |
-| `terminal.args`, `terminal.fullAccessArgs` | The terminal launch command is the first executable, then `fullAccessArgs`, then `args` |
+| `terminal.args`, `terminal.fullAccessArgs` | The terminal launch command is the first executable, then `fullAccessArgs`, then `args`. A Pane in `approve` permission mode (its own `permissionMode`, else `defaultPermissionMode`) leaves out `fullAccessArgs`, so the agent's own permission settings apply |
 | `terminal.hotkey` | Default key for "Add <title>"; it must conflict with no other key |
 | `terminal.platforms` | Platforms the agent runs on, when not all |
 | `terminal.reportsConversation` | Pane's `SessionStart` hook reports the terminal's live conversation (Claude only) |
