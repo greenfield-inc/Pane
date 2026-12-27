@@ -68,6 +68,7 @@ export type SettingsSettingId =
   | 'terminal-ctrl-c-copies-selection'
   | 'terminal-taken-keys'
   | 'terminal-copy-on-select'
+  | 'terminal-confirm-close'
   | 'terminal-references-enabled'
   | 'terminal-reference-paste-mode'
   | 'terminal-reference-line-count'

@@ -207,6 +207,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
       ?? panels.slice(0, panelIndex).reverse().find(isFocusable);
     onPanelClose(panel);
     requestAnimationFrame(() => {
+      if (panel.type === 'terminal' && document.getElementById(getPanelTabId(idNamespace, panel.id))) return;
       const preferredTarget = focusTarget
         ? document.getElementById(getPanelTabId(idNamespace, focusTarget.id))
         : null;
