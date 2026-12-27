@@ -124,6 +124,20 @@ plain terminal can report the command that resumes it after a restart
 (OSC 7577, `main/src/services/programResume/`,
 [PROGRAM_RESUME.md](PROGRAM_RESUME.md)).
 
+## File search
+
+In the right sidebar, open Files and click Search or press Cmd/Ctrl+F with
+the tree focused. Type a name, a relative path with either slash, or parts
+in order. For example, `api appset` finds `ProjectA.API/appsettings.json`
+even when the folder is collapsed. Use the arrow keys and Enter to open a
+result. Esc clears the search.
+
+`FileEditor.tsx` asks `file:search` for the best 100 matches. The sidebar
+uses the same worktree listing as chat mentions, including tracked and
+untracked files that Git lists. The first query and Refresh all request a
+fresh listing. `shared/filePathMatch.ts` ranks names and path segments
+ahead of scattered letters and supplies the highlight positions.
+
 ## File previews
 
 `FileEditorView.tsx` routes editor tabs from the Files inspector, terminal links,

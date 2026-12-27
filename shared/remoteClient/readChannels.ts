@@ -132,6 +132,7 @@ export const REMOTE_READ_CHANNELS = new Set([
   'runpane:panels:output',
   // Worktree and browser file reads can be retried without retaining their bytes as write receipts.
   'file:list',
+  'file:search',
   'file:read',
   'file:download',
   'panels:read-browser-file',
