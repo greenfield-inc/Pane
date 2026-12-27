@@ -2003,6 +2003,11 @@ export class TerminalPanelManager extends EventEmitter {
     this.settleTerminalSize(panelId);
   }
 
+  /** Whether a tab is open on a screen, this computer's or a connected one's; a tile on the agents grid isn't. */
+  isOnScreen(panelId: string): boolean {
+    return [...this.visibleViewersByPanel.get(panelId)?.keys() ?? []].some(id => !this.visibilityViewerMatchesPrefix(id, MISSION_CONTROL_VIEWER_PREFIX));
+  }
+
   clearVisibilityViewer(viewerId: string): void {
     this.clearVisibilityViewers((candidate) => candidate === this.normalizeVisibilityViewerId(viewerId));
   }

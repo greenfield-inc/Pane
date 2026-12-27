@@ -19,6 +19,7 @@ import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
 import { agentReportFields } from './workspaceJournalSchema';
 import type { RemoteMachineAccess } from './orchestrationSessionManager';
 import { readingMachines } from '../daemon/readingMachines';
+import { PERSON_ACTIVE_CHANNEL } from '../../../shared/remoteClient/readChannels';
 import { withTimeoutFallback } from '../utils/withTimeout';
 import { STALE_STREAM_TIMEOUT_MS } from '../../../shared/remoteClient/recoveryCycle';
 import {
@@ -271,6 +272,13 @@ export class MachineConnections {
    */
   remotes(): Array<{ id: string; invoke: MachineClient['invoke'] }> {
     return [...this.machines.values()].filter(machine => machine.state.access !== 'read').map(machine => ({ id: machine.profile.id, invoke: (channel, args) => machine.client.invoke(channel, args) }));
+  }
+
+  /** The connected computers told whether the person is at this one: full access, and not turned off under "This is my computer". */
+  toldOfActivity(): Array<{ id: string; tell(active: boolean): Promise<PaneCommandValue> }> {
+    return [...this.machines.values()]
+      .filter(({ state }) => state.status === 'online' && state.access !== 'read' && this.savedComputer(state.id)?.mineOverride !== false)
+      .map(({ state, client }) => ({ id: state.id, tell: active => client.invoke(PERSON_ACTIVE_CHANNEL, [active]) }));
   }
 
   /** Runs any host channel on a saved machine, for main-process callers (Session members). Never reaches the renderer. */

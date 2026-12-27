@@ -31,6 +31,7 @@ import {
   type NotifyTodoLink,
 } from '../../../../shared/types/notify';
 import type { CardFields } from './cardCheck';
+import type { QuestionEvent } from '../../daemon/mobilePushSender';
 import { type NotifyQueueEnvironment, NotifyQueue, type MoveStayed } from './notifyQueue';
 import { PaneError, paneErrorText, reasonOf } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
@@ -92,8 +93,8 @@ export interface NotifyServiceDependencies {
   startLease?: (item: NotifyItem, machineId: string | null) => Promise<NotifyLeaseGranted>;
   /** Reads a saved machine's state again, after it refused or missed a command. */
   refreshMachine: (machineId: string) => Promise<void>;
-  /** The phone alert: sent about 90 s after a question starts ringing if it's still waiting, cleared when it stops (D-144). */
-  onQuestion?: (event: { item: NotifyItem; open: boolean }) => void;
+  /** The phone alert: a question started ringing, or stopped. */
+  onQuestion?: (event: QuestionEvent) => void;
   /** WSL distros Pane runs agents in (its WSL projects'), whose homes get the instructions too. */
   wslDistros?: () => string[];
   /** The Session a Pane (and tab) works in; Approvals files each item under it. */
@@ -162,12 +163,6 @@ const SWEEP_MS = 60_000;
 /** Bursts of Pane and Session events settle before one sweep. */
 const SWEEP_SETTLE_MS = 500;
 
-/** The phone is pushed for what's still waiting after this long (D-144; tests shorten it). */
-function pushAfterMs(): number {
-  const configured = Number(process.env.PANE_APPROVALS_PUSH_AFTER_MS);
-  return Number.isFinite(configured) && configured > 0 ? configured : 90_000;
-}
-
 /**
  * Pane Notify in the main process: the queue plus every surface that shows it (the floating
  * strip and round, the tray icon, the main window) and the answer-all shortcut.
@@ -187,8 +182,6 @@ export class NotifyService {
   private wslSync: Promise<void> = Promise.resolve();
   private lastShared = '';
   private lastStates = new Map<string, boolean>();
-  private readonly pushTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly pushed = new Set<string>();
   private mainWindowFocused = false;
   private readonly stoppers: Array<() => void> = [];
   private readonly timers: Array<ReturnType<typeof setInterval>> = [];
@@ -734,7 +727,6 @@ export class NotifyService {
     clearTimeout(this.sweepTimer);
     clearInterval(this.inUseTimer);
     clearTimeout(this.readersTimer);
-    for (const timer of this.pushTimers.values()) clearTimeout(timer);
     this.queue.dispose();
     if (this.shortcut) globalShortcut.unregister(this.shortcut);
     if (!this.deps.headless) this.showBadge(0);
@@ -1007,54 +999,30 @@ export class NotifyService {
   }
 
   /**
-   * The machine holding an item pushes the phone (it can't wake itself), about 90 s after the item
-   * starts ringing and only if it's still waiting (D-144). Quiet and stale items never push.
+   * The machine holding an item pushes the phone (it can't wake itself) as the item starts ringing;
+   * the push waits while the person is active (`MobilePushSender`). Quiet and stale items never push.
    */
   private followPush(state: NotifySharedState, previous: Map<string, boolean>): void {
     if (!this.deps.onQuestion) return;
     const onQuestion = this.deps.onQuestion;
+    const ask = (item: NotifyItem) => onQuestion({
+      item, open: true,
+      current: () => this.queue.sharedState().items.find(now => now.id === item.id && ringing(now)),
+      // A restart alerts for what no phone heard of.
+      sent: () => this.queue.markPushed(item.id),
+    });
     for (const item of state.items) {
       if (item.state === 'info') continue;
-      // Ready again is a follow-up the person started: the phone hears only when no computer is in use (D-244).
       if (item.readyAgain !== undefined && item.state === 'waiting' && this.readyAgainSeen.get(item.id) !== item.readyAgain) {
         this.readyAgainSeen.set(item.id, item.readyAgain);
         // An item first seen on this start was already told about before it.
-        if (previous.has(item.id) && !this.inUse()) onQuestion({ item, open: true });
+        if (previous.has(item.id)) ask(item);
       }
       const open = ringing(item);
       if (open === previous.get(item.id)) continue;
-      if (open) {
-        if (item.pushed || this.pushTimers.has(item.id)) continue;
-        const left = Math.max(0, item.createdAt + pushAfterMs() - Date.now());
-        const timer = setTimeout(() => {
-          this.pushTimers.delete(item.id);
-          this.pushed.add(item.id);
-          this.queue.markPushed(item.id);
-          onQuestion({ item, open: true });
-          // A question that just started ringing (out of its orchestrator's first call) gets the whole wait.
-        }, previous.has(item.id) ? pushAfterMs() : left);
-        timer.unref?.();
-        this.pushTimers.set(item.id, timer);
-        continue;
-      }
-      const timer = this.pushTimers.get(item.id);
-      if (timer) {
-        clearTimeout(timer);
-        this.pushTimers.delete(item.id);
-      }
-      // Only an alert that went out needs taking back.
-      if (this.pushed.delete(item.id) || item.pushed) onQuestion({ item, open: false });
+      if (!open) onQuestion({ item, open: false });
+      else if (!item.pushed) ask(item);
     }
-    for (const [id, timer] of this.pushTimers) {
-      if (state.items.some(item => item.id === id)) continue;
-      clearTimeout(timer);
-      this.pushTimers.delete(id);
-    }
-  }
-
-  private inUse(): boolean {
-    const idle = this.deps.idleSeconds?.();
-    return idle === undefined || idle < IN_USE_SECONDS;
   }
 
   private sendToMainWindow(channel: string, ...args: unknown[]): void {

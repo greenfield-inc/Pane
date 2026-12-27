@@ -179,7 +179,9 @@ import { registerMachineConnectionHandlers } from './ipc/machineConnections';
 import { registerComputerScreenHandlers } from './ipc/computerScreens';
 import { ComputerScreens } from './services/computerScreens';
 import { registerMachineMirrorHandlers, type MachineMirrorHandlers } from './ipc/machineMirror';
-import { followSavedMachines, prepareNotifyForQuit } from './ipc/notify';
+import { followSavedMachines, idleSeconds, prepareNotifyForQuit } from './ipc/notify';
+import { PersonActivity } from './services/personActivity';
+import { personPresence } from './daemon/personPresence';
 import { LeaderboardService } from './services/leaderboardService';
 import { registerLeaderboardHandlers } from './ipc/leaderboard';
 import { PtyHostSupervisor } from './ptyHost/ptyHostSupervisor';
@@ -360,6 +362,7 @@ let machineMirror: MachineMirror | null = null;
 /** Told once the mirror exists, so windows that subscribed earlier hear it (review SF-2). */
 let machineMirrorHandlers: MachineMirrorHandlers | null = null;
 let machineConnections: MachineConnections | null = null;
+let personActivity: PersonActivity | null = null;
 let logger: Logger;
 export let sessionManager: SessionManager;
 let worktreeManager: WorktreeManager;
@@ -1648,8 +1651,14 @@ async function initializeServices() {
   });
   setDeviceMachines(machineConnections);
   const machines = machineConnections;
-  powerMonitor.on('suspend', () => machines.suspend());
-  powerMonitor.on('resume', () => machines.resume());
+  const activity = new PersonActivity({ idleSeconds: () => idleSeconds(Infinity), presence: personPresence, computers: () => machines.toldOfActivity() });
+  personActivity = activity;
+  activity.check();
+  machines.subscribe(event => { if (event.type === 'machines') activity.check(); });
+  powerMonitor.on('lock-screen', () => activity.check());
+  powerMonitor.on('unlock-screen', () => activity.check());
+  powerMonitor.on('suspend', () => { activity.sleep(); machines.suspend(); });
+  powerMonitor.on('resume', () => { machines.resume(); activity.wake(); });
   // The Notify inbox, badge and tray count cover every saved machine, in any mode.
   followSavedMachines(machineConnections);
   // A Session's members on saved machines: their reports reach this computer's journal and overview.
@@ -2241,6 +2250,7 @@ if (launchRemoteSetup) {
     await disposeDevices().catch(error => console.error('[Main] Device helpers could not all stop; continuing shutdown:', error));
 
     // Not sooner: closing an approval archived just now on another computer, and a device on a linked Mac, goes over these.
+    personActivity?.quit();
     await machineConnections?.stop().catch(error => console.error('[Main] Connections to other computers could not all close; continuing shutdown:', error));
 
     // Kill all terminal panel PTY processes so Claude doesn't survive as an orphan

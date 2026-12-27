@@ -59,6 +59,7 @@ import { registerWorkspaceCommands } from '../ipc/workspace';
 import { registerComputerCommands } from './computerCommands';
 import { WORKSPACE_HTTPS_PORT } from './workspacePort';
 import { getMobilePushSender } from './mobilePushSender';
+import { personPresence } from './personPresence';
 import { createFanoutEventSink, noopPaneEventSink, type PaneEventSink } from '../core/eventSink';
 import {
   getPaneEventSink,
@@ -449,7 +450,15 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     // of silently replacing the user's metadata.
     logger.error('[Sessions] Failed to initialize durable Session metadata', error instanceof Error ? error : new Error(String(error)));
   });
-  getMobilePushSender(configManager, { resolveSubject: paneId => orchestrationSessionManager.alertSubject(paneId) });
+  // The person may be active on a device that hasn't connected yet after a start or a sleep.
+  personPresence.listenFirst();
+  powerMonitor.on('resume', () => personPresence.listenFirst());
+  getMobilePushSender(configManager, {
+    resolveSubject: paneId => orchestrationSessionManager.alertSubject(paneId),
+    presence: personPresence,
+    tabAlive: (paneId, panelId) => Boolean(databaseService.getPanel(panelId)) && !databaseService.getSession(paneId)?.archived,
+    tabOnScreen: panelId => terminalPanelManager.isOnScreen(panelId),
+  });
   // Watches the events below (it is one of their sinks) and answers `orchestration-sessions:snapshots`.
   const sessionSnapshots = new SessionSnapshotService(hostSnapshotSources({
     sessions: orchestrationSessionManager,

@@ -28,6 +28,7 @@ export type { WorkspaceAccessPolicy } from './auth';
 import { isPaneDaemonEventChannel } from './server';
 import { readingMachines } from './readingMachines';
 import { remoteEventStreams } from './remoteEventStreams';
+import { personPresence } from './personPresence';
 import { getRemoteScreenHost } from '../services/remoteScreen/remoteScreenHost';
 import { fromComputerSchema, REMOTE_SCREEN_COMMANDS, REMOTE_SCREEN_PATH } from '../../../shared/types/remoteScreen';
 import { mayInvoke, mayReceive, readableEvent, readableResult, readOnlyAnswer, readOnlyRefusal, type CallerAccess } from './accessLevel';
@@ -67,7 +68,7 @@ import { RecentWrites, type InvokeAnswer } from './recentWrites';
 import type { ForwardedClient } from './relay/computerTlsServer';
 import { RENEWAL_PATH, type RenewalAnswer } from './relay/linkRenewal';
 import { trackPairingCompleted, type PairingRouteKind } from '../services/pairingAnalytics';
-import { REMOTE_WRITES_BUSY_CODE } from '../../../shared/remoteClient/readChannels';
+import { PERSON_ACTIVE_CHANNEL, REMOTE_WRITES_BUSY_CODE } from '../../../shared/remoteClient/readChannels';
 
 interface RemoteHttpAddress {
   host: string;
@@ -102,6 +103,8 @@ interface ConnectedRemoteEventClient {
    * stream, which names its install (`X-Pane-Machine-Id`), only follows Notify and does not.
    */
   shown: boolean;
+  /** The person's own computer or phone (`isPersonsDevice`), by its name in `personPresence`; null for anything else. */
+  presenceKey: string | null;
   remoteAddress: string | null;
   connectedAt: string;
   heartbeatTimer: NodeJS.Timeout;
@@ -115,6 +118,9 @@ interface ConnectedRemoteEventClient {
    */
   glassesOrigin: string | null;
 }
+
+/** The names the phone app gives itself (native/src/daemon/createClient.ts). */
+const PHONE_APP_LABELS: ReadonlySet<string> = new Set(['Pane for iOS', 'Pane for Android']);
 
 /** Who signed in, kept so access can be checked again after the request was admitted. */
 type AdmittedIdentity = Pick<ConnectedRemoteEventClient, 'remoteClientId' | 'remoteClientTokenHash' | 'access' | 'workspaceCredentials' | 'glassesOrigin'>;
@@ -1110,6 +1116,16 @@ export class PaneRemoteHttpApiServer {
       await this.openRemoteScreen(request, response, auth, invokeRequest);
       return;
     }
+    if (invokeRequest.channel === PERSON_ACTIVE_CHANNEL) {
+      // Counts only for a computer whose stream is open here, so its connection closing ends it.
+      const runtimeId = getRemoteRuntimeIdFromRequest(request, null);
+      const stream = [...this.eventClients.values()].find(client => client.presenceKey && client.readerMachineId
+        && client.remoteRuntimeId === runtimeId && client.remoteClientId === (auth.client?.id ?? null));
+      const active = decodeOptionalBoundary(invokeRequest.args[0], boundary.boolean);
+      if (stream?.presenceKey && active !== undefined && this.isPersonsDevice(request, auth)) personPresence.report(stream.presenceKey, active);
+      this.writeJson(response, 200, { ok: true, result: null } satisfies RemoteInvokeSuccessPayload);
+      return;
+    }
     // A computer linked with full access (QR pairing) is the owner's own device, so it runs machine commands as
     // runpane workspace does, and moves Sessions.
     const linkedComputer = auth.client?.kind === 'computer' && access === 'full'
@@ -1335,6 +1351,7 @@ export class PaneRemoteHttpApiServer {
         remoteRuntimeId,
       ),
       shown: access !== 'read' && !getSingleHeaderValue(request.headers['x-pane-machine-id'])?.trim(),
+      presenceKey: null,
       remoteAddress: getRemoteAddress(request),
       connectedAt,
       heartbeatTimer,
@@ -1349,6 +1366,13 @@ export class PaneRemoteHttpApiServer {
     this.eventClients.set(clientConnectionId, connectedClient);
     if (connectedClient.readerMachineId) readingMachines.add(connectedClient.readerMachineId);
     if (connectedClient.shown) remoteEventStreams.add();
+    if (!glassesClient && this.isPersonsDevice(request, auth)) {
+      // The phone app holds this stream only while it is in front. A computer says for itself whether it is in use.
+      const phone = PHONE_APP_LABELS.has(getClientLabelFromHeaders(request) ?? '');
+      if (connectedClient.readerMachineId) connectedClient.presenceKey = `computer:${connectedClient.readerMachineId}`;
+      else if (phone) connectedClient.presenceKey = `phone:${connectedClient.visibilityPrefix}`;
+      if (phone && connectedClient.presenceKey) personPresence.set(connectedClient.presenceKey, Infinity);
+    }
     if (connectedClient.remoteRuntimeId && connectedClient.deviceLabel) {
       // A phone answers from an alert button with no stream open; it keeps the name it gave here.
       this.deviceLabelsByRuntime.set(connectedClient.remoteRuntimeId, connectedClient.deviceLabel);
@@ -1888,6 +1912,7 @@ export class PaneRemoteHttpApiServer {
     }
     if (client.readerMachineId) readingMachines.remove(client.readerMachineId);
     if (client.shown) remoteEventStreams.remove();
+    if (client.presenceKey && ![...this.eventClients.values()].some(other => other.presenceKey === client.presenceKey)) personPresence.disconnected(client.presenceKey);
     if (!client.stream.writableEnded) {
       client.stream.end();
     }
@@ -1963,9 +1988,24 @@ export class PaneRemoteHttpApiServer {
   private readerMachineId(request: IncomingMessage, auth: Extract<RemoteRequestAuthResult, { ok: true }>): string | null {
     const machineId = getSingleHeaderValue(request.headers['x-pane-machine-id'])?.trim().slice(0, 128);
     if (!machineId) return null;
-    if (accessOf(auth) === 'read') return null;
-    const trusted = this.workspace ? this.workspaceOwnerLogin(request) !== null : Boolean(auth.client);
-    return trusted ? machineId : null;
+    return this.isOwnerOrPaired(request, auth) ? machineId : null;
+  }
+
+  private isOwnerOrPaired(request: IncomingMessage, auth: Extract<RemoteRequestAuthResult, { ok: true }>): boolean {
+    if (accessOf(auth) === 'read') return false;
+    return this.workspace ? this.workspaceOwnerLogin(request) !== null : Boolean(auth.client);
+  }
+
+  /**
+   * Whether a device may hold this computer's phone alerts back: the owner's, or one paired with full access.
+   * Never a linked computer turned off under "This is my computer".
+   */
+  private isPersonsDevice(request: IncomingMessage, auth: Extract<RemoteRequestAuthResult, { ok: true }>): boolean {
+    if (!this.isOwnerOrPaired(request, auth)) return false;
+    const linkedAs = auth.client?.computerId;
+    return linkedAs === undefined || !this.getRemoteConfig().client.computers.some(computer => (
+      computer.mineOverride === false && computer.routes.some(route => route.relay?.computerId === linkedAs)
+    ));
   }
 
   /** The request's Tailscale login when it is this workspace's owner, else null. */

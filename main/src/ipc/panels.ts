@@ -8,7 +8,7 @@ import { attachmentFileName } from '../utils/attachmentFileName';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { pathToFileURL } from 'url';
-import { rejectWithPaneErrorText, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { rejectWithPaneErrorText, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { getPaneEventSink, getPaneWebviewContextMap } from '../core/runtime';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
@@ -936,7 +936,9 @@ export function registerPanelHandlers(
   commandRegistry.register('terminal:setVisibility', async (panelId: string, isVisible: boolean, viewerId?: string) => {
     // Scoping lives in terminalPanelManager, so registration and ack cannot
     // disagree about how a bare id is spelled.
+    const wasOnScreen = terminalPanelManager.isOnScreen(panelId);
     terminalPanelManager.setVisibility(panelId, !!isVisible, viewerId);
+    if (!wasOnScreen && terminalPanelManager.isOnScreen(panelId) && !teammatePaneCaller()) getMobilePushSender(services.configManager).seen(event => event.panelId === panelId);
   });
 
   commandRegistry.register('terminal:ack', async (panelId: string, bytesConsumed: number, viewerId?: string) => {

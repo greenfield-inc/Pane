@@ -25,6 +25,7 @@ import { RELAY_DEVICE_COMMANDS } from '../../../shared/types/relay';
 import type { AppConfig } from '../types/config';
 import { readingMachines } from './readingMachines';
 import { remoteEventStreams } from './remoteEventStreams';
+import { personPresence } from './personPresence';
 import { PaneError } from '../../../shared/paneError';
 import type { ForwardedClient } from './relay/computerTlsServer';
 import { setPairingAnalytics } from '../services/pairingAnalytics';
@@ -1107,6 +1108,25 @@ describe('PaneRemoteHttpApiServer', () => {
     expect(remoteEventStreams.count()).toBe(before);
   });
 
+  it('counts the phone app\'s open stream as the person being active, and no other client\'s', async () => {
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+
+    // A script on the same token: no stream of its own to end the claim, so it can't make one.
+    const other = await openEventStream(server, 'secret-token', { 'X-Pane-Remote-Runtime-Id': 'script' });
+    await other.nextEvent();
+    await requestJson(server, 'POST', '/invoke', { channel: 'presence:active', args: [true] }, 'secret-token', { 'X-Pane-Remote-Runtime-Id': 'script' });
+    expect(personPresence.isActive()).toBe(false);
+
+    const phone = await openEventStream(server, 'secret-token', { 'X-Pane-Remote-Runtime-Id': 'phone', 'X-Pane-Client-Label': 'Pane for iOS' });
+    await phone.nextEvent();
+    expect(personPresence.isActive()).toBe(true);
+    other.close();
+    phone.close();
+    await vi.waitFor(() => expect(personPresence.isActive()).toBe(false), { timeout: 7_000 });
+  }, 15_000);
+
   it('gzips the event stream for clients that accept it and still delivers each event immediately', async () => {
     const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));
     activeServers.push(server);
@@ -1922,6 +1942,21 @@ describe('workspace identity mode', () => {
     ownerStream.close();
     await waitFor(() => !readingMachines.has('book-install'));
   });
+
+  it('lets the owner\'s phone hold alerts back, never a teammate\'s', async () => {
+    const server = await startWorkspaceServer(() => ownerOnly({ visibility: 'tailnet' }));
+    const phone = { 'X-Pane-Client-Label': 'Pane for iOS' };
+    const teammateStream = await openEventStream(server, undefined, { ...as(teammate), ...phone }, '/serve-secret/events');
+    await teammateStream.nextEvent();
+    expect(personPresence.isActive()).toBe(false);
+
+    const ownerStream = await openEventStream(server, undefined, { ...as(owner), ...phone }, '/serve-secret/events');
+    await ownerStream.nextEvent();
+    expect(personPresence.isActive()).toBe(true);
+    teammateStream.close();
+    ownerStream.close();
+    await vi.waitFor(() => expect(personPresence.isActive()).toBe(false), { timeout: 7_000 });
+  }, 15_000);
 
   it('drops a connected client when the access it came in with no longer holds', async () => {
     let policy = ownerOnly({ visibility: 'tailnet' });

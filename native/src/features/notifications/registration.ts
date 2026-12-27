@@ -23,6 +23,8 @@ export interface PushDeps {
 export interface PushPreferences {
   needsInputEnabled: boolean;
   completedEnabled: boolean;
+  /** Alerts wait while the person is at a computer. */
+  onlyWhenAway: boolean;
 }
 
 export type PushSetupResult =
@@ -128,6 +130,7 @@ export function preferencesFrom(results: Record<string, PushSetupResult>): { pre
     preferences: {
       needsInputEnabled: statuses.every(status => status.needsInputEnabled !== false),
       completedEnabled: statuses.every(status => status.completedEnabled !== false),
+      onlyWhenAway: statuses.every(status => status.onlyWhenAway !== false),
     },
     complete: statuses.length > 0 && statuses.length === all.length,
   };
