@@ -138,6 +138,16 @@ describe('runpane start', () => {
     expect(branch.calls[0]).toMatchObject(['panes:create', { panes: [{ branch: 'search', existingBranch: true }] }]);
   });
 
+  it('passes on the projects another computer keeps its caller to, however it makes the Pane', async () => {
+    const projectLimit = { group: 'Client', projects: [{ key: 'github.com/acme/shop', name: 'shop' }] };
+    const answers = { 'panes:adopt': say({ items: [BEGUN] }), 'panes:create': say({ items: [BEGUN] }) };
+    for (const place of [undefined, { worktreePath: path.join(parent, 'search') }]) {
+      const { host, calls } = setup({ answers, place });
+      await startWorker(host, repo, request({ projectLimit }));
+      expect(calls[0][1]).toMatchObject({ projectLimit });
+    }
+  });
+
   it('says to look, not to start again, while a slow creation goes on', async () => {
     const late = { ok: false, agentTab: 'pending', error: { code: 'ERR_PANE_CREATE_TIMEOUT', message: 'Do not create it again now.' } };
     const slow = setup({ answers: { 'panes:create': say({ items: [late] }) } });

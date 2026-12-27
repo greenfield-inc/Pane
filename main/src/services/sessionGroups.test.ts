@@ -94,6 +94,29 @@ describe('SessionGroupStore', () => {
     });
   });
 
+  it('keeps a group\'s permissions through an older Pane\'s edit, and the newest change of them wins', () => {
+    let now = 1_000;
+    const here = store(() => now).groups;
+    const there = store(() => now).groups;
+    const shop = { key: 'github.com/acme/shop', name: 'shop' };
+    const { id } = here.create({ name: 'Client' });
+    now = 1_500;
+    here.update(id, { accounts: { claude: 'claude/work' }, projects: [shop] });
+    // A Pane from before permissions drops the field, then its own edit is the newer one.
+    there.apply(here.all().map(({ permissions: _dropped, ...rest }) => rest));
+    now = 2_000;
+    there.update(id, { description: 'Edited there' });
+    for (const merged of [mergeSessionGroups(here.all(), there.all()), mergeSessionGroups(there.all(), here.all())]) {
+      expect(merged).toEqual([expect.objectContaining({ description: 'Edited there', permissions: { accounts: { claude: 'claude/work' }, projects: [shop], at: 1_500 } })]);
+    }
+    there.apply(here.all());
+    now = 3_000;
+    // Each choice is kept when the other changes; null lets the group open Panes anywhere again.
+    expect(there.update(id, { projects: null }).permissions).toEqual({ accounts: { claude: 'claude/work' }, at: 3_000 });
+    here.apply(there.all());
+    expect(here.get(id).permissions).toEqual({ accounts: { claude: 'claude/work' }, at: 3_000 });
+  });
+
   it('keeps instructions exactly as written', () => {
     const { groups, file } = store();
     const instructions = '\n# Rules\n\n- one  \n<!-- keep -->\n\n';

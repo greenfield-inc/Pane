@@ -5,6 +5,7 @@ import type { CommandRunner } from '../utils/commandRunner';
 import type { WorkerStatus } from '../../../shared/types/orchestrationSession';
 import type { RunpaneDelivery, RunpaneToolSpec } from '../../../shared/types/runpaneOrchestration';
 import type { TerminalPausedMark } from '../../../shared/types/panels';
+import type { ProjectLimit } from '../../../shared/types/sessionGroups';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { explainPaneAgentFarmLaunch } from '../services/agentFarm/bundledAgentFarm';
@@ -50,6 +51,8 @@ export interface WorkerStartRequest {
   /** Joined by the worker's Pane; absent when the Session is on the computer that asked. */
   associateSession?: string;
   callerPanelId?: string;
+  /** From another computer: as `RunpanePaneCreateRequest.projectLimit`. */
+  projectLimit?: ProjectLimit;
   timeoutMs?: number;
 }
 
@@ -145,7 +148,7 @@ export async function startWorker(host: WorkerCommandHost, repo: Project, reques
   const context = services.sessionManager.getProjectContextByProjectId(repo.id);
   if (!context) throw new Error(`Project context is unavailable for ${repo.name}`);
   const run = context.commandRunner;
-  const { name, branch, associateSession, callerPanelId } = request;
+  const { name, branch, associateSession, callerPanelId, projectLimit } = request;
   const branchExists = await requestedBranchExists(repo.path, branch, run);
   const session = associateSession ? await services.orchestrationSessionManager?.get({ sessionId: associateSession }) : undefined;
   await checkLaunch(request.command, repo, run, session?.agentFarmSnapshot && snapshotLocation(sessionWorkspacePath(session.id), session.agentFarmSnapshot));
@@ -168,7 +171,7 @@ export async function startWorker(host: WorkerCommandHost, repo: Project, reques
       throw error;
     }
   } else {
-    const shared = { ...common, repo: { id: repo.id }, associateSession, noAssociate: associateSession ? undefined : true };
+    const shared = { ...common, repo: { id: repo.id }, associateSession, noAssociate: associateSession ? undefined : true, projectLimit };
     if (place) {
       if (place.worktreePath === repo.path) {
         throw new PaneError('ERR_WORKER_BRANCH_IN_USE', `Branch ${branch} is checked out in the repository's own folder, not in a worktree. Nothing was started.`, 'Start the worker on another --branch, or switch that folder to another branch first.');

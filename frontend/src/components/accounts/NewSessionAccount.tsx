@@ -3,7 +3,8 @@ import { ChevronDown, CircleUser } from 'lucide-react';
 import { accountUsage, betterAccount, canUseAccount, type AccountStatuses, type AccountUsage } from '../../../../shared/accountLimits';
 import { ACCOUNT_VENDOR_INFO, agentAccountVendor, type AccountChoices, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../../shared/types/agentAccounts';
 import type { SessionRuntimes } from '../../../../shared/types/orchestrationSession';
-import { defaultAccount, useAccountsStore, useThisComputer } from '../../stores/accountsStore';
+import { defaultAccount, useAccountsStore, useGroupAccounts, useThisComputer } from '../../stores/accountsStore';
+import { useChosenGroupId } from '../../stores/sessionGroupsStore';
 import { readAccounts, readAccountStatus } from '../../utils/newOnMachine';
 import { cn } from '../../utils/cn';
 import { useNow } from '../notify/useNow';
@@ -48,12 +49,12 @@ interface NewSessionAccount extends MachineAccounts {
   /** Whether that computer's Pane takes an account with the create; undefined while it is being asked. */
   takesChoice: boolean | undefined;
   pick: (id: AccountId) => void;
-  /** For the create; undefined on the computer's default. */
+  /** For the create; undefined on what it uses without a choice. */
   choices: AccountChoices | undefined;
 }
 
 /**
- * The account a new Session's agent starts on: the computer's default until the person picks another.
+ * The account a new Session's agent starts on: its group's, else the computer's default, until the person picks another.
  * Undefined when there is nothing to say: no account for that agent, or only one and Pane doesn't know what
  * is left of it. `other` is the machine when it isn't the one the window is on.
  */
@@ -61,6 +62,7 @@ export function useNewSessionAccount({ agent, wsl, other, runtimes }: { agent: s
   // An agent in WSL keeps the login it has there.
   const vendor = wsl ? undefined : agentAccountVendor(agent);
   const here = useAccountsStore();
+  const group = useGroupAccounts(useChosenGroupId());
   const thisComputer = useThisComputer();
   const there = useOtherAccounts(other?.id, other?.name, vendor);
   const [picks, setPicks] = useState<{ on: string | undefined; choices: AccountChoices }>({ on: undefined, choices: {} });
@@ -68,9 +70,12 @@ export function useNewSessionAccount({ agent, wsl, other, runtimes }: { agent: s
   const now = useNow();
   const askHere = !other && here.loaded;
   useEffect(() => { if (askHere && vendor) void useAccountsStore.getState().loadStatuses(account => account.vendor === vendor); }, [askHere, vendor]);
-  const own = accounts.filter(account => account.vendor === vendor);
-  if (!vendor || own.length === 0) return undefined;
-  const fallback = defaultAccount(accounts, vendor);
+  if (!vendor || !accounts.some(account => account.vendor === vendor)) return undefined;
+  const fallback = group?.[vendor] ?? defaultAccount(accounts, vendor);
+  const listed = accounts.filter(account => account.vendor === vendor);
+  // The group's account may not be on that computer. It is still what the Session would start on, and be refused for.
+  const own = listed.some(account => account.id === fallback) ? listed
+    : [...listed, { id: fallback, vendor, name: fallback.split('/')[1], isDefault: false, folder: '', removed: true as const }];
   const takesChoice = runtimes ? runtimes.accountChoice === true : undefined;
   const picked = takesChoice && picks.on === other?.id ? own.find(account => account.id === picks.choices[vendor] && !account.removed) : undefined;
   const used = picked ?? own.find(account => account.id === fallback) ?? own[0];

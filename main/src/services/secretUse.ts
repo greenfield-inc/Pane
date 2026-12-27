@@ -48,7 +48,7 @@ export function notePaneJoining(paneId: string, sessionId: string | null): void 
 type SessionRecord = ReturnType<typeof savedSessions>[number];
 
 /** The Session a tab works in. None when it is in no open Session, or in several whose groups differ. */
-function sessionOf({ paneId, panelId }: SecretTab): SessionRecord | undefined {
+export function sessionOf({ paneId, panelId }: SecretTab): SessionRecord | undefined {
   if (!paneId) return undefined;
   const open = savedSessions().filter(session => session.archived !== true);
   const own = open.find(session => session.internalSessionId === paneId

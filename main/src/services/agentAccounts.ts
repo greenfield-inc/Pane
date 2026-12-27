@@ -7,6 +7,7 @@ import {
   ACCOUNT_VENDORS,
   accountTitle,
   accountVendor,
+  chosenAccount,
   isAccountId,
   isOriginalAccount,
   originalAccount,
@@ -29,8 +30,9 @@ import { getRuntimeConfigManager } from '../core/runtime';
 import { hostCommand } from './agentChat/hostCommand';
 import { normalizeCodexUsage, probeCodexUsage } from './agentUsageService';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
-import { OrchestrationSessionStore } from './orchestrationSessionStore';
+import { savedSessions } from './orchestrationSessionStore';
 import { ensurePrivateFolder } from './privateFolder';
+import { sessionGroupStore } from './sessionGroups';
 
 /*
  * The person's Claude and ChatGPT accounts (docs/ACCOUNTS.md). An added account is a folder the
@@ -257,17 +259,20 @@ export function claudeMcpServersFile(id: AccountId | undefined): string | undefi
 export interface TabAccounts {
   ids: Partial<Record<AccountVendor, AccountId>>;
   env: Record<string, string>;
+  /** The name of the Session Group an account comes from, where the Session didn't pick it itself. */
+  groups?: Partial<Record<AccountVendor, string>>;
 }
 
 interface AccountTab { paneId: string; orchestrationSessionId?: string }
 
-const readSessions = () => new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
-
 /** As sessionSnapshotForTab: any tab in the Session's own Pane is its, not only its lead. */
-function sessionOfTab(tab: AccountTab, sessions: ReturnType<typeof readSessions>) {
+function sessionOfTab(tab: AccountTab, sessions: ReturnType<typeof savedSessions>) {
   return sessions.find(item => item.id === tab.orchestrationSessionId || item.internalSessionId === tab.paneId)
     ?? sessions.find(item => item.archived !== true && item.associations.some(association => association.paneId === tab.paneId && !association.machine));
 }
+
+/** The live group a Session is in. */
+const groupOf = (session: ReturnType<typeof sessionOfTab>) => session?.groupId ? sessionGroupStore(getAppDirectory()).list().find(group => group.id === session.groupId) : undefined;
 
 /** A tab whose agent runs now, and the account it started on. */
 export interface RunningAccount extends AccountTab { id: AccountId }
@@ -278,25 +283,26 @@ export function accountsLeftBehind(id: AccountId, sessionId: string | undefined,
   const others = running.filter(agent => agent.id !== id && accountVendor(agent.id) === vendor);
   if (others.length === 0) return [];
   const fallback = getRuntimeConfigManager().getConfig().agentAccountDefaults?.[vendor] ?? originalAccount(vendor);
-  const sessions = readSessions();
+  const sessions = savedSessions();
   return others.filter(agent => {
     const session = sessionOfTab(agent, sessions);
-    return (sessionId === undefined || session?.id === sessionId) && (session?.accounts?.[vendor] ?? fallback) === id;
+    return (sessionId === undefined || session?.id === sessionId) && (chosenAccount(vendor, session?.accounts, groupOf(session)?.permissions?.accounts) ?? fallback) === id;
   }).map(agent => agent.id);
 }
 
 /**
- * The accounts for a tab that starts now: its Session's choice, else this computer's default. Someone
- * with no added account gets nothing, so their agents start exactly as before.
+ * The accounts for a tab that starts now: its Session's choice, else its group's, else this computer's
+ * default. Someone with no added account gets nothing, so their agents start exactly as before.
  */
 export function tabAccounts(tab: AccountTab): TabAccounts {
   const config = getRuntimeConfigManager().getConfig();
   const accounts: TabAccounts = { ids: {}, env: {} };
-  if (!config.agentAccounts || Object.keys(config.agentAccounts).length === 0) return accounts;
-  const session = sessionOfTab(tab, readSessions());
+  const session = sessionOfTab(tab, savedSessions());
+  const group = groupOf(session);
   for (const vendor of ACCOUNT_VENDORS) {
-    const id = session?.accounts?.[vendor] ?? config.agentAccountDefaults?.[vendor];
+    const id = chosenAccount(vendor, session?.accounts, group?.permissions?.accounts) ?? config.agentAccountDefaults?.[vendor];
     if (!id || isOriginalAccount(id)) continue;
+    if (group?.permissions?.accounts?.[vendor] && !session?.accounts?.[vendor]) accounts.groups = { ...accounts.groups, [vendor]: group.name };
     accounts.ids[vendor] = id;
     Object.assign(accounts.env, accountEnv(id));
     if (isKept(config, id)) prepareAccountFolder(id);
@@ -573,9 +579,13 @@ export async function requireTabAccount(accounts: TabAccounts, vendor: AccountVe
   if (claude && vendor !== 'codex' && isKept(config, claude)) await carryOverClaudeAnswers(claude, cwd, env);
   const id = vendor && accounts.ids[vendor];
   if (!vendor || !id) return;
+  const group = accounts.groups?.[vendor];
   const name = title(config, id);
   const { tool } = ACCOUNT_VENDOR_INFO[vendor];
-  const choose = 'choose another account in the Session\'s menu > Account or in Settings > Accounts, then start the agent again.';
+  const choose = `choose another account in the Session's menu > Account or ${group ? `on the ${group} group's page > Permissions` : 'in Settings > Accounts'}, then start the agent again.`;
+  if (group && !config.agentAccounts?.[id]) {
+    throw new PaneError('ACCOUNT_NOT_HERE', `The ${group} group uses the account ${name}, which isn't on this computer, so ${tool} was not started. Pane never moves an agent to another account by itself.`, `Add it in Settings > Accounts, or ${choose}`);
+  }
   if (!isKept(config, id)) {
     throw new PaneError('ACCOUNT_REMOVED', `The account ${name} was removed from Pane, so ${tool} was not started. Pane never moves an agent to another account by itself.`, capitalized(choose));
   }

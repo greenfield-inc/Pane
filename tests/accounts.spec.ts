@@ -23,6 +23,7 @@ const PROMPT = `Opening browser to sign in…\r\nIf the browser didn't open, vis
 declare global {
   interface Window {
     /** The mock's running sign-in: a test sets what the tool does next and reads what reached it. */
+    sessionGroupsHere?: object[];
     /** Accounts whose tool still works on its answer, until `answerNow`. */
     slowAccounts?: string[];
     answerNow?: () => void;
@@ -60,6 +61,7 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
     /** What a finished sign-in left its account at. */
     const signedIn = new Map<string, AgentAccountStatus>();
     const answer = <T,>(data: T) => Promise.resolve({ success: true, data });
+    if (window.sessionGroupsHere) Object.assign(window.electronAPI, { sessionGroups: { list: () => answer(window.sessionGroupsHere) } });
     Object.assign(window.electronAPI, { accounts: {
       list: () => answer(current),
       status: async (id: string) => {
@@ -212,6 +214,27 @@ test('a Session uses another account, and the title bar says so until it goes ba
   await notice.getByRole('button', { name: 'Undo' }).click();
   await expect(chip).toHaveText('personal·4% left');
   await expect(notice).toHaveCount(0);
+});
+
+test('a Session shows its group\'s account, and picking that one leaves it following the group', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' });
+    const group = { id: 'client', name: 'Client', icon: { kind: 'letter', letter: 'C' }, color: '#3c7aa8', position: 0, updatedAt: 1, permissions: { accounts: { claude: 'claude/work' }, at: 1 } };
+    window.sessionGroupsHere = [group];
+  });
+  await open(page, [...ORIGINAL, account('claude', 'work', 'work')], 'light-rounded', undefined, {}, { groupId: 'client' });
+  await page.getByTestId('orchestration-session-shop').click();
+  const chip = page.getByTestId('session-account-chip');
+  await expect(chip).toHaveText('work·62% left');
+  const menu = page.getByTestId('session-account-menu');
+  const pick = async (name: RegExp) => { await chip.click(); await menu.getByRole('menuitemradio', { name }).click(); };
+  // The computer's default is a choice of its own here.
+  await pick(/personal/);
+  await expect(chip).toHaveText('personal·4% left');
+  await pick(/work/);
+  await expect(chip).toHaveText('work·62% left');
+  const saved = await page.evaluate(async () => (await window.electronAPI.orchestrationSessions.list()).data?.sessions[0].accounts);
+  expect(saved).toEqual({});
 });
 
 test('with two or more accounts the title bar names the default in use, with what is left when that is known', async ({ page }) => {

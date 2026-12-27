@@ -84,6 +84,7 @@ export const REMOTE_READ_CHANNELS = new Set([
   // Session Groups for the phone's tiles; nothing on the host changes.
   'session-groups:list',
   'session-groups:enabled',
+  'session-groups:projects',
   // The files a Session's approvals, to-dos and status file record; nothing on the host changes.
   'orchestration-sessions:files',
   'orchestration-sessions:runtimes',

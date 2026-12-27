@@ -1,4 +1,5 @@
 import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
+import { accountChoicesSchema, type AccountChoices } from './agentAccounts';
 
 /**
  * Session Groups (docs/SESSIONS.md, "Session Groups"): named sets of Sessions shown as tiles above the
@@ -42,6 +43,22 @@ export interface SessionGroupGlyph {
   at: number;
 }
 
+/** A project a group opens new Panes in. `key` is the same on every computer that has the project; `name` is what it was called where it was ticked. */
+export interface GroupProject {
+  key: string;
+  name: string;
+}
+
+/** What a group's Sessions may use, beside its secrets. */
+export interface SessionGroupPermissions {
+  /** The accounts its agents sign in with; a vendor that isn't named uses the computer's default. */
+  accounts?: AccountChoices;
+  /** The only projects its Sessions open new Panes in; absent for any. */
+  projects?: GroupProject[];
+  /** Epoch ms of the last change. Synced on its own, like `glyph`, so an older Pane's edit to the group doesn't lose it. */
+  at: number;
+}
+
 export interface SessionGroup {
   id: string;
   name: string;
@@ -53,6 +70,7 @@ export interface SessionGroup {
   color: string;
   /** Markdown each Session's agent in the group reads when it starts. */
   instructions?: string;
+  permissions?: SessionGroupPermissions;
   /** Tile order, lowest first. */
   position: number;
   /** Epoch ms of the last change, on the computer where it happened: the newest wins in sync. */
@@ -70,6 +88,10 @@ export interface SessionGroupInput {
   icon?: SessionGroupIconInput;
   color?: string;
   instructions?: string;
+  /** Replaces the group's accounts. */
+  accounts?: AccountChoices;
+  /** Replaces its projects; null for any. */
+  projects?: GroupProject[] | null;
 }
 
 export const SESSION_GROUP_CHANNELS = {
@@ -84,6 +106,8 @@ export const SESSION_GROUP_CHANNELS = {
   reorder: 'session-groups:reorder',
   /** `{ sessionIds, group }` (an id or name, or null): moves Sessions into a group (out of any other) or out of all. */
   assign: 'session-groups:assign',
+  /** This computer's projects, as a group names them (`GroupProject[]`). */
+  projects: 'session-groups:projects',
   /** Every group, deleted ones included, for sync between computers. */
   state: 'session-groups:state',
   /** Takes another computer's groups; newer ones replace these. */
@@ -165,6 +189,19 @@ const sessionGroupIconInputSchema: BoundarySchema<SessionGroupIconInput> = bound
 
 const colorSchema = boundary.refine(boundary.string, value => /^#[0-9a-fA-F]{6}$/.test(value), 'expected a #rrggbb colour');
 
+const groupProjectSchema: BoundarySchema<GroupProject> = boundary.object({ key: boundary.nonEmptyString, name: boundary.nonEmptyString });
+
+/** The only projects a group opens new Panes in, as a Session's computer sends them to the one that makes the Pane. */
+export interface ProjectLimit {
+  group: string;
+  projects: GroupProject[];
+}
+
+export const projectLimitSchema: BoundarySchema<ProjectLimit> = boundary.object({
+  group: boundary.nonEmptyString,
+  projects: boundary.array(groupProjectSchema),
+});
+
 export const sessionGroupSchema: BoundarySchema<SessionGroup> = boundary.object({
   id: boundary.nonEmptyString,
   name: boundary.nonEmptyString,
@@ -173,6 +210,11 @@ export const sessionGroupSchema: BoundarySchema<SessionGroup> = boundary.object(
   glyph: boundary.optional(boundary.object({ name: boundary.nullable(boundary.nonEmptyString), letter: boundary.string, at: boundary.number })),
   color: colorSchema,
   instructions: boundary.optional(boundary.string),
+  permissions: boundary.optional(boundary.object({
+    accounts: boundary.optional(accountChoicesSchema),
+    projects: boundary.optional(boundary.array(groupProjectSchema)),
+    at: boundary.number,
+  })),
   position: boundary.number,
   updatedAt: boundary.number,
   deleted: boundary.optional(boundary.literal(true)),
@@ -184,25 +226,28 @@ export const sessionGroupInputSchema: BoundarySchema<SessionGroupInput> = bounda
   icon: boundary.optional(sessionGroupIconInputSchema),
   color: boundary.optional(colorSchema),
   instructions: boundary.optional(boundary.string),
+  accounts: boundary.optional(accountChoicesSchema),
+  projects: boundary.optional(boundary.nullable(boundary.array(groupProjectSchema))),
 });
 
 /**
  * Merges groups from several computers: per id, the newest change wins (equal times: the deleted one,
- * then the larger JSON). The picked icon is merged by its own time, so a group changed on an older
- * Pane, which drops the icon, gets it back from any computer that has it.
+ * then the larger JSON). The picked icon and the permissions are merged by their own times, so a group
+ * changed on an older Pane, which drops them, gets them back from any computer that has them.
  */
 export function mergeSessionGroups(...lists: ReadonlyArray<readonly SessionGroup[]>): SessionGroup[] {
   const byId = new Map<string, SessionGroup>();
   for (const group of lists.flat()) {
     const current = byId.get(group.id);
     if (!current) { byId.set(group.id, group); continue; }
-    const glyph = newerGlyph(group.glyph, current.glyph);
-    byId.set(group.id, { ...(newer(group, current) ? group : current), ...(glyph && { glyph }) });
+    const glyph = latest(group.glyph, current.glyph);
+    const permissions = latest(group.permissions, current.permissions);
+    byId.set(group.id, { ...(newer(group, current) ? group : current), ...(glyph && { glyph }), ...(permissions && { permissions }) });
   }
   return [...byId.values()].sort(byPosition);
 }
 
-function newerGlyph(first: SessionGroupGlyph | undefined, second: SessionGroupGlyph | undefined): SessionGroupGlyph | undefined {
+function latest<Part extends { at: number }>(first: Part | undefined, second: Part | undefined): Part | undefined {
   if (!first || !second) return first ?? second;
   if (first.at !== second.at) return first.at > second.at ? first : second;
   return JSON.stringify(first) > JSON.stringify(second) ? first : second;
@@ -211,8 +256,8 @@ function newerGlyph(first: SessionGroupGlyph | undefined, second: SessionGroupGl
 function newer(candidate: SessionGroup, current: SessionGroup): boolean {
   if (candidate.updatedAt !== current.updatedAt) return candidate.updatedAt > current.updatedAt;
   if (Boolean(candidate.deleted) !== Boolean(current.deleted)) return Boolean(candidate.deleted);
-  const withoutGlyph = (group: SessionGroup) => JSON.stringify({ ...group, glyph: undefined });
-  return withoutGlyph(candidate) > withoutGlyph(current);
+  const rest = (group: SessionGroup) => JSON.stringify({ ...group, glyph: undefined, permissions: undefined });
+  return rest(candidate) > rest(current);
 }
 
 export function byPosition(first: SessionGroup, second: SessionGroup): number {

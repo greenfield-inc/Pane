@@ -149,7 +149,7 @@ function receiver(f, options = {}) {
   const paneDir = options.paneDir ?? f.env.PANE_DIR;
   fs.writeFileSync(config, JSON.stringify({ paneDir, log, ready, repoPath: options.repoPath ?? f.root,
     createError: options.createError, reposError: options.reposError, ownedPane: options.ownedPane,
-    sender: options.sender, screenText: options.screenText, receiverResumeId: options.receiverResumeId,
+    sender: options.sender, projectLimit: options.projectLimit, screenText: options.screenText, receiverResumeId: options.receiverResumeId,
     blocked: options.blocked, notReady: options.notReady, extraPanels: options.extraPanels, features: options.features, item: options.item ?? { ok: true, sessionId: 'test-pane', panelId: 'test-panel', initialInput:{delivered:true,submitted:true,inputBytes:20,verifiedSubmitted:true,delivery:{state:'taken',evidence:'transcript'}} } }));
   const child = spawn(process.execPath, [path.join(__dirname, 'fixtures', 'runpane-handoff-daemon.cjs'),
     path.join(dist, 'daemonClient.js'), config], { env: f.env, stdio: 'ignore' });
@@ -830,7 +830,8 @@ const runToRemote = (f, ...args) => spawnSync(process.execPath, [cli, 'handoff',
 
 test('a handoff to another machine copies the sender\'s session into its store and resumes the same id there', (t) => {
   const f = fixture(t); fs.writeFileSync(path.join(f.root, 'note.md'), filled());
-  receiver(f, { sender: { agentType: 'claude', resumeId: SENDER, resumeSource: 'agent' } });
+  const projectLimit = { group: 'Client', projects: [{ key: 'example.invalid/acme/app', name: 'app' }] };
+  receiver(f, { projectLimit, sender: { agentType: 'claude', resumeId: SENDER, resumeSource: 'agent' } });
   const claude = claudeSession(f);
   const remote = remoteMachine(f, { screenText: `● Done.\n  ${LAST} now.` });
   const result = runToRemote(f);
@@ -842,7 +843,9 @@ test('a handoff to another machine copies the sender\'s session into its store a
   const copy = path.join(remote.home, '.claude', 'projects', 'C--work-app', `${SENDER}.jsonl`);
   assert.deepEqual(fs.readFileSync(copy), fs.readFileSync(claude.transcript));
   assert.deepEqual(claude.calls(), [], 'nothing is forked when the session moves to another machine');
-  const create = remote.calls().find(c => c.channel === 'runpane:panes:create').args[0].panes[0];
+  const request = remote.calls().find(c => c.channel === 'runpane:panes:create').args[0];
+  assert.deepEqual(request.projectLimit, projectLimit, 'the other machine is told which projects the sender\'s group keeps it to');
+  const create = request.panes[0];
   assert.equal(create.resume, SENDER);
   assert.equal(create.tool.initialInput, undefined);
   const moved = remote.calls().find(c => c.channel === 'runpane:panels:submit').args[0];

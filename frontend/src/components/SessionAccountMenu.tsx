@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, ChevronDown, ChevronRight, CircleUser } from 'lucide-react';
-import { ACCOUNT_VENDOR_INFO, ACCOUNT_VENDORS, type AccountVendor, type AgentAccount } from '../../../shared/types/agentAccounts';
+import { ACCOUNT_VENDOR_INFO, ACCOUNT_VENDORS, chosenAccount, type AccountChoices, type AccountVendor, type AgentAccount } from '../../../shared/types/agentAccounts';
 import { accountUsage, betterAccount, canUseAccount, isShort, type AccountUsage } from '../../../shared/accountLimits';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
-import { announceAccountSwitch, defaultAccount, orShowFailure, sessionAccount, useAccountsStore, useFreshStatuses } from '../stores/accountsStore';
+import { announceAccountSwitch, defaultAccount, orShowFailure, sessionAccount, useAccountsStore, useFreshStatuses, useGroupAccounts } from '../stores/accountsStore';
 import { useShownComputer } from '../stores/computerAccountsStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { cn } from '../utils/cn';
@@ -16,8 +16,8 @@ import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { AccountMark } from './ui/AccountMark';
 
 /** The vendors a Session can choose for: those with more than one account, or with a choice to undo. */
-function vendorsToChoose(session: OrchestrationSessionSummary, accounts: ReturnType<typeof useAccountsStore.getState>['accounts']): AccountVendor[] {
-  return ACCOUNT_VENDORS.filter(vendor => accounts.filter(account => account.vendor === vendor).length > 1 || session.accounts?.[vendor]);
+function vendorsToChoose(session: OrchestrationSessionSummary, group: AccountChoices | undefined, accounts: ReturnType<typeof useAccountsStore.getState>['accounts']): AccountVendor[] {
+  return ACCOUNT_VENDORS.filter(vendor => accounts.filter(account => account.vendor === vendor).length > 1 || chosenAccount(vendor, session.accounts, group));
 }
 
 /** Account › in a Session's menu. Someone with one login per tool never sees it. */
@@ -27,9 +27,10 @@ export function SessionAccountMenuItem({ session, onClose }: { session: Orchestr
   const itemRef = useRef<HTMLButtonElement>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
-  const vendors = vendorsToChoose(session, accounts);
+  const group = useGroupAccounts(session.groupId);
+  const vendors = vendorsToChoose(session, group, accounts);
   if (vendors.length === 0) return null;
-  const chosen = vendors.flatMap(vendor => sessionAccount(session, accounts, vendor) ?? []);
+  const chosen = vendors.flatMap(vendor => sessionAccount(session, group, accounts, vendor) ?? []);
   const open = (focus: boolean) => {
     const bounds = itemRef.current?.getBoundingClientRect();
     if (bounds) setSubmenu({ x: bounds.right + 4, y: bounds.top - 6, focus });
@@ -66,17 +67,19 @@ function AccountSubmenu({ session, vendors, x, y, flipY, focus, onBack, onClose 
   const { accounts, statuses } = useAccountsStore();
   const now = useNow();
   const computer = useShownComputer();
+  const group = useGroupAccounts(session.groupId);
   const listRef = useRef<HTMLDivElement>(null);
   const items = () => Array.from(listRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
   useEffect(() => { void useAccountsStore.getState().loadStatuses(); }, []);
   useEffect(() => { if (focus) listRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus(); }, [focus]);
 
+  const inherited = (vendor: AccountVendor) => group?.[vendor] ?? defaultAccount(accounts, vendor);
   const pick = (vendor: AccountVendor, to: AgentAccount) => {
     onClose();
     const previous = session.accounts ?? {};
     const { [vendor]: _previous, ...others } = previous;
-    // The default isn't saved as a choice, so the Session follows it when it changes.
-    const chosen = to.id === defaultAccount(accounts, vendor) ? others : { ...others, [vendor]: to.id };
+    // What it uses without a choice of its own isn't saved as one, so the Session follows it when it changes.
+    const chosen = to.id === inherited(vendor) ? others : { ...others, [vendor]: to.id };
     const save = (choices: typeof previous) => useOrchestrationSessionStore.getState().update({ sessionId: session.id }, { accounts: choices });
     void orShowFailure('Could not change the Session\'s account', save(chosen).then(() => announceAccountSwitch(to, () => {
       void orShowFailure('Could not change the Session\'s account back', save(previous));
@@ -103,7 +106,7 @@ function AccountSubmenu({ session, vendors, x, y, flipY, focus, onBack, onClose 
         </>}
         {vendors.map(vendor => {
           const { label } = ACCOUNT_VENDOR_INFO[vendor];
-          const usedId = session.accounts?.[vendor] ?? defaultAccount(accounts, vendor);
+          const usedId = session.accounts?.[vendor] ?? inherited(vendor);
           const known = accounts.filter(account => account.vendor === vendor && (!account.removed || account.id === usedId));
           const used = known.find(account => account.id === usedId) ?? { id: usedId, vendor, name: usedId.split('/')[1], isDefault: false, folder: '', removed: true };
           const better = betterAccount(known, statuses, used, now);
@@ -131,7 +134,7 @@ function AccountSubmenu({ session, vendors, x, y, flipY, focus, onBack, onClose 
   );
 }
 
-type ChipSession = Pick<OrchestrationSessionSummary, 'accounts' | 'agent' | 'runtime'>;
+type ChipSession = Pick<OrchestrationSessionSummary, 'accounts' | 'agent' | 'groupId' | 'runtime'>;
 
 interface AccountChip {
   vendor: AccountVendor;
@@ -143,15 +146,16 @@ interface AccountChip {
 }
 
 /**
- * The accounts the title bar shows for a Session: those it uses in place of the computer's defaults, and
+ * The accounts the title bar shows for a Session: those it or its group uses in place of the computer's defaults, and
  * its own agent's default: always with two or more accounts, and with one once that is low or blocked.
  * It asks only about accounts it already shows.
  */
 export function useSessionAccountChips(session: ChipSession | undefined): AccountChip[] {
   const { accounts, statuses } = useAccountsStore();
+  const group = useGroupAccounts(session?.groupId);
   const now = useNow();
   const shown = !session ? [] : ACCOUNT_VENDORS.flatMap(vendor => {
-    const chosen = sessionAccount(session, accounts, vendor);
+    const chosen = sessionAccount(session, group, accounts, vendor);
     const id = chosen ?? defaultAccount(accounts, vendor);
     const usage = accountUsage(statuses[id], now);
     const several = accounts.filter(account => account.vendor === vendor && !account.removed).length > 1;
@@ -165,6 +169,7 @@ export function useSessionAccountChips(session: ChipSession | undefined): Accoun
 /** Title-bar chips for a Session's accounts; a click opens Account, where there is one to choose. */
 export function SessionAccountChips({ session, chips }: { session: OrchestrationSessionSummary; chips: AccountChip[] }) {
   const accounts = useAccountsStore(state => state.accounts);
+  const group = useGroupAccounts(session.groupId);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   return (<>
     {chips.map(({ vendor, name, usage, now, alone }) => {
@@ -189,6 +194,6 @@ export function SessionAccountChips({ session, chips }: { session: Orchestration
         </button>
       );
     })}
-    {menu && <AccountSubmenu session={session} vendors={vendorsToChoose(session, accounts)} {...menu} flipY={menu.y} focus onBack={() => setMenu(null)} onClose={() => setMenu(null)} />}
+    {menu && <AccountSubmenu session={session} vendors={vendorsToChoose(session, group, accounts)} {...menu} flipY={menu.y} focus onBack={() => setMenu(null)} onClose={() => setMenu(null)} />}
   </>);
 }

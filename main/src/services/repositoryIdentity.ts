@@ -46,6 +46,13 @@ async function readGitOrigin(path: string, wsl: WSLContext | null): Promise<stri
   return stdout.trim() || null;
 }
 
+/** One project's identity, read from git now; null where it has no readable origin. */
+export function readRepositoryIdentity(project: ProjectLocation, readOrigin: ReadOrigin = readGitOrigin): Promise<string | null> {
+  return readOrigin(project.path, getWSLContextFromProject(project))
+    .then((remote) => (remote ? repositoryIdentityFromRemote(remote) : null))
+    .catch(() => null);
+}
+
 /**
  * Each project's repository identity, read from git once per project path for as long as the
  * host runs. The project list is asked for on many events; only a new or moved project runs git.
@@ -65,9 +72,7 @@ export class RepositoryIdentities {
     const key = `${wsl?.distribution ?? ''}\n${project.path}`;
     let identity = this.cache.get(key);
     if (!identity) {
-      identity = this.readOrigin(project.path, wsl)
-        .then((remote) => (remote ? repositoryIdentityFromRemote(remote) : null))
-        .catch(() => null);
+      identity = readRepositoryIdentity(project, this.readOrigin);
       this.cache.set(key, identity);
     }
     return identity;

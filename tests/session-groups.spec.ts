@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
 import { expectEvenRows, layoutBox, waitingApprovals } from './orchestrationSessionsFixture';
 import { notifyFixture } from './fixtures/notifySnapshot';
+import type { AgentAccount } from '../shared/types/agentAccounts';
 import type { MachineState } from '../shared/types/machineConnections';
 import type { SessionGroup, SessionGroupInput } from '../shared/types/sessionGroups';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
@@ -34,7 +35,7 @@ const MACHINES: MachineState[] = [
 ];
 
 /** Two machines in All machines (or `oneComputer`'s Sessions alone), with the host's groups kept in the page as main keeps them. */
-async function openGroups(page: Page, groups = GROUPS, saveMs = 0, mock: Parameters<typeof installElectronApiMock>[1] = {}, oneComputer?: ReturnType<typeof session>[]) {
+async function openGroups(page: Page, groups = GROUPS, saveMs = 0, mock: Parameters<typeof installElectronApiMock>[1] = {}, oneComputer?: ReturnType<typeof session>[], accounts?: AgentAccount[]) {
   if (!page.viewportSize() || page.viewportSize()?.width === 1280) await page.setViewportSize({ width: 1440, height: 900 });
   const queue = notifyFixture();
   await installElectronApiMock(page, {
@@ -49,15 +50,16 @@ async function openGroups(page: Page, groups = GROUPS, saveMs = 0, mock: Paramet
     notifySnapshot: { ...queue, items: [{ ...queue.items[0], source: { name: 'Support inbox triage', agent: 'Claude', session: { id: 's2', name: 'Support inbox triage', paneId: 's2-internal' } } }] },
     ...mock,
   });
-  await page.addInitScript(({ initial, delay, alone }: { initial: SessionGroup[]; delay: number; alone?: ReturnType<typeof session>[] }) => {
+  await page.addInitScript(({ initial, delay, alone, accounts }: { initial: SessionGroup[]; delay: number; alone?: ReturnType<typeof session>[]; accounts?: AgentAccount[] }) => {
     let groups = initial;
     const change = (id: string, input: SessionGroupInput): SessionGroup => {
       const before = groups.find(item => item.id === id) ?? { id, name: '', icon: { kind: 'letter', letter: '' }, color: '#3c7aa8', position: groups.length, updatedAt: 1 } satisfies SessionGroup;
-      const { icon, ...rest } = input;
+      const { icon, accounts, projects, ...rest } = input;
       const name = input.name ?? before.name;
       const letter = name.slice(0, 1).toUpperCase();
       const picked = icon?.kind === 'glyph' ? { icon: { kind: 'letter' as const, letter }, glyph: { name: icon.glyph, letter, at: 1 } } : icon ? { icon, glyph: undefined } : {};
-      const after = { ...before, ...rest, ...picked };
+      const permissions = { ...before.permissions, ...(accounts && { accounts }), ...(projects !== undefined && { projects: projects ?? undefined }), at: 1 };
+      const after = { ...before, ...rest, ...picked, ...((accounts || projects !== undefined) && { permissions }) };
       groups = [...groups.filter(item => item.id !== id), after].sort((a, b) => a.position - b.position);
       return after;
     };
@@ -74,8 +76,10 @@ async function openGroups(page: Page, groups = GROUPS, saveMs = 0, mock: Paramet
         delete: (id: string) => { groups = groups.filter(item => item.id !== id); return ok(null); },
         reorder: (ids: string[]) => { groups = ids.map((id, position) => ({ ...groups.find(item => item.id === id)!, position })); return ok(groups); },
         assign: (ids: string[], groupId: string | null) => { move(ids, groupId); return ok(null); },
+        projects: () => ok(['blog', 'shop', 'warehouse'].map(name => ({ key: `github.com/acme/${name}`, name }))),
       },
     });
+    if (accounts) Object.assign(window.electronAPI, { accounts: { list: () => ok(accounts), status: () => ok({ state: 'signed-in' }) } });
     // A move changes what the lists answer, and says so, as a host does.
     const movedTo = new Map<string, string | null>();
     let revision = 1;
@@ -113,7 +117,7 @@ async function openGroups(page: Page, groups = GROUPS, saveMs = 0, mock: Paramet
         return () => { changed.delete(resync); stop(); };
       },
     });
-  }, { initial: groups, delay: saveMs, alone: oneComputer });
+  }, { initial: groups, delay: saveMs, alone: oneComputer, accounts });
   if (oneComputer) {
     await gotoApp(page);
     return;
@@ -445,6 +449,80 @@ test('a save that fails after the page closes keeps the words, and the page says
   await typeAtEnd(' four');
   await expect.poll(saved).toBe('One two three four');
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+const ACCOUNTS: AgentAccount[] = [
+  { id: 'claude/main', vendor: 'claude', name: 'personal', isDefault: true, folder: '/made/up' },
+  { id: 'claude/work', vendor: 'claude', name: 'work', isDefault: false, folder: '/made/up' },
+  { id: 'codex/main', vendor: 'codex', name: 'personal', isDefault: true, folder: '/made/up' },
+];
+
+async function openPlatformPermissions(page: Page, groups = GROUPS) {
+  await openGroups(page, groups, 0, {}, undefined, ACCOUNTS);
+  const tile = page.getByTestId('session-group-tile-platform').getByRole('tab');
+  await tile.click();
+  await tile.click();
+  await expect(page.getByTestId('group-instructions')).toBeFocused();
+  const row = page.getByTestId('session-group-page').getByRole('button', { name: /^Permissions/ });
+  const panel = page.getByTestId('group-permissions');
+  const chosen = async () => (await savedGroup(page, 'platform'))?.permissions;
+  return { row, panel, chosen };
+}
+
+test('a group\'s page names the accounts its agents sign in with, and goes back to the computer\'s default', async ({ page }) => {
+  const { row, panel, chosen } = await openPlatformPermissions(page);
+  await expect(row).toHaveText('PermissionsNo limits');
+  await row.click();
+  const claude = panel.getByRole('combobox', { name: 'Claude account' });
+  await expect(claude).toHaveText('The computer\u2019s default');
+  await claude.click();
+  await page.getByRole('option', { name: 'work', exact: true }).click();
+  await expect(row).toHaveText('PermissionsClaude · work');
+  await expect(panel.getByRole('combobox', { name: 'ChatGPT account' })).toHaveText('The computer\u2019s default');
+  await expect.poll(chosen).toMatchObject({ accounts: { claude: 'claude/work' } });
+
+  await claude.click();
+  await page.getByRole('option', { name: 'The computer\u2019s default' }).click();
+  await expect(row).toHaveText('PermissionsNo limits');
+  await expect.poll(chosen).toMatchObject({ accounts: {} });
+});
+
+test('a group\'s page says which projects its Sessions open Panes in: any until one is ticked, and never none', async ({ page }) => {
+  const { row, panel, chosen } = await openPlatformPermissions(page);
+  await row.click();
+  await expect(panel.getByRole('radio', { name: 'Any project' })).toBeChecked();
+  await panel.getByRole('radio', { name: 'Only these' }).check();
+  await expect(panel.getByText('Tick at least one. Until then it is any project.')).toBeVisible();
+  expect(await chosen()).toBeUndefined();
+
+  const shop = panel.getByRole('checkbox', { name: 'shop' });
+  await shop.check();
+  await expect(shop).toBeDisabled();
+  await expect(row).toHaveText('Permissions1 project');
+  await panel.getByRole('checkbox', { name: 'blog' }).check();
+  await expect(row).toHaveText('Permissions2 projects');
+  await shop.uncheck();
+  await expect.poll(async () => (await chosen())?.projects).toEqual([{ key: 'github.com/acme/blog', name: 'blog' }]);
+
+  await panel.getByRole('radio', { name: 'Any project' }).check();
+  await expect(row).toHaveText('PermissionsNo limits');
+  await expect.poll(async () => (await chosen())?.projects).toBeUndefined();
+  // Esc closes the panel, then the page.
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId('session-group-page')).toBeVisible();
+});
+
+test('choices made on another computer show here even when this one has neither the account nor the project', async ({ page }) => {
+  const { row, panel, chosen } = await openPlatformPermissions(page, GROUPS.map(item => (item.id === 'platform'
+    ? { ...item, permissions: { accounts: { claude: 'claude/studio' }, projects: [{ key: 'github.com/acme/depot', name: 'depot' }], at: 1 } } : item)));
+  await expect(row).toHaveText('PermissionsClaude · studio, 1 project');
+  await row.click();
+  await expect(panel.getByRole('combobox', { name: 'Claude account' })).toHaveText('studio (not on this computer)');
+  await expect(panel.getByRole('checkbox', { name: /depot/ })).toBeChecked();
+  await expect(panel.getByText('not on this computer', { exact: true })).toBeVisible();
+  await panel.getByRole('checkbox', { name: 'shop' }).check();
+  await expect.poll(async () => (await chosen())?.projects?.map(project => project.name)).toEqual(['depot', 'shop']);
 });
 
 const AT = '2026-12-20T08:00:00.000Z';

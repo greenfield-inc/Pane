@@ -1,4 +1,6 @@
 import type { ProjectEnvVar } from '../../../shared/types/projectEnvVars';
+import { sessionGroupStore } from '../services/sessionGroups';
+import type { PaneDaemonCaller } from '../../../shared/types/daemon';
 import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import net from 'net';
 import { once } from 'events';
@@ -6808,6 +6810,79 @@ describe('runpane IPC handlers', () => {
     const optedOut = await registry.invoke('runpane:panes:create', [{ ...request, noAssociate: true }]);
     expect(associate).not.toHaveBeenCalled();
     expect(optedOut).toMatchObject({ items: [expect.not.objectContaining({ association: expect.anything() })] });
+  });
+
+  describe('from a Session whose group names its projects', () => {
+    const at = '2026-12-21T00:00:00.000Z';
+    const inOwnTab = { paneId: 'lead-pane', panelId: 'lead-tab' };
+    const inWorkerTab = { paneId: 'worker-pane', panelId: 'worker-tab' };
+    const panes = { create: [{ name: 'fix', tool: { agent: 'codex' } }], adopt: [{ path: '/repo/fix', name: 'fix', tool: { agent: 'codex' } }] };
+    const paneDir = () => process.env.PANE_DIR!;
+    let projects: Project[];
+    let groupId: string;
+
+    const saveSession = (group: string | undefined) => fs.writeFileSync(path.join(paneDir(), 'orchestration-sessions.json'), JSON.stringify({ version: 1, sessions: [{
+      id: 's-1', name: 'Checkout', agent: 'claude', internalSessionId: 'lead-pane', panelIds: { claude: 'lead-tab' }, goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+      associations: [{ paneId: 'worker-pane', panelIds: [], attachedAt: at }], activity: [], revision: 1, createdAt: at, updatedAt: at, groupId: group,
+    }] }));
+
+    beforeEach(() => {
+      projects = ['shop', 'blog'].map((name, index) => {
+        const folder = createTempGitRepo(name);
+        execFileSync('git', ['remote', 'add', 'origin', `https://example.invalid/acme/${name}.git`], { cwd: folder });
+        return { ...project, id: index + 1, name, path: folder };
+      });
+      const groups = sessionGroupStore(paneDir());
+      groupId = groups.create({ name: 'Client' }).id;
+      groups.update(groupId, { projects: [{ key: 'example.invalid/acme/shop', name: 'shop' }] });
+      saveSession(groupId);
+    });
+    afterEach(() => {
+      sessionGroupStore(paneDir()).delete(groupId);
+      fs.rmSync(path.join(paneDir(), 'orchestration-sessions.json'), { force: true });
+    });
+
+    const ask = (way: 'create' | 'adopt', repo: string, caller: PaneDaemonCaller | undefined, extra: object = {}) => {
+      const services = createServices();
+      // SAFETY: the double's own database service, with two projects.
+      const registry = createRegistry({ ...services, databaseService: { ...services.databaseService, getAllProjects: () => projects } as never });
+      return registry.invokeConnected(`runpane:panes:${way}`, [{ repo: { name: repo }, panes: panes[way], dryRun: true, ...extra }], new AbortController().signal, caller);
+    };
+    const refused = { code: 'PROJECT_NOT_IN_GROUP', message: expect.stringContaining('Sessions in the Client group open new Panes only in these projects: shop. blog isn\'t one of them'), next: expect.stringContaining('ask the person to add blog on the Client group\'s page > Permissions') };
+
+    it.each(['create', 'adopt'] as const)('refuses panes %s in another project to its lead, its workers and whoever names the Session, and makes nothing', async (way) => {
+      for (const [caller, extra] of [
+        [inOwnTab, {}], [inWorkerTab, {}], [inOwnTab, { noAssociate: true }], [inOwnTab, { dryRun: false }],
+        [undefined, { associateSession: 's-1' }], [{ paneId: 'elsewhere', panelId: 'other-tab' }, { associateSession: 's-1' }],
+      ] as const) await expect(ask(way, 'blog', caller, extra)).rejects.toMatchObject(refused);
+      expect(panelManager.createPanel).not.toHaveBeenCalled();
+
+      await expect(ask(way, 'shop', inOwnTab)).resolves.toMatchObject({ repo: { name: 'shop' } });
+      await expect(ask(way, 'blog', { paneId: 'elsewhere', panelId: 'other-tab' })).resolves.toMatchObject({ repo: { name: 'blog' } });
+      await expect(ask(way, 'blog', undefined)).resolves.toMatchObject({ repo: { name: 'blog' } });
+    });
+
+    it('follows the Session into and out of a group, and the group\'s own change', async () => {
+      saveSession(undefined);
+      await expect(ask('create', 'blog', inOwnTab)).resolves.toMatchObject({ ok: true });
+      saveSession(groupId);
+      await expect(ask('create', 'blog', inOwnTab)).rejects.toMatchObject(refused);
+      sessionGroupStore(paneDir()).update(groupId, { projects: null });
+      await expect(ask('create', 'blog', inOwnTab)).resolves.toMatchObject({ ok: true });
+    });
+
+    it('tells a tab its group\'s projects, and keeps to the ones another computer sends along', async () => {
+      const limit = { group: 'Client', projects: [{ key: 'example.invalid/acme/shop', name: 'shop' }] };
+      const askLimit = (caller: PaneDaemonCaller) => createRegistry().invokeConnected('runpane:sessions:project-limit', [{}], new AbortController().signal, caller);
+      expect(await askLimit(inWorkerTab)).toEqual({ ok: true, limit });
+      expect(await askLimit({ paneId: 'elsewhere', panelId: 'other-tab' })).toEqual({ ok: true, limit: undefined });
+
+      const fromElsewhere = { paneId: 'their-pane', panelId: 'their-tab' };
+      for (const way of ['create', 'adopt'] as const) {
+        await expect(ask(way, 'blog', fromElsewhere, { projectLimit: limit })).rejects.toMatchObject(refused);
+        await expect(ask(way, 'shop', fromElsewhere, { projectLimit: limit })).resolves.toMatchObject({ repo: { name: 'shop' } });
+      }
+    });
   });
 
   describe('panes create --branch', () => {

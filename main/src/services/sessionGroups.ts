@@ -99,6 +99,10 @@ export class SessionGroupStore extends EventEmitter {
     const instructions = input.instructions === undefined ? current.instructions : input.instructions;
     if (description) next.description = description; else delete next.description;
     if (instructions?.trim()) next.instructions = instructions; else delete next.instructions;
+    if (input.accounts || input.projects !== undefined) {
+      const { accounts = current.permissions?.accounts, projects = current.permissions?.projects } = input;
+      next.permissions = { ...(accounts && { accounts }), ...(projects && { projects }), at: updatedAt };
+    }
     this.save(this.all().map(group => (group.id === current.id ? next : group)));
     return next;
   }

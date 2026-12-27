@@ -390,13 +390,15 @@ https.request = (url, options, callback) => {
     if (channel === 'relay:status') return relay ?? UNKNOWN_CHANNEL;
     return here(channel, args) ?? { enabled: false, state: 'off', reason: 'Tailscale is signed out' };
   });
-  const run = (...args) => new Promise((resolve) => {
+  // `caller` is the environment of a tab inside Pane.
+  const run = (...args) => runFrom({}, ...args);
+  const runFrom = (caller, ...args) => new Promise((resolve) => {
     const started = Date.now();
     const child = spawn(process.execPath, ['--require', peerAnswers, cli, ...args], {
       cwd: home,
       env: {
         ...process.env, PATH: `${home}${path.delimiter}/usr/bin${path.delimiter}/bin`, PANE_DIR: home, RUNPANE_TELEMETRY_DISABLED: '1',
-        NODE_EXTRA_CA_CERTS: laptop.cert, WSL_DISTRO_NAME: '',
+        NODE_EXTRA_CA_CERTS: laptop.cert, WSL_DISTRO_NAME: '', PANE_SESSION_ID: '', PANE_PANEL_ID: '', PANE_ORCHESTRATION_SESSION_ID: '', ...caller,
       },
     });
     let output = '';
@@ -405,7 +407,7 @@ https.request = (url, options, callback) => {
     child.on('close', (status) => resolve({ status, output, ms: Date.now() - started }));
   });
   try {
-    await check(run, requests, { held });
+    await check(run, requests, { held, runFrom });
   } finally {
     for (const socket of held) socket.destroy();
     await pane.close();
@@ -975,6 +977,47 @@ test('a worker on another computer is started there and named here, then message
     assert.equal(lost.status, 1, lost.output);
     assert.match(lost.output, /"name": "search-page-2"/);
     assert.match(lost.output, /ERR_WORKER_NAME_TAKEN/);
+  });
+});
+
+test('a tab asks its own Pane which projects its group keeps it to, and sends that with each new Pane on another computer', posixOnly, async () => {
+  const limit = { group: 'Client', projects: [{ key: 'github.com/acme/shop', name: 'shop' }] };
+  const asked = [];
+  const sent = [];
+  let older = false;
+  const here = (channel, [request]) => {
+    if (channel === 'runpane:sessions:name-worker') return { ok: true, name: request.name };
+    if (channel !== 'runpane:sessions:project-limit') return undefined;
+    asked.push(request);
+    return older ? UNKNOWN_CHANNEL : { ok: true, limit };
+  };
+  const there = (channel, [request]) => {
+    if (!['runpane:panes:create', 'runpane:panes:adopt', 'runpane:workers:start'].includes(channel)) return undefined;
+    sent.push([channel, request.projectLimit]);
+    return { ok: true, name: 'fix', paneId: 'pane-9', panelId: 'tab-9', branch: 'fix', warnings: [], repo: { id: 7, name: 'shop', path: '/shop' }, items: [] };
+  };
+  const ways = {
+    'runpane:panes:create': ['panes', 'create', '--repo', 'shop', '--name', 'fix', '--agent', 'claude', '--yes', '--json'],
+    'runpane:panes:adopt': ['panes', 'adopt', '--repo', 'shop', '--path', '/shop-fix', '--name', 'fix', '--agent', 'claude', '--yes', '--json'],
+    'runpane:workers:start': ['start', 'fix', '--agent', 'claude', '--repo', 'shop', '--branch', 'fix', '--brief', cli, '--session', 's-1', '--json'],
+  };
+  const tab = { PANE_SESSION_ID: 'pane-1', PANE_PANEL_ID: 'tab-1', PANE_ORCHESTRATION_SESSION_ID: 's-1' };
+  await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }), here, there }, async (run, requests, { runFrom }) => {
+    for (const [channel, args] of Object.entries(ways)) {
+      sent.length = 0;
+      const { output } = await runFrom(tab, 'workspace', 'travel-laptop', ...args);
+      assert.deepEqual(sent, [[channel, limit]], output);
+    }
+    assert.deepEqual(asked, Array(3).fill({ sessionId: 's-1' }));
+
+    // A shell outside Pane has no group, and a Pane from before group permissions knows of none.
+    sent.length = 0;
+    await run('workspace', 'travel-laptop', ...ways['runpane:panes:create']);
+    assert.equal(asked.length, 3);
+    older = true;
+    await runFrom(tab, 'workspace', 'travel-laptop', ...ways['runpane:panes:create']);
+    assert.equal(asked.length, 4);
+    assert.deepEqual(sent, Array(2).fill(['runpane:panes:create', undefined]));
   });
 });
 

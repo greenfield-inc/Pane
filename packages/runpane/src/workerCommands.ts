@@ -1,6 +1,6 @@
 import { boundary, type BoundarySchema } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
-import { invokeDaemon, routeDaemonCallsTo, routedOtherMachine } from './daemonClient';
+import { callersProjectLimit, invokeDaemon, routeDaemonCallsTo, routedOtherMachine } from './daemonClient';
 import { getPanePanelId } from './env';
 import { describeFailure, RunpaneError, type RunpaneFailure } from './errors';
 import { buildToolSpec, readInputSource, readWorkers, remoteAssociationResultSchema, requireWorkersSession } from './localControl';
@@ -63,6 +63,7 @@ export async function runStart(parsed: ParsedArgs, env: NodeJS.ProcessEnv = proc
   const timeoutMs = parsed.timeoutMs ?? START_TIMEOUT_MS;
   const result = await invokeDaemon('runpane:workers:start', [{
     name, repo, branch, baseBranch: parsed.baseBranch, tool, associateSession: machine ? undefined : sessionId, callerPanelId: getPanePanelId(), timeoutMs,
+    projectLimit: machine && await callersProjectLimit(parsed.paneDir),
   }], startResultSchema, { paneDir: parsed.paneDir, timeoutMs: timeoutMs + START_MARGIN_MS });
 
   if (machine) {

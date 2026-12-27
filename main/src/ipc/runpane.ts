@@ -94,6 +94,9 @@ import { checkNotifyOptions } from './notify';
 import { withPicturePaths } from '../services/notify/choicePictures';
 import { agentReportOptionFields } from '../services/workspaceJournalSchema';
 import { agentAccountVendor } from '../../../shared/types/agentAccounts';
+import type { PaneDaemonCaller } from '../../../shared/types/daemon';
+import { projectLimitOf, refuseOtherProject } from '../services/groupProjects';
+import { projectLimitSchema, type ProjectLimit } from '../../../shared/types/sessionGroups';
 import { refuseUnreachableAccount, requireTabAccount, tabAccounts } from '../services/agentAccounts';
 import { isCliAgentType, resolveAgentTypeFromCommand } from '../services/agents/agentIdentity';
 import { assertDirectOpenCodeLaunchCommand } from '../services/agents/opencodeLaunch';
@@ -344,6 +347,7 @@ const RUNPANE_CHANNELS = [
   'runpane:panes:overview',
   'runpane:sessions:workers',
   'runpane:sessions:name-worker',
+  'runpane:sessions:project-limit',
   'runpane:workers:start',
   'runpane:workers:send',
   'runpane:sessions:detach',
@@ -604,6 +608,7 @@ const workerStartRequestSchema = boundary.object({
   tool: boundary.json,
   associateSession: boundary.optional(boundary.nonEmptyString),
   callerPanelId: boundary.optional(boundary.nonEmptyString),
+  projectLimit: boundary.optional(projectLimitSchema),
   timeoutMs: boundary.optional(boundary.number),
 });
 const lockListRequestSchema = boundary.object({
@@ -1021,6 +1026,14 @@ export function registerRunpaneHandlers(
     });
   });
 
+  // Asked before this tab makes a Pane on another computer, which can't tell which group its Session is in.
+  commandRegistry.register('runpane:sessions:project-limit', async (request: PaneCommandValue): Promise<{ ok: true; limit?: ProjectLimit }> => {
+    return withRunpaneAction(services, 'sessions:project-limit', {}, () => {
+      const { sessionId } = decodeBoundary(request, boundary.object({ sessionId: boundary.optional(boundary.nonEmptyString) }));
+      return { ok: true, limit: projectLimitOf({ tab: paneCommandCaller(), sessionId }) };
+    });
+  });
+
   const workerHost: WorkerCommandHost = {
     services,
     commands: commandRegistry,
@@ -1278,6 +1291,7 @@ export function registerRunpaneHandlers(
       // To-dos: a start from a to-do's Session waits for the load gate (the CLI assigns --todo once the tab exists).
       todoAgentStart(services, request, normalized.callerPanelId, normalized.dryRun !== true);
       const repo = resolveRepoSelector(databaseService.getAllProjects(), normalized.repo);
+      await refuseOtherProject(repo, { tab: callingTab(normalized.callerPanelId), sessionId: normalized.associateSession }, normalized.projectLimit);
       const repoSummary = projectToRepoSummary(repo, sessionManager.getSessionsForProject(repo.id).length);
 
       if (normalized.dryRun) {
@@ -1334,6 +1348,7 @@ export function registerRunpaneHandlers(
     return withRunpaneAction(services, 'panes:adopt', {}, async () => {
       const normalized = parsePaneAdoptRequest(request);
       const repo = resolveRepoSelector(databaseService.getAllProjects(), normalized.repo);
+      await refuseOtherProject(repo, { tab: callingTab(normalized.callerPanelId), sessionId: normalized.associateSession }, normalized.projectLimit);
       const repoSummary = projectToRepoSummary(repo, sessionManager.getSessionsForProject(repo.id).length);
       const items: RunpanePaneCreateResultItem[] = [];
       const associateSession = joinedSessionId(services, normalized);
@@ -6137,6 +6152,7 @@ function parsePaneCreateRequest(value: PaneCommandValue): RunpanePaneCreateReque
     callerPanelId: optionalString(value.callerPanelId)?.trim() || undefined,
     associateSession: optionalString(value.associateSession)?.trim() || undefined,
     noAssociate: optionalBoolean(value.noAssociate),
+    projectLimit: decodeBoundary(value.projectLimit, boundary.optional(projectLimitSchema)),
     expectReport: optionalBoolean(value.expectReport),
   };
 }
@@ -6188,7 +6204,13 @@ function parsePaneAdoptRequest(value: PaneCommandValue): RunpanePaneAdoptRequest
     callerPanelId: optionalString(value.callerPanelId)?.trim() || undefined,
     associateSession: optionalString(value.associateSession)?.trim() || undefined,
     noAssociate: optionalBoolean(value.noAssociate),
+    projectLimit: decodeBoundary(value.projectLimit, boundary.optional(projectLimitSchema)),
   };
+}
+
+/** The tab a request comes from, as its connection says, else as the request does. */
+function callingTab(callerPanelId: string | undefined): PaneDaemonCaller {
+  return paneCommandCaller() ?? { panelId: callerPanelId, paneId: callerPanelId && panelManager.getPanel(callerPanelId)?.sessionId };
 }
 
 /**

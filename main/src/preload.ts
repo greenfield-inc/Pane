@@ -612,6 +612,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Session Groups: the tiles above the Sessions list (docs/SESSIONS.md)
   sessionGroups: {
     list: (): Promise<IPCResponse> => invokeIpc('session-groups:list'),
+    projects: (): Promise<IPCResponse> => invokeIpc('session-groups:projects'),
     create: (input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:create', input),
     update: (group: string, input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:update', { group }, input),
     delete: (group: string): Promise<IPCResponse> => invokeIpc('session-groups:delete', { group }),

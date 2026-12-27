@@ -1184,7 +1184,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
       ...parsed, readyTimeoutMs, repo: String(repo.id), name, baseBranch: state.head, agent: destination.agent,
       toolCommand, initialInput: prompt, source: 'agent', noFocus: true, focus: false,
       waitReady: true, yes: true, noAssociate: true, fromJson: undefined,
-    });
+    }, target !== undefined);
     request.panes = request.panes.map(item => ({ ...item, resume: resumedId, replacesPanelId: noteOrigin.originPanel }));
     let created: ReturnType<typeof paneCreateResultSchema.decode>;
     try {

@@ -5,7 +5,7 @@ import type { Readable } from 'node:stream';
 import { stdin as input, stdout as output } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { boundary, decodeBoundary } from './boundaryDecoder';
-import { invokeDaemon, messageSender, PANE_CREATE_TIMEOUT_MS, PaneDaemonClientError, routedOtherMachine, routedOtherMachineId } from './daemonClient';
+import { callersProjectLimit, invokeDaemon, messageSender, PANE_CREATE_TIMEOUT_MS, PaneDaemonClientError, routedOtherMachine, routedOtherMachineId } from './daemonClient';
 import { confirmMutation } from './daemonActions';
 import { RunpaneError, describeFailure } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
@@ -372,6 +372,8 @@ interface PaneCreateRequest {
   callerPanelId?: string;
   associateSession?: string;
   noAssociate?: boolean;
+  /** For another computer: the only projects this tab's Session Group opens new Panes in. */
+  projectLimit?: JsonValue;
   expectReport?: boolean;
   /** `agents start --todo <T-n>`: the to-do the new agent works on. */
   todo?: string;
@@ -398,6 +400,7 @@ interface PaneAdoptRequest {
   callerPanelId?: string;
   associateSession?: string;
   noAssociate?: boolean;
+  projectLimit?: JsonValue;
 }
 
 interface PaneCreateItem {
@@ -3431,6 +3434,7 @@ export async function runPanesAdopt(parsed: ParsedArgs): Promise<number> {
     request.noFocus = Boolean(parsed.noFocus);
   }
   if (parsed.source === 'user' || parsed.source === 'agent') request.source = parsed.source;
+  if (routedOtherMachine()) request.projectLimit = await callersProjectLimit(parsed.paneDir);
   await confirmPaneAdopt(parsed, request);
   const result = await invokeDaemon('runpane:panes:adopt', [request], paneCreateResultSchema, {
     paneDir: parsed.paneDir,
@@ -4699,7 +4703,14 @@ function resolvePinnedOverride(parsed: ParsedArgs): boolean | undefined {
   return parsed.pinned ? true : undefined;
 }
 
-export async function buildPaneCreateRequest(parsed: ParsedArgs): Promise<PaneCreateRequest> {
+/** `toOtherComputer`: the request goes there though daemon calls stay here, as in a handoff. */
+export async function buildPaneCreateRequest(parsed: ParsedArgs, toOtherComputer = routedOtherMachine() !== null): Promise<PaneCreateRequest> {
+  const request = await readPaneCreateRequest(parsed);
+  if (toOtherComputer) request.projectLimit = await callersProjectLimit(parsed.paneDir);
+  return request;
+}
+
+async function readPaneCreateRequest(parsed: ParsedArgs): Promise<PaneCreateRequest> {
   // A new Pane opens a terminal agent, which would start on its own settings without a word.
   const chatOnly = parsed.command === 'panes create' || parsed.command === 'agents start' ? chatSettingFlags(parsed) : [];
   if (chatOnly.length) {
