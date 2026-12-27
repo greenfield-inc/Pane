@@ -136,7 +136,7 @@ export function RemoteHostSwitcher({
     const outcome = await onSelect(machine);
     if (outcome.ok) return;
     if (outcome.needsPassword) onNeedsPassword(machine);
-    else showActionError(`Could not switch to ${machine.name}`, outcome.error);
+    else if (!outcome.cancelled) showActionError(`Could not switch to ${machine.name}`, outcome.error);
   };
 
   const [open, setOpen] = useState(false);

@@ -168,7 +168,12 @@ export function registerRemoteDaemonHandlers(
         throw error;
       }
       if (cancelledBeforeCommit()) {
-        await configManager.updateConfigWith(latest => ({ remoteDaemon: stayPut(getRemoteDaemonConfig(latest.remoteDaemon)) }));
+        // A newer choice (including local) may already be queued behind the cancelled write.
+        await configManager.updateConfigWith(latest => {
+          const saved = getRemoteDaemonConfig(latest.remoteDaemon);
+          const stillSelected = saved.client.mode === 'remote' && saved.client.activeProfileId === switchedTo;
+          return { remoteDaemon: stillSelected ? stayPut(saved) : saved };
+        });
         throw refuse();
       }
       if (result.resyncRenderer) {
@@ -684,6 +689,15 @@ export function registerRemoteDaemonHandlers(
     }
   });
 
+  ipcMain.handle('remote-daemon:dismiss-check', async (_event, checkId: PaneCommandValue) => {
+    try {
+      remotePaneClientController.dismissCheck(decodeBoundary(checkId, boundary.number));
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: getErrorMessage(error, 'Could not close the connection checklist') };
+    }
+  });
+
   // Out of band: a switch waiting on another's probes asks for them to stop, so it runs now (T-128, D-6).
   ipcMain.handle('remote-daemon:cancel-switch', async (_event, computerId: PaneCommandValue) => {
     try {
@@ -701,7 +715,7 @@ export function registerRemoteDaemonHandlers(
       const next = await updateClientState(decodeBoundary(updates, boundary.jsonObject));
       return { success: true, data: next.client };
     } catch (error) {
-      return { success: false, error: getErrorMessage(error, 'Failed to update remote daemon client state') };
+      return { success: false, error: getErrorMessage(error, 'Failed to update remote daemon client state'), code: error instanceof PaneError ? error.code : undefined };
     }
   });
 }

@@ -1140,10 +1140,10 @@ function App() {
           />
         </div>
         {!sidebarDock.shownCollapsed && !sidebarMaximized && <SidebarResizeHandle onResize={startResize} />}
-        {/* The checklist carries its own fix buttons, so it never dims. */}
-        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck && !engaging} covered={sidebarMaximized} dockOverhang={sidebarDock.contentOverhang}>
+        {/* Connection notices have their own controls even when the current host is offline. */}
+        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck && !offlineMachineShown && !engaging} covered={sidebarMaximized} dockOverhang={sidebarDock.contentOverhang}>
           {shownConnectionCheck
-            ? <ConnectionChecklist check={shownConnectionCheck} onOpenSettings={openSettings} />
+            ? <ConnectionChecklist key={shownConnectionCheck.id} check={shownConnectionCheck} onOpenSettings={openSettings} />
             : offlineMachineShown
               ? <MachineOfflineView onMachineDetails={() => openSettings({ category: 'remote-access', setting: 'remote-machines' })} />
               : <SessionView />}
