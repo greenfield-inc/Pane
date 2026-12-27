@@ -117,6 +117,8 @@ agent reads the file and follows it; links inside it resolve from its folder.
 A delegated agent reads only the skills you name, so put Pane's conventions
 in every implementation prompt:
 
+- Include the [worker brief rule](../pane-orchestration/SKILL.md#worker-brief)
+  on repository restrictions and human approval for Git and GitHub actions.
 - The ticket is the plan. Its acceptance criteria are the agreed behaviors and
   test seams, so `tdd` starts from them; review checks against them.
 - Questions for the user come back to this Session: stop and run
