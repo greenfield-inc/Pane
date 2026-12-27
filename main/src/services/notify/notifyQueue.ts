@@ -328,6 +328,7 @@ export interface NotifyUpdate {
   links?: NotifyQuestion['links'];
   /** Either part replaces that part; the other is kept (S-9). */
   compact?: NotifyQuestion['compact'];
+  summaryPage?: string;
 }
 
 /**
@@ -1480,7 +1481,7 @@ export class NotifyQueue extends EventEmitter {
     const { item } = entry;
     const answers = unansweredWords(item).filter(said => said.state === 'delivered');
     const inWords = update.whatChanged.trim();
-    if (!update.title?.trim() && update.context === undefined && !update.choices && !update.questions && !update.links && !update.compact) {
+    if (!update.title?.trim() && update.context === undefined && !update.choices && !update.questions && !update.links && !update.compact && !update.summaryPage) {
       // The same answer again (a retry): it is on the card already.
       if (answers.length === 0 && item.talk?.at(-1)?.by !== undefined && item.talk.at(-1)?.text === inWords) return this.afterUpdate(entry, item.talk, returnAfterMs, signal);
       if (answers.length > 0) {
@@ -1537,6 +1538,8 @@ export class NotifyQueue extends EventEmitter {
     item.version = (item.version ?? 1) + 1;
     const by = answers.at(-1)?.reader?.name ?? item.reply?.reader?.name ?? askerName(item);
     item.revision = { asked, whatChanged: update.whatChanged.split('\n').map(line => line.trim()).filter(Boolean), by, at: now };
+    if (update.summaryPage && update.summaryPage !== item.summaryPage) item.revision.explainer = item.summaryPage ? 'Replaced' : 'Added';
+    if (update.summaryPage) item.summaryPage = update.summaryPage;
     // A newer reply still on its way to the reader stays; the one this version answers is done, its words kept.
     if (item.reply?.state !== 'reading') {
       const replied = answers.length > 0 ? joinedWords(answers) : isSubmission(item) ? undefined : item.reply?.text.trim();

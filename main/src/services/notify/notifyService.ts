@@ -491,7 +491,7 @@ export class NotifyService {
     if (update !== undefined) {
       return this.queue.update(reader, update, {
         asked: asked ?? '', whatChanged: whatChanged ?? '',
-        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links, compact: question.compact,
+        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links, compact: question.compact, summaryPage: question.summaryPage,
       }, returnAfterMs, signal);
     }
     // D-79: in a Pane Session only the orchestrator asks the person; a worker asks its orchestrator.

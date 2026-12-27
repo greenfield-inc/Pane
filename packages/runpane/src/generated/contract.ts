@@ -6372,7 +6372,8 @@ const CONTRACT_SECTION_13 = {
       "  --status <text>                Deprecated, with --took: ignored",
       "  --close <id|Q-n>               Withdraw your own waiting card: it closes, and nothing is sent to anyone",
       "  --update <id|Q-n>              Save a new version of the approval after the person's question, and wait on it;",
-      "                                 pass only what changed, and mark a reworded choice with \"was\" (its old label)",
+      "                                 pass only what changed, and mark a reworded choice with \"was\" (its old label);",
+      "                                 --context '{\"needs_you\":{\"summary\":\"/abs/page.html\"}}' adds or replaces its Explainer page",
       "  --asked <text>                 With --update: the person's question, as they typed it; leave out",
       "                                  for your own update, such as a trigger's next run (a reply it never",
       "                                  read is then saved as --asked, with a warning)",
@@ -9384,7 +9385,8 @@ const CONTRACT_SECTION_13 = {
       "  --status <text>                Deprecated, with --took: ignored",
       "  --close <id|Q-n>               Withdraw your own waiting card: it closes, and nothing is sent to anyone",
       "  --update <id|Q-n>              Save a new version of the approval after the person's question, and wait on it;",
-      "                                 pass only what changed, and mark a reworded choice with \"was\" (its old label)",
+      "                                 pass only what changed, and mark a reworded choice with \"was\" (its old label);",
+      "                                 --context '{\"needs_you\":{\"summary\":\"/abs/page.html\"}}' adds or replaces its Explainer page",
       "  --asked <text>                 With --update: the person's question, as they typed it; leave out",
       "                                  for your own update, such as a trigger's next run (a reply it never",
       "                                  read is then saved as --asked, with a warning)",
@@ -30701,7 +30703,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--update",
           "value": "<id|Q-n>",
           "required": false,
-          "description": "After the person's reply asked a question and you found out: the approval's id or Q-n. It reopens an answered approval. Saves a new version with any of title, context, choices, questions and links you pass (the rest stay), shows it as updated, and waits on it like any notify call. Needs whatChanged, and asked when it answers the person's typed question; takes no ui."
+          "description": "After the person's reply asked a question and you found out: the approval's id or Q-n. It reopens an answered approval. Saves a new version with any of title, context, choices, questions and links you pass, and the Explainer page a context such as {\"needs_you\":{\"summary\":\"/abs/page.html\"}} names (the rest stay), shows it as updated, and waits on it like any notify call. Needs whatChanged, and asked when it answers the person's typed question; takes no ui."
         },
         {
           "name": "--asked",

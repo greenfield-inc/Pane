@@ -163,7 +163,7 @@ function Page({ item, shared, walk, beside, part, onPart: setPart, rail = false,
     return (
       <View testID="approval-card" style={[styles.fill, { backgroundColor: colors.background }]}>
         {head}
-        <View style={[styles.fill, styles.page]}><SummaryTab notifyId={explainer} /></View>
+        <View style={[styles.fill, styles.page]}><SummaryTab notifyId={explainer} item={item} /></View>
         {rail ? null : <CornerClose floats />}
       </View>
     );

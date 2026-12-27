@@ -156,6 +156,7 @@ function versionChanges(item: NotifyItem, before: NotifyVersion, now: NotifyVers
   }
   for (const question of left) changes.push({ kind: 'Removed', of: 'question', label: question.title });
   changes.push(...linkChanges(before.links ?? [], now.links ?? []));
+  if (now.revision?.explainer) changes.push({ kind: now.revision.explainer, of: 'file', label: 'Explainer' });
   return changes;
 }
 

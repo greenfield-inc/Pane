@@ -235,7 +235,7 @@ const talkEntrySchema = boundary.object({
   version: boundary.optional(boundary.number),
 });
 const talkStatusSchema = boundary.object({ kind: boundary.enumeration('sending', 'busy', 'received', 'working', 'prompt', 'stopped', 'limit'), panelId: boundary.optional(boundary.string) });
-const revisionSchema = boundary.object({ asked: boundary.string, replied: boundary.optional(boundary.string), whatChanged: boundary.array(boundary.string), by: boundary.string, at: boundary.number });
+const revisionSchema = boundary.object({ asked: boundary.string, replied: boundary.optional(boundary.string), whatChanged: boundary.array(boundary.string), explainer: boundary.optional(boundary.enumeration('Added', 'Replaced')), by: boundary.string, at: boundary.number });
 const healthCardRowSchema = boundary.object({
   label: boundary.string, detail: boundary.string, bytes: boundary.number,
   note: boundary.optional(boundary.string), skipped: boundary.optional(boundary.boolean), command: boundary.optional(boundary.string),
@@ -1203,7 +1203,7 @@ function parseNotifyRequest(value: PaneCommandValue): NotifyRequest {
     if (request.choices) checkChoices(request.choices, 'choices');
     if (request.questions) checkQuestions(request.questions);
     if (links !== undefined) request.links = parseLinks(links, request.caller.cwd);
-    // The new version's context reads like a new card's; the card keeps its ui, and its links unless given.
+    // The new version's context reads like a new card's; the card keeps its ui, and its links and Explainer page unless given.
     readStatusContext(request, false);
     return request;
   }
@@ -1270,11 +1270,12 @@ function readStatusContext(request: NotifyRequest, newCard: boolean): void {
   const buttons = newCard && request.ui === 'ask' && !request.suggestions?.length;
   // Questions that can't get buttons here are written out in the context instead.
   const context = card.questions && !buttons ? card.questionsContext : card.context;
-  // An update without a line for the person clears the old context rather than keeping it.
+  // An update without a line for the person clears the old context rather than keeping it, unless it brings an Explainer page.
   if (context) request.context = context;
-  else if (newCard) delete request.context;
+  else if (newCard || card.summaryPage) delete request.context;
   else request.context = '';
   checkContext(request);
+  if (card.summaryPage) request.summaryPage = request.caller.cwd && !path.isAbsolute(card.summaryPage) ? path.resolve(request.caller.cwd, card.summaryPage) : card.summaryPage;
   if (!newCard) return;
   if (buttons && card.questions) {
     request.ui = 'options';
@@ -1283,7 +1284,6 @@ function readStatusContext(request: NotifyRequest, newCard: boolean): void {
     request.ui = 'options';
     request.choices = withPicturePaths({ choices: card.choices }, request.caller.cwd).choices;
   }
-  if (card.summaryPage) request.summaryPage = request.caller.cwd && !path.isAbsolute(card.summaryPage) ? path.resolve(request.caller.cwd, card.summaryPage) : card.summaryPage;
   if (card.links) {
     const files = (checkedFileTabLinks(card.links, 'needs_you.files') ?? []).map(link => (!isTabLink(link) && 'path' in link && request.caller.cwd && !path.isAbsolute(link.path) ? { ...link, path: path.resolve(request.caller.cwd, link.path) } : link));
     const fitted = fitLinks([...request.links ?? [], ...files], request.context);

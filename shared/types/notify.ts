@@ -689,6 +689,11 @@ export interface NotifyRevision {
   replied?: string;
   /** The asker's own lines, one per change. */
   whatChanged: string[];
+  /**
+   * The update brought an Explainer page from another path. Absent when it sent the same path: its words may
+   * or may not differ, and Pane keeps no copy to tell. Absent too on versions saved before Pane noted it.
+   */
+  explainer?: 'Added' | 'Replaced';
   /** Who changed it: the reader's name. */
   by: string;
   /** Epoch ms. */

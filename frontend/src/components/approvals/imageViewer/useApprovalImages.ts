@@ -67,6 +67,6 @@ export function useApprovalImages(item: NotifyItem, active: boolean): TabImages[
     }
     return () => { live = false; };
     // A new version of the approval can change its pages; its other changes don't.
-  }, [active, item.id, item.version, tabKeys, dark]); // oxlint-disable-line react/exhaustive-deps -- read again only when the approval's pages can have changed
+  }, [active, item.id, item.version, item.summaryPage, tabKeys, dark]); // oxlint-disable-line react/exhaustive-deps -- read again only when the approval's pages can have changed
   return tabs;
 }
