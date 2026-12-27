@@ -156,8 +156,21 @@ describe('ApprovalColumn', () => {
     expect(text(show({ ...q20, state: 'answered', replyIsAnswer: true, reply: { id: 'r', text: 'both', at: 1, state: 'sent', reader: { kind: 'asker', name: 'Claude' } } }))).toContain('Sent to Claude');
   });
 
-  it('No agent can read replies right now', () => {
-    expect(text(show({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'unread' } }))).toContain('No agent can read replies right now. You can still pick an option.');
+  it.each([
+    ['local tab', { kind: 'asker', name: 'doozy-overhaul', panelId: 'w1' }, 'doozy-overhaul'],
+    ['linked worker', { kind: 'asker', name: 'doozy-overhaul on studio', panelId: 'w1' }, 'doozy-overhaul on studio'],
+    ['relay call', { kind: 'orchestrator', name: 'the Doozy orchestrator' }, 'The Doozy orchestrator'],
+  ] as const)('names the reader while a %s takes the reply', (_, reader, label) => {
+    const visible = text(show({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', reader } }));
+    expect(visible).toContain(`${label} is reading your reply`);
+    expect(visible).not.toContain('No agent can read');
+  });
+
+  it('warns about an unread worker reply only while a pick can still answer it', () => {
+    const card: NotifyItem = { ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'unread' } };
+    expect(text(show(card))).toContain('No agent can read replies right now. You can still pick an option.');
+    expect(text(show({ ...card, state: 'sent' }))).not.toContain('No agent can read');
+    expect(text(show({ ...card, state: 'answered', delivered: { via: 'tab', at: 2 } }))).not.toContain('No agent can read');
   });
 });
 
