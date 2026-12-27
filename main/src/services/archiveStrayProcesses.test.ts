@@ -167,6 +167,24 @@ describe('archive stray processes', { timeout: 120_000 }, () => {
     await expect(matchingPids(['/tmp/pane-stray-root'], [rows[2]], 'linux')).resolves.toEqual([]);
   });
 
+  it('matches paths inside quoted compound shell commands', async () => {
+    const posix = snapshotRow('sh -c "cd /tmp/root && node server.js"');
+    const cmd = snapshotRow('cmd /c "cd /d C:\\work\\tree && node server.js"');
+    const powershell = snapshotRow('powershell -Command "Set-Location C:\\work\\tree; node server.js"');
+
+    await expect(matchingPids(['/tmp/root'], [posix], 'linux')).resolves.toEqual([posix.pid]);
+    await expect(matchingPids(['C:\\work\\tree'], [cmd], 'win32')).resolves.toEqual([cmd.pid]);
+    await expect(matchingPids(['C:\\work\\tree'], [powershell], 'win32')).resolves.toEqual([powershell.pid]);
+  });
+
+  it('keeps plain quoted paths whole during shell command handling', async () => {
+    const posix = snapshotRow('node "/tmp/worktree 2/server.js"');
+    const windows = snapshotRow('node "C:\\work\\tree 2\\server.js"');
+
+    await expect(matchingPids(['/tmp/worktree'], [posix], 'linux')).resolves.toEqual([]);
+    await expect(matchingPids(['C:\\work\\tree'], [windows], 'win32')).resolves.toEqual([]);
+  });
+
   it.skipIf(process.platform !== 'linux')('reads exact argv boundaries from /proc', async () => {
     const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pane-stray-argv-')));
     roots.push(parent);

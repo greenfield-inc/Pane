@@ -139,6 +139,20 @@ function isShellOperator(value: string): boolean {
   return /^(?:&&|\|\||[;|&<>])/u.test(value);
 }
 
+function isPlainFilesystemPath(value: string): boolean {
+  return value.startsWith('/') || /^[A-Za-z]:[\\/]/u.test(value) || value.startsWith('\\\\');
+}
+
+function startsWithShellCommand(value: string): boolean {
+  return /^(?:cd|chdir|pushd|set-location|sl|push-location)(?:\s|$)/iu.test(value);
+}
+
+function shouldExpandCompoundToken(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || isPlainFilesystemPath(trimmed)) return false;
+  return /(?:&&|\|\||[;|])/u.test(trimmed) || startsWithShellCommand(trimmed);
+}
+
 function tokenizePosixCommand(command: string, options: TokenizeOptions = {}): CommandToken[] {
   const tokens: CommandToken[] = [];
   let current = '';
@@ -329,10 +343,23 @@ function flattenedPathCandidates(
   return candidates;
 }
 
+function compoundCommandReferencesRoot(
+  value: string,
+  root: NormalizedRoot,
+  platform: NodeJS.Platform,
+  depth: number,
+): boolean {
+  if (depth >= 4 || !shouldExpandCompoundToken(value)) return false;
+  const inner = tokenizeCommand(value, platform, { shellOperators: true });
+  if (inner.length === 1 && inner[0].value === value) return false;
+  return flattenedCommandReferencesRoot(inner, root, platform, depth + 1);
+}
+
 function flattenedCommandReferencesRoot(
   tokens: readonly CommandToken[],
   root: NormalizedRoot,
   platform: NodeJS.Platform,
+  depth = 0,
 ): boolean {
   for (const candidate of flattenedPathCandidates(tokens, platform)) {
     const key = commandPathKey(candidate.value, platform);
@@ -345,6 +372,10 @@ function flattenedCommandReferencesRoot(
       }
     }
     return true;
+  }
+  if (depth >= 4) return false;
+  for (const token of tokens) {
+    if (compoundCommandReferencesRoot(token.value, root, platform, depth)) return true;
   }
   return false;
 }
@@ -359,6 +390,7 @@ function exactArgumentsReferenceRoot(
       const key = commandPathKey(candidate, platform);
       if (key && keyInsideRoots(key, root.keys, platform)) return true;
     }
+    if (compoundCommandReferencesRoot(arg, root, platform, 0)) return true;
   }
   return false;
 }
