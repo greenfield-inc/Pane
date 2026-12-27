@@ -21,6 +21,7 @@ import { profilesOn } from './agentFarm/profilesFeature';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import type { ChatPanelState } from '../../../shared/types/chatTab';
 import { teammatePaneCaller } from '../daemon/commandRegistry';
+import { followsClaudeTitle } from './claudeTabTitle';
 
 function logsPanelState(panel: ToolPanel): LogsPanelState {
   // SAFETY: Callers first discriminate `panel.type === 'logs'`; this state is
@@ -363,12 +364,21 @@ class PanelManager {
     });
   }
 
-  async updatePanel(panelId: string, updates: Partial<ToolPanel>): Promise<void> {
+  async updatePanel(panelId: string, updates: Partial<ToolPanel>, titleSource: 'manual' | 'automatic' = 'manual'): Promise<void> {
     return await withLock(`panel-update-${panelId}`, async () => {
       const panel = this.getPanel(panelId);
       if (!panel) {
         console.warn(`[PanelManager] Panel ${panelId} not found for update`);
         return;
+      }
+      // Check ownership under the same lock as a rename, including a rename to the default title.
+      const automatic = titleSource === 'automatic';
+      if (automatic && (!followsClaudeTitle(panel) || panel.title === updates.title)) return;
+      let metadata: ToolPanelMetadata | undefined = updates.metadata && {
+        ...updates.metadata, teammate: panel.metadata.teammate, autoTitle: panel.metadata.autoTitle,
+      };
+      if (panel.type === 'terminal' && updates.title !== undefined) {
+        metadata = { ...(metadata ?? panel.metadata), autoTitle: automatic };
       }
       if (panel.type === 'terminal' && updates.state?.customState) {
         // Only Pause and Resume write the pause mark, only commitProgramResume writes the resume
@@ -402,8 +412,7 @@ class PanelManager {
       const written = databaseService.updatePanel(panelId, {
         title: updates.title,
         state: updates.state,
-        // Who created the panel stays as recorded.
-        metadata: updates.metadata && { ...updates.metadata, teammate: panel.metadata.teammate }
+        metadata
       });
       if (!written) return;
       
@@ -411,7 +420,7 @@ class PanelManager {
       // cached state (and the panel:updated payload) never carries them.
       if (updates.title !== undefined) panel.title = updates.title;
       if (updates.state !== undefined) panel.state = splitPanelBufferState(updates.state).state;
-      if (updates.metadata !== undefined) panel.metadata = { ...updates.metadata, teammate: panel.metadata.teammate };
+      if (metadata) panel.metadata = metadata;
       
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:updated', panel);

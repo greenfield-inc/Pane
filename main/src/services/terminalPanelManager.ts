@@ -55,7 +55,8 @@ import type { ScreenState } from './terminalEmulatorHost';
 import { AgentStatusMonitor } from './agentStatus/agentStatusMonitor';
 import { runpaneWaits, terminalMidTurn, terminalRestsWithBackgroundWork } from './agentStatus/midTurn';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
-import { getManifestForAgent } from './agentStatus/manifests';
+import { CLAUDE_MANIFEST, getManifestForAgent } from './agentStatus/manifests';
+import { syncClaudeTabTitle } from './claudeTabTitle';
 import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
 import { paneStartsAgent, prefersBundledConpty, spawnOnBundledConpty, withoutConsoleQueryAnswers } from '../ptyHost/bundledConpty';
 import { isProgramResumeCommand, newProgramResumeToken, PROGRAM_RESUME_TOKEN_ENV, ProgramResumeRecords } from './programResume/programResume';
@@ -3855,6 +3856,11 @@ export class TerminalPanelManager extends EventEmitter {
         const manifest = getManifestForAgent(terminal.agentType);
         let detection = terminal.lastStatusScan?.screen === screen ? terminal.lastStatusScan.detection : null;
         if (!detection) {
+          if (manifest === CLAUDE_MANIFEST && screen.oscTitle !== terminal.lastStatusScan?.screen.oscTitle) {
+            void syncClaudeTabTitle(panelManager, terminal.panelId, screen.oscTitle).catch(error => {
+              console.warn(`[TerminalPanelManager] Could not update tab ${terminal.panelId}'s title:`, error);
+            });
+          }
           terminal.screenChangedAt = Date.now();
           detection = this.detectStatus(manifest, screen);
           terminal.lastStatusScan = { screen, detection };

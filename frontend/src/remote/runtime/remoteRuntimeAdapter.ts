@@ -1,4 +1,6 @@
 import type { TextReadResult, TextWriteResult } from '../../../../shared/types/textFile';
+import { toolPanelRequest } from '../../services/panelApi';
+import type { RemoteTerminalCreateOptions } from '../components/RemotePanelTabs';
 import type { TextFileHost } from '../../services/openTextFile';
 import type { MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../../shared/types/missionControl';
 import { READ_ONLY_HOST_ANSWERS } from '../../../../shared/remoteClient/readOnlyHost';
@@ -321,21 +323,8 @@ export class RemoteRuntimeAdapter {
     return this.invoke<RemoteCreateSessionResult>('sessions:create', [request]);
   }
 
-  createTerminalPanel(sessionId: string, options: { title?: string; initialCommand?: string } = {}): Promise<ToolPanel> {
-    const initialState = options.initialCommand
-      ? {
-          customState: {
-            initialCommand: options.initialCommand,
-          },
-        }
-      : undefined;
-
-    return this.invoke<ToolPanel>('panels:create', [{
-      sessionId,
-      type: 'terminal',
-      title: options.title ?? 'Terminal',
-      initialState,
-    }]);
+  createTerminalPanel(sessionId: string, options: RemoteTerminalCreateOptions = {}): Promise<ToolPanel> {
+    return this.invoke<ToolPanel>('panels:create', [toolPanelRequest(sessionId, 'terminal', { title: 'Terminal', ...options })]);
   }
 
   createBrowserPanel(sessionId: string): Promise<ToolPanel> {

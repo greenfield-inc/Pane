@@ -11,14 +11,14 @@ import { TerminalSkeleton } from './panels/TerminalSkeleton';
 import { useSkeletonHold } from './ui/Skeleton';
 import { PanelContainer } from './panels/PanelContainer';
 import { usePanelStore } from '../stores/panelStore';
-import { panelApi } from '../services/panelApi';
+import { panelApi, toolPanelRequest } from '../services/panelApi';
 import { confirmTerminalClose } from './terminalClose';
 import { requestBrowserNavigation } from './panels/browser/browserNavigation';
 import { useConfigStore } from '../stores/configStore';
 import { readPaneLayout, rememberPaneLayout } from '../utils/paneLayoutMemory';
 import { createSingleGroupLayout } from '../utils/panelLayout';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
-import type { PanelActivationRequest, ToolPanel, ToolPanelType, TerminalPanelState } from '../../../shared/types/panels';
+import type { PanelActivationRequest, ToolPanel, ToolPanelType } from '../../../shared/types/panels';
 import type { PanelCreateOptions } from '../types/panelComponents';
 import { SessionProvider } from '../contexts/SessionContext';
 import { DetailPanel } from './DetailPanel';
@@ -297,22 +297,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     async (type: ToolPanelType, options?: PanelCreateOptions) => {
       if (!mainRepoSessionId) return;
 
-      // For terminal panels with initialCommand (e.g., Terminal (Claude))
-      let initialState = options?.initialState;
-      if (type === 'terminal' && options?.initialCommand) {
-        const customState: Pick<TerminalPanelState, 'initialCommand' | 'customResume'> = {
-          initialCommand: options.initialCommand,
-        };
-        if (options.customResume !== undefined) customState.customResume = options.customResume;
-        initialState = { customState };
-      }
-
-      const newPanel = await panelApi.createPanel({
-        sessionId: mainRepoSessionId,
-        type,
-        title: options?.title,
-        initialState
-      });
+      const newPanel = await panelApi.createPanel(toolPanelRequest(mainRepoSessionId, type, options));
 
       // Immediately add the panel and set it as active
       // The panel:created event will also fire, but addPanel checks for duplicates

@@ -5,7 +5,7 @@ import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, ListTodo, PanelRight, Terminal, X } from 'lucide-react';
 import { commandOf, type PanelLayoutNode, type SessionPanelLayout, type TerminalPanelState, type ToolPanel } from '../../../shared/types/panels';
-import { panelApi } from '../services/panelApi';
+import { panelApi, toolPanelRequest } from '../services/panelApi';
 import { confirmTerminalClose } from './terminalClose';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
@@ -555,13 +555,7 @@ export function SessionWorkspacePanels({
           return;
         }
       }
-      let initialState: { customState: Pick<TerminalPanelState, 'initialCommand' | 'customResume'> } | undefined;
-      if (tool.initialCommand) {
-        const customState: Pick<TerminalPanelState, 'initialCommand' | 'customResume'> = { initialCommand: tool.initialCommand };
-        if (tool.customResume !== undefined) customState.customResume = tool.customResume;
-        initialState = { customState };
-      }
-      const panel = await panelApi.createPanel({ sessionId, type: tool.type, title: tool.title, initialState });
+      const panel = await panelApi.createPanel(toolPanelRequest(sessionId, tool.type, tool));
       usePanelStore.getState().addPanel(panel);
       const stored = usePanelStore.getState().layouts[sessionId];
       // The panel:created event may have put it in the focused group already: the placeholder takes it.

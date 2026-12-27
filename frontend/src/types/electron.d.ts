@@ -795,7 +795,7 @@ interface ElectronAPI {
   // Panel operations
   panels: {
     getSessionPanels: (sessionId: string) => Promise<IPCResponse<ToolPanel[]>>;
-    createPanel: (sessionId: string, type: string, name: string, config?: CreatePanelRequest['initialState']) => Promise<IPCResponse<ToolPanel>>;
+    createPanel: (sessionId: string, type: string, name: string, config?: CreatePanelRequest['initialState'], metadata?: CreatePanelRequest['metadata']) => Promise<IPCResponse<ToolPanel>>;
     deletePanel: (panelId: string) => Promise<IPCResponse>;
     renamePanel: (panelId: string, name: string) => Promise<IPCResponse>;
     setActivePanel: (sessionId: string, panelId: string) => Promise<IPCResponse>;
