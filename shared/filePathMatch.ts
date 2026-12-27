@@ -4,7 +4,7 @@ export type MatchRange = [start: number, end: number];
 
 /** Compile once per sidebar query. Only the visible rows need highlight ranges. */
 export function filePathMatcher(input: string) {
-  const query = normalizeSearchQuery(input).replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  const query = normalizeSearchQuery(input).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
   // A slash must match a directory boundary. Spaces just separate ordered terms.
   const terms = query.match(/[^/\s]+|\//g) ?? [];
   const letters = terms.join('');
