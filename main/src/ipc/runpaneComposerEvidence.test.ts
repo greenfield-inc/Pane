@@ -257,6 +257,22 @@ describe('assessComposerEvidence', () => {
     expect(assessComposerEvidence({ beforeText, afterText, stagedText })).toBe(expected);
   });
 
+  it('keeps a framed » draft staged above the configured footer', () => {
+    const rule = '─'.repeat(40);
+    const screen = [
+      rule,
+      '» fix the bug',
+      rule,
+      '  GPT-6.3-Astra low · ~/repo',
+      '  ? for shortcuts',
+    ].join('\n');
+    expect(assessComposerEvidence({
+      beforeText: screen,
+      afterText: screen,
+      stagedText: 'fix the bug',
+    })).toBe('staged');
+  });
+
   it('returns unknown when staged text has no usable marker', () => {
     expect(assessComposerEvidence({
       beforeText: '›',

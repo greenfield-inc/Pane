@@ -222,7 +222,7 @@ function lastComposerLine(text: string, marker: string): string | undefined {
     }
 
     const followingLines = lines.slice(index + 1, composerEnd).filter(candidate => candidate.length > 0);
-    const couldBeTranscript = followingLines.some(candidate => !COMPOSER_AUXILIARY_PATTERN.test(candidate));
+    const couldBeTranscript = followingLines.some(candidate => !isRule(candidate) && !COMPOSER_AUXILIARY_PATTERN.test(candidate));
     if (couldBeTranscript) {
       return undefined;
     }
