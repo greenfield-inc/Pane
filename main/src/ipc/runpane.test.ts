@@ -87,6 +87,8 @@ vi.spyOn(terminalPanelManager, 'getGhostScreenText');
 vi.spyOn(terminalPanelManager, 'deliverPendingInitialInput');
 vi.spyOn(terminalPanelManager, 'getAgentStatus');
 vi.spyOn(terminalPanelManager, 'getForegroundProcess');
+vi.spyOn(terminalPanelManager, 'readAgentInputBox');
+vi.spyOn(terminalPanelManager, 'seemsAtAgentPrompt');
 vi.spyOn(terminalPanelManager, 'hasLaunchCommandExited');
 vi.spyOn(terminalPanelManager, 'relaunchInShell');
 vi.spyOn(terminalPanelManager, 'isBracketedPasteEnabled');
@@ -431,6 +433,8 @@ describe('runpane IPC handlers', () => {
     vi.mocked(terminalPanelManager.deliverPendingInitialInput).mockReset();
     vi.mocked(terminalPanelManager.getAgentStatus).mockReset();
     vi.mocked(terminalPanelManager.getForegroundProcess).mockReset().mockReturnValue(undefined);
+    vi.mocked(terminalPanelManager.readAgentInputBox).mockReset().mockReturnValue('none');
+    vi.mocked(terminalPanelManager.seemsAtAgentPrompt).mockReset().mockResolvedValue(false);
     vi.mocked(terminalPanelManager.hasLaunchCommandExited).mockReset().mockResolvedValue(false);
     vi.mocked(terminalPanelManager.relaunchInShell).mockReset().mockResolvedValue(undefined);
     vi.mocked(terminalPanelManager.isBracketedPasteEnabled).mockReset().mockReturnValue(false);
@@ -4085,6 +4089,34 @@ describe('runpane IPC handlers', () => {
 
       expect(await pending).toBe('delivered');
       expect(written).toEqual(['\r']);
+    });
+
+    it.each(['', 'my draft'])('sends an owed answer only at an empty prompt with unknown foreground (draft: "%s")', async draft => {
+      const written = tab(keys => claude(keys.length === 0 ? draft : keys.length === 1 ? notice : ''));
+      vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue('idle');
+      vi.mocked(terminalPanelManager.seemsAtAgentPrompt).mockResolvedValue(true);
+      vi.mocked(terminalPanelManager.readAgentInputBox).mockReturnValue('ready');
+      const foreground = vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(undefined);
+      vi.useFakeTimers();
+      const pending = typeIntoLocalTab(createRegistry(), terminalPanel.id, notice);
+      await vi.advanceTimersByTimeAsync(40_000);
+      foreground.mockRestore();
+      expect(await pending).toBe(draft ? 'busy' : 'delivered');
+      expect(written).toEqual(draft ? [] : [notice, '\r']);
+    });
+
+    it.each([1, 2])('withholds Enter if the agent blocks after write %i while the staged text stays visible', async after => {
+      const written = tab(keys => claude(keys.length ? notice : ''));
+      vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue('idle');
+      vi.mocked(terminalPanelManager.seemsAtAgentPrompt).mockResolvedValue(true);
+      vi.mocked(terminalPanelManager.readAgentInputBox).mockImplementation(() => written.length >= after ? 'waiting' : 'ready');
+      const foreground = vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(undefined);
+      vi.useFakeTimers();
+      const pending = typeIntoLocalTab(createRegistry(), terminalPanel.id, notice);
+      await vi.advanceTimersByTimeAsync(40_000);
+      foreground.mockRestore();
+      expect(await pending).toBe('busy');
+      expect(written).toEqual(after === 1 ? [notice] : [notice, '\r']);
     });
 
     it('is not sent with text the person added, or once it is no longer wanted', async () => {
@@ -9315,7 +9347,31 @@ describe('runpane IPC handlers', () => {
       expect(result).toMatchObject({ ok: false, inputBytes: 0, verifiedSubmitted: false, blocked: { message: expect.stringContaining('not delivered') } });
     });
 
-    it('fails closed for an agentOnly submit where Pane cannot name the foreground program (Windows, WSL, ptyHost; review F-1 follow-up)', async () => {
+    it('accepts an agentOnly submit at the Pi input box when the foreground is unknown', async () => {
+      stored = structuredClone(terminalPanel);
+      vi.mocked(terminalPanelManager.seemsAtAgentPrompt).mockResolvedValue(true);
+      vi.mocked(terminalPanelManager.readAgentInputBox).mockReturnValue('ready');
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(piComposer(''), 'idle', 'pi'));
+      const registry = createRegistry(createServices({ workspaceJournal: new WorkspaceJournal() }));
+      const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'continue', agentOnly: true, expectReport: false }]);
+      expect(result).toMatchObject({ ok: true });
+      expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, 'continue\r');
+    });
+
+    it('holds an owed answer if the input box disappears before the write', async () => {
+      stored = structuredClone(terminalPanel);
+      vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue('idle');
+      const foreground = vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(undefined);
+      vi.mocked(terminalPanelManager.seemsAtAgentPrompt).mockResolvedValue(true);
+      vi.mocked(terminalPanelManager.readAgentInputBox).mockReturnValueOnce('ready').mockReturnValue('none');
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(piComposer(''), 'idle', 'pi'));
+      const registry = createRegistry(createServices({ workspaceJournal: new WorkspaceJournal() }));
+      expect(await typeIntoLocalTab(registry, terminalPanel.id, 'continue')).toBe('busy');
+      foreground.mockRestore();
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+    });
+
+    it('blocks an agentOnly submit without a foreground program or a visible input box', async () => {
       vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue(undefined);
       stored = structuredClone(terminalPanel);
       const services = createServices({ workspaceJournal: new WorkspaceJournal() });
@@ -11405,6 +11461,8 @@ describe('runpane IPC handlers', () => {
     const sentEvents = vi.fn();
 
     beforeEach(() => {
+      // The fake window exercises normal focus behavior even in a headless test run.
+      vi.stubEnv('PANE_TEST_NO_ACTIVATE', undefined);
       sentEvents.mockReset();
       setPaneRuntime({
         eventSink: { send: sentEvents },
@@ -11415,6 +11473,7 @@ describe('runpane IPC handlers', () => {
     });
 
     afterEach(() => {
+      vi.unstubAllEnvs();
       resetPaneRuntimeForTests();
     });
 

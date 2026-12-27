@@ -13,6 +13,8 @@ pnpm applies these through `patchedDependencies` in `pnpm-workspace.yaml`.
    `dist/v1/acp-agent.js`). Unpatched it stays up, tells nobody, and fails or
    blankly ends every later prompt. A chat tab has one adapter, so its exit is
    how Pane learns that the agent is gone.
+   `ChatTabRuntime` also stops the tab when a live adapter says it lost the
+   session, but a clean exit mid-turn is only caught here.
 
 `main/src/services/chatTabs/claudeAdapterPatch.test.ts` runs the patched adapter
 with a stub `claude`. On a new version, drop the first part from 0.119.3 on and

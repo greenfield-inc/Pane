@@ -9,7 +9,8 @@ import type {
   RemoteConnectionCheckRowStatus,
 } from '../../../shared/types/remoteDaemon';
 import type { SettingsTarget } from '../types/settings';
-import { reportActionFailure } from '../stores/errorStore';
+import { reportActionFailure, showActionError } from '../stores/errorStore';
+import { useLeaveMainAreaPage } from '../hooks/useMainAreaPage';
 
 const COPIED_MS = 1500;
 
@@ -79,6 +80,23 @@ interface ConnectionChecklistProps {
 export function ConnectionChecklist({ check, onOpenSettings }: ConnectionChecklistProps) {
   const [copiedStage, setCopiedStage] = useState<string | null>(null);
   const note = footnote(check);
+  const close = () => void reportActionFailure('Could not close the connection checklist', API.remoteDaemon.dismissCheck(check.id));
+  const running = check.outcome === 'running';
+  const checking = running && !check.rows.some(row => row.stage === 'workspace' && row.status === 'running');
+  useLeaveMainAreaPage({ onClose: close, connectionNotice: running ? 'running' : 'failed' });
+
+  const retry = async () => {
+    const title = `Could not retry the connection to ${check.hostLabel}`;
+    try {
+      const result = await API.remoteDaemon.updateClientState({ mode: 'remote', activeProfileId: check.profileId });
+      // A failed probe already explains itself on the new card.
+      if (!result.success && result.code !== 'ERR_REMOTE_CHECK_FAILED' && result.code !== 'ERR_REMOTE_SWITCH_CANCELLED') {
+        showActionError(title, result.error);
+      }
+    } catch (error) {
+      showActionError(title, error);
+    }
+  };
 
   const runFix = (row: RemoteConnectionCheckRow) => {
     const fix = row.fix;
@@ -107,10 +125,6 @@ export function ConnectionChecklist({ check, onOpenSettings }: ConnectionCheckli
     }
   };
 
-  const connect = (mode: 'remote' | 'local') => {
-    void API.remoteDaemon.updateClientState(mode === 'remote' ? { mode, activeProfileId: check.profileId } : { mode });
-  };
-
   const rowAction = (row: RemoteConnectionCheckRow) => row.fix && row.status === 'failed' ? (
     // The mockup's small row button.
     <Button size="sm" className="h-[22px] px-2 py-0 text-[11px]" onClick={() => runFix(row)}>
@@ -122,8 +136,11 @@ export function ConnectionChecklist({ check, onOpenSettings }: ConnectionCheckli
   return (
     <div className="flex min-w-0 flex-1 items-start justify-center overflow-auto bg-bg-primary px-6 pb-6 pt-[22px]">
       <section aria-label={`Connecting to ${check.hostLabel}`} className="w-[430px] max-w-full rounded-[14px] border border-border-secondary bg-surface-primary px-4 py-3.5 shadow-sm">
-        <h2 className="text-sm font-semibold text-text-primary">Connecting to {check.hostLabel}</h2>
-        <p className="mb-2.5 mt-1 text-xs text-text-tertiary">over {check.route} · {check.address}</p>
+        <div className="flex items-start justify-between gap-2">
+          <h2 className="min-w-0 break-words text-sm font-semibold text-text-primary">Connecting to {check.hostLabel}</h2>
+          <Button size="sm" variant="secondary" onClick={close}>{checking ? 'Cancel' : 'Close'}</Button>
+        </div>
+        <p className="mb-2.5 mt-1 break-words text-xs text-text-tertiary">over {check.route} · {check.address}</p>
         <ul className="space-y-1.5" aria-live="polite">
           {check.rows.map((row) => (
             <ChecklistRow key={row.stage} status={row.status} label={row.label} metric={row.metric} detail={row.detail} action={rowAction(row)} />
@@ -131,9 +148,11 @@ export function ConnectionChecklist({ check, onOpenSettings }: ConnectionCheckli
         </ul>
         {note && <p className="mt-2.5 text-xs text-text-tertiary">{note}</p>}
         <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-text-tertiary">
-          <button type="button" className={quietLink} onClick={() => connect('remote')}>Retry</button>
-          <span aria-hidden="true">·</span>
-          <button type="button" className={quietLink} onClick={() => connect('local')}>Use this computer</button>
+          {check.outcome === 'failed' && <>
+            <button type="button" className={quietLink} onClick={() => void retry()}>Retry</button>
+            <span aria-hidden="true">·</span>
+          </>}
+          <button type="button" className={quietLink} onClick={() => void reportActionFailure('Could not switch to this computer', API.remoteDaemon.updateClientState({ mode: 'local', activeProfileId: null }))}>Use this computer</button>
           <span aria-hidden="true">·</span>
           <button type="button" className={quietLink} onClick={() => onOpenSettings({ category: 'remote-access' })}>Connection settings</button>
         </p>

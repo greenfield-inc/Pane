@@ -166,6 +166,7 @@ export function talkLine(item: NotifyItem): TalkLine | null {
   const agent = wordsReader(item);
   const warning = (text: string): TalkLine => ({ text, moving: false, tone: 'warning' });
   if (said.ended === 'limit') return warning(`${agent} reached its usage limit before it answered.`);
+  if (said.ended && said.state !== 'delivered') return warning(`Pane lost the connection while sending this. Check ${agent}'s tab before you send it again.`);
   if (said.ended) return warning(`${agent} didn't answer.`);
   if (said.state === 'unread') return warning('No agent can read this right now. You can still submit a pick.');
   const read = said.state === 'delivered';

@@ -15,6 +15,20 @@ function runPython(source, input) {
   return result.stdout.trim();
 }
 
+test('reply and report help show how to answer a pending message after reporting', () => {
+  const { helpText } = require('../packages/runpane/dist/commands');
+  const topics = ['reply', 'report'];
+  const pythonHelp = JSON.parse(runPython(`
+import json, sys
+from runpane.cli import help_text
+print(json.dumps([help_text(topic) for topic in json.load(sys.stdin)]))
+`, topics));
+  for (const help of [...pythonHelp, ...topics.map(topic => helpText(topic))]) {
+    assert.match(help, /runpane report.*pending message.*one line/);
+    assert.ok(help.includes('runpane reply M-12 "Done; see my report."'));
+  }
+});
+
 test('Python rejects empty and non-finite flag values before daemon requests', () => {
   const cases = [
     ['panels', 'submit', '--text', ''],

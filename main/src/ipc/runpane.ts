@@ -2207,11 +2207,10 @@ export function registerRunpaneHandlers(
     // A request marked agentOnly (`agents send --session`) gets the same check and comes back blocked (review F-1).
     const shellHasForeground = () => terminalPanelManager.getForegroundProcess(panel.id)?.isShell === true;
     const shellTookOver = () => agentOnlySubmits.has(panel.id) && shellHasForeground();
-    // agentOnly fails closed: it needs a named foreground program that is not the shell. Windows, WSL and
-    // ptyHost terminals can't name it, so there nothing is typed (review F-1, follow-up 1).
+    // Only use the agent's input box when the terminal cannot name its foreground program.
     const agentUnconfirmed = () => {
       const foreground = terminalPanelManager.getForegroundProcess(panel.id);
-      return foreground === undefined || foreground.isShell;
+      return foreground === undefined ? terminalPanelManager.readAgentInputBox(panel.id) !== 'ready' : foreground.isShell;
     };
     const notAgentMessage = () => terminalPanelManager.getForegroundProcess(panel.id)
       ? 'No agent is running in this tab: its shell has the foreground, so Pane typed nothing. The message was not delivered.'
@@ -2231,7 +2230,10 @@ export function registerRunpaneHandlers(
       nextCommand: panelScreenCommand(panel.id),
     });
     const notAgent = () => blocked(notAgentMessage());
-    if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
+    if (normalized.agentOnly) {
+      const foreground = terminalPanelManager.getForegroundProcess(panel.id);
+      if (foreground ? foreground.isShell : !await terminalPanelManager.seemsAtAgentPrompt(panel.id)) return notAgent();
+    }
     if (normalized.interrupt && !normalized.input.trim()) return blocked('An interrupt submission needs replacement text; no input was sent.');
 
     let beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
@@ -2288,6 +2290,7 @@ export function registerRunpaneHandlers(
         return blocked('The composer already contains text. Resolve it before using --interrupt; no input was sent.');
       }
       if (beforeScreen.state.activityStatus === 'active') {
+        if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
         terminalPanelManager.writeToTerminal(panel.id, agentType === 'cursor' ? '\x03' : '\x1b');
         // Activity stays working for 10 seconds after the final interrupt redraw.
         beforeScreen = await waitForPanelScreen(panel, ready, DEFAULT_PANEL_WAIT_TIMEOUT_MS);
@@ -2362,7 +2365,7 @@ export function registerRunpaneHandlers(
       const submission = await submitComposerForPanel(panel, normalized.interrupt ? 'enter' : 'auto', {
         cwd: sessionManager.getSession(panel.sessionId)?.worktreePath,
         text: stagedInput,
-      }, beforeDelivery, mayPressEnter);
+      }, beforeDelivery, () => (!normalized.agentOnly || !agentUnconfirmed()) && mayPressEnter());
       return {
         ok: normalized.interrupt ? submission.delivery?.state === 'taken' : submission.ok,
         panelId: panel.id,
@@ -7489,26 +7492,33 @@ async function archivePaneAndRemoveWorktree(
   removesWorktree: boolean,
   force = false,
 ): Promise<WorktreeCleanupOutcome> {
-  const cleanupWait = removesWorktree && services.archiveProgressManager
-    ? waitForArchiveProgressCompletion(services.archiveProgressManager, pane.id, DEFAULT_ARCHIVE_CLEANUP_TIMEOUT_MS)
-    : null;
-
   // The archive checks once more, right before it deletes; --force is the person's word to go on anyway.
   const options = { ...(removesWorktree && pane.worktreeOwnership === 'external' && { removeExternalWorktree: true }), ...(force && { checked: true }) };
   const deleteArgs: PaneCommandValue[] = Object.keys(options).length > 0 ? [pane.id, options] : [pane.id];
+  const deadline = Date.now() + DEFAULT_ARCHIVE_CLEANUP_TIMEOUT_MS;
   const deleteResult = decodeBoundary(
     await commandRegistry.invoke('sessions:delete', deleteArgs),
     boundary.object({
       success: boundary.boolean,
       error: boundary.optional(boundary.string),
+      code: boundary.optional(boundary.string),
+      causeCode: boundary.optional(boundary.string),
+      next: boundary.optional(boundary.string),
     }),
   );
   if (!deleteResult.success) {
-    throw new Error(deleteResult.error ?? `Failed to archive pane ${pane.id}`);
+    const { error, next } = deleteResult;
+    const code = deleteResult.causeCode ?? deleteResult.code;
+    const retry = `runpane panes archive --pane ${pane.id}${options.removeExternalWorktree ? ' --remove-worktree' : ''} --yes`;
+    let advice = 'Resolve the reported problem.';
+    if (['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(code ?? '')) advice = 'Close programs using the path and check its permissions.';
+    else if (code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED') advice = 'Wait for the database lock to clear.';
+    else if (error?.includes('PID ')) advice = 'Check whether that process is still running and wait for it to exit.';
+    throw new PaneError(code ?? 'ERR_PANE_ARCHIVE_FAILED', error ?? `Failed to archive Pane ${pane.id}`, next ?? `${advice} Retry with \`${retry}\`.`);
   }
 
   if (!removesWorktree) return { worktreeCleanup: 'not-applicable' };
-  if (cleanupWait) return cleanupWait;
+  if (services.archiveProgressManager) return waitForArchiveProgressCompletion(services.archiveProgressManager, pane.id, Math.max(0, deadline - Date.now()));
   return { worktreeCleanup: await waitForWorktreeRemovalByPolling(pane.worktreePath, DEFAULT_ARCHIVE_CLEANUP_TIMEOUT_MS) };
 }
 
@@ -7667,7 +7677,7 @@ async function archiveSessionPanes(
             ...cleanup,
           };
         } catch (error) {
-          return { ...entry.base, outcome: 'failed', error: error instanceof Error ? error.message : String(error) };
+          return { ...entry.base, outcome: 'failed', error: error instanceof PaneError ? paneErrorText(error) : reasonOf(error) };
         }
       });
     },
@@ -7911,6 +7921,8 @@ function waitForArchiveProgressCompletion(
     // A slow archive script or git removal keeps running in the background
     // queue; the Pane is already archived, so this is `timeout` with ok:true.
     const timer = setTimeout(() => finish({ worktreeCleanup: 'timeout' }), timeoutMs);
+    // Cleanup can finish before sessions:delete returns. A refused archive needs no listener or timer.
+    onProgress(archiveProgressManager.getProgress());
   });
 }
 

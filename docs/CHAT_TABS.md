@@ -162,7 +162,7 @@ Pane never asks the running Claude.
   banner. If it has no messages yet, the chat starts new with a "Started a new
   conversation" note instead.
 - **Not sure**: no report from this launch (a terminal started before the update
-  or by an older Agent Farm, WSL and SSH tabs) and every terminal of another
+  or by an older Agent Farm, or a tab without the hook) and every terminal of another
   agent (Codex, OpenCode, Antigravity). The chat
   lists the folder's conversations (ACP `session/list`), leaves out any open in
   another Pane tab on this machine, and opens the newest, with the banner
@@ -202,6 +202,23 @@ lose the Session's tab. Pane rebuilds no telemetry for the switch.
 A terminal Codex that runs through Codex's shared background service
 (`codex app-server daemon`) stays that thread's writer after the terminal stops,
 so loading it in chat fails with "in use by another Codex client".
+
+**Restarting a terminal in WSL or over SSH.** A WSL Session that runs
+`claude` directly saves the conversation ID for restart. With the default
+**CLI reports its ID** template, Pane also adds the SessionStart hook so
+it can follow a later `/resume`, unless the command supplies its own
+`--settings`. A tab closed before the first message can start again with
+the same ID. Explicit conversation flags and Agent Farm launches keep
+their own restart rules.
+
+If an older WSL Session used that template and has no saved ID, Pane
+opens the newest conversation in the Session folder in that distribution
+that another tab isn't using. The terminal says “Opened the most recent
+conversation here · Pick another with /resume.” If none is available,
+Pane says it started a new conversation.
+
+An SSH tab reconnects to its host. To continue a conversation there,
+start Claude and type `/resume`.
 
 ## Files and skills in a message
 

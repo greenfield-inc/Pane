@@ -136,10 +136,10 @@ export async function openOnMachine(machineId: string, target: MachineTarget, op
   sessions.landOn(target.kind === 'session' ? target.id : undefined, { quiet: options.quiet === true });
   // Enter's cursor hold watches this switch, so arrow keys keep working while it runs (D-6).
   const switchEnded = beginMachineSwitch();
-  const failed = (reason: string | undefined): MachineOpenOutcome => {
+  const failed = (reason: string | undefined, cancelled = false): MachineOpenOutcome => {
     if (press !== openPresses) return { kind: 'superseded' };
     useOrchestrationSessionStore.getState().landOn(undefined);
-    if (reportErrors) showActionError(`Could not open ${target.name} on ${name}`, reason);
+    if (reportErrors && !cancelled) showActionError(`Could not open ${target.name} on ${name}`, reason);
     return { kind: 'failed', reason: reason ?? 'Pane did not say why.' };
   };
   try {
@@ -149,7 +149,11 @@ export async function openOnMachine(machineId: string, target: MachineTarget, op
     dropSessionCursor();
     clearSessionViewCache();
     const outcome = await state.switchMachine(machineId);
-    if (!outcome.ok) return failed(outcome.needsPassword ? `${name} needs its password. Enter it in Remote Access settings, then try again.` : outcome.error);
+    if (!outcome.ok) {
+      if (outcome.needsPassword) return failed(`${name} needs its password. Enter it in Remote Access settings, then try again.`);
+      // A cancelled switch still needs to preserve anything typed during the attempt.
+      return failed(outcome.error, outcome.cancelled);
+    }
     return press === openPresses ? { kind: 'opened' } : { kind: 'superseded' };
   } catch (error) {
     return failed(ipcErrorMessage(error, 'Pane did not say why.'));

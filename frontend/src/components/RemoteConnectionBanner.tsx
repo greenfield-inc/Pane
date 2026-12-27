@@ -3,6 +3,7 @@ import { useConnectionPresence } from '../hooks/useConnectionPresence';
 import { useRemoteRuntimeState } from '../hooks/useRemoteRuntimeState';
 import { API } from '../utils/api';
 import { stripIpcWrapper } from '../utils/ipcErrorMessage';
+import { reportActionFailure } from '../stores/errorStore';
 
 /** How long a delivery warning stays once the connection is back. */
 const DELIVERY_UNKNOWN_CLEAR_MS = 8_000;
@@ -45,9 +46,10 @@ export function RemoteConnectionBanner({ onSettings }: { onSettings: () => void 
           ? <p className="text-xs text-text-secondary">{unknownDelivery}</p>
           : updateIntent && <p className="text-xs text-text-secondary">{`Operation ${updateIntent.id}. Last confirmed: checkpoint saved.`}</p>}
       </div>
-      <div className="flex shrink-0 gap-3">
+      <div className="flex flex-wrap justify-end gap-x-3 gap-y-1">
         {unknownDelivery && <button type="button" onClick={() => setUnknownDelivery(null)}>Dismiss</button>}
         {connectionProblem && canRetry && <button type="button" disabled={retrying || state.status === 'restoring'} onClick={() => void retry()}>Retry now</button>}
+        {connectionProblem && <button type="button" onClick={() => void reportActionFailure('Could not switch to this computer', API.remoteDaemon.updateClientState({ mode: 'local', activeProfileId: null }))}>Use this computer</button>}
         <button type="button" onClick={onSettings}>Connection settings</button>
       </div>
     </div>

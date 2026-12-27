@@ -27,7 +27,7 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
   const status = approvalStatus(item);
   switch (reply.state) {
     case 'reading':
-      return { tone: 'muted', text: `${status?.text ?? `${sentenceStart(replyReader(item))} is reading your reply`}…` };
+      return status?.kind === 'reading' ? { tone: 'muted', text: `${status.text}…` } : null;
     case 'answer':
       return { tone: 'success', text: `Taken as your answer${reply.picks?.some(Boolean) ? `: ${reply.picks.map(pick => pick || '—').join(' · ')}, with your note “${withoutPaths(reply.text)}”` : `: “${withoutPaths(reply.text)}”`}${item.unconfirmed ? `. ${wordsReader(item)} didn’t confirm.` : ''}` };
     // Only a reply an older Pane took as a question.
@@ -36,7 +36,7 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
     case 'sent':
       return { tone: 'success', text: `Sent to ${reply.reader?.name ?? askingAgent(item)}` };
     case 'unread':
-      return { tone: 'warning', text: 'No agent can read replies right now. You can still pick an option.' };
+      return status?.kind === 'unread' ? { tone: 'warning', text: 'No agent can read replies right now. You can still pick an option.' } : null;
   }
 }
 

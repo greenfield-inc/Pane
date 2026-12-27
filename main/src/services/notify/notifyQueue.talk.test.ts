@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approvalHolder } from '../../../../shared/approvalStatus';
+import { talkLine } from '../../../../shared/approvalTalk';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifyQuestion, type NotifySource } from '../../../../shared/types/notify';
 import { ApprovalStore } from '../approvals/approvalStore';
 import { NotifyQueue, type NotifyQueueEnvironment } from './notifyQueue';
@@ -17,7 +18,7 @@ describe('NotifyQueue: comment, or submit and move on', () => {
   let db: Database.Database;
   let store: ApprovalStore;
   let typed: Array<[string, string]>;
-  let tabs: Map<string, 'delivered' | 'busy' | 'gone'>;
+  let tabs: Map<string, 'delivered' | 'busy' | 'gone' | 'offline' | 'unconfirmed'>;
   const queueWith = (extra: Partial<NotifyQueueEnvironment> = {}) => new NotifyQueue({
     settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS }), showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], machine: 'mini', store,
     typeIntoTab: async (panelId, text) => {
@@ -533,6 +534,155 @@ describe('NotifyQueue: comment, or submit and move on', () => {
     await settle();
     await expect(relay).resolves.toMatchObject({ answer: 'Grid' });
     expect(typed.map(([tab, text]) => [tab, text.slice(0, 7)])).toEqual([['w1', 'comment'], ['w1', 'answer:']]);
+  });
+
+  describe('one reader, once', () => {
+    const words = 'Only for new accounts';
+    const says: Array<[string, (queue: NotifyQueue) => void, RegExp]> = [
+      ['an answer', queue => pickAlone(queue, ['Grid']), /^answer: Q-20 → Grid/u],
+      ['a comment', queue => comment(queue, words), /^comment: Q-20 → "Only for new accounts"/u],
+      ['a submission', queue => submit(queue, words, ['Grid']), /^reply: Q-20 → "Only for new accounts" \(picked: Grid\) \[when done/u],
+      ["an older screen's reply", queue => queue.run({ type: 'answer', id: 'c1', answer: { picks: ['Grid'], text: words } }), /^reply: Q-20 → "Only for new accounts" \(picked: Grid\) \(by you\)/u],
+    ];
+    /** Every later chance to deliver it again: a sweep, an idle tab and a restart. */
+    const again = async (queue: NotifyQueue) => {
+      queue.sweep();
+      queue.flushTabMessages();
+      await settle();
+      queue.dispose();
+      queueWith().dispose();
+      await settle();
+    };
+
+    describe.each(says)('%s', (what, say, line) => {
+      it('goes to the waiting call, and never to the tab', async () => {
+        const queue = queueWith();
+        const call = queue.ask({ question: layout, source: orchestrator, id: 'c1' });
+        say(queue);
+        await settle();
+        await expect(call).resolves.toMatchObject(what === 'an answer' ? { answer: 'Grid' } : { reply: words });
+        await again(queue);
+        expect(typed).toEqual([]);
+      });
+
+      it('goes to the tab at its prompt', async () => {
+        const queue = posted();
+        say(queue);
+        await settle();
+        await again(queue);
+        expect(typed).toEqual([['orch', expect.stringMatching(line)]]);
+      });
+
+      it.each(['busy', 'stopped'] as const)('waits for a tab whose agent is %s', async (state) => {
+        tabs.set('orch', 'busy');
+        const queue = posted();
+        say(queue);
+        await settle();
+        if (state === 'stopped') queue.noteAgent('c1', 'stopped');
+        expect(typed).toEqual([]);
+        tabs.clear();
+        await again(queue);
+        expect(typed).toEqual([['orch', expect.stringMatching(line)]]);
+      });
+
+      it('goes to a call that starts to wait while the tab is busy, and not to the tab as well', async () => {
+        tabs.set('orch', 'busy');
+        const queue = posted();
+        say(queue);
+        await settle();
+        await expect(queue.ask({ resume: 'c1', source: orchestrator })).resolves.toMatchObject(what === 'an answer' ? { answer: 'Grid' } : { reply: words });
+        tabs.clear();
+        await again(queue);
+        expect(typed).toEqual([]);
+      });
+
+      it('says so when the tab is closed', async () => {
+        tabs.set('orch', 'gone');
+        const queue = posted();
+        say(queue);
+        await settle();
+        if (what === 'an answer') expect(card(queue)).toMatchObject({ state: 'answered', undelivered: { reason: 'its tab closed' } });
+        else expect(card(queue)).toMatchObject({ state: 'waiting', ...(what === "an older screen's reply" ? { reply: { state: 'unread' } } : { talk: [{ state: 'unread' }] }) });
+        expect(typed).toEqual([]);
+      });
+
+      it('waits for a computer that is offline, then goes once', async () => {
+        tabs.set('orch', 'offline');
+        const queue = posted();
+        say(queue);
+        await settle();
+        expect(typed).toEqual([]);
+        tabs.clear();
+        await again(queue);
+        expect(typed).toEqual([['orch', expect.stringMatching(line)]]);
+      });
+
+      it('is not sent twice when the other computer never confirmed it', async () => {
+        tabs.set('orch', 'unconfirmed');
+        const queue = posted();
+        say(queue);
+        await settle();
+        if (what === 'a comment' || what === 'a submission') {
+          expect(card(queue).state).toBe('waiting');
+          expect(approvalHolder(card(queue))).toBe('you');
+          expect(talkLine(card(queue))?.text).toBe("Pane lost the connection while sending this. Check Claude's tab before you send it again.");
+        } else {
+          expect(card(queue)).toMatchObject({ state: 'answered', undelivered: { reason: expect.stringContaining('lost confirmation') } });
+        }
+        tabs.clear();
+        await again(queue);
+        expect(typed).toEqual([]);
+      });
+    });
+
+    it('an agent that did get unconfirmed words can still answer them', async () => {
+      tabs.set('orch', 'unconfirmed');
+      const queue = posted();
+      submit(queue, words, ['Grid']);
+      await settle();
+      queue.took({ panelId: 'orch' }, 'Q-20', 'answer');
+      expect(card(queue)).toMatchObject({ state: 'answered', reply: { picks: ['Grid'] } });
+    });
+
+    it.each([['a comment', undefined], ['a submission', ['Grid']]])("%s its worker can't read goes to the relay's next call, or shows as unread", async (_what, picks) => {
+      tabs.set('w1', 'gone');
+      tabs.set('orch', 'gone');
+      const queue = queueWith();
+      queue.addWorkerQuestion({ id: 'c1', question: layout.title, source: worker, at: Date.now() });
+      const round = queue.ask({ question: layout, source: orchestrator, relays: 'c1', returnAfterMs: 100 });
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(round).resolves.toMatchObject({ waiting: true });
+      if (picks) submit(queue, words, picks);
+      else comment(queue, words);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(card(queue).talk).toMatchObject([{ state: 'sending', reader: { kind: 'orchestrator' } }]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(card(queue).talk).toMatchObject([{ state: 'unread' }]);
+      await expect(queue.ask({ resume: 'c1', source: orchestrator })).resolves.toMatchObject({ reply: words });
+      expect(typed).toEqual([]);
+    });
+
+    it('a submitted pick on its way keeps the card as the person saw it', async () => {
+      tabs.set('w1', 'busy');
+      const queue = queueWith();
+      queue.addWorkerQuestion({ id: 'c1', question: layout.title, choices: layout.choices, source: worker, at: Date.now() });
+      submit(queue, words, ['Grid']);
+      await settle();
+      expect(() => queue.update({ panelId: 'w1' }, 'Q-20', { asked: '', whatChanged: 'Renamed', choices: [{ label: 'Tiles' }] })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
+      void queue.ask({ question: { ...layout, choices: [{ label: 'Tiles' }] }, source: orchestrator, relays: 'c1' });
+      expect(card(queue).choices).toMatchObject([{ label: 'Grid' }, { label: 'List' }]);
+    });
+
+    it("a late failure of a comment's line leaves the relay to the pick that followed", async () => {
+      tabs.set('w1', 'gone');
+      const queue = queueWith();
+      queue.addWorkerQuestion({ id: 'c1', question: layout.title, source: worker, at: Date.now() });
+      const relay = queue.ask({ question: layout, source: orchestrator, relays: 'c1' });
+      comment(queue, words);
+      pickAlone(queue, ['Grid']);
+      await settle();
+      await expect(relay).resolves.toMatchObject({ answer: 'Grid' });
+    });
   });
 
   it('asked from outside Pane, a comment made between calls waits for the next one', async () => {

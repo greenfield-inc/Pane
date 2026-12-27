@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { WORKER_REPLY_HINT } from '../../../../shared/agentMessagePresentation';
 import { PaneError } from '../../../../shared/paneError';
 import { messageRef, type AgentMessageParty, type AgentMessageRecord } from '../../../../shared/types/agentMessages';
 import type { SessionMoveMark } from '../../../../shared/types/sessionMove';
@@ -131,7 +132,9 @@ export class AgentMessageService extends EventEmitter {
       operationId: input.operationId, requestKey, pointer: input.pointer,
     });
     if (!replayed) this.changed();
-    return { number: message.number, ref: messageRef(message.number), text: withReplyRoute(message.body, message.number, message.sender.name, input.expectReply), pointer: message.pointer };
+    const toWorker = message.sender.orchestrator && message.sender.sessionId && message.sender.sessionId === message.receiver.sessionId && !message.receiver.orchestrator;
+    const text = withReplyRoute(message.body, message.number, message.sender.name, input.expectReply) + (toWorker && input.expectReply !== false ? WORKER_REPLY_HINT : '');
+    return { number: message.number, ref: messageRef(message.number), text, pointer: message.pointer };
   }
 
   /**

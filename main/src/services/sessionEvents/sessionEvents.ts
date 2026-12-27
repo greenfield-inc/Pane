@@ -246,8 +246,8 @@ export class SessionEvents {
     if (this.untypable.has(panelId) || (this.untold.get(sessionId) ?? 0) > this.now() || !wanted() || host.promptShows(panelId, line) === 'other') return false;
     const result = await host.typeIntoTab(panelId, line, wanted);
     if (result === 'delivered') this.untold.delete(sessionId);
-    else if (result === 'unsupported' || result === 'outdated') this.untypable.add(panelId);
-    else if (result === 'busy' && this.untold.has(sessionId)) this.untold.set(sessionId, this.now() + AGAIN_MS);
+    else if (result === 'outdated') this.untypable.add(panelId);
+    else if ((result === 'busy' || result === 'unsupported') && this.untold.has(sessionId)) this.untold.set(sessionId, this.now() + AGAIN_MS);
     return result === 'delivered';
   }
 
@@ -289,9 +289,10 @@ export class SessionEvents {
     const wanted = () => this.serves(sessionId, panelId) && this.owed(sessionId).length > 0;
     if (!wanted()) return;
     const result = await host.typeIntoTab(panelId, NOTICE, wanted);
-    if (result === 'unsupported' || result === 'outdated') this.untypable.add(panelId);
+    if (result === 'outdated') this.untypable.add(panelId);
+    // Unsupported can pass: on Windows and WSL it also means the agent's input box isn't on screen yet.
     // Sent is not read: an orchestrator that never runs `next` (at its usage limit, say) is no better than a failed Enter.
-    if (result !== 'delivered' && result !== 'busy') return;
+    if (result !== 'delivered' && result !== 'busy' && result !== 'unsupported') return;
     reach.notices += 1;
     tried();
   }

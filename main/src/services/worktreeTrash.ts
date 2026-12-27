@@ -257,7 +257,7 @@ export async function classifyWorktree(
   worktreePath: string,
   projectPath: string,
   commandRunner: CommandRunner,
-): Promise<{ kind: 'linked'; commonDirectory: string; gitDirectory: string } | { kind: 'main' | 'foreign' | 'unknown' }> {
+): Promise<{ kind: 'linked'; commonDirectory: string; gitDirectory: string } | { kind: 'main' | 'foreign' } | { kind: 'unknown'; cause?: unknown }> {
   try {
     const [projectCommon] = await revParse(projectPath, ['--git-common-dir'], commandRunner);
     const [worktreeGitDir, worktreeCommon] = await revParse(worktreePath, ['--git-dir', '--git-common-dir'], commandRunner);
@@ -270,8 +270,8 @@ export async function classifyWorktree(
     if (candidateCommon !== common) return { kind: 'foreign' };
     if (candidateGitDir === common) return { kind: 'main' };
     return { kind: 'linked', commonDirectory: common, gitDirectory: candidateGitDir };
-  } catch {
-    return { kind: 'unknown' };
+  } catch (cause) {
+    return { kind: 'unknown', cause };
   }
 }
 

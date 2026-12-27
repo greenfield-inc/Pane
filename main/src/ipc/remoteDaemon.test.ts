@@ -1221,6 +1221,49 @@ describe('remote daemon IPC', () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
+  it('keeps a newer local choice when a cancelled switch rolls back its queued write', async () => {
+    const ipcMain = createIpcMainStub();
+    const configManager = createQueuedConfigManagerStub();
+    registerTestRemoteDaemonHandlers(ipcMain, { configManager });
+    const select = ipcMain.handlers.get('remote-daemon:update-client-state')!;
+    for (const id of ['studio', 'build']) {
+      await ipcMain.handlers.get('remote-daemon:upsert-connection-profile')?.({}, {
+        id, label: id, baseUrl: 'http://127.0.0.1:42137', token: id, transport: 'http+sse',
+      });
+    }
+    vi.spyOn(remotePaneClientController, 'activateProfile').mockImplementation(async profile => ({
+      mode: 'remote', status: 'restoring', activeProfileId: profile.id, activeProfileLabel: profile.label, activeBaseUrl: profile.baseUrl, lastError: null,
+    }));
+    await expect(select({}, { mode: 'remote', activeProfileId: 'studio' })).resolves.toMatchObject({ success: true });
+    const release = configManager.holdWrites();
+    const writes = vi.spyOn(configManager, 'updateConfigWith');
+    const switching = select({}, { mode: 'remote', activeProfileId: 'build' });
+    await vi.waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
+    vi.spyOn(remotePaneClientController, 'takeCancelBeforeCommit').mockReturnValueOnce(true);
+    const local = select({}, { mode: 'local', activeProfileId: null });
+    await vi.waitFor(() => expect(writes).toHaveBeenCalledTimes(2));
+    release();
+    await expect(local).resolves.toMatchObject({ success: true });
+    await expect(switching).resolves.toMatchObject({ success: false, code: 'ERR_REMOTE_SWITCH_CANCELLED' });
+    expect(configManager.getConfig().remoteDaemon?.client).toMatchObject({ mode: 'local', activeProfileId: null });
+  });
+
+  it('cancels a running checklist through IPC without committing a host switch', async () => {
+    const ipcMain = createIpcMainStub();
+    const configManager = createConfigManagerStub();
+    registerTestRemoteDaemonHandlers(ipcMain, { configManager });
+    await ipcMain.handlers.get('remote-daemon:upsert-connection-profile')?.({}, {
+      id: 'build', label: 'Build', baseUrl: 'http://127.0.0.1:1', token: 'test-token', transport: 'http+sse',
+    });
+    const switching = ipcMain.handlers.get('remote-daemon:update-client-state')?.({}, { activeProfileId: 'build', mode: 'remote' });
+    const check = remotePaneClientController.getConnectionState().check!;
+    expect(check).toMatchObject({ outcome: 'running', profileId: 'build' });
+    await expect(ipcMain.handlers.get('remote-daemon:dismiss-check')?.({}, check.id)).resolves.toMatchObject({ success: true });
+    await expect(switching).resolves.toMatchObject({ success: false, code: 'ERR_REMOTE_SWITCH_CANCELLED' });
+    expect(remotePaneClientController.getConnectionState().check).toBeNull();
+    expect(configManager.getConfig().remoteDaemon?.client).toMatchObject({ mode: 'local', activeProfileId: null });
+  });
+
   it('a cancel says whether it stopped the switch, came after it committed, or found nothing (review 1781 R4-SF-1)', async () => {
     const ipcMain = createIpcMainStub();
     registerTestRemoteDaemonHandlers(ipcMain, { configManager: createConfigManagerStub() });

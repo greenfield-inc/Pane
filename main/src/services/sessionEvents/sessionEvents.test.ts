@@ -317,6 +317,16 @@ describe('SessionEvents', () => {
       expect(await texts()).toEqual(['answer: Q-4 → "Search" (by you)']);
     });
 
+    it('types the notice once an input box Pane could not see at first is there', async () => {
+      host.result = 'unsupported';
+      events.recordCardLine('boss', 'card-1', 'answer: Q-4 → "Search" (by you)');
+      await later();
+      host.result = 'delivered';
+      host.typed.length = 0;
+      await later(AGAIN_MS);
+      expect(host.typed.map(({ text }) => text)).toEqual([NOTICE]);
+    });
+
     it('ends a waiting next when the Session stops getting events, also where Pane can\'t type', async () => {
       host.result = 'unsupported';
       const waiting = events.next(SHOP, 60_000);

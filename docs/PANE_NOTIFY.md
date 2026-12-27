@@ -625,12 +625,15 @@ waiting for its tab, for up to 7 days. Reopening a card takes back a `closed:`
 line its tab hasn't got yet. An answer reaches its asker whether or not its
 call is still open: an open call returns it, and otherwise Pane types `answer:
 Q-n → <answer> (by you)` into the asking tab once, when its agent is idle at
-its prompt and in the terminal's foreground process group. A wrapper and the
-agent it started share that group, so an agent-farm worker (`node
-telemetry.mjs` running `claude`) qualifies. A shell, a nested shell, `ssh` or a
-REPL there keeps the answer owed, and the card reads "not delivered to <tab>
-yet" until it goes. Where Pane can't see what runs in the tab (Windows, WSL and
-the PTY host), or the tab closed, the answer is never typed: the card reads
+its prompt. Pane checks that the agent belongs to the terminal's foreground
+process group. A wrapper and the agent it started share that group, so an
+agent-farm worker qualifies. A shell, `ssh` or a REPL in the foreground keeps
+the answer owed. Where the foreground is unavailable (Windows, WSL and the
+PTY host), Pane looks for the identified agent's input box and checks again
+before writing. For Codex, Pane also needs a recognizable model or context
+footer. While the agent is busy or starting, the card reads
+"not delivered to <tab> yet". If the tab closed or shows a shell prompt
+instead of an agent, the card reads
 "not delivered to <tab>: <why>" with Copy answer, and `runpane inbox` lists it
 as `undelivered`. A `closed:` or `correction:` line for such a tab is dropped,
 and nothing says so: tell the agent yourself. The orchestrator passes on an
@@ -750,12 +753,27 @@ does every card of a computer too old to take comments (`takesComments`).
 **Who reads a reply**, in order:
 
 1. The asker: its open call, else its tab (a busy tab gets it when it's next
-   idle).
-2. For a worker's question an orchestrator relayed, that orchestrator's tab.
+   idle, unless a call starts to wait on the card first: that call gets it).
+2. For a worker's question an orchestrator relayed, that orchestrator: its open
+   relay call, else its tab.
 3. None: the approval reads "No agent can read replies right now. You can
-   still pick an option." The reply stays unread, and picks still answer.
+   still pick an option." The reply stays unread, and picks still answer. It
+   goes out once a reader is back.
 
-A reader that turns out gone passes the reply to the next one.
+Comments and submissions go the same way. A reader that turns out gone, or on a
+computer that is offline, passes the words to the next one. While a pick with
+words is on its way, the card stays the version the person picked on:
+`--update` with a new version is refused (`ERR_NOTIFY_ANSWERED`), and a relay
+changes nothing.
+
+| The asker | Answer (picks alone) | Comment, or Submit with words |
+| --- | --- | --- |
+| Has a call waiting | The call returns it | The call returns it; the card stays open |
+| Tab at its prompt | Typed once | Typed once; the card stays open |
+| Tab busy, or its agent stopped | Typed when it's next at its prompt | The same |
+| Tab closed | "Its tab closed", on the answered card | The relaying orchestrator, else unread |
+| On a computer that is offline | Typed when it's back | The relaying orchestrator, else unread and typed when it's back |
+| On a computer that never confirmed it | Never sent again; the card says to check the tab | The same; the card goes back to the person |
 
 For a relayed worker question that the worker reads, the orchestrator's relay
 call gets the reply as its answer. When the worker updates the card for it, Pane
