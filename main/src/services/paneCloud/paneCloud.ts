@@ -335,8 +335,9 @@ export class PaneCloud extends EventEmitter {
     const tabOf = new Map(Object.values(next).flatMap(known => known.agents.flatMap(agent => idsOf(agent).map(id => [id, agent.panelId] as const))));
     const outside = tabs.filter(tab => !sessions.some(session => belongs(session, tab)))
       .flatMap(tab => [tab.launch, tab.conversation].filter(id => id !== undefined && tabOf.has(id) && tabOf.get(id) !== tab.panelId)).filter(id => id !== undefined);
-    // A yes to a group's rule ends with the group, which another computer can bring back.
-    const agreed = this.memory.agreed?.filter(item => groups.some(group => group.id === item.group && !group.deleted));
+    // A yes to a group's rule ends with the group, which another computer can bring back, and when `rules`
+    // doesn't hold that rule: an earlier version kept none.
+    const agreed = this.memory.agreed?.filter(item => rules[item.group] !== undefined && this.memory.rules?.[item.group] === rules[item.group]);
     const memory = { ...this.memory, sessions: next, rules, ...(agreed && { agreed }), ...(outside.length > 0 && { outside: [...new Set([...this.memory.outside ?? [], ...outside])] }) };
     // Written even when empty: a missing file means Pane has forgotten.
     if (!this.kept || JSON.stringify(memory) !== JSON.stringify(this.memory)) this.saveMemory(memory);

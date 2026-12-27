@@ -71,3 +71,24 @@ it('Undo that takes a Session out of a saving group offers to delete what was sa
   await useGroupMoveStore.getState().move?.undo();
   expect(usePaneCloudStore.getState().question).toMatchObject({ kind: 'stopped', sessions: [{ id: 'queue', organization: 'acme' }] });
 });
+
+it('Undo into two saving groups asks about each in turn, and then offers to delete what stopped', async () => {
+  const [shop, ops] = useSessionGroupsStore.getState().groups;
+  useSessionGroupsStore.setState({ groups: [{ ...shop, save: { to: 'acme', at: 1 } }, { ...ops, save: { to: 'acme', at: 1 } }, { ...group('lab', 'Lab', 2), save: { to: 'globex', at: 1 } }] });
+  await moveSessionsToGroup(named('loose', 'prices', 'queue'), 'lab');
+  useOrchestrationSessionStore.setState({ sessions: ['loose', 'prices', 'queue'].map(id => ({ ...session(id, 'lab'), cloud: { organization: 'globex', state: 'saved' } })) });
+  assign.mockClear();
+  assign.mockImplementation(async (ids, groupId, yes) => groupId && !yes?.length
+    ? { success: false, data: null, error: 'asks', ask: { organization: 'acme', sessions: ids.map(id => ({ id, name: id })) } }
+    : { success: true, data: null });
+  const asked: string[][] = [];
+  const stop = usePaneCloudStore.subscribe(({ question }) => {
+    // Answered later, as a person does.
+    if (question?.kind === 'save') setTimeout(() => { if (usePaneCloudStore.getState().question === question) { asked.push(question.ask.sessions.map(one => one.id)); question.answer(true); } });
+  });
+  await useGroupMoveStore.getState().move?.undo();
+  stop();
+  assign.mockImplementation(async () => ({ success: true, data: null }));
+  expect(asked).toEqual([['prices'], ['queue']]);
+  expect(usePaneCloudStore.getState().question).toMatchObject({ kind: 'stopped', sessions: [{ id: 'loose' }, { id: 'prices' }, { id: 'queue' }] });
+});

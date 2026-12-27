@@ -540,6 +540,23 @@ describe('the person’s yes', () => {
     expect(ids()).toEqual([]);
   });
 
+  it('ends a yes to a group’s rule that an earlier version kept, so a new Session there waits too', () => {
+    const { world, start, ids } = setup();
+    world.sessions = [session('a')];
+    let cloud = start();
+    agree(cloud, { kind: 'rule', group: 'work', to: 'acme' });
+    cloud.stop();
+    // Such a version kept no `rules`.
+    const file = path.join(root, 'pane-cloud.json');
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), rules: undefined }));
+    cloud = start();
+    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['a'], yes: false });
+    world.sessions = [...world.sessions, session('new', { startedAt: later() })];
+    cloud.apply();
+    expect([ids(), cloud.state().agreed]).toEqual([[], []]);
+    expect(cloud.state().asks).toMatchObject([{ sessions: [{ id: 'new' }], fresh: true }]);
+  });
+
   it('keeps what is still to be asked about each organization apart', () => {
     const { world, groups, start } = setup();
     const other = groups.create({ name: 'Other' });

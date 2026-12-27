@@ -130,7 +130,7 @@ export function GroupCloud({ group, cloud, sessions, onClose, onLeave }: { group
         {sessions.length > 0 && <SessionList sessions={sessions} />}
         {signedIn && <p className={`mt-5 ${NOTE}`}>
           {cloud.agreed.includes(group.id) ? 'Sessions you start here are saved too. Your other computers ask before they save theirs. ' : <>
-            This was turned on on another computer, so Pane asks about each Session you start here.{' '}
+            Pane asks about each Session you start on this computer.{' '}
             <button type="button" className={`needs-full-access ${LINK}`} onClick={() => void save(to)}>Save new ones without asking</button>.{' '}
           </>}
           {here && organizations.includes(to) && <button type="button" className={LINK} onClick={seeSaved}>See what {name} sees</button>}

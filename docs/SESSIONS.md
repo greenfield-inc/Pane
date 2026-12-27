@@ -1512,8 +1512,8 @@ remembers the answer, and asks again only about Sessions not listed before. Afte
 
 A yes covers the Sessions the question listed and no others. Only the question that
 sets a group's rule also covers Sessions you start there later, for that group on
-that computer. For a rule that came from another computer, the group's page has **Save new ones
-without asking**; until you say yes to that, each new Session there asks. Every yes ends when
+that computer. For a rule that came from another computer, or once that yes ended, the group's page has
+**Save new ones without asking**; until you say yes to that, each new Session there asks. Every yes ends when
 the sign-in ends or the service's address changes. Every yes in a group ends when the group is turned
 off and on again, on any of your computers.
 Deleting what was saved ends the yes for that Session, and deleting a group ends the yes

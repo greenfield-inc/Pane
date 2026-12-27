@@ -34,17 +34,20 @@ function listed({ machineId, sessionId }: MovedSession) {
 }
 
 /**
- * Sends the moves, asking first when they start saving to Pane Cloud, and offers to delete what was
- * saved of those they stop saving. Resolves to those that went through and what to tell the person about the others.
+ * Sends the moves, asking first when they start saving to Pane Cloud, then offers to delete what was
+ * saved of those they stop saving. One after another, since only one question can be open.
+ * Resolves to those that went through and what to tell the person about the others.
  */
-async function send(sessions: readonly MovedSession[], groupId: string | null): Promise<{ moved: readonly MovedSession[]; failure: string | null }> {
-  const stops = new Map(sessions.map(one => {
+async function send(moves: ReadonlyArray<{ sessions: readonly MovedSession[]; groupId: string | null }>): Promise<{ moved: readonly MovedSession[]; failure: string | null }> {
+  const stops = new Map(moves.flatMap(({ sessions, groupId }) => sessions.map(one => {
     const session = listed(one);
-    return [one, session ? stoppedByMove([{ session, machineId: one.machineId }], groupId) : []];
-  }));
-  const result = await move(sessions, groupId);
-  offerToDelete(result.moved.flatMap(one => stops.get(one) ?? []));
-  return result;
+    return [one, session ? stoppedByMove([{ session, machineId: one.machineId }], groupId) : []] as const;
+  })));
+  const results: Array<Awaited<ReturnType<typeof move>>> = [];
+  for (const { sessions, groupId } of moves) results.push(await move(sessions, groupId));
+  const moved = results.flatMap(result => result.moved);
+  offerToDelete(moved.flatMap(one => stops.get(one) ?? []));
+  return { moved, failure: results.flatMap(result => result.failure ?? []).join(' ') || null };
 }
 
 async function move(sessions: readonly MovedSession[], groupId: string | null): Promise<{ moved: readonly MovedSession[]; failure: string | null }> {
@@ -71,7 +74,7 @@ export async function moveSessionsToGroup(sessions: readonly MovedSession[], gro
   const leaving = sessions.filter(one => from.get(one) !== groupId);
   if (leaving.length === 0) return null;
   const { hostRevision } = useOrchestrationSessionStore.getState();
-  const { moved, failure } = await send(leaving, groupId);
+  const { moved, failure } = await send([{ sessions: leaving, groupId }]);
   if (moved.length === 0) return failure;
 
   const origins = [...new Set(moved.map(one => from.get(one) ?? null))];
@@ -84,9 +87,8 @@ export async function moveSessionsToGroup(sessions: readonly MovedSession[], gro
     hostRevision: moved.some(one => one.machineId) ? null : hostRevision,
     undo: async () => {
       useGroupMoveStore.setState({ move: null });
-      const back = await Promise.all(origins.map(origin => send(moved.filter(one => (from.get(one) ?? null) === origin), origin)));
-      const failures = back.flatMap(result => result.failure ?? []);
-      if (failures.length > 0) showActionError('Could not undo the move', failures.join(' '));
+      const back = await send(origins.map(origin => ({ sessions: moved.filter(one => (from.get(one) ?? null) === origin), groupId: origin })));
+      if (back.failure) showActionError('Could not undo the move', back.failure);
     },
   } });
   return failure;

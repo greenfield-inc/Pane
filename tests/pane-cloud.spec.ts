@@ -407,7 +407,7 @@ test('a saving group says when sign-in ended, when the service can’t be reache
   await expect(cloudRow(page)).toContainText('Saved to Acme, which can’t be reached now');
   await expect(panel(page).getByRole('status')).toContainText('It keeps trying');
   await setState(page, { unreachable: undefined, agreed: [] });
-  await expect(panel(page)).toContainText('This was turned on on another computer');
+  await expect(panel(page)).toContainText('Pane asks about each Session you start on this computer.');
   await panel(page).getByRole('button', { name: 'Save new ones without asking' }).click();
   await page.getByRole('dialog', { name: 'Save Storefront’s Sessions to Acme?' }).getByRole('button', { name: 'Save to Acme' }).click();
   await expect.poll(() => calls(page)).toEqual(['rule storefront acme']);
