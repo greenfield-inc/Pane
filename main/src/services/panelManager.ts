@@ -309,11 +309,6 @@ class PanelManager {
         return;
       }
 
-      // Calculate panel lifetime for analytics
-      const createdAt = new Date(panel.metadata.createdAt);
-      const now = new Date();
-      const lifetimeSeconds = Math.floor((now.getTime() - createdAt.getTime()) / 1000);
-
       // Clean up event subscriptions
       panelEventBus.unsubscribePanel(panelId);
 
@@ -349,14 +344,6 @@ class PanelManager {
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: panel.sessionId });
       this.announcePanelsDeleted([panelId], panel);
-
-      // Track panel closure
-      if (this.analyticsManager) {
-        this.analyticsManager.track('panel_closed', {
-          panel_type: panel.type,
-          panel_lifetime_seconds: lifetimeSeconds
-        });
-      }
 
       console.log(`[PanelManager] Deleted panel ${panelId} and marked ${panel.type} as closed for session`);
     });

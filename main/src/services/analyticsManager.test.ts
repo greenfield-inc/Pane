@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnalyticsManager } from './analyticsManager';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { AnalyticsEnvironment } from '../../../shared/types/analyticsEnvironment';
@@ -62,6 +62,68 @@ describe('before the login shell has said whether DO_NOT_TRACK is set', () => {
       analytics.stopHeartbeat();
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe('events forwarded to the renderer', () => {
+  /** What reaches the renderer, which sends it to PostHog. */
+  function forwarded() {
+    const names: string[] = [];
+    const { analytics } = setup();
+    const webContents = { send: (_channel: string, event: { eventName: string }) => { names.push(event.eventName); } };
+    // SAFETY: track() reads only isDestroyed and webContents.send from the window.
+    analytics.setMainWindow({ isDestroyed: () => false, webContents } as never);
+    return { analytics, names };
+  }
+  const host = { surface: 'host_transport', role: 'host', client_kind: 'desktop', connected_client_count_bucket: '1' };
+
+  // A set DO_NOT_TRACK keeps track() from waiting for a login shell; setup() stands in for the gate itself.
+  beforeEach(() => vi.stubEnv('DO_NOT_TRACK', '0'));
+
+  it('sends every activity and activation event, however often it repeats', () => {
+    const { analytics, names } = forwarded();
+    const core = ['app_opened', 'session_created', 'terminal_panel_created', 'git_worktree_created', 'project_created'];
+    for (let i = 0; i < 3; i++) for (const name of core) analytics.track(name, { is_first_launch: false });
+
+    expect(names).toEqual([...core, ...core, ...core]);
+  });
+
+  it('sends a tab switch once per UTC day, so someone active on two days counts on both', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T23:50:00.000Z'));
+    const { analytics, names } = forwarded();
+    const switchTab = () => analytics.track('panel_switched', { from_panel_type: 'terminal', to_panel_type: 'browser' });
+    for (let i = 0; i < 50; i++) switchTab();
+    expect(names).toEqual(['panel_switched']);
+
+    vi.setSystemTime(new Date('2026-12-15T00:01:00.000Z'));
+    for (let i = 0; i < 50; i++) switchTab();
+    expect(names).toEqual(['panel_switched', 'panel_switched']);
+  });
+
+  it('sends a host\'s reconnect loop once a day, and every connect of a client', () => {
+    const { analytics, names } = forwarded();
+    for (let i = 0; i < 100; i++) {
+      analytics.track('remote_pane_client_connected', host);
+      analytics.track('remote_pane_client_disconnected', host);
+    }
+    expect(names).toEqual(['remote_pane_client_connected', 'remote_pane_client_disconnected']);
+
+    names.length = 0;
+    for (let i = 0; i < 3; i++) analytics.track('remote_pane_client_connected', { surface: 'desktop', role: 'client' });
+    expect(names).toHaveLength(3);
+  });
+
+  it('sends the day\'s tab switch once the window is there, if the first came before it', () => {
+    const { analytics } = setup();
+    const names: string[] = [];
+    analytics.track('panel_switched', { to_panel_type: 'browser' });
+    const webContents = { send: (_channel: string, event: { eventName: string }) => { names.push(event.eventName); } };
+    // SAFETY: track() reads only isDestroyed and webContents.send from the window.
+    analytics.setMainWindow({ isDestroyed: () => false, webContents } as never);
+    analytics.track('panel_switched', { to_panel_type: 'browser' });
+
+    expect(names).toEqual(['panel_switched']);
   });
 });
 

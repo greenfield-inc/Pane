@@ -50,7 +50,7 @@ function compactProperties(properties: AnalyticsProperties): CompactAnalyticsPro
 }
 
 // What PostHog fills with an address, or with the window title (the open Pane's name).
-const ADDRESS_KEY = /^(?:\$.*(?:url|host|pathname|referrer|referring_domain)|attr__href|title)$/;
+const ADDRESS_KEY = /^(?:\$.*(?:url|host|pathname|referrer|referring_domain)|title)$/;
 // Any other name or value that is a whole path, or holds a full address.
 const ADDRESS = /:\/\/|^(?:mailto:|(?:~|\.{1,2}|[a-z]:)?[\\/])/i;
 
@@ -58,9 +58,9 @@ const ADDRESS = /:\/\/|^(?:mailto:|(?:~|\.{1,2}|[a-z]:)?[\\/])/i;
 const IDENTITY_KEY = /^(?:distinct_id|alias|\$user_id|\$device_id|\$anon_distinct_id|git_user_name)$/;
 
 /**
- * The last step before the SDK sends an event. PostHog adds addresses after its own masking: a clicked link's,
- * this page's, and where the page was opened from. A link can name a private repository and a page's path the
- * person's account, and Settings › Privacy says Pane never collects repository paths.
+ * The last step before the SDK sends an event. PostHog adds addresses after its own masking: this page's, and
+ * where the page was opened from. A page's path can name the person's account, and Settings › Privacy says Pane
+ * never collects repository paths.
  */
 function removeAddresses(event: CaptureResult | null): CaptureResult | null {
   if (!event) return null;
@@ -70,13 +70,6 @@ function removeAddresses(event: CaptureResult | null): CaptureResult | null {
     JSON.stringify({ properties, $set, $set_once }),
     (key, value) => !IDENTITY_KEY.test(key) && (ADDRESS_KEY.test(key) || ADDRESS.test(key) || ADDRESS.test(value)) ? undefined : value,
   );
-  // The clicked elements come a second time as one string, the link's address inside. Write it again without.
-  if (properties.$elements_chain) {
-    const elements: Array<{ tag_name: string; nth_child: number; nth_of_type: number }> = cleaned.properties.$elements ?? [];
-    cleaned.properties.$elements_chain = elements
-      .map((element) => `${element.tag_name}:nth-child="${element.nth_child}"nth-of-type="${element.nth_of_type}"`)
-      .join(';');
-  }
   return { ...event, ...cleaned };
 }
 
@@ -163,6 +156,8 @@ async function directCapture(
   identity = currentIdentity,
   options: { processPersonProfile?: boolean; distinctId?: string } = {}
 ): Promise<void> {
+  // The SDK sends nothing from a browser a program drives (Playwright); nor does this.
+  if (navigator.webdriver) return;
   const { token, host, distinctId } = directCaptureTarget(identity);
   const eventDistinctId =
     options.distinctId
@@ -212,27 +207,17 @@ export function initPostHog(config: PostHogConfig, options: PostHogInitOptions =
       // Pane uses no feature flags. This also stops the remote-config request
       // and the /flags refresh, which send stored identity even when opted out.
       advanced_disable_flags: true,
-      // Restrict autocapture to interactive elements only — prevents capturing
-      // sensitive text content (code, prompts) from non-interactive UI areas
-      autocapture: {
-        css_selector_allowlist: [
-          'button',
-          'a',
-          '[role="button"]',
-          '[role="tab"]',
-          '[role="menuitem"]',
-          'input[type="checkbox"]',
-          'input[type="radio"]',
-          'select',
-        ],
-      },
+      // Pane sends only the events it names (docs/ANALYTICS_INVARIANTS.md#event-budget). With text and
+      // attributes masked, a click says nothing about what was clicked, and app_opened counts each launch.
+      autocapture: false,
+      capture_pageview: false,
+      capture_pageleave: false,
       mask_all_text: true,
       mask_all_element_attributes: true,
       before_send: removeAddresses,
       // Error boundaries report sanitized app exceptions through main. Never
       // capture console errors (which can contain CLI output, code or prompts).
       capture_exceptions: false,
-      capture_pageview: true,
       persistence: 'localStorage',
       opt_out_capturing_by_default: true,
     });
@@ -244,7 +229,8 @@ export function initPostHog(config: PostHogConfig, options: PostHogInitOptions =
   // SDK already initialized with same key/host — just sync opt-in state.
   if (currentEnabled !== config.enabled) {
     if (config.enabled) {
-      posthog.opt_in_capturing();
+      // The SDK would send $opt_in on every launch; analytics_opted_in records the choice.
+      posthog.opt_in_capturing({ captureEventName: false });
     } else {
       posthog.opt_out_capturing();
     }
@@ -333,8 +319,8 @@ export async function aliasInstallIdentityDirect(identity = currentIdentity): Pr
  * Capture a single event and then opt out of capturing.
  *
  * Sends the event directly via HTTP instead of toggling the SDK's global
- * opt-in state, so no other events (autocapture, pageviews, etc.) can leak
- * during the flush window.
+ * opt-in state, so no other event can leak during the flush
+ * window.
  */
 export async function captureAndOptOut(
   eventName: string,

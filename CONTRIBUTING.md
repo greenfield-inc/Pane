@@ -77,12 +77,12 @@ app:
   `daemon.endpoint.path`. Never `rm` a `/tmp/pane-daemon-*` glob: it also takes
   the installed Pane's socket, and the local `runpane` CLI and `pane` MCP
   server fail with ENOENT until Pane re-creates it (within 5 s).
-- **Analytics** are on by default in a fresh data directory. To keep a QA
-  instance quiet, write `analytics.enabled: false` to its `config.json` before
+- **Analytics** are off in an unpackaged build and wherever `CI` is set. A
+  packaged build sends them by default, also in a fresh data directory. To keep
+  a packaged QA instance quiet, write `analytics.enabled: false` to its `config.json` before
   the first launch, or launch it with `RUNPANE_TELEMETRY_DISABLED=1`; either
   stops all analytics, error reports and the heartbeat. Instances with their
-  own `PANE_DIR` or `--pane-dir`, and unpackaged builds, send no install
-  heartbeat.
+  own `PANE_DIR` or `--pane-dir` send no install heartbeat.
 - **Pane data** (`sessions.db`, `config.json`, skills): a dev (unpackaged)
   build with neither `PANE_DIR` nor `--pane-dir` uses `~/.pane_dev`, never the
   installed app's `~/.pane`, and says so at startup. `~/.pane_dev` lasts across

@@ -8403,7 +8403,8 @@ function trackRunpaneAction(
       !(status === 'success' && (metadata.timedOut || metadata.available === false))) {
     let limiter = runpaneFailureLimiters.get(analyticsManager);
     if (!limiter) {
-      limiter = new FailureLimiter();
+      // An agent's loop repeats the same failure for hours: once a day still counts the installs that hit it.
+      limiter = new FailureLimiter(24 * 60 * 60 * 1000);
       runpaneFailureLimiters.set(analyticsManager, limiter);
     }
     const details = failureDetails(cause);
