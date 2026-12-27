@@ -322,7 +322,9 @@ if (params.has('commented')) {
   } });
   Object.assign(window, { electronAPI: { machines: { read: async (machineId: string, _channel: string, [, path]: string[]) => {
     const canvas = Object.assign(document.createElement('canvas'), { width: path.endsWith('one.png') ? 101 : 102, height: 60 });
-    canvas.getContext('2d')!.fillRect(0, 0, 102, 60);
+    const drawing = canvas.getContext('2d')!;
+    drawing.fillStyle = path.endsWith('one.png') ? 'steelblue' : 'seagreen';
+    drawing.fillRect(0, 0, 102, 60);
     return { machineId, data: { kind: 'image', dataUrl: canvas.toDataURL('image/png') } };
   } } } });
 }
