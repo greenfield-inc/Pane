@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
+import { bundledAgentFarm } from './agentFarm/bundledAgentFarm';
 
 const bundleRoot = path.join(__dirname, 'paneChatBundle');
 
@@ -32,6 +33,26 @@ describe('Pane Chat skill bundle', () => {
         await expect(fs.access(path.resolve(path.dirname(file), match[1])), `${file} -> ${match[1]}`).resolves.toBeUndefined();
       }
     }
+  });
+
+  it("keeps prepare-pr's base-branch and stacked PR rules the same as the installed Agent Farm's", async () => {
+    const pane = await fs.readFile(path.join(bundleRoot, 'skills', 'prepare-pr', 'SKILL.md'), 'utf8');
+    const agentFarm = bundledAgentFarm();
+    if (!agentFarm) throw new Error('@greenfieldco/agent-farm is not installed, so the shared rules cannot be compared');
+    const greenfield = (await fs.readFile(path.join(agentFarm.root, 'plugins', 'greenfield', 'skills', 'prepare-pr', 'SKILL.md'), 'utf8')).replace(/\r\n/g, '\n');
+
+    const shared = [...pane.replace(/\r\n/g, '\n').matchAll(/<!-- greenfield-shared:start -->\n?([\s\S]*?)\n?<!-- greenfield-shared:end -->/g)].map(match => match[1]);
+    // The same four passages in Agent Farm's copy, found by their place there, so a rule added to the section also counts as drift.
+    const passages = [
+      /^3\. (.+)$/m,
+      /^8\. (.+)$/m,
+      /^11\. (Size the PR .+? vendored files\)\.)/m,
+      /^(Stacked PRs [\s\S]+?)\n\nRules:$/m,
+    ].map(passage => passage.exec(greenfield)?.[1]);
+    expect(shared).toEqual(passages);
+    // Pane's own steps stay outside the shared text.
+    expect(pane).toContain('runpane panels open --file <path> --source agent --yes');
+    expect(pane).toContain('[refactor](../refactor/SKILL.md)');
   });
 
   it('ships the orchestrator guide', async () => {

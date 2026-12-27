@@ -445,9 +445,10 @@ A stack (each pull request based on the one below) is merged bottom-up with
 **Create a merge commit**, never squash, and nothing is rebased between merges:
 
 1. Before the first merge, bring the stack up to date once: each branch must
-   contain the final head of the branch below it. If one does not, rebase the
-   stack bottom to top in one pass and let CI run on all of them at the same
-   time.
+   contain the final head of the branch below it. If one does not, merge the
+   branch below into it, bottom to top in one pass, and let CI run on all of
+   them at the same time. Never rebase or force-push a branch another pull
+   request is based on.
 2. Merge the bottom pull request with a merge commit.
 3. Point the next one at `main` (`gh pr edit <number> --base main`; branches
    are not deleted on merge here, so GitHub does not do it). Its diff now shows
