@@ -410,7 +410,30 @@ describe('OrchestrationSessionManager', () => {
       // T-110: no snapshot, and no --snapshot for the lead.
       expect(port.snapshot).not.toHaveBeenCalled();
       expect(claude.session.agentFarmSnapshot).toBeUndefined();
-      expect(JSON.stringify(fromDialog.panel.state.customState)).not.toContain('snapshot');
+      expect(fromDialog.panel.state.customState).not.toHaveProperty('launch.snapshot');
+      expect(fromDialog.panel.state.customState).not.toHaveProperty('agentFarmSnapshot');
+    }));
+
+    it.each([false, true])('opens before the snapshot and respects edits during the copy (archive: %s)', async archived => withChatTabs(async (fixture, farm) => {
+      let finish!: () => void;
+      const hold = new Promise<void>(resolve => { finish = resolve; });
+      farm.snapshot.mockImplementationOnce(async () => {
+        await hold;
+        return { path: '.agent-farm/snapshots/frozen', digest: 'frozen', plugins: {} };
+      });
+      const { session, panel } = await fixture.manager.create({ name: 'First', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' }, undefined, { backgroundSnapshot: true });
+      expect(panel.type).toBe('terminal');
+      expect(farm.snapshot).toHaveBeenCalledOnce();
+      const launch = fixture.manager.initialSnapshot(session.id);
+      const selector = { sessionId: session.id };
+      await fixture.manager.update(selector, { name: 'Renamed', archived });
+      finish();
+      if (archived) await expect(launch).rejects.toMatchObject({ code: 'ERR_SESSION_UNAVAILABLE' });
+      else expect(await launch).toBe(path.join(sessionWorkspacePath(session.id), '.agent-farm', 'snapshots', 'frozen'));
+      const saved = await fixture.manager.get(selector);
+      expect(saved.name).toBe('Renamed');
+      expect(saved.agentFarmSnapshot).toBe(archived ? undefined : '.agent-farm/snapshots/frozen');
+      expect(farm.snapshot).toHaveBeenCalledOnce();
     }));
 
     // T-110 (D-4): every Profiles-on Session gets one snapshot, and its lead starts from it.
@@ -434,7 +457,8 @@ describe('OrchestrationSessionManager', () => {
       try {
         const created = await fixture.manager.create({ name: 'No snapshot', agentProfile: 'greenfield/orchestrator' });
         expect(created.session.agentFarmSnapshot).toBeUndefined();
-        expect(JSON.stringify(created.panel.state.customState)).not.toContain('snapshot');
+        expect(created.panel.state.customState).not.toHaveProperty('launch.snapshot');
+        expect(created.panel.state.customState).not.toHaveProperty('agentFarmSnapshot');
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('disk full'));
         // Review F-2: the Session's own activity says it isn't pinned.
         expect(created.session.activity.at(-1)?.message).toContain('No Agent Farm snapshot');

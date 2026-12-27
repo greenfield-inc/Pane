@@ -97,6 +97,7 @@ function scriptedAgentLauncher(): ChatTabLauncher | undefined {
 export function getChatTabManager(): ChatTabManager {
   manager ??= new ChatTabManager({
     store,
+    initialSnapshot: id => panelManager.initialSnapshot(id),
     launcher: scriptedAgentLauncher() ?? new AgentChatLauncher({
       secrets: chatTabSecrets,
       registry: { resolve: agent => getAgentRegistry().resolve(agent) },

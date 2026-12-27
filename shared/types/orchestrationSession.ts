@@ -261,6 +261,8 @@ export interface OrchestrationSessionRecord {
    * Sessions created with Profiles off or before T-110 have none.
    */
   agentFarmSnapshot?: string;
+  /** A new Session still needs its first snapshot, even if Pane quit during creation. */
+  snapshotPending?: true;
   /** Hidden detached Pane session that owns the durable terminal conversation. */
   internalSessionId: string;
   /** Deterministic terminal panel for each supported agent. */

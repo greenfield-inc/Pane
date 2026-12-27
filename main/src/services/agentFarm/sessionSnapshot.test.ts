@@ -153,9 +153,13 @@ describe('sessionSnapshotForTab', () => {
     { id: 's3', internalSessionId: 'own-3', associations: [{ paneId: 'worker-3', panelIds: [], attachedAt: '' }], agentFarmSnapshot: '.agent-farm/snapshots/d3', archived: true },
   ];
   it('gives the Session\'s own tabs and its Panes\' tabs the Session\'s snapshot folder', () => {
-    expect(sessionSnapshotForTab(sessions, { paneId: 'own-1', orchestrationSessionId: 's1' }, folderOf)).toBe(path.join('/pane/sessions/s1', '.agent-farm', 'snapshots', 'd1'));
-    expect(sessionSnapshotForTab(sessions, { paneId: 'own-1' }, folderOf)).toBe(path.join('/pane/sessions/s1', '.agent-farm', 'snapshots', 'd1'));
-    expect(sessionSnapshotForTab(sessions, { paneId: 'worker-1' }, folderOf)).toBe(path.join('/pane/sessions/s1', '.agent-farm', 'snapshots', 'd1'));
+    expect(sessionSnapshotForTab(sessions, { paneId: 'own-1', orchestrationSessionId: 's1' }, folderOf)).toEqual({ agentFarmSnapshot: path.join('/pane/sessions/s1', '.agent-farm', 'snapshots', 'd1') });
+    expect(sessionSnapshotForTab(sessions, { paneId: 'own-1' }, folderOf)).toEqual({ agentFarmSnapshot: path.join('/pane/sessions/s1', '.agent-farm', 'snapshots', 'd1') });
+    expect(sessionSnapshotForTab(sessions, { paneId: 'worker-1' }, folderOf)).toEqual({ agentFarmSnapshot: path.join('/pane/sessions/s1', '.agent-farm', 'snapshots', 'd1') });
+  });
+  it('waits for the first snapshot in a Pane added while the Session opens', () => {
+    const pending = { ...sessions[1], snapshotPending: true as const };
+    expect(sessionSnapshotForTab([pending], { paneId: 'worker-2' }, folderOf)).toEqual({ pendingSnapshotSessionId: 's2' });
   });
   it('gives none outside a Session, for a Session without one, an archived one, or a Pane on another machine', () => {
     expect(sessionSnapshotForTab(sessions, { paneId: 'loose' }, folderOf)).toBeUndefined();
