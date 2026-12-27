@@ -117,6 +117,18 @@ const DAEMON_FILE_CHANNELS = [
   'file:resolveAbsolutePath',
 ] as const;
 
+// Resolve the nearest existing ancestor even when several folders are missing.
+async function resolveProjectPath(file: string): Promise<string> {
+  try {
+    await fs.lstat(file);
+  } catch (error) {
+    const parent = path.dirname(file);
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT') || parent === file) throw error;
+    return path.join(await resolveProjectPath(parent), path.basename(file));
+  }
+  return fs.realpath(file);
+}
+
 export function registerFileHandlers(
   ipcMain: IpcMain,
   services: AppServices,
@@ -899,7 +911,10 @@ export function registerFileHandlers(
       }
 
       const storedPath = pathResolver.join(project.path, normalizedPath);
-      const fullPath = pathResolver.toFileSystem(storedPath);
+      const fullPath = await resolveProjectPath(pathResolver.toFileSystem(storedPath));
+      if (!await pathResolver.isWithin(pathResolver.toFileSystem(project.path), fullPath)) {
+        return { success: false, error: 'File path is outside project' };
+      }
       console.log('[file:read-project] Full path:', fullPath);
 
       // Check if file exists
@@ -945,7 +960,10 @@ export function registerFileHandlers(
       }
 
       const storedPath = pathResolver.join(project.path, normalizedPath);
-      const fullPath = pathResolver.toFileSystem(storedPath);
+      const fullPath = await resolveProjectPath(pathResolver.toFileSystem(storedPath));
+      if (!await pathResolver.isWithin(pathResolver.toFileSystem(project.path), fullPath)) {
+        return { success: false, error: 'File path is outside project' };
+      }
       console.log('[file:write-project] Full path:', fullPath);
 
       // Ensure directory exists
