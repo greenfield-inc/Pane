@@ -5171,18 +5171,18 @@ export class DatabaseService {
     }));
   }
 
-  getActivePanels(): ToolPanel[] {
+  getActivePanels(type?: ToolPanelType): ToolPanel[] {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
     const rows = this.db
       .prepare(
         `
       SELECT tp.* FROM tool_panels tp
       JOIN sessions s ON tp.session_id = s.id
-      WHERE s.archived = 0 OR s.archived IS NULL
+      WHERE (s.archived = 0 OR s.archived IS NULL) ${type ? "AND tp.type = ?" : ""}
       ORDER BY tp.created_at
     `,
       )
-      .all() as ToolPanelRow[];
+      .all(...(type ? [type] : [])) as ToolPanelRow[];
 
     // SAFETY: Panel state and metadata JSON are written by the matching typed panel serializers.
     return rows.map((row) => ({

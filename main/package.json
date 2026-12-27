@@ -36,6 +36,7 @@
     "glob": "^11.0.0",
     "js-yaml": "^4.3.2",
     "smol-toml": "1.7.1",
+    "tldts": "7.6.10",
     "ws": "^8.22.0"
   },
   "devDependencies": {

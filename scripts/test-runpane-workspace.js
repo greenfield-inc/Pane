@@ -87,7 +87,7 @@ function runpane(...args) {
     timeout: 20_000,
     env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, PANE_DIR: bin, RUNPANE_TELEMETRY_DISABLED: '1' },
   });
-  return { status: result.status, output: `${result.stdout}${result.stderr}` };
+  return { status: result.status, stdout: result.stdout, output: `${result.stdout}${result.stderr}` };
 }
 
 const posixOnly = { skip: process.platform === 'win32' && 'the fake tailscale is a shell script' };
@@ -184,6 +184,15 @@ test('a missing file shaped like another machine\'s path names that machine and 
   const hinted = runpane('panes', 'create', '--from-json', 'C:\\Users\\khaza\\plan.json', '--yes');
   assert.match(hinted.output, /It looks like it is on parsa-devbox \(Windows, online\), parsa-devbox-old \(Windows, offline\)\. Read it with: runpane workspace parsa-devbox\.tail\.invalid read 'C:\\Users\\khaza\\plan\.json'/);
   assert.notEqual(hinted.status, 0);
+});
+
+test('a remote browser action leads to a Pane on that computer', () => {
+  const { error } = JSON.parse(runpane('workspace', 'parsa-devbox', 'browser', 'tabs', '--json').stdout);
+  assert.equal(error.code, 'ERR_BROWSER_LOCAL_ONLY');
+  assert.match(error.next, /runpane workspace parsa-devbox panes list --json/);
+  assert.match(error.next, /runpane workspace parsa-devbox panels create --pane/);
+  assert.match(error.next, /agents start --pane/);
+  assert.doesNotMatch(error.next, /exec -- runpane browser/);
 });
 
 test('another machine answers daemon commands, including workspace state; local-only commands stay here', posixOnly, () => {
@@ -342,10 +351,17 @@ https.request = (url, options, callback) => {
         return reply(401, { ok: false, error: { code: 'ERR_REMOTE_DAEMON_AUTH_INVALID', message: 'bad token' } });
       }
       const { channel } = JSON.parse(body);
+      if (channel === 'runpane:browser:signed-in' && JSON.parse(body).args[0].site === 'instagram.com') {
+        return reply(200, { ok: true, result: { hasCookie: true, newestCookieAgeSeconds: 17, tabIds: ['remote-tab'], extra: 'private' } });
+      }
       if (channel === 'runpane:machine:info') {
         return reply(200, { ok: true, result: { hostname: 'travel-laptop', os: 'Linux', isWsl: false, shell: '/bin/bash', homeDir: '/home/ana', wslDistros: [] } });
       }
       if (channel === 'runpane:workspaces:describe') return reply(200, { ok: true, result: { machineName: 'travel-laptop', visibility: 'owner', passwordProtected: false, machineId: 'install-7f3a2c' } });
+      if (channel === 'runpane:machine:exec' && JSON.parse(body).args[0].command === 'runpane browser tabs --json') {
+        const error = { code: 'ERR_BROWSER_NO_PANE', message: 'Outside a Pane.', next: 'Choose from laptop-pane.' };
+        return reply(200, { ok: true, result: { os: 'Linux', shell: 'bash', cwd: '/', exitCode: 1, signal: null, timedOut: false, stdout: JSON.stringify({ ok: false, error }), stderr: error.message } });
+      }
       if (channel === 'runpane:machine:exec') return reply(200, { ok: true, result: { os: 'Linux', shell: 'bash', cwd: '/', exitCode: 0, signal: null, timedOut: false, stdout: 'ran on the laptop\n', stderr: '' } });
       if (channel === 'runpane:machine:read') return reply(200, { ok: true, result: { path: '/home/ana/notes.md', encoding: 'utf8', content: 'from the laptop\n', bytes: 16 } });
       return reply(404, { ok: false, error: { code: 'ERR_UNKNOWN_CHANNEL', message: 'unknown channel' } });
@@ -364,6 +380,8 @@ https.request = (url, options, callback) => {
   // With the byte order mark Windows PowerShell writes.
   if (closed || listed.profiles) fs.writeFileSync(path.join(home, 'config.json'), `\uFEFF${JSON.stringify({ remoteDaemon: { client: listed } })}`);
   const pane = closed ? { close: async () => {} } : await fakeLocalPane(home, (channel) => {
+    if (channel === 'runpane:browser:signed-in' && listed.failureHere) return listed.failureHere;
+    if (channel === 'runpane:browser:signed-in') return { hasCookie: false, newestCookieAgeSeconds: null, tabIds: [] };
     if (channel === 'computers:list') return listed.computers ?? listed.failure ?? UNKNOWN_CHANNEL;
     if (channel === 'relay:linked-computers') return listed.linkedComputers ?? UNKNOWN_CHANNEL;
     if (channel === 'relay:status') return relay ?? UNKNOWN_CHANNEL;
@@ -398,6 +416,66 @@ const relayRoute = (baseUrl, fingerprint) => ({
 });
 /** Travel Laptop as Pane saves it (shared/types/remoteComputers.ts), reached only through the relay. */
 const travelLaptop = (routes) => ({ id: 'relay-k3x9linked0000aa', label: 'Travel Laptop', machineId: 'install-7f3a2c', os: 'Linux', routes });
+
+test('checks each browser on its own machine and returns only sign-in hints', async () => {
+  await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) }, async (run) => {
+    const result = await run('browser', 'signed-in', '--site', 'instagram.com', '--all-machines', '--json');
+    assert.equal(result.status, 0, result.output);
+    const { machines, note, next } = JSON.parse(result.output);
+    assert.equal(machines.length, 2);
+    const { machine, ...local } = machines[0];
+    assert.ok(machine);
+    assert.deepEqual(local, { hasCookie: false, newestCookieAgeSeconds: null, tabIds: [] });
+    assert.deepEqual(machines[1], { machine: 'travel-laptop', hasCookie: true, newestCookieAgeSeconds: 17, tabIds: ['remote-tab'] });
+    assert.match(note, /hint.*proof/);
+    assert.match(next, /runpane workspace travel-laptop panes list/);
+    assert.doesNotMatch(result.output, /private/);
+
+    const throughShell = await run('workspace', 'travel-laptop', 'exec', '--json', '--', 'runpane', 'browser', 'tabs', '--json');
+    const failure = JSON.parse(JSON.parse(throughShell.output).stdout).error;
+    assert.ok(failure.next.includes(os.hostname()));
+    assert.match(failure.next, /runpane workspace travel-laptop panes list.*laptop-pane/);
+  });
+});
+
+test('keeps the site off excluded computers and reports a partial or failed check', async () => {
+  const computers = ({ laptop, keys }) => {
+    const route = relayRoute(laptop, keys.laptop);
+    return {
+      computers: [
+        travelLaptop([route]),
+        { ...travelLaptop([route]), id: 'other', label: 'Other', mineOverride: false },
+        { ...travelLaptop([{ ...route, token: 'pane_read_token' }]), id: 'watch', label: 'Watch' },
+        { ...travelLaptop([route, { ...route, token: 'pane_read_token' }]), id: 'mixed', label: 'Mixed' },
+      ],
+      failureHere: { error: { code: 'ERR_BROWSER_TOOLS_OFF', message: 'Disabled' } },
+    };
+  };
+  await withComputer({ computers }, async (run, requests) => {
+    const partial = await run('browser', 'signed-in', '--site', 'instagram.com', '--all-machines', '--json');
+    const { machines } = JSON.parse(partial.output);
+    assert.match(machines[0].error, /ERR_BROWSER_TOOLS_OFF/);
+    assert.equal(machines[1].hasCookie, true);
+    assert.equal(requests.filter(request => request.channel === 'runpane:browser:signed-in').length, 1);
+    const failed = await run('browser', 'signed-in', '--site', 'example.com', '--all-machines', '--json');
+    assert.equal(failed.status, 1);
+    assert.match(failed.output, /ERR_BROWSER_CHECK_FAILED/);
+    assert.doesNotMatch(failed.output, /View live/);
+  });
+});
+
+test('a teammate refusal stops discovery before a peer receives the site', async () => {
+  const computers = ({ laptop, keys }) => ({
+    computers: [travelLaptop([relayRoute(laptop, keys.laptop)])],
+    failureHere: { error: { code: 'ERR_BROWSER_OWNER_REQUIRED', message: 'Owner only' } },
+  });
+  await withComputer({ computers }, async (run, requests) => {
+    const denied = await run('browser', 'signed-in', '--site', 'instagram.com', '--all-machines', '--json');
+    assert.equal(denied.status, 1);
+    assert.match(denied.output, /ERR_BROWSER_OWNER_REQUIRED/);
+    assert.deepEqual(requests, []);
+  });
+});
 
 test('a computer saved in Pane answers by name with its route\'s token when Tailscale is off', posixOnly, async () => {
   await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) }, async (run, requests) => {

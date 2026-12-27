@@ -9,6 +9,7 @@ import {
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import { RunpaneError } from './errors';
 import { isTodoCommand, todosDisabledError, todosOn, withoutTodoLines } from './todosFeature';
+import { browserWorkspaceNext, SIGN_IN_CHECK } from './workspace';
 import { BROWSER_BOOLEAN_FLAGS, BROWSER_VALUE_FLAGS, setBrowserFlag, type BrowserRequest } from './browser';
 
 export type { ArtifactFormat, InstallTarget, RunpaneAgent, RunpaneCommand };
@@ -371,7 +372,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--decision', ['inbox ack']],
   ['--reason', ['secrets request', 'secrets lease', 'todos drop']],
   ['--id', ['secrets lease end']],
-  ['--site', ['secrets set']],
+  ['--site', ['secrets set', 'browser signed-in']],
   ['--platform', ['devices open', 'devices screenshot', 'devices act', 'devices run', 'devices close']],
   ['--device', ['devices open']],
   ['--wait-ms', ['devices run']],
@@ -896,6 +897,8 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
       throw new RunpaneError(
         'ERR_RUNPANE_INVALID_ARGUMENT',
         `runpane ${parsed.command} does not take --machine. Nothing was changed.`,
+        parsed.command === 'browser signed-in' ? SIGN_IN_CHECK
+          : parsed.command.startsWith('browser ') ? browserWorkspaceNext('<machine>') :
         `To use another computer, name it after workspace: runpane workspace <machine> ${ownForm ? parsed.command.slice('workspace '.length) : parsed.command}.`
           + (ownForm ? '' : ` A command that runs only on its own computer goes through exec: runpane workspace <machine> exec -- runpane ${parsed.command}.`),
       );

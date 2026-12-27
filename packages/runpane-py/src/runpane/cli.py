@@ -2125,6 +2125,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "devices usage": lambda parsed, context: run_unsupported_contract(parsed, context),
     "devices free": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser open": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "browser signed-in": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser tabs": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser close": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser snapshot": lambda parsed, context: run_unsupported_contract(parsed, context),
