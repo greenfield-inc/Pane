@@ -106,6 +106,8 @@ The patch, in both `lib/` bundles:
    for pixel reports, the pixel coordinates before encoding.
 
 `frontend/src/components/terminal/xtermLayoutKeys.test.ts` covers 3 and 4.
+`tests/remote-pwa-view-state.spec.ts` checks the position before clamping
+by sending wheel events to the browser terminal.
 
 When bumping `@xterm/xterm`, first check whether upstream fixed each:
 `SortedList.delete` (or `DecorationService`'s dispose path),

@@ -419,7 +419,9 @@ test('the terminal ignores invalid positions and still reports desktop clicks, s
   });
   await screen.click({ position: { x: 2, y: 2 } });
   await page.keyboard.press('x');
-  await expect.poll(() => writes.join('')).toBe('\x1b[<64;1;1M\x1b[<0;1;1M\x1b[<0;1;1mx');
+  // On keypress, 229 is the printable character å.
+  await page.locator('.xterm:visible textarea').dispatchEvent('keypress', { key: 'å', keyCode: 229, charCode: 229 });
+  await expect.poll(() => writes.join('')).toBe('\x1b[<64;1;1M\x1b[<0;1;1M\x1b[<0;1;1mxå');
 });
 
 test.describe('phone terminal', () => {
@@ -439,8 +441,10 @@ test.describe('phone terminal', () => {
     await input.dispatchEvent('keydown', key);
     await cdp.send('Input.imeSetComposition', { text: 'hel', selectionStart: 3, selectionEnd: 3 });
     await input.dispatchEvent('keyup', key);
-    await input.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, isComposing: true });
+    const enter = { key: 'Enter', code: 'Enter', keyCode: 13 };
+    await input.dispatchEvent('keydown', { ...enter, isComposing: true });
     await cdp.send('Input.insertText', { text: 'hello' });
+    await input.dispatchEvent('keyup', enter);
     await expect.poll(() => writes.join('')).toBe('hello');
 
     // The same keyboard can insert punctuation without a composition.
@@ -451,6 +455,8 @@ test.describe('phone terminal', () => {
       element.dispatchEvent(new KeyboardEvent('keyup', init));
     }, key);
     await expect.poll(() => writes.join('')).toBe('hello!');
+    await input.press('Enter');
+    await expect.poll(() => writes.join('')).toBe('hello!\x1b[13;28;13;1;0;1_\x1b[13;28;13;0;0;1_');
   });
 
   test('the input bar keeps an IME Enter in the draft until Send', async ({ page }) => {
