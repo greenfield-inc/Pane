@@ -117,8 +117,11 @@ export class PaneCloud extends EventEmitter {
       return;
     }
     if (this.active) {
-      // Tabs may have come and gone while it was off.
-      if (!first) this.memory = { ...this.memory, sessions: Object.fromEntries(Object.entries(this.memory.sessions).map(([id, known]) => [id, { ...known, earlier: true as const }])) };
+      // Panes and tabs may have come and gone while it was off, so every yes from before ends.
+      if (!first) {
+        this.memory = { ...this.memory, agreed: [], sessions: Object.fromEntries(Object.entries(this.memory.sessions).map(([id, known]) => [id, { ...known, earlier: true as const, answer: undefined }])) };
+        this.kept = false;
+      }
       this.startedAt = Date.now();
       this.deps.groups.on('changed', this.now);
       this.timer = setInterval(() => { void this.look(); }, LOOK_MS);
@@ -181,7 +184,8 @@ export class PaneCloud extends EventEmitter {
     const first = waiting.find(item => item.fresh) ?? waiting[0];
     if (!first) return undefined;
     const { organization, fresh } = first;
-    return { organization, sessions: waiting.filter(item => item.organization === organization && item.fresh === fresh).map(({ id, name }) => ({ id, name })), fresh };
+    const out = this.deps.sessions().flatMap(session => leftOut(session, this.decision(session), organization));
+    return { organization, sessions: waiting.filter(item => item.organization === organization && item.fresh === fresh).map(({ id, name }) => ({ id, name })), ...(out.length > 0 && { out }), fresh };
   }
 
   /** `yes`: the questions the person said yes to. Returns the ids of the Sessions it stopped saving. */
@@ -291,10 +295,7 @@ export class PaneCloud extends EventEmitter {
       const was = before.get(session.id);
       return to && to !== (was && willSave(decide(was, this.deps.groups.all(), this.memory))) ? [{ id: session.id, name: askedName(session), to }] : [];
     });
-    const out = sessions.filter(session => rule && session.groupId === rule.group && !starting.some(({ id }) => id === session.id)).flatMap(session => {
-      const decision = decided(session);
-      return 'reason' in decision && !decision.held ? [{ name: askedName(session), reason: decision.reason }] : [];
-    });
+    const out = sessions.filter(session => rule && session.groupId === rule.group && !starting.some(({ id }) => id === session.id)).flatMap(session => leftOut(session, decided(session), rule?.to));
     for (const organization of new Set([...rule ? [rule.to] : [], ...starting.map(session => session.to)])) {
       const asked = starting.filter(session => session.to === organization).map(({ id, name }) => ({ id, name }));
       const said = yes.some(item => item.organization === organization && sameSessions(item.sessions.map(session => session.id), asked.map(session => session.id)));
@@ -348,7 +349,9 @@ export class PaneCloud extends EventEmitter {
     const tabOf = new Map(Object.values(next).flatMap(known => known.agents.flatMap(agent => idsOf(agent).map(id => [id, agent.panelId] as const))));
     const outside = tabs.filter(tab => !sessions.some(session => belongs(session, tab)))
       .flatMap(tab => [tab.launch, tab.conversation].filter(id => id !== undefined && tabOf.has(id) && tabOf.get(id) !== tab.panelId)).filter(id => id !== undefined);
-    const memory = { ...this.memory, sessions: next, ...(outside.length > 0 && { outside: [...new Set([...this.memory.outside ?? [], ...outside])] }) };
+    // A yes to a group's rule ends with the group, which another computer can bring back.
+    const agreed = this.memory.agreed?.filter(item => groups.some(group => group.id === item.group && !group.deleted));
+    const memory = { ...this.memory, sessions: next, ...(agreed && { agreed }), ...(outside.length > 0 && { outside: [...new Set([...this.memory.outside ?? [], ...outside])] }) };
     // Written even when empty: a missing file means Pane has forgotten.
     if (!this.kept || JSON.stringify(memory) !== JSON.stringify(this.memory)) this.saveMemory(memory);
   }
@@ -501,6 +504,8 @@ export class PaneCloud extends EventEmitter {
   }
 
   private saveMemory(memory: CloudMemory): void {
+    // What can't be read may still say what is never saved, so it is never written over.
+    if (this.broken) { this.memory = memory; return; }
     writeWhole(this.memoryFile, `${JSON.stringify(memory, null, 2)}\n`);
     this.kept = true;
     this.memory = memory;
@@ -557,7 +562,7 @@ export class PaneCloud extends EventEmitter {
     const names = [...heard, ...known.filter(({ key }) => !heard.some(organization => organization.key === key))];
     if (JSON.stringify([account, names]) === JSON.stringify([this.account, known])) return;
     const memory = { ...this.memory, account, names };
-    if (this.broken) this.memory = memory; else this.saveMemory(memory);
+    this.saveMemory(memory);
     this.apply();
     this.emit('changed', []);
   }
@@ -677,6 +682,11 @@ export interface Starting { id: string; to: string }
 const sameSessions = (first: readonly string[], second: readonly string[]): boolean => [...first].sort().join() === [...second].sort().join();
 
 const askedName = (session: CloudSession): string => session.archived ? `${session.name} (archived)` : session.name;
+
+/** For the question: a Session the rule saves to `organization` that stays out whatever the person answers. */
+function leftOut(session: CloudSession, decision: Decision, organization: string | undefined): NonNullable<PaneCloudAsk['out']> {
+  return 'reason' in decision && decision.organization === organization && !decision.held && !decision.ask ? [{ name: askedName(session), reason: decision.reason }] : [];
+}
 
 /** Where a Session goes once the person says yes and other computers answered. */
 function willSave(decision: Decision): string | undefined {

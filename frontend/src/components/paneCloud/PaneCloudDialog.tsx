@@ -32,13 +32,16 @@ function SaveQuestion({ question: { ask, what, answer } }: { question: Of<'save'
   const to = useOrganizationName()(ask.organization);
   const names = ask.sessions.map(session => session.name);
   const out = ask.out ?? [];
+  const them = names.length === 1 && what.is !== 'rule' ? 'it' : 'them';
   const title = what.is === 'rule' ? `Save ${what.group}’s Sessions to ${to}?` : `Save ${which(names)} to ${to}?`;
   return (
     <Modal isOpen onClose={() => answer(false)} className="max-w-[460px] p-6" showCloseButton={false} ariaLabel={title} initialFocusRef={cancel}>
       <h2 aria-hidden="true" className="text-[16px] font-semibold text-text-primary">{title}</h2>
       <p className={TEXT}>
-        Everyone in {to}, now or later, will be able to read {names.length === 1 && what.is !== 'rule' ? 'it' : 'them'}: the conversations, the workers’ too, and the files.
-        {names.length > 0 && ' Everything said before is included.'} An older conversation resumed there is saved from its start.
+        Everyone in {to}, now or later, will be able to read {them}: the conversations, the workers’ too, the files, and Agent Farm’s record of each launch, which names this computer, your user name and folders. Agents in Sessions saved to {to} can search {them} too.
+      </p>
+      <p className={TEXT}>
+        {names.length > 0 && 'Everything said before is included. '}An older conversation resumed there is saved from its start.
       </p>
       {names.length === 1 && what.is === 'rule' && <p className={TEXT}>This starts with “{names[0]}”.</p>}
       {names.length > 1 && <p className={TEXT}>These start being saved{names.some(name => name.endsWith(' (archived)')) ? ', archived ones once restored' : ' now'}:</p>}

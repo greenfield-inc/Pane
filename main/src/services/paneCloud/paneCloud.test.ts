@@ -237,6 +237,31 @@ describe('what is saved', () => {
     expect(cloud.neverSaves(shop)).toBe(true);
     expect(readFileSync(path.join(root, 'pane-cloud.json'), 'utf8')).toBe('{"version":1,');
   });
+
+  it('never writes over what it remembers while that cannot be read, also after a delete', async () => {
+    const { world, start } = setup({ registry: await serve(() => ({ status: 200, body: me() })) });
+    writeFileSync(path.join(root, 'pane-cloud.json'), '{"version":1,');
+    world.sessions = [session('a')];
+    const cloud = start();
+    await cloud.readAccount();
+    expect(await cloud.deleteSaved(['a'], 'acme')).toEqual([]);
+    await cloud.signOut();
+    expect(readFileSync(path.join(root, 'pane-cloud.json'), 'utf8')).toBe('{"version":1,');
+  });
+
+  it('never saves a Session that had a Pane in a marked project before Pane Cloud was on, and the question says so', () => {
+    const { world, groups, start, ids } = setup();
+    world.sessions = [session('a', { past: [clinic] }), session('b')];
+    const cloud = start();
+    cloud.change({ kind: 'project', projectId: clinic.id, never: true });
+    const out = [{ name: 'Session a', reason: 'it had a Pane in Clinic, which is never saved to Pane Cloud' }];
+    expect(refusal(() => cloud.change({ kind: 'rule', group: 'work', to: 'acme' }))).toMatchObject({ ask: { sessions: [{ id: 'b' }], out } });
+    // The question about a rule from another computer says it too.
+    groups.setSaveRule('work', 'acme');
+    expect(cloud.state().ask).toMatchObject({ sessions: [{ id: 'b' }], out, fresh: true });
+    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['b'], yes: true });
+    expect(ids()).toEqual(['b']);
+  });
 });
 
 describe('says so first', () => {
@@ -482,20 +507,55 @@ describe('the person’s yes', () => {
     expect(ids()).toEqual(['a']);
   });
 
-  it('asks again about Sessions made while the switch was off, and after signing out', async () => {
+  it('ends every yes when the switch goes on again, also after a restart, and when signing out', async () => {
     const { world, start, ids } = setup();
     world.sessions = [session('a')];
-    const cloud = start();
+    let cloud = start();
     agree(cloud, { kind: 'rule', group: 'work', to: 'acme' });
     world.on = false;
     cloud.sync();
-    world.sessions = [session('a'), session('while-off', { startedAt: later() })];
-    await new Promise(resolve => { setTimeout(resolve, 1_050); });
     world.on = true;
     cloud.sync();
-    expect(ids()).toEqual(['a']);
-    await cloud.signOut();
+    cloud.stop();
+    // Nothing else changed, and the yes is gone from the file too.
+    cloud = start();
     expect(ids()).toEqual([]);
+    cloud.change({ kind: 'answer', organization: 'acme', sessions: ['a'], yes: true });
+    expect(ids()).toEqual(['a']);
+    world.on = false;
+    cloud.sync();
+    // What came and went meanwhile is in its activity.
+    world.sessions = [session('a'), session('chart', { past: [clinic] }), session('while-off')];
+    world.on = true;
+    cloud.sync();
+    expect(ids()).toEqual([]);
+    expect(cloud.state().ask).toMatchObject({ sessions: [{ id: 'a' }, { id: 'chart' }, { id: 'while-off' }], fresh: true });
+    cloud.stop();
+    const again = start();
+    world.sessions = [...world.sessions, session('new', { startedAt: later() })];
+    again.apply();
+    // Nor does the yes to the group's rule count for one started now.
+    expect(ids()).toEqual([]);
+    again.change({ kind: 'answer', organization: 'acme', sessions: ['a', 'chart', 'while-off', 'new'], yes: true });
+    expect(ids()).toHaveLength(4);
+    await again.signOut();
+    expect(ids()).toEqual([]);
+  });
+
+  it('ends with the group: one deleted here that another computer brings back sends nothing before a new yes', () => {
+    const { world, groups, start, ids } = setup();
+    world.sessions = [session('a')];
+    const cloud = start();
+    agree(cloud, { kind: 'rule', group: 'work', to: 'acme' });
+    const elsewhere = { ...groups.get('work'), name: 'Work renamed', updatedAt: Date.now() + 60_000 };
+    groups.delete('work');
+    expect(ids()).toEqual([]);
+    groups.apply([elsewhere]);
+    expect(groups.get('work').save?.to).toBe('acme');
+    world.sessions = [...world.sessions, session('new', { startedAt: later() })];
+    cloud.apply();
+    expect(ids()).toEqual([]);
+    expect(cloud.state().ask?.sessions.map(({ id }) => id)).toEqual(['a', 'new']);
   });
 
   it('counts archived Sessions in the question, and restoring one never starts saving it', () => {

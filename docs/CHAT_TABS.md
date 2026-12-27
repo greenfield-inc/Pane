@@ -943,7 +943,9 @@ without a caller's state, an unreadable `config.json` counts as telemetry off. T
 shows, so turning it off holds even if writing `settings.json` failed; Pane retries
 that write at the next settings change and the next start. While the switch is
 on, a repository's settings can still turn telemetry off or name another folder;
-the files stay local (an accepted exception, D-T63-1). An
+the files stay local (an accepted exception, D-T63-1). A launch in a Session saved to
+Pane Cloud is always recorded, over the switch and the variable below, and its record is sent
+with the Session ([SESSIONS.md](SESSIONS.md#pane-cloud-experimental)). An
 `AGENT_FARM_TELEMETRY` already in the environment overrides the switch either way,
 and Settings says to remove it there to let the switch decide. Agent Farm still keeps
 small state of its own (workspace trust, launch records, MCP logins) under

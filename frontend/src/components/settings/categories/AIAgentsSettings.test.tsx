@@ -36,6 +36,10 @@ describe('Save Agent Farm telemetry on this computer', () => {
     }
   });
 
+  it('says that Sessions saved to Pane Cloud are the exception to never sent', () => {
+    expect(render({ sessionProfilesEnabled: true })).toContain('never sent anywhere, except from Sessions saved to Pane Cloud');
+  });
+
   it('is off by default and says an AGENT_FARM_TELEMETRY variable overrides it, and how to stop that (review F-4)', () => {
     const page = render({ sessionProfilesEnabled: true });
     expect(page).toContain('Save Agent Farm telemetry on this computer');

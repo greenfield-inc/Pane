@@ -330,6 +330,8 @@ test('the question says who can read it, now or later, and which Session stays o
   await page.getByRole('menuitem', { name: /Saved to Acme/ }).or(page.getByRole('menuitemradio', { name: /Saved to Acme/ })).click();
   const dialog = page.getByRole('dialog', { name: 'Save Personal’s Sessions to Acme?' });
   await expect(dialog).toContainText('Everyone in Acme, now or later, will be able to read them');
+  await expect(dialog).toContainText('Agent Farm’s record of each launch, which names this computer, your user name and folders');
+  await expect(dialog).toContainText('Agents in Sessions saved to Acme can search them too.');
   await expect(dialog).toContainText('This starts with “Holiday card photos”.');
   await expect(dialog).toContainText('“Plan the trip” stays out: it has a Pane in Clinic, which is never saved to Pane Cloud.');
 });

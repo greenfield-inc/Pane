@@ -51,6 +51,8 @@ export interface CloudSession {
   promoted?: boolean;
   wsl: boolean;
   panes: CloudPane[];
+  /** Projects of Panes it had before, as far as its activity still says. */
+  past?: RememberedProject[];
 }
 
 interface RememberedAgent {
@@ -171,7 +173,7 @@ export function remember(before: RememberedSession | undefined, session: CloudSe
     if (old) agents[index] = next; else agents.push(next);
   }
   const projects = [...known.projects];
-  for (const { project } of session.panes) if (project && !projects.some(item => item.id === project.id && item.path === project.path)) projects.push(project);
+  for (const project of [...session.panes.flatMap(pane => pane.project ?? []), ...session.past ?? []]) if (!projects.some(item => item.id === project.id && item.path === project.path)) projects.push(project);
   return { ...known, agents, projects, ...(left.length > 0 && { left: [...new Set([...known.left ?? [], ...left])] }) };
 }
 
@@ -190,8 +192,10 @@ export const cloudId = (sessionId: string): string => sessionId.replace(/^_+|_+$
 /** Why a Session is never saved, whatever its group says. */
 export function neverReason(session: CloudSession, memory: CloudMemory): string | undefined {
   const known = memory.sessions[session.id] ?? emptySession();
-  const never = [...session.panes.flatMap(pane => pane.project ?? []), ...known.projects].find(project => isNever(memory, project));
-  if (never) return `it has a Pane in ${never.name}, which is never saved to Pane Cloud`;
+  const find = (projects: readonly RememberedProject[]) => projects.find(project => isNever(memory, project));
+  const now = find(session.panes.flatMap(pane => pane.project ?? []));
+  const never = now ?? find([...known.projects, ...session.past ?? []]);
+  if (never) return `it ${now ? 'has' : 'had'} a Pane in ${never.name}, which is never saved to Pane Cloud`;
   if (Object.values(known.remote).includes(true)) return 'it has a Pane on another computer in a project that is never saved to Pane Cloud';
   return session.arrival?.may === 'never' ? 'on the computer it came from it had a Pane in a project that is never saved to Pane Cloud' : undefined;
 }
