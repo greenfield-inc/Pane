@@ -10,9 +10,9 @@ import { prepareSessionWorkspace, sessionInstructionsNow, sessionWorkspacePath, 
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
-import fs from 'fs/promises';
 import path from 'path';
 import { withLock } from '../utils/mutex';
+import { currentBranch } from './gitPlumbingCommands';
 import { mapWithConcurrency } from '../utils/concurrency';
 import { getAppDirectory } from '../utils/appDirectory';
 import { panelManager } from './panelManager';
@@ -279,14 +279,14 @@ export class OrchestrationSessionManager extends EventEmitter {
   async select(selector: OrchestrationSessionSelector, options?: OrchestrationSessionListOptions): Promise<OrchestrationSessionListResult<OrchestrationSessionSummary>> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const session = this.findSession(this.store.read(), selector);
+      const session = this.findSession(this.store.look(), selector);
       if (session.archived === true) {
         throw new Error(`Session ${session.name} is archived; restore it before selecting it`);
       }
       // Opening a Session views its chat Pane, which is when the Session counts as last opened, and reads it.
       this.noteVisit(session.internalSessionId, this.sessionManager.getSession(session.internalSessionId)?.lastViewedAt, Date.now());
       this.sessionManager.markSessionAsViewed(session.internalSessionId);
-      const data = this.store.read();
+      const data = this.store.look();
       const viewed = viewedReadState(session.readState);
       const opened = viewed ? replaceSession(data, { ...session, readState: viewed }) : data;
       const next: OrchestrationSessionStoreData = { ...opened, selectedSessionId: session.id };
@@ -593,14 +593,14 @@ export class OrchestrationSessionManager extends EventEmitter {
   async get(selector: OrchestrationSessionSelector): Promise<OrchestrationSessionRecord> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      return this.withComputed(clone(this.findSession(this.store.read(), selector)));
+      return this.withComputed(clone(this.findSession(this.store.look(), selector)));
     });
   }
 
   async getView(selector: OrchestrationSessionSelector): Promise<OrchestrationSessionView<Session>> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const record = this.findSession(this.store.read(), selector);
+      const record = clone(this.findSession(this.store.look(), selector));
       if (record.archived === true) {
         throw new Error(`Session ${record.name} is archived; restore it before opening it`);
       }
@@ -639,7 +639,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   async peekView(selector: OrchestrationSessionSelector): Promise<OrchestrationSessionView<Session> | null> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const record = this.findSession(this.store.read(), selector);
+      const record = this.findSession(this.store.look(), selector);
       if (record.archived === true) {
         throw new Error(`Session ${record.name} is archived; restore it before opening it`);
       }
@@ -2998,17 +2998,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   private async readCurrentBranch(pane: Session): Promise<string | undefined> {
     const context = this.sessionManager.getProjectContext(pane.id);
     if (!context || !pane.worktreePath) return undefined;
-    if (!context.commandRunner.wslContext) {
-      const fastBranch = await readBranchFromGitHead(pane.worktreePath);
-      if (fastBranch) return fastBranch;
-    }
-    try {
-      const result = await context.commandRunner.execAsync('git branch --show-current', pane.worktreePath, { silent: true });
-      const branch = result.stdout.trim();
-      return branch || undefined;
-    } catch {
-      return undefined;
-    }
+    return await currentBranch(pane.worktreePath, context.commandRunner).catch(() => '') || undefined;
   }
 
   private findSession(data: OrchestrationSessionStoreData, selector: OrchestrationSessionSelector): OrchestrationSessionRecord {
@@ -3432,36 +3422,4 @@ function onceTriggerNow(message: string, setAt: string): SessionTrigger {
 
 function triggerGone(name: string): PaneError {
   return new PaneError('ERR_TRIGGER_GONE', `Session ${name} has no such trigger any more. Nothing was changed.`, 'Check its triggers with `runpane sessions get`, or in Pane.');
-}
-
-/**
- * Fast-path reading the checked-out branch directly from `<worktreePath>/.git/HEAD`
- * (or the linked worktree's `gitdir:` target). Returns undefined on detached HEAD,
- * reftable (`.invalid`), or any read error so callers fall back to `git branch --show-current`.
- */
-async function readBranchFromGitHead(worktreePath: string): Promise<string | undefined> {
-  const dotGitPath = path.join(worktreePath, '.git');
-  let headPath: string;
-  try {
-    const pointer = (await fs.readFile(dotGitPath, 'utf8')).trim();
-    if (!pointer.startsWith('gitdir:')) return undefined;
-    const gitDir = pointer.slice('gitdir:'.length).trim();
-    if (!gitDir) return undefined;
-    headPath = path.resolve(worktreePath, gitDir, 'HEAD');
-  } catch (error) {
-    // SAFETY: Node filesystem errors carry the optional errno code.
-    const code = (error as NodeJS.ErrnoException)?.code;
-    if (code !== 'EISDIR' && code !== 'EPERM') return undefined;
-    headPath = path.join(dotGitPath, 'HEAD');
-  }
-
-  try {
-    const head = (await fs.readFile(headPath, 'utf8')).trim();
-    if (!head.startsWith('ref: refs/heads/')) return undefined;
-    const branch = head.slice('ref: refs/heads/'.length).trim();
-    if (!branch || branch === '.invalid') return undefined;
-    return branch;
-  } catch {
-    return undefined;
-  }
 }

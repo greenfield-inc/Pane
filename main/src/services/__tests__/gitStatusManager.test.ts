@@ -631,10 +631,9 @@ describe('GitStatusManager', () => {
         .mockResolvedValue({ state: 'clean', lastChecked: new Date().toISOString() });
 
       gitStatusManager.handleVisibilityChange(false);
-      await new Promise(resolve => setImmediate(resolve));
 
+      await vi.waitFor(() => expect(refreshSpy).toHaveBeenCalledWith('test-session', false));
       expect(privates.prCache.has(`${mockProject.path}:feature-branch`)).toBe(false);
-      expect(refreshSpy).toHaveBeenCalledWith('test-session', false);
     });
 
     it('uses the checked-out git branch when enriching PR data', async () => {

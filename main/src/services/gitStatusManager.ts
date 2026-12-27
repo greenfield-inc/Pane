@@ -10,7 +10,7 @@ import type { CommandRunner } from '../utils/commandRunner';
 import type { DatabaseService } from '../database/database';
 import { GitStatusLogger } from './gitStatusLogger';
 import { GitFileWatcher } from './gitFileWatcher';
-import { fastCheckWorkingDirectory, fastGetAheadBehind, fastGetDiffStats } from './gitPlumbingCommands';
+import { currentBranch, fastCheckWorkingDirectory, fastGetAheadBehind, fastGetDiffStats } from './gitPlumbingCommands';
 import { lastBaseFetchedAt, recordFetchHead } from './worktreeBaseRefresh';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { BRANCH_PR_LIST_LIMIT, selectBranchPullRequest } from './branchPullRequest';
@@ -798,7 +798,7 @@ export class GitStatusManager extends EventEmitter {
 
   private async getCurrentBranchName(worktreePath: string, commandRunner: CommandRunner): Promise<string | null> {
     try {
-      const branchName = (await commandRunner.execFile('git', ['branch', '--show-current'], worktreePath, { silent: true })).stdout.trim();
+      const branchName = await currentBranch(worktreePath, commandRunner);
       if (branchName) return branchName;
     } catch {
       // Fall back to the worktree folder name below.

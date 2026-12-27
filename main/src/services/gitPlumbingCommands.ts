@@ -49,8 +49,9 @@ async function directoryExists(cwd: string, wslContext?: WSLContext | null): Pro
 }
 
 /**
- * Fast check if working directory has any changes using git plumbing commands
- * Much faster than running full `git status --porcelain`
+ * What a worktree's changes are, from one `git status`. Pane asks this for every Pane, and on Windows
+ * starting a process blocks the main process for tens of milliseconds, so one command does the work of
+ * the five plumbing commands (update-index, diff-files, diff-index, ls-files, diff) that also answer it.
  */
 export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLContext | null): Promise<GitIndexStatus> {
   if (!await directoryExists(cwd, wslContext)) {
@@ -65,36 +66,20 @@ export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLCon
   }
 
   try {
-    // 1. Refresh the index first so git's stat cache is warm before read-only checks.
-    try {
-      await commandExecutor.execFileAsync('git', ['update-index', '--refresh', '--ignore-submodules'], { cwd, silent: true }, wslContext);
-    } catch {
-      // Some files may have been modified, that's ok
-    }
-
-    // 2. Run the four independent read-only plumbing checks concurrently without taking optional index locks.
-    const readOnlyEnv = { GIT_OPTIONAL_LOCKS: '0' };
-    const [hasModified, hasStaged, hasUntracked, hasConflicts] = await Promise.all([
-      commandExecutor
-        .execFileAsync('git', ['diff-files', '--quiet', '--ignore-submodules'], { cwd, silent: true, env: readOnlyEnv }, wslContext)
-        .then(() => false, () => true),
-      commandExecutor
-        .execFileAsync('git', ['diff-index', '--cached', '--quiet', 'HEAD', '--ignore-submodules'], { cwd, silent: true, env: readOnlyEnv }, wslContext)
-        .then(() => false, () => true),
-      commandExecutor
-        .execFileAsync(
-          'git',
-          ['ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory'],
-          { cwd, silent: true, env: readOnlyEnv },
-          wslContext,
-        )
-        .then(res => Boolean(res.stdout.trim())),
-      commandExecutor
-        .execFileAsync('git', ['diff', '--name-only', '--diff-filter=U'], { cwd, silent: true, env: readOnlyEnv }, wslContext)
-        .then(res => Boolean(res.stdout.trim())),
-    ]);
-
-    return { hasModified, hasStaged, hasUntracked, hasConflicts };
+    const { stdout } = await commandExecutor.execFileAsync(
+      'git', ['status', '--porcelain=v2', '-z', '--untracked-files=normal', '--ignore-submodules=all', '--no-renames'],
+      { cwd, silent: true }, wslContext,
+    );
+    // Without renames, each entry is one field: "1 XY ..." changed (X staged, Y not), "u ..." conflicted, "? path" untracked.
+    const entries = stdout.split('\0');
+    const changed = entries.filter(entry => entry.startsWith('1 '));
+    const hasConflicts = entries.some(entry => entry.startsWith('u '));
+    return {
+      hasModified: hasConflicts || changed.some(entry => entry[3] !== '.'),
+      hasStaged: hasConflicts || changed.some(entry => entry[2] !== '.'),
+      hasUntracked: entries.some(entry => entry.startsWith('? ')),
+      hasConflicts,
+    };
   } catch {
     // If any unexpected error, return safe defaults
     return {
@@ -104,6 +89,48 @@ export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLCon
       hasConflicts: false
     };
   }
+}
+
+/**
+ * Fast-path reading the checked-out branch directly from `<worktreePath>/.git/HEAD`
+ * (or the linked worktree's `gitdir:` target). Returns undefined on detached HEAD,
+ * reftable (`.invalid`), or any read error so callers fall back to `git branch --show-current`.
+ */
+async function readBranchFromGitHead(worktreePath: string): Promise<string | undefined> {
+  const dotGitPath = path.join(worktreePath, '.git');
+  let headPath: string;
+  try {
+    const pointer = (await fs.promises.readFile(dotGitPath, 'utf8')).trim();
+    if (!pointer.startsWith('gitdir:')) return undefined;
+    const gitDir = pointer.slice('gitdir:'.length).trim();
+    if (!gitDir) return undefined;
+    headPath = path.resolve(worktreePath, gitDir, 'HEAD');
+  } catch (error) {
+    // SAFETY: Node filesystem errors carry the optional errno code.
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code !== 'EISDIR' && code !== 'EPERM') return undefined;
+    headPath = path.join(dotGitPath, 'HEAD');
+  }
+
+  try {
+    const head = (await fs.promises.readFile(headPath, 'utf8')).trim();
+    if (!head.startsWith('ref: refs/heads/')) return undefined;
+    const branch = head.slice('ref: refs/heads/'.length).trim();
+    if (!branch || branch === '.invalid') return undefined;
+    return branch;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The branch checked out in `cwd`, or '' on a detached HEAD, as `git branch --show-current` prints it.
+ * Read from the worktree's HEAD file when it names one, and from git otherwise (a detached HEAD, a
+ * folder inside a repository, WSL, reftable). Rejects when git can't answer.
+ */
+export async function currentBranch(cwd: string, runner: Pick<CommandRunner, 'execAsync' | 'wslContext'>): Promise<string> {
+  const known = runner.wslContext ? undefined : await readBranchFromGitHead(cwd);
+  return known ?? (await runner.execAsync('git branch --show-current', cwd, { silent: true })).stdout.trim();
 }
 
 /**
