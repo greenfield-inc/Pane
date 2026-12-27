@@ -8,19 +8,22 @@ import { followSavedMachines, registerNotifyHandlers } from './notify';
 
 afterEach(() => { vi.useRealTimers(); });
 
-it('lines owed to a worker on another machine wait through a restart until the machine connections are up', async () => {
+async function remoteWorkerHost() {
   const configManager = new ConfigManager();
   await configManager.initialize();
   const approvalStore = new ApprovalStore(new Database(':memory:'), 'mini');
   /** Pane as it starts: Notify runs before the machine connections do. */
-  const start = () => registerNotifyHandlers(ipcMain, {
+  return () => registerNotifyHandlers(ipcMain, {
     configManager, approvalStore, sessionManager: { getSession: () => undefined }, getMainWindow: () => null,
     orchestrationSessionManager: {
       approvalSession: () => undefined, approvalSessionRecord: () => undefined, triggers: () => [], on: () => undefined, off: () => undefined,
       remoteMember: (paneId: string) => paneId === 'far' ? { machine: { id: 'studio', label: 'mac-studio' } } : undefined,
     },
   }, new PaneCommandRegistry()).queue;
+}
 
+it('lines owed to a worker on another machine wait through a restart until the machine connections are up', async () => {
+  const start = await remoteWorkerHost();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const before = start();
   before.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: { name: 'far', agent: 'Claude', paneId: 'far', panelId: 'far-tab' }, at: Date.now() });
@@ -32,17 +35,50 @@ it('lines owed to a worker on another machine wait through a restart until the m
 
   const after = start();
   await vi.advanceTimersByTimeAsync(1);
+  const typed = connectWorker();
+  after.sweep();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(typed).toEqual(['answer: Q-1 → us-east (by you)', 'correction: Q-1 → eu-west (by you)']
+    .map(text => ['studio', 'notify:type-into-tab', { panelId: 'far-tab', text }]));
+  after.dispose();
+});
+
+function connectWorker(outcome: 'delivered' | 'gone' = 'delivered') {
   const typed: PaneCommandValue[] = [];
   followSavedMachines({
     list: () => [{ id: 'studio', label: 'mac-studio', kind: 'remote', status: 'online', offlineSince: null }],
     subscribe: () => () => undefined,
     read: machineId => Promise.resolve({ machineId, data: null }),
     run: machineId => Promise.resolve({ machineId, data: null }),
-    invokeOn: async (machineId, channel, args) => { typed.push([machineId, channel, ...args]); return 'delivered'; },
+    invokeOn: async (machineId, channel, args) => { typed.push([machineId, channel, ...args]); return outcome; },
   });
-  after.sweep();
+  return typed;
+}
+
+it('delivers the reply and picks to the linked worker and returns its answer to the relay', async () => {
+  const start = await remoteWorkerHost();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const queue = start();
+  const typed = connectWorker();
+  queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: { name: 'far', agent: 'Claude', paneId: 'far', panelId: 'far-tab' }, at: Date.now() });
+  const relay = queue.ask({ relays: 'in-1', source: { name: 'host', agent: 'Claude', panelId: 'host-tab' }, question: { ui: 'options', title: 'Q-1: which region?', choices: [{ label: 'EU' }, { label: 'US' }] } });
+  queue.run({ type: 'answer', id: 'in-1', answer: { picks: ['EU'], text: 'Check latency' } });
   await vi.advanceTimersByTimeAsync(1);
-  expect(typed).toEqual(['answer: Q-1 → us-east (by you)', 'correction: Q-1 → eu-west (by you)']
-    .map(text => ['studio', 'notify:type-into-tab', { panelId: 'far-tab', text }]));
-  after.dispose();
+  expect(typed).toEqual([['studio', 'notify:type-into-tab', { panelId: 'far-tab', text: 'reply: Q-1 → "Check latency" (picked: EU) (by you)' }]]);
+  expect(queue.sharedState().items).toMatchObject([{ state: 'answered', reply: { state: 'answer' }, delivered: { via: 'tab' } }]);
+  await expect(relay).resolves.toMatchObject({ answer: 'EU', note: 'Check latency' });
+  queue.dispose();
+});
+
+it('keeps a reply unread when an unrelayed linked worker has lost its tab', async () => {
+  const start = await remoteWorkerHost();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const queue = start();
+  const typed = connectWorker('gone');
+  queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: { name: 'far', agent: 'Claude', paneId: 'far', panelId: 'far-tab' }, at: Date.now() });
+  queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'Check latency' } });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(typed).toHaveLength(1);
+  expect(queue.sharedState().items).toMatchObject([{ state: 'waiting', reply: { state: 'unread' } }]);
+  queue.dispose();
 });

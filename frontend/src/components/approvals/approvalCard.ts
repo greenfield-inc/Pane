@@ -80,7 +80,7 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
     case 'sent':
       return { tone: 'success', text: `Sent to ${reply.reader?.name ?? item.source.agent}` };
     case 'unread':
-      return { tone: 'warning', text: 'No agent can read replies right now. You can still pick an option.' };
+      return status?.kind === 'unread' ? { tone: 'warning', text: 'No agent can read replies right now. You can still pick an option.' } : null;
   }
 }
 

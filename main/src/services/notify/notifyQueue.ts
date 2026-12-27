@@ -103,7 +103,7 @@ interface Entry {
   waiter?: Waiter;
   /** An answer reached while a resume-loop client was between calls; the next resume takes it. */
   pending?: NotifyResult;
-  /** The client returned `waiting` at least once. */
+  /** The client returned `waiting` and has time to resume. */
   resumeLoop: boolean;
   holdTimer?: Timer;
   graceTimer?: Timer;
@@ -843,7 +843,7 @@ export class NotifyQueue extends EventEmitter {
       if (item.state !== 'waiting') continue;
       const reason = this.env.askerGone?.(item);
       // Only its tab closed, and another reader can still take a reply for it (D-258): it waits on.
-      if (reason && !(reason === ASKING_TAB_CLOSED && this.fallbackReader(item, new Set()))) {
+      if (reason && !(reason === ASKING_TAB_CLOSED && this.relayReader(entry, new Set()))) {
         if (outlivesCall(item) && item.reply && isUnread(item.reply)) {
           // Not delivered, so no call of the asker's gets it either; a worker's call is its orchestrator's relay.
           const own = item.originKind !== 'worker';
@@ -1079,22 +1079,24 @@ export class NotifyQueue extends EventEmitter {
   /** The reader order (D-258): the asker (its call, else its tab), then the orchestrator that relayed it. */
   private firstReader(entry: Entry, tried: Set<string>): NotifyReplyReader | undefined {
     const { item } = entry;
-    // Between resume rounds a tab's asker may never call again (F-1), so its tab reads the reply instead.
-    const openCall = (entry.waiter !== undefined || (entry.resumeLoop && !outlivesCall(item))) && !tried.has('call') && !this.callIsEnding(item);
-    // A worker's open call is its orchestrator's relay: the worker's own tab reads first.
-    if (openCall && item.originKind !== 'worker') return { kind: 'asker', name: askerName(item) };
+    // A worker's call belongs to its relay. Between resume rounds, prefer a tab that can read now.
+    const ownCall = item.originKind !== 'worker' && !tried.has('call') && !this.callIsEnding(item);
+    if (ownCall && entry.waiter) return { kind: 'asker', name: askerName(item) };
     const asker = item.source.panelId;
     if (asker && !tried.has(asker) && !item.agentPrompt && this.env.typeIntoTab && !this.env.askerGone?.(item)) return { kind: 'asker', panelId: asker, name: askerName(item) };
-    if (openCall && item.relayedBy) return { kind: 'orchestrator', name: item.relayedBy.name };
-    return this.fallbackReader(item, tried);
+    if (ownCall && entry.resumeLoop) return { kind: 'asker', name: askerName(item) };
+    return this.relayReader(entry, tried);
   }
 
-  /** A reader other than the asker: the relaying orchestrator's tab. */
-  private fallbackReader(item: NotifyItem, tried: Set<string>): NotifyReplyReader | undefined {
-    if (!this.env.typeIntoTab) return undefined;
+  /** A relay can wait outside a tab. Only the tab needs a saved panel id. */
+  private relayReader(entry: Entry, tried: Set<string>): NotifyReplyReader | undefined {
+    const { item } = entry;
+    if (item.originKind !== 'worker') return undefined;
     const relayed = item.relayedBy;
-    if (relayed && !tried.has(relayed.panelId) && (this.env.tabAlive?.(relayed.panelId) ?? true)) return { kind: 'orchestrator', panelId: relayed.panelId, name: relayed.name };
-    return undefined;
+    const call: NotifyReplyReader = { kind: 'orchestrator', name: relayed?.name ?? 'the orchestrator' };
+    if (entry.waiter && !tried.has('call')) return call;
+    if (relayed && this.env.typeIntoTab && !tried.has(relayed.panelId) && (this.env.tabAlive?.(relayed.panelId) ?? true)) return { ...call, panelId: relayed.panelId };
+    return entry.resumeLoop && !tried.has('call') ? call : undefined;
   }
 
   /** Hands the reply to one reader: the open call's result, or one line typed into its tab. */
@@ -1104,6 +1106,11 @@ export class NotifyQueue extends EventEmitter {
     if (!reply) return;
     item.reply = { ...reply, state: 'reading', reader };
     if (!reader.panelId) {
+      // A tab's card can outlive the call. Only mark it delivered once the call actually resumes.
+      if (!entry.waiter && (outlivesCall(item) || item.originKind === 'worker')) {
+        this.save(entry);
+        return;
+      }
       entry.replyTried?.add('call');
       item.reply.deliveredAt = Date.now();
       // Its own id, not the reply's: the reply's id is on every screen, and this one names this call (F-6).
@@ -1538,7 +1545,7 @@ export class NotifyQueue extends EventEmitter {
     // The same reply is never typed twice (D-258).
     if (to?.reply && this.tabMessages.some(message => message.reply === to.reply)) return;
     const message: TabMessage = { itemId: item.id, panelId, text: oneLine(text), answer, at: Date.now() };
-    if (!to && item.source.paneId) message.paneId = item.source.paneId;
+    if (panelId === item.source.panelId && item.source.paneId) message.paneId = item.source.paneId;
     if (to?.reply) message.reply = to.reply;
     if (closed) message.closed = closed;
     if (!answer && !to?.reply) message.savedId = randomUUID();
@@ -1887,7 +1894,8 @@ export class NotifyQueue extends EventEmitter {
   /** The panel's agent went idle at its prompt (or back to work) while it may have a call open. */
   panelStatus(panelId: string, idle: boolean): void {
     for (const entry of this.entries.values()) {
-      // Only an open call can be abandoned: a saved item with no call is waiting on its tab's answer.
+      // An idle worker says nothing about the orchestrator's relay call.
+      if (entry.item.originKind === 'worker') continue;
       if (entry.item.source.panelId !== panelId || !isOpen(entry.item) || !entry.waiter || this.heldForMove(entry)) continue;
       clearTimeout(entry.idleTimer);
       entry.idleTimer = idle ? setTimeout(() => this.callEnded(entry), NOTIFY_IDLE_BACKSTOP_MS) : undefined;
@@ -2168,7 +2176,6 @@ export class NotifyQueue extends EventEmitter {
     if (!entry || !isOpen(entry.item)) {
       return Promise.resolve(unavailable('That question is no longer waiting: it was answered, closed or expired.'));
     }
-    clearTimeout(entry.graceTimer);
     return this.wait(entry, returnAfterMs, signal);
   }
 
@@ -2206,7 +2213,15 @@ export class NotifyQueue extends EventEmitter {
         onAbort();
         return;
       }
+      clearTimeout(entry.graceTimer);
+      entry.resumeLoop = false;
       signal?.addEventListener('abort', onAbort, { once: true });
+      // A new relay or resume can read words that had no reader. Leave an in-flight tab line alone.
+      const { item } = entry;
+      if (item.state === 'waiting' && item.reply && isUnread(item.reply) && !item.reply.reader?.panelId) {
+        this.routeReply(entry);
+        if (!entry.waiter) return;
+      }
       if (returnAfterMs !== undefined && returnAfterMs > 0) {
         // Each round has its own 15 minutes: an updated version counts from when it was posted. A
         // worker's question has no such limit, so each of its relay calls waits a full round.
@@ -2214,7 +2229,6 @@ export class NotifyQueue extends EventEmitter {
         // A worker's question, and one asked from a tab, outlive their calls: neither has the cap.
         const uncapped = entry.item.originKind === 'worker' || outlivesCall(entry.item);
         returnTimer = setTimeout(() => {
-          const worker = entry.item.originKind === 'worker';
           if (remaining <= returnAfterMs && !uncapped) {
             // An answer in its Undo hold reaches this call when the hold ends.
             if (entry.item.state === 'sent') {
@@ -2226,8 +2240,7 @@ export class NotifyQueue extends EventEmitter {
           }
           entry.resumeLoop = true;
           waiter.resolve(waitingResult(entry.item));
-          // A relayed worker question keeps waiting for its worker even if the relay never resumes.
-          if (!worker) this.armGrace(entry);
+          this.armGrace(entry);
         }, uncapped ? returnAfterMs : Math.min(returnAfterMs, Math.max(remaining, 0)));
       }
     });
@@ -2398,7 +2411,7 @@ export class NotifyQueue extends EventEmitter {
     this.skipped.delete(id);
     if (this.transient?.view.itemId === id) this.clearTransient();
     // Its asker is between resume calls: the grace the answer stopped starts over.
-    if (entry.resumeLoop && !entry.waiter && entry.item.originKind !== 'worker') this.armGrace(entry);
+    if (entry.resumeLoop && !entry.waiter) this.armGrace(entry);
   }
 
   /**
@@ -2408,7 +2421,7 @@ export class NotifyQueue extends EventEmitter {
    */
   private callEnded(entry: Entry): void {
     const { item } = entry;
-    if (!outlivesCall(item)) {
+    if (!outlivesCall(item) && item.originKind !== 'worker') {
       this.expire(item.id);
       return;
     }
@@ -2419,6 +2432,10 @@ export class NotifyQueue extends EventEmitter {
     entry.resumeLoop = false;
     // A call still holding on (an idle Codex tab's) returns now; a dropped one is let go.
     entry.waiter?.resolve(waitingResult(item));
+    if (item.state === 'waiting' && item.reply?.state === 'reading' && !item.reply.reader?.panelId) {
+      this.routeReply(entry);
+      this.changed();
+    }
     // Answered between resume rounds and never collected, with no line already on its way: the tab gets it (a later --resume still does).
     const lineOwed = this.tabMessages.some(message => message.itemId === item.id && message.answer);
     if (entry.pending && item.state === 'answered' && !item.delivered && !lineOwed && !this.env.askerGone?.(item)) {
