@@ -209,7 +209,7 @@ public static class PaneStrayProcessCwd {
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern IntPtr OpenProcess(int access, bool inheritHandle, int processId);
   [DllImport("kernel32.dll", SetLastError = true)]
-  static extern bool ReadProcessMemory(IntPtr handle, IntPtr baseAddress, byte[] buffer, int size, out int read);
+  static extern bool ReadProcessMemory(IntPtr handle, IntPtr baseAddress, byte[] buffer, int size, out UIntPtr read);
   [DllImport("kernel32.dll")]
   static extern bool CloseHandle(IntPtr handle);
   [DllImport("kernel32.dll")]
@@ -232,8 +232,8 @@ public static class PaneStrayProcessCwd {
 
   static byte[] Read(IntPtr handle, IntPtr address, int count) {
     byte[] buffer = new byte[count];
-    int read;
-    if (!ReadProcessMemory(handle, address, buffer, count, out read) || read < count) return null;
+    UIntPtr read;
+    if (!ReadProcessMemory(handle, address, buffer, count, out read) || read.ToUInt64() < (ulong)count) return null;
     return buffer;
   }
 
