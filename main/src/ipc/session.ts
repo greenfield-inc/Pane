@@ -10,6 +10,7 @@ import { bringBackIgnoredFiles } from '../services/sessionMove/ignoredFiles';
 
 import type { IpcMain } from 'electron';
 import { cleanupSessionLogs, clearSessionLogs, getSessionLogs } from '../services/session-logs';
+import { archiveFailure } from '../services/archiveCleanupFilesystem';
 import { branchExists, forgetCheckout, keptCommitLoss, rememberCheckout, rememberedCheckout, settleCheckout } from '../services/archivedCheckout';
 import { workOnlyHere } from '../services/gitPlumbingCommands';
 import { ARCHIVE_WOULD_LOSE_WORK } from '../../../shared/constants/archiveCheck';
@@ -40,7 +41,6 @@ import { comparePaneOrder } from '../../../shared/utils/paneOrder';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { clearScratchArchived, markScratchArchived } from '../services/archiveRetention';
-import { archiveFailure } from '../services/archiveCleanupFilesystem';
 
 const DAEMON_SESSION_CHANNELS = [
   'sessions:get-logs',
