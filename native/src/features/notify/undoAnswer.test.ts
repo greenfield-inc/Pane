@@ -8,6 +8,7 @@ vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ getQueryData: (key: unknown[]) => phone.lists[JSON.stringify(key)], invalidateQueries: ({ queryKey }: { queryKey: unknown[] }) => { phone.refreshed.push(queryKey); return Promise.resolve(); } }),
   useMutation: ({ mutationFn, onSettled }: { mutationFn: (value: string) => Promise<void>; onSettled: () => Promise<unknown> }) => ({ mutateAsync: (value: string) => mutationFn(value).finally(onSettled) }),
 }));
+vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: async () => null, setItem: async () => undefined } }));
 vi.mock('@/daemon', () => ({
   useDaemon: () => ({ profile: phone.profile, client: { getState: () => ({ status: phone.status }) } }),
   invokeChannel: (_client: unknown, _channel: string, args: unknown[]) => { phone.calls.push(['connection', ...args]); return Promise.resolve(); },

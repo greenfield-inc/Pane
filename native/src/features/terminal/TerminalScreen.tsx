@@ -24,7 +24,7 @@ import { usePageFull } from '@/features/browser/pageFull';
 import { DuoTabHead } from '@/features/duo/DuoTabHead';
 import { DUO_LEFT } from '@/features/duo/duoLayout';
 import { closeTabBeside, openTabBeside } from '@/features/duo/duoSteps';
-import { useDuo } from '@/features/duo/duoStore';
+import { useDuo, useRightTab } from '@/features/duo/duoStore';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -503,7 +503,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   useEffect(() => {
     if (focused && settled && split.left && split.left !== standIn.current) recordTabs(profile.id, screenId, { left: split.left, right: split.right, focus: split.focus });
   }, [focused, settled, profile.id, screenId, split.left, split.right, split.focus]);
-  // The right side's head on the Duo: X shows the left tab alone, ⇄ swaps the sides, ⤢ fills the window with the right one.
+  // The right side's head on the Duo: X shows the left tab alone, ⇄ swaps the sides. ⤢, on the thumb rail, fills the window with the right one.
   const closeRight = () => {
     if (sidePanel.expanded) setExpanded(false);
     applySplit(closeBeside(split));
@@ -518,6 +518,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // The left side's bar stops at its column, and the right side runs up beside it.
   const [barHeight, setBarHeight] = useState(0);
   const rightBesideBar = duoSplitOn && right !== undefined && (twoColumns || focusedPanel === right);
+  const rightHead = rightBesideBar && !rightIsView && !fullSide;
+  useEffect(() => {
+    if (!rightHead || !focused) return undefined;
+    const shown = { expanded: !twoColumns, toggleFull: toggleSidePanel };
+    useRightTab.setState({ shown });
+    return () => useRightTab.setState(state => (state.shown === shown ? { shown: null } : state));
+  });
 
 
   // A long press on a tab offers Close (and View live on a page tab an agent used); a tab whose agent is still at work asks once more.
@@ -752,17 +759,15 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             onFocus={twoColumns && !fullSide ? () => { if (split.focus !== 'right') navigation.setParams({ focus: 'right' }); } : undefined}
             beside={twoColumns}
             style={fullSide === 'right' ? styles.full : fullSide ? styles.hidden : rightBesideBar ? { marginTop: -barHeight, backgroundColor: theme.colors.background } : undefined}
-            head={rightBesideBar && !rightIsView && !fullSide ? (
+            head={rightHead ? (
               <DuoTabHead
                 title={right.title}
                 icon={TAB_TYPES[right.type]}
-                expanded={!twoColumns}
                 // Filling the window, the right side leaves room for the sidebar button at the top left; a Session's is on the rail.
                 inset={twoColumns || phoneSession ? 0 : DUO_SIDEBAR_BUTTON}
                 top={insets.top}
                 onClose={closeRight}
                 onSwap={swapSides}
-                onToggleFull={toggleSidePanel}
               />
             ) : undefined}
             empty={null}
