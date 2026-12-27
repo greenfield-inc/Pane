@@ -656,14 +656,14 @@ export class ConfigManager extends EventEmitter {
     }
   }
 
-  async updateConfig(updates: Partial<AppConfig>): Promise<AppConfig> {
+  async updateConfig(updates: Partial<AppConfig>, options?: { durable?: boolean }): Promise<AppConfig> {
     if (updates.defaultSessionResume) validateCustomCommandResume(updates.defaultSessionResume);
     // Throws a PaneError naming the entry Settings cannot read, before anything is saved.
     if (updates.portProbeExcludedPorts !== undefined) parsePortRanges(updates.portProbeExcludedPorts);
     for (const command of updates.customCommands ?? []) {
       if (command.resume) validateCustomCommandResume(command.resume);
     }
-    return this.updateConfigWith(() => updates);
+    return this.updateConfigWith(() => updates, options);
   }
 
   /**
