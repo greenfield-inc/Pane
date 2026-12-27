@@ -13,8 +13,8 @@ import { hashDeviceToken } from './auth';
 import { RemotePaneClient } from './client/remotePaneClient';
 import { PaneCommandRegistry } from './commandRegistry';
 import { PaneRemoteHttpApiServer } from './httpApiServer';
-import { MobilePushSender, SEEN_ON_SCREEN_MS, STABLE_IDLE_MS, type MobilePushRegistrationRequest, type MobilePushSenderOptions } from './mobilePushSender';
-import { PersonPresence, personPresence } from './personPresence';
+import { MobilePushSender, SEEN_ON_SCREEN_MS, HELD_RETRY_MS, STABLE_IDLE_MS, type MobilePushRegistrationRequest, type MobilePushSenderOptions } from './mobilePushSender';
+import { connectedComputers, PersonPresence, personPresence } from './personPresence';
 
 const privateKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 const phone: MobilePushRegistrationRequest = { platform: 'ios', token: 'token', installationId: 'install-1', hostProfileId: 'profile-1' };
@@ -66,7 +66,7 @@ const question = (id: string, extra: Partial<NotifyItem> = {}): NotifyItem => ({
 
 describe('phone alerts while the person is active', () => {
   let person: PersonPresence;
-  const active = () => person.set('this-computer', Infinity);
+  const active = () => person.set('this-computer', 3_600_000);
   const leave = async () => { person.set('this-computer', 0); await vi.advanceTimersByTimeAsync(0); };
 
   beforeEach(() => {
@@ -182,6 +182,28 @@ describe('phone alerts while the person is active', () => {
     expect(bodies()).toEqual(['api is blocked']);
   });
 
+  it('tries failed alerts again while the person is still away, then stops', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { alerts, bodies, provider, status, sender } = await host(person);
+    await status('api', 'blocked');
+    provider.status = 500;
+    await leave();
+    await vi.advanceTimersByTimeAsync(HELD_RETRY_MS[0] - 1);
+    provider.status = 200;
+    expect(alerts).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(bodies()).toEqual(['api is blocked']);
+
+    active();
+    await sender.observeQuestion({ item: question('q-1'), open: true });
+    provider.status = 500;
+    await leave();
+    await vi.advanceTimersByTimeAsync(HELD_RETRY_MS.reduce((sum, ms) => sum + ms, 0) + 1_000);
+    provider.status = 200;
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(alerts).toHaveLength(1);
+  });
+
   it('still alerts for a held finish and a held blocked tab after a restart', async () => {
     const before = await host(person);
     await before.finish('web');
@@ -235,7 +257,7 @@ describe('two connected computers', () => {
   const cleanups: Array<() => Promise<void> | void> = [];
   afterEach(async () => {
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-    personPresence.set('computer:book-install', 0);
+    for (const key of ['computer:book-install', 'saved:desk']) personPresence.set(key, 0);
     vi.restoreAllMocks();
   });
 
@@ -292,5 +314,45 @@ describe('two connected computers', () => {
     await new Promise(resolve => setTimeout(resolve, 200));
     await mini.status('api', 'blocked');
     expect(mini.bodies()).toEqual(['api is blocked']);
+  }, 20_000);
+
+  it.each([[undefined, true], [false, false]])('activity on the computer this one saved holds this one\'s alert (This is my computer: %s)', async (mineOverride, holds) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    // The person is at the desk, which saved nothing. The computer running the agents saved the desk.
+    const deskStore = new ConfigStub(hostConfig());
+    deskStore.remoteDaemon.host.config = { ...deskStore.remoteDaemon.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0 };
+    deskStore.remoteDaemon.host.clients = [{ id: 'mini', label: 'Mini', tokenHash: hashDeviceToken('secret-token'), createdAt: '2027-01-01T00:00:00.000Z' }];
+    const desk = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), deskStore);
+    await desk.start();
+    cleanups.push(() => desk.stop());
+    const seat = { idle: 1 };
+    const activity = new PersonActivity({ idleSeconds: () => seat.idle, presence: new PersonPresence(), computers: () => connectedComputers.list() });
+    cleanups.push(connectedComputers.onArrive(() => activity.check()), () => activity.quit());
+
+    const address = desk.getAddress();
+    const saved = normalizeRemoteDaemonConfig({
+      ...createDefaultRemoteDaemonConfig(),
+      client: { mode: 'local', activeProfileId: null, profiles: [{ id: 'desk', label: 'Desk', baseUrl: `http://${address?.host}:${address?.port}/`, token: 'secret-token', transport: 'http+sse' }] },
+    });
+    if (mineOverride !== undefined) saved.client.computers[0].mineOverride = mineOverride;
+    class FakeConfigManager extends EventEmitter { getConfig(): AppConfig { return { machineId: 'mini-install', remoteDaemon: saved }; } }
+    const machines = new MachineConnections({
+      // SAFETY: MachineConnections reads only getConfig() and 'config-updated' from its ConfigManager.
+      configManager: new FakeConfigManager() as ConfigManager,
+      invokeLocal: async () => null,
+      createClient: (profile, options) => new RemotePaneClient(profile, options),
+    });
+    cleanups.push(() => machines.stop());
+    machines.start();
+    await vi.waitFor(() => expect(machines.machineState('desk')?.status).toBe('online'), { timeout: 5_000 });
+    const mini = await host(personPresence);
+    if (holds) await vi.waitFor(() => expect(personPresence.isActive()).toBe(true));
+    else await new Promise(resolve => setTimeout(resolve, 200));
+    await mini.status('api', 'blocked');
+    expect(mini.bodies()).toEqual(holds ? [] : ['api is blocked']);
+
+    seat.idle = 31;
+    activity.check();
+    await vi.waitFor(() => expect(mini.bodies()).toEqual(['api is blocked']));
   }, 20_000);
 });

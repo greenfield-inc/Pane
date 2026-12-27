@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PersonActivity } from '../services/personActivity';
-import { LISTEN_FIRST_MS, PersonPresence, REPORT_LASTS_MS } from './personPresence';
+import { LISTEN_FIRST_MS, PersonPresence, PHONE_LASTS_MS, REPORT_LASTS_MS } from './personPresence';
 
+const HOUR = 3_600_000;
 const START = new Date('2027-01-01T09:00:00Z').getTime();
 
-beforeEach(() => { vi.useFakeTimers({ now: START }); });
+beforeEach(() => { vi.useFakeTimers({ now: START, toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] }); });
 afterEach(() => { vi.useRealTimers(); });
 
 function presence() {
@@ -18,7 +19,7 @@ describe('PersonPresence', () => {
   it('stays active while any device is, and says away once when the last one stops', () => {
     const { person, away } = presence();
     person.report('computer:book', true);
-    person.set('phone:one', Infinity);
+    person.set('phone:one', HOUR);
     person.report('computer:book', false);
     expect(person.isActive()).toBe(true);
 
@@ -39,10 +40,10 @@ describe('PersonPresence', () => {
 
   it('gives a dropped connection 5 seconds to come back, a phone in front included', () => {
     const { person, away } = presence();
-    person.set('phone:one', Infinity);
+    person.set('phone:one', HOUR);
     person.disconnected('phone:one');
     vi.advanceTimersByTime(4_000);
-    person.set('phone:one', Infinity);
+    person.set('phone:one', HOUR);
     vi.advanceTimersByTime(60_000);
     expect(away).not.toHaveBeenCalled();
 
@@ -55,6 +56,32 @@ describe('PersonPresence', () => {
     const { person } = presence();
     person.report('computer:book', true);
     vi.setSystemTime(START + 3_600_000);
+    expect(person.isActive()).toBe(false);
+  });
+
+  it('drops a device whose newest connection closed, though an older one never did', () => {
+    const { person, away } = presence();
+    const closeOld = person.connect('phone:one');
+    const closeNew = person.connect('phone:one');
+    person.set('phone:one', PHONE_LASTS_MS);
+    closeNew();
+    vi.advanceTimersByTime(5_001);
+    expect(away).toHaveBeenCalledTimes(1);
+
+    // The dead one closing much later changes nothing for a phone that is back.
+    person.connect('phone:one');
+    person.set('phone:one', PHONE_LASTS_MS);
+    closeOld();
+    vi.advanceTimersByTime(30_000);
+    expect(away).toHaveBeenCalledTimes(1);
+  });
+
+  it('is away in time though the clock is set back', () => {
+    const { person, away } = presence();
+    person.listenFirst();
+    vi.setSystemTime(START - HOUR);
+    vi.advanceTimersByTime(LISTEN_FIRST_MS + 1);
+    expect(away).toHaveBeenCalledTimes(1);
     expect(person.isActive()).toBe(false);
   });
 
@@ -92,6 +119,24 @@ describe('PersonActivity', () => {
     expect(away).toHaveBeenCalledTimes(1);
     expect(told.at(-1)).toEqual(['mini', false, 30_000]);
     expect(told.filter(([, active]) => active).length).toBeGreaterThan(1);
+  });
+
+  it('says only whether this computer is in use, never what another one said', () => {
+    const { state, told, person } = computer();
+    person.report('computer:other', true);
+    state.locked = true;
+    vi.advanceTimersByTime(5_000);
+    expect(person.isActive()).toBe(true);
+    expect(told.at(-1)?.[1]).toBe(false);
+  });
+
+  it('keeps saying active after the clock is set back', () => {
+    const { state, told } = computer();
+    vi.setSystemTime(START - HOUR);
+    state.lastInput = Date.now();
+    told.length = 0;
+    vi.advanceTimersByTime(20_000);
+    expect(told.filter(([, active]) => active).length).toBeGreaterThan(0);
   });
 
   it('is away at once when the screen locks or the computer sleeps, and back with the next input', () => {

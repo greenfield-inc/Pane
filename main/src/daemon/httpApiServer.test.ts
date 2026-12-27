@@ -25,7 +25,7 @@ import { RELAY_DEVICE_COMMANDS } from '../../../shared/types/relay';
 import type { AppConfig } from '../types/config';
 import { readingMachines } from './readingMachines';
 import { remoteEventStreams } from './remoteEventStreams';
-import { personPresence } from './personPresence';
+import { connectedComputers, personPresence } from './personPresence';
 import { PaneError } from '../../../shared/paneError';
 import type { ForwardedClient } from './relay/computerTlsServer';
 import { setPairingAnalytics } from '../services/pairingAnalytics';
@@ -1127,6 +1127,50 @@ describe('PaneRemoteHttpApiServer', () => {
     await vi.waitFor(() => expect(personPresence.isActive()).toBe(false), { timeout: 7_000 });
   }, 15_000);
 
+  it('counts a phone for a minute after it connects or a screen on it is used, though its connection never closes', async () => {
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+    // Only the clocks: the server and its sockets run on real timers.
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] });
+    try {
+      const phone = { 'X-Pane-Remote-Runtime-Id': 'phone', 'X-Pane-Client-Label': 'Pane for iOS' };
+      const send = (channel: string, args: JsonValue[]) => requestJson(server, 'POST', '/invoke', { channel, args }, 'secret-token', phone);
+      const stream = await openEventStream(server, 'secret-token', phone);
+      await stream.nextEvent();
+      vi.advanceTimersByTime(50_000);
+      await send('terminal:setVisibility', ['tab', true, 'viewer']);
+      vi.advanceTimersByTime(50_000);
+      expect(personPresence.isActive()).toBe(true);
+
+      // A widget refresh, and a terminal leaving the screen, both come from the background too.
+      await send('mobile:status-history', []);
+      await send('terminal:setVisibility', ['tab', false, 'viewer']);
+      vi.advanceTimersByTime(11_000);
+      expect(personPresence.isActive()).toBe(false);
+      stream.close();
+      await waitFor(() => server.getConnectedClients().length === 0);
+      await send('terminal:setVisibility', ['tab', true, 'viewer']);
+      expect(personPresence.isActive()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets a phone\'s new connection replace its dead one, on another address too', async () => {
+    const servers = [0, 1].map(() => new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig())));
+    activeServers.push(...servers);
+    await Promise.all(servers.map(server => server.start()));
+    const phone = { 'X-Pane-Remote-Runtime-Id': 'phone', 'X-Pane-Client-Label': 'Pane for iOS' };
+    const dead = await openEventStream(servers[0], 'secret-token', phone);
+    await dead.nextEvent();
+    const live = await openEventStream(servers[1], 'secret-token', phone);
+    await live.nextEvent();
+    live.close();
+    await vi.waitFor(() => expect(personPresence.isActive()).toBe(false), { timeout: 7_000 });
+    dead.close();
+  }, 15_000);
+
   it('gzips the event stream for clients that accept it and still delivers each event immediately', async () => {
     const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));
     activeServers.push(server);
@@ -1943,9 +1987,33 @@ describe('workspace identity mode', () => {
     await waitFor(() => !readingMachines.has('book-install'));
   });
 
+  it.each([['its saved install id', 'book-install'], ['no install id learned yet', undefined]])('never lets a computer turned off under This is my computer hold alerts over Tailscale, by %s', async (_name, machineId) => {
+    const config = createDefaultRemoteDaemonConfig();
+    config.client.computers = [{ id: 'book', label: 'Book', routes: [], mineOverride: false, ...(machineId && { machineId }) }];
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(config), {
+      workspace: { listenPort: 0, pathSecret: 'serve-secret', access: () => ownerOnly({ visibility: 'tailnet' }) },
+    });
+    activeServers.push(server);
+    await server.start();
+    const say = async (install: string) => {
+      const headers = { ...as(owner), 'X-Pane-Machine-Id': install, 'X-Pane-Remote-Runtime-Id': install };
+      const stream = await openEventStream(server, undefined, headers, '/serve-secret/events');
+      await stream.nextEvent();
+      await requestJson(server, 'POST', invokePath, { channel: 'presence:active', args: [true] }, undefined, headers);
+      const active = personPresence.isActive();
+      await requestJson(server, 'POST', invokePath, { channel: 'presence:active', args: [false] }, undefined, headers);
+      const told = connectedComputers.list().length;
+      stream.close();
+      return { active, told };
+    };
+    expect(await say('book-install')).toEqual({ active: false, told: 0 });
+    // Another of the person's computers still counts, once Pane can tell the two apart.
+    if (machineId) expect(await say('studio-install')).toEqual({ active: true, told: 1 });
+  });
+
   it('lets the owner\'s phone hold alerts back, never a teammate\'s', async () => {
     const server = await startWorkspaceServer(() => ownerOnly({ visibility: 'tailnet' }));
-    const phone = { 'X-Pane-Client-Label': 'Pane for iOS' };
+    const phone = { 'X-Pane-Client-Label': 'Pane for iOS', 'X-Pane-Remote-Runtime-Id': 'phone' };
     const teammateStream = await openEventStream(server, undefined, { ...as(teammate), ...phone }, '/serve-secret/events');
     await teammateStream.nextEvent();
     expect(personPresence.isActive()).toBe(false);

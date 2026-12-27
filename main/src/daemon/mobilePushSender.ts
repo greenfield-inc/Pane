@@ -94,6 +94,8 @@ export const WIDGET_NUDGE_MS = 20 * 60_000;
  * or the mouse was used since (30 seconds, plus how long another computer's report lasts).
  */
 export const SEEN_ON_SCREEN_MS = 55_000;
+/** When held alerts that could not be sent are tried again, while the person is still away. */
+export const HELD_RETRY_MS = [30_000, 60_000, 120_000];
 /** How many of the held alerts the one alert for them names. */
 const HELD_ALERT_LINES = 3;
 const PROVIDER_TIMEOUT_MS = 15_000;
@@ -188,6 +190,7 @@ export class MobilePushSender {
   private nudgeSequence = 0;
   /** Alerts held while the person is active, oldest first, by `notify:<question id>` or `tab:<panel id>`. */
   private readonly held = new Map<string, HeldAlert>();
+  private heldRetry: ReturnType<typeof setTimeout> | undefined;
   /** Tabs' own prompts that wait as questions, by question id: such an alert, with buttons, stands for "is blocked". */
   private readonly prompts = new Map<string, QuestionEvent>();
 
@@ -201,9 +204,7 @@ export class MobilePushSender {
     for (const [panelId, sessionId] of Object.entries(this.config().host.mobilePush.heldFinished ?? {})) {
       this.held.set(tabKey(panelId), { kind: 'completed', event: { sessionId, panelId, state: 'idle', reason: null }, since: Date.now(), done: new Set() });
     }
-    options.presence.onAway(() => {
-      void this.mutate(() => this.sendHeld()).catch(() => console.warn('[Pane mobile push] Could not send the held alerts'));
-    });
+    options.presence.onAway(() => this.startSendingHeld(0));
   }
 
   getStatus(clientId: string, platform: RemoteMobilePlatform, installationId: string): RemoteMobilePushStatus {
@@ -450,8 +451,13 @@ export class MobilePushSender {
     return registration.onlyWhenAway !== false && (this.options.presence?.isActive() ?? false);
   }
 
+  private startSendingHeld(tries: number): void {
+    clearTimeout(this.heldRetry);
+    void this.mutate(() => this.sendHeld(tries)).catch(() => console.warn('[Pane mobile push] Could not send the held alerts'));
+  }
+
   /** The person went away: each phone gets what still needs them, as one alert however many there are. */
-  private async sendHeld(): Promise<void> {
+  private async sendHeld(tries: number): Promise<void> {
     if (this.options.presence?.isActive()) return;
     for (const [key, alert] of this.held) if (!this.stillNeeded(alert)) this.held.delete(key);
     const due = [...this.held];
@@ -469,7 +475,7 @@ export class MobilePushSender {
         if (registration.platform === 'ios') woken.add(registration.id);
         console.log('[Pane mobile push] Delivered', { platform: registration.platform, kind: 'held', count: alerts.length });
       } catch (error) {
-        // They stay held, and go the next time the person leaves.
+        // They stay held, and are tried again below, then the next time the person leaves.
         for (const alert of alerts) failed.add(alert);
         await this.deliveryFailed(registration, 'held', error instanceof ProviderDeliveryError ? error : null);
       }
@@ -479,6 +485,10 @@ export class MobilePushSender {
       this.held.delete(key);
       if (alert.kind === 'question') alert.question.sent?.();
       else if (alert.kind === 'needs-input') await this.save(withPanelState(this.config(), alert.event));
+    }
+    if (failed.size > 0 && tries < HELD_RETRY_MS.length) {
+      this.heldRetry = setTimeout(() => this.startSendingHeld(tries + 1), HELD_RETRY_MS[tries]);
+      this.heldRetry.unref?.();
     }
     await this.saveHeldFinished();
     if (woken.size > 0) await this.widgetsChanged(woken);
