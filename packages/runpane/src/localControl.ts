@@ -5415,11 +5415,29 @@ function printPaneArchiveBulkResult(result: PaneArchiveBulkResult): void {
   }
 }
 
+/* oxlint-disable eslint/no-control-regex -- Stray process command lines are untrusted terminal output. */
+const STRAY_PROCESS_TERMINAL_PATTERNS: RegExp[] = [
+  /\x1b\[[0-?]*[ -/]*[@-~]/g,
+  /\x1b\][\s\S]*?(?:\x07|\x1b\\)/g,
+  /\x1b[PX^_][\s\S]*?\x1b\\/g,
+  /\x1b[()][0-2A-Z]/g,
+  /\x1b[@-_]/g,
+  /[\x00-\x1f\x7f-\x9f]/g,
+];
+/* oxlint-enable eslint/no-control-regex */
+
+function sanitizeStrayProcessText(value: string): string {
+  let result = value;
+  for (const pattern of STRAY_PROCESS_TERMINAL_PATTERNS) result = result.replace(pattern, '');
+  return result;
+}
+
 function printStrayProcesses(processes: readonly PaneStrayProcess[], indent: string): void {
   console.log(`${indent}Would stop ${processes.length} process(es) running from the Pane's worktree or scratch folder:`);
   for (const process of processes) {
-    const cwd = process.cwd ? ` (cwd ${process.cwd})` : '';
-    console.log(`${indent}  ${process.pid} ${process.command}${cwd}`);
+    const command = sanitizeStrayProcessText(process.command);
+    const cwd = process.cwd ? ` (cwd ${sanitizeStrayProcessText(process.cwd)})` : '';
+    console.log(`${indent}  ${process.pid} ${command}${cwd}`);
   }
 }
 

@@ -2830,6 +2830,32 @@ def print_pane_create_result(result: Dict[str, Any], dry_run: bool = False, acti
             print(f"Failed {name}: {error.get('message', 'unknown error')}", file=sys.stderr)
 
 
+STRAY_PROCESS_TERMINAL_PATTERNS = [
+    re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]"),
+    re.compile(r"\x1b\][\s\S]*?(?:\x07|\x1b\\)"),
+    re.compile(r"\x1b[PX^_][\s\S]*?\x1b\\"),
+    re.compile(r"\x1b[()][0-2A-Z]"),
+    re.compile(r"\x1b[@-_]"),
+    re.compile(r"[\x00-\x1f\x7f-\x9f]"),
+]
+
+
+def sanitize_stray_process_text(value: Any) -> str:
+    result = "" if value is None else str(value)
+    for pattern in STRAY_PROCESS_TERMINAL_PATTERNS:
+        result = pattern.sub("", result)
+    return result
+
+
+def print_stray_processes(processes: List[Dict[str, Any]], indent: str) -> None:
+    print(f"{indent}Would stop {len(processes)} process(es) running from the Pane's worktree or scratch folder:")
+    for process in processes:
+        command = sanitize_stray_process_text(process.get("command"))
+        cwd_value = process.get("cwd")
+        cwd = f" (cwd {sanitize_stray_process_text(cwd_value)})" if cwd_value else ""
+        print(f"{indent}  {process.get('pid')} {command}{cwd}")
+
+
 def print_pane_archive_result(result: Dict[str, Any]) -> None:
     if result.get("dryRun"):
         action = "Would archive" if result.get("wouldArchive") else "Would refuse to archive"
@@ -2841,6 +2867,8 @@ def print_pane_archive_result(result: Dict[str, Any]) -> None:
         print_archive_commit_evidence(result.get("safetyCheck") or {})
         if result.get("scratch"):
             print(describe_scratch(result["scratch"]))
+        if result.get("strayProcesses"):
+            print_stray_processes(result["strayProcesses"], "  ")
         return
 
     if "archived" not in result:
@@ -2888,6 +2916,8 @@ def print_pane_archive_bulk_result(result: Dict[str, Any]) -> None:
             print(f"  {outcome} {label}{merged}{cleanup}")
             if item.get("scratch"):
                 print(f"    {describe_scratch(item['scratch'])}")
+            if item.get("strayProcesses"):
+                print_stray_processes(item["strayProcesses"], "    ")
 
 
 # From 0.1 MB a scratch size reads in MB; below it, in KB.
