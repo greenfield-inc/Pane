@@ -47,13 +47,13 @@ export function terminalSettingsFor(platform: TerminalPlatform): Pick<SettingsCa
     settingIds: [
       'terminal-font-family', 'terminal-font-size', 'terminal-power-mode',
       ...(isMac ? ['terminal-option-as-meta'] as const : []),
-      'terminal-taken-keys', 'terminal-copy-on-select',
+      'terminal-confirm-close', 'terminal-taken-keys', 'terminal-copy-on-select',
       ...(isWindows ? ['terminal-ctrl-c-copies-selection'] as const : []),
       'terminal-references-enabled', 'terminal-reference-paste-mode', 'terminal-reference-line-count', 'terminal-shell',
     ],
     aliases: [
       'font', 'shell', 'scrollback', 'gpu', 'battery', 'copy', 'select', 'selection', 'clipboard', 'popover', '@', 'mention', 'picker',
-      'keyboard', 'keys', 'shortcuts', 'give back',
+      'keyboard', 'keys', 'shortcuts', 'give back', 'close', 'confirm', 'running processes',
       ...(isMac ? ['option', 'meta', 'alt'] : []),
       ...(isWindows ? ['ctrl+c', 'interrupt'] : []),
     ],

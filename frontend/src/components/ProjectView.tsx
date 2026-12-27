@@ -12,6 +12,7 @@ import { useSkeletonHold } from './ui/Skeleton';
 import { PanelContainer } from './panels/PanelContainer';
 import { usePanelStore } from '../stores/panelStore';
 import { panelApi } from '../services/panelApi';
+import { confirmTerminalClose } from './terminalClose';
 import { requestBrowserNavigation } from './panels/browser/browserNavigation';
 import { useConfigStore } from '../stores/configStore';
 import { readPaneLayout, rememberPaneLayout } from '../utils/paneLayoutMemory';
@@ -270,6 +271,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const handlePanelClose = useCallback(
     async (panel: ToolPanel) => {
       if (!mainRepoSessionId) return;
+      if (panel.type === 'terminal' && !await confirmTerminalClose(panel)) return;
 
       const activeId = currentActivePanel?.id;
       const nextId = panelCloseSuccessor(workingPanels.map(p => p.id), activeId, panel.id);

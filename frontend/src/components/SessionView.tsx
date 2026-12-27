@@ -34,6 +34,7 @@ import { OuterResizeSeparator } from './ui/OuterResizeSeparator';
 import { usePanelStore } from '../stores/panelStore';
 import { useProjectViewActionsStore } from '../stores/projectViewActionsStore';
 import { panelApi } from '../services/panelApi';
+import { confirmTerminalClose } from './terminalClose';
 import { requestBrowserNavigation } from './panels/browser/browserNavigation';
 import { setPendingViewCommit, type ViewCommitEventDetail, type ViewCommitRequest } from './panels/diff/pendingViewCommit';
 import { PanelTabBar } from './panels/PanelTabBar';
@@ -1020,6 +1021,7 @@ export const SessionView = memo(() => {
   const handlePanelClose = useCallback(
     async (panel: ToolPanel) => {
       if (!activeSession || isReadOnlyHost()) return;
+      if (panel.type === 'terminal' && !await confirmTerminalClose(panel)) return;
       const sid = activeSession.id;
 
       // Remove from store first for immediate UI update

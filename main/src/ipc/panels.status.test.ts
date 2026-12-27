@@ -7,6 +7,8 @@ import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
+import * as foreground from '../utils/foregroundProcess';
+import * as processes from '../utils/processTree';
 import { registerPanelHandlers } from './panels';
 
 function partial<Contract>(value: Partial<Contract>): Contract {
@@ -68,17 +70,85 @@ describe('panel status snapshot IPC', () => {
   });
 });
 
+describe('interactive terminal close check', () => {
+  const platform = process.platform;
+  afterEach(() => { Object.defineProperty(process, 'platform', { value: platform }); });
+
+  function terminal(os: NodeJS.Platform) {
+    Object.defineProperty(process, 'platform', { value: os });
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue(panel('p', 's'));
+    vi.spyOn(terminalPanelManager, 'isCommandLive').mockReturnValue(true);
+    vi.spyOn(terminalPanelManager, 'getPanelPids').mockReturnValue([{ pid: 42, sessionId: 's', panelId: 'p' }]);
+    const registry = new PaneCommandRegistry();
+    registerPanelHandlers(partial<IpcMain>({ handle: vi.fn() }), partial<AppServices>({}), registry);
+    return () => registry.invoke('terminal:close-check', 'p');
+  }
+
+  it('protects an agent still in the foreground while waiting for input', async () => {
+    const check = terminal('linux');
+    vi.spyOn(terminalPanelManager, 'getAgentStatus').mockReturnValue('idle');
+    vi.spyOn(terminalPanelManager, 'getForegroundProcess').mockReturnValue({ name: 'codex', isShell: false });
+    await expect(check()).resolves.toEqual({ state: 'running', names: ['codex'] });
+  });
+
+  it('ignores detached prompt helpers but finds background jobs when the login shell owns the foreground', async () => {
+    const check = terminal('darwin');
+    vi.spyOn(terminalPanelManager, 'getForegroundProcess').mockReturnValue({ name: '-zsh', isShell: true });
+    const idle = `42 1 42 42 ttys002 /bin/zsh
+      43 1 43 42 ttys002 gitstatusd
+      44 42 44 44 ttys003 zsh`;
+    const read = vi.spyOn(foreground, 'readTerminalProcesses').mockResolvedValue(foreground.terminalProcesses(idle, 42));
+    await expect(check()).resolves.toEqual({ state: 'idle' });
+    read.mockResolvedValue(foreground.terminalProcesses(idle + '\n45 42 45 42 ttys002 /opt/dev tools/node', 42));
+    await expect(check()).resolves.toEqual({ state: 'running', names: ['node'] });
+  });
+
+  it('recognizes a shell wrapper with its own foreground group and handles incomplete snapshots', async () => {
+    const check = terminal('linux');
+    const read = vi.spyOn(foreground, 'readTerminalProcesses')
+      .mockResolvedValue(foreground.terminalProcesses('42 1 42 45 pts/1 bash\n45 42 45 45 pts/1 bash', 42));
+    await expect(check()).resolves.toEqual({ state: 'running', names: ['bash'] });
+    read.mockResolvedValue(foreground.terminalProcesses('42 1 42 -1 ? bash', 42));
+    await expect(check()).resolves.toEqual({ state: 'unknown' });
+    read.mockRejectedValue(new Error('ps timed out'));
+    await expect(check()).resolves.toEqual({ state: 'unknown' });
+    vi.mocked(terminalPanelManager.isCommandLive).mockReturnValue(false);
+    await expect(check()).resolves.toEqual({ state: 'idle' });
+  });
+
+  it('distinguishes console hosts and Git Bash startup from Windows jobs, including nested shells', async () => {
+    const check = terminal('win32');
+    const shell = { pid: 42, parentPid: 1, uid: null, executable: 'pwsh.exe' };
+    const child = { pid: 43, parentPid: 42, uid: null, executable: 'conhost.exe' };
+    const read = vi.spyOn(processes, 'readProcessTable').mockResolvedValue([shell, child]);
+    await expect(check()).resolves.toEqual({ state: 'idle' });
+    read.mockResolvedValue([shell, { ...child, executable: 'pwsh.exe' }]);
+    await expect(check()).resolves.toEqual({ state: 'running', names: ['pwsh.exe'] });
+    const bash = [{ ...shell, executable: 'bash.exe' }, { ...child, executable: 'bash.exe' }];
+    read.mockResolvedValue(bash);
+    await expect(check()).resolves.toEqual({ state: 'idle' });
+    read.mockResolvedValue([...bash, { pid: 44, parentPid: 43, uid: null, executable: 'C:\\Windows\\ssh.exe' }]);
+    await expect(check()).resolves.toEqual({ state: 'running', names: ['ssh.exe'] });
+    read.mockResolvedValue([{ ...shell, executable: 'wsl.exe' }]);
+    await expect(check()).resolves.toEqual({ state: 'unknown' });
+    read.mockResolvedValue([]);
+    await expect(check()).resolves.toEqual({ state: 'unknown' });
+  });
+});
+
 describe('panel deletion IPC', () => {
   it('awaits terminal teardown without saving a snapshot before deleting the row', async () => {
     vi.spyOn(panelManager, 'getPanel').mockReturnValue(panel('p', 's'));
     let release: () => void = () => undefined;
     const pending = new Promise<void>(resolve => { release = resolve; });
     const destroy = vi.spyOn(terminalPanelManager, 'destroyTerminal').mockReturnValue(pending);
+    const inspect = vi.spyOn(terminalPanelManager, 'getForegroundProcess');
     const remove = vi.spyOn(panelManager, 'deletePanel').mockResolvedValue();
     const registry = new PaneCommandRegistry();
     registerPanelHandlers(partial<IpcMain>({ handle: vi.fn() }), partial<AppServices>({}), registry);
     const deleting = registry.invoke('panels:delete', 'p');
     expect(destroy).toHaveBeenCalledWith('p', { saveState: false });
+    expect(inspect).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
     release();
     await expect(deleting).resolves.toEqual({ success: true });

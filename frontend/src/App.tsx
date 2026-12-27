@@ -85,6 +85,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { SessionArchiveConfirmDialog } from './components/SessionArchiveConfirmDialog';
 import { ArchiveConfirmDialog } from './components/ArchiveConfirmDialog';
 import { PauseConfirmDialog } from './components/PauseConfirmDialog';
+import { TerminalCloseDialog } from './components/TerminalCloseDialog';
 import { Settings } from './components/Settings';
 import { CreateSessionDialog } from './components/CreateSessionDialog';
 import { AddProjectDialog } from './components/AddProjectDialog';
@@ -1225,6 +1226,7 @@ function App() {
         <ControllerLayer />
         <ArchiveConfirmDialog />
         <PauseConfirmDialog />
+        <TerminalCloseDialog />
         {showCreateSessionDialog && activeProject && (
           <CreateSessionDialog
             isOpen={showCreateSessionDialog}

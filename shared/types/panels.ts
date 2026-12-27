@@ -210,6 +210,9 @@ export function commandOf(panel: Pick<ToolPanel, 'type' | 'state'>): TerminalCom
   return (panel.state.customState as TerminalPanelState | undefined)?.command;
 }
 
+/** A running command may have no reliable executable name. */
+export type TerminalCloseCheck = { state: 'idle' | 'unknown' } | { state: 'running'; names: string[] };
+
 export interface TerminalPanelState {
   /** Wait for this Session's first snapshot before starting the terminal. */
   pendingSnapshotSessionId?: string;

@@ -279,6 +279,8 @@ export interface AppConfig {
   terminalCtrlCCopiesSelection?: boolean;
   // Whether selecting terminal text copies it at once instead of offering the selection popover (off when absent)
   terminalCopyOnSelect?: boolean;
+  // Ask before closing a terminal tab with running programs (on when absent).
+  terminalConfirmClose?: boolean;
   // Whether typing @ in a terminal opens the picker for another terminal's scrollback (on when absent)
   terminalReferencesEnabled?: boolean;
   // Worktree file sync — files/dirs to copy from main repo into new worktrees
@@ -395,6 +397,7 @@ export interface UpdateConfigRequest {
   terminalOptionAsMeta?: TerminalOptionAsMeta;
   terminalCtrlCCopiesSelection?: boolean;
   terminalCopyOnSelect?: boolean;
+  terminalConfirmClose?: boolean;
   terminalReferencesEnabled?: boolean;
   worktreeFileSync?: WorktreeFileSyncEntry[];
   preferredShell?: PreferredShell;

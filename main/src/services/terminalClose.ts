@@ -1,0 +1,52 @@
+import { commandOf, type TerminalCloseCheck, type ToolPanel } from '../../../shared/types/panels';
+import { readTerminalProcesses } from '../utils/foregroundProcess';
+import { programsUnderShell, readProcessTable } from '../utils/processTree';
+import { isShellProcessName, normalizeProcessName } from './agents/agentIdentity';
+import { terminalPanelManager } from './terminalPanelManager';
+
+function running(executables: string[]): TerminalCloseCheck {
+  const names = executables.map(name => name.split(/[\\/]/u).pop()).filter((name): name is string => !!name);
+  return { state: 'running', names: [...new Set(names)] };
+}
+
+async function windowsProcesses(pid: number, agent: boolean): Promise<TerminalCloseCheck> {
+  // As in shellRunsNothing, double-check an empty read before dismissing an agent.
+  for (let attempt = 0; attempt < (agent ? 2 : 1); attempt++) {
+    const table = await readProcessTable();
+    const shell = table.find(row => row.pid === pid);
+    // Windows can't see the programs inside a WSL distribution.
+    if (!shell || !isShellProcessName(shell.executable)) return { state: 'unknown' };
+    const gitBash = normalizeProcessName(shell.executable) === 'bash';
+    const programs = programsUnderShell(table, pid, gitBash);
+    if (programs.length) return running(table.filter(row => programs.includes(row.pid)).map(row => row.executable));
+    // Git Bash scripts can launch an agent outside the shell's Windows process tree.
+    if (gitBash && agent) return { state: 'unknown' };
+  }
+  return { state: 'idle' };
+}
+
+/** Read-only. Only the renderer asks, before it removes a tab from the layout. */
+export async function checkTerminalClose(panel: ToolPanel): Promise<TerminalCloseCheck> {
+  const id = panel.id;
+  if (!terminalPanelManager.isCommandLive(id)) return { state: 'idle' };
+  if (commandOf(panel)) return running([]);
+  const shellPid = () => terminalPanelManager.getPanelPids().find(row => row.panelId === id)?.pid;
+  const pid = shellPid();
+  if (!pid) return { state: 'unknown' };
+  const foreground = terminalPanelManager.getForegroundProcess(id);
+  if (foreground && !foreground.isShell) return running([foreground.name]);
+  try {
+    let result: TerminalCloseCheck;
+    if (process.platform === 'win32') {
+      result = await windowsProcesses(pid, !!terminalPanelManager.getTerminalSnapshot(id)?.agentType);
+    } else {
+      const processes = await readTerminalProcesses(pid);
+      if (!processes) return { state: 'unknown' };
+      if (!isShellProcessName(processes.shell)) return running([processes.shell]);
+      result = processes.foreground !== pid || processes.jobs.length ? running(processes.jobs) : { state: 'idle' };
+    }
+    return shellPid() === pid ? result : { state: 'unknown' };
+  } catch {
+    return { state: 'unknown' };
+  }
+}

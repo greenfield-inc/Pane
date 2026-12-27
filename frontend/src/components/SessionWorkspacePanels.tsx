@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ChevronDown, ChevronUp, ListTodo, PanelRight, Terminal, X } from 'lucide-react';
 import { commandOf, type PanelLayoutNode, type SessionPanelLayout, type TerminalPanelState, type ToolPanel } from '../../../shared/types/panels';
 import { panelApi } from '../services/panelApi';
+import { confirmTerminalClose } from './terminalClose';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { readPaneLayout, rememberPaneLayout } from '../utils/paneLayoutMemory';
@@ -600,6 +601,7 @@ export function SessionWorkspacePanels({
 
   const closePanel = useCallback(async (panel: ToolPanel) => {
     if (panel.id === agentPanelId || panel.id === todosId) return;
+    if (panel.type === 'terminal' && !await confirmTerminalClose(panel)) return;
     // Read before the delete: its panel:deleted event can close the split first.
     const before = usePanelStore.getState().layouts[sessionId];
     try {

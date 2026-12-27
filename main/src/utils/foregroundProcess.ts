@@ -80,3 +80,27 @@ export function shellsWithJobs(psOutput: string): Set<number> {
   const terminals = new Map(rows.map(([pid, , , tty]) => [pid, tty]));
   return new Set(rows.filter(([pid, parent, group, tty]) => pid === group && terminals.get(parent) === tty).map(([, parent]) => Number(parent)));
 }
+
+/** One snapshot so a job moving between foreground and background can't fall between two reads. */
+export async function readTerminalProcesses(shellPid: number) {
+  const { stdout } = await execFileAsync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,tpgid=,tty=,comm='], {
+    encoding: 'utf8', timeout: PS_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
+  });
+  return terminalProcesses(stdout, shellPid);
+}
+
+export function terminalProcesses(psOutput: string, shellPid: number) {
+  const rows = psOutput.split('\n').flatMap(line => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)\s+(.+?)\s*$/u.exec(line);
+    if (!match) return [];
+    const [, pid, parent, group, foreground, tty, name] = match;
+    return [{ pid: Number(pid), parent: Number(parent), group: Number(group), foreground: Number(foreground), tty, name }];
+  });
+  const shell = rows.find(row => row.pid === shellPid);
+  if (!shell || shell.foreground <= 0 || shell.tty.startsWith('?')) return undefined;
+  // As in shellsWithJobs, detached prompt workers and helpers on another tty don't count.
+  // Include same-group children too: a shell can run a command with job control off.
+  const jobs = rows.filter(row => row.tty === shell.tty && row.pid !== shellPid &&
+    (row.parent === shellPid || (shell.foreground !== shellPid && row.group === shell.foreground)));
+  return { shell: shell.name, foreground: shell.foreground, jobs: jobs.map(row => row.name) };
+}

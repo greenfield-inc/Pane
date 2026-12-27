@@ -147,6 +147,7 @@ const PANEL_CHANNELS = [
   'panels:open-html-file',
   'panels:create',
   'panels:delete',
+  'terminal:close-check',
   'panels:update',
   'panels:list',
   'panels:set-active',

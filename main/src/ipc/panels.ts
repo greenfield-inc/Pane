@@ -12,6 +12,7 @@ import { rejectWithPaneErrorText, type PaneCommandRegistry, type PaneCommandValu
 import { getPaneEventSink, getPaneWebviewContextMap } from '../core/runtime';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
+import { checkTerminalClose } from '../services/terminalClose';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
 import { databaseService } from '../services/database';
 import { parseStoredPanelLayout } from '../services/sessionSnapshotSources';
@@ -513,6 +514,7 @@ const DAEMON_PANEL_CHANNELS = [
   'panels:read-browser-file',
   'panels:open-html-file',
   'panels:create',
+  'terminal:close-check',
   'panels:delete',
   'panels:update',
   'panels:list',
@@ -611,6 +613,11 @@ export function registerPanelHandlers(
     }
   });
   
+  commandRegistry.register('terminal:close-check', async (panelId: string) => {
+    const panel = panelManager.getPanel(panelId);
+    return panel?.type === 'terminal' ? checkTerminalClose(panel) : { state: 'unknown' };
+  });
+
   commandRegistry.register('panels:delete', async (panelId: string) => {
     try {
       const panel = panelManager.getPanel(panelId);
