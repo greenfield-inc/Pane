@@ -416,9 +416,11 @@ describe('pane creation name reuse', () => {
 
   it('waits for a checkout that takes minutes, when its caller sets no timeout', async () => {
     let checkedOut: () => void = () => {};
+    let started: () => void = () => {};
+    const checkoutStarted = new Promise<void>(resolve => { started = resolve; });
     const resolved = { worktreePath: '/tmp/slow', baseCommit: undefined, baseBranch: 'main' };
     vi.spyOn(WorktreeManager.prototype, 'resolveWorkingDirectory')
-      .mockImplementation(() => new Promise(resolve => { checkedOut = () => resolve(resolved); }));
+      .mockImplementation(() => new Promise(resolve => { checkedOut = () => resolve(resolved); started(); }));
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const settled = vi.fn();
@@ -426,6 +428,8 @@ describe('pane creation name reuse', () => {
         projectId: project.id, worktreeTemplate: 'Slow', prompt: '', toolType: 'none', baseBranch: 'main',
       });
       void pending.then(settled, settled);
+      // On Windows a Git command's own timeout uses this clock, so none may still be running when it jumps.
+      await checkoutStarted;
       await vi.advanceTimersByTimeAsync(9 * 60_000);
       expect(settled).not.toHaveBeenCalled();
       vi.useRealTimers();

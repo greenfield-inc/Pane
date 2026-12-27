@@ -147,6 +147,7 @@ export class TerminalEmulatorHostConnection {
     if (!entry) return;
     this.pending.delete(message.req);
     clearTimeout(entry.timer);
+    if (message.op === 'scrollbackReply') this.stateListeners.get(message.id)?.(message.state);
     entry.resolve(message.op === 'scrollbackReply' ? message.text : message.state);
   }
 
@@ -216,7 +217,7 @@ export class RemoteTerminalEmulator {
   private register(): number {
     this.stopWatchingHost = this.host.onClose(() => this.recover());
     return this.host.register(this.cols, this.rows, (state) => {
-      this.cached = state;
+      if (!sameState(this.cached, state)) this.cached = state;
     }, () => {
       if (!this.replaying) this.onProgramStatusQuery?.();
     }, (body) => {

@@ -7,18 +7,23 @@ import { DEFAULT_EXPANSION, type SectionExpansion, type SidebarSection } from '.
 /** Per device, not per host: the sections stay as the person left them across hosts. */
 const STORAGE_KEY = 'pane.native.sidebarSections';
 
+/** The Panes screen's sections, and the No group tile's "In groups" on Home and in the Duo's sidebar, which starts folded. */
+export type StoredSection = SidebarSection | 'inGroups';
+type StoredExpansion = SectionExpansion & Record<StoredSection, boolean>;
+const DEFAULTS: StoredExpansion = { ...DEFAULT_EXPANSION, inGroups: false };
+
 interface SidebarSectionsState {
-  expanded: SectionExpansion;
+  expanded: StoredExpansion;
   /** Pinned shows every row, past its preview. */
   allPinned: boolean;
   /** The sections whose header has been tapped: the Duo sidebar shows their chevron from then on. */
-  touched: readonly SidebarSection[];
-  toggle(section: SidebarSection): void;
+  touched: readonly StoredSection[];
+  toggle(section: StoredSection): void;
   toggleAllPinned(): void;
 }
 
 export const useSidebarSections = create<SidebarSectionsState>(set => ({
-  expanded: DEFAULT_EXPANSION,
+  expanded: DEFAULTS,
   allPinned: false,
   touched: [],
   toggle: section => set(state => {
@@ -34,15 +39,15 @@ export const useSidebarSections = create<SidebarSectionsState>(set => ({
   }),
 }));
 
-function save(choices: SectionExpansion & { allPinned: boolean; touched: readonly SidebarSection[] }) {
+function save(choices: StoredExpansion & { allPinned: boolean; touched: readonly StoredSection[] }) {
   void secureStore.setItem(STORAGE_KEY, JSON.stringify(choices)).catch(() => undefined);
 }
 
 void secureStore.getItem(STORAGE_KEY).then(saved => {
   const parsed: unknown = saved ? JSON.parse(saved) : null;
   if (!parsed || typeof parsed !== 'object') return;
-  const expanded = { ...DEFAULT_EXPANSION };
-  const sections = Object.keys(expanded) as SidebarSection[];
+  const expanded = { ...DEFAULTS };
+  const sections = Object.keys(expanded) as StoredSection[];
   for (const section of sections) {
     const value = (parsed as Record<string, unknown>)[section];
     if (typeof value === 'boolean') expanded[section] = value;

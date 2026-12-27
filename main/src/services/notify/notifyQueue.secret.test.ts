@@ -33,6 +33,14 @@ function fakeSecrets(existing: string[] = []) {
         }
         saved.set(`${project}/${name}`, value);
       },
+      allowGroup: async (project: string, name: string, groupId: string) => {
+        if (failure) {
+          const error = failure;
+          failure = null;
+          throw error;
+        }
+        saved.set(`${project}/${name}`, `allowed ${groupId}`);
+      },
     },
   };
 }
@@ -107,7 +115,7 @@ describe('NotifyQueue secret cards', () => {
   it('keeps a Decline sent during a slow save from contradicting the save', async () => {
     let finish: () => void = () => undefined;
     const saved: string[] = [];
-    const queue = makeQueue({ exists: () => false, save: async (_project, _name, value) => { await new Promise<void>(resolve => { finish = resolve; }); saved.push(value); } });
+    const queue = makeQueue({ exists: () => false, allowGroup: async () => undefined, save: async (_project, _name, value) => { await new Promise<void>(resolve => { finish = resolve; }); saved.push(value); } });
     const call = ask(queue, stripeKey);
     const [id] = queue.snapshot().queue;
 
@@ -252,5 +260,50 @@ describe('NotifyQueue lease cards', () => {
       title: 'Lease stripe/STRIPE_KEY for 7 days?',
       lease: { lengthMs: 7 * 24 * 60 * 60 * 1000, references: { STRIPE_KEY: 'op://Dev/STRIPE_KEY/credential' }, machine: 'devbox', memoryOnly: true },
     });
+  });
+});
+
+describe('a card that lets a Session Group use a secret', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const allow = 'Let Clinic use it too';
+  const groupAsk: NotifyQuestion = {
+    ui: 'options', title: 'Let Clinic use stripe/LIVE_KEY?', optionsOnly: true,
+    choices: [{ label: 'Keep it in Storefront' }, { label: allow }],
+    secretGroup: { project: 'stripe', name: 'LIVE_KEY', groupId: 'g-clinic', allow },
+  };
+  const pick = (label: string) => ({ picks: [label], text: '' });
+
+  it('changes nothing on a no, and lets the group in on a yes, before the agent hears of it', async () => {
+    const secrets = fakeSecrets(['stripe/LIVE_KEY']);
+    const queue = makeQueue(secrets.env);
+    const no = ask(queue, groupAsk);
+    await queue.run({ type: 'answer', id: queue.snapshot().queue[0], answer: pick('Keep it in Storefront') });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(no.result).toMatchObject({ answer: 'Keep it in Storefront' });
+    expect(secrets.saved.get('stripe/LIVE_KEY')).toBe('old');
+
+    const yes = ask(queue, groupAsk);
+    const id = queue.snapshot().queue[0];
+    secrets.failNext(new Error('That Session Group was deleted.'));
+    await expect(queue.run({ type: 'answer', id, answer: pick(allow) })).rejects.toThrow('deleted');
+    expect(queue.snapshot().queue).toEqual([id]);
+    await queue.run({ type: 'answer', id, answer: pick(allow) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(yes.result).toMatchObject({ answer: allow });
+    expect(secrets.saved.get('stripe/LIVE_KEY')).toBe('allowed g-clinic');
+  });
+
+  it('is only for the owner, and no other question joins it', async () => {
+    const secrets = fakeSecrets(['stripe/LIVE_KEY']);
+    const queue = makeQueue(secrets.env);
+    ask(queue, groupAsk);
+    const [id] = queue.snapshot().queue;
+    expect(() => queue.runRemote({ type: 'answer', id, answer: pick(allow) }, 'build-mac', 'teammate@example.com')).toThrow(expect.objectContaining({ code: 'SECRET_OWNER_REQUIRED' }));
+    const { secretGroup: _marker, ...forged } = groupAsk;
+    ask(queue, forged);
+    expect(queue.snapshot().queue).toHaveLength(2);
+    await queue.runRemote({ type: 'answer', id, answer: pick(allow) }, 'owner-phone', null);
+    expect(secrets.saved.get('stripe/LIVE_KEY')).toBe('allowed g-clinic');
   });
 });

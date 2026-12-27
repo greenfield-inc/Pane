@@ -318,7 +318,7 @@ export class MoveCoordinator {
         worktreeName: db?.worktree_name ?? path.basename(worktreePath), branch, head,
         baseBranch: db?.base_branch ?? null, baseCommit: db?.base_commit ?? null, snapshot, bundle,
         layout: databaseService.getSessionPanelLayout(paneId),
-        record: { prompt: db?.initial_prompt ?? '', permissionMode: db?.permission_mode ?? 'ignore', noTool: db?.tool_type === 'none' },
+        record: { prompt: db?.initial_prompt ?? '', permissionMode: db?.permission_mode ?? null, noTool: db?.tool_type === 'none' },
         tabs, ignored, ...(fileVersions && { fileVersions }),
       });
     }

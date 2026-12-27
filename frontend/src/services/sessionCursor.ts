@@ -253,6 +253,9 @@ export function settleOnSession(sessionId: string): Promise<void> {
   // unless it settled by itself and a paused chat waits for this Enter or click to resume. A Session
   // only the host's list selected is a first pick: uncounted, the saved layout's Session would replace it.
   if (sessions.selectionRevision > 0 && sessionId === sessions.selectedSessionId && !sessions.cursorSessionId && sessions.quietSessionId !== sessionId
-    && sessions.availability === 'ready' && !sessions.selectionError) return Promise.resolve();
+    && sessions.availability === 'ready' && !sessions.selectionError) {
+    useOrchestrationSessionStore.setState({ opened: { sessionId } });
+    return Promise.resolve();
+  }
   return sessions.settle(sessionId, hostIdOf(useConfigStore.getState().config), { record: sessionRecord(sessionId) });
 }

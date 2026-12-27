@@ -4,7 +4,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { NotifyItem, NotifyTalkEntry } from '../../../../shared/types/notify';
 import { answerMarkdown, approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '../../../../shared/approvalConversation';
-import { isSubmission, speakerName, talkLine, type TalkLine } from '../../../../shared/approvalTalk';
+import { askingAgent, isSubmission, speakerName, speakerProfile, talkLine, type TalkLine } from '../../../../shared/approvalTalk';
 import { splitAttached } from '../../../../shared/attachedFiles';
 import { cn } from '../../utils/cn';
 import { initialsOf } from '../../utils/initials';
@@ -12,6 +12,7 @@ import { isWebLink } from '../../utils/openLink';
 import { runPauseAction } from '../../utils/pause';
 import { useConfigStore } from '../../stores/configStore';
 import { relativeAge } from '../notify/notifyFormat';
+import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { getCliBrandIcon } from '../ui/brandIconRegistry';
 import { linkPane } from './ApprovalPageFrame';
 import { CommentFiles, type OpenCommentImages } from './CommentFiles';
@@ -39,7 +40,7 @@ export function ApprovalConversation({ item, now, saying, add }: { item: NotifyI
   });
   // What an older screen sent as a reply, until the version that answers it.
   const pending = item.state === 'waiting' && !isSubmission(item) ? item.reply : undefined;
-  const status = saying ? { text: `Sending to ${item.source.agent}`, moving: true, tone: 'muted' as const } : talkLine(item);
+  const status = saying ? { text: `Sending to ${askingAgent(item)}`, moving: true, tone: 'muted' as const } : talkLine(item);
   if (timeline.length === 0 && !pending?.text && !saying && !add) return null;
   const fold = foldedTalk(timeline);
   const hidden = showAll ? 0 : fold.from;
@@ -80,7 +81,10 @@ function PersonBadge() {
   return <span className="talk-mark rounded-full bg-interactive/[0.16] text-[11px] font-semibold text-interactive-on-tint" data-testid="approval-person">{initials || <User className="h-3.5 w-3.5" />}</span>;
 }
 
-function AgentMark({ item }: { item: NotifyItem }) {
+/** `by` said the words beside it; without it, whoever has the person's. */
+function AgentMark({ item, by }: { item: NotifyItem; by?: string }) {
+  const profile = speakerProfile(item, by);
+  if (profile) return <ProfileAvatar profileRef={profile} size={26} />;
   return <span className="talk-mark rounded-[7px] bg-surface-tertiary text-text-primary">{getCliBrandIcon(item.source.agent, 'h-4 w-4') ?? <MessageSquare className="h-3.5 w-3.5" />}</span>;
 }
 
@@ -131,7 +135,7 @@ function TalkStatus({ line, item }: { line: TalkLine; item: NotifyItem }) {
         {start && (
           <button type="button" onClick={() => void runPauseAction({ kind: 'panel', id: start }, false)} data-testid="approval-start-agent"
             className="mt-1.5 inline-flex h-8 items-center rounded-lg border border-border-secondary px-3 text-[13px] font-medium text-text-primary hover:bg-surface-hover">
-            Start {item.source.agent}
+            Start {askingAgent(item)}
           </button>
         )}
       </div>
@@ -178,7 +182,7 @@ function Change({ change: { kind, label, was, words } }: { change: VersionChange
 }
 
 function Answer({ item, by, at, children }: { item: NotifyItem; by: string; at: string; children: ReactNode }) {
-  return <TalkRow mark={<AgentMark item={item} />} testId="approval-answered"><Words name={speakerName(item, by)} at={at}>{children}</Words></TalkRow>;
+  return <TalkRow mark={<AgentMark item={item} by={by} />} testId="approval-answered"><Words name={speakerName(item, by)} at={at}>{children}</Words></TalkRow>;
 }
 
 const REMARK_PLUGINS = [remarkGfm];

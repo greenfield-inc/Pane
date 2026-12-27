@@ -41,6 +41,7 @@ import type { IpcMain } from 'electron';
 import type { AppServices } from './types';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { teammateSecretRefusal } from '../../../shared/types/paneSecrets';
+import { notePaneJoining } from '../services/secretUse';
 import { checkUnlessHung } from '../utils/hungPath';
 import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
 import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/pathResolver';
@@ -53,6 +54,7 @@ import {
   selectPanelScreenText,
 } from '../services/panels/terminalScreenText';
 import { panelManager } from '../services/panelManager';
+import { claudeDefaultTitle } from '../services/claudeTabTitle';
 import { readTabLeftovers } from '../services/machineHealth/tabLeftovers';
 import { devicesOpenedBy } from './devices';
 import { terminalPanelManager, type PauseOutcome, type TerminalPanelSnapshot } from '../services/terminalPanelManager';
@@ -402,6 +404,7 @@ const RUNPANE_CHANNELS = [
   'runpane:devices:close',
   'runpane:devices:usage',
   'runpane:devices:free',
+  'runpane:browser:signed-in',
   'runpane:browser:open',
   'runpane:browser:tabs',
   'runpane:browser:close',
@@ -800,7 +803,7 @@ export function registerRunpaneHandlers(
         undefined,
         undefined,
         undefined,
-        'ignore',
+        undefined,
         undefined,
         registration.wsl_enabled || undefined,
         registration.wsl_distribution,
@@ -847,7 +850,7 @@ export function registerRunpaneHandlers(
       const nextEnv = normalized.settings.envVars ? applyRepoEnvVarsUpdate(currentEnv, normalized.settings.envVars) : currentEnv;
       if (JSON.stringify(nextEnv) !== JSON.stringify(currentEnv)) changed.push('envVars');
       // Variables first: they are the part that can be refused (a keychain variable off macOS).
-      if (changed.includes('envVars')) await projectEnv.save(project.id, nextEnv, { dryRun: normalized.dryRun });
+      if (changed.includes('envVars')) await projectEnv.save(project.id, nextEnv, { dryRun: normalized.dryRun, agent: paneCommandCaller() ?? {} });
       const saved = normalized.dryRun ? { ...project, ...updates } : saveProjectSettings(services, project.id, updates);
       if (!saved) throw repoNotFound(`with id ${project.id}`);
       const result: RunpaneRepoUpdateResult = {
@@ -1362,7 +1365,7 @@ export function registerRunpaneHandlers(
             storedWorktreePath,
             '',
             path.basename(storedWorktreePath),
-            'ignore',
+            undefined,
             repo.id,
             false,
             item.folder
@@ -1391,6 +1394,7 @@ export function registerRunpaneHandlers(
           });
           const launch = item.launch === true;
           const { panel, readiness, initialInput } = await createTerminalPanelForSession(services, stoppedSession, tool, {
+            explicitTitle: item.tool.title !== undefined,
             activate: normalized.focus === true,
             launch,
             agentSessionId: item.resume,
@@ -1549,6 +1553,7 @@ export function registerRunpaneHandlers(
       const tool = resolveToolSpec(normalized.tool, new PathResolver(repo).environment);
       assertResumableTool(tool, normalized.resume);
       const { panel, readiness, initialInput, promptFile, attachments, warnings } = await createTerminalPanelForSession(services, pane, tool, {
+        explicitTitle: normalized.tool.title !== undefined,
         expectReport: shouldExpectReport(normalized, Boolean(tool.initialInput)),
         openedBy: panelOpener(normalized.source, normalized.callerPanelId),
         activate: resolvePanelCreateActivation(normalized, tool),
@@ -3337,6 +3342,7 @@ interface PaneCreateItemOptions {
 }
 
 interface TerminalPanelCreateOptions {
+  explicitTitle: boolean;
   /** This is the agent the Pane was created with, so `panels list` stops calling its tab pending. */
   paneAgent?: true;
   /** Who is opening the tab; stored on the panel for `panels close`. */
@@ -3536,6 +3542,9 @@ async function createTerminalPanelForSession(
   };
   if (options.openedBy || options.replacesPanelId) {
     createRequest.metadata = { openedBy: options.openedBy, replacesPanelId: options.replacesPanelId };
+  }
+  if (options.explicitTitle && tool.title === claudeDefaultTitle) {
+    createRequest.metadata = { ...createRequest.metadata, autoTitle: false };
   }
   if (options.activate === false) {
     createRequest.activate = false;
@@ -4031,6 +4040,8 @@ async function createPaneItem(
       onSessionCreated: (sessionId) => {
         createdSessionId = sessionId;
         lateCreations.delete(late);
+        // Its setup may use the Session's secrets, and runs before the Pane joins.
+        if (options.associateSession) notePaneJoining(sessionId, options.associateSession);
         awaitAgentTab(sessionId, 'This Pane is still being set up. Its agent starts after setup.');
       },
       onTimeout: (creation) => { lateCreation = creation; },
@@ -4074,6 +4085,7 @@ async function createPaneItem(
     }
 
     const { panel, readiness, initialInput, promptFile, attachments, warnings } = await createTerminalPanelForSession(services, session, tool, {
+      explicitTitle: item.tool.title !== undefined,
       paneAgent: true,
       expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
       openedBy: panelOpener(options.source, options.callerPanelId),
@@ -4113,6 +4125,7 @@ async function createPaneItem(
       if (createdSessionId === undefined) lateCreations.add(late);
       launchAgentAfterCreation(services, lateCreation, (cause) => {
         if (createdSessionId !== undefined) {
+          notePaneJoining(createdSessionId, null);
           agentTabFailed(createdSessionId, cause);
           return;
         }
@@ -4136,7 +4149,10 @@ async function createPaneItem(
         setupPending: { message: `The Pane is still being set up after the ${creationTimeoutText}. Its agent starts after setup.` },
       };
     }
-    if (createdSessionId !== undefined) agentTabFailed(createdSessionId, error);
+    if (createdSessionId !== undefined) {
+      notePaneJoining(createdSessionId, null);
+      agentTabFailed(createdSessionId, error);
+    }
     // Two creates for one branch can both pass the early check; name the Pane that won.
     const ownerError = item.branch !== undefined && createdSessionId === undefined
       ? await branchOwnerError(services, repo, item.branch)
@@ -4160,6 +4176,7 @@ function launchAgentAfterSetup(
       const current = services.sessionManager.getSession(session.id);
       if (!current || current.archived) throw new Error('its Pane was archived or deleted first');
       await createTerminalPanelForSession(services, session, tool, {
+        explicitTitle: item.tool.title !== undefined,
         paneAgent: true, activate: options.activate, agentSessionId: item.resume, replacesPanelId: item.replacesPanelId, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
         openedBy: panelOpener(options.source, options.callerPanelId),
       });
@@ -6214,6 +6231,8 @@ async function associateCreatedPane(
       ok: false,
       error: `Could not add Pane ${paneId} to Session ${sessionId}: ${reasonOf(error)}. The Pane was created and kept. ${next}`,
     };
+  } finally {
+    notePaneJoining(paneId, null);
   }
 }
 

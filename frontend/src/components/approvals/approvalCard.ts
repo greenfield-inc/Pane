@@ -4,7 +4,7 @@ import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../../../
 import { machineOfItem } from '../../../../shared/todoKey';
 import { todoRefOfItem } from '../../stores/todosStore';
 import { isOpenForSession } from '../../../../shared/approvalOpen';
-import { isSubmission, talkLine, unansweredWords, wordsReader } from '../../../../shared/approvalTalk';
+import { askingAgent, isSubmission, talkLine, unansweredWords, wordsReader } from '../../../../shared/approvalTalk';
 import { approvalStatus, replyReader, sentenceStart } from '../../../../shared/approvalStatus';
 import { withoutPaths } from '../../../../shared/attachedFiles';
 
@@ -34,7 +34,7 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
     case 'question':
       return { tone: 'warning', text: `Taken as a question: ${status?.text ?? `${sentenceStart(replyReader(item))} is getting more context`}${status?.text.includes(':') ? '' : '…'}` };
     case 'sent':
-      return { tone: 'success', text: `Sent to ${reply.reader?.name ?? item.source.agent}` };
+      return { tone: 'success', text: `Sent to ${reply.reader?.name ?? askingAgent(item)}` };
     case 'unread':
       return { tone: 'warning', text: 'No agent can read replies right now. You can still pick an option.' };
   }

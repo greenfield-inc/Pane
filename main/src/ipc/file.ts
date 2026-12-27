@@ -17,6 +17,8 @@ import { GIT_IDENTITY_MISSING, type GitIdentityScope } from '../../../shared/typ
 import { revealInFileManager } from '../utils/revealInFileManager';
 import { paneErrorText, PaneError } from '../../../shared/paneError';
 import type { TextReadRequest, TextReadResult, TextWriteRequest, TextWriteResult } from '../../../shared/types/textFile';
+import { probe, readInside } from '../services/pageAssets/safeRead';
+import { DOCUMENT_BYTES_LIMIT } from '../../../shared/utils/documentFile';
 import { FileVersions } from '../database/fileVersions';
 import { TextFiles } from '../services/textFiles/textFiles';
 
@@ -93,6 +95,7 @@ const COMMIT_HASH = /^[0-9a-f]{4,64}$/i;
 const DAEMON_FILE_CHANNELS = [
   'file:read',
   'file:read-binary',
+  'file:download',
   'file:exists',
   'file:write',
   'file:close-kept',
@@ -116,6 +119,18 @@ const DAEMON_FILE_CHANNELS = [
   'git:execute-project',
   'file:resolveAbsolutePath',
 ] as const;
+
+// Resolve the nearest existing ancestor even when several folders are missing.
+async function resolveProjectPath(file: string): Promise<string> {
+  try {
+    await fs.lstat(file);
+  } catch (error) {
+    const parent = path.dirname(file);
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT') || parent === file) throw error;
+    return path.join(await resolveProjectPath(parent), path.basename(file));
+  }
+  return fs.realpath(file);
+}
 
 export function registerFileHandlers(
   ipcMain: IpcMain,
@@ -213,6 +228,20 @@ export function registerFileHandlers(
       console.error('Error reading file:', error);
       return { success: false, error: describeFailure(error) };
     }
+  });
+
+  // Downloads cross the daemon connection in one bounded reply, including for an empty file.
+  commandRegistry.register('file:download', async ({ sessionId, filePath }: FileReadRequest) => {
+    try {
+      const { basePath, fullPath } = await resolveWorktreePath(sessionId, filePath);
+      const root = await fs.realpath(basePath);
+      const read = await readInside(await probe(fullPath, root), root, DOCUMENT_BYTES_LIMIT);
+      if ('bytes' in read) return { data: read.bytes.toString('base64') };
+      if (read.refused === 'too-large') return { tooLarge: true };
+    } catch {
+      // Invalid paths and files that disappeared during the read have the same recovery.
+    }
+    throw new PaneError('ERR_FILE_DOWNLOAD', 'Pane could not read this file.', 'Check that the file is still in the worktree and try again.');
   });
 
   // Read a file as binary (base64-encoded) — used for image/PDF preview
@@ -899,7 +928,10 @@ export function registerFileHandlers(
       }
 
       const storedPath = pathResolver.join(project.path, normalizedPath);
-      const fullPath = pathResolver.toFileSystem(storedPath);
+      const fullPath = await resolveProjectPath(pathResolver.toFileSystem(storedPath));
+      if (!await pathResolver.isWithin(pathResolver.toFileSystem(project.path), fullPath)) {
+        return { success: false, error: 'File path is outside project' };
+      }
       console.log('[file:read-project] Full path:', fullPath);
 
       // Check if file exists
@@ -945,7 +977,10 @@ export function registerFileHandlers(
       }
 
       const storedPath = pathResolver.join(project.path, normalizedPath);
-      const fullPath = pathResolver.toFileSystem(storedPath);
+      const fullPath = await resolveProjectPath(pathResolver.toFileSystem(storedPath));
+      if (!await pathResolver.isWithin(pathResolver.toFileSystem(project.path), fullPath)) {
+        return { success: false, error: 'File path is outside project' };
+      }
       console.log('[file:write-project] Full path:', fullPath);
 
       // Ensure directory exists

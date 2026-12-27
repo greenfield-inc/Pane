@@ -1,17 +1,70 @@
+import os from 'node:os';
 import { boundary, decodeBoundary, type JsonValue } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
-import { invokeDaemon } from './daemonClient';
-import { RunpaneError } from './errors';
+import { invokeDaemon, invokeRemoteDaemon } from './daemonClient';
+import { browserWorkspaceNext, listGap, readMachines, SIGN_IN_CHECK, workspaceTarget } from './workspace';
+import { describeFailure, RunpaneError } from './errors';
 import { refuseTeammate } from './secrets';
 
-// `runpane browser`: the browser tabs of the calling tab's Pane (docs/BROWSER_AGENTS.md).
-// Pane fills in the Pane from the caller and checks every request; nothing here names a Pane.
+const hint = boundary.object({
+  hasCookie: boundary.boolean,
+  newestCookieAgeSeconds: boundary.nullable(boundary.number),
+  tabIds: boundary.array(boundary.string),
+});
 
-/** The browser commands, and the flags each one takes. */
-export const BROWSER_VERBS = ['open', 'tabs', 'close', 'snapshot', 'screenshot', 'click', 'type', 'fill', 'press', 'select', 'scroll', 'navigate', 'wait', 'dialog', 'evaluate', 'upload'] as const;
+export async function runBrowserSignedIn(parsed: ParsedArgs): Promise<number> {
+  const { site, allMachines } = decodeBoundary(parsed.browserRequest ?? {}, boundary.object({
+    site: boundary.optional(boundary.string), allMachines: boundary.optional(boundary.boolean),
+  }));
+  if (!site || !/^[^\s/:@?#\\]+$/u.test(site)) {
+    throw new RunpaneError('ERR_BROWSER_INVALID_REQUEST', 'Check a domain on one computer or across your workspace. Nothing ran.', SIGN_IN_CHECK);
+  }
+  if (process.env.PANE_TEAMMATE_LOGIN) {
+    throw new RunpaneError('ERR_BROWSER_OWNER_REQUIRED', 'Only the owner can check browser sign-ins. Nothing was read.', 'Ask the owner to check on their computer.');
+  }
+  const channel = 'runpane:browser:signed-in';
+  const args = [{ site }];
+  const check = async (machine: string, request: () => Promise<ReturnType<typeof hint.decode>>, local = false) => {
+    try {
+      return { machine, ...await request() };
+    } catch (error) {
+      const { code } = describeFailure(error);
+      if (code === 'ERR_BROWSER_INVALID_REQUEST') throw new RunpaneError(code, 'The sign-in check needs a site domain. Nothing was read.', 'Pass --site example.com.');
+      if (local && code === 'ERR_BROWSER_OWNER_REQUIRED') throw new RunpaneError(code, 'Only the owner can check browser sign-ins. Nothing was read.', 'Ask the owner to check on their computer.');
+      const reason = code === 'ERR_BROWSER_TOOLS_OFF' ? 'Enable Agent browser tools in Settings > Browser.'
+        : code === 'ERR_BROWSER_OWNER_REQUIRED' ? 'Check from your own full-access device.'
+          : 'Check access with runpane workspace list and make sure Pane is up to date.';
+      return { machine, error: `${code}: ${reason}` };
+    }
+  };
+  const local = await check(os.hostname(), () => invokeDaemon(channel, args, hint, { paneDir: parsed.paneDir }), true);
+  const workspace = allMachines ? await readMachines(parsed.paneDir) : undefined;
+  const warning = workspace && listGap(workspace);
+  if (workspace?.ok) local.machine = workspace.self.name;
+  const peers = workspace?.ok ? workspace.machines.filter(peer => peer.mine && !peer.excludeBrowser) : [];
+  const remote = await Promise.all(peers.map(peer => {
+    return check(warning ? peer.id : peer.name, () => invokeRemoteDaemon(workspaceTarget(peer), channel, args, hint, 10_000, true));
+  }));
+  const machines = [local, ...remote];
+  if (machines.every(row => row.error)) {
+    throw new RunpaneError('ERR_BROWSER_CHECK_FAILED', 'No computer could check this site. Nothing changed.', machines.map(row => `${row.machine}: ${row.error}`).join(' '));
+  }
+  const next = [];
+  if ('hasCookie' in local && local.hasCookie) {
+    next.push('In a Pane here, open the site with runpane browser open --url <url> --json. Use the returned tab ID with runpane browser snapshot --tab <id>.');
+  }
+  const other = remote.find(row => 'hasCookie' in row && row.hasCookie);
+  if (other) next.push(browserWorkspaceNext(other.machine));
+  else if (!allMachines) next.push(`Check other computers with ${SIGN_IN_CHECK}.`);
+  else next.push(`If the page still asks for sign-in, ask the person to press View live on the ${local.machine} tab, then Take over, and sign in there.`);
+  const note = 'A cookie is a hint, not proof of sign-in. Age is unknown for cookies set before Pane started.';
+  console.log(JSON.stringify({ ok: true, machines, note, next: next.join(' '), warning }, null, 2));
+  return 0;
+}
 
 /** Flags that take a value, by request field. Numbers and JSON arrays are parsed here; Pane checks the rest. */
 export const BROWSER_VALUE_FLAGS = new Map<string, { field: string; kind: 'text' | 'number' | 'list' }>([
+  ['--site', { field: 'site', kind: 'text' }],
   ['--tab', { field: 'tab', kind: 'text' }],
   ['--url', { field: 'url', kind: 'text' }],
   ['--ref', { field: 'ref', kind: 'text' }],
@@ -32,6 +85,7 @@ export const BROWSER_VALUE_FLAGS = new Map<string, { field: string; kind: 'text'
 ]);
 
 export const BROWSER_BOOLEAN_FLAGS = new Map<string, string>([
+  ['--all-machines', 'allMachines'],
   ['--full-page', 'fullPage'],
   ['--double', 'double'],
   ['--clear', 'clear'],

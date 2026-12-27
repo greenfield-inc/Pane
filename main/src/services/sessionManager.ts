@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../../shared/types/config';
 /**
  * Session management for Pane.
  * Note: "Sessions" are called "Panes" in the UI. Internally they remain
@@ -374,7 +375,7 @@ export class SessionManager extends EventEmitter {
       jsonMessages: [], // Will be loaded separately by frontend when needed
       error: dbSession.exit_code && dbSession.exit_code !== 0 ? `Exit code: ${dbSession.exit_code}` : undefined,
       lastViewedAt: dbSession.last_viewed_at,
-      permissionMode: dbSession.permission_mode,
+      permissionMode: dbSession.permission_mode ?? undefined,
       runStartedAt: dbSession.run_started_at,
       isMainRepo: dbSession.is_main_repo,
       worktreeOwnership: dbSession.worktree_ownership ?? 'pane',
@@ -504,7 +505,7 @@ export class SessionManager extends EventEmitter {
     worktreePath: string,
     prompt: string,
     worktreeName: string,
-    permissionMode?: 'approve' | 'ignore',
+    permissionMode?: PermissionMode,
     projectId?: number,
     isMainRepo?: boolean,
     folderId?: string,
@@ -540,7 +541,7 @@ export class SessionManager extends EventEmitter {
     worktreePath: string,
     prompt: string,
     worktreeName: string,
-    permissionMode?: 'approve' | 'ignore',
+    permissionMode?: PermissionMode,
     projectId?: number,
     isMainRepo?: boolean,
     folderId?: string,
@@ -681,7 +682,7 @@ export class SessionManager extends EventEmitter {
         worktreePath,
         prompt,
         worktreeName,
-        project.default_permission_mode || 'ignore', // Default to 'ignore' if not set
+        undefined, // Follow this repository's current permission mode.
         projectId,
         true, // isMainRepo = true
         undefined, // folderId
@@ -1367,8 +1368,8 @@ export class SessionManager extends EventEmitter {
 
   /** The environment variables of the project that owns this Pane, for any process Pane starts in it. */
   /** The project's variables for a process `teammate` started (null: the owner). */
-  resolveProjectEnv(sessionId: string, teammate: string | null): Promise<ResolvedProjectEnv> {
-    return this.projectEnv.resolveForSession(sessionId, teammate);
+  resolveProjectEnv(sessionId: string, teammate: string | null, panelId?: string): Promise<ResolvedProjectEnv> {
+    return this.projectEnv.resolveForSession(sessionId, teammate, panelId);
   }
 
   /** Run project cleanup commands in the same environment as setup commands. */

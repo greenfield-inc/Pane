@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../../shared/types/config';
 import Database from "better-sqlite3-multiple-ciphers";
 import type { NewPanePlacement } from '../../../shared/utils/paneOrder';
 import { readFileSync, mkdirSync } from "fs";
@@ -641,7 +642,7 @@ export class DatabaseService {
       // Add permission_mode column to sessions table
       this.db
         .prepare(
-          "ALTER TABLE sessions ADD COLUMN permission_mode TEXT DEFAULT 'ignore' CHECK(permission_mode IN ('approve', 'ignore'))",
+          "ALTER TABLE sessions ADD COLUMN permission_mode TEXT CHECK(permission_mode IN ('approve', 'ignore', 'auto'))",
         )
         .run();
     }
@@ -798,10 +799,27 @@ export class DatabaseService {
     if (!hasDefaultPermissionModeColumn) {
       this.db
         .prepare(
-          "ALTER TABLE projects ADD COLUMN default_permission_mode TEXT DEFAULT 'ignore' CHECK(default_permission_mode IN ('approve', 'ignore'))",
+          "ALTER TABLE projects ADD COLUMN default_permission_mode TEXT CHECK(default_permission_mode IN ('approve', 'ignore', 'auto'))",
         )
         .run();
     }
+
+    // Older schemas constrained both columns to approve/ignore and wrote ignore
+    // even when no choice was made. NULL follows the next default at launch.
+    this.db.transaction(() => {
+      for (const [table, column] of [['projects', 'default_permission_mode'], ['sessions', 'permission_mode']]) {
+        const legacy = this.db.prepare(
+          "SELECT 1 FROM pragma_table_info(?) WHERE name = ? AND dflt_value IS NOT NULL",
+        ).get(table, column);
+        if (!legacy) continue;
+        this.db.exec(`
+          ALTER TABLE ${table} RENAME COLUMN ${column} TO old_permission_mode;
+          ALTER TABLE ${table} ADD COLUMN ${column} TEXT CHECK(${column} IN ('approve', 'ignore', 'auto'));
+          UPDATE ${table} SET ${column} = 'approve' WHERE old_permission_mode = 'approve';
+          ALTER TABLE ${table} DROP COLUMN old_permission_mode;
+        `);
+      }
+    })();
 
     // Add open_ide_command column to projects table if it doesn't exist
     const hasOpenIdeCommandColumn = projectsTableInfo.some(
@@ -1044,7 +1062,7 @@ export class DatabaseService {
             archived BOOLEAN DEFAULT 0,
             last_viewed_at DATETIME,
             project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
-            permission_mode TEXT DEFAULT 'ignore' CHECK(permission_mode IN ('approve', 'ignore')),
+            permission_mode TEXT CHECK(permission_mode IN ('approve', 'ignore', 'auto')),
             run_started_at DATETIME,
             is_main_repo BOOLEAN DEFAULT 0,
             display_order INTEGER
@@ -1345,7 +1363,7 @@ export class DatabaseService {
             archived BOOLEAN DEFAULT 0,
             last_viewed_at DATETIME,
             project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
-            permission_mode TEXT DEFAULT 'ignore' CHECK(permission_mode IN ('approve', 'ignore')),
+            permission_mode TEXT CHECK(permission_mode IN ('approve', 'ignore', 'auto')),
             run_started_at DATETIME,
             is_main_repo BOOLEAN DEFAULT 0,
             display_order INTEGER,
@@ -2629,7 +2647,7 @@ export class DatabaseService {
     systemPrompt?: string,
     runScript?: string,
     buildScript?: string,
-    defaultPermissionMode?: "approve" | "ignore",
+    defaultPermissionMode?: PermissionMode,
     openIdeCommand?: string,
     wslEnabled?: boolean,
     wslDistribution?: string | null,
@@ -2660,7 +2678,7 @@ export class DatabaseService {
         systemPrompt || null,
         runScript || null,
         buildScript || null,
-        defaultPermissionMode || "ignore",
+        defaultPermissionMode ?? null,
         openIdeCommand || null,
         displayOrder,
         wslEnabled ? 1 : 0,
@@ -3266,7 +3284,7 @@ export class DatabaseService {
           data.worktree_path,
           data.project_id ?? null,
           data.folder_id || null,
-          data.permission_mode || "ignore",
+          data.permission_mode ?? null,
           data.is_main_repo ? 1 : 0,
           data.worktree_ownership ?? "pane",
           displayOrder,
@@ -3293,6 +3311,14 @@ export class DatabaseService {
   getSession(id: string): Session | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
     return this.fixed("SELECT * FROM sessions WHERE id = ?").get(id) as Session | undefined;
+  }
+
+  getPermissionMode(sessionId: string): PermissionMode | undefined {
+    const mode = this.fixed(`
+      SELECT COALESCE(s.permission_mode, p.default_permission_mode)
+      FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE s.id = ?
+    `).pluck().get(sessionId);
+    return mode === 'auto' || mode === 'approve' || mode === 'ignore' ? mode : undefined;
   }
 
   getSessionByWorktreePath(worktreePath: string): Session | undefined {
@@ -3441,6 +3467,16 @@ export class DatabaseService {
       )
       .all(...excludeProjectIds, limit) as Array<{ id: string }>;
     return rows.map(row => row.id);
+  }
+
+  /** Existing repository views for sidebar links and their initial agent statuses. */
+  getVisibleMainSessionIds(): Map<number, string> {
+    // SAFETY: The query selects only session IDs with a project.
+    const rows = this.db.prepare(
+      `SELECT project_id, id FROM sessions WHERE is_main_repo = 1 AND project_id IS NOT NULL
+       AND (archived = 0 OR archived IS NULL) AND (is_hidden = 0 OR is_hidden IS NULL)`,
+    ).all() as Array<{ project_id: number; id: string }>;
+    return new Map(rows.map(row => [row.project_id, row.id]));
   }
 
   getMainRepoSession(projectId: number): Session | undefined {
@@ -5161,18 +5197,18 @@ export class DatabaseService {
     }));
   }
 
-  getActivePanels(): ToolPanel[] {
+  getActivePanels(type?: ToolPanelType): ToolPanel[] {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
     const rows = this.db
       .prepare(
         `
       SELECT tp.* FROM tool_panels tp
       JOIN sessions s ON tp.session_id = s.id
-      WHERE s.archived = 0 OR s.archived IS NULL
+      WHERE (s.archived = 0 OR s.archived IS NULL) ${type ? "AND tp.type = ?" : ""}
       ORDER BY tp.created_at
     `,
       )
-      .all() as ToolPanelRow[];
+      .all(...(type ? [type] : [])) as ToolPanelRow[];
 
     // SAFETY: Panel state and metadata JSON are written by the matching typed panel serializers.
     return rows.map((row) => ({

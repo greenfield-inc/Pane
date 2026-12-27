@@ -33,6 +33,11 @@ import { getPaneChatPanelId, type PaneChatAgent } from '../../../shared/types/pa
 import { CONFIGURED_AGENT_IDS, agentLabel, configuredAgentSchema, type ConfiguredAgentId } from '../../../shared/agents';
 
 const paneChatAgentSchema = configuredAgentSchema;
+const usageLimitsSchema = boundary.array(boundary.object({
+  agent: paneChatAgentSchema, panelId: boundary.nonEmptyString, detectedAt: boundary.number,
+  resetAt: boundary.optional(boundary.number), pending: boundary.optional(boundary.boolean), advisory: boundary.optional(boundary.boolean),
+  previous: boundary.optional(boundary.nonEmptyString), fallback: boundary.optional(boundary.nonEmptyString),
+}));
 const sourceSchema = boundary.enumeration('user', 'agent', 'system');
 const activityKindSchema = boundary.enumeration(
   'created',
@@ -191,6 +196,7 @@ const sessionSchema = boundary.object({
   triggerSent: boundary.optional(boundary.array(triggerSentSchema)),
   groupId: boundary.optional(boundary.nonEmptyString),
   agentRepliedAt: boundary.optional(boundary.string),
+  usageLimits: boundary.optional(usageLimitsSchema),
   latestMessage: boundary.optional(boundary.object({ text: boundary.string, at: boundary.string })),
   readState: boundary.optional(boundary.object({ clock: boundary.number, viewed: boundary.number, replied: boundary.number })),
   replyCursors: boundary.optional(boundary.object({
@@ -695,6 +701,7 @@ function sanitizeSession(value: JsonValue | OrchestrationSessionRecord, index: n
   }
   if (fields.instructionMode !== undefined && !decodes(fields.instructionMode, boundary.enumeration(...SESSION_INSTRUCTION_MODES), `${label} instruction mode`, problems)) delete fields.instructionMode;
   // A Session whose profile can't be read starts its agent directly, as before T-63, rather than being dropped.
+  if (fields.usageLimits !== undefined && !decodes(fields.usageLimits, usageLimitsSchema, `${label} usage limits`, problems)) delete fields.usageLimits;
   if (fields.agentProfile !== undefined && !decodes(fields.agentProfile, sessionAgentProfileSchema, `${label} agent profile`, problems)) delete fields.agentProfile;
   // A snooze, a later message, a trigger or a group that can't be read is dropped: the Session shows in the list as before.
   if (fields.snooze !== undefined && !decodes(fields.snooze, snoozeSchema, `${label} snooze`, problems)) delete fields.snooze;

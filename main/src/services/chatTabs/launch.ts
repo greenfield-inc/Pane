@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { ToolPanel } from '../../../../shared/types/panels';
+import type { TerminalPanelState, ToolPanel } from '../../../../shared/types/panels';
 import type { ChatAgent, ChatPanelState, ChatTabLaunch } from '../../../../shared/types/chatTab';
 import { tokenizeShellCommand } from '../agents/agentIdentity';
 import { PaneError } from '../../../../shared/paneError';
@@ -22,6 +22,7 @@ import { panePortFor } from '../panePort';
 import { agentAccountVendor, originalAccount } from '../../../../shared/types/agentAccounts';
 import { claudeMcpServersFile, requireTabAccount, tabAccounts } from '../agentAccounts';
 import type { ChatTabLauncher, ResolvedLaunch } from './manager';
+import { decodeChatPanelState } from './state';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { claudeSessionFolderSettings, isSessionFolderSettings } from '../agents/sessionFolderAccess';
 import type { ResolvedProjectEnv } from '../projectEnvVars';
@@ -29,7 +30,7 @@ import { clearSessionProfile, prepareSessionWorkspace, sessionGitCeiling } from 
 import { readSessionForLaunch } from '../orchestrationSessionStore';
 import { withLock } from '../../utils/mutex';
 import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
-import { plainProfileAgent } from '../../../../shared/agentProfiles';
+import { launchProfileRef, plainProfileAgent } from '../../../../shared/agentProfiles';
 import { profilesOn } from '../agentFarm/profilesFeature';
 import { agentFarmConfigRoot } from '../agentFarm/bundledAgentFarm';
 import { isAgentFarmShimPath } from '../runpaneShim';
@@ -286,7 +287,7 @@ const launchRecordSchema = boundary.object({ profile: boundary.optional(boundary
  * terminal resuming that launch runs, whatever its command says now (T-171, plan §3.4). Undefined when
  * there is no readable record.
  */
-export function agentFarmLaunchProfile(launchId: string | undefined): string | undefined {
+function agentFarmLaunchProfile(launchId: string | undefined): string | undefined {
   if (!launchId || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(launchId)) return undefined;
   try {
     const record: unknown = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.local', 'state', 'agent-farm', 'launches', `${launchId}.json`), 'utf8'));
@@ -433,4 +434,14 @@ export function withoutPaneProfile(state: ChatPanelState, on: () => boolean = pr
   if (state.launch.kind !== 'profile' || state.launch.keepsAgentFarm || on()) return state;
   if (plainProfileAgent(state.launch.profile) !== state.agent && state.launch.fromSession !== true) return state;
   return { ...state, launch: state.launch.fullAccess ? { kind: 'agent', fullAccess: true } : { kind: 'agent' } };
+}
+
+/** The profile an agent's tab really starts: a chat tab's saved launch, or a terminal's Agent Farm command. */
+export function panelProfileRef(panel: ToolPanel | undefined): string | undefined {
+  const chat = panel?.type === 'chat' ? decodeChatPanelState(panel.state.customState) : undefined;
+  if (chat) return launchProfileRef(chat.agent, withoutPaneProfile(chat).launch);
+  // SAFETY: a terminal tab keeps its launch in TerminalPanelState (buildTerminalState).
+  const terminal = panel?.type === 'terminal' ? panel.state.customState as TerminalPanelState | undefined : undefined;
+  // A terminal resumes the launch it saved, whose profile Agent Farm recorded; its command can have changed since (T-171, plan §3.4).
+  return agentFarmLaunchProfile(terminal?.agentSessionId) ?? agentFarmRunProfile(terminal?.initialCommand);
 }

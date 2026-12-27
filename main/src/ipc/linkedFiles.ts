@@ -23,7 +23,7 @@ import { activeTodoService } from '../services/todos/todosFeature';
  * file's own bytes too, to save or hand to another app.
  */
 // `approval`: the approval whose link is being opened. Its own scope (its Pane's worktree, its Session's folder) is the only one that widens what the page loads.
-const readDocOptionsSchema = boundary.object({ inline: boundary.optional(boundary.boolean), bytes: boundary.optional(boundary.boolean), approval: boundary.optional(boundary.nonEmptyString) });
+const readDocOptionsSchema = boundary.object({ inline: boundary.optional(boundary.boolean), bytes: boundary.optional(boundary.boolean), download: boundary.optional(boundary.boolean), approval: boundary.optional(boundary.nonEmptyString) });
 const previewOptionsSchema = boundary.object({ approval: boundary.optional(boundary.nonEmptyString), dark: boundary.optional(boundary.boolean) });
 
 const TEXT_LIMIT_BYTES = 2 * 1024 * 1024;
@@ -84,9 +84,16 @@ function linkedFile(deps: ReadDocDeps, target: string, approval: string | undefi
 export function registerReadDoc(commandRegistry: PaneCommandRegistry, deps: ReadDocDeps): void {
   commandRegistry.register('autopilot:read-doc', async (file: PaneCommandValue, options?: PaneCommandValue) => {
     const target = decodeBoundary(file, boundary.nonEmptyString);
-    const { inline, bytes, approval } = decodeBoundary(options ?? {}, readDocOptionsSchema);
+    const { inline, bytes, download, approval } = decodeBoundary(options ?? {}, readDocOptionsSchema);
     const found = linkedFile(deps, target, approval);
     if ('refused' in found) return found.refused;
+    // Save the original bytes, before preview rendering inlines assets or decodes text.
+    if (download) {
+      const read = await readServed(target, DOCUMENT_BYTES_LIMIT);
+      if ('bytes' in read) return { kind: 'file', path: target, size: read.bytes.length, data: read.bytes.toString('base64') };
+      if (read.refused === 'too-large') return { tooLarge: true };
+      return { kind: 'missing', path: target, message: 'Pane could not read the linked file.' };
+    }
     return readDocument(target, { inline: inline === true, bytes: bytes === true, ...found.allowed });
   });
   const previews = deps.previews ?? createFilePreviews();

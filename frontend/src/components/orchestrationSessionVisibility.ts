@@ -1,32 +1,30 @@
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
+import { listForTile, type SessionGroup } from '../../../shared/types/sessionGroups';
 
 export interface SessionListFilter {
-  /** The window's chosen Session Group; null or absent is All. */
-  groupId?: string | null;
+  /** The window's groups; none while Session Groups is off. */
+  groups: readonly Pick<SessionGroup, 'id'>[];
+  /** The window's chosen group; null is the first tile. */
+  chosen: string | null;
 }
 
 /**
- * The active Sessions the Sessions sidebar lists, in the window's chosen group. Snoozed ones go to
- * the Snoozed section instead (`snoozedOrchestrationSessions`). A Session To-dos made (`todoNumber`)
- * is listed like any other.
+ * The active Sessions the Sessions sidebar lists under the window's chosen tile (`own`), and those
+ * its "In groups" section holds (`grouped`). Snoozed ones go to the Snoozed section instead
+ * (`snoozedOrchestrationSessions`). A Session To-dos made (`todoNumber`) is listed like any other.
  */
 export function visibleOrchestrationSessions<Session extends OrchestrationSessionSummary>(
   sessions: readonly Session[],
-  { groupId }: SessionListFilter,
-): Session[] {
-  return sessions.filter(session => session.archived !== true && !session.snooze && inGroup(session, groupId));
+  { groups, chosen }: SessionListFilter,
+): { own: Session[]; grouped: Session[] } {
+  return listForTile(sessions.filter(session => session.archived !== true && !session.snooze), groups, chosen, session => session);
 }
 
-/** The chosen group's snoozed Sessions, soonest to wake first. */
+/** The chosen tile's snoozed Sessions, soonest to wake first. */
 export function snoozedOrchestrationSessions<Session extends OrchestrationSessionSummary>(
   sessions: readonly Session[],
-  { groupId }: SessionListFilter,
+  { groups, chosen }: SessionListFilter,
 ): Session[] {
-  return sessions
-    .filter(session => session.archived !== true && session.snooze && inGroup(session, groupId))
+  return listForTile(sessions.filter(session => session.archived !== true && session.snooze), groups, chosen, session => session).own
     .sort((a, b) => Date.parse(a.snooze?.until ?? '') - Date.parse(b.snooze?.until ?? ''));
-}
-
-function inGroup(session: OrchestrationSessionSummary, groupId: string | null | undefined): boolean {
-  return !groupId || session.groupId === groupId;
 }

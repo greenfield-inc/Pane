@@ -400,10 +400,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Settings → Secrets: this computer's Pane secret store. Values go in only; nothing returns one. */
   paneSecrets: {
     list: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:list'),
-    set: (project: string, name: string, value: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set', project, name, value, website),
+    set: (project: string, name: string, value: string, website?: PaneSecretWebsite, groups?: string[] | null): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set', project, name, value, website, groups),
     edit: (project: string, name: string, edit: PaneSecretEdit): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:edit', project, name, edit),
     delete: (project: string, name: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:delete', project, name),
-    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-reference', project, name, reference, website),
+    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite, groups?: string[] | null): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-reference', project, name, reference, website, groups),
     startLease: (request: SecretLeaseStartRequest): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:start-lease', request),
     endLease: (leaseId: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-lease', leaseId),
     endAllLeases: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-all-leases'),
@@ -994,7 +994,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveExpandedProjects: (projectIds: number[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-projects', projectIds),
     saveExpandedFolders: (folderIds: string[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-folders', folderIds),
     saveSessionSortAscending: (ascending: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-session-sort-ascending', ascending),
-    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-sidebar-section-expanded', section, expanded),
+    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'inGroups' | 'archived', expanded: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-sidebar-section-expanded', section, expanded),
     saveExpandedSessions: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-sessions', sessionIds),
     saveExpandedArchivedProjects: (projectIds: number[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-archived-projects', projectIds),
     // Per-host navigation memory. The caller names the host because the renderer
@@ -1139,8 +1139,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Panels API for Claude panels and other panel types
   panels: {
-    createPanel: (sessionId: string, type: string, name: string, config?: JsonObject): Promise<IPCResponse> =>
-      invokeIpc('panels:create', { sessionId, type, title: name, initialState: config }),
+    createPanel: (sessionId: string, type: string, name: string, config?: JsonObject, metadata?: JsonObject): Promise<IPCResponse> =>
+      invokeIpc('panels:create', { sessionId, type, title: name, initialState: config, metadata }),
     getSessionPanels: (sessionId: string): Promise<IPCResponse> => invokeIpc('panels:list', sessionId, { chatTabs: true, chatAgents: true, computerTabs: true }),
     deletePanel: (panelId: string): Promise<IPCResponse> => invokeIpc('panels:delete', panelId),
     renamePanel: (panelId: string, name: string): Promise<IPCResponse> => invokeIpc('panels:update', panelId, { title: name }),

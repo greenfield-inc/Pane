@@ -5,13 +5,13 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { draw, textOf } from '@/testing/miniReact';
 
-const phone = vi.hoisted(() => ({ undoing: false, live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown, offers: [] as unknown[], links: null as unknown }));
+const phone = vi.hoisted(() => ({ undoing: false, live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown, offers: [] as unknown[], answers: {} as Record<string, unknown>, links: null as unknown }));
 
 vi.mock('./CommentFiles', () => ({ CommentFiles: () => null }));
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { announceForAccessibility: (message: string) => void phone.said.push(message) }, ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: () => Promise.resolve() }));
-vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
+vi.mock('@/daemon', () => ({ useReadOnlyHost: () => false, useInvokeQuery: (channel: string) => ({ data: phone.answers[channel] }), useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) => color, useTheme: () => ({ radius: {}, colors: {} }) }));
 vi.mock('@/ui', () => ({ Icon: 'Icon', Text: 'Text', pressedOpacity: () => 1 }));
 vi.mock('@/ui/toast', () => ({ showToast: () => undefined }));
@@ -32,7 +32,7 @@ vi.mock('@/features/links/LinkMenu', () => ({ useLinkRenderer: (_code: unknown, 
 vi.mock('react-native-svg', () => ({ default: 'Svg', Path: 'Path' }));
 vi.mock('@/features/home/HomeNotes', () => ({ useClock: () => 1 }));
 vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: 'WorkingRing' }));
-vi.mock('@/features/newSession/ProfileAvatar', () => ({ LOGO_PATHS: {} }));
+vi.mock('@/features/newSession/ProfileAvatar', () => ({ LOGO_PATHS: {}, ProfileAvatar: 'ProfileAvatar' }));
 vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: phone.live, target: phone.target, setTarget: () => undefined, wanted: phone.wanted, bringIntoView: (itemId: string, at: number) => { phone.wanted = { itemId, at }; } }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: phone.copying }) }));
@@ -202,6 +202,20 @@ it('draws an agent’s words as Markdown, a paragraph a line, and the person’s
   expect(words('approval-answered')).toBe('One\n\n**two**');
 });
 
+it('names an agent with a profile by it, with its computer’s picture, and an orchestrator that answers for it by its own', () => {
+  const svg = '<svg><path d="M0 0"/></svg>';
+  phone.answers = { 'chat-tab:profiles': { profiles: [{ ref: 'garden/lead', title: 'Head gardener' }] }, 'profiles:photos': { profiles: { 'garden/lead': `data:image/svg+xml;base64,${btoa(svg)}` } } };
+  item = { ...item, takesComments: true, source: { ...item.source, profile: 'garden/lead' }, talkStatus: { kind: 'working' }, talk: [
+    { id: 'a', text: 'Done', at: 1, by: 'lead' }, { id: 'b', text: 'Asked it', at: 2, by: 'the Garden orchestrator' }, { id: 'c', text: 'And now?', at: 3, state: 'delivered' },
+  ] };
+  const faces = card().filter(element => element.type === 'ProfileAvatar').map(element => element.props);
+  expect(faces).toEqual([0, 1].map(() => ({ profileRef: 'garden/lead', title: 'Head gardener', picture: svg, size: 28 })));
+  const said = card().filter(element => element.type === 'Text').map(element => textOf(element));
+  expect(said).toContain('Garden lead  now');
+  expect(said).toContain('The Garden orchestrator  now');
+  expect(words('approval-talk-status')).toBe('Garden lead is working on it');
+});
+
 it('shows the talk on one line, with older comments folded and where the last one stands', () => {
   const said = Array.from({ length: 8 }, (_, at) => ({ id: `t${at}`, text: `Comment ${at}`, at, ...(at % 2 ? { by: 'lead' } : { state: 'delivered' as const, ended: 'answered' as const }) }));
   item = { ...item, takesComments: true, talk: [...said, { id: 'last', text: 'And on a small phone?', at: 9, state: 'delivered' }], talkStatus: { kind: 'working' } };
@@ -211,6 +225,7 @@ it('shows the talk on one line, with older comments folded and where the last on
   expect(texts('approval-answered')).toEqual(['Comment 3', 'Comment 5', 'Comment 7']);
   expect(phone.links).toEqual({ linked: true });
   expect(words('approval-talk-status')).toBe('Claude is working on it');
+  expect(card().some(element => element.type === 'ProfileAvatar')).toBe(false);
   expect(card().some(element => element.type === 'WorkingRing')).toBe(true);
   expect(find(`answer-send-${item.id}`)?.props.accessibilityLabel).toMatch(/^Submit/);
 });

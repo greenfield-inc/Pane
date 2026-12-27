@@ -79,6 +79,7 @@ import { KeymapNotice } from './components/KeymapNotice';
 import { MovedLoopsDialog } from './components/MovedLoopsDialog';
 import { RestartToUpdateToast } from './components/RestartToUpdateToast';
 import { ApprovalSentToast } from './components/approvals/ApprovalSentToast';
+import { GroupMoveToast } from './components/sessionGroups/GroupMoveToast';
 import { AccountSwitchToast } from './components/accounts/AccountSwitchToast';
 import { useRestartToUpdateStore, useRestartToUpdateSync } from './stores/restartToUpdateStore';
 import { createVisibilityAwareInterval } from './utils/performanceUtils';
@@ -90,6 +91,7 @@ import { AccountSignInDialog } from './components/AccountSignInDialog';
 import { SessionArchiveConfirmDialog } from './components/SessionArchiveConfirmDialog';
 import { ArchiveConfirmDialog } from './components/ArchiveConfirmDialog';
 import { PauseConfirmDialog } from './components/PauseConfirmDialog';
+import { TerminalCloseDialog } from './components/TerminalCloseDialog';
 import { Settings } from './components/Settings';
 import { CreateSessionDialog } from './components/CreateSessionDialog';
 import { AddProjectDialog } from './components/AddProjectDialog';
@@ -1191,6 +1193,7 @@ function App() {
         <RestartToUpdateToast />
         <ApprovalSentToast />
         <AccountSwitchToast />
+        <GroupMoveToast />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
         <KeySequenceHint />
         <KeymapNotice
@@ -1238,6 +1241,7 @@ function App() {
         <ControllerLayer />
         <ArchiveConfirmDialog />
         <PauseConfirmDialog />
+        <TerminalCloseDialog />
         {showCreateSessionDialog && activeProject && (
           <CreateSessionDialog
             isOpen={showCreateSessionDialog}

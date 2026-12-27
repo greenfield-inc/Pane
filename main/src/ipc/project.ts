@@ -217,9 +217,11 @@ export function registerProjectHandlers(
   commandRegistry.register('projects:get-all', async () => {
     try {
       const projects = databaseService.getAllProjects();
+      const mainIds = databaseService.getVisibleMainSessionIds();
       const projectsWithEnv = projects.map(p => ({
         ...p,
-        environment: new PathResolver(p).environment
+        environment: new PathResolver(p).environment,
+        mainSessionId: mainIds.get(p.id),
       }));
       return { success: true, data: projectsWithEnv };
     } catch (error) {

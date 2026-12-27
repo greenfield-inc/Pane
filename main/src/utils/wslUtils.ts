@@ -159,10 +159,15 @@ export function getWSLExecArgs(command: string, distro: string, cwd?: string): W
  * We append to any pre-existing WSLENV on the user's Windows environment so we
  * don't clobber their own tooling.
  */
-export function buildWSLENV(varNames: readonly string[]): string {
-  const ours = varNames.join(':');
-  const existing = process.env.WSLENV;
-  return existing ? `${existing}:${ours}` : ours;
+export function buildWSLENV(varNames: readonly string[], env: NodeJS.ProcessEnv): string {
+  // WSL sets a listed but missing variable to ''. Git treats that as an
+  // explicit committer identity and ignores the user's Git configuration.
+  const inherited = (process.env.WSLENV || '').split(':').filter(Boolean);
+  const names = new Set(varNames);
+  return [...inherited, ...names].filter(entry => {
+    const name = entry.split('/')[0];
+    return !names.has(name) || env[name];
+  }).join(':');
 }
 
 /** WSL creates this link on WSL1 and WSL2; an absolute path ignores the user's PATH. */

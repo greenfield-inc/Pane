@@ -17,6 +17,7 @@ const app = vi.hoisted(() => ({
   invoked: [] as unknown[],
   pushed: [] as unknown[],
   opened: [] as unknown[],
+  toasts: [] as { message: string; action: { onPress(): void } }[],
 }));
 
 vi.mock('react-native', () => {
@@ -77,11 +78,12 @@ vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: async () => null,
 vi.mock('@/daemon', () => ({
   useDaemonEvent: () => undefined,
   useDaemonQueryKey: (channel: string) => [channel],
-  useInvokeQuery: (channel: string) => ({ data: channel === 'session-groups:list' ? app.groups : app.enabled, isSuccess: true, isPending: false }),
+  useInvokeQuery: (channel: string) => ({ data: channel === 'session-groups:list' ? app.groups : channel === 'orchestration-sessions:list' ? { sessions: [{ id: 'checkout', groupId: 'shop' }] } : app.enabled, isSuccess: true, isPending: false }),
   useInvokeMutation: (channel: string) => ({ mutateAsync: async (args: unknown) => { app.invoked.push([channel, args]); } }),
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ colors: {}, machine: ['blue'], radius: {}, uiScale: 1 }), withAlpha: () => '' }));
 vi.mock('@/ui', () => ({ Icon: () => null, Text: () => null, pressedOpacity: () => 1, toastFailure: vi.fn(), useKeyboardHeight: () => ({ value: 0 }) }));
+vi.mock('@/ui/toast', () => ({ showToast: (toast: { message: string; action: { onPress(): void } }) => { app.toasts.push(toast); } }));
 vi.mock('@/features/sessionGroups/GroupIcon', () => ({ GroupIcon: () => null }));
 vi.mock('@/features/allMachines/AllMachinesRows', () => ({ offlineAlert: () => () => undefined }));
 vi.mock('@/features/approvals/useSessionTodoScope', () => ({ useTodosRead: () => undefined }));
@@ -101,7 +103,8 @@ vi.mock('@/features/sessions/useReadAhead', () => ({ useReadAhead: () => undefin
 const phone = loadFabric({ measure: () => done => done(0, 0, 0, 0, 0, 0) });
 const { DuoSidebar } = await import('./DuoSidebar');
 const { useDuo } = await import('./duoStore');
-const { useGroupView } = await import('@/features/sessionGroups/hooks');
+const { useGroupView, useShowTileOf } = await import('@/features/sessionGroups/hooks');
+const { useSidebarSections } = await import('@/features/panes/sidebarSections');
 const { useHomeView } = await import('@/features/home/homeView');
 
 const session = (id: string, extra: object = {}) => ({ id, name: id, internalSessionId: id, createdAt: '2026-12-16T10:00:00Z', updatedAt: '2026-12-16T10:00:00Z', associations: [], ...extra });
@@ -145,8 +148,10 @@ beforeEach(() => {
   app.invoked = [];
   app.pushed = [];
   app.opened = [];
+  app.toasts = [];
+  useSidebarSections.setState(state => ({ expanded: { ...state.expanded, inGroups: false } }));
   useGroupView.setState({ chosen: null });
-  useHomeView.setState({ query: '' });
+  useHomeView.setState({ query: '', filter: 'all' });
 });
 afterEach(() => phone.render(null, 1, null, false));
 
@@ -154,7 +159,16 @@ it('lists every computer’s Sessions in the group a tap picks, and starts a new
   await show();
   expect(shown('group-tile-')).toEqual(['Shop', 'Site', 'all']);
   expect(button('group-tile-Shop').accessibilityLabel).toBe('Shop, 1 waiting on you');
+  // The first tile, No group, lists the Sessions in no group, with the rest folded under In groups.
+  expect(button('group-tile-all').accessibilityLabel).toBe('No group');
+  expect(shown('duo-session-')).toEqual(['docs', 'notes']);
+  await press('duo-section-inGroups');
   expect(shown('duo-session-')).toEqual(['banner', 'checkout', 'docs', 'notes', 'prices', 'stock']);
+  await press('duo-section-inGroups');
+  useHomeView.setState({ query: 'sto' });
+  await settle();
+  expect(shown('duo-session-')).toEqual(['stock']);
+  useHomeView.setState({ query: '' });
   await press('group-tile-Shop');
   expect(shown('duo-session-')).toEqual(['banner', 'checkout', 'prices', 'stock']);
   expect(shown('duo-section-')).toEqual(['pinned', 'sessions']);
@@ -180,14 +194,24 @@ it('opens the group’s page from its chosen tile, closing what is open beside t
 it('moves a held Session onto the tile it is dropped on, and still reorders within its section', async () => {
   await show();
   await drag('docs', 1 * 68 + 20, 80);
+  await press('duo-section-inGroups');
   await drag('checkout', 20, 80);
+  expect(app.toasts.map(toast => toast.message)).toEqual(['Moved docs to Shop', 'Moved checkout out of Shop']);
+  app.toasts[1].action.onPress();
+  await settle();
   expect(app.invoked).toEqual([
     ['session-groups:assign', [{ sessionIds: ['docs'], group: 'shop' }]],
     ['session-groups:assign', [{ sessionIds: ['checkout'], group: null }]],
+    ['session-groups:assign', [{ sessionIds: ['checkout'], group: 'shop' }]],
   ]);
+  // In groups keeps the tiles' order: a drop among its rows, or on its own tile, moves nothing.
   app.invoked = [];
   await drag('checkout', 40, 220 + 44);
-  expect(app.invoked).toEqual([['reorder', ['prices', 'checkout', 'docs']]]);
+  await drag('checkout', 1 * 68 + 20, 80);
+  expect(app.invoked).toEqual([]);
+  await press('group-tile-Shop');
+  await drag('checkout', 40, 220 + 44);
+  expect(app.invoked).toEqual([['reorder', ['prices', 'checkout']]]);
   // Another computer's Session stays where it is, as on Home.
   app.invoked = [];
   await drag('stock', 1 * 68 + 20, 80);
@@ -201,6 +225,21 @@ it('leaves the tiles to the sidebar over the chat while that one shows', async (
   await show(true);
   expect(shown('group-tile-')).toEqual(['Shop', 'Site', 'all']);
   useDuo.setState({ peek: false });
+});
+
+it('opening a Session keeps the tile while Needs you lists every group, but not once unfolded', async () => {
+  const Opened = () => { useShowTileOf('checkout'); return null; };
+  const openFrom = async (active: boolean) => {
+    useDuo.setState({ active });
+    useGroupView.setState({ chosen: 'site' });
+    useHomeView.setState({ filter: 'needs' });
+    phone.render(createElement(Opened, { key: String(active) }), 1, null, false);
+    await settle();
+    return useGroupView.getState().chosen;
+  };
+  expect(await openFrom(false)).toBe('site');
+  expect(await openFrom(true)).toBe('shop');
+  useDuo.getState().setActive(false);
 });
 
 it('changes nothing with the switch off', async () => {

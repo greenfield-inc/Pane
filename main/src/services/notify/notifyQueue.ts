@@ -39,7 +39,7 @@ import { boundary, decodeBoundary } from '../../../../shared/validation/boundary
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { leadingQn } from '../../../../shared/leadingQn';
 import { answerLine, askerRef, closedLine, closedTail, correctedAnswerLine, correctionLine, idTag, NOT_ANSWERED, oneLine, picksText, replyLine, wordsLine } from '../../../../shared/notifyTabLines';
-import { canTakeComments, isHardToUndo, isSubmission, joinedWords, keptUnread, openWords, submissionReply, submitsAnswer, unansweredWords, wordsNext } from '../../../../shared/approvalTalk';
+import { askingAgent, canTakeComments, isHardToUndo, isSubmission, joinedWords, keptUnread, openWords, submissionReply, submitsAnswer, unansweredWords, wordsNext } from '../../../../shared/approvalTalk';
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
 import { withOrigins } from './linkOrigin';
@@ -239,6 +239,8 @@ export interface NotifyQueueEnvironment {
   secrets?: {
     exists(project: string, name: string): boolean;
     save(project: string, name: string, value: string): Promise<void>;
+    /** The person's yes: the group may use the secret from now on. */
+    allowGroup(project: string, name: string, groupId: string): Promise<void>;
   };
   /** What a lease card shows about this machine's side of a lease. */
   leases?: {
@@ -249,6 +251,8 @@ export interface NotifyQueueEnvironment {
   sessionOf?: (paneId: string, panelId?: string) => NotifySession | undefined;
   /** The machines saved on this screen (Settings → Remote), read from config: listed before their connections start. */
   savedMachineIds?: () => string[];
+  /** The named profile a tab runs, filed on each new item. */
+  profileOf?: (panelId: string) => string | undefined;
   /** The project a Pane belongs to, filed on each new item. */
   projectOf?: (paneId: string) => string | undefined;
   /** This machine's table. Without one the queue only remembers while it runs. */
@@ -700,7 +704,7 @@ export class NotifyQueue extends EventEmitter {
     if (!entry) {
       throw new PaneError('ERR_NOTIFY_GONE', `That question is no longer on ${this.machine()}: it finished earlier. Nothing was sent.`, 'Nothing to do: the agent is no longer waiting on it.');
     }
-    if (teammate && (entry.item.ui === 'secret' || entry.item.lease) && command.type !== 'dismiss' && command.type !== 'skip' && command.type !== 'remind') {
+    if (teammate && (entry.item.ui === 'secret' || entry.item.lease || entry.item.secretGroup) && command.type !== 'dismiss' && command.type !== 'skip' && command.type !== 'remind') {
       const card = entry.item.lease ? 'a lease card' : 'a secret card';
       throw teammateSecretRefusal(teammate, command.type === 'answer' ? `answer ${card}` : `${command.type} ${card}`);
     }
@@ -870,7 +874,7 @@ export class NotifyQueue extends EventEmitter {
       return new PaneError('ERR_NOTIFY_EXPIRED', `Already closed by ${who(item.closed.by)} on ${on}${item.closed.reason ? ` (${item.closed.reason})` : ''}. Nothing was sent.`, 'Nothing to do: it is no longer waiting.');
     }
     if (item.state === 'expired') {
-      return new PaneError('ERR_NOTIFY_EXPIRED', `${item.source.agent} stopped waiting on this question. Nothing was sent.`, 'Nothing to do: the agent moved on.');
+      return new PaneError('ERR_NOTIFY_EXPIRED', `${askingAgent(item)} stopped waiting on this question. Nothing was sent.`, 'Nothing to do: the agent moved on.');
     }
     return new PaneError('ERR_NOTIFY_ANSWERED', `Already answered by ${who(item.answeredBy?.by)} on ${on}. Nothing was sent.`, 'Nothing to do: the agent has its answer.');
   }
@@ -912,8 +916,8 @@ export class NotifyQueue extends EventEmitter {
         this.routeReply(entry);
         if (entry.item.reply?.state !== reply.state) dirty = true;
       }
-      // A reopened item counts from the person's Reopen, or it would go straight back to Stale (F-4).
-      if (item.staleSince === undefined && now - (item.reopened?.at ?? item.createdAt) >= staleAfter && !item.summaryOf) {
+      const waitingSince = Math.max(item.createdAt, item.reopened?.at ?? 0, item.revision?.at ?? 0, item.readyAgain ?? 0);
+      if (item.staleSince === undefined && now - waitingSince >= staleAfter && !item.summaryOf) {
         item.staleSince = now;
         clearTimeout(entry.ringTimer);
         this.save(entry);
@@ -1062,6 +1066,8 @@ export class NotifyQueue extends EventEmitter {
     for (const entry of this.entries.values()) {
       const { item } = entry;
       if (item.state !== 'waiting' || item.agentPrompt || item.source.panelId !== source.panelId) continue;
+      // Pane words its own card about a secret: no other question joins it, or becomes it.
+      if (JSON.stringify(item.secretGroup) !== JSON.stringify(question.secretGroup)) continue;
       if (qn ? leadingQn(item.title) === qn : item.title === question.title) return entry;
     }
     return undefined;
@@ -1479,6 +1485,7 @@ export class NotifyQueue extends EventEmitter {
   update(caller: NotifyReaderCaller, ref: string, update: NotifyUpdate, returnAfterMs?: number, signal?: AbortSignal): Promise<NotifyResult> {
     const entry = this.forReader(caller, ref, 'update');
     const { item } = entry;
+    if (item.secretGroup) throw new PaneError('ERR_NOTIFY_INVALID', 'Pane words this approval itself, so it takes no update. Nothing was changed.', 'Wait for its answer, or withdraw it with runpane notify --close.');
     const answers = unansweredWords(item).filter(said => said.state === 'delivered');
     const inWords = update.whatChanged.trim();
     if (!update.title?.trim() && update.context === undefined && !update.choices && !update.questions && !update.links && !update.compact && !update.summaryPage) {
@@ -1719,7 +1726,7 @@ export class NotifyQueue extends EventEmitter {
       throw this.alreadyEnded(entry.item);
     }
     if (entry.item.agentPrompt) {
-      throw new PaneError('ERR_NOTIFY_IN_TERMINAL', `"${entry.item.title}" is a permission prompt, so closing it wouldn't end it: ${entry.item.source.agent} still waits for its answer. Nothing was changed.`, 'Answer it, on its card or in its terminal.');
+      throw new PaneError('ERR_NOTIFY_IN_TERMINAL', `"${entry.item.title}" is a permission prompt, so closing it wouldn't end it: ${askingAgent(entry.item)} still waits for its answer. Nothing was changed.`, 'Answer it, on its card or in its terminal.');
     }
     entry.item.answeredOn = device;
     // Between resume rounds a tab's asker may never call again, so its tab hears it too.
@@ -1781,6 +1788,7 @@ export class NotifyQueue extends EventEmitter {
     if (!entry || entry.item.state !== 'answered') {
       throw new PaneError('ERR_NOTIFY_NOT_ANSWERED', "That question has no answer to correct. Nothing was sent.", 'Answer it instead.');
     }
+    if (entry.item.secretGroup) throw new PaneError('ERR_NOTIFY_INVALID', 'This answer is already in effect, so it can\'t be corrected here. Nothing was changed.', 'Change where the secret works in Settings → Secrets.');
     const summary = summarize(entry.item, toResult(entry.item, answer));
     entry.item.corrections = [...entry.item.corrections ?? [], { summary, by, at: Date.now() }];
     this.save(entry);
@@ -2047,10 +2055,10 @@ export class NotifyQueue extends EventEmitter {
    * Which saved machine holds this card, and the id that machine knows it by; null for this
    * machine's own card. Its commands go to that machine.
    */
-  remoteTarget(key: string): { machineId: string; machine: string; online: boolean; id: string; ui?: NotifyItem['ui'] } | null {
+  remoteTarget(key: string): { machineId: string; machine: string; online: boolean; id: string; ownerOnly: boolean } | null {
     for (const remote of this.remotes.values()) {
       if (!remote.items.has(key)) continue;
-      return { machineId: remote.machineId, machine: remote.machine, online: remote.online, id: key.slice(remote.machineId.length + 1), ui: remote.items.get(key)?.ui };
+      return { machineId: remote.machineId, machine: remote.machine, online: remote.online, id: key.slice(remote.machineId.length + 1), ownerOnly: remote.items.get(key)?.ui === 'secret' || remote.items.get(key)?.secretGroup !== undefined };
     }
     return null;
   }
@@ -2597,10 +2605,11 @@ export class NotifyQueue extends EventEmitter {
     if (!entry || entry.item.state !== 'waiting') return;
     const answer = withButtonLabels(entry.item, oneReply(entry.item, given));
     if (entry.item.agentPrompt?.inTerminal) {
-      throw new PaneError('ERR_NOTIFY_IN_TERMINAL', `${entry.item.source.agent} stopped waiting on Pane and is asking in its terminal now. Nothing was sent.`, 'Open the tab and answer in the terminal.');
+      throw new PaneError('ERR_NOTIFY_IN_TERMINAL', `${askingAgent(entry.item)} stopped waiting on Pane and is asking in its terminal now. Nothing was sent.`, 'Open the tab and answer in the terminal.');
     }
     if (entry.item.ui === 'secret') return this.answerSecret(entry, answer, device);
     if (entry.item.lease) return this.answerLease(entry, answer, device);
+    if (entry.item.secretGroup) return this.answerSecretGroup(entry, answer, device);
     const typed = 'picks' in answer ? answer.text?.trim() ?? '' : '';
     if ('picks' in answer && typed && entry.item.optionsOnly) {
       throw new Error('This question takes only one of its options: pick one, or answer in its chat.');
@@ -2618,7 +2627,7 @@ export class NotifyQueue extends EventEmitter {
     const before = { ...entry.item };
     // A built-in question in a chat tab: the paused turn resumes with the person's words (J12).
     if ('picks' in answer && typed && entry.item.replyIsAnswer) {
-      entry.item.reply = { id: randomUUID(), text: typed, at: Date.now(), state: 'sent', reader: { kind: 'asker', name: entry.item.source.agent }, deliveredAt: Date.now() };
+      entry.item.reply = { id: randomUUID(), text: typed, at: Date.now(), state: 'sent', reader: { kind: 'asker', name: askingAgent(entry.item) }, deliveredAt: Date.now() };
       if (answer.picks.some(Boolean)) entry.item.reply.picks = [...answer.picks];
     }
     entry.item.readyAgain = undefined;
@@ -2699,6 +2708,28 @@ export class NotifyQueue extends EventEmitter {
       `Leased until ${new Date(expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} on ${machines.join(', ')}${missed}`,
       device,
     );
+  }
+
+  /**
+   * Whether a group may use a secret. A yes is made here, before the card ends, so a change that fails leaves
+   * the card waiting; like a saved value it has no Undo, and Settings takes it back.
+   */
+  private async answerSecretGroup(entry: Entry, answer: NotifyAnswer, device?: string): Promise<void> {
+    const target = entry.item.secretGroup;
+    if (!target || !this.env.secrets) throw new Error('This Pane cannot change where a secret works.');
+    if (entry.saving) return;
+    const result = toResult(entry.item, answer);
+    const allowed = 'answer' in result && result.answer === target.allow;
+    if (allowed) {
+      entry.saving = true;
+      try {
+        await this.env.secrets.allowGroup(target.project, target.name, target.groupId);
+      } finally {
+        entry.saving = false;
+      }
+      if (entry.item.state !== 'waiting') return;
+    }
+    this.finishSecret(entry, result, summarize(entry.item, result), device);
   }
 
   private finishSecret(entry: Entry, result: NotifyResult, summary: string, device?: string): void {
@@ -2910,12 +2941,13 @@ export class NotifyQueue extends EventEmitter {
     return id ? { kind: 'question', itemId: id } : null;
   }
 
-  /** Files the item under its Pane's Session, unless the asker already named one. */
+  /** Files the item under its Pane's Session, unless the asker already named one, with the profile its tab runs. */
   private withSession(source: NotifySource): NotifySource {
     if (!source.paneId) return source;
     const project = source.project ?? this.env.projectOf?.(source.paneId);
     const session = source.session ?? this.env.sessionOf?.(source.paneId, source.panelId);
-    return { ...source, ...(session && { session }), ...(project && { project }) };
+    const profile = source.profile ?? (source.panelId && this.env.profileOf?.(source.panelId));
+    return { ...source, ...(session && { session }), ...(project && { project }), ...(profile && { profile }) };
   }
 
   /** This machine's item, or another machine's this screen follows (keyed `<machineId>:<id>`). */

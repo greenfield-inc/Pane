@@ -49,8 +49,8 @@ export interface Reorder {
 
 /**
  * Hold a Session's row and drag it: up or down within its list to reorder it (`reorder`; the row
- * lifts and the others slide out of the way), or onto a group tile to move it there (onto All: out
- * of its group). Held still, it opens the row's menu (`onHold`) as a plain long press does; a swipe
+ * lifts and the others slide out of the way), or onto a group tile to move it there (onto No
+ * group: out of its own). Held still, it opens the row's menu (`onHold`) as a plain long press does; a swipe
  * that starts at once still pins or archives. `lifted` is how the row looks while it moves.
  */
 export function DragToGroup({ name, enabled, onDrop, onHold, reorder, lifted, children }: {

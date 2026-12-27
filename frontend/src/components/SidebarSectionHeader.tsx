@@ -11,6 +11,8 @@ interface SidebarSectionHeaderProps {
   onToggle: () => void;
   /** The id of the list it folds. */
   controls?: string;
+  /** Its caret shows while it is folded, at the row's end where a + would be: the section is easy to miss otherwise. */
+  caretWhenFolded?: boolean;
   /** The section's +, shown on hover and keyboard focus. Without one its place stays empty, so every caret is in one column. */
   add?: { label: string; testId: string; onClick: () => void };
   /** Where it sticks, for a header that stays in view. */
@@ -19,7 +21,7 @@ interface SidebarSectionHeaderProps {
 }
 
 /** Every sidebar section's header, with one computer or All machines: the label and its count, then the caret and the +. */
-export function SidebarSectionHeader({ label, count, status, expanded, onToggle, controls, add, className, testId }: SidebarSectionHeaderProps) {
+export function SidebarSectionHeader({ label, count, status, expanded, onToggle, controls, caretWhenFolded = false, add, className, testId }: SidebarSectionHeaderProps) {
   const Caret = expanded ? ChevronDown : ChevronRight;
   return (
     <div data-testid={testId} className={cn('group/header mt-3 flex h-9 w-full shrink-0 items-center gap-2 bg-surface-secondary pl-4 pr-3', className)}>
@@ -34,7 +36,7 @@ export function SidebarSectionHeader({ label, count, status, expanded, onToggle,
         <span className="truncate">{label}</span>
         {count !== undefined && <span className="tabular-nums">{count}</span>}
         {status}
-        <Caret data-section-caret className="ml-auto h-3.5 w-3.5 flex-shrink-0 opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100" />
+        <Caret data-section-caret className={cn('ml-auto h-3.5 w-3.5 flex-shrink-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100', !(caretWhenFolded && !expanded) && 'opacity-0')} />
       </button>
       {add ? (
         <button
@@ -47,7 +49,7 @@ export function SidebarSectionHeader({ label, count, status, expanded, onToggle,
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
-      ) : <span className="w-6 flex-shrink-0" aria-hidden="true" />}
+      ) : !caretWhenFolded && <span className="w-6 flex-shrink-0" aria-hidden="true" />}
     </div>
   );
 }

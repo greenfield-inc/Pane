@@ -10,13 +10,14 @@ import type { SessionWorkspaceLayout } from '../../../shared/types/sessionWorksp
 import { decodeSessionPanelLayout } from '../../../shared/types/panels';
 import type { PanelLayoutNode, SessionPanelLayout } from '../../../shared/types/panels';
 
-type SidebarSection = 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived';
+type SidebarSection = 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'inGroups' | 'archived';
 
 const SIDEBAR_SECTION_KEYS = {
   pinned: 'treeView.pinnedSectionExpanded',
   repositories: 'treeView.repositoriesSectionExpanded',
   sshHosts: 'treeView.sshHostsSectionExpanded',
   sessions: 'treeView.sessionsSectionExpanded',
+  inGroups: 'treeView.inGroupsSectionExpanded',
   archived: 'treeView.archivedSectionExpanded'
 } satisfies Record<SidebarSection, string>;
 
@@ -28,6 +29,7 @@ interface ExpandedUiState {
   repositoriesSectionExpanded: boolean;
   sshHostsSectionExpanded: boolean;
   sessionsSectionExpanded: boolean;
+  inGroupsSectionExpanded: boolean;
   expandedSessions: string[];
   archivedSectionExpanded: boolean;
   expandedArchivedProjects: number[];
@@ -142,9 +144,9 @@ class UIStateManager {
     }
   }
 
-  // Sections start open, except Archived.
+  // Sections start open, except Archived and In groups.
   getSidebarSectionExpanded(section: SidebarSection): boolean {
-    const fallback = section !== 'archived';
+    const fallback = section !== 'archived' && section !== 'inGroups';
     const value = this.db.getUIState(SIDEBAR_SECTION_KEYS[section]);
     if (!value) return fallback;
     try {
@@ -290,6 +292,7 @@ class UIStateManager {
       repositoriesSectionExpanded: this.getSidebarSectionExpanded('repositories'),
       sshHostsSectionExpanded: this.getSidebarSectionExpanded('sshHosts'),
       sessionsSectionExpanded: this.getSidebarSectionExpanded('sessions'),
+      inGroupsSectionExpanded: this.getSidebarSectionExpanded('inGroups'),
       expandedSessions: this.getExpandedSessions(),
       archivedSectionExpanded: this.getSidebarSectionExpanded('archived'),
       expandedArchivedProjects: this.getExpandedArchivedProjects()

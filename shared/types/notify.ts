@@ -222,6 +222,11 @@ export interface NotifyQuestion {
   secret?: NotifySecretTarget;
   /** secret only, set by the host: why the last save failed (never contains the value). The card stays waiting for another try. */
   secretError?: string;
+  /**
+   * Set by Pane on its card that asks whether a Session Group may use a secret (docs/PANE_SECRETS.md). `allow` is
+   * the choice that lets it; Pane makes the change itself, and only for the computer's owner.
+   */
+  secretGroup?: { project: string; name: string; groupId: string; allow: string };
   /** approve only: this card asks to lease 1Password references. */
   lease?: NotifyLeaseTarget;
   /** lease only, set by the desktop that tried: why the lease could not start. The card stays waiting. */
@@ -474,6 +479,8 @@ export interface NotifySource {
   name: string;
   /** Claude, Codex, Cursor, or the client's own name. */
   agent: string;
+  /** The named Agent Farm profile the asking tab runs (`plugin/profile[:variant]`), as its chat shows it. Absent for an agent on its own, with Profiles off, or from an older machine. */
+  profile?: string;
   /** The Session the asking Pane works in, resolved by the host when the item is made. Absent: "Not in a Session". */
   session?: NotifySession;
   /** The asking Pane's project, for Approvals' By project sort (D-176). Absent outside a project or from an older machine. */

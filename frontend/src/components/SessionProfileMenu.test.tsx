@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
-import { SessionProfileMenuItems } from './SessionProfileMenu';
+import { ProfileChangedDot, SessionProfileMenuItems } from './SessionProfileMenu';
+
+it('shows the limited agent and reset on the Session until the reset passes', () => {
+  const badge = (resetAt: number) => renderToStaticMarkup(<ProfileChangedDot session={{
+    usageLimits: [{ agent: 'claude', detectedAt: 1, panelId: 'c', resetAt }],
+  }} />);
+  expect(badge(Date.UTC(2099, 0, 2))).toMatch(/Claude usage limit, resets .*2099/);
+  expect(badge(1000)).toBe('');
+});
 
 const noop = () => undefined;
 const session = (fields: Partial<OrchestrationSessionRecord>): OrchestrationSessionRecord => ({

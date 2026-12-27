@@ -1,8 +1,8 @@
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
-import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { mediaFileWords } from '../../../../shared/utils/mediaFile';
-import { isPdfSentAsText, outdatedPdfLine } from '../documents/documentFiles';
+import { downloadBytes, isPdfSentAsText, outdatedPdfLine } from '../documents/documentFiles';
 import { notifyApi, notifyReadsFilesHere, type NotifyMachineRead } from '../../stores/notifyStore';
 import { hostItemId } from './summaryPage';
 
@@ -104,6 +104,12 @@ export async function readMachineFileBytes(item: Pick<NotifyItem, 'machineId'>, 
   const file = decodeOptionalBoundary(result.data, fileSchema) ?? decodeOptionalBoundary(result.data, pdfSchema);
   if (!file) throw new Error('The machine did not send the file.');
   return file.data;
+}
+
+/** Ask the approval's own machine for the original file, even when the preview is HTML. */
+export async function downloadApprovalFile(item: NotifyItem, path: string): Promise<string | undefined> {
+  const result = await notifyApi()?.read?.(item.machineId ?? 'local', READ_DOC_CHANNEL, [path, { download: true, approval: hostItemId(item) }]);
+  return downloadBytes(decodeBoundary(result?.data, boundary.json));
 }
 
 /** The one line a document that didn't load shows. */

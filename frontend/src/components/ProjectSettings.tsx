@@ -1,3 +1,4 @@
+import { PermissionOverride } from './settings/SettingsControls';
 import { useState, useEffect, useRef } from 'react';
 import { Save, Trash2, FolderIcon, GitBranch, Settings, Code2, BrainCircuit } from 'lucide-react';
 import { API } from '../utils/api';
@@ -23,6 +24,7 @@ import { projectEnvInputsFrom, projectEnvRowProblem, projectEnvRowsFrom, secretP
 interface SettingsForm {
   name: string;
   path: string;
+  permissionMode: NonNullable<Project['default_permission_mode']> | '';
   systemPrompt: string;
   runScript: string;
   buildScript: string;
@@ -32,13 +34,14 @@ interface SettingsForm {
 }
 
 const EMPTY_FORM: SettingsForm = {
-  name: '', path: '', systemPrompt: '', runScript: '', buildScript: '', archiveScript: '', openIdeCommand: '', worktreeFolder: '',
+  name: '', path: '', permissionMode: '', systemPrompt: '', runScript: '', buildScript: '', archiveScript: '', openIdeCommand: '', worktreeFolder: '',
 };
 
 function formFromProject(project: Project): SettingsForm {
   return {
     name: project.name,
     path: project.path,
+    permissionMode: project.default_permission_mode ?? '',
     systemPrompt: project.system_prompt || '',
     runScript: project.run_script || '',
     buildScript: project.build_script || '',
@@ -49,7 +52,7 @@ function formFromProject(project: Project): SettingsForm {
 }
 
 const FORM_FIELDS: readonly (keyof SettingsForm)[] = [
-  'name', 'path', 'systemPrompt', 'runScript', 'buildScript', 'archiveScript', 'openIdeCommand', 'worktreeFolder',
+  'name', 'path', 'permissionMode', 'systemPrompt', 'runScript', 'buildScript', 'archiveScript', 'openIdeCommand', 'worktreeFolder',
 ];
 
 interface ProjectSettingsProps {
@@ -125,7 +128,7 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
       setForm(current => {
         const next = { ...current };
         for (const field of FORM_FIELDS) {
-          if (current[field] === previous[field]) next[field] = saved[field];
+          if (current[field] === previous[field]) Object.assign(next, { [field]: saved[field] });
         }
         return next;
       });
@@ -183,6 +186,7 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
       const updates: Partial<Project> = {};
       if (edited('name')) updates.name = name;
       if (edited('path')) updates.path = path;
+      if (edited('permissionMode')) updates.default_permission_mode = form.permissionMode || null;
       if (edited('systemPrompt')) updates.system_prompt = systemPrompt || null;
       if (edited('runScript')) updates.run_script = runScript || null;
       if (edited('buildScript')) updates.build_script = buildScript || null;
@@ -583,9 +587,14 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
             <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-border-primary">
               <BrainCircuit className="w-5 h-5 text-interactive" />
               <div>
-                <h3 className="text-heading-3 font-semibold text-text-primary">AI Prompt Customization</h3>
-                <p className="text-sm text-text-tertiary">Project-specific instructions that enhance Claude's understanding</p>
+                <h3 className="text-heading-3 font-semibold text-text-primary">Claude Code</h3>
+                <p className="text-sm text-text-tertiary">Permissions and instructions for this repository</p>
               </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-sm font-medium text-text-primary">Claude permissions</div>
+              <PermissionOverride value={form.permissionMode} inherit="App default" onChange={setField('permissionMode')} />
             </div>
 
             <FieldWithTooltip

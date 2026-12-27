@@ -1,17 +1,20 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { MoreHorizontal, Pencil, Plus, SmilePlus, Trash2 } from 'lucide-react';
+import { ChevronRight, KeyRound, MoreHorizontal, Pencil, Plus, SmilePlus, Trash2 } from 'lucide-react';
 import type { SessionGroup } from '../../../../shared/types/sessionGroups';
+import { usePaneSecrets } from '../../hooks/usePaneSecrets';
 import { useCoveredMainArea, useLeaveMainAreaPage } from '../../hooks/useMainAreaPage';
 import { groupNameTaken, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
 import { isImeComposing } from '../../utils/ime';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { requestOpenNewSession } from '../../utils/openNewSession';
+import { secretsOfGroup } from '../secrets/secretGroups';
 import { Button } from '../ui/Button';
 import { Dropdown } from '../ui/Dropdown';
 import { Modal } from '../ui/Modal';
 import { useAutosave } from './groupEdits';
 import { GroupIcon } from './GroupIcon';
+import { GroupSecrets } from './GroupSecrets';
 import { IconPicker } from './IconPicker';
 import { offerToDelete, stoppedBy, usePaneCloudStore } from '../../stores/paneCloudStore';
 import { SaveRuleMenu } from '../paneCloud/SaveRuleMenu';
@@ -34,6 +37,24 @@ function CoveringPage({ group }: { group: SessionGroup }) {
 const plural = (count: number) => `${count} Session${count === 1 ? '' : 's'}`;
 const HEADER_BUTTON = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive';
 
+/** One line under a group's name: what is set, opening its details beside the page. */
+function SummaryRow({ icon: Icon, label, summary, open, onToggle }: { icon: typeof KeyRound; label: string; summary: string; open: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle}
+      className={`-mx-2 flex h-8 w-[calc(100%+16px)] items-center gap-2 rounded-md px-2 text-left text-[14px] hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive ${open ? 'bg-surface-hover' : ''}`}>
+      <Icon className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden="true" />
+      <span className="w-[100px] shrink-0 text-text-secondary">{label}</span>
+      <span className="min-w-0 flex-1 truncate text-text-primary">{summary}</span>
+      <ChevronRight className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden="true" />
+    </button>
+  );
+}
+
+function secretsSummary(own: number, shared: number): string {
+  if (own + shared === 0) return 'None yet';
+  return own > 0 ? `${own} for this group, ${shared} shared` : `${shared} shared`;
+}
+
 function GroupPage({ group }: { group: SessionGroup }) {
   const groups = useSessionGroupsStore(state => state.groups);
   const { openPage, choose, remove } = useSessionGroupsStore.getState();
@@ -49,6 +70,8 @@ function GroupPage({ group }: { group: SessionGroup }) {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [iconButton, setIconButton] = useState<HTMLButtonElement | null>(null);
+  const secrets = usePaneSecrets();
+  const [beside, setBeside] = useState<'secrets' | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const nameBefore = useRef(group.name);
@@ -67,6 +90,8 @@ function GroupPage({ group }: { group: SessionGroup }) {
   }, [saved, unsaved]);
 
   const close = () => openPage(null);
+  const closeBeside = () => { setBeside(null); pageRef.current?.focus({ preventScroll: true }); };
+  const ofGroup = secrets.overview && secretsOfGroup(secrets.overview, group.id);
   useLeaveMainAreaPage({ onClose: close, escapeBlocked: picking || menuOpen || ruleOpen || asking || deleting });
   useEffect(() => {
     // With instructions to read, the page itself takes focus, so Esc reaches it.
@@ -86,12 +111,13 @@ function GroupPage({ group }: { group: SessionGroup }) {
 
   return (
     <div ref={pageRef} tabIndex={-1} role="region" aria-label={`${group.name} group`} data-testid="session-group-page"
-      className="absolute inset-0 z-20 overflow-y-auto bg-bg-primary focus:outline-none"
+      className="absolute inset-0 z-20 flex bg-bg-primary focus:outline-none"
       onKeyDown={event => {
         // A menu or dialog the page opened is drawn elsewhere in the document, and takes its own Esc.
         const onPage = event.target instanceof Node && event.currentTarget.contains(event.target);
-        if (event.key === 'Escape' && onPage && !event.defaultPrevented && !isImeComposing(event)) close();
+        if (event.key === 'Escape' && onPage && !event.defaultPrevented && !isImeComposing(event)) (beside ? closeBeside : close)();
       }}>
+      <div className="min-w-0 flex-1 overflow-y-auto">
       <header className="sticky top-0 z-10 flex h-14 items-center justify-end gap-1.5 px-4">
         <span role="status" className="mr-1 text-[13px] text-text-tertiary">{status === 'saving' ? 'Saving…' : status === 'saved' && !error ? 'Saved' : ''}</span>
         <button type="button" onClick={startSession} className={`${HEADER_BUTTON} needs-full-access`}><Plus className="h-4 w-4" aria-hidden="true" />New Session</button>
@@ -129,6 +155,11 @@ function GroupPage({ group }: { group: SessionGroup }) {
           {counts.waiting > 0 && <span className="flex items-center gap-2"><span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-status-warning" />{counts.waiting} waiting on you</span>}
         </p>
         {error && <p role="alert" className="mt-3 text-[14px] text-status-error">{error}</p>}
+        {ofGroup && (
+          <div className="mt-6">
+            <SummaryRow icon={KeyRound} label="Secrets" summary={secretsSummary(ofGroup.own.length, ofGroup.shared.length)} open={beside === 'secrets'} onToggle={() => setBeside(beside === 'secrets' ? null : 'secrets')} />
+          </div>
+        )}
         <div className="mb-4 mt-9 flex items-baseline gap-2.5">
           <h2 className="text-[14px] font-semibold text-text-primary">Instructions</h2>
           <p className="text-[14px] text-text-tertiary">{(draft.instructions ?? saved) ? '' : 'Optional. '}Each Session&rsquo;s agent reads these when it starts.</p>
@@ -138,6 +169,8 @@ function GroupPage({ group }: { group: SessionGroup }) {
             onChange={instructions => { typed.current = instructions; save({ instructions }); }} />
         </Suspense>
       </div>
+      </div>
+      {beside === 'secrets' && <GroupSecrets group={group} overview={secrets.overview} error={secrets.error} run={secrets.run} onClose={closeBeside} />}
       {picking && iconButton && <IconPicker group={group} anchor={iconButton} side="right" onChange={save} onClose={() => setPicking(false)} />}
       <Modal isOpen={deleting} onClose={() => setDeleting(false)} className="max-w-[420px] p-6" showCloseButton={false} ariaLabel={`Delete ${group.name}?`}>
         <h2 aria-hidden="true" className="text-[16px] font-semibold text-text-primary">Delete {group.name}?</h2>

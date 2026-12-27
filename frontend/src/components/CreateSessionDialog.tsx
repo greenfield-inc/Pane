@@ -1,3 +1,4 @@
+import { PermissionOverride } from './settings/SettingsControls';
 import React, { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
 import { API } from '../utils/api';
 import type { CreateSessionRequest } from '../../../shared/types/session';
@@ -107,7 +108,6 @@ export function CreatePaneForm({
     prompt: '',
     worktreeTemplate: '',
     count: 1,
-    permissionMode: 'ignore',
     baseBranch: initialBaseBranch
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -154,7 +154,7 @@ export function CreatePaneForm({
       }
       setSessionCount(1);
       setAddToSession(true);
-      setFormData(prev => ({ ...prev, count: 1, baseBranch: initialBaseBranch }));
+      setFormData(prev => ({ ...prev, count: 1, permissionMode: undefined, baseBranch: initialBaseBranch }));
     }
   }, [isOpen, loadPreferences, initialSessionName, initialBaseBranch]);
 
@@ -405,7 +405,7 @@ export function CreatePaneForm({
         worktreeTemplate: cleanedName,
         count: sessionCount,
         toolType: 'none',
-        permissionMode: 'ignore',
+        permissionMode: formData.permissionMode,
         projectId,
         folderId,
         isMainRepo: !useWorktree,
@@ -742,6 +742,15 @@ export function CreatePaneForm({
                         }
                       }}
                       size="sm"
+                    />
+                  </div>
+
+                  <div className="space-y-2 px-5 py-4">
+                    <div className="text-sm font-medium text-text-primary">Claude permissions</div>
+                    <PermissionOverride
+                      value={formData.permissionMode}
+                      inherit="Repo default"
+                      onChange={mode => setFormData(prev => ({ ...prev, permissionMode: mode || undefined }))}
                     />
                   </div>
 
