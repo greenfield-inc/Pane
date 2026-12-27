@@ -564,6 +564,49 @@ describe('browser tools: tabs an agent holds (P4)', () => {
     expect(listed[0]).toMatchObject({ asleep: false });
     expect(JSON.parse(JSON.stringify(await call(fixture, 'snapshot', {}))).note ?? '').not.toContain('was asleep');
   });
+
+  it('keeps a tab an agent typed into ahead of untyped tabs for eviction, until its page loads a new document', async () => {
+    const held: string[] = [];
+    const ids = ['t1', 't2', 't3', 't4'];
+    const fixture = setup(ids.map(id => browserTab(id, 'pane-a', 'claude-a', `http://${id}.test/`)), { held });
+    await call(fixture, 'snapshot', { tab: 't1' });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await call(fixture, 'type', { tab: 't1', ref: 'e1', text: 'ada@example.com' });
+    for (const id of ids.slice(1)) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await call(fixture, 'snapshot', { tab: id });
+    }
+
+    const fifth = JSON.parse(JSON.stringify(await call(fixture, 'open', { url: 'http://site-5.test/' })));
+    expect(fifth.note).toContain('tab t2 went to sleep');
+    expect(held).toContain('t1');
+
+    fixture.pages.get('t1')?.emit('did-navigate');
+    // SAFETY: browserTab builds every tab's customState as a BrowserPanelState.
+    const use = () => (fixture.tabs.find(tab => tab.id === 't1')?.state.customState as BrowserPanelState | undefined)?.agentUse;
+    await vi.waitFor(() => expect(use()).toBe('used'));
+
+    const sixth = JSON.parse(JSON.stringify(await call(fixture, 'open', { url: 'http://site-6.test/' })));
+    expect(sixth.note).toContain('tab t1 went to sleep');
+    expect(held).not.toContain('t1');
+  });
+
+  it('keeps a tab the person typed into ahead of untyped tabs for eviction', async () => {
+    const held: string[] = [];
+    const ids = ['t1', 't2', 't3', 't4'];
+    const fixture = setup(ids.map(id => browserTab(id, 'pane-a', 'claude-a', `http://${id}.test/`)), { held });
+    await call(fixture, 'snapshot', { tab: 't1' });
+    await fixture.registry.invokeRemote('browser:input', ['t1', 'phone-1', [{ kind: 'text', text: 'ada@example.com' }]], { caller: undefined });
+    for (const id of ids.slice(1)) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await call(fixture, 'snapshot', { tab: id });
+    }
+    await new Promise(resolve => setTimeout(resolve, 5));
+
+    const fifth = JSON.parse(JSON.stringify(await call(fixture, 'open', { url: 'http://site-5.test/' })));
+    expect(fifth.note).toContain('tab t2 went to sleep');
+    expect(held).toContain('t1');
+  });
 });
 
 describe('browser tabs: the screens that watch them', () => {

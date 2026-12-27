@@ -208,6 +208,20 @@ const inputSchema: BoundarySchema<BrowserInput[]> = boundary.array(boundary.unio
 ));
 /** Agent calls that put input into a page, which its URL doesn't hold (BrowserPanelState.agentUse). */
 const TYPING_VERBS: ReadonlySet<VerbRequest['verb']> = new Set(['type', 'fill', 'select', 'upload', 'press']);
+/** Keys that only move focus or the caret, or change no page text. */
+const NON_TYPING_KEYS: ReadonlySet<string> = new Set([
+  'Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Dead', 'Unidentified', 'Process',
+  'Tab', 'Escape', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown',
+]);
+/** Whether a person's input can put text into the page, so its tab counts as holding typed text. */
+function typesText(input: BrowserInput): boolean {
+  if (input.kind === 'text') return input.text.length > 0;
+  if (input.kind !== 'key' || NON_TYPING_KEYS.has(input.key)) return false;
+  if (['Backspace', 'Delete', 'Enter', ' ', 'Space'].includes(input.key)) return true;
+  if ([...input.key].length !== 1) return false;
+  // Ctrl and Meta chords are commands; Ctrl+Alt may be a layout's AltGraph, which types characters.
+  return (input.modifiers & 6) === 0 || (input.modifiers & 7) === 3;
+}
 /** How long a frame read waits on the host for a newer frame before answering "unchanged". */
 const FRAME_WAIT_MS = 1_000;
 /** The screencast stops this long after the last frame read. */
@@ -285,13 +299,16 @@ function checkedUploadPath(worktree: string | undefined, raw: string): string {
  * screenshot, and any other call past its own wait, may take before the agent hears why.
  */
 export interface BrowserHoldSettings {
-  limit: number; idleMs: number; sweepMs: number; watch: WatchLimits; screenshotMs: number; callMs: number;
+  limit: number; idleMs: number;
+  /** How long a tab with typed text stays without an agent action. Defaults to 60 minutes. */
+  typedIdleMs?: number;
+  sweepMs: number; watch: WatchLimits; screenshotMs: number; callMs: number;
   /** How long a page stays awake after an agent's last call on it, before it idles again. */
   activeMs: number;
   /** How long a call waits for the window to mount a page before main mounts it itself. */
   pageWaitMs: number;
 }
-const DEFAULT_HOLDS: BrowserHoldSettings = { limit: 4, idleMs: 15 * 60_000, sweepMs: 5_000, watch: { limit: 8, graceMs: 15 * 60_000, silentMs: 15_000 }, screenshotMs: 15_000, callMs: 45_000, activeMs: 30_000, pageWaitMs: 5_000 };
+const DEFAULT_HOLDS: BrowserHoldSettings = { limit: 4, idleMs: 15 * 60_000, typedIdleMs: 60 * 60_000, sweepMs: 5_000, watch: { limit: 8, graceMs: 15 * 60_000, typedGraceMs: 60 * 60_000, silentMs: 15_000 }, screenshotMs: 15_000, callMs: 45_000, activeMs: 30_000, pageWaitMs: 5_000 };
 
 /**
  * The browser tools (docs/BROWSER_AGENTS.md): agents read and act on the browser tabs of their own
@@ -303,11 +320,13 @@ const DEFAULT_HOLDS: BrowserHoldSettings = { limit: 4, idleMs: 15 * 60_000, swee
 export function registerBrowserHandlers(services: BrowserServices, commandRegistry: PaneCommandRegistry, host: BrowserHost, settingsOverride: Partial<BrowserHoldSettings> = {}, logins: BrowserLogins = savedLogins): () => void {
   const holdSettings = { ...DEFAULT_HOLDS, ...settingsOverride };
   const pages = new Map<number, PageDriver>();
+  /** Pages a lightweight typing listener watches, for tabs no agent has driven yet. */
+  const typingPages = new Set<number>();
   /** How many documents each page has loaded since Pane began driving it, so a typing call knows it left the page. */
   const documents = new Map<number, number>();
   /** Tabs another device watches: their pages keep painting and running while hidden here. */
   const remotelyWatched = (): string[] => holds.held().filter(tabId => holds.viewers(tabId).some(viewer => viewer.kind !== 'host' && viewer.onScreen));
-  const holds = new BrowserHolds({ limit: holdSettings.limit, idleMs: holdSettings.idleMs, watch: holdSettings.watch, onChange: held => host.setHeld(held, remotelyWatched()) });
+  const holds = new BrowserHolds({ limit: holdSettings.limit, idleMs: holdSettings.idleMs, typedIdleMs: holdSettings.typedIdleMs, watch: holdSettings.watch, onChange: held => host.setHeld(held, remotelyWatched()) });
   /** Whether this Pane had a window when the held tabs were last handed over. */
   let hadWindow = host.hasWindow();
   const sweep = () => {
@@ -330,10 +349,17 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     for (const tabId of holds.held()) {
       // The agent is done with a page main hosted and the window can mount it: the tab gets its own
       // view back (it reloads once from its URL), so no tab stays a stream for good.
-      if (host.hosts(tabId) && !holds.isHeld(tabId) && !isActive(tabId) && host.windowMountsTabs() === true && !holds.viewers(tabId).some(viewer => viewer.kind !== 'host')) host.release(tabId);
+      if (host.hosts(tabId) && !holds.isHeld(tabId) && !isActive(tabId) && host.windowMountsTabs() === true && !holds.viewers(tabId).some(viewer => viewer.kind !== 'host')) {
+        holds.clearTyped(tabId);
+        host.release(tabId);
+      }
     }
     for (const tabId of [...filledTabs.keys()]) if (!host.tab(tabId)) filledTabs.delete(tabId);
-    for (const tabId of holds.held()) applyWatch(tabId);
+    for (const tabId of holds.held()) {
+      const page = host.page(tabId);
+      if (page) watchTypedInput(tabId, page);
+      applyWatch(tabId);
+    }
     // Nobody read a page's frames for a while (the phone went to the background): stop encoding it.
     for (const [pageId, stream] of streams) {
       if (Date.now() - stream.lastRead < STREAM_IDLE_MS) continue;
@@ -565,6 +591,25 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     return running.has(tabId) || (activeUntil.get(tabId) ?? 0) > Date.now();
   }
 
+  /**
+   * Watches a page the person types into before any agent drives it. Such a tab has no PageDriver
+   * (a visible tab needs none), so its own listener keeps the typed mark and clears it when the
+   * page moves on. A driver's listener takes over once an agent acts.
+   */
+  function watchTypedInput(tabId: string, page: BrowserPageContents): void {
+    if (page.isDestroyed() || typingPages.has(page.id)) return;
+    typingPages.add(page.id);
+    page.once('destroyed', () => {
+      typingPages.delete(page.id);
+      forgetTyping(tabId, 'its page closed');
+    });
+    page.on('did-navigate', () => forgetTyping(tabId, 'its page loaded a new document'));
+    page.on('input-event', (_event, input) => {
+      if (input.type !== 'char' || pages.has(page.id)) return;
+      holds.markTyped(tabId);
+    });
+  }
+
   function driverFor(tabId: string, page: BrowserPageContents): PageDriver {
     let driver = pages.get(page.id);
     if (driver) return driver;
@@ -585,11 +630,13 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     page.on('did-stop-loading', () => { if (filledTabs.get(tabId)?.missed) filledTabs.delete(tabId); });
     // The person touching a page an agent drives takes it over until they stop (TOUCH_HOLD_MS).
     page.on('input-event', (_event, input) => {
-      if (!['mouseDown', 'rawKeyDown', 'keyDown', 'mouseWheel', 'touchStart', 'gestureScrollBegin'].includes(input.type)) return;
+      if (!['mouseDown', 'rawKeyDown', 'keyDown', 'char', 'mouseWheel', 'touchStart', 'gestureScrollBegin'].includes(input.type)) return;
       const driver = pages.get(page.id);
       if (input.type === 'mouseDown' || input.type === 'touchStart') driver?.notePress();
       // Input from another screen took over through browser:input already.
       if (!driver || driver.isAgentInput() || driver.isForwardedInput()) return;
+      // The person typing here leaves text in the page, which its URL doesn't hold.
+      if (input.type === 'char') holds.markTyped(tabId);
       // The person changed the page under the agent's refs, so they go stale either way.
       driver.notePersonInput();
       void personTouched(tabId, page.id);
@@ -603,6 +650,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
 
   /** Marks a tab `used` once its page no longer holds what an agent typed, so other screens may go back to their own copy. */
   function forgetTyping(tabId: string, why: string): void {
+    // The new document or the closed page holds nothing typed, so its tab stops getting the longer window.
+    holds.clearTyped(tabId);
     const tab = host.tab(tabId);
     if (!tab || tabState(tab).agentUse !== 'typed') return;
     void host.update(tab, { ...tabState(tab), agentUse: 'used' }).catch(cause => console.warn(`[browser] Tab ${tabId} stays marked typed although ${why}; other screens keep streaming it until Back to my copy:`, cause));
@@ -783,7 +832,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     try {
       const outcome = await runLocalHeld(tab, request, write);
       const notes = [
-        wasAsleep && !hadPage ? `The tab was asleep (${holdSettings.idleMs / 60_000} minutes with no action, another tab took its place, or its agent went), so its page reloaded from its URL; anything typed there before is gone.` : undefined,
+        wasAsleep && !hadPage ? 'The tab was asleep (its idle time passed, another tab took its place, or its agent went), so its page reloaded from its URL; anything typed there before is gone.' : undefined,
         evicted ? `You hold at most ${holdSettings.limit} tabs, so tab ${evicted} went to sleep; its page reloads when you next use it.` : undefined,
         outcome.note,
       ].filter(note => note !== undefined);
@@ -844,6 +893,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   async function noteAgentUse(tabId: string, use: 'used' | 'typed'): Promise<void> {
     const tab = host.tab(tabId);
     if (!tab) return;
+    // The agent's typing leaves text in the page, so the tab gets the longer idle window.
+    if (use === 'typed') holds.markTyped(tabId);
     const state = tabState(tab);
     if (state.agentUse === use || (use === 'used' && state.agentUse === 'typed')) return;
     await host.update(tab, { ...state, agentUse: use });
@@ -1079,6 +1130,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
         if (page) void fillTab(id, page, size).catch(cause => console.warn(`[browser] Tab ${id}'s page could not fill it:`, cause));
       }
     }
+    const watchedPage = host.page(id);
+    if (watchedPage) watchTypedInput(id, watchedPage);
     applyWatch(id);
     return { success: true };
   });
@@ -1240,6 +1293,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new PaneError('ERR_BROWSER_INPUT_TIMEOUT', `The page did not take the input within ${INPUT_MS / 1000} seconds. Part of it may have landed.`, 'Look at the page, then try again.')), INPUT_MS);
     });
+    // Mark before applying: typing that loads a new document (Enter) clears it through did-navigate.
+    if (taking && batch.some(typesText)) holds.markTyped(id);
     const applying = driver.personInput(batch);
     applying.catch(() => undefined);
     const result = await Promise.race([applying, late]).finally(() => clearTimeout(timer));
