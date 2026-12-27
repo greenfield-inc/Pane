@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'fs';
+import { rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -35,8 +36,9 @@ interface HarnessOptions {
  */
 function harness(options: HarnessOptions = {}) {
   const directory = mkdtempSync(path.join(tmpdir(), 'pane-chat-relaunch-'));
-  cleanup.push(() => {
-    try { rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }
+  cleanup.push(async () => {
+    // Let the adapter finish session/close while Windows retries removing its working directory.
+    try { await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }
     catch (error) {
       // Windows can keep the folder locked after a stop that timed out on a slow-stopping agent
       // (SCRIPTED_AGENT_SLOW_CLOSE_MS); the temporary folder is left for the OS to clean.
