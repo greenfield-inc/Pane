@@ -69,3 +69,15 @@ test('right-click selects only an unselected row and keeps a selection it is par
   await page.getByRole('button', { name: 'Move to Trash' }).click();
   await expect.poll(() => confirms).toEqual(['Move file "CLAUDE.md" to trash?', 'Move 2 items to trash?']);
 });
+
+test('search finds files in folders never opened, by letters in order, with their folder', async ({ page }, testInfo) => {
+  await expect(row(page, 'cows.html')).toHaveCount(0);
+  await page.getByTitle(/^Search files/).click();
+  await page.getByPlaceholder('Search files...').fill('plan cws');
+  const result = page.getByTitle('plans/cows.html');
+  await expect(result).toBeVisible();
+  await expect(result).toHaveText('cows.htmlplans');
+  await page.screenshot({ path: testInfo.outputPath('file-search-nested.png') });
+  await result.click();
+  await expect(page.getByLabel('Opened')).toHaveText('plans/cows.html');
+});

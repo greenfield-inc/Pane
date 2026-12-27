@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { HeadlessFileTree } from '../../frontend/src/components/panels/editor/FileEditor';
+import { matchPath, pathSearchSegments } from '../../shared/pathSearch';
 
 // A worktree with plans/cows.html, AGENTS.md and CLAUDE.md. Opening a file moves
 // the active editor path the way FileEditor does; an HTML file opens in the
@@ -15,8 +16,18 @@ const listing = new Map([
 ]);
 Object.assign(window, {
   electronAPI: {
-    invoke: async (channel: string, request: { path: string }) => {
+    invoke: async (channel: string, request: { path: string; pattern: string }) => {
       if (channel === 'file:list') return { success: true, files: listing.get(request.path) ?? [] };
+      // Main's search over every listed path, opened folders or not.
+      if (channel === 'file:search') {
+        const segments = pathSearchSegments(request.pattern);
+        const files = [...listing.values()].flat()
+          .map(file => ({ file, match: matchPath(file.path, segments) }))
+          .filter(found => found.match !== null)
+          .sort((a, b) => (a.match?.score ?? 0) - (b.match?.score ?? 0))
+          .map(({ file }) => ({ path: file.path, isDirectory: file.isDirectory }));
+        return { success: true, files };
+      }
       throw new Error(`Unexpected IPC: ${channel}`);
     },
   },
