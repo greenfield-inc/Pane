@@ -10,7 +10,6 @@ import type { GitStatus, ClaudeJsonMessage } from '../../../shared/types/session
 import { API } from '../utils/api';
 import { startSwitchPane } from '../utils/journeyTimings';
 import { normalizeSession, normalizeSessionOutput, normalizeSessions } from '../utils/sessionNormalization';
-import { isOwnPaneCreation } from '../utils/ownPaneCreations';
 import { groupSessionsByProject } from '../utils/sessionOrdering';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
 
@@ -37,7 +36,8 @@ interface SessionStore {
   
   setSessions: (sessions: Session[]) => void;
   loadSessions: (sessions: Session[]) => void;
-  addSession: (session: Session) => void;
+  /** Lists a new Pane; `opens` opens it too (`opensWhenCreated` in utils/ownPaneCreations.ts decides). */
+  addSession: (session: Session, opens: boolean) => void;
   updateSession: (session: Session) => void;
   deleteSession: (session: Pick<Session, 'id'>) => void;
   setActiveSession: (sessionId: string | null) => Promise<void>;
@@ -165,10 +165,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   
   loadSessions: (sessions) => set((state) => ({ sessions: withOpenRepositoryPane(state, normalizeSessions(sessions)), isLoaded: true })),
   
-  addSession: (session) => set((state) => {
+  addSession: (session, opens) => set((state) => {
     const normalizedSession = normalizeSession(session);
-    // Another client's new Pane, or one an agent created, never moves this desktop.
-    const shouldActivate = isOwnPaneCreation(normalizedSession.clientRequestId);
     
     // Initialize arrays if they don't exist
     const sessionWithArrays = {
@@ -177,10 +175,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       jsonMessages: normalizedSession.jsonMessages || []
     };
     
-    return {
-      sessions: [sessionWithArrays, ...state.sessions],  // Add new sessions at the top
-      activeSessionId: shouldActivate ? normalizedSession.id : state.activeSessionId
-    };
+    const sessions = [sessionWithArrays, ...state.sessions];  // Add new sessions at the top
+    if (!opens) return { sessions };
+    // A selection like any other: it supersedes a pending fetch and clears the last Pane's error.
+    selectionVersion += 1;
+    pendingSelectionFetch = null;
+    return { sessions, activeSessionId: normalizedSession.id, selectionRevision: selectionVersion, selectionError: null };
   }),
   
   updateSession: (updatedSession) => set((state) => {
@@ -215,7 +215,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     
     return {
       sessions: state.sessions.filter(session => session.id !== deletedSession.id),
-      activeSessionId: state.activeSessionId === deletedSession.id ? null : state.activeSessionId,
+      ...(state.activeSessionId === deletedSession.id && { activeSessionId: null, selectionError: null }),
       terminalOutput: newTerminalOutput
     };
   }),
