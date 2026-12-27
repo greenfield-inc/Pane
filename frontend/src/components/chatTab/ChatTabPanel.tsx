@@ -922,6 +922,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           </button>}
           {view?.clearedAt && (snapshot.transcript?.start ?? 0) === 0 && <ClearedDivider at={view.clearedAt} />}
           {notRunning && <p role="status" className="chat-notice">This chat isn’t running. Its messages show here once its owner opens it.</p>}
+          {view?.openingMessage && !messages.length && (
+            <div className="chat-user-row"><div className="chat-user whitespace-pre-wrap">{view.openingMessage}</div></div>
+          )}
           {!snapshot.transcript && !view?.problem && (view?.status === 'starting' || !view) && <p role="status" className="chat-notice">Starting {agentName}…</p>}
           <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !!view && view.status !== 'starting' && !notRunning} skeleton={<TurnsSkeleton />}>
             <ChatBlocksContext.Provider value={rendering}><ChatReferencesContext.Provider value={references}><AgentMessagesContext.Provider value={agentMessages}>
