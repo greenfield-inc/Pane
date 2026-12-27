@@ -37,6 +37,7 @@ export type ChatAgentLine =
   | { type: 'pane'; kind: 'answer' | 'reply' | 'closed' | 'correction'; refs: string[] };
 
 const ROUTE_HEAD = /Reply with runpane reply (M-[0-9]+) "…": it reaches /u;
+export const WORKER_REPLY_HINT = ' If your runpane report answers this message, reply with one line like "Done; see my report."';
 const ROUTE_END = /, who never sees your own chat\.\s*$/u;
 const REPLY_HEAD = /^reply: (M-[0-9]+) → "/u;
 const REPLY_FROM = '" (from ';
@@ -67,7 +68,8 @@ function paneInSession(name: string): { pane: string; session: string } | undefi
  * sees your own chat.`: where it starts (the blank lines before it included), its id and its sender.
  */
 function replyRoute(text: string): { index: number; ref: string; name: string } | undefined {
-  const end = ROUTE_END.exec(text);
+  const trimmed = text.trimEnd();
+  const end = ROUTE_END.exec(trimmed.endsWith(WORKER_REPLY_HINT) ? trimmed.slice(0, -WORKER_REPLY_HINT.length) : trimmed);
   if (!end) return undefined;
   const lineStart = text.lastIndexOf('\n', end.index - 1) + 1;
   const head = ROUTE_HEAD.exec(text.slice(lineStart, end.index));

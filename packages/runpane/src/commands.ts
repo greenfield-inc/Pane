@@ -1985,6 +1985,10 @@ export function helpText(topic?: string, todos = true): string {
     ? Object.entries(helpTopics).find(([key]) => key === topic)?.[1]
     : undefined;
   const lines = [...(topicLines ?? helpTopics.default), ...helpNotes(topic)];
+  if (topic === 'report' || topic === 'reply') {
+    lines.push('', 'If your runpane report answers a pending message from your orchestrator, reply with one line.',
+      'Use its message id, for example `runpane reply M-12 "Done; see my report."`');
+  }
   return (todos ? lines : withoutTodoLines(lines)).join('\n');
 }
 
